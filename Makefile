@@ -16,12 +16,14 @@ test:
 	uv run pytest -q
 
 # WP3 (Gate A1): one command rebuilds the fixture evidence. (1) independent derivation check of the
-# hand fixtures (stdlib + PyYAML, imports no project code); (2) manifest guard + both engines against
-# every fixture + engine unit tests; (3) stable SHA-256 of the exact reference-engine output (each
-# scenario is run twice in-process; run `make fixtures` again and the OVERALL line must not change).
+# hand fixtures (stdlib + PyYAML, imports no project code); (2) manifest guard + both engines (and
+# the decimal34 precision mode) against every fixture, the golden-hash pin, the prefix-invariance
+# (no look-ahead) tests and the engine unit tests; (3) stable SHA-256 of the exact reference-engine
+# output (each scenario is run twice in-process; run `make fixtures` again and the OVERALL line
+# must not change; it exits non-zero if any fixture outcome differs from its own expected outcome).
 fixtures:
 	uv run python tests/fixtures/hand/wp3/verify_derivations.py
-	uv run pytest -q tests/integration/test_wp3_fixtures.py tests/unit/engine
+	uv run pytest -q tests/integration/test_wp3_*.py tests/unit/engine
 	uv run python -m aiquant.engine.fixture_report
 
 # WP5: frozen public benchmarks (French, OSAP, JKP) into data/raw (gitignored) with the registry

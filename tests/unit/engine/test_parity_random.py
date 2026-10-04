@@ -153,6 +153,11 @@ def scenario_docs(draw: st.DrawFn, *, with_terminal: bool = True) -> dict[str, A
                 "total": _num("0.001"),
             },
             "borrow_rate_daily": _num(draw(st.sampled_from(["0", "0.0001", "0.0004"]))),
+            **draw(
+                st.sampled_from(
+                    [{}, {"borrow_data_provenance": None}, {"borrow_data_provenance": "FEED"}]
+                )
+            ),
             "cash_rate_daily": _num("0"),
             "assets": [{"id": a, "price_basis": "raw"} for a in ids],
             "sessions": [{"date": d, "quotes": q} for d, q in zip(dates, quotes, strict=True)],
@@ -234,6 +239,30 @@ def test_reference_and_vector_engines_agree_on_random_scenarios(doc: dict[str, A
     assert not isinstance(vec, str), f"vector engine stopped with {vec}, reference did not"
     assert vec.labels == result.labels
     _assert_agree(scenario, result.events, vec)
+
+
+@SETTINGS
+@given(scenario_docs())
+def test_labels_follow_the_c17_rule_on_random_scenarios(doc: dict[str, Any]) -> None:
+    """``cost_scenario`` iff a short is held at some close and no provenance is declared (D19),
+    recomputed here from the event log; both engines must agree with it."""
+    scenario = _parse_or_discard(doc)
+    result = _run(simulate, scenario)
+    vec = _run(_vector, scenario)
+    if isinstance(result, str):
+        assert vec == result
+        return
+    assert not isinstance(vec, str)
+    short_at_some_close = any(
+        position["shares"] < 0
+        for event in result.events
+        if event["type"] == "close"
+        for position in event["positions"].values()
+    )
+    declared = doc["inputs"].get("borrow_data_provenance") is not None
+    expected = ["cost_scenario"] if short_at_some_close and not declared else []
+    assert list(result.labels) == expected
+    assert list(vec.labels) == expected
 
 
 @SETTINGS

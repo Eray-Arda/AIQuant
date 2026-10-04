@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import shutil
 from fractions import Fraction
@@ -175,3 +176,158 @@ def test_fixture_report_fails_loudly_on_a_modified_fixture(
     assert "01_cash_only.yaml: SHA-256 differs" in err
     assert "99_extra.yaml: not listed" in err
     assert "02_one_asset.yaml: listed but missing" in err
+
+
+def _copy_fixtures_with_edit(tmp_path: Path, name: str, old: str, new: str) -> Path:
+    """Copy the fixtures, edit one, and regenerate MANIFEST so only the edit's effect remains."""
+    copy = tmp_path / "wp3"
+    shutil.copytree(FIXTURE_DIR, copy)
+    victim = copy / f"{name}.yaml"
+    text = victim.read_text(encoding="utf-8")
+    assert text.count(old) == 1, (name, old)
+    victim.write_text(text.replace(old, new), encoding="utf-8")
+    lines = [
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}"
+        for p in sorted(copy.glob("*.yaml"))
+    ]
+    (copy / "MANIFEST.sha256").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return copy
+
+
+def test_fixture_report_is_clean_when_the_regenerated_manifest_matches(tmp_path: Path) -> None:
+    """Control for the cases below: an unedited copy with a regenerated manifest passes."""
+    copy = _copy_fixtures_with_edit(tmp_path, "05b_short_dividend_debit", "# WP3", "# WP3")
+    assert fixture_report.main(["--fixture-dir", str(copy)]) == 0
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new", "problem"),
+    [
+        (
+            "02_one_asset",
+            "  cash_rate_daily: 0\n",
+            "  cash_rate_daily: 0.1\n",
+            "02_one_asset: expected outcome 'ok' but it was REJECTED U7_CASH_INTEREST",
+        ),
+        (
+            "13_double_counted_dividend_trap",
+            'price_basis: "dividend_adjusted"',
+            'price_basis: "raw"',
+            "13_double_counted_dividend_trap: expected outcome 'rejected'",
+        ),
+        (
+            "14_terminated_quote_without_event",
+            'error_code: "TERMINATED_WITHOUT_EVENT"',
+            'error_code: "SOMETHING_ELSE"',
+            "14_terminated_quote_without_event: rejected with TERMINATED_WITHOUT_EVENT, "
+            "expected SOMETHING_ELSE",
+        ),
+        (
+            "05b_short_dividend_debit",
+            'labels: ["cost_scenario"]',
+            "labels: []",
+            "05b_short_dividend_debit: engine labels ['cost_scenario'] differ from the "
+            "fixture's []",
+        ),
+        (
+            "01_cash_only",
+            'outcome: "ok"',
+            'outcome: "perhaps"',
+            "01_cash_only: expected.outcome must be 'ok' or 'rejected'",
+        ),
+    ],
+)
+def test_fixture_report_exits_non_zero_when_an_outcome_differs_from_the_fixture(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    old: str,
+    new: str,
+    problem: str,
+) -> None:
+    copy = _copy_fixtures_with_edit(tmp_path, name, old, new)
+    assert fixture_report.main(["--fixture-dir", str(copy)]) == 1
+    err = capsys.readouterr().err
+    assert f"PROBLEM: {problem}" in err
+    assert err.count("PROBLEM:") == 1  # nothing else is wrong: the manifest was regenerated
+
+
+def test_fixture_report_runs_fixture_14_at_run_time_and_14b_at_load(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert fixture_report.main(["--fixture-dir", str(FIXTURE_DIR)]) == 0
+    out = capsys.readouterr().out
+    assert out.count("REJECTED TERMINATED_WITHOUT_EVENT") == 2
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new", "problem"),
+    [
+        ("02_one_asset", "schema_version: 1", "schema_version: [1", "cannot read the fixture"),
+        (
+            "13_double_counted_dividend_trap",
+            'error_code: "DOUBLE_COUNTED_DIVIDEND"',
+            "error_code: 5",
+            "a rejected fixture needs expected.error_code",
+        ),
+        (
+            "05b_short_dividend_debit",
+            'labels: ["cost_scenario"]',
+            'labels: "cost_scenario"',
+            "labels must be a list of strings",
+        ),
+    ],
+)
+def test_fixture_report_flags_an_unreadable_expectation(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    old: str,
+    new: str,
+    problem: str,
+) -> None:
+    copy = _copy_fixtures_with_edit(tmp_path, name, old, new)
+    assert fixture_report.main(["--fixture-dir", str(copy)]) == 1
+    assert f"PROBLEM: {name}: {problem}" in capsys.readouterr().err
+
+
+def test_fixture_report_flags_a_ledger_failure_and_nondeterminism(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    only = tmp_path / "wp3"
+    only.mkdir()
+    for name in ("01_cash_only.yaml", "13_double_counted_dividend_trap.yaml"):
+        shutil.copy(FIXTURE_DIR / name, only / name)
+    lines = [
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}" for p in sorted(only.glob("*"))
+    ]
+    (only / "MANIFEST.sha256").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert fixture_report.run(only)[1] == []
+
+    def broken(_scenario: object) -> object:
+        raise LedgerIdentityError("residual 1 exceeds tolerance 0")
+
+    monkeypatch.setattr(fixture_report, "simulate", broken)
+    report, problems = fixture_report.run(only)
+    assert "01_cash_only  LEDGER_IDENTITY_ERROR" in report
+    assert any("01_cash_only: ledger identity failed" in p for p in problems)
+    monkeypatch.undo()
+
+    real = fixture_report._simulate_fixture
+    calls: dict[str, int] = {}
+
+    def flaky(path: Path) -> tuple[object, str | None]:
+        calls[path.stem] = calls.get(path.stem, 0) + 1
+        result, code = real(path)
+        if calls[path.stem] % 2 == 0:  # the second run of every fixture differs
+            if result is not None:
+                return dataclasses.replace(result, events=result.events[:-1]), code
+            return None, "DIFFERENT"
+        return result, code
+
+    monkeypatch.setattr(fixture_report, "_simulate_fixture", flaky)
+    _report, problems = fixture_report.run(only)
+    assert "01_cash_only: two runs produced different hashes" in problems
+    assert (
+        "13_double_counted_dividend_trap: two runs were rejected with different codes" in problems
+    )

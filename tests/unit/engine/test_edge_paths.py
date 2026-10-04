@@ -14,12 +14,13 @@ import pytest
 import aiquant.engine.ref_simulator as ref_module
 from aiquant.engine.diagnostics import DIAGNOSTICS
 from aiquant.engine.errors import (
+    LedgerIdentityError,
     ScenarioSchemaError,
     SchemaCode,
     UnsupportedCode,
     UnsupportedScenarioError,
 )
-from aiquant.engine.ledger import FIXTURE_TOLERANCE
+from aiquant.engine.ledger import FIXTURE_TOLERANCE, ToleranceSpec
 from aiquant.engine.ref_simulator import simulate
 from aiquant.engine.scenario import load_scenario, parse_scenario
 from aiquant.engine.vector_engine import run_vector
@@ -211,3 +212,52 @@ def test_pre_trade_row_after_resolved_terminal_matches_fixture_shape() -> None:
     assert row["valuation_price"] is None
     assert row["stale"] is False
     assert scenario.asset_ids == ("SEC_A", "SEC_B")
+
+
+def test_non_positive_scenario_equity_stops_both_engines_at_the_next_close(
+    builders: SimpleNamespace,
+) -> None:
+    """After an unresolved terminal event a recovery scenario can have negative equity (a short
+    squeezed in the event session); the next close has no defined return for it (U1)."""
+    b = builders
+    doc = b.two_asset_doc()
+    inputs = doc["inputs"]
+    inputs["targets"][0]["weights"] = {"A": b.num("0.9"), "B": b.num("-0.5")}
+    inputs["sessions"][2]["quotes"]["A"] = b.missing("terminated")
+    inputs["sessions"][3]["quotes"]["A"] = b.missing("terminated")
+    inputs["sessions"][2]["quotes"]["B"] = b.quote("20", "400")  # the short loses 25 x 380
+    inputs["sessions"][3]["quotes"]["B"] = b.quote("400", "400")
+    inputs["terminal_events"] = [
+        {
+            "asset": "A",
+            "effective_date": b.DATES[2],
+            "proceeds_per_share": None,
+            "recovery_scenarios": [b.num("0.0"), b.num("0.5")],
+        }
+    ]
+    scenario = parse_scenario(doc)
+    for run in (simulate, _vector):
+        with pytest.raises(UnsupportedScenarioError) as excinfo:
+            run(scenario)
+        assert excinfo.value.code == UnsupportedCode.U1_NON_POSITIVE_EQUITY.value
+        assert excinfo.value.location == b.DATES[3]
+
+
+def test_vector_scenario_residual_is_also_bounded_in_return_terms(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The return-scale tolerance applies to the recovery-scenario ledgers as well."""
+    import aiquant.engine.vector_engine as vector_module
+
+    real = vector_module.check_ledger_identity
+
+    def noisy(**kwargs: Any) -> float:
+        residual = real(**kwargs)
+        return 1e-9 if "recovery_" in kwargs["context"] else float(residual)
+
+    monkeypatch.setattr(vector_module, "check_ledger_identity", noisy)
+    scenario = load_scenario(FIXTURE_DIR / "07b_terminal_event_unresolved.yaml")
+    generous_cash = ToleranceSpec(return_abs=1e-15, cash_abs=1.0)
+    with pytest.raises(LedgerIdentityError, match=r"scenario recovery_0\.0 ledger residual"):
+        run_vector(scenario, tolerance=generous_cash)
+    run_vector(scenario, tolerance=ToleranceSpec(return_abs=1.0, cash_abs=1.0))  # same noise passes
