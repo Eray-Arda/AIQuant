@@ -1,8 +1,10 @@
 """WP1 production defects found by the tester, expressed as FAILING tests (no xfail, no skip).
 
-Each test states the documented contract it checks. They fail today and must pass once the
-fixer corrects production code; they were NOT weakened to get green. Production locations are
-given as ``file:line`` at the time of writing.
+Each test states the documented contract it checks. They failed against commit a4d7e02 (26
+failing cases) and pass since the fixer corrected production code; they were NOT weakened to get
+green (only the two constructor inputs ``row_count_basis`` and a 40-hex ``adapter_commit`` were
+added, decisions D14 and D16). Production locations are given as ``file:line`` at the time of
+writing, on a4d7e02.
 
 D1  src/aiquant/utc.py:33          to_utc_iso_z is not fixed-width for years < 1000
 D2  src/aiquant/utc.py:43          parse_utc_iso_z accepts non-canonical text
