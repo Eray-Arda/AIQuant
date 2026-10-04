@@ -34,3 +34,13 @@ class UnitsError(AdapterError, ValueError):
 
 class ConventionError(AdapterError, ValueError):
     """A factor-convention rule would be violated (for example RF subtracted a second time)."""
+
+
+class QuarantinedBlockError(AdapterError):
+    """A block with an unresolved upstream layout defect was read by name without an explicit
+    ``allow_quarantined=True`` (its header-to-field mapping is unknown, so no named access)."""
+
+
+class PinMismatchError(AdapterError):
+    """A downloaded or discovered item differs from the identifier or digest pinned in the adapter
+    (a new vendor revision is a new decision, never a silent refresh)."""

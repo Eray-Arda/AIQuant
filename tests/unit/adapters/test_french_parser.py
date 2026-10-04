@@ -12,7 +12,7 @@ import polars as pl
 import pytest
 
 from aiquant.adapters import french
-from aiquant.adapters.errors import ParseError, UnitsError
+from aiquant.adapters.errors import ParseError, QuarantinedBlockError, UnitsError
 from aiquant.adapters.french import (
     FrenchFileSpec,
     parse_french_csv,
@@ -126,7 +126,7 @@ def test_six_portfolio_layout_keeps_each_title_and_unit(syn: ModuleType) -> None
         "return_percent",
         "return_percent",
     ]
-    assert [b.values.unit for b in parsed.blocks] == [
+    assert [b.unit for b in parsed.blocks] == [
         ValueUnit.DECIMAL,
         ValueUnit.DECIMAL,
         ValueUnit.DECIMAL,
@@ -141,28 +141,103 @@ def test_six_portfolio_layout_keeps_each_title_and_unit(syn: ModuleType) -> None
     assert parsed.release_id == "209901"
 
 
-def test_equal_weight_blocks_with_ragged_rows_are_flagged_not_guessed(syn: ModuleType) -> None:
-    ew = parse_french_csv(syn.six_portfolio_csv()).block("average_equal_weighted_returns_monthly")
-    assert ew.extra_columns == ("unnamed_7", "unnamed_8")
+def test_equal_weight_blocks_with_ragged_rows_are_quarantined_positional_only(
+    syn: ModuleType,
+) -> None:
+    parsed = parse_french_csv(syn.six_portfolio_csv())
+    ew = parsed.block("average_equal_weighted_returns_monthly")
     assert ew.field_count_histogram == ((7, 2), (8, 2))
     assert ew.layout_anomaly is not None
-    assert "unknown" in ew.layout_anomaly
-    # rows with 7 fields: the 8th value is null with reason schema_error, never 0
-    assert ew.frame["unnamed_8"].to_list()[2:] == [None, None]
-    structural = ew.missing.filter(pl.col("reason") == "schema_error")
-    assert structural["column"].to_list() == ["unnamed_8", "unnamed_8"]
-    assert structural["key"].to_list() == ["209803", "209804"]
-    # the six named columns are converted exactly like any return block
-    assert ew.frame["SMALL LoPRIOR"][0] == 1.10 / 100.0
-    annual = parse_french_csv(syn.six_portfolio_csv()).block(
-        "average_equal_weighted_returns_annual"
+    assert "UNKNOWN" in ew.layout_anomaly
+    assert ew.quarantined
+    # only raw positional columns: no header-derived names, no guessed mapping
+    assert ew.columns == tuple(f"field_{k}" for k in range(1, 9))
+    assert ew.header_columns == (
+        "SMALL LoPRIOR",
+        "ME1 PRIOR2",
+        "SMALL HiPRIOR",
+        "BIG LoPRIOR",
+        "ME2 PRIOR2",
+        "BIG HiPRIOR",
     )
-    assert annual.extra_columns == ("unnamed_7", "unnamed_8")
+    positional = ew.get_frame(allow_quarantined=True)
+    assert positional.columns == ["month", *ew.columns]
+    for header_name in ew.header_columns:
+        assert header_name not in positional.columns
+    # rows with 7 fields: the 8th value is null with reason schema_error, never 0
+    assert positional["field_8"].to_list()[2:] == [None, None]
+    structural = ew.missing.filter(pl.col("reason") == "schema_error")
+    assert structural["column"].to_list() == ["field_8", "field_8"]
+    assert structural["key"].to_list() == ["209803", "209804"]
+    # positional field 1 is the first raw value (1.10 percent) converted exactly once
+    assert positional["field_1"][0] == 1.10 / 100.0
+    assert positional["field_8"][0] == 8.10 / 100.0
+    annual = parsed.block("average_equal_weighted_returns_annual")
+    assert annual.quarantined
+    assert annual.columns == tuple(f"field_{k}" for k in range(1, 9))
+
+
+def test_quarantined_block_cannot_be_read_by_header_name(syn: ModuleType) -> None:
+    ew = parse_french_csv(syn.six_portfolio_csv()).block("average_equal_weighted_returns_monthly")
+    with pytest.raises(QuarantinedBlockError, match="quarantined"):
+        _ = ew.frame
+    with pytest.raises(QuarantinedBlockError):
+        _ = ew.values
+    with pytest.raises(QuarantinedBlockError):
+        ew.get_frame()
+    with pytest.raises(QuarantinedBlockError):
+        ew.get_values(allow_quarantined=False)
+    # metadata that carries no values stays readable
+    assert ew.unit is ValueUnit.DECIMAL
+    assert ew.row_count == 4
+    assert ew.get_values(allow_quarantined=True).unit is ValueUnit.DECIMAL
+    # name-based access is impossible even with the explicit opt-in: only positions exist
+    with pytest.raises(pl.exceptions.ColumnNotFoundError):
+        ew.get_frame(allow_quarantined=True)["SMALL LoPRIOR"]
+
+
+def test_other_blocks_are_unaffected_by_the_quarantine(syn: ModuleType) -> None:
+    parsed = parse_french_csv(syn.six_portfolio_csv())
+    for slug in (
+        "average_value_weighted_returns_monthly",
+        "average_value_weighted_returns_annual",
+        "number_of_firms_in_portfolios",
+        "average_firm_size",
+        "equally_weighted_average_of_prior_returns",
+        "value_weighted_average_of_prior_returns",
+    ):
+        block = parsed.block(slug)
+        assert not block.quarantined
+        assert block.columns == block.header_columns
+        assert block.frame["BIG HiPRIOR"].len() == block.row_count
+    assert parsed.coverage_note().count("QUARANTINED") == 1
+    assert "average_equal_weighted_returns_monthly" in parsed.coverage_note()
+    mom = parse_french_csv(syn.momentum_csv(), fallback_missing_codes=CODES)
+    assert mom.blocks[0].frame["Mom"].len() == 5
+
+
+def test_regular_equal_weight_block_keeps_its_header_names() -> None:
+    text = (
+        "This file was created using the 209901 CRSP database.\n"
+        "\n"
+        "  Average Equal Weighted Returns -- Monthly\n"
+        ",SMALL LoPRIOR,ME1 PRIOR2,SMALL HiPRIOR,BIG LoPRIOR,ME2 PRIOR2,BIG HiPRIOR\n"
+        "209801,   1.10,   2.10,   3.10,   4.10,   5.10,   6.10\n"
+        "209802,  -1.10,  -2.10,  -3.10,  -4.10,  -5.10,  -6.10\n"
+        "\n"
+        "Copyright 2099 Synthetic\n"
+    )
+    ew = parse_french_csv(text).block("average_equal_weighted_returns_monthly")
+    assert ew.field_count_histogram == ((6, 2),)
+    assert not ew.quarantined
+    assert ew.layout_anomaly is None
+    assert ew.frame["SMALL LoPRIOR"][0] == 1.10 / 100.0  # named access when the layout is regular
 
 
 def test_value_weight_block_is_not_flagged(syn: ModuleType) -> None:
     vw = parse_french_csv(syn.six_portfolio_csv()).block("average_value_weighted_returns_monthly")
-    assert vw.extra_columns == ()
+    assert vw.columns == vw.header_columns
+    assert not vw.quarantined
     assert vw.layout_anomaly is None
     assert vw.field_count_histogram == ((6, 4),)
 

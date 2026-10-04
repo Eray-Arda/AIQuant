@@ -8,8 +8,10 @@ CC BY-NC 4.0, code MIT; confirm terms for redistribution or commercial use). Des
 Investigation result: ``jkpfactors.com/data`` is a form over a public S3 bucket (no login); the
 URL pattern and the available combinations come from the page script and
 ``public/availability.json``. Stock-level data is only via WRDS: that path raises
-:class:`NotPubliclyAvailableError`. Returns are decimals (the page says "excess returns in
-USD"; the decimal scale is inferred from magnitude and flagged in the coverage note).
+:class:`NotPubliclyAvailableError`. Returns are decimals: corroborated (correlation 0.964 and
+slope 0.959 against the French momentum factor), not explicitly documented by JKP (the page
+says only "excess returns in USD"). The frames are tagged as factor series: RF is never
+subtracted. Benchmark frames have no ``available_at`` and must never feed decision logic.
 """
 
 from __future__ import annotations
@@ -19,7 +21,6 @@ import io
 import json
 import logging
 import re
-import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -30,14 +31,17 @@ import polars as pl
 from aiquant.adapters.errors import NotPubliclyAvailableError, ParseError
 from aiquant.adapters.http import HttpClient
 from aiquant.adapters.provenance import utc_now
-from aiquant.adapters.units import UnitFrame, mark_decimal
+from aiquant.adapters.units import SeriesConvention, UnitFrame, mark_decimal
+from aiquant.adapters.ziputil import MAX_UNCOMPRESSED_BYTES, read_single_member_text
 from aiquant.registry.sqlite_events import SourceSnapshot
 from aiquant.storage.reasons import MissingReason
 from aiquant.storage.snapshot import SnapshotStore
 
 __all__ = [
+    "JKP_ALLOWED_HOSTS",
     "JKP_DATA_PAGE_URL",
     "JKP_FACTORS",
+    "JKP_FACTOR_DETAILS_COMMIT",
     "JKP_LICENSE_NOTE",
     "JKP_THEMES",
     "JkpAcquisition",
@@ -57,10 +61,24 @@ _S3_BASE: Final = "https://jkpfactors-data.s3.amazonaws.com"
 JKP_AVAILABILITY_URL: Final = f"{_S3_BASE}/public/availability.json"
 JKP_DOCUMENTATION_URL: Final = f"{_S3_BASE}/documents/Documentation.pdf"
 # The page links github.com/.../raw/main/..., which the environment's egress policy blocks; this
-# is the same repository path on the raw host.
+# is the same repository path on the raw host, pinned to the commit that was ``main`` on
+# 2026-10-04 (git ls-remote). The bytes at this commit equal the first-acquisition snapshot
+# (sha256 4c579e4dcb93eed0897941d8f5f84e9cc784a2d3fc696be68a29a24e68206141).
+JKP_FACTOR_DETAILS_COMMIT: Final = "666e8960ed81a664f1e9f189f92925ab2eeffcd5"
 JKP_FACTOR_DETAILS_URL: Final = (
-    "https://raw.githubusercontent.com/bkelly-lab/jkp-data/main/src/jkp/data/resources/"
-    "factor_details.xlsx"
+    f"https://raw.githubusercontent.com/bkelly-lab/jkp-data/{JKP_FACTOR_DETAILS_COMMIT}/"
+    "src/jkp/data/resources/factor_details.xlsx"
+)
+
+# Hosts a request or redirect may use (observed 2026-10-04: no redirect on any JKP URL; the S3
+# files are served directly by jkpfactors-data.s3.amazonaws.com).
+JKP_ALLOWED_HOSTS: Final = frozenset(
+    {"jkpfactors.com", "jkpfactors-data.s3.amazonaws.com", "raw.githubusercontent.com"}
+)
+
+_DECIMAL_NOTE: Final = (
+    "returns decimal excess USD (corroborated: corr 0.964, slope 0.959 vs French Mom; not "
+    "explicitly documented by JKP)"
 )
 
 JKP_LICENSE_NOTE: Final = (
@@ -181,25 +199,17 @@ def parse_jkp_zip(
         ParseError: on any layout deviation.
     """
     expected_member = f"[{region}]_[{name}]_[{frequency}]_[{weighting}].csv"
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(zip_bytes))
-    except zipfile.BadZipFile:
-        raise ParseError(f"{expected_member}: not a ZIP archive") from None
-    with archive:
-        infos = archive.infolist()
-        if len(infos) != 1 or infos[0].filename != expected_member:
-            raise ParseError(
-                f"expected exactly one member {expected_member!r}, found "
-                f"{[i.filename for i in infos]}"
-            )
-        with archive.open(infos[0]) as member:
-            raw = member.read()
+    text = read_single_member_text(
+        zip_bytes, expected_member, expected_member, max_bytes=MAX_UNCOMPRESSED_BYTES
+    )
     columns_expected = _THEME_COLUMNS if kind == "theme" else _FACTOR_COLUMNS
-    reader = csv.reader(io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8", newline=""))
     try:
-        header = next(reader)
-    except StopIteration:
-        raise ParseError(f"{expected_member}: empty file") from None
+        all_rows = list(csv.reader(io.StringIO(text, newline="")))
+    except csv.Error as exc:
+        raise ParseError(f"{expected_member}: malformed CSV ({exc})") from None
+    if not all_rows:
+        raise ParseError(f"{expected_member}: empty file")
+    header = all_rows[0]
     if tuple(header) != columns_expected:
         raise ParseError(f"{expected_member}: header {header} differs from {columns_expected}")
     labels = {"location": region, "name": name, "freq": frequency, "weighting": weighting}
@@ -212,7 +222,7 @@ def parse_jkp_zip(
     ints: dict[str, list[int | None]] = {c: [] for c in int_columns}
     missing: list[str] = []
     previous: date | None = None
-    for line_no, row in enumerate(reader, start=2):
+    for line_no, row in enumerate(all_rows[1:], start=2):
         if len(row) != len(header):
             raise ParseError(f"line {line_no}: {len(row)} fields, header has {len(header)}")
         record = dict(zip(header, row, strict=True))
@@ -246,7 +256,7 @@ def parse_jkp_zip(
             cell = record[column].strip()
             try:
                 ints[column].append(int(float(cell)) if cell else None)
-            except ValueError:
+            except (ValueError, OverflowError):
                 raise ParseError(f"line {line_no}: non-numeric {column} {cell!r}") from None
     if not dates:
         raise ParseError(f"{expected_member}: no data rows")
@@ -275,7 +285,8 @@ def parse_jkp_zip(
     return JkpSeries(
         name=name,
         kind=kind,
-        values=mark_decimal(frame, ("ret",)),  # already decimal: never convert again
+        # already decimal: never convert again; a factor/long-short series: never RF-adjusted
+        values=mark_decimal(frame, ("ret",), SeriesConvention.FACTOR_OR_LONG_SHORT),
         missing=missing_frame,
         row_count=len(dates),
         first_month=months[0],
@@ -336,7 +347,7 @@ def acquire_jkp(
             row_count=rows,
         )
 
-    availability_response = client.get(JKP_AVAILABILITY_URL)
+    availability_response = client.get(JKP_AVAILABILITY_URL, allowed_hosts=JKP_ALLOWED_HOSTS)
     try:
         availability = json.loads(availability_response.content)
     except ValueError:
@@ -350,7 +361,8 @@ def acquire_jkp(
         JKP_AVAILABILITY_URL,
         "availability.json",
         "json-availability-v1",
-        f"not applicable: availability manifest; {n_usa} names listed for region {REGION}",
+        f"not applicable: availability manifest; {n_usa} names listed for region {REGION}; "
+        f"{availability_response.transfer_note()}",
         None,
     )
     items.append(JkpItem("availability.json", snap, None))
@@ -360,13 +372,14 @@ def acquire_jkp(
         (JKP_DOCUMENTATION_URL, "Documentation.pdf", "pdf-document-v1"),
         (JKP_FACTOR_DETAILS_URL, "factor_details.xlsx", "xlsx-factor-details-v1"),
     ):
-        response = client.get(url)
+        response = client.get(url, allowed_hosts=JKP_ALLOWED_HOSTS)
         snap = ingest(
             response.content,
             url,
             file_name,
             schema_version,
-            "not applicable: documentation/metadata file (not a data series)",
+            "not applicable: documentation/metadata file (not a data series); "
+            f"{response.transfer_note()}",
             None,
         )
         items.append(JkpItem(file_name, snap, None))
@@ -375,7 +388,7 @@ def acquire_jkp(
     for kind, names in (("theme", JKP_THEMES), ("factor", JKP_FACTORS)):
         for name in names:
             url = jkp_file_url(REGION, name, FREQUENCY, WEIGHTING)
-            response = client.get(url)
+            response = client.get(url, allowed_hosts=JKP_ALLOWED_HOSTS)
             file_name = f"[{REGION}]_[{name}]_[{FREQUENCY}]_[{WEIGHTING}].zip"
             try:
                 series = parse_jkp_zip(
@@ -392,14 +405,15 @@ def acquire_jkp(
                     url,
                     file_name,
                     schema,
-                    f"PARSE FAILED: {type(exc).__name__}: {exc}; coverage not measured",
+                    f"PARSE FAILED: {type(exc).__name__}: {exc}; coverage not measured; "
+                    f"{response.transfer_note()}",
                     None,
                 )
                 raise
             coverage = (
                 f"measured after parse: {_month(series.first_month)}..{_month(series.last_month)} "
-                f"monthly; {kind} {name}; region {REGION}; {WEIGHTING}; returns decimal excess "
-                "USD (scale inferred from magnitude, to be confirmed)"
+                f"monthly; {kind} {name}; region {REGION}; {WEIGHTING}; {_DECIMAL_NOTE}; "
+                f"{response.transfer_note()}"
             )
             snap = ingest(response.content, url, file_name, schema, coverage, series.row_count)
             _LOG.info("ingested %s as %s", file_name, snap.snapshot_id)

@@ -13,6 +13,7 @@ import pytest
 from aiquant.adapters.errors import DiscoveryError, ParseError
 from aiquant.adapters.french import (
     DATA_LIBRARY_URL,
+    FRENCH_ALLOWED_HOSTS,
     FRENCH_BASE_URL,
     FRENCH_FILES,
     FRENCH_LICENSE_NOTE,
@@ -21,7 +22,7 @@ from aiquant.adapters.french import (
     extract_library_notes,
     html_to_text,
 )
-from aiquant.adapters.http import HttpClient
+from aiquant.adapters.http import HttpClient, RedirectRefusedError
 from aiquant.registry.sqlite_events import SourceSnapshot
 from aiquant.storage.snapshot import SnapshotStore
 
@@ -110,9 +111,64 @@ def test_hostile_details_link_is_rejected(href: str) -> None:
 def test_library_notes_are_extracted_across_tags_and_line_breaks(syn: ModuleType) -> None:
     notes = extract_library_notes(syn.library_html())
     assert notes.missing_codes == (-99.99, -999.0)
-    assert any("FIZ" in s for s in notes.fiz_ciz_sentences)
-    assert any("Historical returns can change" in s for s in notes.revision_sentences)
+    assert any("FIZ" in s for s in notes.fiz_ciz_paragraphs)
+    assert any("Historical returns can change" in s for s in notes.revision_paragraphs)
     assert "color:red" not in html_to_text(syn.library_html())  # style content is not text
+
+
+def test_fiz_ciz_paragraph_is_kept_whole_not_cut_at_a_mid_sentence_fiz(syn: ModuleType) -> None:
+    notes = extract_library_notes(syn.library_html())
+    assert len(notes.fiz_ciz_paragraphs) == 1
+    paragraph = notes.fiz_ciz_paragraphs[0]
+    # "(FIZ)" sits in the middle of the first sentence; a sentence splitter cut the text there
+    assert paragraph.startswith("CRSP's Stock and Indexes Legacy Format (FIZ) files were disc")
+    assert paragraph.endswith("we use the new CIZ files.")
+    assert "(FIZ) files were discontinued after the December 2099 data release." in paragraph
+    assert "Beginning with the January 2100 data release" in paragraph
+
+
+def test_fiz_ciz_paragraphs_with_unclosed_p_tags_inline_links_and_line_wraps() -> None:
+    html = (
+        "<html><body><b>Current Research Returns</b><br />\n"
+        '<p style="x"><font>CRSP\'s Legacy Format (FIZ) files were discontinued after the\n'
+        "December 2099 data release. Beginning with the January 2100 data release, we use the\n"
+        'new Format 2.0 (CIZ) files. Data can be found <a href="a.html"><font>here</font></a>.\n'
+        '<p style="x"><font>More details of (CIZ) and the differences with the Legacy (FIZ)\n'
+        "format are in the guide. In the Legacy (FIZ) format, monthly returns differ.\n"
+        "<br /></font></p><table><tr><td>unrelated table cell</td></tr></table></body></html>"
+    )
+    notes = extract_library_notes(html)
+    assert notes.fiz_ciz_paragraphs == (
+        "CRSP's Legacy Format (FIZ) files were discontinued after the December 2099 data "
+        "release. Beginning with the January 2100 data release, we use the new Format 2.0 (CIZ) "
+        "files. Data can be found here.",
+        "More details of (CIZ) and the differences with the Legacy (FIZ) format are in the guide. "
+        "In the Legacy (FIZ) format, monthly returns differ.",
+    )
+
+
+def test_library_snapshot_coverage_persists_the_full_paragraph_and_transfer_facts(
+    syn: ModuleType, store: SnapshotStore, make_client: Callable[..., HttpClient]
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        site = _site(syn)
+        if url not in site:
+            return httpx.Response(404)
+        headers = {"ETag": '"abc123"', "Last-Modified": "Fri, 25 Sep 2026 21:35:05 GMT"}
+        return httpx.Response(200, content=site[url], headers=headers)
+
+    result = acquire_french(store, make_client(handler), adapter_commit=COMMIT, now=fixed_now)
+    page = next(i for i in result.items if i.name == "data_library.html")
+    coverage = page.snapshot.coverage
+    assert coverage.startswith("not applicable")
+    assert result.library_notes.fiz_ciz_paragraphs[0] in coverage
+    assert "(FIZ) files were discontinued after the December 2099 data release." in coverage
+    assert f"final_url={DATA_LIBRARY_URL}" in coverage
+    assert 'etag="abc123"' in coverage
+    assert "last_modified=Fri, 25 Sep 2026 21:35:05 GMT" in coverage
+    zip_item = next(i for i in result.items if i.name == ZIP_NAMES[0])
+    assert 'etag="abc123"' in zip_item.snapshot.coverage
 
 
 # ------------------------------------------------------------------ acquisition
@@ -215,6 +271,39 @@ def test_missing_library_page_aborts_before_any_download(
         acquire_french(store, client, adapter_commit=COMMIT, now=fixed_now)
     assert seen == [DATA_LIBRARY_URL]
     assert store.registry.list_snapshots("french") == []
+
+
+def test_french_hosts_are_restricted_to_the_tuck_host(
+    syn: ModuleType, store: SnapshotStore, make_client: Callable[..., HttpClient]
+) -> None:
+    assert {"mba.tuck.dartmouth.edu"} == FRENCH_ALLOWED_HOSTS
+    site = _site(syn)
+    spec = FRENCH_FILES[0]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == spec.url:
+            return httpx.Response(302, headers={"Location": "https://evil.test/m.zip"})
+        return httpx.Response(200, content=site[url]) if url in site else httpx.Response(404)
+
+    with pytest.raises(RedirectRefusedError, match="allow-list"):
+        acquire_french(store, make_client(handler), adapter_commit=COMMIT, now=fixed_now)
+    # a redirect inside the allowed host would have been followed; none was needed for the page
+    assert [s.url for s in store.registry.list_snapshots("french")] == [DATA_LIBRARY_URL]
+
+
+def test_corrupt_zip_bytes_are_kept_with_a_parse_failed_note(
+    syn: ModuleType, store: SnapshotStore, make_client: Callable[..., HttpClient]
+) -> None:
+    spec = FRENCH_FILES[0]
+    junk = b"PK\x03\x04 not really a zip"
+    client = make_client(_handler(_site(syn, overrides={spec.url: junk}), []))
+    with pytest.raises(ParseError, match="not a ZIP"):
+        acquire_french(store, client, adapter_commit=COMMIT, now=fixed_now)
+    kept = [s for s in store.registry.list_snapshots("french") if s.url == spec.url]
+    assert len(kept) == 1
+    assert kept[0].coverage.startswith("PARSE FAILED: ParseError")
+    assert "final_url=" in kept[0].coverage
 
 
 # ------------------------------------------------------------------ frozen synthetic hashes

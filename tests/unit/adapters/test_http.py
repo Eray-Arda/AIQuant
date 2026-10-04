@@ -9,10 +9,14 @@ import pytest
 
 from aiquant.adapters.errors import AdapterError
 from aiquant.adapters.http import (
+    DeadlineExceededError,
     HttpClientConfig,
     HttpError,
+    HttpResponse,
     HttpStatusError,
     RateLimiter,
+    RedirectRefusedError,
+    ResponseTooLargeError,
     RetryExhaustedError,
     backoff_delays,
     safe_url,
@@ -295,3 +299,222 @@ def test_errors_do_not_leak_query_or_chain(make_client, caplog: pytest.LogCaptur
         assert info.value.__cause__ is None
         assert info.value.__suppress_context__
     assert secret not in caplog.text
+
+
+# ------------------------------------------------------------------ redirects (https + allow-list)
+
+
+def _redirecting(chain: dict[str, str | bytes], seen: list[str] | None = None):  # type: ignore[no-untyped-def]
+    """Handler: a ``str`` value is a 302 Location, ``bytes`` is the 200 body."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if seen is not None:
+            seen.append(url)
+        step = chain.get(url)
+        if step is None:
+            return httpx.Response(404)
+        if isinstance(step, str):
+            return httpx.Response(302, headers={"Location": step})
+        return httpx.Response(200, content=step, headers={"ETag": '"v1"'})
+
+    return handler
+
+
+def test_redirect_within_the_allow_list_is_followed_and_final_url_recorded(make_client) -> None:  # type: ignore[no-untyped-def]
+    chain = {
+        "https://a.test/uc?id=X": "https://b.test/download?id=X&secret=S",
+        "https://b.test/download?id=X&secret=S": b"data",
+    }
+    client = make_client(_redirecting(chain))
+    response = client.get("https://a.test/uc?id=X", allowed_hosts=["a.test", "B.test"])
+    assert response.content == b"data"
+    assert response.url == "https://a.test/uc"
+    assert response.final_url == "https://b.test/download"  # query never kept
+    assert "secret" not in response.final_url
+    assert response.transfer_note() == 'final_url=https://b.test/download; etag="v1"'
+
+
+def test_relative_redirect_stays_on_the_same_host(make_client) -> None:  # type: ignore[no-untyped-def]
+    chain = {"https://a.test/x": "/y", "https://a.test/y": b"ok"}
+    response = make_client(_redirecting(chain)).get("https://a.test/x")
+    assert response.final_url == "https://a.test/y"
+
+
+def test_redirect_to_a_host_outside_the_allow_list_is_refused(make_client) -> None:  # type: ignore[no-untyped-def]
+    seen: list[str] = []
+    chain = {"https://a.test/x": "https://evil.test/y?token=S", "https://evil.test/y?token=S": b"x"}
+    client = make_client(_redirecting(chain, seen))
+    with pytest.raises(RedirectRefusedError, match="not in the allow-list") as info:
+        client.get("https://a.test/x", allowed_hosts=["a.test"])
+    assert "token" not in str(info.value)
+    assert seen == ["https://a.test/x"]  # the refused target was never requested
+
+
+def test_default_allow_list_is_the_requested_host_only(make_client) -> None:  # type: ignore[no-untyped-def]
+    chain = {"https://a.test/x": "https://b.test/y", "https://b.test/y": b"x"}
+    with pytest.raises(RedirectRefusedError):
+        make_client(_redirecting(chain)).get("https://a.test/x")
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "http://a.test/y",
+        "ftp://a.test/y",
+        "https://user:pw@a.test/y",
+        "https://a.test:8443/y",
+    ],
+)
+def test_downgrade_userinfo_and_port_redirects_are_refused(make_client, target: str) -> None:  # type: ignore[no-untyped-def]
+    chain = {"https://a.test/x": target}
+    with pytest.raises(RedirectRefusedError):
+        make_client(_redirecting(chain)).get("https://a.test/x")
+
+
+def test_plain_http_request_and_off_list_request_host_are_refused(make_client) -> None:  # type: ignore[no-untyped-def]
+    client = make_client(_redirecting({}))
+    with pytest.raises(RedirectRefusedError, match="plain http"):
+        client.get("http://a.test/x")
+    with pytest.raises(RedirectRefusedError, match="allow-list"):
+        client.get("https://a.test/x", allowed_hosts=["b.test"])
+
+
+def test_redirect_without_location_and_redirect_loops_are_bounded(make_client) -> None:  # type: ignore[no-untyped-def]
+    def no_location(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302)
+
+    with pytest.raises(RedirectRefusedError, match="without Location"):
+        make_client(no_location).get("https://a.test/x")
+    hops: list[str] = []
+
+    def loop(request: httpx.Request) -> httpx.Response:
+        hops.append(str(request.url))
+        return httpx.Response(302, headers={"Location": "https://a.test/x"})
+
+    with pytest.raises(HttpError, match="too many redirects"):
+        make_client(loop, max_redirects=5).get("https://a.test/x")
+    assert len(hops) == 6  # the request plus five followed redirects
+
+
+# ------------------------------------------------------------------ size cap and deadline
+
+
+def test_declared_oversize_body_is_refused_before_reading(make_client) -> None:  # type: ignore[no-untyped-def]
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"x" * 100)
+
+    client = make_client(handler, max_response_bytes=50)
+    with pytest.raises(ResponseTooLargeError, match="exceeds"):
+        client.get(URL)
+
+
+def test_streamed_oversize_body_without_content_length_is_refused(make_client) -> None:  # type: ignore[no-untyped-def]
+    def handler(request: httpx.Request) -> httpx.Response:
+        def chunks():  # type: ignore[no-untyped-def]
+            for _ in range(10):
+                yield b"x" * 10
+
+        return httpx.Response(200, content=chunks())
+
+    client = make_client(handler, max_response_bytes=35)
+    with pytest.raises(ResponseTooLargeError, match="cap"):
+        client.get(URL)
+
+
+def test_body_exactly_at_the_cap_is_accepted(make_client) -> None:  # type: ignore[no-untyped-def]
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"x" * 50)
+
+    assert len(make_client(handler, max_response_bytes=50).get(URL).content) == 50
+
+
+def test_response_size_cap_is_not_retried(make_client, clock: FakeClock) -> None:  # type: ignore[no-untyped-def]
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(200, content=b"x" * 100)
+
+    with pytest.raises(ResponseTooLargeError):
+        make_client(handler, max_response_bytes=10, max_attempts=5).get(URL)
+    assert calls["n"] == 1
+    assert clock.sleeps == []
+
+
+def test_total_deadline_covers_retries_and_backoff(make_client, clock: FakeClock) -> None:  # type: ignore[no-untyped-def]
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(503)
+
+    client = make_client(
+        handler,
+        max_attempts=10,
+        backoff_base_s=10.0,
+        backoff_factor=1.0,
+        backoff_max_s=10.0,
+        total_deadline_s=25.0,
+    )
+    with pytest.raises(DeadlineExceededError, match="total deadline"):
+        client.get(URL)
+    # attempts at t=0, 10, 20; the check before the attempt at t=30 trips the 25 s deadline
+    assert calls["n"] == 3
+    assert clock.sleeps == [10.0, 10.0, 10.0]
+
+
+def test_deadline_trips_while_the_body_is_streaming(make_client, clock: FakeClock) -> None:  # type: ignore[no-untyped-def]
+    def handler(request: httpx.Request) -> httpx.Response:
+        def slow():  # type: ignore[no-untyped-def]
+            for _ in range(5):
+                clock.now += 10.0
+                yield b"x"
+
+        return httpx.Response(200, content=slow())
+
+    with pytest.raises(DeadlineExceededError):
+        make_client(handler, total_deadline_s=25.0).get(URL)
+
+
+def test_new_limits_are_validated() -> None:
+    for kwargs, match in (
+        ({"max_response_bytes": 0}, "max_response_bytes"),
+        ({"total_deadline_s": 0}, "total_deadline_s"),
+        ({"max_redirects": -1}, "max_redirects"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            HttpClientConfig(user_agent="ua", **kwargs)  # type: ignore[arg-type]
+    config = HttpClientConfig(user_agent="ua")
+    assert (config.max_redirects, config.max_response_bytes, config.total_deadline_s) == (
+        5,
+        256 * 1024 * 1024,
+        600.0,
+    )
+
+
+def test_transfer_note_lists_only_present_headers() -> None:
+    bare = HttpResponse(
+        url="https://a.test/x",
+        final_url="https://a.test/x",
+        status_code=200,
+        content=b"",
+        content_type=None,
+        content_disposition=None,
+        last_modified=None,
+        etag=None,
+    )
+    assert bare.transfer_note() == "final_url=https://a.test/x"
+    full = HttpResponse(
+        url="https://a.test/x",
+        final_url="https://b.test/y",
+        status_code=200,
+        content=b"",
+        content_type=None,
+        content_disposition=None,
+        last_modified="Fri, 25 Sep 2026 21:35:05 GMT",
+        etag='"e"',
+    )
+    assert full.transfer_note() == (
+        'final_url=https://b.test/y; etag="e"; last_modified=Fri, 25 Sep 2026 21:35:05 GMT'
+    )

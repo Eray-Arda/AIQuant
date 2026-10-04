@@ -4,8 +4,10 @@
 
 The User-Agent is required (flag or environment variable ``AIQUANT_USER_AGENT``) and never
 defaulted: it identifies the operator to the vendors [G p.5]. Raw files go to ``data/raw`` and
-the registry to ``data/registry.sqlite`` by default (both gitignored). Design:
-``specs/wp5_design.md`` section 5.
+the registry to ``data/registry.sqlite`` by default (both gitignored). Uncommitted adapter,
+storage or registry code is refused unless ``--allow-dirty`` is passed (the snapshot then records
+``<sha>-dirty``). A failing source does not stop the others; the exit status is 1 if any failed.
+Design: ``specs/wp5_design.md`` section 5.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from aiquant.adapters.errors import AdapterError
 from aiquant.adapters.french import FrenchAcquisition, acquire_french
 from aiquant.adapters.http import HttpClient, HttpClientConfig
 from aiquant.adapters.jkp import JkpAcquisition, acquire_jkp
-from aiquant.adapters.osap import OsapAcquisition, acquire_osap
+from aiquant.adapters.osap import OsapAcquisition, acquire_osap, acquire_osap_units_evidence
 from aiquant.adapters.provenance import adapter_commit
 from aiquant.registry.sqlite_events import Registry, SourceSnapshot
 from aiquant.storage.snapshot import SnapshotStore
@@ -40,7 +42,7 @@ def _line(snapshot: SourceSnapshot, name: str) -> str:
 def _report_french(result: FrenchAcquisition, out: Callable[[str], object]) -> None:
     notes = result.library_notes
     out(f"  library missing-code note: {notes.missing_codes}\n")
-    out(f"  library FIZ/CIZ sentences: {len(notes.fiz_ciz_sentences)}\n")
+    out(f"  library FIZ/CIZ paragraphs: {len(notes.fiz_ciz_paragraphs)}\n")
     for item in result.items:
         out(_line(item.snapshot, item.name))
         if item.parsed is not None:
@@ -75,6 +77,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--only", choices=_SOURCES, action="append", default=None)
     parser.add_argument("--min-interval-s", type=float, default=1.0)
     parser.add_argument("--repo-root", type=Path, default=Path("."))
+    parser.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="record '<sha>-dirty' when adapter/storage/registry code is uncommitted",
+    )
     args = parser.parse_args(argv)
 
     user_agent: str | None = args.user_agent or os.environ.get("AIQUANT_USER_AGENT")
@@ -83,7 +90,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     selected: list[str] = args.only or list(_SOURCES)
     config = HttpClientConfig(user_agent=user_agent, min_interval_s=args.min_interval_s)
-    commit = adapter_commit(args.repo_root)
+    try:
+        commit = adapter_commit(args.repo_root, allow_dirty=args.allow_dirty)
+    except AdapterError as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return 2
     out = sys.stdout.write
     failed = False
     with Registry(args.registry) as registry, HttpClient(config) as client:
@@ -96,9 +107,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     _report_french(acquire_french(store, client, adapter_commit=commit), out)
                 elif source == "osap":
                     _report_osap(acquire_osap(store, client, adapter_commit=commit), out)
+                    evidence = acquire_osap_units_evidence(store, client, adapter_commit=commit)
+                    out(_line(evidence.snapshot, evidence.name))
                 else:
                     _report_jkp(acquire_jkp(store, client, adapter_commit=commit), out)
-            except AdapterError as exc:
+            except Exception as exc:
                 failed = True
                 sys.stderr.write(f"FAILED {source}: {type(exc).__name__}: {exc}\n")
     return 1 if failed else 0

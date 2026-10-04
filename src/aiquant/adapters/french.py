@@ -8,14 +8,15 @@ should not have the risk-free rate subtracted a second time", "Freeze the releas
 
 Each ZIP is ingested unchanged as its own raw snapshot; parsing happens in memory (members are
 never extracted to disk). Percent returns become decimals exactly once inside the parser.
+
+Benchmark frames have no ``available_at`` and must never feed decision logic (see
+``aiquant.adapters``).
 """
 
 from __future__ import annotations
 
-import io
 import logging
 import re
-import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -25,15 +26,22 @@ from urllib.parse import urljoin, urlsplit
 
 import polars as pl
 
-from aiquant.adapters.errors import ConventionError, DiscoveryError, ParseError
-from aiquant.adapters.http import HttpClient
+from aiquant.adapters.errors import (
+    ConventionError,
+    DiscoveryError,
+    ParseError,
+    QuarantinedBlockError,
+)
+from aiquant.adapters.http import HttpClient, HttpResponse
 from aiquant.adapters.provenance import utc_now
 from aiquant.adapters.units import (
+    SeriesConvention,
     UnitFrame,
     ValueUnit,
     mark_percent,
     percent_to_decimal,
 )
+from aiquant.adapters.ziputil import MAX_UNCOMPRESSED_BYTES, read_single_member_text
 from aiquant.registry.sqlite_events import SourceSnapshot
 from aiquant.storage.reasons import MissingReason
 from aiquant.storage.snapshot import SnapshotStore
@@ -41,6 +49,7 @@ from aiquant.storage.snapshot import SnapshotStore
 __all__ = [
     "DATA_LIBRARY_URL",
     "FACTOR_CONVENTIONS",
+    "FRENCH_ALLOWED_HOSTS",
     "FRENCH_BASE_URL",
     "FRENCH_FILES",
     "FRENCH_LICENSE_NOTE",
@@ -65,6 +74,8 @@ __all__ = [
 _LOG: Final = logging.getLogger("aiquant.adapters.french")
 
 FRENCH_BASE_URL: Final = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/"
+# Redirects are followed only within this host (observed: no redirect on any French URL).
+FRENCH_ALLOWED_HOSTS: Final = frozenset({"mba.tuck.dartmouth.edu"})
 DATA_LIBRARY_URL: Final = FRENCH_BASE_URL + "data_library.html"
 _FTP_URL: Final = FRENCH_BASE_URL + "ftp/"
 
@@ -76,9 +87,6 @@ FRENCH_LICENSE_NOTE: Final = (
 
 SCHEMA_VERSION_ZIP: Final = "french-csv-blocks-v1"
 SCHEMA_VERSION_HTML: Final = "html-page-v1"
-
-# Engineering guard against a decompression bomb (real files are at most about 0.5 MB).
-MAX_UNCOMPRESSED_BYTES: Final = 64 * 1024 * 1024
 
 # Values that look like the French missing codes. They are applied only when the file or the
 # library page confirms them; unconfirmed, they raise (invariant I4 of the design document).
@@ -99,7 +107,9 @@ _SLUG_RE: Final = re.compile(r"[^a-z0-9]+")
 
 # Blocks whose data rows are known to carry MORE fields than the header names (an upstream defect
 # of the 202608 release, present in both the CSV and the TXT file). Ragged rows are accepted only
-# for these titles; elsewhere a field-count mismatch raises. See specs/wp5_design.md section 2.1.
+# for these titles; elsewhere a field-count mismatch raises. A ragged block is QUARANTINED: the
+# mapping of its fields to the header names is UNKNOWN upstream, so it exposes only raw positional
+# columns ``field_1..field_N`` and refuses name-based access. See specs/wp5_design.md section 2.1.
 _RAGGED_ALLOWED_TITLES: Final = frozenset(
     {
         "average equal weighted returns -- monthly",
@@ -151,18 +161,26 @@ FRENCH_FILES: Final[tuple[FrenchFileSpec, ...]] = (
     ),
 )
 
-# Title (normalized: lower case, single spaces) -> (unit kind, expected frequency or None).
-_TITLE_TABLE: Final[dict[str, tuple[UnitKind, Frequency | None]]] = {
-    "": ("return_percent", None),
-    "annual factors: january-december": ("return_percent", "annual"),
-    "average value weighted returns -- monthly": ("return_percent", "monthly"),
-    "average equal weighted returns -- monthly": ("return_percent", "monthly"),
-    "average value weighted returns -- annual": ("return_percent", "annual"),
-    "average equal weighted returns -- annual": ("return_percent", "annual"),
-    "number of firms in portfolios": ("count", "monthly"),
-    "average firm size": ("unspecified", "monthly"),
-    "equally-weighted average of prior returns": ("return_percent", "monthly"),
-    "value-weighted average of prior returns": ("return_percent", "monthly"),
+_LONG_ONLY = SeriesConvention.LONG_ONLY_PORTFOLIO_RETURN
+_FACTOR = SeriesConvention.FACTOR_OR_LONG_SHORT
+_NOT_RETURN = SeriesConvention.NOT_A_RETURN
+_UNSPEC = SeriesConvention.UNSPECIFIED
+
+# Title (normalized: lower case, single spaces) -> (unit kind, expected frequency or None, series
+# convention). The untitled and "Annual Factors" blocks of the factor files hold published factors
+# (Mkt-RF is already excess, SMB/HML/RMW/CMA/Mom are long-short, RF is the risk-free rate): none of
+# them may be RF-adjusted. Only the average portfolio-return blocks are long-only returns.
+_TITLE_TABLE: Final[dict[str, tuple[UnitKind, Frequency | None, SeriesConvention]]] = {
+    "": ("return_percent", None, _FACTOR),
+    "annual factors: january-december": ("return_percent", "annual", _FACTOR),
+    "average value weighted returns -- monthly": ("return_percent", "monthly", _LONG_ONLY),
+    "average equal weighted returns -- monthly": ("return_percent", "monthly", _LONG_ONLY),
+    "average value weighted returns -- annual": ("return_percent", "annual", _LONG_ONLY),
+    "average equal weighted returns -- annual": ("return_percent", "annual", _LONG_ONLY),
+    "number of firms in portfolios": ("count", "monthly", _NOT_RETURN),
+    "average firm size": ("unspecified", "monthly", _NOT_RETURN),
+    "equally-weighted average of prior returns": ("return_percent", "monthly", _UNSPEC),
+    "value-weighted average of prior returns": ("return_percent", "monthly", _UNSPEC),
 }
 
 
@@ -211,21 +229,56 @@ FACTOR_CONVENTIONS: Final[dict[str, FactorConvention]] = {
 }
 
 
-def excess_return_over_rf(name: str, ret_decimal: pl.Series, rf_decimal: pl.Series) -> pl.Series:
-    """``ret - rf`` for a long-only portfolio column; refuses the published factor columns.
+def excess_return_over_rf(
+    returns: UnitFrame, column: str, rf: UnitFrame, rf_column: str = "RF"
+) -> pl.Series:
+    """``returns[column] - rf[rf_column]`` for a long-only portfolio return; refuses all else.
 
-    Mkt-RF is already excess; SMB, HML, RMW, CMA and Mom are long-short, zero-cost spreads;
-    subtracting RF from any of them would subtract it a second time [G p.12].
+    This is an allow-list: only a decimal frame tagged ``LONG_ONLY_PORTFOLIO_RETURN`` may be
+    RF-adjusted. Mkt-RF is already excess; SMB, HML, RMW, CMA and Mom are long-short, zero-cost
+    spreads; every other French, OSAP or JKP series is either one of those or of unknown kind,
+    and subtracting RF would subtract it a second time or without a basis [G p.12]. The two
+    frames are aligned on their ``month`` (or ``year``) key by a left join; a key without an RF
+    value gives null (missing is never zero).
 
     Raises:
-        ConventionError: if ``name`` is one of the published factor columns.
+        ConventionError: the frame is not a decimal long-only portfolio return, the column is
+            not one of its value columns, ``rf_column`` is not a published risk-free column in
+            decimals, or the key columns differ.
     """
-    convention = FACTOR_CONVENTIONS.get(name)
-    if convention is not None:
+    if returns.convention is not SeriesConvention.LONG_ONLY_PORTFOLIO_RETURN:
         raise ConventionError(
-            f"refusing to subtract RF from {name!r}: {convention.kind} ({convention.source_note})"
+            f"refusing to subtract RF from {column!r}: series convention is "
+            f"{returns.convention.value!r}; only long_only_portfolio_return frames may be "
+            "RF-adjusted (factor and long-short series are never RF-adjusted)"
         )
-    return ret_decimal - rf_decimal
+    if column not in returns.value_columns:
+        raise ConventionError(f"refusing to subtract RF: {column!r} is not a value column")
+    if returns.unit is not ValueUnit.DECIMAL:
+        raise ConventionError(
+            f"refusing to subtract RF from {column!r}: unit is {returns.unit.value!r}, not decimal"
+        )
+    risk_free = FACTOR_CONVENTIONS.get(rf_column)
+    if (
+        risk_free is None
+        or risk_free.kind != "risk_free_rate"
+        or rf_column not in rf.value_columns
+        or rf.unit is not ValueUnit.DECIMAL
+    ):
+        raise ConventionError(
+            f"refusing to subtract RF: {rf_column!r} is not a decimal risk-free value column"
+        )
+    key = "month" if "month" in returns.frame.columns else "year"
+    if key not in rf.frame.columns:
+        raise ConventionError(f"refusing to subtract RF: the RF frame has no {key!r} key")
+    joined = returns.frame.select(key, column).join(
+        rf.frame.select(key, rf_column), on=key, how="left", maintain_order="left"
+    )
+    values = [
+        None if r is None or f is None else r - f
+        for r, f in zip(joined[column].to_list(), joined[rf_column].to_list(), strict=True)
+    ]
+    return pl.Series(column, values, dtype=pl.Float64)
 
 
 # --------------------------------------------------------------------------- parse results
@@ -233,7 +286,15 @@ def excess_return_over_rf(name: str, ret_decimal: pl.Series, rf_decimal: pl.Seri
 
 @dataclass(frozen=True, slots=True)
 class FrenchBlock:
-    """One block of a French CSV (title kept verbatim)."""
+    """One block of a French CSV (title kept verbatim).
+
+    A block with ``layout_anomaly`` is QUARANTINED: its rows have a different number of fields
+    than its header, and the mapping of fields to header names is UNKNOWN upstream. It exposes
+    only the raw positional columns ``field_1..field_N`` (``columns``; ``header_columns`` keeps
+    the header text as provenance only). ``frame``, ``values`` and :meth:`get_frame` raise
+    :class:`QuarantinedBlockError` unless ``allow_quarantined=True`` is passed explicitly, and
+    even then return positional fields only.
+    """
 
     index: int
     title: str
@@ -241,21 +302,54 @@ class FrenchBlock:
     frequency: Frequency
     unit_kind: UnitKind
     columns: tuple[str, ...]
-    values: UnitFrame
+    header_columns: tuple[str, ...]
+    unit_frame: UnitFrame
     missing: pl.DataFrame
     header_line: int
     first_key: str
     last_key: str
     row_count: int
     gap_count: int
-    extra_columns: tuple[str, ...]
     field_count_histogram: tuple[tuple[int, int], ...]
     layout_anomaly: str | None
 
     @property
+    def quarantined(self) -> bool:
+        """True when the header-to-field mapping of this block is unknown."""
+        return self.layout_anomaly is not None
+
+    @property
+    def unit(self) -> ValueUnit:
+        """Unit of the value columns (metadata; safe on a quarantined block)."""
+        return self.unit_frame.unit
+
+    def get_values(self, *, allow_quarantined: bool = False) -> UnitFrame:
+        """The unit-tagged frame; a quarantined block needs an explicit ``allow_quarantined``.
+
+        Raises:
+            QuarantinedBlockError: the block is quarantined and ``allow_quarantined`` is false.
+        """
+        if self.quarantined and not allow_quarantined:
+            raise QuarantinedBlockError(
+                f"block {self.title!r} is quarantined (layout anomaly: header-to-field mapping "
+                "unknown upstream); pass allow_quarantined=True to read its positional "
+                "field_1..field_N columns, never by header name"
+            )
+        return self.unit_frame
+
+    def get_frame(self, *, allow_quarantined: bool = False) -> pl.DataFrame:
+        """The typed frame (``month``/``year`` key plus value columns); see :meth:`get_values`."""
+        return self.get_values(allow_quarantined=allow_quarantined).frame
+
+    @property
+    def values(self) -> UnitFrame:
+        """The unit-tagged frame (raises for a quarantined block)."""
+        return self.get_values()
+
+    @property
     def frame(self) -> pl.DataFrame:
-        """The typed frame (``month``/``year`` key plus value columns)."""
-        return self.values.frame
+        """The typed frame (raises for a quarantined block)."""
+        return self.get_frame()
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,9 +399,12 @@ class ParsedFrenchFile:
             f"({', '.join(f'{b.slug}={b.row_count}' for b in self.blocks)})"
         )
         parts.append(f"missing codes {list(self.missing_codes)} from {self.missing_codes_source}")
-        anomalous = [b.slug for b in self.blocks if b.layout_anomaly is not None]
+        anomalous = [b.slug for b in self.blocks if b.quarantined]
         if anomalous:
-            parts.append(f"LAYOUT ANOMALY (ragged rows, extra unnamed fields) in {anomalous}")
+            parts.append(
+                f"LAYOUT ANOMALY (ragged rows) in {anomalous}: QUARANTINED, header-to-field "
+                "mapping UNKNOWN upstream, positional field_1..field_N only"
+            )
         return "; ".join(parts)
 
 
@@ -339,54 +436,97 @@ def parse_missing_codes(text: str) -> tuple[float, ...] | None:
     return (float(match.group(1)), float(match.group(2)))
 
 
+_BLOCK_TAGS: Final = frozenset(
+    {
+        "p", "div", "table", "tr", "td", "th", "ul", "ol", "li", "hr", "h1", "h2", "h3", "h4",
+        "h5", "h6", "body", "html", "head", "title",
+    }
+)  # fmt: skip
+
+
 class _TextExtractor(HTMLParser):
+    """Visible text, kept both flat (``chunks``) and as block-level paragraphs.
+
+    A paragraph is the run of text between block-level tag boundaries (``p``, ``div``, table
+    cells, list items, headings, ...). ``br`` does not end a paragraph. The real library page
+    leaves ``<p>`` unclosed, so a new ``<p>`` start tag ends the previous paragraph.
+    """
+
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self._skip = 0
         self.chunks: list[str] = []
+        self.paragraphs: list[str] = []
+        self._current: list[str] = []
+
+    def flush(self) -> None:
+        text = re.sub(r"\s+", " ", "".join(self._current)).strip()
+        if text:
+            self.paragraphs.append(text)
+        self._current = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in ("script", "style"):
             self._skip += 1
+        elif tag == "br":
+            self._current.append(" ")
+        elif tag in _BLOCK_TAGS:
+            self.flush()
 
     def handle_endtag(self, tag: str) -> None:
         if tag in ("script", "style") and self._skip:
             self._skip -= 1
+        elif tag in _BLOCK_TAGS:
+            self.flush()
 
     def handle_data(self, data: str) -> None:
         if not self._skip:
             self.chunks.append(data)
+            self._current.append(data)
+
+
+def _extract(html_text: str) -> _TextExtractor:
+    parser = _TextExtractor()
+    parser.feed(html_text)
+    parser.close()
+    parser.flush()
+    return parser
 
 
 def html_to_text(html_text: str) -> str:
     """Visible text of an HTML page with whitespace collapsed to single spaces."""
-    parser = _TextExtractor()
-    parser.feed(html_text)
-    parser.close()
-    return re.sub(r"\s+", " ", " ".join(parser.chunks)).strip()
+    return re.sub(r"\s+", " ", " ".join(_extract(html_text).chunks)).strip()
 
 
 @dataclass(frozen=True, slots=True)
 class LibraryNotes:
-    """Statements extracted from ``data_library.html`` that bear on the frozen release."""
+    """Statements extracted from ``data_library.html`` that bear on the frozen release.
+
+    The FIZ/CIZ and revision statements are whole paragraphs (whitespace-collapsed), never
+    fragments cut at punctuation: "(FIZ)" appears in the middle of sentences.
+    """
 
     missing_codes: tuple[float, ...] | None
-    fiz_ciz_sentences: tuple[str, ...]
-    revision_sentences: tuple[str, ...]
+    fiz_ciz_paragraphs: tuple[str, ...]
+    revision_paragraphs: tuple[str, ...]
 
 
 def extract_library_notes(html_text: str) -> LibraryNotes:
-    """Missing-code sentence, FIZ/CIZ sentences and revision sentences of the library page."""
-    text = html_to_text(html_text)
-    sentences = re.split(r"(?<=[.)])\s+", text)
-    fiz_ciz = tuple(s for s in sentences if "FIZ" in s or "CIZ" in s)
+    """Missing-code sentence, full FIZ/CIZ paragraph(s) and revision paragraph(s) of the page."""
+    parsed = _extract(html_text)
+    text = re.sub(r"\s+", " ", " ".join(parsed.chunks)).strip()
+    fiz_ciz = tuple(
+        para for para in parsed.paragraphs if re.search(r"\b(?:FIZ|CIZ)\b", para) is not None
+    )
     revision = tuple(
-        s for s in sentences if "Historical returns can change" in s or "reconstruct the full" in s
+        para
+        for para in parsed.paragraphs
+        if "Historical returns can change" in para or "reconstruct the full" in para
     )
     return LibraryNotes(
         missing_codes=parse_missing_codes(text),
-        fiz_ciz_sentences=fiz_ciz,
-        revision_sentences=revision,
+        fiz_ciz_paragraphs=fiz_ciz,
+        revision_paragraphs=revision,
     )
 
 
@@ -497,7 +637,7 @@ def _split_blocks(
     return preamble, blocks, [*loose, *buffer]
 
 
-def _classify(title: str, index: int) -> tuple[UnitKind, Frequency | None]:
+def _classify(title: str, index: int) -> tuple[UnitKind, Frequency | None, SeriesConvention]:
     normalized = _normalize_title(title)
     if normalized == "" and index != 0:
         raise ParseError(f"block {index}: untitled block after the first block")
@@ -517,7 +657,7 @@ def _build_block(
     seen_slugs: set[str],
 ) -> FrenchBlock:
     title = " ".join(raw.title_lines)
-    unit_kind, expected_freq = _classify(title, index)
+    unit_kind, expected_freq, convention = _classify(title, index)
     header_fields = [f.strip() for f in raw.header.split(",")]
     if header_fields[0] != "":
         raise ParseError(f"line {raw.header_line}: header must start with an empty first field")
@@ -528,11 +668,10 @@ def _build_block(
         raise ParseError(f"line {raw.header_line}: block {title!r} has no data rows")
 
     ragged_allowed = _normalize_title(title) in _RAGGED_ALLOWED_TITLES
-    width = max(len(tokens) for _, _, tokens in raw.rows)
-    if not ragged_allowed:
-        width = len(columns)
-    extra_columns = tuple(f"unnamed_{k}" for k in range(len(columns) + 1, width + 1))
-    all_columns = (*columns, *extra_columns)
+    widths = {len(tokens) for _, _, tokens in raw.rows}
+    # A ragged block is quarantined: no header-derived names, raw positional fields only.
+    quarantined = ragged_allowed and widths != {len(columns)}
+    all_columns = tuple(f"field_{k}" for k in range(1, max(widths) + 1)) if quarantined else columns
     histogram: dict[int, int] = {}
 
     freq: Frequency | None = None
@@ -593,13 +732,23 @@ def _build_block(
         ]
     frame = pl.DataFrame(data, schema=schema)
 
+    if quarantined:
+        convention = SeriesConvention.UNSPECIFIED  # an unmapped block is never RF-adjustable
     unit_frame: UnitFrame
     if unit_kind == "return_percent":
-        unit_frame = percent_to_decimal(mark_percent(frame, all_columns))  # the one conversion
+        # the one conversion
+        unit_frame = percent_to_decimal(mark_percent(frame, all_columns, convention))
     elif unit_kind == "count":
-        unit_frame = UnitFrame(frame=frame, unit=ValueUnit.COUNT, value_columns=all_columns)
+        unit_frame = UnitFrame(
+            frame=frame, unit=ValueUnit.COUNT, value_columns=all_columns, convention=convention
+        )
     else:
-        unit_frame = UnitFrame(frame=frame, unit=ValueUnit.UNSPECIFIED, value_columns=all_columns)
+        unit_frame = UnitFrame(
+            frame=frame,
+            unit=ValueUnit.UNSPECIFIED,
+            value_columns=all_columns,
+            convention=convention,
+        )
 
     missing = pl.DataFrame(
         {
@@ -625,11 +774,13 @@ def _build_block(
     if freq == "monthly":
         gap_count = (last_ordinal - first_ordinal + 1) - len(keys)
     anomaly: str | None = None
-    if extra_columns or len({n for n in histogram if n != len(columns)}) > 0:
+    if quarantined:
         anomaly = (
             f"data rows have {sorted(histogram)} fields but the header names {len(columns)} "
-            f"columns; fields beyond the header are kept as {list(extra_columns)} (meaning "
-            "unknown, do not use without review); absent trailing fields are null with reason "
+            "columns; the mapping of fields to header names is UNKNOWN upstream (see "
+            "specs/wp5_design.md section 2.1), so only the raw positional columns "
+            f"{all_columns[0]}..{all_columns[-1]} are kept and name-based access is refused "
+            "unless allow_quarantined=True; absent trailing fields are null with reason "
             "schema_error"
         )
     return FrenchBlock(
@@ -638,15 +789,15 @@ def _build_block(
         slug=slug,
         frequency=freq,
         unit_kind=unit_kind,
-        columns=columns,
-        values=unit_frame,
+        columns=all_columns,
+        header_columns=columns,
+        unit_frame=unit_frame,
         missing=missing,
         header_line=raw.header_line,
         first_key=keys[0],
         last_key=keys[-1],
         row_count=len(keys),
         gap_count=gap_count,
-        extra_columns=extra_columns,
         field_count_histogram=tuple(sorted(histogram.items())),
         layout_anomaly=anomaly,
     )
@@ -751,30 +902,9 @@ def parse_french_zip(
     Raises:
         ParseError: bad ZIP, wrong member layout, oversize member, or any CSV deviation.
     """
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(zip_bytes))
-    except zipfile.BadZipFile:
-        raise ParseError(f"{spec.zip_name}: not a ZIP archive") from None
-    with archive:
-        infos = archive.infolist()
-        if len(infos) != 1:
-            raise ParseError(f"{spec.zip_name}: expected exactly one member, found {len(infos)}")
-        info = infos[0]
-        name = info.filename
-        if name != spec.csv_name or "/" in name or "\\" in name or ".." in name:
-            raise ParseError(
-                f"{spec.zip_name}: unexpected member name {name!r}, expected {spec.csv_name!r}"
-            )
-        if info.file_size > MAX_UNCOMPRESSED_BYTES:
-            raise ParseError(f"{spec.zip_name}: member declares {info.file_size} bytes, too large")
-        with archive.open(info) as member:
-            raw = member.read(MAX_UNCOMPRESSED_BYTES + 1)
-    if len(raw) > MAX_UNCOMPRESSED_BYTES:
-        raise ParseError(f"{spec.zip_name}: member exceeds {MAX_UNCOMPRESSED_BYTES} bytes")
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        raise ParseError(f"{spec.zip_name}: member is not valid UTF-8/ASCII text") from None
+    text = read_single_member_text(
+        zip_bytes, spec.csv_name, spec.zip_name, max_bytes=MAX_UNCOMPRESSED_BYTES
+    )
     parsed = parse_french_csv(
         text,
         zip_name=spec.zip_name,
@@ -816,6 +946,20 @@ def _last_segment(url: str) -> str:
     return urlsplit(url).path.rsplit("/", 1)[-1]
 
 
+def _library_coverage(notes: LibraryNotes, response: HttpResponse) -> str:
+    """Coverage note of the library page: the full FIZ/CIZ and revision paragraphs and the
+    transfer facts (final URL, ETag, Last-Modified)."""
+    parts = ["not applicable: documentation page (not a data series)"]
+    for label, paragraphs in (
+        ("FIZ/CIZ paragraph", notes.fiz_ciz_paragraphs),
+        ("revision paragraph", notes.revision_paragraphs),
+    ):
+        for number, paragraph in enumerate(paragraphs, start=1):
+            parts.append(f"{label} {number} (full text): {paragraph}")
+    parts.append(response.transfer_note())
+    return "; ".join(parts)
+
+
 def acquire_french(
     store: SnapshotStore,
     client: HttpClient,
@@ -830,8 +974,8 @@ def acquire_french(
     """
     items: list[FrenchItem] = []
 
-    def ingest_html(url: str) -> tuple[bytes, SourceSnapshot]:
-        response = client.get(url)
+    def ingest_html(url: str, coverage: Callable[[HttpResponse], str]) -> HttpResponse:
+        response = client.get(url, allowed_hosts=FRENCH_ALLOWED_HOSTS)
         fetched = now()
         snapshot = store.ingest_file(
             "french",
@@ -841,20 +985,38 @@ def acquire_french(
             schema_version=SCHEMA_VERSION_HTML,
             license_note=FRENCH_LICENSE_NOTE,
             adapter_commit=adapter_commit,
-            coverage_note="not applicable: documentation page (not a data series)",
+            coverage_note=coverage(response),
             original_filename=_last_segment(url),
             row_count=None,
         )
         items.append(FrenchItem("html", _last_segment(url), snapshot, None))
-        return response.content, snapshot
+        return response
 
-    library_bytes, _ = ingest_html(DATA_LIBRARY_URL)
-    library_html = library_bytes.decode("utf-8", errors="replace")
+    def page_note(response: HttpResponse) -> str:
+        return f"not applicable: documentation page (not a data series); {response.transfer_note()}"
+
+    # The library page's own coverage note carries the FIZ/CIZ paragraphs, which are only known
+    # after the page is read; parse first, ingest with the finished note.
+    library_response = client.get(DATA_LIBRARY_URL, allowed_hosts=FRENCH_ALLOWED_HOSTS)
+    library_html = library_response.content.decode("utf-8", errors="replace")
     notes = extract_library_notes(library_html)
+    library_snapshot = store.ingest_file(
+        "french",
+        library_response.content,
+        url=DATA_LIBRARY_URL,
+        fetched_at_utc=now(),
+        schema_version=SCHEMA_VERSION_HTML,
+        license_note=FRENCH_LICENSE_NOTE,
+        adapter_commit=adapter_commit,
+        coverage_note=_library_coverage(notes, library_response),
+        original_filename=_last_segment(DATA_LIBRARY_URL),
+        row_count=None,
+    )
+    items.append(FrenchItem("html", _last_segment(DATA_LIBRARY_URL), library_snapshot, None))
     detail_urls = discover_detail_urls(library_html, tuple(s.zip_name for s in FRENCH_FILES))
 
     for spec in FRENCH_FILES:
-        response = client.get(spec.url)
+        response = client.get(spec.url, allowed_hosts=FRENCH_ALLOWED_HOSTS)
         fetched = now()
         try:
             parsed = parse_french_zip(
@@ -869,7 +1031,10 @@ def acquire_french(
                 schema_version=SCHEMA_VERSION_ZIP,
                 license_note=FRENCH_LICENSE_NOTE,
                 adapter_commit=adapter_commit,
-                coverage_note=f"PARSE FAILED: {type(exc).__name__}: {exc}; coverage not measured",
+                coverage_note=(
+                    f"PARSE FAILED: {type(exc).__name__}: {exc}; coverage not measured; "
+                    f"{response.transfer_note()}"
+                ),
                 original_filename=spec.zip_name,
                 row_count=None,
             )
@@ -882,7 +1047,7 @@ def acquire_french(
             schema_version=SCHEMA_VERSION_ZIP,
             license_note=FRENCH_LICENSE_NOTE,
             adapter_commit=adapter_commit,
-            coverage_note=parsed.coverage_note(),
+            coverage_note=f"{parsed.coverage_note()}; {response.transfer_note()}",
             original_filename=spec.zip_name,
             row_count=parsed.row_count,
         )
@@ -890,5 +1055,5 @@ def acquire_french(
         items.append(FrenchItem("zip", spec.zip_name, snapshot, parsed))
 
     for url in detail_urls.values():
-        ingest_html(url)
+        ingest_html(url, page_note)
     return FrenchAcquisition(items=tuple(items), library_notes=notes, detail_urls=detail_urls)

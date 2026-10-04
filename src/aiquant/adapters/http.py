@@ -1,35 +1,39 @@
 """Shared HTTP client for the data adapters: identifying User-Agent, bounded retry/backoff,
-minimum-interval rate limiting, and no logging of query strings or headers.
+minimum-interval rate limiting, https-only redirects restricted to a per-call host allow-list,
+a response-size cap, a total per-request deadline, and no logging of query strings or headers.
 
 Guide basis: [G p.5] ("Use an identifying User-Agent, rate-limited requests and retry/backoff
 consistent with SEC access guidance"). Design: ``specs/wp5_design.md`` section 4.1.
 
-The defaults of :class:`HttpClientConfig` are engineering politeness defaults, not research
-thresholds, and are listed in the design document. A caller with its own published limit (SEC,
-SimFin) must set ``min_interval_s`` explicitly from that vendor's guidance.
+The defaults of :class:`HttpClientConfig` are engineering defaults, not research thresholds, and
+are listed in the design document and the decision log. A caller with its own published limit
+(SEC, SimFin) must set ``min_interval_s`` explicitly from that vendor's guidance.
 """
 
 from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Final, Self
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from aiquant.adapters.errors import AdapterError
 
 __all__ = [
+    "DeadlineExceededError",
     "HttpClient",
     "HttpClientConfig",
     "HttpError",
     "HttpResponse",
     "HttpStatusError",
     "RateLimiter",
+    "RedirectRefusedError",
+    "ResponseTooLargeError",
     "RetryExhaustedError",
     "backoff_delays",
     "safe_url",
@@ -41,6 +45,10 @@ _RETRYABLE_STATUS_MAX: Final = 599
 _TOO_MANY_REQUESTS: Final = 429
 _SERVICE_UNAVAILABLE: Final = 503
 _MAX_REDIRECTS: Final = 5
+_MAX_RESPONSE_BYTES: Final = 256 * 1024 * 1024
+_TOTAL_DEADLINE_S: Final = 600.0
+_REDIRECT_STATUSES: Final = frozenset({301, 302, 303, 307, 308})
+_HTTPS_PORT: Final = 443
 
 
 def _quiet_third_party_loggers() -> None:
@@ -67,6 +75,19 @@ class HttpStatusError(HttpError):
         super().__init__(f"HTTP {status_code} for {url_safe}")
         self.status_code = status_code
         self.url_safe = url_safe
+
+
+class RedirectRefusedError(HttpError):
+    """A request or redirect target is not https, has user-info or a non-default port, or its
+    host is not in the caller's allow-list."""
+
+
+class ResponseTooLargeError(HttpError):
+    """The response body is larger than ``max_response_bytes`` (declared or actual)."""
+
+
+class DeadlineExceededError(HttpError):
+    """The total time budget of one request (redirects, retries, backoff, body) ran out."""
 
 
 class RetryExhaustedError(HttpError):
@@ -103,6 +124,9 @@ class HttpClientConfig:
     backoff_factor: float = 2.0
     backoff_max_s: float = 30.0
     min_interval_s: float = 1.0
+    max_redirects: int = _MAX_REDIRECTS
+    max_response_bytes: int = _MAX_RESPONSE_BYTES
+    total_deadline_s: float = _TOTAL_DEADLINE_S
 
     def __post_init__(self) -> None:
         if not isinstance(self.user_agent, str):
@@ -121,6 +145,12 @@ class HttpClientConfig:
             raise ValueError("backoff_factor must be >= 1")
         if self.min_interval_s < 0:
             raise ValueError("min_interval_s must be >= 0")
+        if isinstance(self.max_redirects, bool) or self.max_redirects < 0:
+            raise ValueError("max_redirects must be an int >= 0")
+        if isinstance(self.max_response_bytes, bool) or self.max_response_bytes < 1:
+            raise ValueError("max_response_bytes must be an int >= 1")
+        if self.total_deadline_s <= 0:
+            raise ValueError("total_deadline_s must be > 0")
 
 
 def backoff_delays(config: HttpClientConfig) -> list[float]:
@@ -164,15 +194,33 @@ class RateLimiter:
 
 @dataclass(frozen=True, slots=True)
 class HttpResponse:
-    """A successful response. Only an allow-list of headers is kept (never cookies)."""
+    """A successful response. Only an allow-list of headers is kept (never cookies).
+
+    ``url`` is the requested URL and ``final_url`` the URL after redirects, both reduced by
+    :func:`safe_url` (no query string, fragment or user-info).
+    """
 
     url: str
+    final_url: str
     status_code: int
     content: bytes
     content_type: str | None
     content_disposition: str | None
     last_modified: str | None
     etag: str | None
+
+    def transfer_note(self) -> str:
+        """``final_url=...; etag=...; last_modified=...`` (only the headers that were present).
+
+        Adapters append this to the snapshot coverage note so the evidence of where and which
+        revision a file came from is stored with it.
+        """
+        parts = [f"final_url={self.final_url}"]
+        if self.etag is not None:
+            parts.append(f"etag={self.etag}")
+        if self.last_modified is not None:
+            parts.append(f"last_modified={self.last_modified}")
+        return "; ".join(parts)
 
 
 def _is_retryable_status(status_code: int) -> bool:
@@ -191,7 +239,13 @@ def _retry_after_s(headers: Mapping[str, str], status_code: int) -> float | None
 
 
 class HttpClient:
-    """Synchronous GET client with identification, rate limiting and bounded retries."""
+    """Synchronous GET client with identification, rate limiting and bounded retries.
+
+    Redirects are followed by this class (not by httpx) so that every hop can be checked: the
+    target must be ``https`` without user-info on the default port and its host must be in the
+    allow-list the caller passes to :meth:`get`. Without an allow-list only the host of the
+    requested URL is allowed.
+    """
 
     def __init__(
         self,
@@ -204,12 +258,12 @@ class HttpClient:
         _quiet_third_party_loggers()
         self._config = config
         self._sleep = sleep
+        self._monotonic = monotonic
         self._limiter = RateLimiter(config.min_interval_s, monotonic=monotonic, sleep=sleep)
         self._client = httpx.Client(
             headers={"User-Agent": config.user_agent},
             timeout=httpx.Timeout(config.timeout_s),
-            follow_redirects=True,
-            max_redirects=_MAX_REDIRECTS,
+            follow_redirects=False,
             transport=transport,
         )
 
@@ -233,21 +287,112 @@ class HttpClient:
     ) -> None:
         self.close()
 
-    def get(self, url: str) -> HttpResponse:
+    def _check_deadline(self, start: float, shown: str) -> None:
+        if self._monotonic() - start > self._config.total_deadline_s:
+            raise DeadlineExceededError(
+                f"total deadline of {self._config.total_deadline_s} s exceeded for {shown}"
+            )
+
+    @staticmethod
+    def _check_target(target: str, hosts: frozenset[str], shown: str) -> None:
+        parts = urlsplit(target)
+        try:
+            port = parts.port
+        except ValueError:
+            raise RedirectRefusedError(f"invalid redirect port from {shown}") from None
+        host = (parts.hostname or "").lower()
+        if parts.scheme != "https":
+            raise RedirectRefusedError(f"non-https redirect refused from {shown}")
+        if parts.username is not None or parts.password is not None:
+            raise RedirectRefusedError(f"redirect with user-info refused from {shown}")
+        if port not in (None, _HTTPS_PORT):
+            raise RedirectRefusedError(f"redirect to a non-default port refused from {shown}")
+        if host not in hosts:
+            raise RedirectRefusedError(
+                f"redirect to host {host!r} refused (not in the allow-list) from {shown}"
+            )
+
+    def _fetch_once(
+        self, url: str, hosts: frozenset[str], start: float, shown: str
+    ) -> tuple[httpx.Response, bytes | None, str]:
+        """One attempt: follow checked redirects, read the body of a 2xx under the size cap.
+
+        Returns ``(response, body, final_url)``; ``body`` is ``None`` for a non-2xx status.
+        """
+        current = url
+        for _hop in range(self._config.max_redirects + 1):
+            self._check_deadline(start, shown)
+            response = self._client.send(self._client.build_request("GET", current), stream=True)
+            try:
+                status = response.status_code
+                if status in _REDIRECT_STATUSES:
+                    location = response.headers.get("location")
+                    if location is None:
+                        raise RedirectRefusedError(f"redirect without Location from {shown}")
+                    target = urljoin(current, location)
+                    self._check_target(target, hosts, shown)
+                    current = target
+                    continue
+                if not 200 <= status < 300:
+                    return response, None, current
+                declared = response.headers.get("content-length", "")
+                if declared.strip().isdigit() and int(declared) > self._config.max_response_bytes:
+                    raise ResponseTooLargeError(
+                        f"declared size {declared} bytes exceeds the "
+                        f"{self._config.max_response_bytes}-byte cap for {shown}"
+                    )
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in response.iter_bytes():
+                    total += len(chunk)
+                    if total > self._config.max_response_bytes:
+                        raise ResponseTooLargeError(
+                            f"body exceeds the {self._config.max_response_bytes}-byte cap "
+                            f"for {shown}"
+                        )
+                    self._check_deadline(start, shown)
+                    chunks.append(chunk)
+                return response, b"".join(chunks), current
+            finally:
+                response.close()
+        raise HttpError(f"too many redirects ({self._config.max_redirects}) for {shown}")
+
+    def get(self, url: str, *, allowed_hosts: Collection[str] | None = None) -> HttpResponse:
         """GET ``url`` (query string allowed, never logged).
+
+        Args:
+            url: The https URL to fetch.
+            allowed_hosts: Host names the request and every redirect target may use. ``None``
+                means only the host of ``url``.
 
         Raises:
             HttpStatusError: a non-retryable status (4xx other than 429).
             RetryExhaustedError: every attempt hit a retryable condition.
+            RedirectRefusedError: plain http, or a redirect to a refused scheme or host.
+            ResponseTooLargeError: the body is above ``max_response_bytes``.
+            DeadlineExceededError: ``total_deadline_s`` ran out.
         """
         shown = safe_url(url)
+        start = self._monotonic()
+        initial = urlsplit(url)
+        if initial.scheme == "http":
+            raise RedirectRefusedError(f"plain http refused for {shown}")
+        initial_host = (initial.hostname or "").lower()
+        hosts = (
+            frozenset({initial_host})
+            if allowed_hosts is None
+            else frozenset(h.lower() for h in allowed_hosts)
+        )
+        if initial_host not in hosts:
+            raise RedirectRefusedError(f"host {initial_host!r} is not in the allow-list")
         delays = backoff_delays(self._config)
         last_reason = "no attempt made"
         for attempt in range(1, self._config.max_attempts + 1):
+            self._check_deadline(start, shown)
             self._limiter.wait()
             retry_after: float | None = None
             try:
-                response = self._client.get(url)
+                response, body, final = self._fetch_once(url, hosts, start, shown)
             except (
                 httpx.UnsupportedProtocol,
                 httpx.TooManyRedirects,
@@ -266,12 +411,13 @@ class HttpClient:
                 )
             else:
                 status = response.status_code
-                if 200 <= status < 300:
-                    _LOG.info("GET %s -> %d (%d bytes)", shown, status, len(response.content))
+                if body is not None:
+                    _LOG.info("GET %s -> %d (%d bytes)", shown, status, len(body))
                     return HttpResponse(
                         url=shown,
+                        final_url=safe_url(final),
                         status_code=status,
-                        content=response.content,
+                        content=body,
                         content_type=response.headers.get("content-type"),
                         content_disposition=response.headers.get("content-disposition"),
                         last_modified=response.headers.get("last-modified"),

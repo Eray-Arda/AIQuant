@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import re
 import zipfile
 from collections.abc import Callable
 from datetime import date
@@ -12,9 +14,11 @@ from types import ModuleType
 import httpx
 import pytest
 
+from aiquant.adapters import jkp
 from aiquant.adapters.errors import NotPubliclyAvailableError, ParseError, UnitsError
-from aiquant.adapters.http import HttpClient
+from aiquant.adapters.http import HttpClient, RedirectRefusedError
 from aiquant.adapters.jkp import (
+    JKP_ALLOWED_HOSTS,
     JKP_AVAILABILITY_URL,
     JKP_DATA_PAGE_URL,
     JKP_DOCUMENTATION_URL,
@@ -269,3 +273,120 @@ def test_parse_failure_keeps_downloaded_bytes(
     kept = [s for s in store.registry.list_snapshots("jkp") if s.url == url]
     assert len(kept) == 1
     assert kept[0].coverage.startswith("PARSE FAILED")
+
+
+# ------------------------------------------------------------------ pins, hosts, zip hardening (F6)
+
+
+def test_factor_details_url_is_pinned_to_a_commit_sha_not_a_branch() -> None:
+    assert re.fullmatch(
+        r"https://raw\.githubusercontent\.com/bkelly-lab/jkp-data/[0-9a-f]{40}/"
+        r"src/jkp/data/resources/factor_details\.xlsx",
+        JKP_FACTOR_DETAILS_URL,
+    )
+    assert "/main/" not in JKP_FACTOR_DETAILS_URL
+    assert jkp.JKP_FACTOR_DETAILS_COMMIT == "666e8960ed81a664f1e9f189f92925ab2eeffcd5"
+    assert jkp.JKP_FACTOR_DETAILS_COMMIT in JKP_FACTOR_DETAILS_URL
+
+
+def test_allowed_hosts_are_the_observed_ones() -> None:
+    assert {
+        "jkpfactors.com",
+        "jkpfactors-data.s3.amazonaws.com",
+        "raw.githubusercontent.com",
+    } == JKP_ALLOWED_HOSTS
+    for url in (JKP_AVAILABILITY_URL, JKP_DATA_PAGE_URL, JKP_DOCUMENTATION_URL):
+        assert url.split("/")[2] in JKP_ALLOWED_HOSTS
+    assert JKP_FACTOR_DETAILS_URL.split("/")[2] in JKP_ALLOWED_HOSTS
+
+
+def test_acquisition_refuses_a_redirect_off_the_allow_list(
+    syn: ModuleType, store: SnapshotStore, make_client: Callable[..., HttpClient]
+) -> None:
+    site = _site(syn)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == JKP_DOCUMENTATION_URL:
+            return httpx.Response(302, headers={"Location": "https://evil.test/Documentation.pdf"})
+        body = site.get(url)
+        return httpx.Response(200, content=body) if body is not None else httpx.Response(404)
+
+    with pytest.raises(RedirectRefusedError, match="allow-list"):
+        acquire_jkp(store, make_client(handler), adapter_commit=COMMIT, now=fixed_now)
+
+
+def test_oversize_zip_member_is_refused_like_the_french_adapter(
+    syn: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = syn.jkp_zip("value", "theme")
+    monkeypatch.setattr(jkp, "MAX_UNCOMPRESSED_BYTES", 10)
+    with pytest.raises(ParseError, match="too large"):
+        _parse(payload, "value", "theme")
+
+
+def _deflated_zip(member: str, data: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(member, data)
+    return buffer.getvalue()
+
+
+def test_corrupt_deflate_stream_becomes_parse_error(syn: ModuleType) -> None:
+    member = "[usa]_[value]_[monthly]_[vw_cap].csv"
+    good = _deflated_zip(member, syn.jkp_csv("value", "theme").encode() * 50)
+    start = 30 + len(member)  # local header + name; compressed data follows
+    corrupt = good[:start] + b"\xff" * 12 + good[start + 12 :]
+    with pytest.raises(ParseError):
+        _parse(corrupt, "value", "theme")
+
+
+def test_truncated_zip_and_non_utf8_member_become_parse_errors(syn: ModuleType) -> None:
+    good = syn.jkp_zip("value", "theme")
+    with pytest.raises(ParseError, match="not a ZIP"):
+        _parse(good[: len(good) // 2], "value", "theme")
+    bad_text = syn.make_zip("[usa]_[value]_[monthly]_[vw_cap].csv", "x")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("[usa]_[value]_[monthly]_[vw_cap].csv", b"location,\xff\xfe\n")
+    assert bad_text != buffer.getvalue()
+    with pytest.raises(ParseError, match="UTF-8"):
+        _parse(buffer.getvalue(), "value", "theme")
+
+
+def test_oversize_csv_field_and_infinite_count_become_parse_errors(syn: ModuleType) -> None:
+    member = "[usa]_[value]_[monthly]_[vw_cap].csv"
+    header = "location,name,freq,weighting,n_factors,date,ret\n"
+    huge = header + "usa,value,monthly,vw_cap,1,2098-01-30," + "1" * 200_000 + "\n"
+    with pytest.raises(ParseError, match="malformed CSV"):
+        _parse(syn.make_zip(member, huge), "value", "theme")
+    inf_count = header + "usa,value,monthly,vw_cap,inf,2098-01-30,0.01\n"
+    with pytest.raises(ParseError, match="non-numeric n_factors"):
+        _parse(syn.make_zip(member, inf_count), "value", "theme")
+
+
+def test_acquisition_records_final_url_etag_and_units_basis(
+    syn: ModuleType, store: SnapshotStore, make_client: Callable[..., HttpClient]
+) -> None:
+    site = _site(syn)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = site.get(str(request.url))
+        if body is None:
+            return httpx.Response(404)
+        return httpx.Response(
+            200,
+            content=body,
+            headers={"ETag": '"abc"', "Last-Modified": "Tue, 04 Aug 2026 05:30:14 GMT"},
+        )
+
+    result = acquire_jkp(store, make_client(handler), adapter_commit=COMMIT, now=fixed_now)
+    for item in result.items:
+        coverage = item.snapshot.coverage
+        assert f"final_url={item.snapshot.url.split('?')[0]}" in coverage
+        assert 'etag="abc"' in coverage
+        assert "last_modified=Tue, 04 Aug 2026 05:30:14 GMT" in coverage
+    series = next(i for i in result.items if i.series is not None)
+    assert "corr 0.964, slope 0.959 vs French Mom" in series.snapshot.coverage
+    assert "not explicitly documented" in series.snapshot.coverage
+    assert "inferred from magnitude" not in series.snapshot.coverage
