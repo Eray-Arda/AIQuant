@@ -110,14 +110,14 @@ Source column: a [G] page, or the exact label **proposed default - needs sign-of
 | H02 | Future-dependent decisions allowed (ENGINE PASS) | 0 (zero) | [G p.12] | WP7, WP13 | planned |
 | H03 | Prior raw close minimum for the liquid diagnostic screen | >= $5 | [G p.9] ("suggested") | WP8 | planned (freeze in spec) |
 | H04 | Trailing median dollar volume minimum | >= $1 million over trailing 60 sessions, completed sessions only | [G p.9] ("suggested") | WP8 | planned (freeze in spec) |
-| H05 | Valid-history requirement, momentum | "12 months of valid history"; meaning not defined in [G] | [G p.9] for the number; meaning is sign-off item (e) | WP8, WP9 | UNRESOLVED (meaning) |
+| H05 | Valid-history requirement, momentum | "12 months of valid history"; meaning not defined in [G] | [G p.9] for the number; meaning is sign-off item (e) | WP8, WP9 | frozen: all 11 returns t-12..t-2 valid (D31) |
 | H06 | Valid-history requirement, low volatility | 252 sessions | [G p.9, 10] | WP8, WP10 | planned |
 | H07 | Low-vol minimum valid observations | 240 | [G p.10] | WP10 | planned |
 | H08 | Low-vol lookback and annualization | 252 sessions; multiplier sqrt(252) | [G p.10] | WP10 | planned |
 | H09 | Low-vol maximum gap | "a specified maximum gap"; value not specified in [G] | sign-off item (b): proposed default - needs sign-off | WP8, WP10 | UNRESOLVED |
 | H10 | Momentum formation window | returns k = t-12 through t-2 (eleven returns), skip t-1 | [G p.10] | WP9 | planned |
 | H11 | Extreme-leg size | bottom/top 20% | [G p.9] | WP8 | planned |
-| H12 | Integer allocation rule for the 20% legs | not specified in [G] ("documented integer allocation rule") | sign-off item (a): proposed default - needs sign-off | WP8 | UNRESOLVED |
+| H12 | Integer allocation rule for the 20% legs | not specified in [G] ("documented integer allocation rule") | sign-off item (a): proposed default - needs sign-off | WP8 | frozen: floor(0.2*N) per leg (D32) |
 | H13 | Minimum names total / per extreme leg, else rebalance unavailable | 100 total / 20 per leg | [G p.9] | WP8 | planned |
 | H14 | Funded research portfolio weights and gross exposure | +0.5 / -0.5 of starting equity, gross 1 | [G p.9] | WP3, WP12 | planned |
 | H15 | Economic factor spread gross exposure | 2 (unit long minus unit short) | [G p.9] | WP3, WP12 | planned |

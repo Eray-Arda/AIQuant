@@ -1,6 +1,6 @@
 # WP9 momentum conventions (assumed by the hand fixtures)
 
-Status: DRAFT v1, PROPOSED, NOT SIGNED OFF. Several rules below are labelled **PROPOSED DEFAULT (needs user sign-off)** or **UNRESOLVED**.
+Status: v1 — P3, P4 and P5 APPROVED by the user on 2026-10-04 (docs/decision_log.md D31-D33). Remaining PROPOSED DEFAULTs (P1, P2, P6-P9) and UNRESOLVED items still need sign-off.
 Until the user signs them off (plan WP8 items (a) and (e), plus the extra items P5, P7 and P8 below), every expected value in
 `tests/fixtures/hand/wp9/` is CONDITIONAL on those defaults. Each fixture names the defaults it depends on in its `conditional_on` field.
 Author: `quant-fixture-author` (independent oracle role, [G p.34]). Fixtures: `tests/fixtures/hand/wp9/` (layout in `SCHEMA.md` there).
