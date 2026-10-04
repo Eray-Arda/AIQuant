@@ -1,0 +1,176 @@
+# WP3 hand-fixture schema (`schema_version: 1`)
+
+Purpose: a builder can implement a loader and a comparison harness for the files in this directory without guessing.
+Accounting rules are in `specs/wp3_conventions.md` (conventions `C01` to `C22`). This file defines the data layout only.
+
+Files: `NN_name.yaml` (one scenario each: `01` to `13`, plus `05b` and `07b`), `verify_derivations.py` (independent self-check, stdlib + PyYAML),
+`MANIFEST.sha256` (SHA-256 of each fixture, to detect accidental edits). Fixtures are generated once and must not be edited by hand.
+A fixture changes only through a documented re-derivation by `quant-fixture-author` (see `docs/decision_log.md` rules in the plan).
+
+## 1. Encoding rules
+
+- UTF-8 YAML 1.1, safe subset only: mappings, sequences, strings, booleans, `null`, numbers. No anchors, tags or timestamps.
+- **Dates and times are quoted strings** `"YYYY-MM-DD"` (do not let the loader build `date` objects). All dates are 2024 NYSE sessions.
+- **Numbers** are plain decimal literals, never in exponent form: integers (`1000`) or decimals (`0.0495`, `-13.26`). Load them as exact decimals
+  (`Decimal(text)` or `Fraction(text)`) for exact comparison. `yaml.safe_load` turns them into Python floats, which is acceptable only when
+  comparing with the tolerance in section 6. `verify_derivations.py` shows an exact-`Fraction` loader.
+- **Computed quantities** (everything in `expected` that the engine must reproduce, except the plain echo fields listed below) are mappings
+  `{value: <number>, derivation: "<string>"}`. Rounded ones add `rounded: true` and `exact_fraction: "<p>/<q>"`.
+  - `derivation` has the form `<expression> = <result>`. The expression uses only numbers, `+ - * / ( )` and `abs( )`. Text in `[square brackets]`
+    inside the expression is a label naming the earlier quantity the number came from (it is ignored when evaluating). A negative number substituted from an earlier
+    quantity is written in parentheses. Evaluate the expression with exact fractions and it must equal `value`.
+  - Rounded values (`rounded: true`): the exact result is not a finite decimal. `value` is the exact result rounded (half-even) to **15 significant digits**; the
+    derivation ends `= <rounded value> (rounded to 15 s.f.; exact p/q)`, and `exact_fraction` repeats `p/q`, so a Decimal or Fraction engine can compare against the exact number.
+  - Everything else is exact: the decimal in `value` is the exact result.
+- **Plain echo fields** (a number written without derivation because it is an input echoed for readability): `ratio_new_shares_per_old`,
+  `amount_per_share`, `proceeds_per_share`, `recovery_fraction`, `target_weight`, `fill_price`, `close_price`, `price_used`, `valuation_price`,
+  `valuation_price_before`, `last_valid_price`, `price_start`, `price_end`, `dividend_per_share`. The verifier checks the open/close/fill echoes against `inputs`.
+  (`valuation_price_after` in a split event and `scenarios.*.position_value` etc. are computed and carry derivations.)
+- Missing data is `null` plus a reason code, never `0` ([G p.7]).
+- Key order inside mappings is not significant. Event order inside `expected.events` is significant.
+
+## 2. Top-level keys
+
+| key | type | meaning |
+|---|---|---|
+| `schema_version` | int | always `1` |
+| `scenario` | string | equals the file name without `.yaml` |
+| `description` | string | what the scenario shows and why |
+| `guide_refs` | list of string | `"G p.N"` references to the Implementation Guide pages |
+| `conventions_used` | list of string | ids `C01`..`C22` from `specs/wp3_conventions.md` |
+| `labels` | list of string, optional | result labels: `cost_scenario` (11), `FUNDED_RESEARCH_PORTFOLIO` (09), `ECONOMIC_FACTOR_SPREAD` (10). The engine must output these labels with the result |
+| `inputs` | mapping | everything the engine receives (section 3) |
+| `expected` | mapping | what the engine must produce (sections 4 and 5) |
+
+## 3. `inputs`
+
+| key | type | meaning |
+|---|---|---|
+| `currency` | string | `"USD"` only |
+| `starting_cash` | number | cash before the first session; equity before the first session |
+| `cost_rate` | `{fee, half_spread, slippage, total}` | fractions of filled notional; `total = fee + half_spread + slippage` is the rate charged (C05) |
+| `borrow_rate_daily` | number | daily borrow rate per listed session on short notional (C17); 0 when unused |
+| `cash_rate_daily` | number | must be 0 (C16) |
+| `portfolio_label` | string, optional | `FUNDED_RESEARCH_PORTFOLIO` or `ECONOMIC_FACTOR_SPREAD` (09, 10) |
+| `assets` | list of `{id, price_basis}` | `id` like `SEC_A` (fictional). `price_basis` is `raw` or `dividend_adjusted` (C02, C08) |
+| `sessions` | list of `{date, quotes}` | ordered, strictly increasing. `quotes` maps asset id to `{open, close}` of raw prices, or to `{open: null, close: null, missing_reason: <code>}` for a missing quote. The list is exactly the session calendar of the run (C21): sparse lists are allowed |
+| `dividends` | list of `{asset, ex_date, amount_per_share}` | cash dividend per share, ex-date session (C07) |
+| `splits` | list of `{asset, effective_date, ratio_new_shares_per_old}` | e.g. `2` for 2-for-1 (C09) |
+| `terminal_events` | list of `{asset, effective_date, proceeds_per_share, recovery_scenarios}` | `proceeds_per_share` a number (known, C11) or `null` (unknown, C12); `recovery_scenarios` is `[]` when known, otherwise a list of fractions of the last valid close such as `[0.0, 0.5]` |
+| `targets` | list of `{decision_date, weights}` | `decision_date` is a listed session; the targets are decided at its close and executed at the open of the **next listed session** (C01). `weights` maps asset id to target weight of pre-trade equity (negative = short); an asset not listed has target 0 (C03). Every decision date must have a later listed session |
+| `fill_overrides` | list of `{session, asset, status, reason_code}` | `status: unfilled`: the order of that asset in that execution session does not fill although a quote exists (C13) |
+
+Missing quote reason codes used: `no_trade`, `terminated` ([G p.7] list). Every listed session has a `quotes` entry for every asset.
+
+## 4. `expected` with `outcome: "ok"`
+
+| key | type | meaning |
+|---|---|---|
+| `tolerance_abs` | number | `0.0000000001` (1e-10, [G p.12]) |
+| `outcome` | string | `"ok"` |
+| `events` | list | ordered events, each with `seq` = its index (`0`..), `type`, and `session` (except `initial`) |
+
+Event order: `initial` first; then, for each listed session in order, zero or more `corporate_action` events (split, then dividend(s), then terminal), then
+one `execution` event if the session follows a decision date, then exactly one `close` event. An `execution` event exists for every such session even if nothing trades.
+
+Notation: **node** = `{value, derivation}` (with `rounded`/`exact_fraction` when rounded). Signs: shares and market values of shorts are negative.
+
+### 4.1 `initial`
+`cash` node, `equity` node (both equal `starting_cash`), `positions: {asset: {shares: node}}` (all 0).
+
+### 4.2 `corporate_action`
+Common: `subtype`, `session`, `asset`. Snapshots (`positions`) are valued at the **prior marks** (last valid close, split-adjusted), not at the session's
+open, because the open mark has not happened yet. Each `positions` entry is `{shares: node, valuation_price: echo-or-null, market_value: node}`.
+
+- `subtype: split`: `ratio_new_shares_per_old` (echo), `shares_before`, `shares_after`, `valuation_price_before` (echo), `valuation_price_after` (= before / ratio),
+  `positions`, `cash`, `equity`, `equity_change_vs_prior_close` (must be 0).
+- `subtype: dividend`: `amount_per_share` (echo), `entitled_shares` (shares held at the previous close), `cash_flow` (= entitled x amount; negative for shorts), `cash_before`,
+  `cash_after`, `positions`, `equity_at_prior_marks`. An event is emitted for every input dividend, also when `entitled_shares = 0` (flow 0).
+- `subtype: terminal_resolved`: `reason_code: "terminated"`, `proceeds_per_share` (echo), `last_valid_price` (echo), `shares_before`, `shares_after` (0), `proceeds` (= shares x
+  proceeds per share, credited as cash), `realized_pnl_vs_last_valid_price` (= shares x (proceeds - last valid price)), `cash_after`, `positions`, `equity`.
+- `subtype: terminal_unresolved`: `reason_code: "terminated"`, `status: "UNRESOLVED_TERMINAL"`, `proceeds_per_share: null`, `last_valid_price` (echo), `shares_retained`,
+  `unresolved_exposure_at_last_valid_price` (= shares x last valid price), `cash`, `other_positions` (valued at prior marks, same entry shape), and
+  `scenarios: {"recovery_<f>": {recovery_fraction, position_value, realized_pnl_vs_last_valid_price, equity_at_prior_marks}}` where `<f>` is the fraction written as in the input (`0.0`, `0.5`).
+
+### 4.3 `execution`
+| key | meaning |
+|---|---|
+| `decision_date` | the previous listed session; `decision_info_cutoff` is the string `"close of <decision_date>"` |
+| `pre_trade` | `{cash, positions, cash_weight, equity}`. `positions[a] = {shares, market_value, weight, valuation_price, price_source, stale}`. Valuation at the **open** (`price_source: "open"`), or at the last valid close if there is no quote (`"last_valid_close_stale"`, `stale: true` when shares are held). `equity = cash + sum market_value` (= `E_pre`). `weight = market_value / equity`, `cash_weight = cash / equity`; weights sum to 1 (C06) |
+| `orders` | map asset id to the order record below, for every asset that is live (not unresolved-terminal) |
+| `traded_notional` | `sum_a |filled_signed_notional_a|` (C05, C06) |
+| `turnover_realized` | `traded_notional / pre_trade.equity` |
+| `turnover_intended` | `sum_a |target_weight_a - pre_trade weight_a|` over assets (cash excluded, [G p.18]); equals `turnover_realized` when every order fills |
+| `costs` | `cost_rate.total x traded_notional`; deducted from cash |
+| `post_trade` | `{cash, positions, equity}`; `positions[a] = {shares, market_value}` at the same valuation prices as `pre_trade`. `cash = pre cash - sum filled_signed_notional - costs`; `equity = pre_trade.equity - costs` |
+| `exposure` | optional `{gross, net}` = `sum |post market value| / pre_trade.equity` and `sum post market value / pre_trade.equity` (09, 10) |
+| `drift_formula_check` | optional (08): recomputes the pre-trade weights from `weights_at_prior_close`, `return_prior_close_to_open`, `grown_weights`, `updated_equity_factor`; `pretrade_weights` and `pretrade_weight_cash` must equal the directly computed weights |
+| `target_unchanged_since_previous_decision` | optional bool (08): the target equals the previous decision's yet `traded_notional > 0` |
+
+Order record (`orders[a]`):
+`target_weight` (echo), `target_notional` (`target_weight x pre_trade.equity`), `target_shares` (`target_notional / open`, or `null` when no quote), `intended_shares_delta`
+(`target_shares - pre shares`, or `null`), `fill_price` (echo of the open, or `null`), `fill_status`, `reason_code`, `filled_shares_delta`, `filled_signed_notional`
+(`filled_shares_delta x open`; **positive = buy = cash out**, negative = sell).
+`fill_status` is one of `filled`, `no_order` (target already met, including 0 vs 0), `unfilled` (quote present, input override, `reason_code` = the override's), `blocked`
+(no quote and an order would be needed, `reason_code` = the quote's `missing_reason`). For `unfilled` and `blocked`, `filled_shares_delta = filled_signed_notional = 0`.
+
+### 4.4 `close`
+| key | meaning |
+|---|---|
+| `positions[a]` | `{shares, close_price, price_used, stale, market_value}` plus, only when the quote is missing, `missing_reason` and `last_valid_session` (date string or `null`). `close_price` is the raw close (`null` if missing); `price_used` is the close, or the last valid close when stale (`null` if the asset was never priced); `stale` is true only for a missing quote on a non-zero position; `market_value = shares x price_used` |
+| `short_notional` | `sum over shorts |shares| x price_used` |
+| `borrow_accrual` | `borrow_rate_daily x short_notional` (C17) |
+| `cash` | cash after the borrow accrual |
+| `previous_equity` | equity at the previous close, or `starting_cash` for the first session |
+| `equity` | `cash + sum market_value` |
+| `period_return` | `equity / previous_equity - 1` |
+| `ledger_identity` | `{equity_change, dividends, costs, borrow, price_pnl, price_pnl_by_asset, residual}` with `equity_change = equity - previous_equity`; `dividends` the signed dividend cash flows of the session; `costs` the execution costs of the session; `borrow` the accrual; `price_pnl` computed independently from shares and prices (C19); `residual = equity_change - (dividends - costs - borrow + price_pnl)` and must be 0 |
+| `research_identity` | optional (09): `R_high`, `R_low` (open-to-close returns of the long and short legs), `funded_return_before_costs = 0.5 (R_high - R_low)`, `ledger_return_before_costs = period_return + costs / previous_equity`; the last two must be equal |
+| `economic_spread_identity` | optional (10): `R_high`, `R_low`, `spread_return = R_high - R_low` (must equal `period_return`), the 09 funded return on the same data and `spread_over_funded_ratio` (must be 2) |
+| `dividend_total_return_check` | optional (05, 05b): `asset_total_return = (price_end + dividend)/price_start - 1`, `weight_at_prior_close`, `contribution_to_period_return = weight x total return`, which must equal `period_return` |
+
+After an unresolved terminal event (07b) a `close` event has no single equity: `status: "UNRESOLVED_TERMINAL"`, `equity: null`, `equity_missing_reason: "terminated"`, no top-level
+`previous_equity`, `period_return` or `ledger_identity`, and `scenarios: {"recovery_<f>": {recovery_fraction, unresolved_position: {asset: {shares, market_value}}, equity, previous_equity,
+period_return, ledger_identity}}`. The first scenario `previous_equity` after the event is the last single-path equity; later ones are the scenario's own previous close equity.
+`positions` then lists only the live (resolved) assets.
+
+## 5. `expected` with `outcome: "rejected"` (fixture 13)
+
+`outcome: "rejected"`, `error_code` (upper-case string, `DOUBLE_COUNTED_DIVIDEND`), `error_message_must_contain` (list of substrings the message must include, compared case-insensitively),
+`rejected_before_any_event: true`, `events: []` (no event of any type is produced, not even `initial`). `diagnostic_only` holds illustrative nodes (with `asserted: false`) that an
+engine must NOT be compared against. The run is rejected because an asset with `price_basis != raw` has an explicit `dividends` entry (C08).
+
+## 6. Comparison rules for tests
+
+- Compare every node's `value` with the engine's number using absolute tolerance `expected.tolerance_abs` (1e-10) for Float64 engines. A Decimal engine compares `exact_fraction` (when present) or `value` within the same tolerance.
+- Compare strings, booleans and `null` exactly (`fill_status`, `reason_code`, `stale`, `status`, `price_source`, `labels`, ...).
+- Events are compared pairwise by index, then by `type`, `session` and (for corporate actions) `subtype` and `asset`. An extra or missing event is a failure.
+- For `ok` fixtures the engine must also satisfy the invariants re-checked by `verify_derivations.py` (see its docstring); a reference implementation and the vector engine must agree event by event.
+- Never loosen tolerance, skip or delete a fixture to get green; a suspected fixture defect goes to `quant-fixture-author` for re-derivation.
+
+## 7. Scenario index
+
+| file | shows | main conventions |
+|---|---|---|
+| `01_cash_only` | no holdings, zero-weight target, no cost, returns 0 | C01, C05, C18 |
+| `02_one_asset` | buy and sell round trip, cost on both fills | C01-C06 |
+| `03_two_assets_rebalance` | two assets, month-end rebalance with drifted weights, netted fills | C03, C05, C06 |
+| `04_split` | 2-for-1 split changes shares, not equity; rebalance after the split | C09 |
+| `05_cash_dividend` | ex-date credit, `(P_end + D)/P_start - 1`, buyer at ex-open not entitled | C07 |
+| `05b_short_dividend_debit` | short pays the dividend | C07, C16 |
+| `06_missing_quote` | stale carry, blocked order with a stale position, no renormalisation | C10, C13, C22 |
+| `07_terminal_event` | known proceeds, position closed by the event | C11 |
+| `07b_terminal_event_unresolved` | unknown proceeds: retained, scenarios 0.0 and 0.5, no headline equity | C12 |
+| `08_drifted_weight_rebalance` | constant 20 percent target still trades; drift formula check; short liability in weights | C06 |
+| `09_funded_long_short` | +0.5/-0.5 funded research portfolio | C14 |
+| `10_economic_spread` | +1/-1 economic factor spread, gross 2 | C15 |
+| `11_short_borrow_cost_scenario` | borrow accrual on actual short notional, labelled `cost_scenario` | C17 |
+| `12_unfilled_trade` | unfilled order leaves cash, no renormalisation, then fills next decision | C13 |
+| `13_double_counted_dividend_trap` | rejection `DOUBLE_COUNTED_DIVIDEND` | C08 |
+
+## 8. Verifying the files
+
+`python3 tests/fixtures/hand/wp3/verify_derivations.py` re-evaluates every derivation with exact fractions and re-checks the structural identities (carry of cash and shares from event to
+event, equity = cash + market values, costs = rate x traded notional, post-trade equity = pre-trade equity - costs, split leaves equity unchanged, dividend = entitled shares x amount, ledger
+identity residual 0, period return, input coverage by events, 2024 NYSE session dates). It exits non-zero on any failure. `sha256sum -c MANIFEST.sha256` (run inside this directory)
+detects accidental edits.

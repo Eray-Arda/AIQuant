@@ -1,0 +1,819 @@
+#!/usr/bin/env python3
+"""Independent self-check of the WP3 hand fixtures. Stdlib + PyYAML only; imports no project code.
+
+Usage:  python3 tests/fixtures/hand/wp3/verify_derivations.py [fixture.yaml ...]
+
+For every fixture file this checks, with exact fractions.Fraction arithmetic:
+  1. every {value, derivation} pair: the derivation arithmetic evaluates to the value
+     (rounded values: to 15 significant digits, and the stated exact fraction matches);
+  2. input echoes (open/close/fill prices) match the inputs block;
+  3. per-event structural identities of the accounting conventions (equity = cash + market
+     values, cash and shares carried from event to event, costs = rate x traded notional,
+     split leaves equity unchanged, dividend = entitled shares x amount, ledger identity
+     residual = 0, period return = equity / previous equity - 1, ...);
+  4. every input corporate action / decision date produces its expected event;
+  5. all dates are 2024 NYSE sessions (weekday and not a 2024 NYSE holiday).
+Exit status 0 only if every check of every file passes.
+"""
+
+import ast
+import datetime
+import glob
+import os
+import re
+import sys
+from fractions import Fraction
+
+import yaml
+
+HOLIDAYS_2024 = {
+    "2024-01-01",
+    "2024-01-15",
+    "2024-02-19",
+    "2024-03-29",
+    "2024-05-27",
+    "2024-06-19",
+    "2024-07-04",
+    "2024-09-02",
+    "2024-11-28",
+    "2024-12-25",
+}
+ZERO = Fraction(0)
+
+
+class Loader(yaml.SafeLoader):
+    pass
+
+
+Loader.add_constructor(
+    "tag:yaml.org,2002:float", lambda loader, node: Fraction(loader.construct_scalar(node))
+)
+Loader.add_constructor(
+    "tag:yaml.org,2002:int", lambda loader, node: Fraction(int(loader.construct_scalar(node)))
+)
+
+
+class FixtureError(Exception):
+    pass
+
+
+def check(cond, msg):
+    if not cond:
+        raise FixtureError(msg)
+
+
+# ------------------------------------------------------------------ derivation evaluation
+_LABEL = re.compile(r"\[[^\]]*\]")
+_NUM = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")
+
+
+def _ev(node):
+    """Evaluate a parsed arithmetic expression with exact fractions (no eval)."""
+    if isinstance(node, ast.Expression):
+        return _ev(node.body)
+    if isinstance(node, ast.BinOp):
+        left, right = _ev(node.left), _ev(node.right)
+        if isinstance(node.op, ast.Add):
+            return left + right
+        if isinstance(node.op, ast.Sub):
+            return left - right
+        if isinstance(node.op, ast.Mult):
+            return left * right
+        if isinstance(node.op, ast.Div):
+            return left / right
+    if isinstance(node, ast.UnaryOp):
+        if isinstance(node.op, ast.USub):
+            return -_ev(node.operand)
+        if isinstance(node.op, ast.UAdd):
+            return _ev(node.operand)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and len(node.args) == 1:
+        if node.func.id == "abs":
+            return abs(_ev(node.args[0]))
+        if node.func.id == "N" and isinstance(node.args[0], ast.Constant):
+            return Fraction(node.args[0].value)
+    raise FixtureError(f"unsupported expression element: {ast.dump(node)}")
+
+
+def eval_expr(expr):
+    expr = _LABEL.sub("", expr)
+    check(
+        re.fullmatch(r"[0-9.+\-*/() abs]*", expr) is not None,
+        f"illegal characters in derivation: {expr!r}",
+    )
+    # Numbers become N("text") so that decimals stay exact instead of passing through floats.
+    quoted = _NUM.sub(lambda m: f'N("{m.group(0)}")', expr)
+    return _ev(ast.parse(quoted.strip(), mode="eval"))
+
+
+def check_pair(node, path, counter):
+    value, deriv = node["value"], node["derivation"]
+    check(isinstance(value, Fraction), f"{path}: value is not numeric")
+    check(
+        isinstance(deriv, str) and " = " in deriv, f"{path}: derivation must be '<expr> = <value>'"
+    )
+    lhs, rhs = deriv.rsplit(" = ", 1)
+    ev = eval_expr(lhs)
+    rhs_tok = rhs.split(" ")[0]
+    rhs_val = Fraction(rhs_tok)
+    if node.get("rounded"):
+        ef = node.get("exact_fraction")
+        check(isinstance(ef, str) and "/" in ef, f"{path}: rounded value needs exact_fraction")
+        check(Fraction(ef) == ev, f"{path}: exact_fraction {ef} != evaluated {ev}")
+        tol = abs(ev) * Fraction(5, 10**15) + Fraction(1, 10**30)
+        check(
+            abs(value - ev) <= tol,
+            f"{path}: value {float(value)!r} not the 15-s.f. rounding of {float(ev)!r}",
+        )
+        check(rhs_val == value, f"{path}: derivation right-hand side {rhs_tok} != value")
+        check("rounded" in rhs, f"{path}: rounded derivation must say so")
+    else:
+        check(
+            ev == value,
+            f"{path}: derivation evaluates to {float(ev)!r} but value is {float(value)!r}",
+        )
+        check(rhs_val == value, f"{path}: derivation right-hand side {rhs_tok} != value")
+    counter[0] += 1
+
+
+def walk_pairs(obj, path, counter):
+    if isinstance(obj, dict):
+        if "value" in obj and "derivation" in obj:
+            check_pair(obj, path, counter)
+            return
+        for k, v in obj.items():
+            walk_pairs(v, f"{path}.{k}", counter)
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            walk_pairs(v, f"{path}[{i}]", counter)
+
+
+def val(node):
+    """Exact numeric value of a node ({value, derivation}) or of a plain echo number.
+
+    A rounded node is represented by its stated exact fraction (already verified against
+    its derivation and against the rounded decimal in check_pair)."""
+    if isinstance(node, dict):
+        if node.get("rounded"):
+            return Fraction(node["exact_fraction"])
+        return node["value"]
+    return node
+
+
+# ------------------------------------------------------------------ checks per event
+def check_dates(doc):
+    for s in doc["inputs"]["sessions"]:
+        d = s["date"]
+        dt = datetime.date.fromisoformat(d)
+        check(d.startswith("2024-"), f"{d}: not in 2024")
+        check(dt.weekday() < 5, f"{d}: weekend")
+        check(d not in HOLIDAYS_2024, f"{d}: 2024 NYSE holiday")
+    ds = [s["date"] for s in doc["inputs"]["sessions"]]
+    check(ds == sorted(ds) and len(set(ds)) == len(ds), "sessions must be strictly increasing")
+
+
+def check_extras(ev, path):
+    """Scenario-specific identity blocks that some events carry (all optional)."""
+    if "dividend_total_return_check" in ev:
+        c = ev["dividend_total_return_check"]
+        tr = (c["price_end"] + c["dividend_per_share"]) / c["price_start"] - 1
+        check(
+            val(c["asset_total_return"]) == tr,
+            f"{path}: asset total return != (P_end + D)/P_start - 1",
+        )
+        check(
+            val(c["contribution_to_period_return"]) == val(c["weight_at_prior_close"]) * tr,
+            f"{path}: contribution != weight x total return",
+        )
+        if c["contribution_equals_period_return"]:
+            check(
+                val(c["contribution_to_period_return"]) == val(ev["period_return"]),
+                f"{path}: account return must equal weight x asset total return",
+            )
+    if "research_identity" in ev:
+        c = ev["research_identity"]
+        check(
+            val(c["funded_return_before_costs"])
+            == Fraction(1, 2) * (val(c["R_high"]) - val(c["R_low"])),
+            f"{path}: funded return = 0.5 (R_high - R_low)",
+        )
+        check(
+            val(c["funded_return_before_costs"]) == val(c["ledger_return_before_costs"]),
+            f"{path}: ledger return before costs must equal 0.5 (R_high - R_low)",
+        )
+        check(
+            val(c["ledger_return_before_costs"])
+            == val(ev["period_return"])
+            + val(ev["ledger_identity"]["costs"]) / val(ev["previous_equity"]),
+            f"{path}: ledger_return_before_costs = period return + costs / previous equity",
+        )
+    if "economic_spread_identity" in ev:
+        c = ev["economic_spread_identity"]
+        check(
+            val(c["spread_return"]) == val(c["R_high"]) - val(c["R_low"]),
+            f"{path}: spread = R_high - R_low",
+        )
+        if c["spread_equals_period_return"]:
+            check(
+                val(c["spread_return"]) == val(ev["period_return"]),
+                f"{path}: account return must equal R_high - R_low",
+            )
+        check(val(c["spread_over_funded_ratio"]) == 2, f"{path}: spread / funded return must be 2")
+    if "drift_formula_check" in ev:
+        c = ev["drift_formula_check"]
+        pre = ev["pre_trade"]["positions"]
+        for a, node in c["pretrade_weights"].items():
+            check(
+                val(node) == val(pre[a]["weight"]),
+                f"{path}: drift formula weight != direct pre-trade weight ({a})",
+            )
+        check(
+            val(c["pretrade_weight_cash"]) == val(ev["pre_trade"]["cash_weight"]),
+            f"{path}: drift formula cash weight",
+        )
+        wsum = val(c["pretrade_weight_cash"]) + sum(val(n) for n in c["pretrade_weights"].values())
+        check(wsum == 1, f"{path}: drift formula weights must sum to 1")
+    if ev.get("target_unchanged_since_previous_decision"):
+        check(
+            val(ev["traded_notional"]) > 0 and val(ev["turnover_intended"]) > 0,
+            f"{path}: an unchanged target must still trade after prices drift",
+        )
+
+
+def verify_ok_doc(doc, counter):
+    ins, exp = doc["inputs"], doc["expected"]
+    cost = ins["cost_rate"]
+    check(
+        cost["fee"] + cost["half_spread"] + cost["slippage"] == cost["total"],
+        "cost_rate.total != fee + half_spread + slippage",
+    )
+    rate = cost["total"]
+    borrow = ins["borrow_rate_daily"]
+    assets = [a["id"] for a in ins["assets"]]
+    for a in ins["assets"]:
+        check(a["price_basis"] == "raw", "accepted fixtures must use raw prices")
+    sessions = ins["sessions"]
+    sdates = [s["date"] for s in sessions]
+    quotes = {s["date"]: s["quotes"] for s in sessions}
+    decisions = {t["decision_date"]: t["weights"] for t in ins["targets"]}
+    for d in decisions:
+        check(d in sdates, f"decision date {d} is not a listed session")
+    exec_session = {}
+    for d in decisions:
+        i = sdates.index(d)
+        check(i + 1 < len(sdates), f"decision date {d} has no next session to execute in")
+        exec_session[sdates[i + 1]] = d
+    overrides = {(o["session"], o["asset"]): o["reason_code"] for o in ins["fill_overrides"]}
+
+    events = exp["events"]
+    check([e["seq"] for e in events] == list(range(len(events))), "seq must be 0..n-1")
+    check(events[0]["type"] == "initial", "first event must be initial")
+
+    cash = events[0]["cash"]["value"]
+    check(cash == ins["starting_cash"], "initial cash != starting_cash")
+    check(events[0]["equity"]["value"] == cash, "initial equity != cash")
+    shares = {a: events[0]["positions"][a]["shares"]["value"] for a in assets}
+    check(all(v == 0 for v in shares.values()), "initial shares must be 0")
+    valpx = dict.fromkeys(assets)  # valuation price (split-adjusted last valid close)
+    prev_eq = cash
+    prev_scn = {}
+    unres = {}  # asset -> dict(shares, last, recs)
+    seen_sessions = []
+    cur = None
+    cur_flows = None
+    start_shares = None
+    seen_div, seen_split, seen_term = set(), set(), set()
+
+    def expect_session(date):
+        check(date in sdates, f"{date}: event session not in inputs")
+
+    i = 1
+    for ev in events[1:]:
+        t, sess = ev["type"], ev.get("session")
+        path = f"events[{ev['seq']}]({t} {sess})"
+        expect_session(sess)
+        if sess != cur:
+            # new session: previous must have been closed
+            check(
+                cur is None or (seen_sessions and seen_sessions[-1] == cur),
+                f"{path}: previous session not closed",
+            )
+            cur = sess
+            cur_flows = {"div": ZERO, "cost": ZERO}
+            start_shares = dict(shares)
+            exec_done = False
+        if t == "corporate_action":
+            st = ev["subtype"]
+            a = ev["asset"]
+            if st == "split":
+                r = ev["ratio_new_shares_per_old"]
+                sp = [s for s in ins["splits"] if s["asset"] == a and s["effective_date"] == sess]
+                check(
+                    len(sp) == 1 and sp[0]["ratio_new_shares_per_old"] == r,
+                    f"{path}: no matching input split",
+                )
+                seen_split.add((a, sess))
+                check(
+                    val(ev["shares_before"]) == shares[a],
+                    f"{path}: shares_before != carried shares",
+                )
+                check(
+                    val(ev["shares_after"]) == shares[a] * r,
+                    f"{path}: shares_after != shares_before x ratio",
+                )
+                check(
+                    val(ev["valuation_price_before"]) == valpx[a],
+                    f"{path}: valuation_price_before != last valid close",
+                )
+                check(
+                    val(ev["valuation_price_after"]) == valpx[a] / r,
+                    f"{path}: adjusted price != price / ratio",
+                )
+                shares[a] = val(ev["shares_after"])
+                start_shares[a] = shares[a]
+                valpx[a] = val(ev["valuation_price_after"])
+                check(val(ev["cash"]) == cash, f"{path}: cash changed by split")
+                tot = cash
+                for b in assets:
+                    p = ev["positions"][b]
+                    check(val(p["shares"]) == shares[b], f"{path}: position shares mismatch {b}")
+                    mv = shares[b] * valpx[b] if (valpx[b] is not None and shares[b] != 0) else ZERO
+                    check(val(p["market_value"]) == mv, f"{path}: market value mismatch {b}")
+                    tot += mv
+                check(val(ev["equity"]) == tot, f"{path}: equity != cash + market values")
+                check(
+                    val(ev["equity_change_vs_prior_close"]) == 0 and tot == prev_eq,
+                    f"{path}: split must leave equity unchanged",
+                )
+            elif st == "dividend":
+                dv = [d for d in ins["dividends"] if d["asset"] == a and d["ex_date"] == sess]
+                check(
+                    len(dv) == 1 and dv[0]["amount_per_share"] == ev["amount_per_share"],
+                    f"{path}: no matching input dividend",
+                )
+                seen_div.add((a, sess))
+                check(not exec_done, f"{path}: dividend must precede the execution of its session")
+                check(
+                    val(ev["entitled_shares"]) == start_shares[a],
+                    f"{path}: entitled shares must be the shares held at the prior close",
+                )
+                flow = start_shares[a] * ev["amount_per_share"]
+                check(val(ev["cash_flow"]) == flow, f"{path}: cash_flow != entitled x amount")
+                check(
+                    val(ev["cash_before"]) == cash and val(ev["cash_after"]) == cash + flow,
+                    f"{path}: cash bookkeeping",
+                )
+                cash += flow
+                cur_flows["div"] += flow
+                tot = cash
+                for b in assets:
+                    p = ev["positions"][b]
+                    check(val(p["shares"]) == shares[b], f"{path}: position shares mismatch {b}")
+                    mv = shares[b] * valpx[b] if (valpx[b] is not None and shares[b] != 0) else ZERO
+                    check(val(p["market_value"]) == mv, f"{path}: market value mismatch {b}")
+                    tot += mv
+                check(
+                    val(ev["equity_at_prior_marks"]) == tot,
+                    f"{path}: equity != cash + market values at prior marks",
+                )
+            elif st == "terminal_resolved":
+                te = [
+                    x
+                    for x in ins["terminal_events"]
+                    if x["asset"] == a and x["effective_date"] == sess
+                ]
+                check(
+                    len(te) == 1 and te[0]["proceeds_per_share"] == ev["proceeds_per_share"],
+                    f"{path}: no matching input terminal event",
+                )
+                seen_term.add((a, sess))
+                check(ev["reason_code"] == "terminated", f"{path}: reason_code")
+                check(
+                    val(ev["shares_before"]) == shares[a] and val(ev["shares_after"]) == 0,
+                    f"{path}: shares",
+                )
+                proceeds = shares[a] * ev["proceeds_per_share"]
+                check(val(ev["proceeds"]) == proceeds, f"{path}: proceeds")
+                check(val(ev["last_valid_price"]) == valpx[a], f"{path}: last_valid_price")
+                check(
+                    val(ev["realized_pnl_vs_last_valid_price"])
+                    == shares[a] * (ev["proceeds_per_share"] - valpx[a]),
+                    f"{path}: realized pnl",
+                )
+                cash += proceeds
+                check(val(ev["cash_after"]) == cash, f"{path}: cash_after")
+                shares[a] = ZERO
+                valpx[a] = None
+                tot = cash
+                for b in assets:
+                    p = ev["positions"][b]
+                    check(val(p["shares"]) == shares[b], f"{path}: position shares mismatch {b}")
+                    mv = shares[b] * valpx[b] if (valpx[b] is not None and shares[b] != 0) else ZERO
+                    check(val(p["market_value"]) == mv, f"{path}: market value mismatch {b}")
+                    tot += mv
+                check(val(ev["equity"]) == tot, f"{path}: equity")
+            elif st == "terminal_unresolved":
+                te = [
+                    x
+                    for x in ins["terminal_events"]
+                    if x["asset"] == a and x["effective_date"] == sess
+                ]
+                check(
+                    len(te) == 1 and te[0]["proceeds_per_share"] is None,
+                    f"{path}: no matching unresolved input event",
+                )
+                seen_term.add((a, sess))
+                check(
+                    ev["status"] == "UNRESOLVED_TERMINAL" and ev["reason_code"] == "terminated",
+                    f"{path}: status/reason",
+                )
+                recs = te[0]["recovery_scenarios"]
+                check(len(recs) >= 1, f"{path}: unresolved terminal needs recovery scenarios")
+                check(val(ev["shares_retained"]) == shares[a], f"{path}: position must be retained")
+                last = valpx[a]
+                check(val(ev["last_valid_price"]) == last, f"{path}: last_valid_price")
+                check(
+                    val(ev["unresolved_exposure_at_last_valid_price"]) == shares[a] * last,
+                    f"{path}: exposure",
+                )
+                check(val(ev["cash"]) == cash, f"{path}: cash")
+                others = ZERO
+                for b in assets:
+                    if b == a:
+                        continue
+                    p = ev["other_positions"][b]
+                    mv = shares[b] * valpx[b] if (valpx[b] is not None and shares[b] != 0) else ZERO
+                    check(val(p["market_value"]) == mv, f"{path}: market value mismatch {b}")
+                    others += mv
+                for r in recs:
+                    sc = ev["scenarios"][f"recovery_{float(r)}"]
+                    check(sc["recovery_fraction"] == r, f"{path}: recovery fraction")
+                    check(
+                        val(sc["position_value"]) == shares[a] * r * last,
+                        f"{path}: scenario position value",
+                    )
+                    check(
+                        val(sc["realized_pnl_vs_last_valid_price"])
+                        == shares[a] * (r * last - last),
+                        f"{path}: scenario pnl",
+                    )
+                    check(
+                        val(sc["equity_at_prior_marks"]) == cash + others + shares[a] * r * last,
+                        f"{path}: scenario equity",
+                    )
+                unres[a] = {"shares": shares[a], "last": last, "recs": list(recs)}
+            else:
+                raise FixtureError(f"{path}: unknown corporate action subtype {st}")
+        elif t == "execution":
+            check(
+                sess in exec_session,
+                f"{path}: execution in a session that does not follow a decision date",
+            )
+            check(
+                ev["decision_date"] == exec_session[sess],
+                f"{path}: decision_date must be the previous listed session",
+            )
+            check(
+                ev["decision_info_cutoff"] == f"close of {ev['decision_date']}",
+                f"{path}: info cutoff",
+            )
+            exec_done = True
+            tw = decisions[ev["decision_date"]]
+            pt, po = ev["pre_trade"], ev["post_trade"]
+            check(val(pt["cash"]) == cash, f"{path}: pre-trade cash != carried cash")
+            mv_pre = ZERO
+            pre_px = {}
+            live = [b for b in assets if b not in unres]
+            for b in live:
+                p = pt["positions"][b]
+                check(val(p["shares"]) == shares[b], f"{path}: pre-trade shares mismatch {b}")
+                qb = quotes[sess][b]
+                if qb["open"] is not None:
+                    px = qb["open"]
+                    check(
+                        p["valuation_price"] == px and p["price_source"] == "open",
+                        f"{path}: pre-trade price must be the open for {b}",
+                    )
+                    check(p["stale"] is False, f"{path}: stale flag {b}")
+                else:
+                    px = valpx[b]
+                    check(
+                        p["price_source"] == "last_valid_close_stale",
+                        f"{path}: stale price source {b}",
+                    )
+                    check(p["stale"] == (shares[b] != 0), f"{path}: stale flag {b}")
+                    if px is not None:
+                        check(p["valuation_price"] == px, f"{path}: stale valuation price {b}")
+                pre_px[b] = px
+                mv = shares[b] * px if (px is not None and shares[b] != 0) else ZERO
+                check(val(p["market_value"]) == mv, f"{path}: pre-trade market value {b}")
+                mv_pre += mv
+            epre = cash + mv_pre
+            check(val(pt["equity"]) == epre, f"{path}: pre-trade equity")
+            wsum = val(pt["cash_weight"])
+            check(val(pt["cash_weight"]) == cash / epre, f"{path}: cash weight")
+            for b in live:
+                w = val(pt["positions"][b]["weight"])
+                check(
+                    w == val(pt["positions"][b]["market_value"]) / epre,
+                    f"{path}: pre-trade weight {b}",
+                )
+                wsum += w
+            check(wsum == 1, f"{path}: pre-trade weights (with cash) must sum to 1")
+            traded, fills_total, intended = ZERO, ZERO, ZERO
+            all_clean = True
+            new_sh = {}
+            for b in live:
+                o = ev["orders"][b]
+                wt = tw.get(b, ZERO)
+                check(o["target_weight"] == wt, f"{path}: target weight {b}")
+                check(val(o["target_notional"]) == wt * epre, f"{path}: target notional {b}")
+                st = o["fill_status"]
+                fd, fn = val(o["filled_shares_delta"]), val(o["filled_signed_notional"])
+                intended += abs(wt - val(pt["positions"][b]["weight"]))
+                if quotes[sess][b]["open"] is None:
+                    check(
+                        st in ("blocked", "no_order"),
+                        f"{path}: {b} has no quote; status must be blocked/no_order",
+                    )
+                    check(
+                        o["target_shares"] is None and o["fill_price"] is None,
+                        f"{path}: no price, no target shares ({b})",
+                    )
+                    check(fd == 0 and fn == 0, f"{path}: no trade possible without a quote ({b})")
+                    if st == "blocked":
+                        check(
+                            o["reason_code"] == quotes[sess][b]["missing_reason"],
+                            f"{path}: blocked reason_code must be the missing reason ({b})",
+                        )
+                        all_clean = False
+                else:
+                    open_px = quotes[sess][b]["open"]
+                    check(o["fill_price"] == open_px, f"{path}: fill price must be the open ({b})")
+                    ts = val(o["target_shares"])
+                    check(
+                        ts * open_px == wt * epre,
+                        f"{path}: target shares x open != target notional ({b})",
+                    )
+                    check(
+                        val(o["intended_shares_delta"]) == ts - shares[b],
+                        f"{path}: intended delta ({b})",
+                    )
+                    if st == "unfilled":
+                        check(
+                            (sess, b) in overrides and o["reason_code"] == overrides[(sess, b)],
+                            f"{path}: unfilled needs an input override with reason ({b})",
+                        )
+                        check(fd == 0, f"{path}: unfilled order must not change shares ({b})")
+                        all_clean = False
+                    else:
+                        check((sess, b) not in overrides, f"{path}: override ignored ({b})")
+                        check(
+                            st in ("filled", "no_order") and o["reason_code"] is None,
+                            f"{path}: status ({b})",
+                        )
+                        check(
+                            fd == ts - shares[b],
+                            f"{path}: filled delta must reach the target ({b})",
+                        )
+                    check(fn == fd * open_px, f"{path}: signed notional = delta x open ({b})")
+                traded += abs(fn)
+                fills_total += fn
+                new_sh[b] = shares[b] + fd
+            check(val(ev["traded_notional"]) == traded, f"{path}: traded_notional")
+            check(val(ev["turnover_realized"]) == traded / epre, f"{path}: turnover_realized")
+            check(val(ev["turnover_intended"]) == intended, f"{path}: turnover_intended")
+            if all_clean:
+                check(
+                    intended == traded / epre,
+                    f"{path}: sum|target-pretrade| must equal traded/equity if all fill [G p.18]",
+                )
+            costs = rate * traded
+            check(val(ev["costs"]) == costs, f"{path}: costs != cost_rate x traded notional")
+            cash_post = cash - fills_total - costs
+            check(val(po["cash"]) == cash_post, f"{path}: post-trade cash")
+            mv_post = ZERO
+            gross = ZERO
+            net = ZERO
+            for b in live:
+                p = po["positions"][b]
+                check(val(p["shares"]) == new_sh[b], f"{path}: post-trade shares {b}")
+                px = pre_px[b]
+                mv = new_sh[b] * px if (px is not None and new_sh[b] != 0) else ZERO
+                check(val(p["market_value"]) == mv, f"{path}: post-trade market value {b}")
+                mv_post += mv
+                gross += abs(mv)
+                net += mv
+            check(val(po["equity"]) == cash_post + mv_post, f"{path}: post-trade equity")
+            check(
+                val(po["equity"]) == epre - costs,
+                f"{path}: equity after trade must equal pre-trade equity minus costs",
+            )
+            if "exposure" in ev:
+                check(
+                    val(ev["exposure"]["gross"]) == gross / epre
+                    and val(ev["exposure"]["net"]) == net / epre,
+                    f"{path}: exposure",
+                )
+            cash = cash_post
+            cur_flows["cost"] += costs
+            for b in live:
+                shares[b] = new_sh[b]
+        elif t == "close":
+            seen_sessions.append(sess)
+            live = [b for b in assets if b not in unres]
+            mv_tot = ZERO
+            short_notional = ZERO
+            for b in live:
+                p = ev["positions"][b]
+                check(val(p["shares"]) == shares[b], f"{path}: close shares {b}")
+                qb = quotes[sess][b]
+                if qb["close"] is not None:
+                    check(
+                        p["close_price"] == qb["close"]
+                        and p["price_used"] == qb["close"]
+                        and p["stale"] is False,
+                        f"{path}: close price echo {b}",
+                    )
+                    px = qb["close"]
+                    valpx_new = px
+                else:
+                    check(
+                        p["close_price"] is None,
+                        f"{path}: close_price must be null when missing ({b})",
+                    )
+                    check(
+                        p["missing_reason"] == qb["missing_reason"], f"{path}: missing reason ({b})"
+                    )
+                    px = valpx[b]
+                    valpx_new = valpx[b]
+                    check(p["stale"] == (shares[b] != 0), f"{path}: stale flag ({b})")
+                    if px is not None:
+                        check(p["price_used"] == px, f"{path}: stale price_used ({b})")
+                mv = shares[b] * px if (px is not None and shares[b] != 0) else ZERO
+                check(val(p["market_value"]) == mv, f"{path}: close market value ({b})")
+                mv_tot += mv
+                if shares[b] < 0:
+                    short_notional += abs(shares[b]) * px
+                valpx[b] = valpx_new
+            check(val(ev["short_notional"]) == short_notional, f"{path}: short_notional")
+            borrow_amt = borrow * short_notional
+            check(
+                val(ev["borrow_accrual"]) == borrow_amt,
+                f"{path}: borrow accrual = daily rate x short notional",
+            )
+            cash -= borrow_amt
+            check(val(ev["cash"]) == cash, f"{path}: close cash")
+            if not unres:
+                eq = cash + mv_tot
+                check(val(ev["equity"]) == eq, f"{path}: equity = cash + market values")
+                check(
+                    val(ev["previous_equity"]) == prev_eq,
+                    f"{path}: previous_equity must be the previous close equity (or starting cash)",
+                )
+                check(val(ev["period_return"]) == eq / prev_eq - 1, f"{path}: period_return")
+                li = ev["ledger_identity"]
+                check(val(li["equity_change"]) == eq - prev_eq, f"{path}: equity_change")
+                check(val(li["dividends"]) == cur_flows["div"], f"{path}: ledger dividends")
+                check(val(li["costs"]) == cur_flows["cost"], f"{path}: ledger costs")
+                check(val(li["borrow"]) == borrow_amt, f"{path}: ledger borrow")
+                check(
+                    sum(val(x) for x in li["price_pnl_by_asset"].values()) == val(li["price_pnl"]),
+                    f"{path}: price_pnl sum",
+                )
+                check(val(li["residual"]) == 0, f"{path}: residual node must be 0")
+                check(
+                    val(li["equity_change"])
+                    == val(li["dividends"])
+                    - val(li["costs"])
+                    - val(li["borrow"])
+                    + val(li["price_pnl"]),
+                    f"{path}: ledger identity: dE != dividends - costs - borrow + price pnl",
+                )
+                prev_eq = eq
+            else:
+                check(
+                    ev["equity"] is None
+                    and ev["equity_missing_reason"] == "terminated"
+                    and ev["status"] == "UNRESOLVED_TERMINAL",
+                    f"{path}: unresolved status",
+                )
+                nxt = {}
+                for a, u in unres.items():
+                    for r in u["recs"]:
+                        key = f"recovery_{float(r)}"
+                        sc = ev["scenarios"][key]
+                        mvu = u["shares"] * r * u["last"]
+                        eq = cash + mv_tot + mvu
+                        check(
+                            val(sc["unresolved_position"][a]["market_value"]) == mvu,
+                            f"{path}: {key} position value",
+                        )
+                        check(val(sc["equity"]) == eq, f"{path}: {key} equity")
+                        pv = prev_scn.get(r, prev_eq)
+                        check(val(sc["previous_equity"]) == pv, f"{path}: {key} previous equity")
+                        check(
+                            val(sc["period_return"]) == eq / pv - 1, f"{path}: {key} period return"
+                        )
+                        li = sc["ledger_identity"]
+                        check(val(li["residual"]) == 0, f"{path}: {key} residual")
+                        check(
+                            val(li["equity_change"])
+                            == val(li["dividends"])
+                            - val(li["costs"])
+                            - val(li["borrow"])
+                            + val(li["price_pnl"]),
+                            f"{path}: {key} ledger identity",
+                        )
+                        check(val(li["equity_change"]) == eq - pv, f"{path}: {key} equity change")
+                        nxt[r] = eq
+                prev_scn = nxt
+        else:
+            raise FixtureError(f"{path}: unknown event type {t}")
+        check_extras(ev, path)
+    # coverage of inputs
+    check(
+        seen_sessions == sdates, "every listed session must have exactly one close event, in order"
+    )
+    check(
+        seen_div == {(d["asset"], d["ex_date"]) for d in ins["dividends"]},
+        "every input dividend must produce a dividend event",
+    )
+    check(
+        seen_split == {(d["asset"], d["effective_date"]) for d in ins["splits"]},
+        "every input split must produce a split event",
+    )
+    check(
+        seen_term == {(d["asset"], d["effective_date"]) for d in ins["terminal_events"]},
+        "every input terminal event must produce an event",
+    )
+    exec_events = [e["session"] for e in events if e["type"] == "execution"]
+    check(
+        exec_events == [s for s in sdates if s in exec_session],
+        "an execution event is required in every session that follows a decision date",
+    )
+
+
+def verify_rejected_doc(doc, counter):
+    exp = doc["expected"]
+    check(exp["outcome"] == "rejected", "outcome")
+    check(
+        isinstance(exp.get("error_code"), str) and exp["error_code"].isupper(),
+        "rejection needs an upper-case error_code",
+    )
+    check(exp["events"] == [], "rejected run must emit no events")
+    ins = doc["inputs"]
+    bad = [a["id"] for a in ins["assets"] if a["price_basis"] != "raw"]
+    divs = {d["asset"] for d in ins["dividends"]}
+    check(
+        bool(set(bad) & divs),
+        "trap input must combine a non-raw price basis with an explicit dividend (same asset)",
+    )
+
+
+def verify_file(path):
+    with open(path) as f:
+        doc = yaml.load(f, Loader=Loader)  # noqa: S506 - Loader subclasses SafeLoader
+    counter = [0]
+    check(doc["schema_version"] == 1, "schema_version")
+    for k in ("scenario", "description", "guide_refs", "conventions_used", "inputs", "expected"):
+        check(k in doc, f"missing top-level key {k}")
+    check(doc["scenario"] == os.path.basename(path)[:-5], "scenario must equal the file name")
+    check(
+        len(doc["guide_refs"]) >= 1 and len(doc["conventions_used"]) >= 1,
+        "refs/conventions must be non-empty",
+    )
+    check_dates(doc)
+    walk_pairs(doc["expected"], "expected", counter)
+    if doc["expected"]["outcome"] == "ok":
+        verify_ok_doc(doc, counter)
+    else:
+        verify_rejected_doc(doc, counter)
+    return counter[0]
+
+
+def write(text):
+    sys.stdout.write(text + "\n")
+
+
+def main(argv):
+    here = os.path.dirname(os.path.abspath(__file__))
+    files = argv[1:] or sorted(glob.glob(os.path.join(here, "[0-9]*.yaml")))
+    ok = True
+    total = 0
+    for p in files:
+        try:
+            n = verify_file(p)
+            total += n
+            write(f"PASS  {os.path.basename(p)}  ({n} derivations re-evaluated)")
+        except FixtureError as e:
+            ok = False
+            write(f"FAIL  {os.path.basename(p)}: {e}")
+        except Exception as e:  # malformed fixture
+            ok = False
+            write(f"ERROR {os.path.basename(p)}: {type(e).__name__}: {e}")
+    write(f"{'ALL PASS' if ok else 'FAILURES'}: {len(files)} files, {total} derivations")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,257 @@
+# WP3 hand-calculated fixture. Generated once by the fixture author; do not edit values by hand.
+# Fictional securities and fictional prices. Dates are real 2024 NYSE sessions.
+# Schema: tests/fixtures/hand/wp3/SCHEMA.md   Conventions: specs/wp3_conventions.md
+# Each computed quantity is {value, derivation}; the derivation is '<arithmetic> = <value>' with
+# [bracketed] labels naming the earlier quantity each number came from.
+schema_version: 1
+scenario: "02_one_asset"
+description: "One asset, full round trip. Decision at the 2024-01-31 close targets 50 percent SEC_A; it is bought at the 2024-02-01 open (100) with a 10 bp cost on the filled notional. The position is marked at each close (the open price on a no-trade day does not matter). Decision at the 2024-02-29 close targets 0 percent; the whole position is sold at the 2024-03-01 open (125) and the sale is also charged 10 bp. Period returns are close-to-close equity ratios; the 2024-02-01 return includes the 0.5 USD buy cost."
+guide_refs: ["G p.8", "G p.12", "G p.17", "G p.18", "G p.20"]
+conventions_used: ["C01", "C02", "C03", "C04", "C05", "C06", "C18", "C19", "C20", "C21"]
+inputs:
+  currency: "USD"
+  starting_cash: 1000
+  cost_rate: {fee: 0.0005, half_spread: 0.0002, slippage: 0.0003, total: 0.001}
+  borrow_rate_daily: 0
+  cash_rate_daily: 0
+  assets:
+    - {id: "SEC_A", price_basis: "raw"}
+  sessions:
+    - date: "2024-01-31"
+      quotes:
+        SEC_A: {open: 100, close: 100}
+    - date: "2024-02-01"
+      quotes:
+        SEC_A: {open: 100, close: 110}
+    - date: "2024-02-02"
+      quotes:
+        SEC_A: {open: 110, close: 105}
+    - date: "2024-02-29"
+      quotes:
+        SEC_A: {open: 104, close: 120}
+    - date: "2024-03-01"
+      quotes:
+        SEC_A: {open: 125, close: 130}
+  dividends: []
+  splits: []
+  terminal_events: []
+  targets:
+    - decision_date: "2024-01-31"
+      weights: {SEC_A: 0.5}
+    - decision_date: "2024-02-29"
+      weights: {SEC_A: 0}
+  fill_overrides: []
+expected:
+  tolerance_abs: 0.0000000001
+  outcome: "ok"
+  events:
+    - seq: 0
+      type: "initial"
+      cash: {value: 1000, derivation: "1000 [cash_0] = 1000"}
+      positions:
+        SEC_A:
+          shares: {value: 0, derivation: "0 [sh_SEC_A_0] = 0"}
+      equity: {value: 1000, derivation: "1000 [cash_0] = 1000"}
+    - seq: 1
+      type: "close"
+      session: "2024-01-31"
+      positions:
+        SEC_A:
+          shares: {value: 0, derivation: "0 [sh_SEC_A_0] = 0"}
+          close_price: 100
+          price_used: 100
+          stale: false
+          market_value: {value: 0, derivation: "0 [shcl_SEC_A_1] = 0"}
+      short_notional: {value: 0, derivation: "0 = 0"}
+      borrow_accrual: {value: 0, derivation: "0 [borrow_rate] * 0 [shortnot_1] = 0"}
+      cash: {value: 1000, derivation: "1000 [cash_0] - 0 [borrow_1] = 1000"}
+      previous_equity: {value: 1000, derivation: "1000 [cash_0] = 1000"}
+      equity: {value: 1000, derivation: "1000 [cashcl_1] + 0 [mvcl_SEC_A_1] = 1000"}
+      period_return: {value: 0, derivation: "1000 [eqcl_1] / 1000 [prev_1] - 1 = 0"}
+      ledger_identity:
+        equity_change: {value: 0, derivation: "1000 [eqcl_1] - 1000 [prev_1] = 0"}
+        dividends: {value: 0, derivation: "0 = 0"}
+        costs: {value: 0, derivation: "0 = 0"}
+        borrow: {value: 0, derivation: "0 [borrow_1] = 0"}
+        price_pnl: {value: 0, derivation: "0 [pnla_SEC_A_1] = 0"}
+        price_pnl_by_asset:
+          SEC_A: {value: 0, derivation: "0 = 0"}
+        residual: {value: 0, derivation: "0 [chg_1] - (0 [divtot_1] - 0 [costtot_1] - 0 [borrowi_1] + 0 [pnltot_1]) = 0"}
+    - seq: 2
+      type: "execution"
+      session: "2024-02-01"
+      decision_date: "2024-01-31"
+      decision_info_cutoff: "close of 2024-01-31"
+      pre_trade:
+        cash: {value: 1000, derivation: "1000 [cashcl_1] = 1000"}
+        positions:
+          SEC_A:
+            shares: {value: 0, derivation: "0 [shcl_SEC_A_1] = 0"}
+            market_value: {value: 0, derivation: "0 [shpre_SEC_A_2] = 0"}
+            weight: {value: 0, derivation: "0 [mvpre_SEC_A_2] / 1000 [epre_2] = 0"}
+            valuation_price: 100
+            price_source: "open"
+            stale: false
+        cash_weight: {value: 1, derivation: "1000 [cashpre_2] / 1000 [epre_2] = 1"}
+        equity: {value: 1000, derivation: "1000 [cashpre_2] + 0 [mvpre_SEC_A_2] = 1000"}
+      orders:
+        SEC_A:
+          target_weight: 0.5
+          target_notional: {value: 500, derivation: "0.5 [wt_SEC_A_2] * 1000 [epre_2] = 500"}
+          target_shares: {value: 5, derivation: "500 [tn_SEC_A_2] / 100 [O_SEC_A_0201] = 5"}
+          intended_shares_delta: {value: 5, derivation: "5 [ts_SEC_A_2] - 0 [shpre_SEC_A_2] = 5"}
+          fill_price: 100
+          fill_status: "filled"
+          reason_code: null
+          filled_shares_delta: {value: 5, derivation: "5 [idl_SEC_A_2] = 5"}
+          filled_signed_notional: {value: 500, derivation: "5 [fd_SEC_A_2] * 100 [O_SEC_A_0201] = 500"}
+      traded_notional: {value: 500, derivation: "abs(500 [fn_SEC_A_2]) = 500"}
+      turnover_realized: {value: 0.5, derivation: "500 [traded_2] / 1000 [epre_2] = 0.5"}
+      turnover_intended: {value: 0.5, derivation: "abs(0.5 [wt_SEC_A_2] - 0 [wpre_SEC_A_2]) = 0.5"}
+      costs: {value: 0.5, derivation: "0.001 [cost] * 500 [traded_2] = 0.5"}
+      post_trade:
+        cash: {value: 499.5, derivation: "1000 [cashpre_2] - 500 [fn_SEC_A_2] - 0.5 [costs_2] = 499.5"}
+        positions:
+          SEC_A:
+            shares: {value: 5, derivation: "0 [shpre_SEC_A_2] + 5 [fd_SEC_A_2] = 5"}
+            market_value: {value: 500, derivation: "5 [shpost_SEC_A_2] * 100 [O_SEC_A_0201] = 500"}
+        equity: {value: 999.5, derivation: "499.5 [cashpost_2] + 500 [mvpost_SEC_A_2] = 999.5"}
+    - seq: 3
+      type: "close"
+      session: "2024-02-01"
+      positions:
+        SEC_A:
+          shares: {value: 5, derivation: "5 [shpost_SEC_A_2] = 5"}
+          close_price: 110
+          price_used: 110
+          stale: false
+          market_value: {value: 550, derivation: "5 [shcl_SEC_A_3] * 110 [C_SEC_A_0201] = 550"}
+      short_notional: {value: 0, derivation: "0 = 0"}
+      borrow_accrual: {value: 0, derivation: "0 [borrow_rate] * 0 [shortnot_3] = 0"}
+      cash: {value: 499.5, derivation: "499.5 [cashpost_2] - 0 [borrow_3] = 499.5"}
+      previous_equity: {value: 1000, derivation: "1000 [eqcl_1] = 1000"}
+      equity: {value: 1049.5, derivation: "499.5 [cashcl_3] + 550 [mvcl_SEC_A_3] = 1049.5"}
+      period_return: {value: 0.0495, derivation: "1049.5 [eqcl_3] / 1000 [prev_3] - 1 = 0.0495"}
+      ledger_identity:
+        equity_change: {value: 49.5, derivation: "1049.5 [eqcl_3] - 1000 [prev_3] = 49.5"}
+        dividends: {value: 0, derivation: "0 = 0"}
+        costs: {value: 0.5, derivation: "0.5 [costs_2] = 0.5"}
+        borrow: {value: 0, derivation: "0 [borrow_3] = 0"}
+        price_pnl: {value: 50, derivation: "50 [pnla_SEC_A_3] = 50"}
+        price_pnl_by_asset:
+          SEC_A: {value: 50, derivation: "50 [pnlclose_SEC_A_3] = 50"}
+        residual: {value: 0, derivation: "49.5 [chg_3] - (0 [divtot_3] - 0.5 [costtot_3] - 0 [borrowi_3] + 50 [pnltot_3]) = 0"}
+    - seq: 4
+      type: "close"
+      session: "2024-02-02"
+      positions:
+        SEC_A:
+          shares: {value: 5, derivation: "5 [shcl_SEC_A_3] = 5"}
+          close_price: 105
+          price_used: 105
+          stale: false
+          market_value: {value: 525, derivation: "5 [shcl_SEC_A_4] * 105 [C_SEC_A_0202] = 525"}
+      short_notional: {value: 0, derivation: "0 = 0"}
+      borrow_accrual: {value: 0, derivation: "0 [borrow_rate] * 0 [shortnot_4] = 0"}
+      cash: {value: 499.5, derivation: "499.5 [cashcl_3] - 0 [borrow_4] = 499.5"}
+      previous_equity: {value: 1049.5, derivation: "1049.5 [eqcl_3] = 1049.5"}
+      equity: {value: 1024.5, derivation: "499.5 [cashcl_4] + 525 [mvcl_SEC_A_4] = 1024.5"}
+      period_return: {value: -0.0238208670795617, derivation: "1024.5 [eqcl_4] / 1049.5 [prev_4] - 1 = -0.0238208670795617 (rounded to 15 s.f.; exact -50/2099)", rounded: true, exact_fraction: "-50/2099"}
+      ledger_identity:
+        equity_change: {value: -25, derivation: "1024.5 [eqcl_4] - 1049.5 [prev_4] = -25"}
+        dividends: {value: 0, derivation: "0 = 0"}
+        costs: {value: 0, derivation: "0 = 0"}
+        borrow: {value: 0, derivation: "0 [borrow_4] = 0"}
+        price_pnl: {value: -25, derivation: "(-25) [pnla_SEC_A_4] = -25"}
+        price_pnl_by_asset:
+          SEC_A: {value: -25, derivation: "(-25) [pnlclose_SEC_A_4] = -25"}
+        residual: {value: 0, derivation: "(-25) [chg_4] - (0 [divtot_4] - 0 [costtot_4] - 0 [borrowi_4] + (-25) [pnltot_4]) = 0"}
+    - seq: 5
+      type: "close"
+      session: "2024-02-29"
+      positions:
+        SEC_A:
+          shares: {value: 5, derivation: "5 [shcl_SEC_A_4] = 5"}
+          close_price: 120
+          price_used: 120
+          stale: false
+          market_value: {value: 600, derivation: "5 [shcl_SEC_A_5] * 120 [C_SEC_A_0229] = 600"}
+      short_notional: {value: 0, derivation: "0 = 0"}
+      borrow_accrual: {value: 0, derivation: "0 [borrow_rate] * 0 [shortnot_5] = 0"}
+      cash: {value: 499.5, derivation: "499.5 [cashcl_4] - 0 [borrow_5] = 499.5"}
+      previous_equity: {value: 1024.5, derivation: "1024.5 [eqcl_4] = 1024.5"}
+      equity: {value: 1099.5, derivation: "499.5 [cashcl_5] + 600 [mvcl_SEC_A_5] = 1099.5"}
+      period_return: {value: 0.0732064421669107, derivation: "1099.5 [eqcl_5] / 1024.5 [prev_5] - 1 = 0.0732064421669107 (rounded to 15 s.f.; exact 50/683)", rounded: true, exact_fraction: "50/683"}
+      ledger_identity:
+        equity_change: {value: 75, derivation: "1099.5 [eqcl_5] - 1024.5 [prev_5] = 75"}
+        dividends: {value: 0, derivation: "0 = 0"}
+        costs: {value: 0, derivation: "0 = 0"}
+        borrow: {value: 0, derivation: "0 [borrow_5] = 0"}
+        price_pnl: {value: 75, derivation: "75 [pnla_SEC_A_5] = 75"}
+        price_pnl_by_asset:
+          SEC_A: {value: 75, derivation: "75 [pnlclose_SEC_A_5] = 75"}
+        residual: {value: 0, derivation: "75 [chg_5] - (0 [divtot_5] - 0 [costtot_5] - 0 [borrowi_5] + 75 [pnltot_5]) = 0"}
+    - seq: 6
+      type: "execution"
+      session: "2024-03-01"
+      decision_date: "2024-02-29"
+      decision_info_cutoff: "close of 2024-02-29"
+      pre_trade:
+        cash: {value: 499.5, derivation: "499.5 [cashcl_5] = 499.5"}
+        positions:
+          SEC_A:
+            shares: {value: 5, derivation: "5 [shcl_SEC_A_5] = 5"}
+            market_value: {value: 625, derivation: "5 [shpre_SEC_A_6] * 125 [O_SEC_A_0301] = 625"}
+            weight: {value: 0.555802578923966, derivation: "625 [mvpre_SEC_A_6] / 1124.5 [epre_6] = 0.555802578923966 (rounded to 15 s.f.; exact 1250/2249)", rounded: true, exact_fraction: "1250/2249"}
+            valuation_price: 125
+            price_source: "open"
+            stale: false
+        cash_weight: {value: 0.444197421076034, derivation: "499.5 [cashpre_6] / 1124.5 [epre_6] = 0.444197421076034 (rounded to 15 s.f.; exact 999/2249)", rounded: true, exact_fraction: "999/2249"}
+        equity: {value: 1124.5, derivation: "499.5 [cashpre_6] + 625 [mvpre_SEC_A_6] = 1124.5"}
+      orders:
+        SEC_A:
+          target_weight: 0
+          target_notional: {value: 0, derivation: "0 [wt_SEC_A_6] * 1124.5 [epre_6] = 0"}
+          target_shares: {value: 0, derivation: "0 [tn_SEC_A_6] / 125 [O_SEC_A_0301] = 0"}
+          intended_shares_delta: {value: -5, derivation: "0 [ts_SEC_A_6] - 5 [shpre_SEC_A_6] = -5"}
+          fill_price: 125
+          fill_status: "filled"
+          reason_code: null
+          filled_shares_delta: {value: -5, derivation: "(-5) [idl_SEC_A_6] = -5"}
+          filled_signed_notional: {value: -625, derivation: "(-5) [fd_SEC_A_6] * 125 [O_SEC_A_0301] = -625"}
+      traded_notional: {value: 625, derivation: "abs((-625) [fn_SEC_A_6]) = 625"}
+      turnover_realized: {value: 0.555802578923966, derivation: "625 [traded_6] / 1124.5 [epre_6] = 0.555802578923966 (rounded to 15 s.f.; exact 1250/2249)", rounded: true, exact_fraction: "1250/2249"}
+      turnover_intended: {value: 0.555802578923966, derivation: "abs(0 [wt_SEC_A_6] - (1250/2249) [wpre_SEC_A_6]) = 0.555802578923966 (rounded to 15 s.f.; exact 1250/2249)", rounded: true, exact_fraction: "1250/2249"}
+      costs: {value: 0.625, derivation: "0.001 [cost] * 625 [traded_6] = 0.625"}
+      post_trade:
+        cash: {value: 1123.875, derivation: "499.5 [cashpre_6] - (-625) [fn_SEC_A_6] - 0.625 [costs_6] = 1123.875"}
+        positions:
+          SEC_A:
+            shares: {value: 0, derivation: "5 [shpre_SEC_A_6] + (-5) [fd_SEC_A_6] = 0"}
+            market_value: {value: 0, derivation: "0 [shpost_SEC_A_6] = 0"}
+        equity: {value: 1123.875, derivation: "1123.875 [cashpost_6] + 0 [mvpost_SEC_A_6] = 1123.875"}
+    - seq: 7
+      type: "close"
+      session: "2024-03-01"
+      positions:
+        SEC_A:
+          shares: {value: 0, derivation: "0 [shpost_SEC_A_6] = 0"}
+          close_price: 130
+          price_used: 130
+          stale: false
+          market_value: {value: 0, derivation: "0 [shcl_SEC_A_7] = 0"}
+      short_notional: {value: 0, derivation: "0 = 0"}
+      borrow_accrual: {value: 0, derivation: "0 [borrow_rate] * 0 [shortnot_7] = 0"}
+      cash: {value: 1123.875, derivation: "1123.875 [cashpost_6] - 0 [borrow_7] = 1123.875"}
+      previous_equity: {value: 1099.5, derivation: "1099.5 [eqcl_5] = 1099.5"}
+      equity: {value: 1123.875, derivation: "1123.875 [cashcl_7] + 0 [mvcl_SEC_A_7] = 1123.875"}
+      period_return: {value: 0.0221691678035471, derivation: "1123.875 [eqcl_7] / 1099.5 [prev_7] - 1 = 0.0221691678035471 (rounded to 15 s.f.; exact 65/2932)", rounded: true, exact_fraction: "65/2932"}
+      ledger_identity:
+        equity_change: {value: 24.375, derivation: "1123.875 [eqcl_7] - 1099.5 [prev_7] = 24.375"}
+        dividends: {value: 0, derivation: "0 = 0"}
+        costs: {value: 0.625, derivation: "0.625 [costs_6] = 0.625"}
+        borrow: {value: 0, derivation: "0 [borrow_7] = 0"}
+        price_pnl: {value: 25, derivation: "25 [pnla_SEC_A_7] = 25"}
+        price_pnl_by_asset:
+          SEC_A: {value: 25, derivation: "25 [pnlopen_SEC_A_6] = 25"}
+        residual: {value: 0, derivation: "24.375 [chg_7] - (0 [divtot_7] - 0.625 [costtot_7] - 0 [borrowi_7] + 25 [pnltot_7]) = 0"}

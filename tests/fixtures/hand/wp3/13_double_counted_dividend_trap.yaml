@@ -1,0 +1,51 @@
+# WP3 hand-calculated fixture. Generated once by the fixture author; do not edit values by hand.
+# Fictional securities and fictional prices. Dates are real 2024 NYSE sessions.
+# Schema: tests/fixtures/hand/wp3/SCHEMA.md   Conventions: specs/wp3_conventions.md
+# Each computed quantity is {value, derivation}; the derivation is '<arithmetic> = <value>' with
+# [bracketed] labels naming the earlier quantity each number came from.
+schema_version: 1
+scenario: "13_double_counted_dividend_trap"
+description: "Double-counted dividend trap. SEC_A prices are declared dividend_adjusted (the 2024-02-02 ex-dividend drop of 2.00 from a raw 100 is already removed: the adjusted series is a flat 98) AND an explicit cash dividend of 2.00 is supplied for the same asset. Crediting the dividend again would double count it: the account would earn (98 + 2)/98 - 1 = +2.04 percent instead of the true 0. The expected outcome is a REJECTION of the run with error code DOUBLE_COUNTED_DIVIDEND before any event is produced; there is no number to compare. The accepted counterpart (raw prices plus explicit dividend) is fixture 05."
+guide_refs: ["G p.8"]
+conventions_used: ["C07", "C08", "C02"]
+inputs:
+  currency: "USD"
+  starting_cash: 1000
+  cost_rate: {fee: 0.0005, half_spread: 0.0002, slippage: 0.0003, total: 0.001}
+  borrow_rate_daily: 0
+  cash_rate_daily: 0
+  assets:
+    - {id: "SEC_A", price_basis: "dividend_adjusted"}
+  sessions:
+    - date: "2024-01-31"
+      quotes:
+        SEC_A: {open: 98, close: 98}
+    - date: "2024-02-01"
+      quotes:
+        SEC_A: {open: 98, close: 98}
+    - date: "2024-02-02"
+      quotes:
+        SEC_A: {open: 98, close: 98}
+  dividends:
+    - {asset: "SEC_A", ex_date: "2024-02-02", amount_per_share: 2}
+  splits: []
+  terminal_events: []
+  targets:
+    - decision_date: "2024-01-31"
+      weights: {SEC_A: 0.5}
+  fill_overrides: []
+expected:
+  tolerance_abs: 0.0000000001
+  outcome: "rejected"
+  error_code: "DOUBLE_COUNTED_DIVIDEND"
+  error_message_must_contain: ["dividend", "SEC_A"]
+  rejected_before_any_event: true
+  diagnostic_only:
+    asserted: false
+    note: "Illustration of the error the rejection prevents; raw prices are NOT part of the trap input. Not an expected simulator output."
+    adjustment_factor: {value: 0.98, derivation: "1 - 2 [D] / 100 [P_raw_start] = 0.98"}
+    adjusted_price_before_ex_date: {value: 98, derivation: "100 [P_raw_start] * 0.98 [f_adj] = 98"}
+    adjusted_price_on_ex_date: {value: 98, derivation: "98 [P_raw_end] = 98"}
+    correct_total_return_raw_prices: {value: 0, derivation: "(98 [P_raw_end] + 2 [D]) / 100 [P_raw_start] - 1 = 0"}
+    wrong_total_return_adjusted_price_plus_dividend: {value: 0.0204081632653061, derivation: "(98 [P_adj_end] + 2 [D]) / 98 [P_adj_start] - 1 = 0.0204081632653061 (rounded to 15 s.f.; exact 1/49)", rounded: true, exact_fraction: "1/49"}
+  events: []
