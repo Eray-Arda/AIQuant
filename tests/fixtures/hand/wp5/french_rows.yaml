@@ -1,0 +1,268 @@
+# WP5 hand-copied benchmark rows from the Kenneth R. French Data Library.
+#
+# Source (per snapshot manifest.json "url"):
+#   F-F_Momentum_Factor_CSV.zip              https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Momentum_Factor_CSV.zip
+#   F-F_Research_Data_Factors_CSV.zip        https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Research_Data_Factors_CSV.zip
+#   F-F_Research_Data_5_Factors_2x3_CSV.zip  https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Research_Data_5_Factors_2x3_CSV.zip
+#   6_Portfolios_ME_Prior_12_2_CSV.zip       https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/6_Portfolios_ME_Prior_12_2_CSV.zip
+# Copyright 2026 Eugene F. Fama and Kenneth R. French (notice as printed in each file).
+# Release: "202608 CRSP database" (files say "This file was created using the 202608 CRSP database").
+# Quoted for verification under the user's 2026-10-04 decision (about 10 real rows as a
+# verification fixture, with source and copyright attribution). NOT for redistribution of the dataset.
+# No usage terms were published on the library page or in the files at 2026-10-04 (docs/data_license_register.md).
+#
+# Conventions:
+#   raw_line            the line verbatim from the zip member, without its line terminator
+#                       (the Momentum member uses CRLF terminators; the others are listed in file_line_terminator).
+#   line_number_1based  1-based position of raw_line inside the member text.
+#   block_title_lines   lines printed above the block header, verbatim; [] when the block prints no title line
+#                       (monthly blocks of the three factor files follow the preamble directly).
+#   header_line         the column-header line verbatim; the first field is empty (the date column).
+#   columns             value-column names exactly as printed in header_line (date column excluded).
+#   printed             value fields as printed, whitespace-trimmed, as strings.
+#   expected_fraction   exact value: percent rows = printed / 100 as "<digits>/10000" (two printed decimals);
+#                       count rows = the printed integer as "<n>/1" (no /100 scaling; counts are not percents).
+#   Missing codes -99.99 and -999 do not occur in any quoted row.
+schema_version: 1
+fixture: wp5_french_rows
+release: "202608 CRSP database"
+copyright: "Copyright 2026 Eugene F. Fama and Kenneth R. French"
+usage_note: "Quoted for verification under the user's 2026-10-04 decision; not for redistribution of the dataset."
+files:
+  mom:
+    snapshot_id: "french-c06d1c2e9a5e4f69"
+    zip_name: "F-F_Momentum_Factor_CSV.zip"
+    zip_sha256: "c06d1c2e9a5e4f6985879722f23c6bb585f46b34eaf3fcb681d4de887e353f3e"
+    source_url: "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Momentum_Factor_CSV.zip"
+    member: "F-F_Momentum_Factor.csv"
+    file_line_terminator: "CRLF"
+  ff3:
+    snapshot_id: "french-593f4fbef03181bc"
+    zip_name: "F-F_Research_Data_Factors_CSV.zip"
+    zip_sha256: "593f4fbef03181bc0b22ff6292f217689dd1fb79355049ca905d95b262040a66"
+    source_url: "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Research_Data_Factors_CSV.zip"
+    member: "F-F_Research_Data_Factors.csv"
+    file_line_terminator: "CRLF"
+  ff5:
+    snapshot_id: "french-36756c5c25596485"
+    zip_name: "F-F_Research_Data_5_Factors_2x3_CSV.zip"
+    zip_sha256: "36756c5c2559648519ac4b22913d860c6afd865cfebce920e3e8927f8e2d10b7"
+    source_url: "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Research_Data_5_Factors_2x3_CSV.zip"
+    member: "F-F_Research_Data_5_Factors_2x3.csv"
+    file_line_terminator: "CRLF"
+  p6:
+    snapshot_id: "french-68d90a218235b2c1"
+    zip_name: "6_Portfolios_ME_Prior_12_2_CSV.zip"
+    zip_sha256: "68d90a218235b2c14e67eb1b7b1acd2d9fcc6b626bc4c64e854e2788bcf44bf3"
+    source_url: "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/6_Portfolios_ME_Prior_12_2_CSV.zip"
+    member: "6_Portfolios_ME_Prior_12_2.csv"
+    file_line_terminator: "CRLF"
+rows:
+  - id: "mom_monthly_200001"
+    file_key: mom
+    snapshot_id: "french-c06d1c2e9a5e4f69"
+    zip_sha256: "c06d1c2e9a5e4f6985879722f23c6bb585f46b34eaf3fcb681d4de887e353f3e"
+    member: "F-F_Momentum_Factor.csv"
+    block_title_lines: []
+    header_line: ",Mom"
+    columns: ["Mom"]
+    line_number_1based: 891
+    raw_line: "200001,   1.84"
+    date_field_trimmed: "200001"
+    unit: percent
+    expected:
+      - column: "Mom"
+        printed: "1.84"
+        expected_fraction: "184/10000"
+        derivation: "printed 1.84 percent; remove decimal point -> 184 hundredths of a percent; 1.84/100 = 184/100/100 = 184/10000"
+  - id: "mom_monthly_200810"
+    file_key: mom
+    snapshot_id: "french-c06d1c2e9a5e4f69"
+    zip_sha256: "c06d1c2e9a5e4f6985879722f23c6bb585f46b34eaf3fcb681d4de887e353f3e"
+    member: "F-F_Momentum_Factor.csv"
+    block_title_lines: []
+    header_line: ",Mom"
+    columns: ["Mom"]
+    line_number_1based: 996
+    raw_line: "200810,   7.84"
+    date_field_trimmed: "200810"
+    unit: percent
+    expected:
+      - column: "Mom"
+        printed: "7.84"
+        expected_fraction: "784/10000"
+        derivation: "printed 7.84 percent; remove decimal point -> 784 hundredths of a percent; 7.84/100 = 784/100/100 = 784/10000"
+  - id: "mom_monthly_202608_latest"
+    file_key: mom
+    snapshot_id: "french-c06d1c2e9a5e4f69"
+    zip_sha256: "c06d1c2e9a5e4f6985879722f23c6bb585f46b34eaf3fcb681d4de887e353f3e"
+    member: "F-F_Momentum_Factor.csv"
+    block_title_lines: []
+    header_line: ",Mom"
+    columns: ["Mom"]
+    line_number_1based: 1210
+    raw_line: "202608,  -5.70"
+    date_field_trimmed: "202608"
+    unit: percent
+    expected:
+      - column: "Mom"
+        printed: "-5.70"
+        expected_fraction: "-570/10000"
+        derivation: "printed -5.70 percent; remove decimal point -> -570 hundredths of a percent; -5.70/100 = -570/100/100 = -570/10000"
+  - id: "mom_annual_2025_latest"
+    file_key: mom
+    snapshot_id: "french-c06d1c2e9a5e4f69"
+    zip_sha256: "c06d1c2e9a5e4f6985879722f23c6bb585f46b34eaf3fcb681d4de887e353f3e"
+    member: "F-F_Momentum_Factor.csv"
+    block_title_lines: ["Annual Factors:", "January-December "]
+    header_line: ",Mom"
+    columns: ["Mom"]
+    line_number_1based: 1313
+    raw_line: "  2025,  -2.27"
+    date_field_trimmed: "2025"
+    unit: percent
+    expected:
+      - column: "Mom"
+        printed: "-2.27"
+        expected_fraction: "-227/10000"
+        derivation: "printed -2.27 percent; remove decimal point -> -227 hundredths of a percent; -2.27/100 = -227/100/100 = -227/10000"
+  - id: "ff3_monthly_200810"
+    file_key: ff3
+    snapshot_id: "french-593f4fbef03181bc"
+    zip_sha256: "593f4fbef03181bc0b22ff6292f217689dd1fb79355049ca905d95b262040a66"
+    member: "F-F_Research_Data_Factors.csv"
+    block_title_lines: []
+    header_line: ",Mkt-RF,SMB,HML,RF"
+    columns: ["Mkt-RF", "SMB", "HML", "RF"]
+    line_number_1based: 993
+    raw_line: "200810, -17.20,  -2.29,  -1.92,   0.08"
+    date_field_trimmed: "200810"
+    unit: percent
+    expected:
+      - column: "Mkt-RF"
+        printed: "-17.20"
+        expected_fraction: "-1720/10000"
+        derivation: "printed -17.20 percent; remove decimal point -> -1720 hundredths of a percent; -17.20/100 = -1720/100/100 = -1720/10000"
+      - column: "SMB"
+        printed: "-2.29"
+        expected_fraction: "-229/10000"
+        derivation: "printed -2.29 percent; remove decimal point -> -229 hundredths of a percent; -2.29/100 = -229/100/100 = -229/10000"
+      - column: "HML"
+        printed: "-1.92"
+        expected_fraction: "-192/10000"
+        derivation: "printed -1.92 percent; remove decimal point -> -192 hundredths of a percent; -1.92/100 = -192/100/100 = -192/10000"
+      - column: "RF"
+        printed: "0.08"
+        expected_fraction: "8/10000"
+        derivation: "printed 0.08 percent; remove decimal point -> 8 hundredths of a percent; 0.08/100 = 8/100/100 = 8/10000"
+  - id: "ff5_monthly_200001"
+    file_key: ff5
+    snapshot_id: "french-36756c5c25596485"
+    zip_sha256: "36756c5c2559648519ac4b22913d860c6afd865cfebce920e3e8927f8e2d10b7"
+    member: "F-F_Research_Data_5_Factors_2x3.csv"
+    block_title_lines: []
+    header_line: ",Mkt-RF,SMB,HML,RMW,CMA,RF"
+    columns: ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "RF"]
+    line_number_1based: 444
+    raw_line: "200001,   -4.74,    4.17,   -1.10,   -6.08,    4.48,    0.41"
+    date_field_trimmed: "200001"
+    unit: percent
+    expected:
+      - column: "Mkt-RF"
+        printed: "-4.74"
+        expected_fraction: "-474/10000"
+        derivation: "printed -4.74 percent; remove decimal point -> -474 hundredths of a percent; -4.74/100 = -474/100/100 = -474/10000"
+      - column: "SMB"
+        printed: "4.17"
+        expected_fraction: "417/10000"
+        derivation: "printed 4.17 percent; remove decimal point -> 417 hundredths of a percent; 4.17/100 = 417/100/100 = 417/10000"
+      - column: "HML"
+        printed: "-1.10"
+        expected_fraction: "-110/10000"
+        derivation: "printed -1.10 percent; remove decimal point -> -110 hundredths of a percent; -1.10/100 = -110/100/100 = -110/10000"
+      - column: "RMW"
+        printed: "-6.08"
+        expected_fraction: "-608/10000"
+        derivation: "printed -6.08 percent; remove decimal point -> -608 hundredths of a percent; -6.08/100 = -608/100/100 = -608/10000"
+      - column: "CMA"
+        printed: "4.48"
+        expected_fraction: "448/10000"
+        derivation: "printed 4.48 percent; remove decimal point -> 448 hundredths of a percent; 4.48/100 = 448/100/100 = 448/10000"
+      - column: "RF"
+        printed: "0.41"
+        expected_fraction: "41/10000"
+        derivation: "printed 0.41 percent; remove decimal point -> 41 hundredths of a percent; 0.41/100 = 41/100/100 = 41/10000"
+  - id: "p6_value_weighted_monthly_200810"
+    file_key: p6
+    snapshot_id: "french-68d90a218235b2c1"
+    zip_sha256: "68d90a218235b2c14e67eb1b7b1acd2d9fcc6b626bc4c64e854e2788bcf44bf3"
+    member: "6_Portfolios_ME_Prior_12_2.csv"
+    block_title_lines: ["  Average Value Weighted Returns -- Monthly"]
+    header_line: ",SMALL LoPRIOR,ME1 PRIOR2,SMALL HiPRIOR,BIG LoPRIOR,ME2 PRIOR2,BIG HiPRIOR"
+    columns: ["SMALL LoPRIOR", "ME1 PRIOR2", "SMALL HiPRIOR", "BIG LoPRIOR", "ME2 PRIOR2", "BIG HiPRIOR"]
+    line_number_1based: 994
+    raw_line: "200810, -25.59, -20.80, -18.94, -23.77, -15.64, -14.74"
+    date_field_trimmed: "200810"
+    unit: percent
+    expected:
+      - column: "SMALL LoPRIOR"
+        printed: "-25.59"
+        expected_fraction: "-2559/10000"
+        derivation: "printed -25.59 percent; remove decimal point -> -2559 hundredths of a percent; -25.59/100 = -2559/100/100 = -2559/10000"
+      - column: "ME1 PRIOR2"
+        printed: "-20.80"
+        expected_fraction: "-2080/10000"
+        derivation: "printed -20.80 percent; remove decimal point -> -2080 hundredths of a percent; -20.80/100 = -2080/100/100 = -2080/10000"
+      - column: "SMALL HiPRIOR"
+        printed: "-18.94"
+        expected_fraction: "-1894/10000"
+        derivation: "printed -18.94 percent; remove decimal point -> -1894 hundredths of a percent; -18.94/100 = -1894/100/100 = -1894/10000"
+      - column: "BIG LoPRIOR"
+        printed: "-23.77"
+        expected_fraction: "-2377/10000"
+        derivation: "printed -23.77 percent; remove decimal point -> -2377 hundredths of a percent; -23.77/100 = -2377/100/100 = -2377/10000"
+      - column: "ME2 PRIOR2"
+        printed: "-15.64"
+        expected_fraction: "-1564/10000"
+        derivation: "printed -15.64 percent; remove decimal point -> -1564 hundredths of a percent; -15.64/100 = -1564/100/100 = -1564/10000"
+      - column: "BIG HiPRIOR"
+        printed: "-14.74"
+        expected_fraction: "-1474/10000"
+        derivation: "printed -14.74 percent; remove decimal point -> -1474 hundredths of a percent; -14.74/100 = -1474/100/100 = -1474/10000"
+  - id: "p6_number_of_firms_200810"
+    file_key: p6
+    snapshot_id: "french-68d90a218235b2c1"
+    zip_sha256: "68d90a218235b2c14e67eb1b7b1acd2d9fcc6b626bc4c64e854e2788bcf44bf3"
+    member: "6_Portfolios_ME_Prior_12_2.csv"
+    block_title_lines: ["  Number of Firms in Portfolios"]
+    header_line: ",SMALL LoPRIOR,ME1 PRIOR2,SMALL HiPRIOR,BIG LoPRIOR,ME2 PRIOR2,BIG HiPRIOR"
+    columns: ["SMALL LoPRIOR", "ME1 PRIOR2", "SMALL HiPRIOR", "BIG LoPRIOR", "ME2 PRIOR2", "BIG HiPRIOR"]
+    line_number_1based: 3600
+    raw_line: "200810,   1583,    983,    706,    171,    384,    290"
+    date_field_trimmed: "200810"
+    unit: count
+    expected:
+      - column: "SMALL LoPRIOR"
+        printed: "1583"
+        expected_fraction: "1583/1"
+        derivation: "printed integer firm count 1583; count is not a percent, so no /100 scaling; value = 1583/1"
+      - column: "ME1 PRIOR2"
+        printed: "983"
+        expected_fraction: "983/1"
+        derivation: "printed integer firm count 983; count is not a percent, so no /100 scaling; value = 983/1"
+      - column: "SMALL HiPRIOR"
+        printed: "706"
+        expected_fraction: "706/1"
+        derivation: "printed integer firm count 706; count is not a percent, so no /100 scaling; value = 706/1"
+      - column: "BIG LoPRIOR"
+        printed: "171"
+        expected_fraction: "171/1"
+        derivation: "printed integer firm count 171; count is not a percent, so no /100 scaling; value = 171/1"
+      - column: "ME2 PRIOR2"
+        printed: "384"
+        expected_fraction: "384/1"
+        derivation: "printed integer firm count 384; count is not a percent, so no /100 scaling; value = 384/1"
+      - column: "BIG HiPRIOR"
+        printed: "290"
+        expected_fraction: "290/1"
+        derivation: "printed integer firm count 290; count is not a percent, so no /100 scaling; value = 290/1"
