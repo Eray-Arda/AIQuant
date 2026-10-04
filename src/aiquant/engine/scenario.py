@@ -1,0 +1,1019 @@
+"""Typed, strict loader for the WP3 scenario files (``tests/fixtures/hand/wp3/SCHEMA.md``).
+
+Only the ``inputs`` block (plus the scenario name) is ever read. The ``expected`` block is the
+independent oracle and must never influence an engine; the loader does not look inside it.
+
+Strictness (security and determinism):
+
+* the YAML is parsed with a ``SafeLoader`` subclass restricted to plain scalars, mappings and
+  sequences. Anchors, aliases, explicit tags, merge keys, duplicate keys and unquoted dates are
+  rejected;
+* numbers are built from their text with ``Decimal`` (exact), then ``Fraction``. A binary float or
+  a boolean where a number is required is rejected, so no rounding can enter the exact core;
+* every field is type- and range-checked; unknown keys are rejected, and keys that name a case
+  the approved conventions leave out of scope (U1-U12, decision D8) are rejected with the named
+  ``UnsupportedScenarioError`` code instead of being ignored;
+* an asset with a non-raw ``price_basis`` and an explicit dividend raises
+  ``DoubleCountedDividendError`` (C08, P11, [G p.8]) before any event can be produced.
+
+Validation order: schema and key-level rejections while parsing, then cross-checks (double-counted
+dividend first, then the semantic U-codes).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date as _date
+from decimal import Decimal
+from fractions import Fraction
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Final
+
+import yaml
+
+from aiquant.engine.errors import (
+    MISSING_REASONS,
+    ScenarioSchemaError,
+    SchemaCode,
+    UnsupportedCode,
+    UnsupportedScenarioError,
+)
+from aiquant.equity.returns import RAW_PRICE_BASIS, guard_against_double_counted_dividend
+
+#: Engineering guard against pathological input files (not a research threshold).
+MAX_SCENARIO_BYTES: Final = 5_000_000
+
+PORTFOLIO_LABELS: Final = frozenset({"FUNDED_RESEARCH_PORTFOLIO", "ECONOMIC_FACTOR_SPREAD"})
+COST_SCENARIO_LABEL: Final = "cost_scenario"
+#: Declared price bases. Anything other than ``raw`` is rejected with an explicit dividend (C08)
+#: or without one (U6).
+KNOWN_PRICE_BASES: Final = frozenset(
+    {RAW_PRICE_BASIS, "dividend_adjusted", "split_adjusted", "total_return", "vendor_total_return"}
+)
+
+_DATE_TEXT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_NUMBER_TEXT = re.compile(r"[+-]?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
+
+# ------------------------------------------------------------------------------------------
+# Typed scenario model
+# ------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CostRate:
+    """Cost fractions of filled notional (C05); ``total = fee + half_spread + slippage``."""
+
+    fee: Fraction
+    half_spread: Fraction
+    slippage: Fraction
+    total: Fraction
+
+
+@dataclass(frozen=True)
+class Asset:
+    """A fictional or real instrument id and the basis of its supplied prices."""
+
+    id: str
+    price_basis: str
+
+
+@dataclass(frozen=True)
+class Quote:
+    """Raw open and close of one asset in one session; both ``None`` when missing (C10, C22)."""
+
+    open: Fraction | None
+    close: Fraction | None
+    missing_reason: str | None
+
+    @property
+    def is_missing(self) -> bool:
+        """True when there is no quote (open and close are both ``None``)."""
+        return self.open is None
+
+
+@dataclass(frozen=True)
+class Session:
+    """One listed session (C21): ISO date and a quote for every asset."""
+
+    date: str
+    quotes: Mapping[str, Quote]
+
+
+@dataclass(frozen=True)
+class Dividend:
+    """Cash dividend per share going ex on ``ex_date`` (C07)."""
+
+    asset: str
+    ex_date: str
+    amount_per_share: Fraction
+
+
+@dataclass(frozen=True)
+class Split:
+    """Integer split effective at the start of ``effective_date`` (C09, U9)."""
+
+    asset: str
+    effective_date: str
+    ratio: Fraction
+
+
+@dataclass(frozen=True)
+class RecoveryScenario:
+    """One alternative recovery as a fraction of the last valid close (C12); ``key`` as written."""
+
+    key: str
+    fraction: Fraction
+
+
+@dataclass(frozen=True)
+class TerminalEvent:
+    """Terminal event; ``proceeds_per_share is None`` means unknown proceeds (C12)."""
+
+    asset: str
+    effective_date: str
+    proceeds_per_share: Fraction | None
+    recovery_scenarios: tuple[RecoveryScenario, ...]
+
+
+@dataclass(frozen=True)
+class Target:
+    """Target weights of pre-trade equity decided at the close of ``decision_date`` (C01, C03)."""
+
+    decision_date: str
+    weights: Mapping[str, Fraction]
+
+
+@dataclass(frozen=True)
+class FillOverride:
+    """An order that does not fill although a quote exists (C13)."""
+
+    session: str
+    asset: str
+    reason_code: str
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """Validated scenario inputs. Immutable; contains nothing from ``expected``."""
+
+    name: str
+    currency: str
+    starting_cash: Fraction
+    cost_rate: CostRate
+    borrow_rate_daily: Fraction
+    cash_rate_daily: Fraction
+    portfolio_label: str | None
+    assets: tuple[Asset, ...]
+    sessions: tuple[Session, ...]
+    dividends: tuple[Dividend, ...]
+    splits: tuple[Split, ...]
+    terminal_events: tuple[TerminalEvent, ...]
+    targets: tuple[Target, ...]
+    fill_overrides: tuple[FillOverride, ...]
+
+    @property
+    def asset_ids(self) -> tuple[str, ...]:
+        """Asset ids in declaration order (the order used in every event)."""
+        return tuple(a.id for a in self.assets)
+
+    @property
+    def session_dates(self) -> tuple[str, ...]:
+        """Listed session dates in order."""
+        return tuple(s.date for s in self.sessions)
+
+    @property
+    def labels(self) -> tuple[str, ...]:
+        """Result labels derived from the inputs only (C14, C15, C17)."""
+        labels: list[str] = []
+        if self.portfolio_label is not None:
+            labels.append(self.portfolio_label)
+        if self.borrow_rate_daily > 0:
+            labels.append(COST_SCENARIO_LABEL)
+        return tuple(labels)
+
+    def execution_targets(self) -> dict[str, Target]:
+        """Map each execution session (next listed after a decision date) to its target (C01)."""
+        dates = self.session_dates
+        return {dates[dates.index(t.decision_date) + 1]: t for t in self.targets}
+
+    def decision_date_of(self, execution_session: str) -> str:
+        """Return the decision date whose orders execute at ``execution_session``."""
+        dates = self.session_dates
+        return dates[dates.index(execution_session) - 1]
+
+    def unfilled_override(self, session: str, asset: str) -> FillOverride | None:
+        """Return the input override that blocks the fill of ``asset`` in ``session``, if any."""
+        for override in self.fill_overrides:
+            if override.session == session and override.asset == asset:
+                return override
+        return None
+
+
+# ------------------------------------------------------------------------------------------
+# Exact YAML reader
+# ------------------------------------------------------------------------------------------
+
+
+def _feature_error(message: str) -> ScenarioSchemaError:
+    return ScenarioSchemaError(SchemaCode.YAML_FEATURE_NOT_ALLOWED, message)
+
+
+class _ExactLoader(yaml.SafeLoader):
+    """SafeLoader restricted to the plain subset the fixture schema uses (SCHEMA section 1)."""
+
+    def compose_node(self, parent: Any, index: Any) -> Any:
+        if self.check_event(yaml.AliasEvent):
+            raise _feature_error("YAML aliases are not allowed")
+        event = self.peek_event()
+        if getattr(event, "anchor", None) is not None:
+            raise _feature_error("YAML anchors are not allowed")
+        if getattr(event, "tag", None) is not None:
+            raise _feature_error("explicit YAML tags are not allowed")
+        return super().compose_node(parent, index)
+
+    def construct_mapping(self, node: Any, deep: bool = False) -> dict[Any, Any]:
+        if isinstance(node, yaml.MappingNode):
+            seen: set[Any] = set()
+            for key_node, _value_node in node.value:
+                if key_node.tag == "tag:yaml.org,2002:merge":
+                    raise _feature_error("YAML merge keys are not allowed")
+                key = self.construct_object(key_node, deep=True)
+                if not isinstance(key, str):
+                    raise ScenarioSchemaError(
+                        SchemaCode.WRONG_TYPE, f"mapping keys must be strings, got {key!r}"
+                    )
+                if key in seen:
+                    raise ScenarioSchemaError(SchemaCode.DUPLICATE_KEY, f"duplicate key {key!r}")
+                seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def _construct_number(loader: yaml.SafeLoader, node: Any) -> Decimal:
+    text = loader.construct_scalar(node)
+    if not isinstance(text, str) or _NUMBER_TEXT.fullmatch(text) is None:
+        raise ScenarioSchemaError(
+            SchemaCode.NOT_A_NUMBER,
+            f"{text!r} is not a plain decimal literal (no exponent, underscore, base prefix, "
+            "leading zero or special value)",
+        )
+    return Decimal(text)
+
+
+def _reject_timestamp(loader: yaml.SafeLoader, node: Any) -> Any:
+    raise ScenarioSchemaError(
+        SchemaCode.UNQUOTED_DATE,
+        f"date {loader.construct_scalar(node)!r} must be a quoted string \"YYYY-MM-DD\"",
+    )
+
+
+_ExactLoader.add_constructor("tag:yaml.org,2002:int", _construct_number)
+_ExactLoader.add_constructor("tag:yaml.org,2002:float", _construct_number)
+_ExactLoader.add_constructor("tag:yaml.org,2002:timestamp", _reject_timestamp)
+
+
+def load_yaml_exact_text(text: str) -> Any:
+    """Parse YAML text with exact decimals (``Decimal``) for every number.
+
+    Raises:
+        ScenarioSchemaError: on a YAML syntax error or a feature outside the allowed subset.
+    """
+    try:
+        return yaml.load(text, Loader=_ExactLoader)  # noqa: S506 (restricted SafeLoader subclass)
+    except yaml.YAMLError as exc:
+        raise ScenarioSchemaError(SchemaCode.YAML_SYNTAX, str(exc).replace("\n", " ")) from exc
+
+
+def load_yaml_exact(path: str | Path) -> Any:
+    """Read ``path`` (UTF-8) and parse it as :func:`load_yaml_exact_text`.
+
+    Raises:
+        ScenarioSchemaError: if the file is too large, not UTF-8, or not in the allowed subset.
+    """
+    file_path = Path(path)
+    size = file_path.stat().st_size
+    if size > MAX_SCENARIO_BYTES:
+        raise ScenarioSchemaError(
+            SchemaCode.BAD_VALUE, f"{file_path.name} is {size} bytes, limit {MAX_SCENARIO_BYTES}"
+        )
+    try:
+        text = file_path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ScenarioSchemaError(SchemaCode.YAML_SYNTAX, f"{file_path.name} is not UTF-8") from exc
+    return load_yaml_exact_text(text)
+
+
+# ------------------------------------------------------------------------------------------
+# Field-level validators
+# ------------------------------------------------------------------------------------------
+
+
+def _schema(code: SchemaCode, message: str, location: str) -> ScenarioSchemaError:
+    return ScenarioSchemaError(code, message, location)
+
+
+def _unsupported(code: UnsupportedCode, message: str, location: str) -> UnsupportedScenarioError:
+    return UnsupportedScenarioError(code, message, location)
+
+
+def _mapping(raw: object, location: str) -> Mapping[str, Any]:
+    if not isinstance(raw, Mapping):
+        raise _schema(SchemaCode.WRONG_TYPE, f"expected a mapping, got {type(raw).__name__}", location)
+    return raw
+
+
+def _sequence(raw: object, location: str) -> Sequence[Any]:
+    if not isinstance(raw, list):
+        raise _schema(SchemaCode.WRONG_TYPE, f"expected a list, got {type(raw).__name__}", location)
+    return raw
+
+
+def _text(raw: object, location: str) -> str:
+    if not isinstance(raw, str) or not raw:
+        raise _schema(SchemaCode.WRONG_TYPE, "expected a non-empty string", location)
+    return raw
+
+
+def _number(raw: object, location: str) -> Fraction:
+    """Exact number from ``int`` or ``Decimal``; booleans and binary floats are rejected."""
+    if isinstance(raw, bool):
+        raise _schema(SchemaCode.WRONG_TYPE, "expected a number, got a boolean", location)
+    if isinstance(raw, float):
+        raise _schema(
+            SchemaCode.FLOAT_NOT_ALLOWED,
+            "binary floats are not accepted; supply a decimal literal (Decimal) or int",
+            location,
+        )
+    if isinstance(raw, int):
+        return Fraction(raw)
+    if isinstance(raw, Decimal):
+        if not raw.is_finite():
+            raise _schema(SchemaCode.NOT_A_NUMBER, "non-finite number", location)
+        return Fraction(raw)
+    raise _schema(SchemaCode.WRONG_TYPE, f"expected a number, got {type(raw).__name__}", location)
+
+
+def _decimal_text(raw: object) -> str:
+    """The number as written (``0.0``, ``0.5``), used to name recovery scenarios."""
+    if isinstance(raw, Decimal):
+        return format(raw, "f")
+    return str(raw)
+
+
+def _date_text(raw: object, location: str) -> str:
+    if not isinstance(raw, str):
+        raise _schema(SchemaCode.WRONG_TYPE, "dates must be quoted strings", location)
+    if _DATE_TEXT.fullmatch(raw) is None:
+        raise _schema(SchemaCode.BAD_DATE, f"{raw!r} is not YYYY-MM-DD", location)
+    try:
+        _date.fromisoformat(raw)
+    except ValueError as exc:
+        raise _schema(SchemaCode.BAD_DATE, f"{raw!r} is not a calendar date", location) from exc
+    return raw
+
+
+def _check_keys(
+    mapping: Mapping[str, Any],
+    location: str,
+    *,
+    required: Sequence[str],
+    optional: Sequence[str] = (),
+    unsupported: Mapping[str, UnsupportedCode] | None = None,
+) -> None:
+    """Reject unsupported (named), unknown and missing keys, in a deterministic order."""
+    known = set(required) | set(optional)
+    for key in sorted(mapping):
+        if key in known:
+            continue
+        if unsupported is not None and key in unsupported:
+            raise _unsupported(
+                unsupported[key],
+                f"key {key!r} requests a case the approved conventions leave out of scope",
+                f"{location}.{key}",
+            )
+        raise _schema(SchemaCode.UNKNOWN_KEY, f"unknown key {key!r}", f"{location}.{key}")
+    for key in required:
+        if key not in mapping:
+            raise _schema(SchemaCode.MISSING_KEY, f"missing required key {key!r}", location)
+
+
+_INPUT_UNSUPPORTED: Final[dict[str, UnsupportedCode]] = {
+    "max_stale_sessions": UnsupportedCode.U3_STALE_AGE_RULE,
+    "max_stale_age": UnsupportedCode.U3_STALE_AGE_RULE,
+    "stale_forced_exit": UnsupportedCode.U3_STALE_AGE_RULE,
+    "withholding_tax": UnsupportedCode.U5_DIVIDEND_VARIANT,
+    "dividend_pay_date_mode": UnsupportedCode.U5_DIVIDEND_VARIANT,
+    "special_dividends": UnsupportedCode.U5_DIVIDEND_VARIANT,
+    "stock_dividends": UnsupportedCode.U5_DIVIDEND_VARIANT,
+    "spin_offs": UnsupportedCode.U5_DIVIDEND_VARIANT,
+    "calendar_day_borrow": UnsupportedCode.U7_BORROW_VARIANT,
+    "hard_to_borrow_fee": UnsupportedCode.U7_BORROW_VARIANT,
+    "short_rebate_rate": UnsupportedCode.U7_BORROW_VARIANT,
+    "cash_interest_rate": UnsupportedCode.U7_CASH_INTEREST,
+    "partial_fills": UnsupportedCode.U8_PARTIAL_FILL,
+    "liquidity_cap": UnsupportedCode.U8_LIQUIDITY_OR_RETRY,
+    "participation_cap": UnsupportedCode.U8_LIQUIDITY_OR_RETRY,
+    "order_retry": UnsupportedCode.U8_LIQUIDITY_OR_RETRY,
+    "external_flows": UnsupportedCode.U10_EXTERNAL_FLOWS,
+    "deposits": UnsupportedCode.U10_EXTERNAL_FLOWS,
+    "withdrawals": UnsupportedCode.U10_EXTERNAL_FLOWS,
+    "cost_scenarios": UnsupportedCode.U11_COST_SCENARIO,
+    "cost_multiplier": UnsupportedCode.U11_COST_SCENARIO,
+    "max_gross_exposure": UnsupportedCode.U12_LEVERAGE_CAP,
+    "max_net_exposure": UnsupportedCode.U12_LEVERAGE_CAP,
+    "leverage_cap": UnsupportedCode.U12_LEVERAGE_CAP,
+    "concentration_cap": UnsupportedCode.U12_LEVERAGE_CAP,
+}
+_DIVIDEND_UNSUPPORTED: Final[dict[str, UnsupportedCode]] = {
+    "pay_date": UnsupportedCode.U5_DIVIDEND_VARIANT,
+    "withholding_tax": UnsupportedCode.U5_DIVIDEND_VARIANT,
+    "dividend_type": UnsupportedCode.U5_DIVIDEND_VARIANT,
+    "special": UnsupportedCode.U5_DIVIDEND_VARIANT,
+    "stock": UnsupportedCode.U5_DIVIDEND_VARIANT,
+    "in_kind": UnsupportedCode.U5_DIVIDEND_VARIANT,
+}
+_SPLIT_UNSUPPORTED: Final[dict[str, UnsupportedCode]] = {
+    "cash_in_lieu": UnsupportedCode.U9_REVERSE_OR_FRACTIONAL_SPLIT,
+}
+_TERMINAL_UNSUPPORTED: Final[dict[str, UnsupportedCode]] = {
+    "proceeds_date": UnsupportedCode.U4_PROCEEDS_AFTER_TERMINAL_DATE,
+    "partial_proceeds": UnsupportedCode.U4_PARTIAL_OR_CONTINGENT_PROCEEDS,
+    "contingent_proceeds": UnsupportedCode.U4_PARTIAL_OR_CONTINGENT_PROCEEDS,
+}
+_OVERRIDE_UNSUPPORTED: Final[dict[str, UnsupportedCode]] = {
+    "fill_fraction": UnsupportedCode.U8_PARTIAL_FILL,
+    "retry": UnsupportedCode.U8_LIQUIDITY_OR_RETRY,
+}
+
+
+# ------------------------------------------------------------------------------------------
+# Block parsers
+# ------------------------------------------------------------------------------------------
+
+
+def _parse_cost_rate(raw: object, location: str) -> CostRate:
+    m = _mapping(raw, location)
+    _check_keys(m, location, required=("fee", "half_spread", "slippage", "total"))
+    values = {k: _number(m[k], f"{location}.{k}") for k in ("fee", "half_spread", "slippage", "total")}
+    for key, value in values.items():
+        if value < 0:
+            raise _schema(SchemaCode.BAD_VALUE, "a cost rate cannot be negative", f"{location}.{key}")
+    if values["total"] != values["fee"] + values["half_spread"] + values["slippage"]:
+        raise _schema(
+            SchemaCode.COST_RATE_INCONSISTENT,
+            "total must equal fee + half_spread + slippage ([G p.18])",
+            location,
+        )
+    return CostRate(values["fee"], values["half_spread"], values["slippage"], values["total"])
+
+
+def _parse_assets(raw: object, location: str) -> tuple[Asset, ...]:
+    items = _sequence(raw, location)
+    if not items:
+        raise _schema(SchemaCode.BAD_VALUE, "at least one asset is required", location)
+    assets: list[Asset] = []
+    for i, item in enumerate(items):
+        loc = f"{location}[{i}]"
+        m = _mapping(item, loc)
+        _check_keys(m, loc, required=("id", "price_basis"))
+        asset_id = _text(m["id"], f"{loc}.id")
+        basis = _text(m["price_basis"], f"{loc}.price_basis")
+        if basis not in KNOWN_PRICE_BASES:
+            raise _schema(
+                SchemaCode.BAD_VALUE,
+                f"unknown price_basis {basis!r}; known: {sorted(KNOWN_PRICE_BASES)}",
+                f"{loc}.price_basis",
+            )
+        if any(a.id == asset_id for a in assets):
+            raise _schema(SchemaCode.DUPLICATE_ID, f"duplicate asset id {asset_id!r}", loc)
+        assets.append(Asset(asset_id, basis))
+    return tuple(assets)
+
+
+def _parse_quote(raw: object, location: str) -> Quote:
+    m = _mapping(raw, location)
+    _check_keys(m, location, required=("open", "close"), optional=("missing_reason",))
+    open_raw, close_raw = m["open"], m["close"]
+    reason_raw = m.get("missing_reason")
+    if (open_raw is None) != (close_raw is None):
+        raise _unsupported(
+            UnsupportedCode.U2_HALF_MISSING_QUOTE,
+            "open and close must both be present or both be null",
+            location,
+        )
+    if open_raw is None:
+        if reason_raw is None:
+            raise _schema(
+                SchemaCode.MISSING_REASON_REQUIRED,
+                "a missing quote needs a missing_reason from the [G p.7] list (missing is never zero)",
+                location,
+            )
+        reason = _text(reason_raw, f"{location}.missing_reason")
+        if reason not in MISSING_REASONS:
+            raise _schema(
+                SchemaCode.UNKNOWN_MISSING_REASON,
+                f"{reason!r} is not one of {sorted(MISSING_REASONS)}",
+                f"{location}.missing_reason",
+            )
+        return Quote(None, None, reason)
+    if reason_raw is not None:
+        raise _schema(
+            SchemaCode.MISSING_REASON_UNEXPECTED, "missing_reason given for a present quote", location
+        )
+    open_px = _number(open_raw, f"{location}.open")
+    close_px = _number(close_raw, f"{location}.close")
+    if open_px <= 0 or close_px <= 0:
+        raise _schema(SchemaCode.NON_POSITIVE_PRICE, "prices must be strictly positive", location)
+    return Quote(open_px, close_px, None)
+
+
+def _parse_sessions(raw: object, asset_ids: tuple[str, ...], location: str) -> tuple[Session, ...]:
+    items = _sequence(raw, location)
+    if not items:
+        raise _schema(SchemaCode.BAD_VALUE, "at least one session is required", location)
+    sessions: list[Session] = []
+    for i, item in enumerate(items):
+        loc = f"{location}[{i}]"
+        m = _mapping(item, loc)
+        _check_keys(m, loc, required=("date", "quotes"))
+        day = _date_text(m["date"], f"{loc}.date")
+        if sessions and day <= sessions[-1].date:
+            raise _schema(
+                SchemaCode.SESSIONS_NOT_INCREASING,
+                f"{day} does not come after {sessions[-1].date}",
+                f"{loc}.date",
+            )
+        quotes_raw = _mapping(m["quotes"], f"{loc}.quotes")
+        if set(quotes_raw) != set(asset_ids):
+            raise _schema(
+                SchemaCode.QUOTE_ASSET_MISMATCH,
+                f"quotes must cover exactly the declared assets {list(asset_ids)}, "
+                f"got {sorted(quotes_raw)}",
+                f"{loc}.quotes",
+            )
+        quotes = {a: _parse_quote(quotes_raw[a], f"{loc}.quotes.{a}") for a in asset_ids}
+        sessions.append(Session(day, MappingProxyType(quotes)))
+    return tuple(sessions)
+
+
+def _known_asset(raw: object, asset_ids: tuple[str, ...], location: str) -> str:
+    asset = _text(raw, location)
+    if asset not in asset_ids:
+        raise _schema(SchemaCode.UNKNOWN_ASSET, f"{asset!r} is not a declared asset", location)
+    return asset
+
+
+def _listed_date(raw: object, dates: tuple[str, ...], location: str) -> str:
+    day = _date_text(raw, location)
+    if day not in dates:
+        raise _schema(
+            SchemaCode.UNLISTED_DATE, f"{day} is not a listed session (C21)", location
+        )
+    return day
+
+
+def _parse_dividends(
+    raw: object, asset_ids: tuple[str, ...], dates: tuple[str, ...], location: str
+) -> tuple[Dividend, ...]:
+    out: list[Dividend] = []
+    for i, item in enumerate(_sequence(raw, location)):
+        loc = f"{location}[{i}]"
+        m = _mapping(item, loc)
+        _check_keys(
+            m, loc, required=("asset", "ex_date", "amount_per_share"), unsupported=_DIVIDEND_UNSUPPORTED
+        )
+        asset = _known_asset(m["asset"], asset_ids, f"{loc}.asset")
+        ex_date = _listed_date(m["ex_date"], dates, f"{loc}.ex_date")
+        amount = _number(m["amount_per_share"], f"{loc}.amount_per_share")
+        if amount <= 0:
+            raise _schema(
+                SchemaCode.BAD_VALUE, "dividend per share must be positive", f"{loc}.amount_per_share"
+            )
+        if any(d.asset == asset and d.ex_date == ex_date for d in out):
+            raise _schema(
+                SchemaCode.DUPLICATE_CORPORATE_ACTION,
+                f"second dividend for {asset} on {ex_date} (special dividends are U5)",
+                loc,
+            )
+        out.append(Dividend(asset, ex_date, amount))
+    return tuple(out)
+
+
+def _parse_splits(
+    raw: object, asset_ids: tuple[str, ...], dates: tuple[str, ...], location: str
+) -> tuple[Split, ...]:
+    out: list[Split] = []
+    for i, item in enumerate(_sequence(raw, location)):
+        loc = f"{location}[{i}]"
+        m = _mapping(item, loc)
+        _check_keys(
+            m,
+            loc,
+            required=("asset", "effective_date", "ratio_new_shares_per_old"),
+            unsupported=_SPLIT_UNSUPPORTED,
+        )
+        asset = _known_asset(m["asset"], asset_ids, f"{loc}.asset")
+        effective = _listed_date(m["effective_date"], dates, f"{loc}.effective_date")
+        ratio = _number(m["ratio_new_shares_per_old"], f"{loc}.ratio_new_shares_per_old")
+        if ratio <= 0:
+            raise _schema(
+                SchemaCode.BAD_VALUE, "split ratio must be positive", f"{loc}.ratio_new_shares_per_old"
+            )
+        if ratio.denominator != 1 or ratio < 1:
+            raise _unsupported(
+                UnsupportedCode.U9_REVERSE_OR_FRACTIONAL_SPLIT,
+                f"split ratio {ratio} is a reverse or fractional split; only integer ratios >= 1",
+                f"{loc}.ratio_new_shares_per_old",
+            )
+        if any(s.asset == asset and s.effective_date == effective for s in out):
+            raise _schema(
+                SchemaCode.DUPLICATE_CORPORATE_ACTION, f"second split for {asset} on {effective}", loc
+            )
+        out.append(Split(asset, effective, ratio))
+    return tuple(out)
+
+
+def _parse_terminal_events(
+    raw: object, asset_ids: tuple[str, ...], dates: tuple[str, ...], location: str
+) -> tuple[TerminalEvent, ...]:
+    out: list[TerminalEvent] = []
+    for i, item in enumerate(_sequence(raw, location)):
+        loc = f"{location}[{i}]"
+        m = _mapping(item, loc)
+        _check_keys(
+            m,
+            loc,
+            required=("asset", "effective_date", "proceeds_per_share", "recovery_scenarios"),
+            unsupported=_TERMINAL_UNSUPPORTED,
+        )
+        asset = _known_asset(m["asset"], asset_ids, f"{loc}.asset")
+        effective = _listed_date(m["effective_date"], dates, f"{loc}.effective_date")
+        if any(t.asset == asset for t in out):
+            raise _schema(
+                SchemaCode.DUPLICATE_CORPORATE_ACTION, f"second terminal event for {asset}", loc
+            )
+        proceeds: Fraction | None = None
+        if m["proceeds_per_share"] is not None:
+            proceeds = _number(m["proceeds_per_share"], f"{loc}.proceeds_per_share")
+            if proceeds < 0:
+                raise _schema(
+                    SchemaCode.BAD_VALUE, "proceeds cannot be negative", f"{loc}.proceeds_per_share"
+                )
+        scenarios = _parse_recovery_scenarios(m["recovery_scenarios"], proceeds, f"{loc}.recovery_scenarios")
+        out.append(TerminalEvent(asset, effective, proceeds, scenarios))
+    return tuple(out)
+
+
+def _parse_recovery_scenarios(
+    raw: object, proceeds: Fraction | None, location: str
+) -> tuple[RecoveryScenario, ...]:
+    items = _sequence(raw, location)
+    if proceeds is not None:
+        if items:
+            raise _schema(
+                SchemaCode.RECOVERY_SCENARIOS_UNEXPECTED,
+                "recovery_scenarios must be empty when proceeds are known",
+                location,
+            )
+        return ()
+    if not items:
+        raise _schema(
+            SchemaCode.RECOVERY_SCENARIOS_REQUIRED,
+            "unknown proceeds need at least one recovery scenario (C12, [G p.8])",
+            location,
+        )
+    scenarios: list[RecoveryScenario] = []
+    for j, item in enumerate(items):
+        loc = f"{location}[{j}]"
+        fraction = _number(item, loc)
+        if not 0 <= fraction <= 1:
+            raise _schema(
+                SchemaCode.RECOVERY_FRACTION_RANGE,
+                "a recovery fraction of the last valid close must lie in [0, 1]",
+                loc,
+            )
+        key = f"recovery_{_decimal_text(item)}"
+        if any(s.key == key or s.fraction == fraction for s in scenarios):
+            raise _schema(SchemaCode.DUPLICATE_ID, f"duplicate recovery scenario {key}", loc)
+        scenarios.append(RecoveryScenario(key, fraction))
+    return tuple(scenarios)
+
+
+def _parse_targets(
+    raw: object, asset_ids: tuple[str, ...], dates: tuple[str, ...], location: str
+) -> tuple[Target, ...]:
+    out: list[Target] = []
+    for i, item in enumerate(_sequence(raw, location)):
+        loc = f"{location}[{i}]"
+        m = _mapping(item, loc)
+        _check_keys(m, loc, required=("decision_date", "weights"))
+        decision = _listed_date(m["decision_date"], dates, f"{loc}.decision_date")
+        if decision == dates[-1]:
+            raise _schema(
+                SchemaCode.DECISION_WITHOUT_EXECUTION_SESSION,
+                f"decision date {decision} has no later listed session (C01)",
+                f"{loc}.decision_date",
+            )
+        if any(t.decision_date == decision for t in out):
+            raise _schema(
+                SchemaCode.DUPLICATE_DECISION_DATE, f"two targets for decision date {decision}", loc
+            )
+        weights_raw = _mapping(m["weights"], f"{loc}.weights")
+        weights: dict[str, Fraction] = {}
+        for asset in sorted(weights_raw):
+            _known_asset(asset, asset_ids, f"{loc}.weights.{asset}")
+            weights[asset] = _number(weights_raw[asset], f"{loc}.weights.{asset}")
+        out.append(Target(decision, MappingProxyType(weights)))
+    return tuple(out)
+
+
+def _parse_fill_overrides(
+    raw: object,
+    asset_ids: tuple[str, ...],
+    sessions: tuple[Session, ...],
+    targets: tuple[Target, ...],
+    location: str,
+) -> tuple[FillOverride, ...]:
+    dates = tuple(s.date for s in sessions)
+    execution_sessions = {dates[dates.index(t.decision_date) + 1] for t in targets}
+    out: list[FillOverride] = []
+    for i, item in enumerate(_sequence(raw, location)):
+        loc = f"{location}[{i}]"
+        m = _mapping(item, loc)
+        _check_keys(
+            m,
+            loc,
+            required=("session", "asset", "status", "reason_code"),
+            unsupported=_OVERRIDE_UNSUPPORTED,
+        )
+        session = _listed_date(m["session"], dates, f"{loc}.session")
+        asset = _known_asset(m["asset"], asset_ids, f"{loc}.asset")
+        status = _text(m["status"], f"{loc}.status")
+        if status != "unfilled":
+            raise _unsupported(
+                UnsupportedCode.U8_PARTIAL_FILL,
+                f"fill status {status!r}: only all-or-nothing 'unfilled' is modelled (C13)",
+                f"{loc}.status",
+            )
+        reason = _text(m["reason_code"], f"{loc}.reason_code")
+        if reason not in MISSING_REASONS:
+            raise _schema(
+                SchemaCode.UNKNOWN_MISSING_REASON,
+                f"{reason!r} is not one of {sorted(MISSING_REASONS)}",
+                f"{loc}.reason_code",
+            )
+        if session not in execution_sessions:
+            raise _schema(
+                SchemaCode.OVERRIDE_NOT_APPLICABLE, f"{session} is not an execution session", loc
+            )
+        quote = sessions[dates.index(session)].quotes[asset]
+        if quote.is_missing:
+            raise _schema(
+                SchemaCode.OVERRIDE_NOT_APPLICABLE,
+                f"{asset} has no quote on {session}: the order is blocked, not unfilled",
+                loc,
+            )
+        if any(o.session == session and o.asset == asset for o in out):
+            raise _schema(SchemaCode.DUPLICATE_ID, f"two overrides for {asset} on {session}", loc)
+        out.append(FillOverride(session, asset, reason))
+    return tuple(out)
+
+
+# ------------------------------------------------------------------------------------------
+# Cross-checks
+# ------------------------------------------------------------------------------------------
+
+
+def _cross_check(scenario: Scenario) -> None:
+    """Whole-scenario rules, in a fixed order: C08 first, then the semantic U-codes."""
+    dividend_assets = {d.asset for d in scenario.dividends}
+    # C08 / P11: reject before anything else; no partial run, no silent drop of the dividend.
+    for asset in scenario.assets:
+        guard_against_double_counted_dividend(
+            asset.id,
+            asset.price_basis,
+            asset.id in dividend_assets,
+            f"inputs.assets[{asset.id}]",
+        )
+    for asset in scenario.assets:
+        if asset.price_basis != RAW_PRICE_BASIS:
+            raise _unsupported(
+                UnsupportedCode.U6_NON_RAW_PRICE_BASIS,
+                f"asset {asset.id} has price_basis {asset.price_basis!r}; the account simulator "
+                "accepts only raw prices (C02)",
+                f"inputs.assets[{asset.id}]",
+            )
+    split_keys = {(s.asset, s.effective_date) for s in scenario.splits}
+    for dividend in scenario.dividends:
+        if (dividend.asset, dividend.ex_date) in split_keys:
+            raise _unsupported(
+                UnsupportedCode.U5_SPLIT_AND_DIVIDEND_SAME_DAY,
+                f"{dividend.asset} has a split and a dividend on {dividend.ex_date}: whether the "
+                "dividend is per pre- or post-split share is unspecified",
+                "inputs.dividends",
+            )
+    _check_terminal_events(scenario)
+
+
+def _check_terminal_events(scenario: Scenario) -> None:
+    dates = scenario.session_dates
+    for event in scenario.terminal_events:
+        # C11: "There is no later quote (missing_reason: terminated)" (builder decision B9).
+        for session in scenario.sessions:
+            if session.date >= event.effective_date:
+                quote = session.quotes[event.asset]
+                if not quote.is_missing or quote.missing_reason != "terminated":
+                    raise _schema(
+                        SchemaCode.QUOTE_AFTER_TERMINATION,
+                        f"{event.asset} must have a missing quote with reason 'terminated' on "
+                        f"{session.date}, on or after its terminal event ({event.effective_date})",
+                        f"inputs.sessions[{dates.index(session.date)}].quotes.{event.asset}",
+                    )
+        for action in (*scenario.dividends, *scenario.splits):
+            action_date = action.ex_date if isinstance(action, Dividend) else action.effective_date
+            if action.asset == event.asset and action_date >= event.effective_date:
+                raise _schema(
+                    SchemaCode.BAD_VALUE,
+                    f"corporate action for {event.asset} on {action_date}, on or after its "
+                    f"terminal event ({event.effective_date})",
+                    "inputs",
+                )
+    unresolved = [e for e in scenario.terminal_events if e.proceeds_per_share is None]
+    if len(unresolved) > 1:
+        raise _unsupported(
+            UnsupportedCode.U4_MULTIPLE_UNRESOLVED_TERMINALS,
+            "more than one terminal event with unknown proceeds: scenario combinations are "
+            "not specified",
+            "inputs.terminal_events",
+        )
+    for event in unresolved:
+        for execution_session in scenario.execution_targets():
+            if execution_session >= event.effective_date:
+                raise _unsupported(
+                    UnsupportedCode.U4_REBALANCE_AFTER_UNRESOLVED_TERMINAL,
+                    f"an execution on {execution_session} falls on or after the unresolved "
+                    f"terminal event of {event.asset} ({event.effective_date}); sizing equity "
+                    "would depend on the recovery scenario (U4)",
+                    "inputs.targets",
+                )
+        later: list[str] = [d.ex_date for d in scenario.dividends if d.ex_date > event.effective_date]
+        later += [s.effective_date for s in scenario.splits if s.effective_date > event.effective_date]
+        later += [
+            t.effective_date
+            for t in scenario.terminal_events
+            if t.asset != event.asset and t.effective_date >= event.effective_date
+        ]
+        if later:
+            raise _unsupported(
+                UnsupportedCode.U4_ACTION_AFTER_UNRESOLVED_TERMINAL,
+                f"corporate action(s) on {sorted(later)} after the unresolved terminal event of "
+                f"{event.asset}: only the fixture-shaped case is specified (builder decision B8)",
+                "inputs",
+            )
+
+
+# ------------------------------------------------------------------------------------------
+# Entry points
+# ------------------------------------------------------------------------------------------
+
+_TOP_LEVEL_KEYS: Final = (
+    "schema_version",
+    "scenario",
+    "description",
+    "guide_refs",
+    "conventions_used",
+    "labels",
+    "inputs",
+    "expected",
+)
+_INPUT_REQUIRED: Final = (
+    "currency",
+    "starting_cash",
+    "cost_rate",
+    "borrow_rate_daily",
+    "cash_rate_daily",
+    "assets",
+    "sessions",
+    "dividends",
+    "splits",
+    "terminal_events",
+    "targets",
+    "fill_overrides",
+)
+
+
+def parse_scenario(doc: object, *, expected_name: str | None = None) -> Scenario:
+    """Validate a parsed scenario document and return the typed :class:`Scenario`.
+
+    Only ``schema_version``, ``scenario`` and ``inputs`` are read; ``expected`` (and the purely
+    descriptive keys) are not inspected.
+
+    Args:
+        doc: Mapping as returned by :func:`load_yaml_exact_text` (numbers are ``Decimal``/``int``).
+        expected_name: If given, ``scenario`` must equal it (the file stem).
+
+    Raises:
+        DoubleCountedDividendError: code ``DOUBLE_COUNTED_DIVIDEND`` (C08).
+        UnsupportedScenarioError: a case in U1-U12 or otherwise out of scope; ``code`` names it.
+        ScenarioSchemaError: any malformed input; ``code`` names it, ``location`` locates it.
+    """
+    top = _mapping(doc, "<document>")
+    _check_keys(top, "", required=("schema_version", "scenario", "inputs"), optional=_TOP_LEVEL_KEYS)
+    if _number(top["schema_version"], "schema_version") != 1:
+        raise _schema(SchemaCode.SCHEMA_VERSION, "schema_version must be 1", "schema_version")
+    name = _text(top["scenario"], "scenario")
+    if expected_name is not None and name != expected_name:
+        raise _schema(
+            SchemaCode.SCENARIO_NAME_MISMATCH,
+            f"scenario {name!r} does not match file name {expected_name!r}",
+            "scenario",
+        )
+    inputs = _mapping(top["inputs"], "inputs")
+    _check_keys(
+        inputs,
+        "inputs",
+        required=_INPUT_REQUIRED,
+        optional=("portfolio_label",),
+        unsupported=_INPUT_UNSUPPORTED,
+    )
+    if inputs["currency"] != "USD":
+        raise _schema(
+            SchemaCode.CURRENCY_NOT_USD, "USD only (C20)", "inputs.currency"
+        )
+    starting_cash = _number(inputs["starting_cash"], "inputs.starting_cash")
+    if starting_cash <= 0:
+        raise _schema(SchemaCode.BAD_VALUE, "starting_cash must be positive", "inputs.starting_cash")
+    cost_rate = _parse_cost_rate(inputs["cost_rate"], "inputs.cost_rate")
+    borrow = _number(inputs["borrow_rate_daily"], "inputs.borrow_rate_daily")
+    if borrow < 0:
+        raise _schema(
+            SchemaCode.BAD_VALUE, "borrow_rate_daily cannot be negative", "inputs.borrow_rate_daily"
+        )
+    cash_rate = _number(inputs["cash_rate_daily"], "inputs.cash_rate_daily")
+    if cash_rate != 0:
+        raise _unsupported(
+            UnsupportedCode.U7_CASH_INTEREST,
+            "cash earns nothing (C16): cash_rate_daily must be 0",
+            "inputs.cash_rate_daily",
+        )
+    label: str | None = None
+    if "portfolio_label" in inputs:
+        label = _text(inputs["portfolio_label"], "inputs.portfolio_label")
+        if label not in PORTFOLIO_LABELS:
+            raise _schema(
+                SchemaCode.BAD_VALUE,
+                f"portfolio_label must be one of {sorted(PORTFOLIO_LABELS)}",
+                "inputs.portfolio_label",
+            )
+    assets = _parse_assets(inputs["assets"], "inputs.assets")
+    asset_ids = tuple(a.id for a in assets)
+    sessions = _parse_sessions(inputs["sessions"], asset_ids, "inputs.sessions")
+    dates = tuple(s.date for s in sessions)
+    dividends = _parse_dividends(inputs["dividends"], asset_ids, dates, "inputs.dividends")
+    splits = _parse_splits(inputs["splits"], asset_ids, dates, "inputs.splits")
+    terminals = _parse_terminal_events(
+        inputs["terminal_events"], asset_ids, dates, "inputs.terminal_events"
+    )
+    targets = _parse_targets(inputs["targets"], asset_ids, dates, "inputs.targets")
+    overrides = _parse_fill_overrides(
+        inputs["fill_overrides"], asset_ids, sessions, targets, "inputs.fill_overrides"
+    )
+    scenario = Scenario(
+        name=name,
+        currency="USD",
+        starting_cash=starting_cash,
+        cost_rate=cost_rate,
+        borrow_rate_daily=borrow,
+        cash_rate_daily=cash_rate,
+        portfolio_label=label,
+        assets=assets,
+        sessions=sessions,
+        dividends=dividends,
+        splits=splits,
+        terminal_events=terminals,
+        targets=targets,
+        fill_overrides=overrides,
+    )
+    _cross_check(scenario)
+    return scenario
+
+
+def parse_scenario_text(text: str, *, expected_name: str | None = None) -> Scenario:
+    """Parse YAML text and validate it as a scenario (see :func:`parse_scenario`)."""
+    return parse_scenario(load_yaml_exact_text(text), expected_name=expected_name)
+
+
+def load_scenario(path: str | Path) -> Scenario:
+    """Load a fixture file as a validated :class:`Scenario` (inputs only; ``expected`` ignored).
+
+    The ``scenario`` key must equal the file stem.
+
+    Raises:
+        DoubleCountedDividendError: see :func:`parse_scenario`.
+        UnsupportedScenarioError: see :func:`parse_scenario`.
+        ScenarioSchemaError: see :func:`parse_scenario`.
+    """
+    file_path = Path(path)
+    return parse_scenario(load_yaml_exact(file_path), expected_name=file_path.stem)
