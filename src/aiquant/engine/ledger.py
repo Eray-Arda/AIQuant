@@ -12,19 +12,55 @@ For the equity simulator the identity is evaluated at each session close::
 residual is a real cross-check on the equity computation. The functions are generic over
 ``Fraction`` (exact reference ledger, tolerance 0) and ``float`` (vector engine, tolerance 1e-10
 absolute, [G p.12]).
+
+Tolerance policy (decision D20). [G p.12] fixes 1e-10 only "for small Float64 fixtures" and says to
+investigate larger production rounding differences "at their actual cash scale". A dollar quantity
+of 1e7 carries float64 noise of order 1e-9, so 1e-10 absolute cannot be a production tolerance.
+:class:`ToleranceSpec` therefore separates a return-scale tolerance from a cash-scale tolerance and
+the vector engine has no default: the caller states both. :data:`FIXTURE_TOLERANCE` is the fixture
+value, valid only at fixture scale. The production value is UNRESOLVED and needs user sign-off.
 """
 
 from __future__ import annotations
 
+import math
+from dataclasses import dataclass
 from fractions import Fraction
 from typing import TypeVar
 
 from aiquant.engine.errors import LedgerIdentityError
+from aiquant.engine.numeric import CheckedDecimal
 
 #: Absolute tolerance for small Float64 fixtures [G p.12].
 FLOAT_TOLERANCE_ABS = 1e-10
 
-N = TypeVar("N", Fraction, float)
+N = TypeVar("N", Fraction, float, CheckedDecimal)
+
+
+@dataclass(frozen=True)
+class ToleranceSpec:
+    """Absolute tolerances of the float64 engine, stated by the caller (decision D20).
+
+    Attributes:
+        return_abs: Largest acceptable ledger residual measured as a return, i.e. the residual
+            divided by the previous equity.
+        cash_abs: Largest acceptable ledger residual and cash-sign noise in currency units (USD).
+    """
+
+    return_abs: float
+    cash_abs: float
+
+    def __post_init__(self) -> None:
+        for name, value in (("return_abs", self.return_abs), ("cash_abs", self.cash_abs)):
+            if not isinstance(value, float | int) or isinstance(value, bool):
+                raise ValueError(f"{name} must be a number, got {value!r}")
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be finite and not negative, got {value!r}")
+
+
+#: The [G p.12] fixture tolerance for both quantities. Valid at fixture scale (equity of the order
+#: of 1e3) only; not a production tolerance.
+FIXTURE_TOLERANCE = ToleranceSpec(return_abs=FLOAT_TOLERANCE_ABS, cash_abs=FLOAT_TOLERANCE_ABS)
 
 
 def ledger_residual(equity_change: N, dividends: N, costs: N, borrow: N, price_pnl: N) -> N:

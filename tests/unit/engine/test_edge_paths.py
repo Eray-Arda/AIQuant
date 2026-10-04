@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from fractions import Fraction
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,9 +19,13 @@ from aiquant.engine.errors import (
     UnsupportedCode,
     UnsupportedScenarioError,
 )
+from aiquant.engine.ledger import FIXTURE_TOLERANCE
 from aiquant.engine.ref_simulator import simulate
 from aiquant.engine.scenario import load_scenario, parse_scenario
 from aiquant.engine.vector_engine import run_vector
+
+#: Fixture-scale tolerance (1e-10, [G p.12]); the engine has no default (decision D20).
+_vector = partial(run_vector, tolerance=FIXTURE_TOLERANCE)
 
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "hand" / "wp3"
 
@@ -130,7 +135,7 @@ def test_short_terminal_with_large_proceeds_makes_cash_negative_in_both_engines(
     doc = _terminal_doc(builders, "5000")
     doc["inputs"]["targets"][0]["weights"] = {"A": builders.num("-0.5")}
     scenario = parse_scenario(doc)
-    for run in (simulate, run_vector):
+    for run in (simulate, _vector):
         with pytest.raises(UnsupportedScenarioError) as excinfo:
             run(scenario)
         assert excinfo.value.code == UnsupportedCode.U1_NEGATIVE_CASH.value
@@ -142,7 +147,7 @@ def test_borrow_accrual_can_exhaust_cash(builders: SimpleNamespace) -> None:
     doc["inputs"]["borrow_rate_daily"] = builders.num("5")  # absurd rate: accrual exceeds cash
     doc["inputs"]["targets"][0]["weights"] = {"A": builders.num("-0.5")}
     scenario = parse_scenario(doc)
-    for run in (simulate, run_vector):
+    for run in (simulate, _vector):
         with pytest.raises(UnsupportedScenarioError) as excinfo:
             run(scenario)
         assert excinfo.value.code == UnsupportedCode.U1_NEGATIVE_CASH.value
@@ -157,7 +162,7 @@ def test_unresolved_terminal_of_an_unheld_asset_reports_zero_exposure(
     event = next(e for e in simulate(scenario).events if e.get("subtype") == "terminal_unresolved")
     assert event["shares_retained"] == 0
     assert event["unresolved_exposure_at_last_valid_price"] == 0
-    vec = run_vector(scenario)
+    vec = _vector(scenario)
     assert vec.scenario_equity[0, 3] == pytest.approx(1000.0)
 
 

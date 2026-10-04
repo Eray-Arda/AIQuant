@@ -12,7 +12,13 @@ Outputs are float64 ([G p.7]: "Float64 is normally appropriate for returns and s
 final exact ledger is the reference simulator's). NaN marks a quantity that is genuinely
 undefined and is never a stand-in for zero: the headline equity after an unresolved terminal
 event, the pre-trade equity of a session without execution, the price of an asset that was never
-priced. Agreement with the reference is tested to 1e-10 absolute ([G p.12]).
+priced. Agreement with the reference is tested to 1e-10 absolute ([G p.12]) at fixture scale.
+
+Tolerance policy (decision D20, [G p.12]: "investigate larger production rounding differences at
+their actual cash scale"): the engine hard-codes no tolerance. The caller passes a
+:class:`~aiquant.engine.ledger.ToleranceSpec` (return scale and cash scale); without one the run
+stops with :class:`~aiquant.engine.errors.ToleranceNotSpecifiedError`. The production value is
+unresolved and needs user sign-off.
 """
 
 from __future__ import annotations
@@ -22,9 +28,15 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from aiquant.engine.errors import UnsupportedCode, UnsupportedScenarioError
-from aiquant.engine.ledger import FLOAT_TOLERANCE_ABS, check_ledger_identity
-from aiquant.engine.scenario import Scenario
+from aiquant.engine.errors import (
+    LedgerIdentityError,
+    TerminatedWithoutEventError,
+    ToleranceNotSpecifiedError,
+    UnsupportedCode,
+    UnsupportedScenarioError,
+)
+from aiquant.engine.ledger import ToleranceSpec, check_ledger_identity
+from aiquant.engine.scenario import Scenario, result_labels
 
 F64 = NDArray[np.float64]
 Bool = NDArray[np.bool_]
@@ -36,7 +48,9 @@ class VectorResult:
     j-th declared asset. See the module docstring for the meaning of NaN."""
 
     scenario: str
+    #: Computed from the realised holdings (C17, D19), not copied from the input.
     labels: tuple[str, ...]
+    tolerance: ToleranceSpec
     asset_ids: tuple[str, ...]
     session_dates: tuple[str, ...]
     scenario_keys: tuple[str, ...]
@@ -76,6 +90,8 @@ class _Panel:
     open: F64  # [T, N], NaN where there is no quote
     close: F64  # [T, N], NaN where there is no quote
     quoted: Bool  # [T, N]
+    terminated_quote: Bool  # [T, N] quote missing with reason "terminated"
+    has_evidence: Bool  # [T, N] a terminal event of the asset has effective_date <= session
     is_exec: Bool  # [T]
     weight: F64  # [T, N] target weights of the decision executed in session t (0 if absent)
     unfilled: Bool  # [T, N] orders that do not fill (C13)
@@ -95,11 +111,16 @@ def _build_panel(scenario: Scenario) -> _Panel:
     open_ = np.full((t_n, a_n), np.nan)
     close = np.full((t_n, a_n), np.nan)
     quoted = np.zeros((t_n, a_n), dtype=np.bool_)
+    terminated_quote = np.zeros((t_n, a_n), dtype=np.bool_)
     for t, session in enumerate(scenario.sessions):
         for j, asset in enumerate(ids):
             quote = session.quotes[asset]
             if quote.open is not None and quote.close is not None:
                 open_[t, j], close[t, j], quoted[t, j] = float(quote.open), float(quote.close), True
+            terminated_quote[t, j] = quote.missing_reason == "terminated"
+    has_evidence = np.zeros((t_n, a_n), dtype=np.bool_)
+    for e in scenario.terminal_events:
+        has_evidence[dates.index(e.effective_date) :, ids.index(e.asset)] = True
     is_exec = np.zeros(t_n, dtype=np.bool_)
     weight = np.zeros((t_n, a_n))
     for exec_session, target in scenario.execution_targets().items():
@@ -130,33 +151,54 @@ def _build_panel(scenario: Scenario) -> _Panel:
             fractions = [float(r.fraction) for r in e.recovery_scenarios]
             keys = [r.key for r in e.recovery_scenarios]
     return _Panel(
-        open_, close, quoted, is_exec, weight, unfilled, dividend, split_ratio,
+        open_, close, quoted, terminated_quote, has_evidence, is_exec, weight, unfilled, dividend,
+        split_ratio,
         term_known, term_price, term_unresolved, np.array(fractions, dtype=np.float64), tuple(keys),
     )  # fmt: skip
+
+
+#: Same cause and remedy text as the reference simulator (review item M5, decision D22).
+_NEGATIVE_CASH_HINT = (
+    "orders are sized from pre-trade equity without the costs (C03), so a fully invested target "
+    "plus costs (or a short debit) can need more cash than exists; declare a cash buffer "
+    "explicitly (target weights summing to less than 1) instead of relying on leverage or margin"
+)
 
 
 def _unsupported_cash(day: str, cash: float, where: str) -> UnsupportedScenarioError:
     return UnsupportedScenarioError(
         UnsupportedCode.U1_NEGATIVE_CASH,
         f"cash {cash} is negative {where} on {day}; leverage, margin and financing are not "
-        "specified (U1)",
+        f"specified (U1). Cause: {_NEGATIVE_CASH_HINT}",
         day,
     )
 
 
-def run_vector(scenario: Scenario, *, tolerance: float = FLOAT_TOLERANCE_ABS) -> VectorResult:
+def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) -> VectorResult:
     """Run the float64 engine over a validated scenario.
 
     Args:
         scenario: Validated scenario (inputs only).
-        tolerance: Absolute tolerance of the ledger identity and of the cash-sign noise guard
-            ([G p.12], 1e-10).
+        tolerance: Required. ``cash_abs`` bounds the ledger-identity residual and the cash-sign
+            noise guard in USD; ``return_abs`` bounds the residual divided by the previous equity.
+            Fixture runs pass :data:`~aiquant.engine.ledger.FIXTURE_TOLERANCE`; there is no
+            default because the production value is unresolved (decision D20, [G p.12]).
 
     Raises:
+        ToleranceNotSpecifiedError: if ``tolerance`` is ``None``.
+        TerminatedWithoutEventError: held asset with a terminated quote and no terminal event.
         UnsupportedScenarioError: ``U1_*`` (negative cash, non-positive equity) or
             ``U4_UNRESOLVED_SHORT_POSITION``.
-        LedgerIdentityError: if the float ledger identity fails beyond ``tolerance``.
+        LedgerIdentityError: if the float ledger identity fails beyond the tolerance.
     """
+    if tolerance is None:
+        raise ToleranceNotSpecifiedError(
+            "run_vector needs an explicit ToleranceSpec(return_abs, cash_abs): the [G p.12] "
+            "1e-10 is a fixture-scale value (pass aiquant.engine.ledger.FIXTURE_TOLERANCE for "
+            "fixtures only); for any other scale the tolerance is UNRESOLVED and needs user "
+            "sign-off (decision D20)"
+        )
+    cash_tol, return_tol = tolerance.cash_abs, tolerance.return_abs
     p = _build_panel(scenario)
     ids, dates = scenario.asset_ids, scenario.session_dates
     t_n, a_n, k_n = len(dates), len(ids), len(p.keys)
@@ -187,9 +229,14 @@ def run_vector(scenario: Scenario, *, tolerance: float = FLOAT_TOLERANCE_ABS) ->
     live = np.ones(a_n, dtype=np.bool_)  # False for the unresolved terminal asset
     u_t, u_shares, u_price = -1, 0.0, 0.0
     scen_prev = np.full(k_n, np.nan)
+    short_held = False
 
     for t in range(t_n):
         day = dates[t]
+        # C23 (held case): terminated quote, position at the previous close, no terminal event.
+        unevidenced = p.terminated_quote[t] & ~p.has_evidence[t] & (sh != 0)
+        if unevidenced.any():
+            raise TerminatedWithoutEventError(ids[int(np.argmax(unevidenced))], day, "held")
         q = p.quoted[t]
         o_px, c_px = p.open[t], p.close[t]
         zeros = np.zeros(a_n)
@@ -201,7 +248,7 @@ def run_vector(scenario: Scenario, *, tolerance: float = FLOAT_TOLERANCE_ABS) ->
         price = price / p.split_ratio[t]
         div_cf = float(np.sum(np.where(live, sh * p.dividend[t], 0.0)))
         cash += div_cf
-        if cash < -tolerance:
+        if cash < -cash_tol:
             raise _unsupported_cash(day, cash, "after a dividend debit")
         known = p.term_known[t]
         if known.any():
@@ -211,7 +258,7 @@ def run_vector(scenario: Scenario, *, tolerance: float = FLOAT_TOLERANCE_ABS) ->
             cash += float(np.sum(np.where(known, sh * proceeds_px, 0.0)))
             sh = np.where(known, 0.0, sh)
             price = np.where(known, np.nan, price)
-            if cash < -tolerance:
+            if cash < -cash_tol:
                 raise _unsupported_cash(day, cash, "after terminal proceeds")
         unresolved = p.term_unresolved[t]
         if unresolved.any():
@@ -249,7 +296,7 @@ def run_vector(scenario: Scenario, *, tolerance: float = FLOAT_TOLERANCE_ABS) ->
             )
             cash = cash - float(np.sum(signed)) - cost_t
             sh = sh + delta
-            if cash < -tolerance:
+            if cash < -cash_tol:
                 raise _unsupported_cash(day, cash, "after execution")
             mv_post = sh * np.nan_to_num(valuation)
             out_traded[t] = traded
@@ -269,8 +316,10 @@ def run_vector(scenario: Scenario, *, tolerance: float = FLOAT_TOLERANCE_ABS) ->
         )
         borrow = rate_borrow * short_notional
         cash -= borrow
-        if cash < -tolerance:
+        if cash < -cash_tol:
             raise _unsupported_cash(day, cash, "after the borrow accrual")
+        if bool(np.any(live & (sh < 0))):  # C17 label rule (D19): a short held at this close
+            short_held = True
         live_mv = float(np.sum(np.where(live, mv, 0.0)))
         live_pnl = float(np.sum(np.where(live, pnl_open + pnl_close + pnl_term, 0.0)))
 
@@ -294,8 +343,13 @@ def run_vector(scenario: Scenario, *, tolerance: float = FLOAT_TOLERANCE_ABS) ->
                 costs=cost_t,
                 borrow=borrow,
                 price_pnl=live_pnl,
-                tolerance=tolerance,
+                tolerance=cash_tol,
             )
+            if abs(out_res[t]) > return_tol * prev_eq:
+                raise LedgerIdentityError(
+                    f"ledger residual {out_res[t]} on {day} is {abs(out_res[t]) / prev_eq:.3e} of "
+                    f"the previous equity {prev_eq}, above return_abs {return_tol}"
+                )
             out_eq[t], out_prev[t], out_ret[t], out_pnl[t] = (
                 equity,
                 prev_eq,
@@ -321,8 +375,14 @@ def run_vector(scenario: Scenario, *, tolerance: float = FLOAT_TOLERANCE_ABS) ->
                     costs=cost_t,
                     borrow=borrow,
                     price_pnl=s_pnl,
-                    tolerance=tolerance,
+                    tolerance=cash_tol,
                 )
+                if abs(out_s_res[k, t]) > return_tol * scen_prev[k]:
+                    raise LedgerIdentityError(
+                        f"scenario {p.keys[k]} ledger residual {out_s_res[k, t]} on {day} is "
+                        f"{abs(out_s_res[k, t]) / scen_prev[k]:.3e} of the previous equity "
+                        f"{scen_prev[k]}, above return_abs {return_tol}"
+                    )
                 out_s_eq[k, t] = s_equity
                 out_s_ret[k, t] = s_equity / scen_prev[k] - 1
                 out_s_pnl[k, t] = s_pnl
@@ -330,7 +390,8 @@ def run_vector(scenario: Scenario, *, tolerance: float = FLOAT_TOLERANCE_ABS) ->
 
     return VectorResult(
         scenario=scenario.name,
-        labels=scenario.labels,
+        labels=result_labels(scenario, short_held_at_close=short_held),
+        tolerance=tolerance,
         asset_ids=ids,
         session_dates=dates,
         scenario_keys=p.keys,

@@ -14,7 +14,17 @@ Strictness (security and determinism):
   the approved conventions leave out of scope (U1-U12, decision D8) are rejected with the named
   ``UnsupportedScenarioError`` code instead of being ignored;
 * an asset with a non-raw ``price_basis`` and an explicit dividend raises
-  ``DoubleCountedDividendError`` (C08, P11, [G p.8]) before any event can be produced.
+  ``DoubleCountedDividendError`` (C08, P11, [G p.8]) before any event can be produced;
+* a non-zero target for an asset whose execution-session quote is ``terminated`` with no terminal
+  event raises ``TerminatedWithoutEventError`` (C23, D18); the held case depends on the realised
+  holdings and is rejected at run time by both engines;
+* a declared ``portfolio_label`` must match the exposure of every target (C14, C15), and an invalid
+  ``borrow_data_provenance`` is rejected (U13). Result labels are NOT stored here: each engine
+  computes them from its realised holdings (:func:`result_labels`, C17, D19);
+* deeply nested YAML is a ``ScenarioSchemaError``, not a ``RecursionError``;
+* ``validate_sessions="nyse"`` optionally checks the session list against the NYSE calendar
+  (every date a session, no session missing between first and last). The default is no check,
+  because fixtures 02, 03 and 08 deliberately use sparse lists (C21).
 
 Validation order: schema and key-level rejections while parsing, then cross-checks (double-counted
 dividend first, then the semantic U-codes).
@@ -38,6 +48,7 @@ from aiquant.engine.errors import (
     MISSING_REASONS,
     ScenarioSchemaError,
     SchemaCode,
+    TerminatedWithoutEventError,
     UnsupportedCode,
     UnsupportedScenarioError,
 )
@@ -47,6 +58,12 @@ from aiquant.equity.returns import RAW_PRICE_BASIS, guard_against_double_counted
 MAX_SCENARIO_BYTES: Final = 5_000_000
 
 PORTFOLIO_LABELS: Final = frozenset({"FUNDED_RESEARCH_PORTFOLIO", "ECONOMIC_FACTOR_SPREAD"})
+#: Gross target exposure each portfolio label requires ([G p.9]: funded gross 1, spread gross 2).
+PORTFOLIO_GROSS_EXPOSURE: Final = {
+    "FUNDED_RESEARCH_PORTFOLIO": Fraction(1),
+    "ECONOMIC_FACTOR_SPREAD": Fraction(2),
+}
+SESSION_VALIDATION_MODES: Final = (None, "nyse")
 COST_SCENARIO_LABEL: Final = "cost_scenario"
 #: Declared price bases. Anything other than ``raw`` is rejected with an explicit dividend (C08)
 #: or without one (U6).
@@ -164,6 +181,9 @@ class Scenario:
     starting_cash: Fraction
     cost_rate: CostRate
     borrow_rate_daily: Fraction
+    #: Declared provenance of historical borrow availability and fees (C17, v1.1); ``None`` means
+    #: no evidence. The content is opaque to the engines.
+    borrow_data_provenance: str | None
     cash_rate_daily: Fraction
     portfolio_label: str | None
     assets: tuple[Asset, ...]
@@ -184,15 +204,9 @@ class Scenario:
         """Listed session dates in order."""
         return tuple(s.date for s in self.sessions)
 
-    @property
-    def labels(self) -> tuple[str, ...]:
-        """Result labels derived from the inputs only (C14, C15, C17)."""
-        labels: list[str] = []
-        if self.portfolio_label is not None:
-            labels.append(self.portfolio_label)
-        if self.borrow_rate_daily > 0:
-            labels.append(COST_SCENARIO_LABEL)
-        return tuple(labels)
+    def has_terminal_event_by(self, asset: str, session: str) -> bool:
+        """True if a terminal event of ``asset`` has ``effective_date <= session`` (C23)."""
+        return any(e.asset == asset and e.effective_date <= session for e in self.terminal_events)
 
     def execution_targets(self) -> dict[str, Target]:
         """Map each execution session (next listed after a decision date) to its target (C01)."""
@@ -210,6 +224,23 @@ class Scenario:
             if override.session == session and override.asset == asset:
                 return override
         return None
+
+
+def result_labels(scenario: Scenario, *, short_held_at_close: bool) -> tuple[str, ...]:
+    """The labels of a result, ascending in code-point order (C17, v1.1, decision D19).
+
+    ``cost_scenario`` iff a short position is held at some close of the run (judged by the engine
+    on realised holdings, passed in as ``short_held_at_close``) and ``borrow_data_provenance`` is
+    absent; plus the declared ``portfolio_label`` (C14, C15). ``[G p.8]``: "If historical borrow
+    availability and fees are absent, label the result a cost scenario, not an executable net
+    equity strategy."
+    """
+    labels: set[str] = set()
+    if scenario.portfolio_label is not None:
+        labels.add(scenario.portfolio_label)
+    if short_held_at_close and scenario.borrow_data_provenance is None:
+        labels.add(COST_SCENARIO_LABEL)
+    return tuple(sorted(labels))
 
 
 # ------------------------------------------------------------------------------------------
@@ -278,12 +309,17 @@ def load_yaml_exact_text(text: str) -> Any:
     """Parse YAML text with exact decimals (``Decimal``) for every number.
 
     Raises:
-        ScenarioSchemaError: on a YAML syntax error or a feature outside the allowed subset.
+        ScenarioSchemaError: on a YAML syntax error, a feature outside the allowed subset, or
+            nesting so deep that the parser would hit the recursion limit (``YAML_TOO_DEEP``).
     """
     try:
         return yaml.load(text, Loader=_ExactLoader)  # noqa: S506 (restricted SafeLoader subclass)
     except yaml.YAMLError as exc:
         raise ScenarioSchemaError(SchemaCode.YAML_SYNTAX, str(exc).replace("\n", " ")) from exc
+    except RecursionError as exc:
+        raise ScenarioSchemaError(
+            SchemaCode.YAML_TOO_DEEP, "YAML nesting is too deep for the scenario schema"
+        ) from exc
 
 
 def load_yaml_exact(path: str | Path) -> Any:
@@ -453,6 +489,20 @@ _OVERRIDE_UNSUPPORTED: Final[dict[str, UnsupportedCode]] = {
 # ------------------------------------------------------------------------------------------
 # Block parsers
 # ------------------------------------------------------------------------------------------
+
+
+def _parse_borrow_provenance(raw: object, location: str) -> str | None:
+    """Absent or ``null`` is "no evidence"; otherwise a non-blank string (U13)."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw.strip():
+        raise _unsupported(
+            UnsupportedCode.U13_INVALID_BORROW_PROVENANCE,
+            "borrow_data_provenance must be absent, null, or a non-empty string that names the "
+            f"declared source of borrow availability and fees; got {raw!r} (U13)",
+            location,
+        )
+    return raw
 
 
 def _parse_cost_rate(raw: object, location: str) -> CostRate:
@@ -831,7 +881,62 @@ def _cross_check(scenario: Scenario) -> None:
                 "dividend is per pre- or post-split share is unspecified",
                 "inputs.dividends",
             )
+    _check_portfolio_label(scenario)
     _check_terminal_events(scenario)
+    _check_terminated_targets(scenario)
+
+
+def _check_portfolio_label(scenario: Scenario) -> None:
+    """A declared portfolio label must match the exposure of every target (C14, C15, [G p.9]).
+
+    ``FUNDED_RESEARCH_PORTFOLIO``: gross exposure 1 and net 0 (+0.5 / -0.5 legs).
+    ``ECONOMIC_FACTOR_SPREAD``: gross exposure 2 (unit long minus unit short). Exact arithmetic,
+    no tolerance. A labelled scenario without any target never takes the exposure it claims.
+    """
+    label = scenario.portfolio_label
+    if label is None:
+        return
+    required = PORTFOLIO_GROSS_EXPOSURE[label]
+    if not scenario.targets:
+        raise _schema(
+            SchemaCode.PORTFOLIO_LABEL_EXPOSURE_MISMATCH,
+            f"portfolio_label {label} claims gross exposure {required} but the scenario has no "
+            "target",
+            "inputs.targets",
+        )
+    for i, target in enumerate(scenario.targets):
+        longs = sum((w for w in target.weights.values() if w > 0), Fraction(0))
+        shorts = sum((-w for w in target.weights.values() if w < 0), Fraction(0))
+        gross, net = longs + shorts, longs - shorts
+        problem: str | None = None
+        if gross != required:
+            problem = f"gross exposure is {gross}, {label} requires {required}"
+        elif label == "FUNDED_RESEARCH_PORTFOLIO" and net != 0:
+            problem = f"net exposure is {net}, {label} requires 0"
+        if problem is not None:
+            raise _schema(
+                SchemaCode.PORTFOLIO_LABEL_EXPOSURE_MISMATCH,
+                f"target for decision date {target.decision_date}: {problem} ([G p.9])",
+                f"inputs.targets[{i}]",
+            )
+
+
+def _check_terminated_targets(scenario: Scenario) -> None:
+    """C23, targeted case: a non-zero target for an asset whose execution quote is terminated.
+
+    Decidable from the inputs alone, so it is rejected at load. The held case depends on the
+    realised holdings and is rejected at run time by both engines.
+    """
+    for execution_session, target in sorted(scenario.execution_targets().items()):
+        session = next(s for s in scenario.sessions if s.date == execution_session)
+        for asset in scenario.asset_ids:
+            quote = session.quotes[asset]
+            if (
+                quote.missing_reason == "terminated"
+                and target.weights.get(asset, Fraction(0)) != 0
+                and not scenario.has_terminal_event_by(asset, execution_session)
+            ):
+                raise TerminatedWithoutEventError(asset, execution_session, "targeted")
 
 
 def _check_terminal_events(scenario: Scenario) -> None:
@@ -926,7 +1031,42 @@ _INPUT_REQUIRED: Final = (
 )
 
 
-def parse_scenario(doc: object, *, expected_name: str | None = None) -> Scenario:
+def _check_session_calendar(dates: tuple[str, ...]) -> None:
+    """``validate_sessions="nyse"``: every date is an NYSE session and none is missing.
+
+    The calendar module is imported lazily so that the engine does not depend on it unless the
+    check is requested.
+    """
+    from aiquant.calendar import nyse
+
+    first, last = _date.fromisoformat(dates[0]), _date.fromisoformat(dates[-1])
+    try:
+        expected = nyse.sessions(first, last)
+    except nyse.CalendarBoundsError as exc:
+        raise _schema(SchemaCode.SESSION_NOT_NYSE, str(exc), "inputs.sessions") from exc
+    expected_text = {d.isoformat() for d in expected}
+    listed = set(dates)
+    for i, day in enumerate(dates):
+        if day not in expected_text:
+            raise _schema(
+                SchemaCode.SESSION_NOT_NYSE,
+                f"{day} is not an NYSE session",
+                f"inputs.sessions[{i}].date",
+            )
+    missing = sorted(expected_text - listed)
+    if missing:
+        raise _schema(
+            SchemaCode.SESSION_GAP,
+            f"the session list skips NYSE session(s) {missing[:5]}"
+            f"{' ...' if len(missing) > 5 else ''} between {dates[0]} and {dates[-1]}; "
+            'sparse lists are only allowed without validate_sessions="nyse" (C21)',
+            "inputs.sessions",
+        )
+
+
+def parse_scenario(
+    doc: object, *, expected_name: str | None = None, validate_sessions: str | None = None
+) -> Scenario:
     """Validate a parsed scenario document and return the typed :class:`Scenario`.
 
     Only ``schema_version``, ``scenario`` and ``inputs`` are read; ``expected`` (and the purely
@@ -935,12 +1075,19 @@ def parse_scenario(doc: object, *, expected_name: str | None = None) -> Scenario
     Args:
         doc: Mapping as returned by :func:`load_yaml_exact_text` (numbers are ``Decimal``/``int``).
         expected_name: If given, ``scenario`` must equal it (the file stem).
+        validate_sessions: ``None`` (default): the session list is taken as given (C21, sparse
+            lists allowed, as in fixtures 02, 03 and 08). ``"nyse"``: also require every date to
+            be an NYSE session and the list to be contiguous.
 
     Raises:
+        ValueError: for a ``validate_sessions`` value other than ``None`` or ``"nyse"``.
         DoubleCountedDividendError: code ``DOUBLE_COUNTED_DIVIDEND`` (C08).
+        TerminatedWithoutEventError: code ``TERMINATED_WITHOUT_EVENT``, targeted case (C23).
         UnsupportedScenarioError: a case in U1-U12 or otherwise out of scope; ``code`` names it.
         ScenarioSchemaError: any malformed input; ``code`` names it, ``location`` locates it.
     """
+    if validate_sessions not in SESSION_VALIDATION_MODES:
+        raise ValueError(f"validate_sessions must be None or 'nyse', got {validate_sessions!r}")
     top = _mapping(doc, "<document>")
     _check_keys(
         top, "", required=("schema_version", "scenario", "inputs"), optional=_TOP_LEVEL_KEYS
@@ -959,7 +1106,7 @@ def parse_scenario(doc: object, *, expected_name: str | None = None) -> Scenario
         inputs,
         "inputs",
         required=_INPUT_REQUIRED,
-        optional=("portfolio_label",),
+        optional=("portfolio_label", "borrow_data_provenance"),
         unsupported=_INPUT_UNSUPPORTED,
     )
     if inputs["currency"] != "USD":
@@ -975,6 +1122,9 @@ def parse_scenario(doc: object, *, expected_name: str | None = None) -> Scenario
         raise _schema(
             SchemaCode.BAD_VALUE, "borrow_rate_daily cannot be negative", "inputs.borrow_rate_daily"
         )
+    provenance = _parse_borrow_provenance(
+        inputs.get("borrow_data_provenance"), "inputs.borrow_data_provenance"
+    )
     cash_rate = _number(inputs["cash_rate_daily"], "inputs.cash_rate_daily")
     if cash_rate != 0:
         raise _unsupported(
@@ -995,6 +1145,8 @@ def parse_scenario(doc: object, *, expected_name: str | None = None) -> Scenario
     asset_ids = tuple(a.id for a in assets)
     sessions = _parse_sessions(inputs["sessions"], asset_ids, "inputs.sessions")
     dates = tuple(s.date for s in sessions)
+    if validate_sessions == "nyse":
+        _check_session_calendar(dates)
     dividends = _parse_dividends(inputs["dividends"], asset_ids, dates, "inputs.dividends")
     splits = _parse_splits(inputs["splits"], asset_ids, dates, "inputs.splits")
     terminals = _parse_terminal_events(
@@ -1010,6 +1162,7 @@ def parse_scenario(doc: object, *, expected_name: str | None = None) -> Scenario
         starting_cash=starting_cash,
         cost_rate=cost_rate,
         borrow_rate_daily=borrow,
+        borrow_data_provenance=provenance,
         cash_rate_daily=cash_rate,
         portfolio_label=label,
         assets=assets,
@@ -1024,12 +1177,18 @@ def parse_scenario(doc: object, *, expected_name: str | None = None) -> Scenario
     return scenario
 
 
-def parse_scenario_text(text: str, *, expected_name: str | None = None) -> Scenario:
+def parse_scenario_text(
+    text: str, *, expected_name: str | None = None, validate_sessions: str | None = None
+) -> Scenario:
     """Parse YAML text and validate it as a scenario (see :func:`parse_scenario`)."""
-    return parse_scenario(load_yaml_exact_text(text), expected_name=expected_name)
+    return parse_scenario(
+        load_yaml_exact_text(text),
+        expected_name=expected_name,
+        validate_sessions=validate_sessions,
+    )
 
 
-def load_scenario(path: str | Path) -> Scenario:
+def load_scenario(path: str | Path, *, validate_sessions: str | None = None) -> Scenario:
     """Load a fixture file as a validated :class:`Scenario` (inputs only; ``expected`` ignored).
 
     The ``scenario`` key must equal the file stem.
@@ -1040,4 +1199,8 @@ def load_scenario(path: str | Path) -> Scenario:
         ScenarioSchemaError: see :func:`parse_scenario`.
     """
     file_path = Path(path)
-    return parse_scenario(load_yaml_exact(file_path), expected_name=file_path.stem)
+    return parse_scenario(
+        load_yaml_exact(file_path),
+        expected_name=file_path.stem,
+        validate_sessions=validate_sessions,
+    )

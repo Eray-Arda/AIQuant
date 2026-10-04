@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import math
 from fractions import Fraction
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,9 +16,13 @@ import pytest
 import aiquant.engine.ref_simulator as ref_module
 import aiquant.engine.vector_engine as vector_module
 from aiquant.engine.errors import LedgerIdentityError, UnsupportedCode, UnsupportedScenarioError
+from aiquant.engine.ledger import FIXTURE_TOLERANCE, ToleranceSpec
 from aiquant.engine.ref_simulator import simulate
 from aiquant.engine.scenario import Scenario, load_scenario, parse_scenario
 from aiquant.engine.vector_engine import run_vector
+
+#: Fixture-scale tolerance (1e-10, [G p.12]); the engine has no default (decision D20).
+_vector = partial(run_vector, tolerance=FIXTURE_TOLERANCE)
 
 F = Fraction
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "hand" / "wp3"
@@ -36,7 +41,7 @@ def _both_raise(doc: dict[str, Any], code: UnsupportedCode) -> None:
     with pytest.raises(UnsupportedScenarioError) as ref_error:
         simulate(scenario)
     with pytest.raises(UnsupportedScenarioError) as vec_error:
-        run_vector(scenario)
+        _vector(scenario)
     assert ref_error.value.code == vec_error.value.code == code.value
 
 
@@ -142,7 +147,7 @@ def test_unfilled_order_leaves_cash_and_does_not_renormalise(builders: SimpleNam
     assert execution["orders"]["A"]["filled_shares_delta"] == F(400, 100)  # sized from E_pre only
     assert execution["post_trade"]["positions"]["B"]["shares"] == 0
     assert execution["turnover_intended"] > execution["turnover_realized"]
-    vec = run_vector(scenario)
+    vec = _vector(scenario)
     assert vec.shares[1, 1] == 0.0
     assert vec.shares[1, 0] == pytest.approx(4.0)
 
@@ -162,7 +167,7 @@ def test_stale_position_is_carried_never_zero_in_both_engines(builders: SimpleNa
     assert position["missing_reason"] == "outage"
     assert position["last_valid_session"] == "2024-02-01"
     assert close["ledger_identity"]["price_pnl"] == 0
-    vec = run_vector(scenario)
+    vec = _vector(scenario)
     assert vec.price_used[2, 0] == 110.0
     assert bool(vec.stale[2, 0])
 
@@ -190,14 +195,14 @@ def test_known_terminal_on_a_short_position_debits_cash_and_balances(
     assert event["proceeds"] == -200
     assert event["realized_pnl_vs_last_valid_price"] == -5 * (40 - 105)
     assert _closes(scenario)[3]["ledger_identity"]["residual"] == 0
-    assert run_vector(scenario).ledger_residual[3] == pytest.approx(0.0, abs=1e-10)
+    assert _vector(scenario).ledger_residual[3] == pytest.approx(0.0, abs=1e-10)
 
 
 def test_unresolved_terminal_has_no_headline_equity_and_vector_uses_nan(
     builders: SimpleNamespace,
 ) -> None:
     doc = load_scenario(FIXTURE_DIR / "07b_terminal_event_unresolved.yaml")
-    vec = run_vector(doc)
+    vec = _vector(doc)
     assert math.isnan(vec.equity[3])
     assert math.isnan(vec.equity[4])
     assert not np.isnan(vec.scenario_equity[:, 3:]).any()
@@ -212,6 +217,23 @@ def test_u1_negative_cash_when_weights_leave_no_room_for_costs(builders: SimpleN
     doc = builders.base_doc()
     doc["inputs"]["targets"][0]["weights"] = {"A": builders.num("1")}
     _both_raise(doc, UnsupportedCode.U1_NEGATIVE_CASH)
+
+
+def test_u1_negative_cash_message_names_the_cause_and_the_remedy(
+    builders: SimpleNamespace,
+) -> None:
+    """Review item M5 (D22): sizing excludes costs (C03); the remedy is a declared cash buffer."""
+    doc = builders.base_doc()
+    doc["inputs"]["targets"][0]["weights"] = {"A": builders.num("1")}
+    scenario = parse_scenario(doc)
+    for run in (simulate, _vector):
+        with pytest.raises(UnsupportedScenarioError) as excinfo:
+            run(scenario)
+        message = str(excinfo.value)
+        assert excinfo.value.code == "U1_NEGATIVE_CASH"
+        assert "without the costs (C03)" in message
+        assert "cash buffer" in message
+        assert "less than 1" in message
 
 
 def test_u1_negative_cash_from_a_short_dividend_debit(builders: SimpleNamespace) -> None:
@@ -280,9 +302,10 @@ def test_a_broken_equity_computation_is_caught_by_the_exact_ledger(
 
 def test_vector_ledger_tolerance_is_enforced() -> None:
     scenario = load_scenario(FIXTURE_DIR / "03_two_assets_rebalance.yaml")
-    run_vector(scenario)  # default 1e-10 passes
+    _vector(scenario)  # the fixture-scale 1e-10 passes
     with pytest.raises(LedgerIdentityError):
-        run_vector(scenario, tolerance=0.0)  # float rounding noise is not exactly zero here
+        # float rounding noise is not exactly zero here
+        run_vector(scenario, tolerance=ToleranceSpec(return_abs=0.0, cash_abs=0.0))
 
 
 # ----------------------------------------------------------------------------- independence

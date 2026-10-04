@@ -156,7 +156,9 @@ def test_fixture_report_is_reproducible_and_flags_the_rejected_fixture(
     assert first == second
     assert "13_double_counted_dividend_trap  REJECTED DOUBLE_COUNTED_DIVIDEND" in first
     assert first.strip().splitlines()[-1].startswith("OVERALL  ")
-    assert len(first.strip().splitlines()) == 16
+    assert "14_terminated_quote_without_event  REJECTED TERMINATED_WITHOUT_EVENT" in first
+    assert "14b_terminated_quote_targeted_without_event  REJECTED TERMINATED_WITHOUT_EVENT" in first
+    assert len(first.strip().splitlines()) == 19
 
 
 def test_fixture_report_fails_loudly_on_a_modified_fixture(

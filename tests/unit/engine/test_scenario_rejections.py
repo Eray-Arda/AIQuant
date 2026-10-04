@@ -26,6 +26,7 @@ from aiquant.engine.scenario import (
     load_yaml_exact_text,
     parse_scenario,
     parse_scenario_text,
+    result_labels,
 )
 from aiquant.storage.reasons import MissingReason
 
@@ -543,12 +544,18 @@ def test_raw_prices_with_explicit_dividend_are_accepted(builders: SimpleNamespac
 # ----------------------------------------------------------------------------- derived data
 
 
-def test_labels_are_derived_from_inputs_only(builders: SimpleNamespace) -> None:
+def test_labels_are_not_a_property_of_the_inputs(builders: SimpleNamespace) -> None:
+    """v1.1 (C17, D19): ``cost_scenario`` depends on the realised holdings, so the loader cannot
+    know it; each engine computes it. The old input-only ``labels`` property is gone."""
     doc = builders.base_doc()
-    assert parse_scenario(doc).labels == ()
     _inputs(doc)["borrow_rate_daily"] = builders.num("0.0004")
-    _inputs(doc)["portfolio_label"] = "FUNDED_RESEARCH_PORTFOLIO"
-    assert parse_scenario(doc).labels == ("FUNDED_RESEARCH_PORTFOLIO", "cost_scenario")
+    scenario = parse_scenario(doc)
+    assert not hasattr(scenario, "labels")
+    # a long-only run with a non-zero borrow rate and no provenance is NOT a cost scenario
+    assert simulate(scenario).labels == ()
+    # the rule itself, on the realised-holdings flag
+    assert result_labels(scenario, short_held_at_close=True) == ("cost_scenario",)
+    assert result_labels(scenario, short_held_at_close=False) == ()
 
 
 def test_execution_targets_use_the_next_listed_session(builders: SimpleNamespace) -> None:

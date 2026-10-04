@@ -49,6 +49,7 @@ class UnsupportedCode(StrEnum):
     U10_EXTERNAL_FLOWS = "U10_EXTERNAL_FLOWS"
     U11_COST_SCENARIO = "U11_COST_SCENARIO"
     U12_LEVERAGE_CAP = "U12_LEVERAGE_CAP"
+    U13_INVALID_BORROW_PROVENANCE = "U13_INVALID_BORROW_PROVENANCE"
 
 
 class SchemaCode(StrEnum):
@@ -86,6 +87,10 @@ class SchemaCode(StrEnum):
     RECOVERY_SCENARIOS_UNEXPECTED = "RECOVERY_SCENARIOS_UNEXPECTED"
     RECOVERY_FRACTION_RANGE = "RECOVERY_FRACTION_RANGE"
     QUOTE_AFTER_TERMINATION = "QUOTE_AFTER_TERMINATION"
+    PORTFOLIO_LABEL_EXPOSURE_MISMATCH = "PORTFOLIO_LABEL_EXPOSURE_MISMATCH"
+    YAML_TOO_DEEP = "YAML_TOO_DEEP"
+    SESSION_NOT_NYSE = "SESSION_NOT_NYSE"
+    SESSION_GAP = "SESSION_GAP"
 
 
 class ScenarioError(Exception):
@@ -128,6 +133,40 @@ class DoubleCountedDividendError(ScenarioError):
         )
         self.asset = asset
         self.price_basis = price_basis
+
+
+class TerminatedWithoutEventError(ScenarioError):
+    """A held or targeted asset has a ``terminated`` quote but no terminal event (C23, D18).
+
+    [G p.8, "Terminated securities"]: "Do not drop a position when its data end or liquidate at a
+    conveniently chosen last price without evidence. Record the terminal event, available proceeds
+    and timing." A terminated quote is not evidence of proceeds, so the whole run is rejected.
+    """
+
+    CODE = "TERMINATED_WITHOUT_EVENT"
+
+    def __init__(self, asset: str, session: str, kind: str) -> None:
+        super().__init__(
+            self.CODE,
+            f"asset {asset} has a quote with missing_reason 'terminated' on {session} and is "
+            f"{kind}, but the input has no terminal_events entry for it with "
+            f"effective_date <= {session}; a terminated position is never carried stale and "
+            "never dropped or liquidated without evidence [G p.8]. Add the terminal event "
+            "(known proceeds, or unknown proceeds with recovery scenarios)",
+            session,
+        )
+        self.asset = asset
+        self.session = session
+        self.kind = kind
+
+
+class ToleranceNotSpecifiedError(ValueError):
+    """The vector engine was called without an explicit ``ToleranceSpec`` (``engine.ledger``).
+
+    The production tolerance is UNRESOLVED (needs user sign-off, decision D20): [G p.12] fixes
+    1e-10 only for small Float64 fixtures and says to investigate larger production rounding
+    differences at their actual cash scale. No default is provided on purpose.
+    """
 
 
 class LedgerIdentityError(ArithmeticError):

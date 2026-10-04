@@ -12,6 +12,7 @@ import math
 from collections.abc import Callable
 from decimal import Decimal
 from fractions import Fraction
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -19,9 +20,13 @@ from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 
 from aiquant.engine.errors import ScenarioError, UnsupportedScenarioError
+from aiquant.engine.ledger import FIXTURE_TOLERANCE
 from aiquant.engine.ref_simulator import simulate
 from aiquant.engine.scenario import Scenario, parse_scenario
 from aiquant.engine.vector_engine import VectorResult, run_vector
+
+#: Fixture-scale tolerance (1e-10, [G p.12]); the engine has no default (decision D20).
+_vector = partial(run_vector, tolerance=FIXTURE_TOLERANCE)
 
 IDS = ("A", "B", "C")
 SETTINGS = settings(
@@ -222,7 +227,7 @@ def _assert_agree(
 def test_reference_and_vector_engines_agree_on_random_scenarios(doc: dict[str, Any]) -> None:
     scenario = _parse_or_discard(doc)
     result = _run(simulate, scenario)
-    vec = _run(run_vector, scenario)
+    vec = _run(_vector, scenario)
     if isinstance(result, str):  # the reference stopped: the vector engine must stop the same way
         assert vec == result
         return
@@ -295,4 +300,4 @@ def test_a_split_changes_shares_not_equity(doc: dict[str, Any], data: st.DataObj
     execs = [e for e in original.events if e["type"] == "execution"]
     execs_split = [e for e in with_split.events if e["type"] == "execution"]
     assert [e["traded_notional"] for e in execs] == [e["traded_notional"] for e in execs_split]
-    assert np.isfinite(run_vector(split_scenario).cash).all()
+    assert np.isfinite(_vector(split_scenario).cash).all()
