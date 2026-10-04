@@ -5,9 +5,10 @@
 # [bracketed] labels naming the earlier quantity each number came from.
 schema_version: 1
 scenario: "08_drifted_weight_rebalance"
-description: "Drifted weights: a constant target still requires a trade after prices move. Targets are +20 percent SEC_A and -20 percent SEC_B at both decisions (2024-01-31 and 2024-02-29), i.e. unchanged. After the first fill, SEC_A rises and SEC_B falls and the position weights drift (cash and the short liability are included in the equity). At the 2024-03-01 open the pre-trade weights are w_i x (1 + r_i) / (sum_j w_j x (1 + r_j) + w_cash), with r_i the return from the prior close mark to the open; they are NOT the previous targets. Turnover and costs are charged against these drifted weights: sum |target - pretrade weight| = traded notional / pre-trade equity > 0 although the target did not change. The drift_formula_check block recomputes the pre-trade weights from the prior-close weights and the open returns and must equal the directly computed pre-trade weights."
+description: "Drifted weights: a constant target still requires a trade after prices move. Targets are +20 percent SEC_A and -20 percent SEC_B at both decisions (2024-01-31 and 2024-02-29), i.e. unchanged. After the first fill, SEC_A rises and SEC_B falls and the position weights drift (cash and the short liability are included in the equity). At the 2024-03-01 open the pre-trade weights are w_i x (1 + r_i) / (sum_j w_j x (1 + r_j) + w_cash), with r_i the return from the prior close mark to the open; they are NOT the previous targets. Turnover and costs are charged against these drifted weights: sum |target - pretrade weight| = traded notional / pre-trade equity > 0 although the target did not change. The drift_formula_check block recomputes the pre-trade weights from the prior-close weights and the open returns and must equal the directly computed pre-trade weights. Label (C17, v1.1): a short is held at the close and no borrow_data_provenance is declared, so the result carries cost_scenario (labels are sorted in code-point order)."
 guide_refs: ["G p.8", "G p.12", "G p.17", "G p.18", "G p.20"]
-conventions_used: ["C01", "C02", "C03", "C04", "C05", "C06", "C16", "C18", "C19", "C20", "C21"]
+conventions_used: ["C01", "C02", "C03", "C04", "C05", "C06", "C16", "C17", "C18", "C19", "C20", "C21"]
+labels: ["cost_scenario"]
 inputs:
   currency: "USD"
   starting_cash: 10000

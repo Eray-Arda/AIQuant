@@ -1,0 +1,44 @@
+# WP3 hand-calculated fixture. Generated once by the fixture author; do not edit values by hand.
+# Fictional securities and fictional prices. Dates are real 2024 NYSE sessions.
+# Schema: tests/fixtures/hand/wp3/SCHEMA.md   Conventions: specs/wp3_conventions.md
+# Each computed quantity is {value, derivation}; the derivation is '<arithmetic> = <value>' with
+# [bracketed] labels naming the earlier quantity each number came from.
+schema_version: 1
+scenario: "14b_terminated_quote_targeted_without_event"
+description: "Terminated quote without evidence, TARGETED case (conventions v1.1, C23, orchestrator decision D18). SEC_B has a non-zero target (0.5) decided at the 2024-01-31 close, but at the execution session 2024-02-01 its quote is missing with reason terminated and the input carries NO terminal_events entry for SEC_B. A targeted asset with a terminated quote and no terminal event is rejected: the run must not silently turn the order into a blocked/stale order (C10, C13) or ignore the termination. The whole run is REJECTED with error code TERMINATED_WITHOUT_EVENT before any event is produced; there is no number to compare. Companion of fixture 14 (held case)."
+guide_refs: ["G p.7", "G p.8"]
+conventions_used: ["C10", "C11", "C12", "C23"]
+inputs:
+  currency: "USD"
+  starting_cash: 1000
+  cost_rate: {fee: 0.0005, half_spread: 0.0002, slippage: 0.0003, total: 0.001}
+  borrow_rate_daily: 0
+  cash_rate_daily: 0
+  assets:
+    - {id: "SEC_B", price_basis: "raw"}
+  sessions:
+    - date: "2024-01-31"
+      quotes:
+        SEC_B: {open: 20, close: 20}
+    - date: "2024-02-01"
+      quotes:
+        SEC_B: {open: null, close: null, missing_reason: "terminated"}
+  dividends: []
+  splits: []
+  terminal_events: []
+  targets:
+    - decision_date: "2024-01-31"
+      weights: {SEC_B: 0.5}
+  fill_overrides: []
+expected:
+  tolerance_abs: 0.0000000001
+  outcome: "rejected"
+  error_code: "TERMINATED_WITHOUT_EVENT"
+  error_message_must_contain: ["terminated", "SEC_B"]
+  rejected_before_any_event: true
+  rejection_trigger:
+    asset: "SEC_B"
+    session: "2024-02-01"
+    kind: "targeted"
+    note: "SEC_B has a terminated quote on this execution session, no terminal_events entry with effective_date <= this session, and a non-zero target weight in the decision executing on this session (no position is held)."
+  events: []

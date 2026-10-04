@@ -12,7 +12,12 @@ For every fixture file this checks, with exact fractions.Fraction arithmetic:
      split leaves equity unchanged, dividend = entitled shares x amount, ledger identity
      residual = 0, period return = equity / previous equity - 1, ...);
   4. every input corporate action / decision date produces its expected event;
-  5. all dates are 2024 NYSE sessions (weekday and not a 2024 NYSE holiday).
+  5. all dates are 2024 NYSE sessions (weekday and not a 2024 NYSE holiday);
+  6. result labels (conventions v1.1): `labels` equals the sorted (code-point order) union of the
+     input `portfolio_label` and `cost_scenario`, the latter present exactly when some close event
+     holds a short position and `inputs.borrow_data_provenance` is absent/null (C17);
+  7. TERMINATED_WITHOUT_EVENT rejections (C23): the stated trigger is a held or targeted asset
+     with a terminated quote and no terminal_events entry with effective_date <= that session.
 Exit status 0 only if every check of every file passes.
 """
 
@@ -237,6 +242,30 @@ def check_extras(ev, path):
             val(ev["traded_notional"]) > 0 and val(ev["turnover_intended"]) > 0,
             f"{path}: an unchanged target must still trade after prices drift",
         )
+
+
+def check_labels(doc):
+    """C17 (v1.1) label rule, derived from the inputs and the expected close events."""
+    ins, events = doc["inputs"], doc["expected"]["events"]
+    prov = ins.get("borrow_data_provenance")
+    check(
+        prov is None or (isinstance(prov, str) and prov.strip() != ""),
+        "borrow_data_provenance must be absent, null or a non-empty string",
+    )
+    short_at_close = any(
+        p["shares"]["value"] < 0
+        for e in events
+        if e["type"] == "close"
+        for p in e.get("positions", {}).values()
+    )
+    want = set()
+    if ins.get("portfolio_label"):
+        want.add(ins["portfolio_label"])
+    if short_at_close and prov is None:
+        want.add("cost_scenario")
+    got = doc.get("labels", [])
+    check(got == sorted(got), f"labels must be in code-point order: {got}")
+    check(got == sorted(want), f"labels {got} != derived labels {sorted(want)}")
 
 
 def verify_ok_doc(doc, counter):
@@ -751,6 +780,7 @@ def verify_ok_doc(doc, counter):
         exec_events == [s for s in sdates if s in exec_session],
         "an execution event is required in every session that follows a decision date",
     )
+    check_labels(doc)
 
 
 def verify_rejected_doc(doc, counter):
@@ -762,12 +792,60 @@ def verify_rejected_doc(doc, counter):
     )
     check(exp["events"] == [], "rejected run must emit no events")
     ins = doc["inputs"]
-    bad = [a["id"] for a in ins["assets"] if a["price_basis"] != "raw"]
-    divs = {d["asset"] for d in ins["dividends"]}
+    check(doc.get("labels", []) == [], "a rejected run carries no result labels")
+    if exp["error_code"] == "DOUBLE_COUNTED_DIVIDEND":
+        bad = [a["id"] for a in ins["assets"] if a["price_basis"] != "raw"]
+        divs = {d["asset"] for d in ins["dividends"]}
+        check(
+            bool(set(bad) & divs),
+            "trap input must combine a non-raw price basis with an explicit dividend (same asset)",
+        )
+    elif exp["error_code"] == "TERMINATED_WITHOUT_EVENT":
+        verify_terminated_trigger(doc)
+    else:
+        raise FixtureError(f"unknown error_code {exp['error_code']}")
+
+
+def verify_terminated_trigger(doc):
+    """C23: the stated trigger must really be a held/targeted terminated asset without an event."""
+    ins, exp = doc["inputs"], doc["expected"]
+    trig = exp["rejection_trigger"]
+    a, sess, kind = trig["asset"], trig["session"], trig["kind"]
+    check(kind in ("held", "targeted"), "rejection_trigger.kind must be held or targeted")
+    sdates = [s["date"] for s in ins["sessions"]]
+    quotes = {s["date"]: s["quotes"] for s in ins["sessions"]}
+    check(sess in sdates, "trigger session not listed")
+    q = quotes[sess][a]
     check(
-        bool(set(bad) & divs),
-        "trap input must combine a non-raw price basis with an explicit dividend (same asset)",
+        q["open"] is None and q["close"] is None and q.get("missing_reason") == "terminated",
+        "trigger quote must be missing with reason terminated",
     )
+    check(
+        not [t for t in ins["terminal_events"] if t["asset"] == a and t["effective_date"] <= sess],
+        "trigger asset must have no terminal_events entry with effective_date <= session",
+    )
+    check(a in exp["error_message_must_contain"], "error message must name the asset")
+    decisions = {t["decision_date"]: t["weights"] for t in ins["targets"]}
+    exec_of = {sdates[sdates.index(d) + 1]: d for d in decisions}
+    if kind == "targeted":
+        check(sess in exec_of, "targeted trigger session must be an execution session")
+        check(
+            decisions[exec_of[sess]].get(a, ZERO) != 0,
+            "targeted trigger needs a non-zero target for the asset",
+        )
+    else:
+        # held at the previous close: bought at an earlier execution session with a valid
+        # open, never sold in between (fixture inputs are simple enough for this check)
+        earlier = [
+            e
+            for e, d in exec_of.items()
+            if e < sess and decisions[d].get(a, ZERO) != 0 and quotes[e][a]["open"] is not None
+        ]
+        check(bool(earlier), "held trigger needs an earlier filled non-zero target")
+        check(
+            not [o for o in ins["fill_overrides"] if o["asset"] == a and o["session"] in earlier],
+            "held trigger: the earlier order must not be overridden to unfilled",
+        )
 
 
 def verify_file(path):

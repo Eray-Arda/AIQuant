@@ -14,6 +14,7 @@ inputs:
   starting_cash: 1000
   cost_rate: {fee: 0.0005, half_spread: 0.0002, slippage: 0.0003, total: 0.001}
   borrow_rate_daily: 0.0004
+  borrow_data_provenance: null
   cash_rate_daily: 0
   assets:
     - {id: "SEC_B", price_basis: "raw"}

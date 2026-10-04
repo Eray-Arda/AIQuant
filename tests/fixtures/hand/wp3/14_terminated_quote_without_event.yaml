@@ -1,0 +1,51 @@
+# WP3 hand-calculated fixture. Generated once by the fixture author; do not edit values by hand.
+# Fictional securities and fictional prices. Dates are real 2024 NYSE sessions.
+# Schema: tests/fixtures/hand/wp3/SCHEMA.md   Conventions: specs/wp3_conventions.md
+# Each computed quantity is {value, derivation}; the derivation is '<arithmetic> = <value>' with
+# [bracketed] labels naming the earlier quantity each number came from.
+schema_version: 1
+scenario: "14_terminated_quote_without_event"
+description: "Terminated quote without evidence (conventions v1.1, C23, orchestrator decision D18). SEC_B is bought at the 2024-02-01 open (0.5 x 1000 / 20 = 25 shares). On 2024-02-02 its quote is missing with reason terminated, but the input carries NO terminal_events entry for SEC_B, so there is no documented proceeds or timing. [G p.8] forbids liquidating a terminated security at a conveniently chosen last price without evidence and forbids dropping the position; carrying it stale forever as if it were alive (C10) would hide the termination. The whole run is REJECTED with error code TERMINATED_WITHOUT_EVENT before any event is produced; there is no number to compare. Counterparts with evidence are fixtures 07 (known proceeds) and 07b (unknown proceeds, scenarios)."
+guide_refs: ["G p.7", "G p.8"]
+conventions_used: ["C10", "C11", "C12", "C23"]
+inputs:
+  currency: "USD"
+  starting_cash: 1000
+  cost_rate: {fee: 0.0005, half_spread: 0.0002, slippage: 0.0003, total: 0.001}
+  borrow_rate_daily: 0
+  cash_rate_daily: 0
+  assets:
+    - {id: "SEC_B", price_basis: "raw"}
+  sessions:
+    - date: "2024-01-31"
+      quotes:
+        SEC_B: {open: 20, close: 20}
+    - date: "2024-02-01"
+      quotes:
+        SEC_B: {open: 20, close: 20}
+    - date: "2024-02-02"
+      quotes:
+        SEC_B: {open: null, close: null, missing_reason: "terminated"}
+  dividends: []
+  splits: []
+  terminal_events: []
+  targets:
+    - decision_date: "2024-01-31"
+      weights: {SEC_B: 0.5}
+  fill_overrides: []
+expected:
+  tolerance_abs: 0.0000000001
+  outcome: "rejected"
+  error_code: "TERMINATED_WITHOUT_EVENT"
+  error_message_must_contain: ["terminated", "SEC_B"]
+  rejected_before_any_event: true
+  rejection_trigger:
+    asset: "SEC_B"
+    session: "2024-02-02"
+    kind: "held"
+    note: "SEC_B has a terminated quote on this session, no terminal_events entry with effective_date <= this session, and a non-zero position at the previous close."
+  diagnostic_only:
+    asserted: false
+    note: "What the run would have held had it not been rejected; not an expected simulator output."
+    shares_held_at_prior_close: {value: 25, derivation: "0.5 * 1000 / 20 = 25"}
+  events: []

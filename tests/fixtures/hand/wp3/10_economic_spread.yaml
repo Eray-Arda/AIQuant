@@ -5,10 +5,10 @@
 # [bracketed] labels naming the earlier quantity each number came from.
 schema_version: 1
 scenario: "10_economic_spread"
-description: "ECONOMIC FACTOR SPREAD: unit long minus unit short (+1.0 SEC_A, -1.0 SEC_B of starting equity), gross exposure 2, net 0, return R_high - R_low = 0.10 - (-0.10) = 0.20 over the first holding period. Same market data as fixture 09, so the spread return is exactly 2 x the funded research return before costs (ratio 2). Costs, borrow and financing are 0 here so that the identity is exact; this is a published-factor-comparison convention, displayed as a spread, not a deployable account return (the account simulator is used only as a calculator; cash is unchanged because the short proceeds fund the long). On 2024-02-02 the legs have drifted and the account return is no longer R_high - R_low of that day's price moves."
+description: "ECONOMIC FACTOR SPREAD: unit long minus unit short (+1.0 SEC_A, -1.0 SEC_B of starting equity), gross exposure 2, net 0, return R_high - R_low = 0.10 - (-0.10) = 0.20 over the first holding period. Same market data as fixture 09, so the spread return is exactly 2 x the funded research return before costs (ratio 2). Costs, borrow and financing are 0 here so that the identity is exact; this is a published-factor-comparison convention, displayed as a spread, not a deployable account return (the account simulator is used only as a calculator; cash is unchanged because the short proceeds fund the long). On 2024-02-02 the legs have drifted and the account return is no longer R_high - R_low of that day's price moves. Label (C17, v1.1): a short is held at the close and no borrow_data_provenance is declared, so the result carries cost_scenario (labels are sorted in code-point order)."
 guide_refs: ["G p.9", "G p.12", "G p.17", "G p.20"]
-conventions_used: ["C01", "C02", "C03", "C04", "C05", "C15", "C16", "C18", "C19", "C20", "C21"]
-labels: ["ECONOMIC_FACTOR_SPREAD"]
+conventions_used: ["C01", "C02", "C03", "C04", "C05", "C15", "C16", "C17", "C18", "C19", "C20", "C21"]
+labels: ["ECONOMIC_FACTOR_SPREAD", "cost_scenario"]
 inputs:
   currency: "USD"
   starting_cash: 1000

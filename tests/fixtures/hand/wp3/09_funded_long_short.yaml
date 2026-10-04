@@ -5,10 +5,10 @@
 # [bracketed] labels naming the earlier quantity each number came from.
 schema_version: 1
 scenario: "09_funded_long_short"
-description: "FUNDED RESEARCH PORTFOLIO: +0.5 and -0.5 of starting equity (gross exposure 1, net 0). Decision at the 2024-01-31 close; on the 2024-02-01 open SEC_A is bought (500) and SEC_B is sold short (500); the short proceeds go to cash, so cash is unchanged except for the 10 bp cost on the 1000 traded. The return contribution before costs is 0.5 x (R_high - R_low) = 0.5 x (0.10 - (-0.10)) = 0.10 (R measured from the fill price to the close); the ledger return plus costs over starting equity reproduces it. Exposure ratios use pre-trade equity at the entry as the single consistent denominator. On 2024-02-02 the weights have drifted (no rebalance) and the account return is no longer the simple half-spread. Borrow and financing are set to 0 (see 11 for borrow)."
+description: "FUNDED RESEARCH PORTFOLIO: +0.5 and -0.5 of starting equity (gross exposure 1, net 0). Decision at the 2024-01-31 close; on the 2024-02-01 open SEC_A is bought (500) and SEC_B is sold short (500); the short proceeds go to cash, so cash is unchanged except for the 10 bp cost on the 1000 traded. The return contribution before costs is 0.5 x (R_high - R_low) = 0.5 x (0.10 - (-0.10)) = 0.10 (R measured from the fill price to the close); the ledger return plus costs over starting equity reproduces it. Exposure ratios use pre-trade equity at the entry as the single consistent denominator. On 2024-02-02 the weights have drifted (no rebalance) and the account return is no longer the simple half-spread. Borrow and financing are set to 0 (see 11 for borrow). Label (C17, v1.1): a short is held at the close and no borrow_data_provenance is declared, so the result carries cost_scenario (labels are sorted in code-point order)."
 guide_refs: ["G p.8", "G p.9", "G p.12", "G p.17", "G p.18", "G p.20"]
-conventions_used: ["C01", "C02", "C03", "C04", "C05", "C06", "C14", "C16", "C18", "C19", "C20", "C21"]
-labels: ["FUNDED_RESEARCH_PORTFOLIO"]
+conventions_used: ["C01", "C02", "C03", "C04", "C05", "C06", "C14", "C16", "C17", "C18", "C19", "C20", "C21"]
+labels: ["FUNDED_RESEARCH_PORTFOLIO", "cost_scenario"]
 inputs:
   currency: "USD"
   starting_cash: 1000

@@ -1,6 +1,6 @@
 # WP3 accounting conventions (assumed by the hand fixtures)
 
-Status: APPROVED v1 — user signed off P1–P22 on 2026-10-04 (docs/decision_log.md D8); U1–U12 remain out of scope and must be rejected at runtime. Author: `quant-fixture-author` (independent oracle role, [G p.34]).
+Status: APPROVED v1 + v1.1 amendments (orchestrator decisions D18, D19 aligned to [G p.8]; pending user acknowledgement). v1: user signed off P1–P22 on 2026-10-04 (docs/decision_log.md D8); U1–U12 remain out of scope and must be rejected at runtime. v1.1 changes only C17 (label rule, optional input `borrow_data_provenance`), adds C23 (rejection `TERMINATED_WITHOUT_EVENT`) and the register rows P23 and P24; no numeric expected value of any v1 fixture changes (labels only). Author: `quant-fixture-author` (independent oracle role, [G p.34]).
 Fixtures: `tests/fixtures/hand/wp3/` (schema in `SCHEMA.md` there). Plan: `docs/plan_phase0a.md`, WP3.
 
 **Source key.** [G] = *AI Quant Phase 0A to Phase 1 Implementation Guide* (v1.0, 4 Oct 2026). `[G p.N]` is the printed
@@ -158,7 +158,7 @@ reason code (`pre_listing`, `no_trade`, `outage`, `late_publication`, `schema_er
 **PROPOSED DEFAULT — needs user sign-off**:
 
 1. A quote is missing when both open and close are null, with a `missing_reason` from the [G p.7] list. Half-missing
-   quotes are not supported (U2).
+   quotes are not supported (U2). A `terminated` quote is additionally subject to C23 (v1.1): it needs a matching terminal event.
 2. A position without a quote is carried at the **last valid (split-adjusted) close** and flagged `stale: true` on each pre-trade and close row. The row
    records `missing_reason` and `last_valid_session`. The stale value is never 0.
 3. **No trade is possible** in that asset that session. A needed order is `blocked` with `reason_code` equal to the quote's missing reason,
@@ -208,8 +208,8 @@ In fixture 09, "starting equity" is the pre-trade equity at the entry, the expos
 Mandated [G p.9]: unit long portfolio minus unit short portfolio, gross exposure 2, return `R_high - R_low`; displayed as a spread, not as a deployable account return.
 Fixture 10 reproduces it in the account simulator with +1.0 / -1.0 of `E_pre`, zero costs and zero borrow, over the first holding period only. Cash
 is unchanged because the short proceeds fund the long. Cross-check: spread return = 2 x funded return before costs (fixture 09 on identical market data). After the first
-period the legs drift, the account return is no longer `R_high - R_low` of the new day's moves, and the fixture says so. The two labels are never merged
-(`labels: FUNDED_RESEARCH_PORTFOLIO` / `ECONOMIC_FACTOR_SPREAD`).
+period the legs drift, the account return is no longer `R_high - R_low` of the new day's moves, and the fixture says so. The two portfolio labels are never merged
+(`FUNDED_RESEARCH_PORTFOLIO` / `ECONOMIC_FACTOR_SPREAD`). Both fixtures hold a short at the close, so since v1.1 they also carry `cost_scenario` (C17).
 
 ## C16 Short mechanics and cash
 
@@ -218,7 +218,7 @@ none): negative share counts are allowed. Short sale proceeds are credited to ca
 (`cash_rate_daily` must be 0) and short proceeds earn no rebate. A short's market value is negative in the equity. Dividends on shorts are debited (C07).
 Following the spirit of [G p.17] (test long and short books separately before combining them), 05b and 11 are short-only and 09, 10 and 08 are long/short.
 
-## C17 Short borrow cost: accrual and label
+## C17 Short borrow cost: accrual and label (label rule amended in v1.1, decision D19)
 
 Mandated [G p.8]: "Accrue borrow cost on actual short notional using the declared daily rate. If historical borrow availability and fees are absent, label the result a cost
 scenario, not an executable net equity strategy."
@@ -227,7 +227,22 @@ scenario, not an executable net equity strategy."
   close of that session (the last valid close if stale). It is the overnight-loan notional the position carries at the close;
 - `borrow = borrow_rate_daily x short_notional`, debited from cash before equity is computed. No accrual on a position that is covered at that session's open. A position opened at the open accrues for that session;
 - weekends and holidays are not accrued as extra days (calendar-day accrual is an alternative, U7);
-- the result carries `labels: [cost_scenario]`. No hard-to-borrow premium, no rebate.
+- no hard-to-borrow premium, no rebate.
+
+**Label rule (v1.1 amendment, orchestrator decision D19 per [G p.8]; pending user acknowledgement; replaces the v1 sentence "the result carries `labels: [cost_scenario]`", which attached the label to fixture 11 only).**
+- Optional input field `borrow_data_provenance` (string). Absent or `null` means: no evidence of historical borrow availability and fees. A non-empty string means the scenario declares its provenance
+  (the engine does not interpret or validate the content).
+- A result is labelled `cost_scenario` **if and only if** (a) at least one close of the run holds a short position (some `q < 0` after that session's execution, including a stale short), AND
+  (b) `borrow_data_provenance` is absent or `null`.
+- "Holds a short" is judged on the **realised holdings at a close**, not on targets: a negative target that never fills, or a short opened and covered at the same open, gives no short at any close
+  and no label. A long-only scenario gets no `cost_scenario` label, whatever its `borrow_rate_daily`.
+- A non-zero `borrow_rate_daily` without provenance is a declared scenario rate, not evidence: the label still applies. A non-zero or zero rate with provenance and a short does NOT get the label.
+  The label is independent of the rate value.
+- The result `labels` is the union of the label set {`cost_scenario` if the rule holds, `portfolio_label` if declared (C14, C15)}, written as a list **sorted ascending in code-point (ASCII) order**.
+  Upper-case codes sort before lower-case ones, so the only multi-label orders in the fixtures are `["ECONOMIC_FACTOR_SPREAD", "cost_scenario"]` and `["FUNDED_RESEARCH_PORTFOLIO", "cost_scenario"]`.
+  A result without any label has `labels: []` (the `labels` key may be absent in a fixture file, which means the same).
+- A rejected run (C08, C23) produces no result and therefore no labels.
+- Fixtures: label `cost_scenario` is expected in 05b, 08, 09, 10, 11 (each holds a short at a close and declares no provenance); 11b declares provenance and has `labels: []`; fixtures with no short at any close are unlabelled.
 The prior-close notional and calendar-day accrual are possible alternatives and are NOT used.
 
 ## C18 Account return
@@ -267,6 +282,17 @@ The month-end sessions used are 2024-01-31, 2024-02-29 and the following first s
 Mandated [G p.7]: do not encode missing values as zero; every missing value carries a reason code. In the fixtures a missing quote is `null` with `missing_reason`, a missing
 price in a stale row is the last valid price, and a null without a reason is a schema error. The reason codes used are `no_trade` (06, 12) and `terminated` (07, 07b).
 
+## C23 Terminated quote without a terminal event: rejection (v1.1, orchestrator decision D18, review finding M1)
+
+Mandated [G p.8, "Terminated securities"]: "Do not drop a position when its data end or liquidate at a conveniently chosen last price without evidence. Record the terminal event, available
+proceeds and timing." A quote marked `missing_reason: terminated` is not evidence of proceeds. Rule (**PROPOSED DEFAULT — needs user sign-off** for the exact trigger and the code name):
+- Let asset `a` have a quote with `missing_reason: "terminated"` at listed session `s`. If the input has NO `terminal_events` entry for `a` with `effective_date <= s` (an entry with a later date does not
+  match), and `a` is **held** at the previous close (non-zero shares) or **targeted** with a non-zero target weight in the decision executing at `s`, the whole run is **rejected** with error code
+  `TERMINATED_WITHOUT_EVENT` before any event is produced (same rejection form as C08: `events: []`, no partial run). The error message names the asset and the word "terminated".
+- A matching entry with known proceeds is C11, with unknown proceeds C12. A terminated quote for an asset that is neither held nor targeted at `s` (and not part of a trade) is not rejected by this rule.
+- The C10 stale-carry policy therefore never applies to the reason `terminated` for a held or targeted asset: terminated positions are never silently carried at the last close and never silently dropped.
+- Fixtures: 14 (held case), 14b (targeted case, no position); counterparts with evidence: 07 and 07b.
+
 ---
 
 ## PROPOSED DEFAULT register (requires user sign-off before the engines are built against these fixtures)
@@ -292,9 +318,11 @@ price in a stale row is the last valid price, and a null without a reason is a s
 | P17 | Funded portfolio denominator = pre-trade equity at entry; R measured fill-to-close | C14 | 09 |
 | P18 | Economic spread reproduced as +1/-1 of E_pre with zero costs, first period only | C15 | 10 |
 | P19 | Shorts: proceeds to cash at fill, no margin limit, no interest on cash, no rebate | C16 | 05b, 08, 09, 10, 11 |
-| P20 | Borrow: one accrual per listed session at close on `|q| x close` of the post-execution short, rate per listed session | C17 | 11 |
+| P20 | Borrow: one accrual per listed session at close on `|q| x close` of the post-execution short, rate per listed session | C17 | 11, 11b |
 | P21 | Ledger identity form `dE = dividends - costs - borrow + price_pnl` with the stated `price_pnl` | C19 | all |
 | P22 | The simulator iterates the supplied session list (sparse allowed), decision to next listed session | C21 | 02, 03, 08 |
+| P23 | (v1.1, D19) `cost_scenario` label iff a short is held at some close AND `borrow_data_provenance` is absent/null; optional string input `borrow_data_provenance`; labels sorted in code-point order | C17 | 05b, 08, 09, 10, 11, 11b |
+| P24 | (v1.1, D18) Held or targeted asset with a `terminated` quote and no matching terminal event: whole-run rejection `TERMINATED_WITHOUT_EVENT` | C23 | 14, 14b |
 
 ## Unspecified, not covered by any fixture (spec ambiguities to escalate, not guessed)
 
@@ -310,3 +338,5 @@ price in a stale row is the last valid price, and a null without a reason is a s
 - **U10** External deposits and withdrawals ([G p.20] mentions them; the fixtures have none).
 - **U11** Equity cost scenarios (plan WP8 item (d)); the fixture rates are only illustrative.
 - **U12** Gross vs net leverage caps (the [G p.19] 1.0x gross cap is a risk constraint for the research portfolio, not an accounting rule; fixture 10 deliberately has gross 2 as the economic spread).
+- **U13** (v1.1) An invalid `borrow_data_provenance` (not a string, or an empty or whitespace-only string): the fixtures use only absent, `null` and a non-empty string. The runtime must reject other values explicitly; the error code is not fixed. Also open: whether a provenance string should ever be validated against a catalogue of borrow-data sources (the engine currently treats it as an opaque declaration).
+- **U14** (v1.1) A `terminated` quote for an asset that is neither held nor targeted and has no terminal event (not rejected by C23, not covered by a fixture).

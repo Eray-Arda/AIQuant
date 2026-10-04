@@ -1,9 +1,9 @@
-# WP3 hand-fixture schema (`schema_version: 1`)
+# WP3 hand-fixture schema (`schema_version: 1`; conventions v1 + v1.1 amendments D18, D19, pending user acknowledgement)
 
 Purpose: a builder can implement a loader and a comparison harness for the files in this directory without guessing.
-Accounting rules are in `specs/wp3_conventions.md` (conventions `C01` to `C22`). This file defines the data layout only.
+Accounting rules are in `specs/wp3_conventions.md` (conventions `C01` to `C23`). This file defines the data layout only.
 
-Files: `NN_name.yaml` (one scenario each: `01` to `13`, plus `05b` and `07b`), `verify_derivations.py` (independent self-check, stdlib + PyYAML),
+Files: `NN_name.yaml` (one scenario each: `01` to `14`, plus `05b`, `07b`, `11b` and `14b`), `verify_derivations.py` (independent self-check, stdlib + PyYAML),
 `MANIFEST.sha256` (SHA-256 of each fixture, to detect accidental edits). Fixtures are generated once and must not be edited by hand.
 A fixture changes only through a documented re-derivation by `quant-fixture-author` (see `docs/decision_log.md` rules in the plan).
 
@@ -37,10 +37,21 @@ A fixture changes only through a documented re-derivation by `quant-fixture-auth
 | `scenario` | string | equals the file name without `.yaml` |
 | `description` | string | what the scenario shows and why |
 | `guide_refs` | list of string | `"G p.N"` references to the Implementation Guide pages |
-| `conventions_used` | list of string | ids `C01`..`C22` from `specs/wp3_conventions.md` |
-| `labels` | list of string, optional | result labels: `cost_scenario` (11), `FUNDED_RESEARCH_PORTFOLIO` (09), `ECONOMIC_FACTOR_SPREAD` (10). The engine must output these labels with the result |
+| `conventions_used` | list of string | ids `C01`..`C23` from `specs/wp3_conventions.md` |
+| `labels` | list of string, optional (absent = `[]`) | result labels the engine must output with the result: `cost_scenario`, `FUNDED_RESEARCH_PORTFOLIO`, `ECONOMIC_FACTOR_SPREAD`. See "Label rule and order" below. A rejected run has none |
 | `inputs` | mapping | everything the engine receives (section 3) |
 | `expected` | mapping | what the engine must produce (sections 4 and 5) |
+
+### Label rule and order (v1.1, conventions C17, decision D19)
+
+- `labels` = union of {`cost_scenario` if the rule below holds} and {`inputs.portfolio_label` if present}.
+- `cost_scenario` is present **iff** (a) some close event of the run holds a short position (`shares < 0` after that session's execution; judged on realised holdings, not on targets) **and**
+  (b) `inputs.borrow_data_provenance` is absent or `null`. The value of `borrow_rate_daily` does not matter: a non-zero rate without provenance is a declared scenario rate, not evidence, and still
+  gives the label. Long-only scenarios never get it.
+- **Order: ascending code-point (ASCII) order**, i.e. a plain `sorted(labels)`. Upper-case codes sort before lower-case: `["FUNDED_RESEARCH_PORTFOLIO", "cost_scenario"]`,
+  `["ECONOMIC_FACTOR_SPREAD", "cost_scenario"]`. Compared as an ordered list (section 6).
+- Expected labels per fixture: `cost_scenario` alone in 05b, 08, 11; the two-element lists above in 09 and 10; `[]` in 11b (declares provenance) and in every fixture with no short at any close
+  (01, 02, 03, 04, 05, 06, 07, 07b, 12; 13, 14, 14b are rejected).
 
 ## 3. `inputs`
 
@@ -50,6 +61,7 @@ A fixture changes only through a documented re-derivation by `quant-fixture-auth
 | `starting_cash` | number | cash before the first session; equity before the first session |
 | `cost_rate` | `{fee, half_spread, slippage, total}` | fractions of filled notional; `total = fee + half_spread + slippage` is the rate charged (C05) |
 | `borrow_rate_daily` | number | daily borrow rate per listed session on short notional (C17); 0 when unused |
+| `borrow_data_provenance` | string or `null`, optional (v1.1) | declared provenance of historical borrow availability and fees. Absent or `null` = no evidence (the `cost_scenario` rule applies if a short is held at a close). A non-empty string = provenance declared, no `cost_scenario` label (11b uses an opaque fixture string; the engine does not interpret it). Fixture 11 sets it explicitly to `null`; every other fixture omits it. Any other value is unspecified (U13) |
 | `cash_rate_daily` | number | must be 0 (C16) |
 | `portfolio_label` | string, optional | `FUNDED_RESEARCH_PORTFOLIO` or `ECONOMIC_FACTOR_SPREAD` (09, 10) |
 | `assets` | list of `{id, price_basis}` | `id` like `SEC_A` (fictional). `price_basis` is `raw` or `dividend_adjusted` (C02, C08) |
@@ -134,16 +146,21 @@ After an unresolved terminal event (07b) a `close` event has no single equity: `
 period_return, ledger_identity}}`. The first scenario `previous_equity` after the event is the last single-path equity; later ones are the scenario's own previous close equity.
 `positions` then lists only the live (resolved) assets.
 
-## 5. `expected` with `outcome: "rejected"` (fixture 13)
+## 5. `expected` with `outcome: "rejected"` (fixtures 13, 14, 14b)
 
-`outcome: "rejected"`, `error_code` (upper-case string, `DOUBLE_COUNTED_DIVIDEND`), `error_message_must_contain` (list of substrings the message must include, compared case-insensitively),
+`outcome: "rejected"`, `error_code` (upper-case string, `DOUBLE_COUNTED_DIVIDEND` for 13, `TERMINATED_WITHOUT_EVENT` for 14 and 14b), `error_message_must_contain` (list of substrings the message must include, compared case-insensitively),
 `rejected_before_any_event: true`, `events: []` (no event of any type is produced, not even `initial`). `diagnostic_only` holds illustrative nodes (with `asserted: false`) that an
 engine must NOT be compared against. The run is rejected because an asset with `price_basis != raw` has an explicit `dividends` entry (C08).
+
+Fixtures 14 and 14b (v1.1, C23, decision D18) are rejected because a held (14) or targeted (14b) asset has a quote with `missing_reason: "terminated"` at a session and the input has no
+`terminal_events` entry for that asset with `effective_date <=` that session. They add `rejection_trigger: {asset, session, kind, note}` with `kind` `"held"` or `"targeted"`; the
+trigger is documentation that `verify_derivations.py` checks against the inputs, and an engine need only reproduce `outcome`, `error_code`, the message substrings and `events: []`.
+The `diagnostic_only` number of fixture 14 (shares that would have been held) is not asserted.
 
 ## 6. Comparison rules for tests
 
 - Compare every node's `value` with the engine's number using absolute tolerance `expected.tolerance_abs` (1e-10) for Float64 engines. A Decimal engine compares `exact_fraction` (when present) or `value` within the same tolerance.
-- Compare strings, booleans and `null` exactly (`fill_status`, `reason_code`, `stale`, `status`, `price_source`, `labels`, ...).
+- Compare strings, booleans and `null` exactly (`fill_status`, `reason_code`, `stale`, `status`, `price_source`, ...). `labels` is compared as an ordered list of strings (ascending code-point order, so list equality is exact; an absent key equals `[]`).
 - Events are compared pairwise by index, then by `type`, `session` and (for corporate actions) `subtype` and `asset`. An extra or missing event is a failure.
 - For `ok` fixtures the engine must also satisfy the invariants re-checked by `verify_derivations.py` (see its docstring); a reference implementation and the vector engine must agree event by event.
 - Never loosen tolerance, skip or delete a fixture to get green; a suspected fixture defect goes to `quant-fixture-author` for re-derivation.
@@ -157,20 +174,23 @@ engine must NOT be compared against. The run is rejected because an asset with `
 | `03_two_assets_rebalance` | two assets, month-end rebalance with drifted weights, netted fills | C03, C05, C06 |
 | `04_split` | 2-for-1 split changes shares, not equity; rebalance after the split | C09 |
 | `05_cash_dividend` | ex-date credit, `(P_end + D)/P_start - 1`, buyer at ex-open not entitled | C07 |
-| `05b_short_dividend_debit` | short pays the dividend | C07, C16 |
+| `05b_short_dividend_debit` | short pays the dividend; labelled `cost_scenario` (short at close, no provenance) | C07, C16, C17 |
 | `06_missing_quote` | stale carry, blocked order with a stale position, no renormalisation | C10, C13, C22 |
 | `07_terminal_event` | known proceeds, position closed by the event | C11 |
 | `07b_terminal_event_unresolved` | unknown proceeds: retained, scenarios 0.0 and 0.5, no headline equity | C12 |
-| `08_drifted_weight_rebalance` | constant 20 percent target still trades; drift formula check; short liability in weights | C06 |
-| `09_funded_long_short` | +0.5/-0.5 funded research portfolio | C14 |
-| `10_economic_spread` | +1/-1 economic factor spread, gross 2 | C15 |
-| `11_short_borrow_cost_scenario` | borrow accrual on actual short notional, labelled `cost_scenario` | C17 |
+| `08_drifted_weight_rebalance` | constant 20 percent target still trades; drift formula check; short liability in weights; labelled `cost_scenario` | C06, C17 |
+| `09_funded_long_short` | +0.5/-0.5 funded research portfolio; labels `[FUNDED_RESEARCH_PORTFOLIO, cost_scenario]` | C14, C17 |
+| `10_economic_spread` | +1/-1 economic factor spread, gross 2; labels `[ECONOMIC_FACTOR_SPREAD, cost_scenario]` | C15, C17 |
+| `11_short_borrow_cost_scenario` | borrow accrual on actual short notional; `borrow_data_provenance: null`, labelled `cost_scenario` | C17 |
+| `11b_short_with_borrow_provenance` | same numbers as 11 but declares `borrow_data_provenance`; `labels: []` | C17 |
 | `12_unfilled_trade` | unfilled order leaves cash, no renormalisation, then fills next decision | C13 |
 | `13_double_counted_dividend_trap` | rejection `DOUBLE_COUNTED_DIVIDEND` | C08 |
+| `14_terminated_quote_without_event` | held asset, terminated quote, no terminal event: rejection `TERMINATED_WITHOUT_EVENT` | C23 |
+| `14b_terminated_quote_targeted_without_event` | targeted asset, terminated quote at execution, no terminal event: rejection `TERMINATED_WITHOUT_EVENT` | C23 |
 
 ## 8. Verifying the files
 
 `python3 tests/fixtures/hand/wp3/verify_derivations.py` re-evaluates every derivation with exact fractions and re-checks the structural identities (carry of cash and shares from event to
 event, equity = cash + market values, costs = rate x traded notional, post-trade equity = pre-trade equity - costs, split leaves equity unchanged, dividend = entitled shares x amount, ledger
-identity residual 0, period return, input coverage by events, 2024 NYSE session dates). It exits non-zero on any failure. `sha256sum -c MANIFEST.sha256` (run inside this directory)
+identity residual 0, period return, input coverage by events, 2024 NYSE session dates, the v1.1 label rule and its order derived from the inputs and the close events, and the `rejection_trigger` of 14 and 14b against the inputs). It exits non-zero on any failure. `sha256sum -c MANIFEST.sha256` (run inside this directory)
 detects accidental edits.

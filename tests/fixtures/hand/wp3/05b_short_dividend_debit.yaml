@@ -5,9 +5,10 @@
 # [bracketed] labels naming the earlier quantity each number came from.
 schema_version: 1
 scenario: "05b_short_dividend_debit"
-description: "Dividend on a short position. SEC_B is shorted (-5 shares, 50 percent of equity) at 100 on 2024-02-01. It goes ex-dividend on 2024-02-02 (2.00 per share): the short holder PAYS the dividend, so cash is debited by 5 x 2 = 10. The asset total return (99 + 2)/100 - 1 = +1 percent is a loss for the short; the account return equals that return times the (negative) weight at the prior close. Borrow cost is set to 0 here to isolate the dividend debit (see 11 for borrow)."
+description: "Dividend on a short position. SEC_B is shorted (-5 shares, 50 percent of equity) at 100 on 2024-02-01. It goes ex-dividend on 2024-02-02 (2.00 per share): the short holder PAYS the dividend, so cash is debited by 5 x 2 = 10. The asset total return (99 + 2)/100 - 1 = +1 percent is a loss for the short; the account return equals that return times the (negative) weight at the prior close. Borrow cost is set to 0 here to isolate the dividend debit (see 11 for borrow). Label (C17, v1.1): a short is held at the close and no borrow_data_provenance is declared, so the result carries cost_scenario (labels are sorted in code-point order)."
 guide_refs: ["G p.8", "G p.12", "G p.17", "G p.20"]
-conventions_used: ["C01", "C02", "C03", "C04", "C05", "C07", "C16", "C18", "C19", "C20", "C21"]
+conventions_used: ["C01", "C02", "C03", "C04", "C05", "C07", "C16", "C17", "C18", "C19", "C20", "C21"]
+labels: ["cost_scenario"]
 inputs:
   currency: "USD"
   starting_cash: 1000
