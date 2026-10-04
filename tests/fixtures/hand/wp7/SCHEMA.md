@@ -1,4 +1,4 @@
-# WP7 hand-fixture schema (`schema_version: 1`; conventions `specs/wp7_conventions.md`, DRAFT pending user sign-off)
+# WP7 hand-fixture schema (`schema_version: 1`; conventions `specs/wp7_conventions.md`, APPROVED v1, user sign-off 2026-10-04, D28-D30)
 
 Purpose: a builder or tester can write a loader and a comparison harness for the files in this directory without guessing.
 The join rules are in `specs/wp7_conventions.md` (sections `W01` to `W11`, proposed defaults `P1` to `P11`). This file defines the data layout only.

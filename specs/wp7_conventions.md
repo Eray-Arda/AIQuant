@@ -1,6 +1,6 @@
 # WP7 conventions: point-in-time statement-version join (Gate A2)
 
-Status: DRAFT v1 for user sign-off. Author: `quant-fixture-author` (independent oracle role, [G p.34]). Nothing here is approved yet. Items labelled **PROPOSED DEFAULT (needs user sign-off)** are choices that [G] leaves open. Items labelled **UNRESOLVED** have no value anywhere in this work package.
+Status: APPROVED v1 — user signed off 2026-10-04 (docs/decision_log.md D28-D30): P5 recency = latest published_at with ties/contradictions rejected; June rule excludes a company whose FY ending y-1 is unavailable (no fallback to y-2); P1-P4 and P6-P11 approved as proposed. UNRESOLVED: operational delay H19 (explicit input). Author: `quant-fixture-author` (independent oracle role, [G p.34]).
 Fixtures: `tests/fixtures/hand/wp7/` (layout in `SCHEMA.md` there). Plan: `docs/plan_phase0a.md`, WP7. Sibling documents: `specs/wp2_design.md` (clocks and calendar), `docs/decision_log.md` (D9, D10, D12, D13).
 
 **Source key.** [G] = *AI Quant Phase 0A to Phase 1 Implementation Guide* (v1.0, 4 Oct 2026). `[G p.N]` is the printed page number, which equals the PDF page index. [G] pages read for this file: 6, 7, 11, 27, 35. `D<n>` = row `n` of `docs/decision_log.md`.
