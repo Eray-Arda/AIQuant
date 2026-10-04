@@ -227,7 +227,7 @@ class _ExactLoader(yaml.SafeLoader):
     def compose_node(self, parent: Any, index: Any) -> Any:
         if self.check_event(yaml.AliasEvent):
             raise _feature_error("YAML aliases are not allowed")
-        event = self.peek_event()
+        event = self.peek_event()  # type: ignore[no-untyped-call]
         if getattr(event, "anchor", None) is not None:
             raise _feature_error("YAML anchors are not allowed")
         if getattr(event, "tag", None) is not None:
@@ -265,7 +265,7 @@ def _construct_number(loader: yaml.SafeLoader, node: Any) -> Decimal:
 def _reject_timestamp(loader: yaml.SafeLoader, node: Any) -> Any:
     raise ScenarioSchemaError(
         SchemaCode.UNQUOTED_DATE,
-        f"date {loader.construct_scalar(node)!r} must be a quoted string \"YYYY-MM-DD\"",
+        f'date {loader.construct_scalar(node)!r} must be a quoted string "YYYY-MM-DD"',
     )
 
 
@@ -320,7 +320,9 @@ def _unsupported(code: UnsupportedCode, message: str, location: str) -> Unsuppor
 
 def _mapping(raw: object, location: str) -> Mapping[str, Any]:
     if not isinstance(raw, Mapping):
-        raise _schema(SchemaCode.WRONG_TYPE, f"expected a mapping, got {type(raw).__name__}", location)
+        raise _schema(
+            SchemaCode.WRONG_TYPE, f"expected a mapping, got {type(raw).__name__}", location
+        )
     return raw
 
 
@@ -456,10 +458,14 @@ _OVERRIDE_UNSUPPORTED: Final[dict[str, UnsupportedCode]] = {
 def _parse_cost_rate(raw: object, location: str) -> CostRate:
     m = _mapping(raw, location)
     _check_keys(m, location, required=("fee", "half_spread", "slippage", "total"))
-    values = {k: _number(m[k], f"{location}.{k}") for k in ("fee", "half_spread", "slippage", "total")}
+    values = {
+        k: _number(m[k], f"{location}.{k}") for k in ("fee", "half_spread", "slippage", "total")
+    }
     for key, value in values.items():
         if value < 0:
-            raise _schema(SchemaCode.BAD_VALUE, "a cost rate cannot be negative", f"{location}.{key}")
+            raise _schema(
+                SchemaCode.BAD_VALUE, "a cost rate cannot be negative", f"{location}.{key}"
+            )
     if values["total"] != values["fee"] + values["half_spread"] + values["slippage"]:
         raise _schema(
             SchemaCode.COST_RATE_INCONSISTENT,
@@ -507,7 +513,7 @@ def _parse_quote(raw: object, location: str) -> Quote:
         if reason_raw is None:
             raise _schema(
                 SchemaCode.MISSING_REASON_REQUIRED,
-                "a missing quote needs a missing_reason from the [G p.7] list (missing is never zero)",
+                "a missing quote needs a missing_reason from the [G p.7] list (never zero)",
                 location,
             )
         reason = _text(reason_raw, f"{location}.missing_reason")
@@ -520,7 +526,9 @@ def _parse_quote(raw: object, location: str) -> Quote:
         return Quote(None, None, reason)
     if reason_raw is not None:
         raise _schema(
-            SchemaCode.MISSING_REASON_UNEXPECTED, "missing_reason given for a present quote", location
+            SchemaCode.MISSING_REASON_UNEXPECTED,
+            "missing_reason given for a present quote",
+            location,
         )
     open_px = _number(open_raw, f"{location}.open")
     close_px = _number(close_raw, f"{location}.close")
@@ -568,9 +576,7 @@ def _known_asset(raw: object, asset_ids: tuple[str, ...], location: str) -> str:
 def _listed_date(raw: object, dates: tuple[str, ...], location: str) -> str:
     day = _date_text(raw, location)
     if day not in dates:
-        raise _schema(
-            SchemaCode.UNLISTED_DATE, f"{day} is not a listed session (C21)", location
-        )
+        raise _schema(SchemaCode.UNLISTED_DATE, f"{day} is not a listed session (C21)", location)
     return day
 
 
@@ -582,14 +588,19 @@ def _parse_dividends(
         loc = f"{location}[{i}]"
         m = _mapping(item, loc)
         _check_keys(
-            m, loc, required=("asset", "ex_date", "amount_per_share"), unsupported=_DIVIDEND_UNSUPPORTED
+            m,
+            loc,
+            required=("asset", "ex_date", "amount_per_share"),
+            unsupported=_DIVIDEND_UNSUPPORTED,
         )
         asset = _known_asset(m["asset"], asset_ids, f"{loc}.asset")
         ex_date = _listed_date(m["ex_date"], dates, f"{loc}.ex_date")
         amount = _number(m["amount_per_share"], f"{loc}.amount_per_share")
         if amount <= 0:
             raise _schema(
-                SchemaCode.BAD_VALUE, "dividend per share must be positive", f"{loc}.amount_per_share"
+                SchemaCode.BAD_VALUE,
+                "dividend per share must be positive",
+                f"{loc}.amount_per_share",
             )
         if any(d.asset == asset and d.ex_date == ex_date for d in out):
             raise _schema(
@@ -619,7 +630,9 @@ def _parse_splits(
         ratio = _number(m["ratio_new_shares_per_old"], f"{loc}.ratio_new_shares_per_old")
         if ratio <= 0:
             raise _schema(
-                SchemaCode.BAD_VALUE, "split ratio must be positive", f"{loc}.ratio_new_shares_per_old"
+                SchemaCode.BAD_VALUE,
+                "split ratio must be positive",
+                f"{loc}.ratio_new_shares_per_old",
             )
         if ratio.denominator != 1 or ratio < 1:
             raise _unsupported(
@@ -629,7 +642,9 @@ def _parse_splits(
             )
         if any(s.asset == asset and s.effective_date == effective for s in out):
             raise _schema(
-                SchemaCode.DUPLICATE_CORPORATE_ACTION, f"second split for {asset} on {effective}", loc
+                SchemaCode.DUPLICATE_CORPORATE_ACTION,
+                f"second split for {asset} on {effective}",
+                loc,
             )
         out.append(Split(asset, effective, ratio))
     return tuple(out)
@@ -661,7 +676,9 @@ def _parse_terminal_events(
                 raise _schema(
                     SchemaCode.BAD_VALUE, "proceeds cannot be negative", f"{loc}.proceeds_per_share"
                 )
-        scenarios = _parse_recovery_scenarios(m["recovery_scenarios"], proceeds, f"{loc}.recovery_scenarios")
+        scenarios = _parse_recovery_scenarios(
+            m["recovery_scenarios"], proceeds, f"{loc}.recovery_scenarios"
+        )
         out.append(TerminalEvent(asset, effective, proceeds, scenarios))
     return tuple(out)
 
@@ -831,7 +848,8 @@ def _check_terminal_events(scenario: Scenario) -> None:
                         f"{session.date}, on or after its terminal event ({event.effective_date})",
                         f"inputs.sessions[{dates.index(session.date)}].quotes.{event.asset}",
                     )
-        for action in (*scenario.dividends, *scenario.splits):
+        actions: list[Dividend | Split] = [*scenario.dividends, *scenario.splits]
+        for action in actions:
             action_date = action.ex_date if isinstance(action, Dividend) else action.effective_date
             if action.asset == event.asset and action_date >= event.effective_date:
                 raise _schema(
@@ -858,8 +876,12 @@ def _check_terminal_events(scenario: Scenario) -> None:
                     "would depend on the recovery scenario (U4)",
                     "inputs.targets",
                 )
-        later: list[str] = [d.ex_date for d in scenario.dividends if d.ex_date > event.effective_date]
-        later += [s.effective_date for s in scenario.splits if s.effective_date > event.effective_date]
+        later: list[str] = [
+            d.ex_date for d in scenario.dividends if d.ex_date > event.effective_date
+        ]
+        later += [
+            s.effective_date for s in scenario.splits if s.effective_date > event.effective_date
+        ]
         later += [
             t.effective_date
             for t in scenario.terminal_events
@@ -920,7 +942,9 @@ def parse_scenario(doc: object, *, expected_name: str | None = None) -> Scenario
         ScenarioSchemaError: any malformed input; ``code`` names it, ``location`` locates it.
     """
     top = _mapping(doc, "<document>")
-    _check_keys(top, "", required=("schema_version", "scenario", "inputs"), optional=_TOP_LEVEL_KEYS)
+    _check_keys(
+        top, "", required=("schema_version", "scenario", "inputs"), optional=_TOP_LEVEL_KEYS
+    )
     if _number(top["schema_version"], "schema_version") != 1:
         raise _schema(SchemaCode.SCHEMA_VERSION, "schema_version must be 1", "schema_version")
     name = _text(top["scenario"], "scenario")
@@ -939,12 +963,12 @@ def parse_scenario(doc: object, *, expected_name: str | None = None) -> Scenario
         unsupported=_INPUT_UNSUPPORTED,
     )
     if inputs["currency"] != "USD":
-        raise _schema(
-            SchemaCode.CURRENCY_NOT_USD, "USD only (C20)", "inputs.currency"
-        )
+        raise _schema(SchemaCode.CURRENCY_NOT_USD, "USD only (C20)", "inputs.currency")
     starting_cash = _number(inputs["starting_cash"], "inputs.starting_cash")
     if starting_cash <= 0:
-        raise _schema(SchemaCode.BAD_VALUE, "starting_cash must be positive", "inputs.starting_cash")
+        raise _schema(
+            SchemaCode.BAD_VALUE, "starting_cash must be positive", "inputs.starting_cash"
+        )
     cost_rate = _parse_cost_rate(inputs["cost_rate"], "inputs.cost_rate")
     borrow = _number(inputs["borrow_rate_daily"], "inputs.borrow_rate_daily")
     if borrow < 0:

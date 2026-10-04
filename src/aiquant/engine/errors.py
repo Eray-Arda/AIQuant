@@ -26,7 +26,7 @@ MISSING_REASONS: frozenset[str] = frozenset(
 
 
 class UnsupportedCode(StrEnum):
-    """Codes for cases the approved conventions leave unspecified (U1-U12) or declare out of scope."""
+    """Codes for cases the approved conventions leave unspecified (U1-U12) or out of scope."""
 
     U1_NEGATIVE_CASH = "U1_NEGATIVE_CASH"
     U1_NON_POSITIVE_EQUITY = "U1_NON_POSITIVE_EQUITY"

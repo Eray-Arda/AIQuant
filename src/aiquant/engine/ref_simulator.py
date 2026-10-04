@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import Any
+from typing import Any, TypeVar
 
 from aiquant.engine.errors import UnsupportedCode, UnsupportedScenarioError
 from aiquant.engine.ledger import check_equity_balance, check_ledger_identity
@@ -35,6 +35,7 @@ from aiquant.engine.scenario import (
 )
 
 Event = dict[str, Any]
+_T = TypeVar("_T")
 
 ZERO = Fraction(0)
 ONE = Fraction(1)
@@ -94,10 +95,10 @@ class _Simulation:
         self.events: list[Event] = []
 
         self.cash: Fraction = scenario.starting_cash
-        self.shares: dict[str, Fraction] = {a: ZERO for a in self.ids}
+        self.shares: dict[str, Fraction] = dict.fromkeys(self.ids, ZERO)
         #: Valuation reference V_i: last valid close on the current split basis (C02, C09, C10).
-        self.price: dict[str, Fraction | None] = {a: None for a in self.ids}
-        self.last_valid_session: dict[str, str | None] = {a: None for a in self.ids}
+        self.price: dict[str, Fraction | None] = dict.fromkeys(self.ids)
+        self.last_valid_session: dict[str, str | None] = dict.fromkeys(self.ids)
         #: Equity at the previous close; ``None`` after an unresolved terminal event (C12).
         self.prev_equity: Fraction | None = scenario.starting_cash
         self.unresolved: _Unresolved | None = None
@@ -169,7 +170,7 @@ class _Simulation:
     def _start_session(self) -> None:
         self.session_dividends = ZERO
         self.session_costs = ZERO
-        self.session_pnl = {a: ZERO for a in self.ids}
+        self.session_pnl = dict.fromkeys(self.ids, ZERO)
         self.session_executed = False
         self.session_open = {}
 
@@ -200,7 +201,9 @@ class _Simulation:
         self.shares[asset] = shares_after
         self.price[asset] = price_after
         equity = self._equity_at_marks()
-        assert self.prev_equity is not None  # a split cannot follow an unresolved event (U4)
+        previous = _required(
+            self.prev_equity, "previous equity (a split cannot follow an unresolved event)"
+        )
         self._emit(
             "corporate_action",
             subtype="split",
@@ -214,7 +217,7 @@ class _Simulation:
             positions=self._snapshot(self.ids),
             cash=self.cash,
             equity=equity,
-            equity_change_vs_prior_close=equity - self.prev_equity,
+            equity_change_vs_prior_close=equity - previous,
         )
 
     def _apply_dividend(self, day: str, dividend: Dividend) -> None:
@@ -244,7 +247,7 @@ class _Simulation:
         """C11: close the position at the documented proceeds, cash at session start, no cost."""
         asset = terminal.asset
         proceeds_per_share = terminal.proceeds_per_share
-        assert proceeds_per_share is not None
+        proceeds_per_share = _required(proceeds_per_share, "proceeds of a resolved terminal event")
         last_valid_price = self.price[asset]
         shares_before = self.shares[asset]
         proceeds = shares_before * proceeds_per_share
@@ -291,14 +294,16 @@ class _Simulation:
             if shares != 0:
                 raise RuntimeError("internal error: non-zero position without a price")
             last_valid_price = ZERO
-        assert self.prev_equity is not None
+        previous_equity = _required(self.prev_equity, "previous equity")
         self.unresolved = _Unresolved(
             asset=asset,
             effective_date=day,
             shares=shares,
             last_valid_price=last_valid_price,
             scenarios=terminal.recovery_scenarios,
-            previous_equity={s.key: self.prev_equity for s in terminal.recovery_scenarios},
+            previous_equity=dict.fromkeys(
+                (s.key for s in terminal.recovery_scenarios), previous_equity
+            ),
         )
         others = self._live_ids()
         other_mv = sum((_market_value(self.shares[a], self.price[a]) for a in others), ZERO)
@@ -308,7 +313,8 @@ class _Simulation:
             scenarios[rec.key] = {
                 "recovery_fraction": rec.fraction,
                 "position_value": value,
-                "realized_pnl_vs_last_valid_price": shares * (rec.fraction * last_valid_price - last_valid_price),
+                "realized_pnl_vs_last_valid_price": shares
+                * (rec.fraction * last_valid_price - last_valid_price),
                 "equity_at_prior_marks": self.cash + other_mv + value,
             }
         self._emit(
@@ -517,7 +523,11 @@ class _Simulation:
             positions[a] = position
 
         short_notional = sum(
-            (-self.shares[a] * _require_price(price_used[a], a) for a in live if self.shares[a] < 0),
+            (
+                -self.shares[a] * _require_price(price_used[a], a)
+                for a in live
+                if self.shares[a] < 0
+            ),
             ZERO,
         )
         borrow = self.sc.borrow_rate_daily * short_notional
@@ -534,9 +544,8 @@ class _Simulation:
             "cash": self.cash,
         }
         if self.unresolved is None:
-            assert self.prev_equity is not None
+            previous = _required(self.prev_equity, "previous equity")
             equity = self.cash + mv_sum
-            previous = self.prev_equity
             _require_positive_divisor(previous, day)
             residual = check_ledger_identity(
                 context=day,
@@ -578,8 +587,7 @@ class _Simulation:
         self, day: str, live_mv: Fraction, live_pnl: Fraction, borrow: Fraction
     ) -> dict[str, Event]:
         """C12: equity, return and ledger identity per recovery scenario."""
-        unresolved = self.unresolved
-        assert unresolved is not None
+        unresolved = _required(self.unresolved, "unresolved terminal state")
         scenarios: dict[str, Event] = {}
         for rec in unresolved.scenarios:
             position_value = unresolved.shares * rec.fraction * unresolved.last_valid_price
@@ -588,7 +596,8 @@ class _Simulation:
             _require_positive_divisor(previous, day)
             # The realised loss versus the last valid close is booked in the event session.
             event_pnl = (
-                unresolved.shares * (rec.fraction * unresolved.last_valid_price - unresolved.last_valid_price)
+                unresolved.shares
+                * (rec.fraction * unresolved.last_valid_price - unresolved.last_valid_price)
                 if day == unresolved.effective_date
                 else ZERO
             )
@@ -621,6 +630,13 @@ class _Simulation:
             }
             unresolved.previous_equity[rec.key] = equity
         return scenarios
+
+
+def _required(value: _T | None, what: str) -> _T:
+    """Return ``value``; ``None`` is an internal invariant violation, never a data case."""
+    if value is None:
+        raise RuntimeError(f"internal error: {what} is missing")
+    return value
 
 
 def _require_price(price: Fraction | None, asset: str) -> Fraction:
