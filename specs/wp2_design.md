@@ -65,7 +65,7 @@ Frozen dataclass, fields in this order, all `datetime`, all tz-aware UTC:
 
 ### 3.5 `DecisionSchedule`
 
-`Callable[[datetime], datetime]`: given an instant (tz-aware UTC), return the first scheduled decision instant at or after it (tz-aware UTC). The caller supplies it. Contract checked by `available_from_acceptance_timestamp`: returned value must be tz-aware UTC and not earlier than the input, else `ClockError`.
+`Callable[[datetime], datetime]`: given an instant (tz-aware UTC), return the first scheduled decision instant at or after it (tz-aware UTC). The caller supplies it. Contract checked by `available_from_acceptance_timestamp`: returned value must be tz-aware UTC and not earlier than the input, else `ClockError`. The "strictly after" reading of D12 (4.4) is built on top of this contract by asking again one microsecond later, so the callable's contract does not change.
 
 ## 4. Behaviour
 
@@ -80,7 +80,8 @@ Frozen dataclass, fields in this order, all `datetime`, all tz-aware UTC:
 | `session_open_utc(session)` / `session_close_utc(session)` | tz-aware UTC open and close of that session, with early closes and DST applied by the library. `session` must be a session, else `NotASessionError`. |
 | `last_session_of_month(year, month)` | The last session of that calendar month. The whole calendar month must lie in the bounds, else `CalendarBoundsError`. |
 | `month_end_sessions(start, end)` | The last session of each calendar month, restricted to those that fall in `[start, end]`, ascending. A window that ends mid-month does not include that month's end session. |
-| `first_session_opening_at_or_after(instant_utc)` | The first session whose open instant is `>= instant_utc`. Used by the filing-date rule. |
+| `first_session_opening_at_or_after(instant_utc)` | The first session whose open instant is `>= instant_utc`. |
+| `first_session_opening_after(instant_utc)` | The first session whose open instant is `> instant_utc` (strictly later). Used by the filing-date rule (D13). |
 | `calendar_version()` | See 4.2. |
 
 Implementation notes. The wrapper builds, once, an immutable snapshot (tuples of session dates, open instants, close instants) from the library with the fixed bounds, and answers every query from it with `bisect`. Reasons: it avoids the library's `NotSessionError` rules for non-session inputs, gives one conversion point from pandas timestamps to stdlib types, and makes the fingerprint (4.2) cover exactly the data the wrapper serves. The snapshot is loaded behind `functools.cache`; it is immutable and a pure function of the pinned library and the constants, so it is not hidden mutable state.
@@ -93,7 +94,7 @@ One string, stable for a given lockfile, for example:
 
 `exchange_calendars=4.13.2;calendar=XNYS;start=1990-01-01;end=2026-12-31;schedule_sha256=<16 hex>`
 
-- `exchange_calendars=` is `importlib.metadata.version("exchange-calendars")`, the version installed from `uv.lock` (4.13.2 at build).
+- `exchange_calendars=` is `importlib.metadata.version("exchange-calendars")`, the version installed from `uv.lock` (4.13.2 at build; `pyproject.toml` pins `exchange-calendars==4.13.2` exactly, so a version change is a deliberate, logged edit).
 - `start`/`end` are the bounds of 3.1.
 - `schedule_sha256` is the first 16 hex characters of SHA-256 over the lines `session,open_utc_iso,close_utc_iso` for every session in the bounds. It detects a change of the served schedule that a version string alone would miss (the same version cannot change data, but a different version that changes a holiday or an early close does). It is a fingerprint of the data actually used, not a security control. A test pins the value so a calendar-data change must be noticed and re-acknowledged, never absorbed silently.
 
@@ -106,7 +107,9 @@ Signature: `available_from_filing_date(filing_date_local: date, tz: str = "Ameri
 Definition implemented (the part that is unambiguous):
 
 1. `day_end_utc` = the instant at which `filing_date_local` ends in zone `tz`, i.e. local midnight at the start of `filing_date_local + 1 day`, converted to UTC (DST handled by `zoneinfo`).
-2. `S` = the first NYSE session whose open instant is `>= day_end_utc`. For `tz = "America/New_York"` this is exactly "the first session strictly after the filing date": it skips the filing date itself even when it is a session, weekends, holidays and special closures. For another zone it is the first session that has not started when the local day ends, which is the conservative reading ("plus one trading session" cannot be satisfied by a session that was already open when the filing day ended).
+2. `S` = the first NYSE session whose open instant is strictly `> day_end_utc` (D13; `>`, not `>=`). For `tz = "America/New_York"` this is exactly "the first session strictly after the filing date": it skips the filing date itself even when it is a session, weekends, holidays and special closures (no NY midnight ever equals an open, so D9 behaviour is unchanged). For another zone it is the first session that opens after the local day has ended, which is the conservative reading: a session opening at the very instant the day ends (for example `tz="Australia/Adelaide"`, 2024-03-11, local midnight 13:30Z equal to the New York open) is skipped in favour of the following session, so the result is always strictly later than the end of the local filing day (I6).
+
+`tz` must be a `str` naming an IANA zone (`TypeError` otherwise); a malformed, directory-like or unknown key (`"America"`, `""`, `"../x"`, `"Not/AZone"`) is a `ValueError` whose message names `tz`. No `OSError` from the tz database leaks.
 3. The result is an instant of session `S` selected by `availability_instant`.
 
 What the guide leaves open (SPEC AMBIGUITY 9.1): the exact instant within `S`.
@@ -128,9 +131,9 @@ Signature: `available_from_acceptance_timestamp(accepted_at_utc: datetime, opera
 
 1. `accepted_at_utc` must be tz-aware UTC; `operational_delay` must be a `timedelta` that is `>= 0` (a negative delay would make the data available before they were accepted).
 2. `ready_utc = accepted_at_utc + operational_delay`.
-3. The result is `decision_schedule(ready_utc)`, validated per 3.5: "the next scheduled decision at or after that instant" (an instant equal to a decision is its own next decision; the callable decides, WP2 only verifies the contract).
+3. The result is the first decision strictly after `ready_utc` (D12, conservative reading of "the next scheduled decision" [G p.6]). The schedule is called with `ready_utc`; if it returns `ready_utc` itself (the filing is ready exactly at a decision instant), it is called once more with `ready_utc + 1 microsecond`, and that answer is used. Both answers are validated per 3.5. A filing accepted exactly at a decision instant with delay zero is therefore used at the FOLLOWING decision, never at that instant.
 
-`operational_delay` has no default. Its value is UNRESOLVED (traceability H19, sign-off item (c)); [G] says "a fixed operational delay" without a number, and WP2 contains no number. A zero delay is accepted as a value the caller may deliberately choose; it is not a default.
+`operational_delay` has no default. Its value is UNRESOLVED (traceability H19, sign-off item (c)); [G] says "a fixed operational delay" without a number, and WP2 contains no number. A zero delay is accepted as a value the caller may deliberately choose; it is not a default (H19 stays UNRESOLVED; D12 only fixes the "next decision" reading).
 
 ### 4.5 `is_available(clocks, decision_time_utc)`
 
@@ -143,7 +146,7 @@ I2. `ObservationClocks`: `available_at >= published_at` and `available_at >= eve
 I3. Availability depends on `available_at` only. Changing `ingested_at` never changes `is_available`. `available_from_*` functions do not take an ingestion time.
 I4. `session_open_utc(s) < session_close_utc(s)`, and the close is on the same UTC date as the open for every NYSE session in the bounds.
 I5. `next_session(d) > d`, `previous_session(d) < d`, both are sessions, and no session lies strictly between `d` and the result.
-I6. `available_from_filing_date(...)` is strictly later than the end of the local filing day, for either `availability_instant`.
+I6. `available_from_filing_date(...)` is strictly later than the end of the local filing day in `tz`, for either `availability_instant` and every zone (including a session that opens exactly at the end of the day, D13). `available_from_acceptance_timestamp(...)` is strictly later than `accepted_at_utc + operational_delay` (D12).
 I7. No date outside `[CALENDAR_START, CALENDAR_END]` is ever answered.
 I8. Frozen dataclass: `dataclasses.replace` re-runs validation, so a derived value cannot violate I1/I2.
 
@@ -157,7 +160,8 @@ I8. Frozen dataclass: `dataclasses.replace` re-runs validation, so a derived val
 | `start > end` in `sessions` / `month_end_sessions` | `ValueError` |
 | `session_open_utc` / `session_close_utc` on a non-session date | `NotASessionError` (subclass of `ValueError`) |
 | Month outside 1..12 | `ValueError` |
-| Unknown time-zone name in `tz` | `ValueError` |
+| `tz` is not a `str` | `TypeError` (message names `tz`) |
+| Unknown, malformed or directory-like time-zone key in `tz` (`"America"`, `""`, `"../x"`, `"Not/AZone"`) | `ValueError` (message names `tz`) |
 | Negative `operational_delay` | `ValueError` |
 | `available_at < published_at` or `available_at < event_time` | `ClockError` (subclass of `ValueError`) |
 | `decision_schedule` returns naive/non-UTC value, or a value earlier than its input | `ClockError` |
@@ -168,7 +172,7 @@ No retries, sleeps, network access, files, environment variables or secrets are 
 
 | Plan test | Test location (all under `tests/unit/`) |
 |---|---|
-| Known holidays and early closes for several years, checked against the published NYSE calendar | `calendar/test_nyse_holidays.py`: hard-coded official lists for 2024, 2025 and 2026 (full holidays and 13:00 ET early closes), plus the special closures 2001-09-11..14, 2004-06-11, 2007-01-02, 2012-10-29/30, 2018-12-05, 2025-01-09; each date is also compared with `is_session` and with the library directly. Every other weekday in 2024 and 2025 must be a session (nothing extra is missing). |
+| Known holidays and early closes for several years, checked against the published NYSE calendar | `calendar/test_nyse_holidays.py`: hard-coded official lists for 2024, 2025 and 2026 (full holidays and 13:00 ET early closes with an explicit expected UTC close per date), hard-coded 2018-2023 checks (Juneteenth 2021/2022/2023, Christmas and New Year observance 2021-2023, July 2019/2020, Good Fridays 2019-2023, Thanksgiving Fridays 2019-2023), plus the special closures 2001-09-11..14, 2004-06-11, 2007-01-02, 2012-10-29/30, 2018-12-05, 2025-01-09; each date is also compared with `is_session` and with the library directly. Every other weekday in 2024 and 2025 must be a session (nothing extra is missing). |
 | DST transition dates | `calendar/test_nyse_sessions.py`: close 2024-03-08 21:00Z vs 2024-03-11 20:00Z; 2024-11-01 20:00Z vs 2024-11-04 21:00Z; opens 14:30Z/13:30Z; early closes 2024-07-03 17:00Z, 2024-11-29 18:00Z, 2024-12-24 18:00Z. |
 | A filing on a Friday or before a holiday maps to the correct session | `test_clocks.py`: Friday 2024-03-08 (also a DST week), Saturday, the day before Independence Day, the holiday itself, Good Friday, the day before Thanksgiving (early close next), year end into 2026-01-02, non-NY zones, and the bound error at 2026-12-31. Both `availability_instant` values. |
 | available_at never before the information event (invariant [G p.7]) | `test_clocks.py`: `ObservationClocks` rejects `available_at < event_time` and `< published_at`, accepts equality, rejects naive and non-UTC, re-validates under `dataclasses.replace`; property test that filing-date availability is later than the filing date's end; `ingested_at` never changes `is_available`. |
@@ -177,7 +181,9 @@ No retries, sleeps, network access, files, environment variables or secrets are 
 
 Additional negative tests: naive datetime rejected at every instant-taking function; `datetime` passed as `date` rejected; negative delay; schedule contract violations; missing required arguments (signature inspection: `availability_instant`, `operational_delay`, `decision_schedule` have no default).
 
-Property tests (Hypothesis, `derandomize=True`, so they are reproducible): I4 and I5 over the whole calendar range, I6 over random filing dates and both instants.
+Property tests (Hypothesis, `derandomize=True`, so they are reproducible): I4 and I5 over the whole calendar range, I6 over random filing dates and both instants (compared against New York local midnight and against hard-coded weekday/holiday facts, not only against `next_session`), and `is_session` over 2024-2026 against weekdays minus a hard-coded closure list.
+
+Determinism test: `tests/unit/calendar/tz_probe.py` is run in subprocesses with `TZ=Asia/Tokyo`, `TZ=America/New_York` and `TZ=Pacific/Kiritimati`; the calendar and clock results must be identical (nothing may read the process-local zone).
 
 ## 8. Quality gates
 
@@ -200,6 +206,10 @@ Property tests (Hypothesis, `derandomize=True`, so they are reproducible): I4 an
 9.7 Non-UTC aware datetimes are rejected rather than converted, following the project contract in `aiquant.utc` (explicit conversion by the caller keeps the evidence trail free of silent time-zone decisions).
 
 9.8 Calendar data caveat: sessions after the build date (4 Oct 2026) within the bounds come from the library's holiday rules, not from observation; the library has no knowledge of a future ad hoc closure. They are listed here so nobody treats Oct to Dec 2026 as audited.
+
+9.9 D12 (decision log): "the next scheduled decision" [G p.6] is read as the first decision strictly after `accepted_at + operational_delay`. Conservative: it never makes data usable at the very instant they became ready. The delay value itself stays UNRESOLVED (H19).
+
+9.10 D13 (decision log): in `available_from_filing_date` the selected session's open must be strictly after the end of the local filing day (`>`). Conservative equality rule; no effect for `America/New_York` (D9).
 
 ## 10. Traceability status changes proposed (not made here)
 

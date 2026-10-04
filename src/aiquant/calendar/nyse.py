@@ -33,6 +33,7 @@ __all__ = [
     "CalendarBoundsError",
     "NotASessionError",
     "calendar_version",
+    "first_session_opening_after",
     "first_session_opening_at_or_after",
     "is_session",
     "last_session_of_month",
@@ -265,6 +266,27 @@ def month_end_sessions(start: date, end: date) -> tuple[date, ...]:
     return tuple(result)
 
 
+def _first_session_opening(instant_utc: datetime, *, strictly_after: bool) -> date:
+    """Shared search for the first session open at/after (or strictly after) an instant."""
+    _require_utc(instant_utc, "instant_utc")
+    snap = _snapshot()
+    if instant_utc < datetime.combine(CALENDAR_START, time.min, tzinfo=UTC):
+        raise CalendarBoundsError(
+            f"instant {instant_utc.isoformat()} is before the calendar bounds start "
+            f"{CALENDAR_START.isoformat()}; the calendar never extrapolates"
+        )
+    search = bisect_right if strictly_after else bisect_left
+    index = search(snap.opens_utc, instant_utc)
+    if index == len(snap.opens_utc):
+        relation = "after" if strictly_after else "at or after"
+        raise CalendarBoundsError(
+            f"no session opens {relation} {instant_utc.isoformat()} inside the calendar bounds "
+            f"(last session opens {snap.opens_utc[-1].isoformat()}); the calendar never "
+            "extrapolates"
+        )
+    return snap.session_dates[index]
+
+
 def first_session_opening_at_or_after(instant_utc: datetime) -> date:
     """Return the first session whose open instant is ``>= instant_utc``.
 
@@ -274,21 +296,19 @@ def first_session_opening_at_or_after(instant_utc: datetime) -> date:
         CalendarBoundsError: if ``instant_utc`` is outside the bounds, or no session opens at
             or after it inside the bounds.
     """
-    _require_utc(instant_utc, "instant_utc")
-    snap = _snapshot()
-    if instant_utc < datetime.combine(CALENDAR_START, time.min, tzinfo=UTC):
-        raise CalendarBoundsError(
-            f"instant {instant_utc.isoformat()} is before the calendar bounds start "
-            f"{CALENDAR_START.isoformat()}; the calendar never extrapolates"
-        )
-    index = bisect_left(snap.opens_utc, instant_utc)
-    if index == len(snap.opens_utc):
-        raise CalendarBoundsError(
-            f"no session opens at or after {instant_utc.isoformat()} inside the calendar bounds "
-            f"(last session opens {snap.opens_utc[-1].isoformat()}); the calendar never "
-            "extrapolates"
-        )
-    return snap.session_dates[index]
+    return _first_session_opening(instant_utc, strictly_after=False)
+
+
+def first_session_opening_after(instant_utc: datetime) -> date:
+    """Return the first session whose open instant is ``> instant_utc`` (strictly later).
+
+    Raises:
+        TypeError: if ``instant_utc`` is not a ``datetime``.
+        ValueError: if ``instant_utc`` is naive or not UTC.
+        CalendarBoundsError: if ``instant_utc`` is outside the bounds, or no session opens
+            after it inside the bounds.
+    """
+    return _first_session_opening(instant_utc, strictly_after=True)
 
 
 def calendar_version() -> str:

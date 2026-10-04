@@ -10,7 +10,8 @@ Two availability rules are implemented ([G p.6]):
   [G] does not say whether the instant is the open or the close of that session (SPEC
   AMBIGUITY, specs/wp2_design.md 9.1), so the caller must choose via ``availability_instant``;
 * precise accepted timestamp: add a fixed operational delay, then use the next scheduled
-  decision. The delay value is UNRESOLVED (traceability H19) and has no default.
+  decision, read conservatively as the first decision strictly after that instant (D12). The
+  delay value is UNRESOLVED (traceability H19) and has no default.
 
 All instants are timezone-aware UTC. Naive datetimes and other offsets are rejected, never
 converted silently. See ``specs/wp2_design.md``.
@@ -37,7 +38,11 @@ __all__ = [
 ]
 
 DecisionSchedule = Callable[[datetime], datetime]
-"""Given an instant (tz-aware UTC), return the first scheduled decision at or after it."""
+"""Given an instant (tz-aware UTC), return the first scheduled decision at or after it.
+
+``available_from_acceptance_timestamp`` derives "strictly after" (D12) by asking again one
+microsecond later when the schedule returns the very instant it was given.
+"""
 
 
 class ClockError(ValueError):
@@ -112,6 +117,19 @@ class ObservationClocks:
             )
 
 
+def _require_zone(tz: str) -> ZoneInfo:
+    """Return the zone for an IANA key, or raise naming the ``tz`` argument."""
+    if not isinstance(tz, str):
+        raise TypeError(f"tz must be an IANA time-zone name (str), got {tz!r}")
+    try:
+        zone = ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        # ValueError: malformed key ("", "../x"); OSError: a directory such as "America"
+        # (IsADirectoryError) or another unreadable path; not-found: unknown name.
+        raise ValueError(f"tz {tz!r}: unknown time zone (not a valid IANA zone key)") from exc
+    return zone
+
+
 def available_from_filing_date(
     filing_date_local: date,
     tz: str = "America/New_York",
@@ -121,10 +139,12 @@ def available_from_filing_date(
     """Return ``available_at`` for a filing known only by its local calendar date ([G p.6]).
 
     "make the data usable after the end of that local calendar day plus one trading session."
-    The first NYSE session whose open is at or after the end of the local filing day is
-    selected (for New York: the first session strictly after the filing date, skipping
-    weekends, holidays and special closures). ``availability_instant`` chooses its open
-    (interpretation A) or its close (interpretation B); [G] does not decide, so it is required.
+    The first NYSE session whose open is strictly after the end of the local filing day is
+    selected (D13; for New York: the first session strictly after the filing date, skipping
+    weekends, holidays and special closures). A session opening exactly when the local day
+    ends moves to the following session (conservative reading). ``availability_instant``
+    chooses its open (interpretation A) or its close (interpretation B); [G] does not decide,
+    so it is required.
 
     Args:
         filing_date_local: calendar date of the filing in zone ``tz`` (a ``date``, not a
@@ -138,7 +158,8 @@ def available_from_filing_date(
     Raises:
         TypeError: if ``filing_date_local`` is not a ``date`` or ``availability_instant`` is not
             an :class:`AvailabilityInstant`.
-        ValueError: if ``tz`` is not a known zone.
+        TypeError: if ``tz`` is not a ``str``.
+        ValueError: if ``tz`` is not a valid, known IANA zone key (message names ``tz``).
         CalendarBoundsError: if the answer lies outside the calendar bounds (never extrapolated).
     """
     if isinstance(filing_date_local, datetime) or not isinstance(filing_date_local, date):
@@ -149,10 +170,7 @@ def available_from_filing_date(
         raise TypeError(
             f"availability_instant must be an AvailabilityInstant, got {availability_instant!r}"
         )
-    try:
-        zone = ZoneInfo(tz)
-    except (ZoneInfoNotFoundError, ValueError) as exc:
-        raise ValueError(f"unknown time zone {tz!r}") from exc
+    zone = _require_zone(tz)
     if filing_date_local > nyse.CALENDAR_END:
         raise nyse.CalendarBoundsError(
             f"filing_date_local={filing_date_local.isoformat()} is after the calendar bounds end "
@@ -161,7 +179,7 @@ def available_from_filing_date(
     # The local day ends at the local midnight that starts the next calendar day.
     day_after = filing_date_local + timedelta(days=1)
     day_end_utc = datetime.combine(day_after, time.min, tzinfo=zone).astimezone(UTC)
-    session = nyse.first_session_opening_at_or_after(day_end_utc)
+    session = nyse.first_session_opening_after(day_end_utc)
     if availability_instant is AvailabilityInstant.NEXT_SESSION_OPEN:
         return nyse.session_open_utc(session)
     return nyse.session_close_utc(session)
@@ -175,7 +193,10 @@ def available_from_acceptance_timestamp(
     """Return ``available_at`` for a filing with a precise acceptance timestamp ([G p.6]).
 
     "add a fixed operational delay and use the next scheduled decision." The delay value is
-    UNRESOLVED (traceability H19, sign-off item (c)), so it is a required argument.
+    UNRESOLVED (traceability H19, sign-off item (c)), so it is a required argument. "The next
+    scheduled decision" is read as the first decision strictly after ``accepted_at_utc +
+    operational_delay`` (D12): a filing ready exactly at a decision instant is used at the
+    following decision. A zero delay stays caller-supplied.
 
     Args:
         accepted_at_utc: acceptance instant, timezone-aware UTC.
@@ -184,7 +205,9 @@ def available_from_acceptance_timestamp(
             instant it is given (timezone-aware UTC).
 
     Returns:
-        The decision instant returned by ``decision_schedule(accepted_at_utc + delay)``.
+        The first decision strictly after ``accepted_at_utc + operational_delay``: the schedule
+        is called with that instant and, if it returns that very instant, once more with the
+        instant plus one microsecond.
 
     Raises:
         TypeError: if an argument has the wrong type.
@@ -200,15 +223,26 @@ def available_from_acceptance_timestamp(
             "make data available before they were accepted"
         )
     ready_utc = accepted_utc + operational_delay
-    decision = decision_schedule(ready_utc)
+    decision_utc = _checked_decision(decision_schedule, ready_utc)
+    if decision_utc == ready_utc:
+        # D12: "the next scheduled decision" is read as strictly after the ready instant, so a
+        # filing that is ready exactly at a decision waits for the following one. The smallest
+        # step of a datetime is one microsecond.
+        decision_utc = _checked_decision(decision_schedule, ready_utc + timedelta(microseconds=1))
+    return decision_utc
+
+
+def _checked_decision(decision_schedule: DecisionSchedule, instant_utc: datetime) -> datetime:
+    """Call the schedule and verify its contract: aware UTC, not earlier than ``instant_utc``."""
+    decision = decision_schedule(instant_utc)
     try:
         decision_utc = _require_utc(decision, "decision_schedule result")
     except (TypeError, ValueError) as exc:
         raise ClockError(f"decision_schedule broke its contract: {exc}") from exc
-    if decision_utc < ready_utc:
+    if decision_utc < instant_utc:
         raise ClockError(
             f"decision_schedule returned {decision_utc.isoformat()}, earlier than the instant "
-            f"{ready_utc.isoformat()} it was given; it must return a decision at or after it"
+            f"{instant_utc.isoformat()} it was given; it must return a decision at or after it"
         )
     return decision_utc
 

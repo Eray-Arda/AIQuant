@@ -8,8 +8,14 @@ Open questions covered as explicit behaviour, never as silent defaults:
 
 import dataclasses
 import inspect
+import json
+import os
+import subprocess
+import sys
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from hypothesis import given, settings
@@ -319,6 +325,44 @@ def test_filing_date_unknown_time_zone_is_rejected() -> None:
         available_from_filing_date(date(2024, 3, 8), "Not/AZone", availability_instant=OPEN)
 
 
+@pytest.mark.parametrize("bad_tz", ["America", "America/", "", "../x", "/etc/passwd", "Not/AZone"])
+def test_filing_date_bad_time_zone_string_raises_value_error_naming_tz(bad_tz: str) -> None:
+    # "America" is a directory in the tz database: it used to leak IsADirectoryError.
+    with pytest.raises(ValueError, match="tz") as excinfo:
+        available_from_filing_date(date(2024, 3, 8), bad_tz, availability_instant=OPEN)
+    assert not isinstance(excinfo.value, OSError)
+    assert repr(bad_tz) in str(excinfo.value)
+
+
+@pytest.mark.parametrize("bad_tz", [None, 5, b"UTC", ["UTC"]])
+def test_filing_date_non_string_time_zone_raises_type_error_naming_tz(bad_tz: object) -> None:
+    with pytest.raises(TypeError, match="tz"):
+        available_from_filing_date(
+            date(2024, 3, 8),
+            bad_tz,  # type: ignore[arg-type]
+            availability_instant=OPEN,
+        )
+
+
+def test_filing_date_equal_to_local_midnight_moves_to_the_following_session() -> None:
+    """D13: the selected session must open strictly after the local filing day ends.
+
+    Australia/Adelaide is UTC+10:30 (ACDT) on 2024-03-11, so that local day ends at
+    2024-03-11 13:30Z, which is exactly the New York open of session 2024-03-11 (EDT).
+    That session opens at the instant the day ends, not after it, so the answer is the next
+    session, 2024-03-12 (open 13:30Z, close 20:00Z).
+    """
+    end_of_day = datetime(2024, 3, 12, tzinfo=ZoneInfo("Australia/Adelaide")).astimezone(UTC)
+    assert end_of_day == _utc(2024, 3, 11, 13, 30)
+    assert end_of_day == nyse.session_open_utc(date(2024, 3, 11))  # the equality being tested
+    for instant, expected in ((OPEN, _utc(2024, 3, 12, 13, 30)), (CLOSE, _utc(2024, 3, 12, 20))):
+        result = available_from_filing_date(
+            date(2024, 3, 11), "Australia/Adelaide", availability_instant=instant
+        )
+        assert result == expected
+        assert result > end_of_day
+
+
 def test_filing_date_rejects_datetime_and_wrong_types() -> None:
     with pytest.raises(TypeError, match=r"datetime\.date"):
         available_from_filing_date(
@@ -381,6 +425,31 @@ def test_availability_instant_has_no_default_and_both_values_exist() -> None:
         available_from_filing_date(date(2024, 3, 8))  # type: ignore[call-arg]
 
 
+# These weekdays are NYSE holidays in 2019-2026 (hard-coded, independent of the library).
+_NYSE_CLOSED_WEEKDAYS = frozenset(
+    {
+        date(2019, 4, 19),
+        date(2020, 4, 10),
+        date(2020, 7, 3),
+        date(2021, 4, 2),
+        date(2021, 12, 24),
+        date(2022, 4, 15),
+        date(2022, 6, 20),
+        date(2022, 12, 26),
+        date(2023, 1, 2),
+        date(2023, 4, 7),
+        date(2023, 6, 19),
+        date(2024, 3, 29),
+        date(2024, 7, 4),
+        date(2025, 1, 9),
+        date(2025, 4, 18),
+        date(2026, 4, 3),
+        date(2026, 7, 3),
+    }
+)
+_NEW_YORK = ZoneInfo("America/New_York")
+
+
 @settings(derandomize=True, deadline=None, max_examples=300)
 @given(
     filing=st.dates(min_value=date(1990, 1, 1), max_value=date(2026, 12, 29)),
@@ -390,11 +459,26 @@ def test_filing_availability_is_after_end_of_local_day_and_on_a_session_instant(
     filing: date, instant: AvailabilityInstant
 ) -> None:
     result = available_from_filing_date(filing, availability_instant=instant)
-    end_of_filing_day_utc = datetime.combine(
-        filing + timedelta(days=1), datetime.min.time(), tzinfo=UTC
-    )
-    # Local New York midnight is 04:00Z or 05:00Z; the result is a whole later session instant.
-    assert result > end_of_filing_day_utc
+    # End of the filing day is New York local midnight (04:00Z in EDT, 05:00Z in EST).
+    end_of_filing_day = datetime.combine(
+        filing + timedelta(days=1), datetime.min.time(), tzinfo=_NEW_YORK
+    ).astimezone(UTC)
+    assert end_of_filing_day.hour in {4, 5}
+    assert result > end_of_filing_day
+    # Checks that do not re-derive the answer from next_session:
+    local = result.astimezone(_NEW_YORK)
+    assert result.tzinfo is UTC
+    assert local.date() > filing  # never the filing day itself
+    assert (local.date() - filing).days <= 7  # no closure in 1990-2026 spans more than a week
+    assert local.weekday() < 5  # never a weekend
+    assert local.date() not in _NYSE_CLOSED_WEEKDAYS  # never a hard-coded holiday
+    assert (local.month, local.day) not in {(1, 1), (7, 4), (12, 25)}  # fixed-date holidays
+    if instant is OPEN:
+        assert (local.hour, local.minute) == (9, 30)
+    else:
+        assert local.minute == 0
+        assert local.hour in {13, 14, 16}  # regular 16:00; early 13:00 (14:00 in the early 1990s)
+    # And it agrees with the calendar's own first session after the filing date.
     session = nyse.next_session(filing)
     expected = (
         nyse.session_open_utc(session) if instant is OPEN else nyse.session_close_utc(session)
@@ -405,8 +489,13 @@ def test_filing_availability_is_after_end_of_local_day_and_on_a_session_instant(
 @settings(derandomize=True, deadline=None, max_examples=200)
 @given(filing=st.dates(min_value=date(1990, 1, 1), max_value=date(2026, 12, 29)))
 def test_filing_availability_never_precedes_the_information_event(filing: date) -> None:
-    """[G p.7]: available_at no earlier than the event (the filing date) -- as a clocks object."""
-    event = datetime.combine(filing, datetime.min.time(), tzinfo=UTC)
+    """[G p.7]: available_at no earlier than the event, even for a late-evening local event.
+
+    The information event is 23:30 New York time on the filing day (published at once); the
+    availability instant must still be strictly later and the clocks object must accept it.
+    """
+    late_evening = datetime.combine(filing, datetime.min.time().replace(hour=23, minute=30))
+    event = late_evening.replace(tzinfo=_NEW_YORK).astimezone(UTC)
     for instant in (OPEN, CLOSE):
         available_at = available_from_filing_date(filing, availability_instant=instant)
         clocks = ObservationClocks(
@@ -416,6 +505,7 @@ def test_filing_availability_never_precedes_the_information_event(filing: date) 
             ingested_at=_utc(2026, 10, 4),
         )
         assert clocks.available_at > clocks.published_at
+        assert clocks.available_at > clocks.event_time
 
 
 # --------------------------------------------------------------------------------------------
@@ -441,8 +531,9 @@ def _next_close_at_or_after(instant: datetime) -> datetime:
         # 15:30 EST + 1h = 16:30 EST, after the close: next scheduled decision is Monday's
         # close, which is in EDT (20:00Z).
         (_utc(2024, 3, 8, 20, 30), timedelta(hours=1), _utc(2024, 3, 11, 20)),
-        # The delayed instant equals the close exactly: that decision itself.
-        (_utc(2024, 3, 8, 20), timedelta(hours=1), _utc(2024, 3, 8, 21)),
+        # The delayed instant equals the close exactly: D12 reads "the next scheduled decision"
+        # as strictly after it, so the FOLLOWING decision (Monday's close, EDT 20:00Z).
+        (_utc(2024, 3, 8, 20), timedelta(hours=1), _utc(2024, 3, 11, 20)),
         # Weekend acceptance: next scheduled decision is Monday's close.
         (_utc(2024, 3, 9, 12), timedelta(hours=2), _utc(2024, 3, 11, 20)),
         # Early close: 12:30 EDT + 1h = 13:30 EDT, after the 13:00 early close; July 4 is a
@@ -462,7 +553,40 @@ def test_acceptance_timestamp_adds_delay_then_takes_next_decision(
     result = available_from_acceptance_timestamp(accepted, delay, _next_close_at_or_after)
     assert result == expected
     assert result.tzinfo is UTC
-    assert result >= accepted + delay
+    assert result > accepted + delay  # D12: strictly after
+
+
+def test_acceptance_exactly_at_a_decision_instant_with_zero_delay_uses_the_following_one() -> None:
+    """D12: accepted exactly at the Friday close, delay 0 -> the Monday close, not that instant."""
+    friday_close = nyse.session_close_utc(date(2024, 3, 8))
+    assert friday_close == _utc(2024, 3, 8, 21)
+    result = available_from_acceptance_timestamp(
+        friday_close, timedelta(0), _next_close_at_or_after
+    )
+    assert result == _utc(2024, 3, 11, 20)
+    assert result > friday_close
+    # One microsecond earlier the Friday close is still the next decision.
+    assert (
+        available_from_acceptance_timestamp(
+            friday_close - timedelta(microseconds=1), timedelta(0), _next_close_at_or_after
+        )
+        == friday_close
+    )
+
+
+def test_acceptance_at_decision_instant_asks_the_schedule_again_only_when_needed() -> None:
+    seen: list[datetime] = []
+    decisions = [_utc(2024, 3, 8, 21), _utc(2024, 3, 11, 20)]
+
+    def schedule(instant: datetime) -> datetime:
+        seen.append(instant)
+        return next(d for d in decisions if d >= instant)
+
+    result = available_from_acceptance_timestamp(
+        _utc(2024, 3, 8, 20, 30), timedelta(minutes=30), schedule
+    )
+    assert result == _utc(2024, 3, 11, 20)
+    assert seen == [_utc(2024, 3, 8, 21), _utc(2024, 3, 8, 21) + timedelta(microseconds=1)]
 
 
 def test_acceptance_timestamp_passes_the_delayed_instant_to_the_schedule() -> None:
@@ -560,3 +684,43 @@ def test_acceptance_timestamp_result_builds_a_valid_clocks_object() -> None:
     assert available_at == _utc(2024, 2, 21, 21)  # accepted after hours: next day's close
     assert not is_available(clocks, _utc(2024, 2, 21, 20, 59))
     assert is_available(clocks, _utc(2024, 2, 21, 21))
+
+
+# --------------------------------------------------------------------------------------------
+# Determinism: results do not depend on the process-local time zone (TZ environment variable)
+# --------------------------------------------------------------------------------------------
+
+_TZ_PROBE = Path(__file__).parent / "calendar" / "tz_probe.py"
+
+
+def _run_probe(tz_name: str) -> dict[str, object]:
+    env = {**os.environ, "TZ": tz_name}
+    completed = subprocess.run(  # noqa: S603 - fixed argv, no untrusted input
+        [sys.executable, str(_TZ_PROBE)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
+    result: dict[str, object] = json.loads(completed.stdout)
+    return result
+
+
+def test_calendar_and_clock_results_are_independent_of_the_process_time_zone() -> None:
+    tokyo = _run_probe("Asia/Tokyo")
+    new_york = _run_probe("America/New_York")
+    kiritimati = _run_probe("Pacific/Kiritimati")
+    # The probe really ran in different local zones (otherwise the test would prove nothing).
+    assert tokyo["local_offset_hours"] == 9
+    assert kiritimati["local_offset_hours"] == 14
+    assert new_york["local_offset_hours"] in {-5, -4}
+    assert tokyo["rows"] == new_york["rows"] == kiritimati["rows"]
+    rows = tokyo["rows"]
+    assert isinstance(rows, list)
+    # Hard-coded anchors: Friday 2024-03-08 filing, New York, open then close of Monday.
+    assert "2024-03-11T13:30:00+00:00" in rows
+    assert "2024-03-11T20:00:00+00:00" in rows
+    # The Adelaide D13 equality case resolved to 2024-03-12 open, in any process zone.
+    adelaide_row = rows[6 * 4 * 2]
+    assert adelaide_row == "2024-03-12T13:30:00+00:00"

@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "duckdb>=1.5.6",
-    "exchange-calendars>=4.13.2",
+    "exchange-calendars==4.13.2",
     "httpx>=0.28.1",
     "numpy>=2.4.6",
     "openassetpricing==0.0.2",

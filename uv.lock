@@ -37,7 +37,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "duckdb", specifier = ">=1.5.6" },
-    { name = "exchange-calendars", specifier = ">=4.13.2" },
+    { name = "exchange-calendars", specifier = "==4.13.2" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "numpy", specifier = ">=2.4.6" },
     { name = "openassetpricing", specifier = "==0.0.2" },
