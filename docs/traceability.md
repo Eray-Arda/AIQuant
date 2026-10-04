@@ -123,7 +123,7 @@ Source column: a [G] page, or the exact label **proposed default - needs sign-of
 | H15 | Economic factor spread gross exposure | 2 (unit long minus unit short) | [G p.9] | WP3, WP12 | planned |
 | H16 | Maximum age of the annual fiscal period used for accounting factors | 18 months (project staleness rule) | [G p.11] | WP11 | planned |
 | H17 | Accounting formation month and holding period | June formation, held July-June | [G p.11, 35] | WP11 | planned |
-| H18 | Filing with date only: availability | end of that local calendar day plus one trading session | [G p.6] | WP2 | planned |
+| H18 | Filing with date only: availability | end of that local calendar day plus one trading session | [G p.6] | WP2 | frozen: NEXT_SESSION_CLOSE (D9) |
 | H19 | Filing with precise accepted timestamp: operational delay | "a fixed operational delay"; value not specified in [G] | sign-off item (c): proposed default - needs sign-off | WP2 | UNRESOLVED |
 | H20 | Equity cost scenarios (commissions, spread/impact, financing, rebate) | not specified in [G] (plan WP8: no numbers given in [G] for equities) | sign-off item (d): proposed default - needs sign-off | WP3, WP8 | UNRESOLVED |
 | H21 | Short borrow cost daily rate | "the declared daily rate"; value not specified in [G] | part of sign-off item (d): proposed default - needs sign-off | WP3, WP8 | UNRESOLVED |
