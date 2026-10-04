@@ -1,0 +1,273 @@
+# WP9 hand-calculated fixture (equity momentum signal and diagnostic portfolio).
+# Independent oracle: written by the fixture author from [G] and specs/wp9_conventions.md only. Fictional securities and
+# synthetic numbers. Do not edit values by hand: a fixture changes only through a documented re-derivation.
+# Schema: tests/fixtures/hand/wp9/SCHEMA.md   Conventions: specs/wp9_conventions.md
+# Every computed number is {fraction, decimal, decimal_is_exact}: the EXACT value is the fraction; the decimal is a display
+# (exact when decimal_is_exact, otherwise rounded to 15 significant digits). Compare on the fraction.
+# CONDITIONAL ON SIGN-OFF: expected outputs depend on the PROPOSED DEFAULTS named in `conditional_on` (not yet approved).
+# Fixture 02: missing months inside / outside the window.
+schema_version: 1
+fixture: wp9/02_missing_month
+guide_refs: [G p.7, G p.9, G p.10]
+conventions_used: [M01, M04, M05]
+conditional_on: ['P3 validity rule ALL_11_RETURNS_VALID (sign-off item (e), UNRESOLVED); the informational_alternative_rules blocks are NOT proposed and exist only to show the consequence of the other readings']
+description: 'Missing month-end TR inside the required range m(t-13)..m(t-2) excludes the name with its reason code (never 0); a missing month-end outside the range (month t-1, or a later month) does not. Seven securities, two formation dates, 14 month-ends
+  m1..m14 as in fixture 01. Each case probes one edge: S002 interior gap, S003 only month t-1 for A (but inside the window for B), S004 pre_listing start, S005 only the earliest endpoint m1 (needed by A, not by B), S006 only m14 (never needed), S007 the
+  later endpoint m12 (t-2 for A).'
+validity_rule_param: ALL_11_RETURNS_VALID
+month_ends:
+- {m: 1, calendar_month: 2023-01, month_end_session: '2023-01-31'}
+- {m: 2, calendar_month: 2023-02, month_end_session: '2023-02-28'}
+- {m: 3, calendar_month: 2023-03, month_end_session: '2023-03-31'}
+- {m: 4, calendar_month: 2023-04, month_end_session: '2023-04-28'}
+- {m: 5, calendar_month: 2023-05, month_end_session: '2023-05-31'}
+- {m: 6, calendar_month: 2023-06, month_end_session: '2023-06-30'}
+- {m: 7, calendar_month: 2023-07, month_end_session: '2023-07-31'}
+- {m: 8, calendar_month: 2023-08, month_end_session: '2023-08-31'}
+- {m: 9, calendar_month: 2023-09, month_end_session: '2023-09-29'}
+- {m: 10, calendar_month: 2023-10, month_end_session: '2023-10-31'}
+- {m: 11, calendar_month: 2023-11, month_end_session: '2023-11-30'}
+- {m: 12, calendar_month: 2023-12, month_end_session: '2023-12-29'}
+- {m: 13, calendar_month: 2024-01, month_end_session: '2024-01-31'}
+- {m: 14, calendar_month: 2024-02, month_end_session: '2024-02-29'}
+securities:
+- id: S001
+  tr: [100, 102, 105, 103, 108, 110, 112, 111, 115, 120, 118, 122, 125, 130]
+  missing_reasons: {}
+- id: S002
+  tr: [200, 204, 210, 206, 216, 220, null, 222, 230, 240, 236, 244, 250, 260]
+  missing_reasons: {m7: outage}
+- id: S003
+  tr: [50, 51, 52, 52, 54, 55, 56, 55, 58, 60, 59, 62, null, 63]
+  missing_reasons: {m13: no_trade}
+- id: S004
+  tr: [null, null, null, 80, 82, 84, 85, 86, 88, 90, 91, 92, 93, 95]
+  missing_reasons: {m1: pre_listing, m2: pre_listing, m3: pre_listing}
+- id: S005
+  tr: [null, 120, 126, 124, 130, 132, 134, 133, 138, 144, 142, 146, 150, 156]
+  missing_reasons: {m1: unknown}
+- id: S006
+  tr: [40, 41, 42, 41, 43, 44, 45, 44, 46, 48, 47, 49, 50, null]
+  missing_reasons: {m14: no_trade}
+- id: S007
+  tr: [300, 306, 315, 309, 324, 330, 336, 333, 345, 360, 354, null, 375, 390]
+  missing_reasons: {m12: no_trade}
+formations:
+- id: A
+  formation_session: '2024-01-31'
+  index_map: {t: 14, t_minus_1: 13, t_minus_2: 12, t_minus_13: 1}
+  expected:
+  - security: S001
+    eligible: true
+    status: selected
+    signal: {fraction: 11/50, decimal: '0.22', decimal_is_exact: true}
+    missing_month_ends_outside_window: []
+    derivation: required month-end TRs m1..m12 (2023-01..2023-12) all present; 11 returns valid; signal = TR_12/TR_1 - 1 = 122/100 - 1 = 11/50 (=0.22)
+  - security: S002
+    eligible: false
+    status: excluded
+    signal: null
+    reason_code: outage
+    detail: MISSING_RETURN_IN_WINDOW
+    missing_month_ends_in_required_range:
+    - {m: 7, calendar_month: 2023-07, reason_code: outage}
+    invalid_return_months:
+    - {k: 7, calendar_month: 2023-07}
+    - {k: 8, calendar_month: 2023-08}
+    valid_return_count: 9
+    derivation: 'required TR range m1..m12; missing: m7 (2023-07, outage); r_k needs TR_k and TR_(k-1), so invalid r months k in [7, 8]; valid returns = 11 - 2 = 9 < 11 -> excluded under ALL_11_RETURNS_VALID; reason_code = reason of the earliest missing
+      required month-end m7 = outage; the signal is NOT computed and NOT treated as 0'
+    informational_alternative_rules:
+      ENDPOINTS_ONLY:
+        status: selected
+        signal: {fraction: 11/50, decimal: '0.22', decimal_is_exact: true}
+        derivation: 'NOT PROPOSED, informational (sign-off item (e) alternative): only TR_12 and TR_1 needed: 244/200 - 1 = 11/50 (=0.22); telescoping makes the interior month-end irrelevant to the ratio'
+    mutation_missing_returns_treated_as_zero:
+      value: {fraction: 116/555, decimal: '0.209009009009009', decimal_is_exact: false}
+      derivation: WRONG (missing treated as r = 0, i.e. factor 1, for k in [7, 8]); product of the other valid returns - 1 = 116/555 (~0.209009009009009); a correct implementation must produce no signal at all
+  - security: S003
+    eligible: true
+    status: selected
+    signal: {fraction: 6/25, decimal: '0.24', decimal_is_exact: true}
+    missing_month_ends_outside_window:
+    - {m: 13, calendar_month: 2024-01, reason_code: no_trade}
+    derivation: required month-end TRs m1..m12 (2023-01..2023-12) all present; 11 returns valid; signal = TR_12/TR_1 - 1 = 62/50 - 1 = 6/25 (=0.24); missing month-end(s) m13 (2024-01, no_trade) lie outside m1..m12 and do not matter
+  - security: S004
+    eligible: false
+    status: excluded
+    signal: null
+    reason_code: pre_listing
+    detail: MISSING_RETURN_IN_WINDOW
+    missing_month_ends_in_required_range:
+    - {m: 1, calendar_month: 2023-01, reason_code: pre_listing}
+    - {m: 2, calendar_month: 2023-02, reason_code: pre_listing}
+    - {m: 3, calendar_month: 2023-03, reason_code: pre_listing}
+    invalid_return_months:
+    - {k: 2, calendar_month: 2023-02}
+    - {k: 3, calendar_month: 2023-03}
+    - {k: 4, calendar_month: 2023-04}
+    valid_return_count: 8
+    derivation: 'required TR range m1..m12; missing: m1 (2023-01, pre_listing), m2 (2023-02, pre_listing), m3 (2023-03, pre_listing); r_k needs TR_k and TR_(k-1), so invalid r months k in [2, 3, 4]; valid returns = 11 - 3 = 8 < 11 -> excluded under ALL_11_RETURNS_VALID;
+      reason_code = reason of the earliest missing required month-end m1 = pre_listing; the signal is NOT computed and NOT treated as 0'
+    informational_alternative_rules:
+      ENDPOINTS_ONLY: {status: excluded, signal: null, derivation: 'an endpoint (m1 or m12) is missing, so even the endpoint-only rule cannot compute it'}
+    mutation_missing_returns_treated_as_zero:
+      value: {fraction: 3/20, decimal: '0.15', decimal_is_exact: true}
+      derivation: WRONG (missing treated as r = 0, i.e. factor 1, for k in [2, 3, 4]); product of the other valid returns - 1 = 3/20 (=0.15); a correct implementation must produce no signal at all
+  - security: S005
+    eligible: false
+    status: excluded
+    signal: null
+    reason_code: unknown
+    detail: MISSING_RETURN_IN_WINDOW
+    missing_month_ends_in_required_range:
+    - {m: 1, calendar_month: 2023-01, reason_code: unknown}
+    invalid_return_months:
+    - {k: 2, calendar_month: 2023-02}
+    valid_return_count: 10
+    derivation: 'required TR range m1..m12; missing: m1 (2023-01, unknown); r_k needs TR_k and TR_(k-1), so invalid r months k in [2]; valid returns = 11 - 1 = 10 < 11 -> excluded under ALL_11_RETURNS_VALID; reason_code = reason of the earliest missing
+      required month-end m1 = unknown; the signal is NOT computed and NOT treated as 0'
+    informational_alternative_rules:
+      ENDPOINTS_ONLY: {status: excluded, signal: null, derivation: 'an endpoint (m1 or m12) is missing, so even the endpoint-only rule cannot compute it'}
+    mutation_missing_returns_treated_as_zero:
+      value: {fraction: 13/60, decimal: '0.216666666666667', decimal_is_exact: false}
+      derivation: WRONG (missing treated as r = 0, i.e. factor 1, for k in [2]); product of the other valid returns - 1 = 13/60 (~0.216666666666667); a correct implementation must produce no signal at all
+  - security: S006
+    eligible: true
+    status: selected
+    signal: {fraction: 9/40, decimal: '0.225', decimal_is_exact: true}
+    missing_month_ends_outside_window:
+    - {m: 14, calendar_month: 2024-02, reason_code: no_trade}
+    derivation: required month-end TRs m1..m12 (2023-01..2023-12) all present; 11 returns valid; signal = TR_12/TR_1 - 1 = 49/40 - 1 = 9/40 (=0.225); missing month-end(s) m14 (2024-02, no_trade) lie outside m1..m12 and do not matter
+  - security: S007
+    eligible: false
+    status: excluded
+    signal: null
+    reason_code: no_trade
+    detail: MISSING_RETURN_IN_WINDOW
+    missing_month_ends_in_required_range:
+    - {m: 12, calendar_month: 2023-12, reason_code: no_trade}
+    invalid_return_months:
+    - {k: 12, calendar_month: 2023-12}
+    valid_return_count: 10
+    derivation: 'required TR range m1..m12; missing: m12 (2023-12, no_trade); r_k needs TR_k and TR_(k-1), so invalid r months k in [12]; valid returns = 11 - 1 = 10 < 11 -> excluded under ALL_11_RETURNS_VALID; reason_code = reason of the earliest missing
+      required month-end m12 = no_trade; the signal is NOT computed and NOT treated as 0'
+    informational_alternative_rules:
+      ENDPOINTS_ONLY: {status: excluded, signal: null, derivation: 'an endpoint (m1 or m12) is missing, so even the endpoint-only rule cannot compute it'}
+    mutation_missing_returns_treated_as_zero:
+      value: {fraction: 9/50, decimal: '0.18', decimal_is_exact: true}
+      derivation: WRONG (missing treated as r = 0, i.e. factor 1, for k in [12]); product of the other valid returns - 1 = 9/50 (=0.18); a correct implementation must produce no signal at all
+  eligible_ids: [S001, S003, S006]
+  eligible_count: 3
+  universe_count: 7
+  derivation: 3 of 7 securities have all of m1..m12; eligible = S001, S003, S006
+- id: B
+  formation_session: '2024-02-29'
+  index_map: {t: 15, t_minus_1: 14, t_minus_2: 13, t_minus_13: 2}
+  expected:
+  - security: S001
+    eligible: true
+    status: selected
+    signal: {fraction: 23/102, decimal: '0.225490196078431', decimal_is_exact: false}
+    missing_month_ends_outside_window: []
+    derivation: required month-end TRs m2..m13 (2023-02..2024-01) all present; 11 returns valid; signal = TR_13/TR_2 - 1 = 125/102 - 1 = 23/102 (~0.225490196078431)
+  - security: S002
+    eligible: false
+    status: excluded
+    signal: null
+    reason_code: outage
+    detail: MISSING_RETURN_IN_WINDOW
+    missing_month_ends_in_required_range:
+    - {m: 7, calendar_month: 2023-07, reason_code: outage}
+    invalid_return_months:
+    - {k: 7, calendar_month: 2023-07}
+    - {k: 8, calendar_month: 2023-08}
+    valid_return_count: 9
+    derivation: 'required TR range m2..m13; missing: m7 (2023-07, outage); r_k needs TR_k and TR_(k-1), so invalid r months k in [7, 8]; valid returns = 11 - 2 = 9 < 11 -> excluded under ALL_11_RETURNS_VALID; reason_code = reason of the earliest missing
+      required month-end m7 = outage; the signal is NOT computed and NOT treated as 0'
+    informational_alternative_rules:
+      ENDPOINTS_ONLY:
+        status: selected
+        signal: {fraction: 23/102, decimal: '0.225490196078431', decimal_is_exact: false}
+        derivation: 'NOT PROPOSED, informational (sign-off item (e) alternative): only TR_13 and TR_2 needed: 250/204 - 1 = 23/102 (~0.225490196078431); telescoping makes the interior month-end irrelevant to the ratio'
+    mutation_missing_returns_treated_as_zero:
+      value: {fraction: 1214/5661, decimal: '0.214449743861509', decimal_is_exact: false}
+      derivation: WRONG (missing treated as r = 0, i.e. factor 1, for k in [7, 8]); product of the other valid returns - 1 = 1214/5661 (~0.214449743861509); a correct implementation must produce no signal at all
+  - security: S003
+    eligible: false
+    status: excluded
+    signal: null
+    reason_code: no_trade
+    detail: MISSING_RETURN_IN_WINDOW
+    missing_month_ends_in_required_range:
+    - {m: 13, calendar_month: 2024-01, reason_code: no_trade}
+    invalid_return_months:
+    - {k: 13, calendar_month: 2024-01}
+    valid_return_count: 10
+    derivation: 'required TR range m2..m13; missing: m13 (2024-01, no_trade); r_k needs TR_k and TR_(k-1), so invalid r months k in [13]; valid returns = 11 - 1 = 10 < 11 -> excluded under ALL_11_RETURNS_VALID; reason_code = reason of the earliest missing
+      required month-end m13 = no_trade; the signal is NOT computed and NOT treated as 0'
+    informational_alternative_rules:
+      ENDPOINTS_ONLY: {status: excluded, signal: null, derivation: 'an endpoint (m2 or m13) is missing, so even the endpoint-only rule cannot compute it'}
+    mutation_missing_returns_treated_as_zero:
+      value: {fraction: 11/51, decimal: '0.215686274509804', decimal_is_exact: false}
+      derivation: WRONG (missing treated as r = 0, i.e. factor 1, for k in [13]); product of the other valid returns - 1 = 11/51 (~0.215686274509804); a correct implementation must produce no signal at all
+  - security: S004
+    eligible: false
+    status: excluded
+    signal: null
+    reason_code: pre_listing
+    detail: MISSING_RETURN_IN_WINDOW
+    missing_month_ends_in_required_range:
+    - {m: 2, calendar_month: 2023-02, reason_code: pre_listing}
+    - {m: 3, calendar_month: 2023-03, reason_code: pre_listing}
+    invalid_return_months:
+    - {k: 3, calendar_month: 2023-03}
+    - {k: 4, calendar_month: 2023-04}
+    valid_return_count: 9
+    derivation: 'required TR range m2..m13; missing: m2 (2023-02, pre_listing), m3 (2023-03, pre_listing); r_k needs TR_k and TR_(k-1), so invalid r months k in [3, 4]; valid returns = 11 - 2 = 9 < 11 -> excluded under ALL_11_RETURNS_VALID; reason_code
+      = reason of the earliest missing required month-end m2 = pre_listing; the signal is NOT computed and NOT treated as 0'
+    informational_alternative_rules:
+      ENDPOINTS_ONLY: {status: excluded, signal: null, derivation: 'an endpoint (m2 or m13) is missing, so even the endpoint-only rule cannot compute it'}
+    mutation_missing_returns_treated_as_zero:
+      value: {fraction: 13/80, decimal: '0.1625', decimal_is_exact: true}
+      derivation: WRONG (missing treated as r = 0, i.e. factor 1, for k in [3, 4]); product of the other valid returns - 1 = 13/80 (=0.1625); a correct implementation must produce no signal at all
+  - security: S005
+    eligible: true
+    status: selected
+    signal: {fraction: 1/4, decimal: '0.25', decimal_is_exact: true}
+    missing_month_ends_outside_window:
+    - {m: 1, calendar_month: 2023-01, reason_code: unknown}
+    derivation: required month-end TRs m2..m13 (2023-02..2024-01) all present; 11 returns valid; signal = TR_13/TR_2 - 1 = 150/120 - 1 = 1/4 (=0.25); missing month-end(s) m1 (2023-01, unknown) lie outside m2..m13 and do not matter
+  - security: S006
+    eligible: true
+    status: selected
+    signal: {fraction: 9/41, decimal: '0.219512195121951', decimal_is_exact: false}
+    missing_month_ends_outside_window:
+    - {m: 14, calendar_month: 2024-02, reason_code: no_trade}
+    derivation: required month-end TRs m2..m13 (2023-02..2024-01) all present; 11 returns valid; signal = TR_13/TR_2 - 1 = 50/41 - 1 = 9/41 (~0.219512195121951); missing month-end(s) m14 (2024-02, no_trade) lie outside m2..m13 and do not matter
+  - security: S007
+    eligible: false
+    status: excluded
+    signal: null
+    reason_code: no_trade
+    detail: MISSING_RETURN_IN_WINDOW
+    missing_month_ends_in_required_range:
+    - {m: 12, calendar_month: 2023-12, reason_code: no_trade}
+    invalid_return_months:
+    - {k: 12, calendar_month: 2023-12}
+    - {k: 13, calendar_month: 2024-01}
+    valid_return_count: 9
+    derivation: 'required TR range m2..m13; missing: m12 (2023-12, no_trade); r_k needs TR_k and TR_(k-1), so invalid r months k in [12, 13]; valid returns = 11 - 2 = 9 < 11 -> excluded under ALL_11_RETURNS_VALID; reason_code = reason of the earliest missing
+      required month-end m12 = no_trade; the signal is NOT computed and NOT treated as 0'
+    informational_alternative_rules:
+      ENDPOINTS_ONLY:
+        status: selected
+        signal: {fraction: 23/102, decimal: '0.225490196078431', decimal_is_exact: false}
+        derivation: 'NOT PROPOSED, informational (sign-off item (e) alternative): only TR_13 and TR_2 needed: 375/306 - 1 = 23/102 (~0.225490196078431); telescoping makes the interior month-end irrelevant to the ratio'
+    mutation_missing_returns_treated_as_zero:
+      value: {fraction: 8/51, decimal: '0.156862745098039', decimal_is_exact: false}
+      derivation: WRONG (missing treated as r = 0, i.e. factor 1, for k in [12, 13]); product of the other valid returns - 1 = 8/51 (~0.156862745098039); a correct implementation must produce no signal at all
+  eligible_ids: [S001, S005, S006]
+  eligible_count: 3
+  universe_count: 7
+  derivation: 3 of 7 securities have all of m2..m13; eligible = S001, S005, S006

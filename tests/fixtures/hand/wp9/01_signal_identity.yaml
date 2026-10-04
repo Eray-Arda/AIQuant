@@ -1,0 +1,561 @@
+# WP9 hand-calculated fixture (equity momentum signal and diagnostic portfolio).
+# Independent oracle: written by the fixture author from [G] and specs/wp9_conventions.md only. Fictional securities and
+# synthetic numbers. Do not edit values by hand: a fixture changes only through a documented re-derivation.
+# Schema: tests/fixtures/hand/wp9/SCHEMA.md   Conventions: specs/wp9_conventions.md
+# Every computed number is {fraction, decimal, decimal_is_exact}: the EXACT value is the fraction; the decimal is a display
+# (exact when decimal_is_exact, otherwise rounded to 15 significant digits). Compare on the fraction.
+# CONDITIONAL ON SIGN-OFF: expected outputs depend on the PROPOSED DEFAULTS named in `conditional_on` (not yet approved).
+# Fixture 01: signal identity, skipped month, split and dividend months.
+schema_version: 1
+fixture: wp9/01_signal_identity
+guide_refs: [G p.8, G p.10, G p.33]
+conventions_used: [M01, M02, M03, M04]
+conditional_on: ['P3 validity rule parameter ALL_11_RETURNS_VALID (sign-off item (e), UNRESOLVED)']
+description: 'Signal identity: prod_(k=t-12)^(t-2)(1+r_k) - 1 equals TR_(t-2)/TR_(t-13) - 1, for 3 securities and two consecutive formation dates; includes a split month and a dividend month; mutation references give the value an off-by-one implementation
+  would produce (skip month included; window lagged one month).'
+validity_rule_param: ALL_11_RETURNS_VALID
+month_ends:
+- {m: 1, calendar_month: 2023-01, month_end_session: '2023-01-31', derivation: 'last NYSE session of 2023-01: calendar last day walked back over weekends/holidays = 2023-01-31'}
+- {m: 2, calendar_month: 2023-02, month_end_session: '2023-02-28', derivation: 'last NYSE session of 2023-02: calendar last day walked back over weekends/holidays = 2023-02-28'}
+- {m: 3, calendar_month: 2023-03, month_end_session: '2023-03-31', derivation: 'last NYSE session of 2023-03: calendar last day walked back over weekends/holidays = 2023-03-31'}
+- {m: 4, calendar_month: 2023-04, month_end_session: '2023-04-28', derivation: '2023-04-30 is Sunday, 2023-04-29 Saturday, so the last NYSE session is Friday 2023-04-28'}
+- {m: 5, calendar_month: 2023-05, month_end_session: '2023-05-31', derivation: 'last NYSE session of 2023-05: calendar last day walked back over weekends/holidays = 2023-05-31'}
+- {m: 6, calendar_month: 2023-06, month_end_session: '2023-06-30', derivation: 'last NYSE session of 2023-06: calendar last day walked back over weekends/holidays = 2023-06-30'}
+- {m: 7, calendar_month: 2023-07, month_end_session: '2023-07-31', derivation: '2023-07-31 is Monday, a session'}
+- {m: 8, calendar_month: 2023-08, month_end_session: '2023-08-31', derivation: 'last NYSE session of 2023-08: calendar last day walked back over weekends/holidays = 2023-08-31'}
+- {m: 9, calendar_month: 2023-09, month_end_session: '2023-09-29', derivation: '2023-09-30 is Saturday, so the last NYSE session is Friday 2023-09-29'}
+- {m: 10, calendar_month: 2023-10, month_end_session: '2023-10-31', derivation: 'last NYSE session of 2023-10: calendar last day walked back over weekends/holidays = 2023-10-31'}
+- {m: 11, calendar_month: 2023-11, month_end_session: '2023-11-30', derivation: 'last NYSE session of 2023-11: calendar last day walked back over weekends/holidays = 2023-11-30'}
+- {m: 12, calendar_month: 2023-12, month_end_session: '2023-12-29', derivation: '2023-12-31 is Sunday, 2023-12-30 Saturday, so the last NYSE session is Friday 2023-12-29'}
+- {m: 13, calendar_month: 2024-01, month_end_session: '2024-01-31', derivation: 'last NYSE session of 2024-01: calendar last day walked back over weekends/holidays = 2024-01-31'}
+- {m: 14, calendar_month: 2024-02, month_end_session: '2024-02-29', derivation: 'last NYSE session of 2024-02: calendar last day walked back over weekends/holidays = 2024-02-29'}
+month_end_edge_cases:
+- {calendar_month: 2024-03, month_end_session: '2024-03-28', derivation: '2024-03-31 is Sunday, 2024-03-30 Saturday, 2024-03-29 is Good Friday (NYSE closed), so the last NYSE session is Thursday 2024-03-28'}
+- {calendar_month: 2024-06, month_end_session: '2024-06-28', derivation: '2024-06-30 is Sunday, so the last NYSE session is Friday 2024-06-28'}
+- {calendar_month: 2024-08, month_end_session: '2024-08-30', derivation: '2024-08-31 is Saturday, so the last NYSE session is Friday 2024-08-30'}
+- {calendar_month: 2024-11, month_end_session: '2024-11-29', derivation: '2024-11-30 is Saturday; 2024-11-29 (day after Thanksgiving, 2024-11-28 closed) is an early-close SESSION, so it is the month-end session'}
+- {calendar_month: 2024-12, month_end_session: '2024-12-31', derivation: '2024-12-31 is Tuesday, a session (2024-12-25 is the Christmas closure)'}
+- {calendar_month: 2023-06, month_end_session: '2023-06-30', derivation: '2023-06-30 is Friday, a session (Juneteenth 2023-06-19 closed)'}
+securities:
+- id: S001
+  tr: [100, 104, 106, 109, 112, 108, 115, 120, 120, 126, 130, 128, 190, 133]
+  tr_note: 'List position p (0-based) holds TR at month index m = p+1. No missing values. S001 has a large jump in m13 (Jan 2024): it is month t-1 for formation A, so A must skip it; B (t-1 = m14) has it inside the window.'
+- id: S002
+  tr: [160, 168, 172, 180, 200, 220, 209, 220, 231, 231, 242, 242, 250, 260]
+  tr_note: S002 has a 2-for-1 split in m6 (2023-06); TR is built from split-adjusted prices per [G p.8], see corporate_action_checks. No missing values.
+- id: S003
+  tr: [100, 110, 121, 121, 132, 126, 138, 150, 156, 156, 150, 168, 175, 172]
+  tr_note: S003 pays a cash dividend in m9 (2023-09); TR includes it per [G p.8], see corporate_action_checks. No missing values.
+corporate_action_checks:
+- id: split_S002_m6
+  security: S002
+  month_index: 6
+  calendar_month: 2023-06
+  type: split
+  inputs: {raw_close_prev_month_end: 100, split_ratio_new_per_old: 2, split_effective: '2023-06-14', raw_close_month_end: 55, shares_before: 1, dividends: 0}
+  expected_monthly_return: {fraction: 1/10, decimal: '0.1', decimal_is_exact: true}
+  expected_tr_step:
+    tr_prev: 200
+    tr_this: 220
+    factor: {fraction: 11/10, decimal: '1.1', decimal_is_exact: true}
+  derivation: split-adjusted month-end close on the pre-split basis = 55 x 2 = 110; r_6 = 110/100 - 1 = 1/10 = 0.1; TR_6 = TR_5 x (1 + r_6) = 200 x 11/10 = 220 [matches list position 5 of S002]. Equity is unchanged by a split (shares x2, price /2) [G p.8].
+  trap_unadjusted_return: {fraction: -9/20, decimal: '-0.45', decimal_is_exact: true}
+  trap_derivation: 'raw close ratio ignoring the split: 55/100 - 1 = -9/20 = -0.45, TR_6 would be 200 x 11/20 = 110 and every later TR would be halved: the factor (1 + signal) of any signal that spans the split is halved (see mutations.split_ignored_signal
+    in fixture 01 formations).'
+- id: dividend_S003_m9
+  security: S003
+  month_index: 9
+  calendar_month: 2023-09
+  type: cash_dividend
+  inputs: {raw_close_prev_month_end: 50, cash_dividend_per_share: 1, ex_date: '2023-09-14', raw_close_month_end: 51, shares_unchanged: true, splits: 0}
+  expected_monthly_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  expected_tr_step:
+    tr_prev: 150
+    tr_this: 156
+    factor: {fraction: 26/25, decimal: '1.04', decimal_is_exact: true}
+  derivation: r_9 = (P_end + D)/P_start - 1 = (51 + 1)/50 - 1 = 52/50 - 1 = 1/25 = 0.04 [G p.8, share count unchanged]; TR_9 = 150 x 26/25 = 156 [matches list position 8 of S003].
+  trap_price_only_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  trap_derivation: 'price-only return (dividend dropped): 51/50 - 1 = 1/50 = 0.02, TR_9 would be 150 x 51/50 = 153 and all later TR scaled by 51/52. A dividend-adjusted close series must NOT additionally have D added (double count, [G p.8]; see WP3 fixture
+    13).'
+formations:
+- id: A
+  formation_session: '2024-01-31'
+  formation_note: close of the last NYSE session of 2024-01 (month t-1 = m13); targets would execute at the open of the next NYSE session
+  holding_month_t: 2024-02
+  index_map: {t: 14, t_minus_1: 13, t_minus_2: 12, t_minus_12: 2, t_minus_13: 1}
+  tr_values_used_by_signal: TR_1..TR_12 (12 month-end values, m1..m12); TR_13 (m13) is known at the formation close but deliberately unused
+  expected:
+  - security: S001
+    validity_rule: ALL_11_RETURNS_VALID
+    eligible: true
+    window_returns:
+    - offset: -12
+      month_index: 2
+      calendar_month: 2023-02
+      r: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+      derivation: r_2 = TR_2/TR_1 - 1 = 104/100 - 1 = 1/25 (=0.04)
+    - offset: -11
+      month_index: 3
+      calendar_month: 2023-03
+      r: {fraction: 1/52, decimal: '0.0192307692307692', decimal_is_exact: false}
+      derivation: r_3 = TR_3/TR_2 - 1 = 106/104 - 1 = 1/52 (~0.0192307692307692)
+    - offset: -10
+      month_index: 4
+      calendar_month: 2023-04
+      r: {fraction: 3/106, decimal: '0.0283018867924528', decimal_is_exact: false}
+      derivation: r_4 = TR_4/TR_3 - 1 = 109/106 - 1 = 3/106 (~0.0283018867924528)
+    - offset: -9
+      month_index: 5
+      calendar_month: 2023-05
+      r: {fraction: 3/109, decimal: '0.0275229357798165', decimal_is_exact: false}
+      derivation: r_5 = TR_5/TR_4 - 1 = 112/109 - 1 = 3/109 (~0.0275229357798165)
+    - offset: -8
+      month_index: 6
+      calendar_month: 2023-06
+      r: {fraction: -1/28, decimal: '-0.0357142857142857', decimal_is_exact: false}
+      derivation: r_6 = TR_6/TR_5 - 1 = 108/112 - 1 = -1/28 (~-0.0357142857142857)
+    - offset: -7
+      month_index: 7
+      calendar_month: 2023-07
+      r: {fraction: 7/108, decimal: '0.0648148148148148', decimal_is_exact: false}
+      derivation: r_7 = TR_7/TR_6 - 1 = 115/108 - 1 = 7/108 (~0.0648148148148148)
+    - offset: -6
+      month_index: 8
+      calendar_month: 2023-08
+      r: {fraction: 1/23, decimal: '0.0434782608695652', decimal_is_exact: false}
+      derivation: r_8 = TR_8/TR_7 - 1 = 120/115 - 1 = 1/23 (~0.0434782608695652)
+    - offset: -5
+      month_index: 9
+      calendar_month: 2023-09
+      r: {fraction: '0', decimal: '0', decimal_is_exact: true}
+      derivation: r_9 = TR_9/TR_8 - 1 = 120/120 - 1 = 0
+    - offset: -4
+      month_index: 10
+      calendar_month: 2023-10
+      r: {fraction: 1/20, decimal: '0.05', decimal_is_exact: true}
+      derivation: r_10 = TR_10/TR_9 - 1 = 126/120 - 1 = 1/20 (=0.05)
+    - offset: -3
+      month_index: 11
+      calendar_month: 2023-11
+      r: {fraction: 2/63, decimal: '0.0317460317460317', decimal_is_exact: false}
+      derivation: r_11 = TR_11/TR_10 - 1 = 130/126 - 1 = 2/63 (~0.0317460317460317)
+    - offset: -2
+      month_index: 12
+      calendar_month: 2023-12
+      r: {fraction: -1/65, decimal: '-0.0153846153846154', decimal_is_exact: false}
+      derivation: r_12 = TR_12/TR_11 - 1 = 128/130 - 1 = -1/65 (~-0.0153846153846154)
+    product_of_one_plus_r: {fraction: 32/25, decimal: '1.28', decimal_is_exact: true}
+    signal_product_minus_one: {fraction: 7/25, decimal: '0.28', decimal_is_exact: true}
+    signal_tr_ratio_identity: {fraction: 7/25, decimal: '0.28', decimal_is_exact: true}
+    signal: {fraction: 7/25, decimal: '0.28', decimal_is_exact: true}
+    derivation: signal = prod_(k=2)^(12) (1 + r_k) - 1 = 32/25 (=1.28) - 1 = 7/25 (=0.28); identity TR_12/TR_1 - 1 = 128/100 - 1 = 7/25 (=0.28); product and ratio agree exactly (telescoping). Month 13 (2024-01, the formation month) is excluded.
+    mutations:
+      wrong_window_t_minus_11_to_t_minus_1:
+        value: {fraction: 43/52, decimal: '0.826923076923077', decimal_is_exact: false}
+        derivation: 'skip month NOT skipped, window shifted forward: TR_13/TR_2 - 1 = 190/104 - 1 = 43/52 (~0.826923076923077)'
+      wrong_twelve_returns_t_minus_12_to_t_minus_1:
+        value: {fraction: 9/10, decimal: '0.9', decimal_is_exact: true}
+        derivation: '12 returns including the skipped month: TR_13/TR_1 - 1 = 190/100 - 1 = 9/10 (=0.9)'
+      wrong_window_t_minus_13_to_t_minus_3: {value: null, derivation: 'not computable from this fixture: needs TR_0 = TR_0 which is before month index 1 (only 14 month-ends are given); see formation B for this mutation'}
+  - security: S002
+    validity_rule: ALL_11_RETURNS_VALID
+    eligible: true
+    window_returns:
+    - offset: -12
+      month_index: 2
+      calendar_month: 2023-02
+      r: {fraction: 1/20, decimal: '0.05', decimal_is_exact: true}
+      derivation: r_2 = TR_2/TR_1 - 1 = 168/160 - 1 = 1/20 (=0.05)
+    - offset: -11
+      month_index: 3
+      calendar_month: 2023-03
+      r: {fraction: 1/42, decimal: '0.0238095238095238', decimal_is_exact: false}
+      derivation: r_3 = TR_3/TR_2 - 1 = 172/168 - 1 = 1/42 (~0.0238095238095238)
+    - offset: -10
+      month_index: 4
+      calendar_month: 2023-04
+      r: {fraction: 2/43, decimal: '0.0465116279069767', decimal_is_exact: false}
+      derivation: r_4 = TR_4/TR_3 - 1 = 180/172 - 1 = 2/43 (~0.0465116279069767)
+    - offset: -9
+      month_index: 5
+      calendar_month: 2023-05
+      r: {fraction: 1/9, decimal: '0.111111111111111', decimal_is_exact: false}
+      derivation: r_5 = TR_5/TR_4 - 1 = 200/180 - 1 = 1/9 (~0.111111111111111)
+    - offset: -8
+      month_index: 6
+      calendar_month: 2023-06
+      r: {fraction: 1/10, decimal: '0.1', decimal_is_exact: true}
+      derivation: r_6 = TR_6/TR_5 - 1 = 220/200 - 1 = 1/10 (=0.1)
+    - offset: -7
+      month_index: 7
+      calendar_month: 2023-07
+      r: {fraction: -1/20, decimal: '-0.05', decimal_is_exact: true}
+      derivation: r_7 = TR_7/TR_6 - 1 = 209/220 - 1 = -1/20 (=-0.05)
+    - offset: -6
+      month_index: 8
+      calendar_month: 2023-08
+      r: {fraction: 1/19, decimal: '0.0526315789473684', decimal_is_exact: false}
+      derivation: r_8 = TR_8/TR_7 - 1 = 220/209 - 1 = 1/19 (~0.0526315789473684)
+    - offset: -5
+      month_index: 9
+      calendar_month: 2023-09
+      r: {fraction: 1/20, decimal: '0.05', decimal_is_exact: true}
+      derivation: r_9 = TR_9/TR_8 - 1 = 231/220 - 1 = 1/20 (=0.05)
+    - offset: -4
+      month_index: 10
+      calendar_month: 2023-10
+      r: {fraction: '0', decimal: '0', decimal_is_exact: true}
+      derivation: r_10 = TR_10/TR_9 - 1 = 231/231 - 1 = 0
+    - offset: -3
+      month_index: 11
+      calendar_month: 2023-11
+      r: {fraction: 1/21, decimal: '0.0476190476190476', decimal_is_exact: false}
+      derivation: r_11 = TR_11/TR_10 - 1 = 242/231 - 1 = 1/21 (~0.0476190476190476)
+    - offset: -2
+      month_index: 12
+      calendar_month: 2023-12
+      r: {fraction: '0', decimal: '0', decimal_is_exact: true}
+      derivation: r_12 = TR_12/TR_11 - 1 = 242/242 - 1 = 0
+    product_of_one_plus_r: {fraction: 121/80, decimal: '1.5125', decimal_is_exact: true}
+    signal_product_minus_one: {fraction: 41/80, decimal: '0.5125', decimal_is_exact: true}
+    signal_tr_ratio_identity: {fraction: 41/80, decimal: '0.5125', decimal_is_exact: true}
+    signal: {fraction: 41/80, decimal: '0.5125', decimal_is_exact: true}
+    derivation: signal = prod_(k=2)^(12) (1 + r_k) - 1 = 121/80 (=1.5125) - 1 = 41/80 (=0.5125); identity TR_12/TR_1 - 1 = 242/160 - 1 = 41/80 (=0.5125); product and ratio agree exactly (telescoping). Month 13 (2024-01, the formation month) is excluded.
+    mutations:
+      wrong_window_t_minus_11_to_t_minus_1:
+        value: {fraction: 41/84, decimal: '0.488095238095238', decimal_is_exact: false}
+        derivation: 'skip month NOT skipped, window shifted forward: TR_13/TR_2 - 1 = 250/168 - 1 = 41/84 (~0.488095238095238)'
+      wrong_twelve_returns_t_minus_12_to_t_minus_1:
+        value: {fraction: 9/16, decimal: '0.5625', decimal_is_exact: true}
+        derivation: '12 returns including the skipped month: TR_13/TR_1 - 1 = 250/160 - 1 = 9/16 (=0.5625)'
+      wrong_window_t_minus_13_to_t_minus_3: {value: null, derivation: 'not computable from this fixture: needs TR_0 = TR_0 which is before month index 1 (only 14 month-ends are given); see formation B for this mutation'}
+      split_ignored_signal:
+        value: {fraction: -39/160, decimal: '-0.24375', decimal_is_exact: true}
+        derivation: 'TR halved from m6 on (raw price ratio across the split, trap): TR''_12 = 242 x 1/2; TR''_1 = 160 x 1; ratio - 1 = -39/160 (=-0.24375) (correct = 41/80 (=0.5125))'
+  - security: S003
+    validity_rule: ALL_11_RETURNS_VALID
+    eligible: true
+    window_returns:
+    - offset: -12
+      month_index: 2
+      calendar_month: 2023-02
+      r: {fraction: 1/10, decimal: '0.1', decimal_is_exact: true}
+      derivation: r_2 = TR_2/TR_1 - 1 = 110/100 - 1 = 1/10 (=0.1)
+    - offset: -11
+      month_index: 3
+      calendar_month: 2023-03
+      r: {fraction: 1/10, decimal: '0.1', decimal_is_exact: true}
+      derivation: r_3 = TR_3/TR_2 - 1 = 121/110 - 1 = 1/10 (=0.1)
+    - offset: -10
+      month_index: 4
+      calendar_month: 2023-04
+      r: {fraction: '0', decimal: '0', decimal_is_exact: true}
+      derivation: r_4 = TR_4/TR_3 - 1 = 121/121 - 1 = 0
+    - offset: -9
+      month_index: 5
+      calendar_month: 2023-05
+      r: {fraction: 1/11, decimal: '0.0909090909090909', decimal_is_exact: false}
+      derivation: r_5 = TR_5/TR_4 - 1 = 132/121 - 1 = 1/11 (~0.0909090909090909)
+    - offset: -8
+      month_index: 6
+      calendar_month: 2023-06
+      r: {fraction: -1/22, decimal: '-0.0454545454545455', decimal_is_exact: false}
+      derivation: r_6 = TR_6/TR_5 - 1 = 126/132 - 1 = -1/22 (~-0.0454545454545455)
+    - offset: -7
+      month_index: 7
+      calendar_month: 2023-07
+      r: {fraction: 2/21, decimal: '0.0952380952380952', decimal_is_exact: false}
+      derivation: r_7 = TR_7/TR_6 - 1 = 138/126 - 1 = 2/21 (~0.0952380952380952)
+    - offset: -6
+      month_index: 8
+      calendar_month: 2023-08
+      r: {fraction: 2/23, decimal: '0.0869565217391304', decimal_is_exact: false}
+      derivation: r_8 = TR_8/TR_7 - 1 = 150/138 - 1 = 2/23 (~0.0869565217391304)
+    - offset: -5
+      month_index: 9
+      calendar_month: 2023-09
+      r: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+      derivation: r_9 = TR_9/TR_8 - 1 = 156/150 - 1 = 1/25 (=0.04)
+    - offset: -4
+      month_index: 10
+      calendar_month: 2023-10
+      r: {fraction: '0', decimal: '0', decimal_is_exact: true}
+      derivation: r_10 = TR_10/TR_9 - 1 = 156/156 - 1 = 0
+    - offset: -3
+      month_index: 11
+      calendar_month: 2023-11
+      r: {fraction: -1/26, decimal: '-0.0384615384615385', decimal_is_exact: false}
+      derivation: r_11 = TR_11/TR_10 - 1 = 150/156 - 1 = -1/26 (~-0.0384615384615385)
+    - offset: -2
+      month_index: 12
+      calendar_month: 2023-12
+      r: {fraction: 3/25, decimal: '0.12', decimal_is_exact: true}
+      derivation: r_12 = TR_12/TR_11 - 1 = 168/150 - 1 = 3/25 (=0.12)
+    product_of_one_plus_r: {fraction: 42/25, decimal: '1.68', decimal_is_exact: true}
+    signal_product_minus_one: {fraction: 17/25, decimal: '0.68', decimal_is_exact: true}
+    signal_tr_ratio_identity: {fraction: 17/25, decimal: '0.68', decimal_is_exact: true}
+    signal: {fraction: 17/25, decimal: '0.68', decimal_is_exact: true}
+    derivation: signal = prod_(k=2)^(12) (1 + r_k) - 1 = 42/25 (=1.68) - 1 = 17/25 (=0.68); identity TR_12/TR_1 - 1 = 168/100 - 1 = 17/25 (=0.68); product and ratio agree exactly (telescoping). Month 13 (2024-01, the formation month) is excluded.
+    mutations:
+      wrong_window_t_minus_11_to_t_minus_1:
+        value: {fraction: 13/22, decimal: '0.590909090909091', decimal_is_exact: false}
+        derivation: 'skip month NOT skipped, window shifted forward: TR_13/TR_2 - 1 = 175/110 - 1 = 13/22 (~0.590909090909091)'
+      wrong_twelve_returns_t_minus_12_to_t_minus_1:
+        value: {fraction: 3/4, decimal: '0.75', decimal_is_exact: true}
+        derivation: '12 returns including the skipped month: TR_13/TR_1 - 1 = 175/100 - 1 = 3/4 (=0.75)'
+      wrong_window_t_minus_13_to_t_minus_3: {value: null, derivation: 'not computable from this fixture: needs TR_0 = TR_0 which is before month index 1 (only 14 month-ends are given); see formation B for this mutation'}
+      dividend_dropped_signal:
+        value: {fraction: 421/650, decimal: '0.647692307692308', decimal_is_exact: false}
+        derivation: 'TR scaled by 51/52 from m9 on (dividend dropped, trap): TR''_12 = 168 x 51/52; TR''_1 = 100; ratio - 1 = 421/650 (~0.647692307692308) (correct = 17/25 (=0.68))'
+  ranking_descending_signal_correct:
+    order: [S003, S002, S001]
+    derivation: 'sort by (-signal, id): S003 17/25 (=0.68), S002 41/80 (=0.5125), S001 7/25 (=0.28)'
+  ranking_with_wrong_window_t_minus_11_to_t_minus_1:
+    order: [S001, S003, S002]
+    differs_from_correct: true
+    derivation: 'sort by (-wrong signal, id): S001 43/52 (~0.826923076923077), S003 13/22 (~0.590909090909091), S002 41/84 (~0.488095238095238)'
+- id: B
+  formation_session: '2024-02-29'
+  formation_note: close of the last NYSE session of 2024-02 (month t-1 = m14); targets would execute at the open of the next NYSE session
+  holding_month_t: 2024-03
+  index_map: {t: 15, t_minus_1: 14, t_minus_2: 13, t_minus_12: 3, t_minus_13: 2}
+  tr_values_used_by_signal: TR_2..TR_13 (12 month-end values, m2..m13); TR_14 (m14) is known at the formation close but deliberately unused
+  expected:
+  - security: S001
+    validity_rule: ALL_11_RETURNS_VALID
+    eligible: true
+    window_returns:
+    - offset: -12
+      month_index: 3
+      calendar_month: 2023-03
+      r: {fraction: 1/52, decimal: '0.0192307692307692', decimal_is_exact: false}
+      derivation: r_3 = TR_3/TR_2 - 1 = 106/104 - 1 = 1/52 (~0.0192307692307692)
+    - offset: -11
+      month_index: 4
+      calendar_month: 2023-04
+      r: {fraction: 3/106, decimal: '0.0283018867924528', decimal_is_exact: false}
+      derivation: r_4 = TR_4/TR_3 - 1 = 109/106 - 1 = 3/106 (~0.0283018867924528)
+    - offset: -10
+      month_index: 5
+      calendar_month: 2023-05
+      r: {fraction: 3/109, decimal: '0.0275229357798165', decimal_is_exact: false}
+      derivation: r_5 = TR_5/TR_4 - 1 = 112/109 - 1 = 3/109 (~0.0275229357798165)
+    - offset: -9
+      month_index: 6
+      calendar_month: 2023-06
+      r: {fraction: -1/28, decimal: '-0.0357142857142857', decimal_is_exact: false}
+      derivation: r_6 = TR_6/TR_5 - 1 = 108/112 - 1 = -1/28 (~-0.0357142857142857)
+    - offset: -8
+      month_index: 7
+      calendar_month: 2023-07
+      r: {fraction: 7/108, decimal: '0.0648148148148148', decimal_is_exact: false}
+      derivation: r_7 = TR_7/TR_6 - 1 = 115/108 - 1 = 7/108 (~0.0648148148148148)
+    - offset: -7
+      month_index: 8
+      calendar_month: 2023-08
+      r: {fraction: 1/23, decimal: '0.0434782608695652', decimal_is_exact: false}
+      derivation: r_8 = TR_8/TR_7 - 1 = 120/115 - 1 = 1/23 (~0.0434782608695652)
+    - offset: -6
+      month_index: 9
+      calendar_month: 2023-09
+      r: {fraction: '0', decimal: '0', decimal_is_exact: true}
+      derivation: r_9 = TR_9/TR_8 - 1 = 120/120 - 1 = 0
+    - offset: -5
+      month_index: 10
+      calendar_month: 2023-10
+      r: {fraction: 1/20, decimal: '0.05', decimal_is_exact: true}
+      derivation: r_10 = TR_10/TR_9 - 1 = 126/120 - 1 = 1/20 (=0.05)
+    - offset: -4
+      month_index: 11
+      calendar_month: 2023-11
+      r: {fraction: 2/63, decimal: '0.0317460317460317', decimal_is_exact: false}
+      derivation: r_11 = TR_11/TR_10 - 1 = 130/126 - 1 = 2/63 (~0.0317460317460317)
+    - offset: -3
+      month_index: 12
+      calendar_month: 2023-12
+      r: {fraction: -1/65, decimal: '-0.0153846153846154', decimal_is_exact: false}
+      derivation: r_12 = TR_12/TR_11 - 1 = 128/130 - 1 = -1/65 (~-0.0153846153846154)
+    - offset: -2
+      month_index: 13
+      calendar_month: 2024-01
+      r: {fraction: 31/64, decimal: '0.484375', decimal_is_exact: true}
+      derivation: r_13 = TR_13/TR_12 - 1 = 190/128 - 1 = 31/64 (=0.484375)
+    product_of_one_plus_r: {fraction: 95/52, decimal: '1.82692307692308', decimal_is_exact: false}
+    signal_product_minus_one: {fraction: 43/52, decimal: '0.826923076923077', decimal_is_exact: false}
+    signal_tr_ratio_identity: {fraction: 43/52, decimal: '0.826923076923077', decimal_is_exact: false}
+    signal: {fraction: 43/52, decimal: '0.826923076923077', decimal_is_exact: false}
+    derivation: signal = prod_(k=3)^(13) (1 + r_k) - 1 = 95/52 (~1.82692307692308) - 1 = 43/52 (~0.826923076923077); identity TR_13/TR_2 - 1 = 190/104 - 1 = 43/52 (~0.826923076923077); product and ratio agree exactly (telescoping). Month 14 (2024-02, the
+      formation month) is excluded.
+    mutations:
+      wrong_window_t_minus_11_to_t_minus_1:
+        value: {fraction: 27/106, decimal: '0.254716981132075', decimal_is_exact: false}
+        derivation: 'skip month NOT skipped, window shifted forward: TR_14/TR_3 - 1 = 133/106 - 1 = 27/106 (~0.254716981132075)'
+      wrong_twelve_returns_t_minus_12_to_t_minus_1:
+        value: {fraction: 29/104, decimal: '0.278846153846154', decimal_is_exact: false}
+        derivation: '12 returns including the skipped month: TR_14/TR_2 - 1 = 133/104 - 1 = 29/104 (~0.278846153846154)'
+      wrong_window_t_minus_13_to_t_minus_3:
+        value: {fraction: 7/25, decimal: '0.28', decimal_is_exact: true}
+        derivation: 'window lagged one month (returns t-13..t-3): TR_12/TR_1 - 1 = 128/100 - 1 = 7/25 (=0.28)'
+  - security: S002
+    validity_rule: ALL_11_RETURNS_VALID
+    eligible: true
+    window_returns:
+    - offset: -12
+      month_index: 3
+      calendar_month: 2023-03
+      r: {fraction: 1/42, decimal: '0.0238095238095238', decimal_is_exact: false}
+      derivation: r_3 = TR_3/TR_2 - 1 = 172/168 - 1 = 1/42 (~0.0238095238095238)
+    - offset: -11
+      month_index: 4
+      calendar_month: 2023-04
+      r: {fraction: 2/43, decimal: '0.0465116279069767', decimal_is_exact: false}
+      derivation: r_4 = TR_4/TR_3 - 1 = 180/172 - 1 = 2/43 (~0.0465116279069767)
+    - offset: -10
+      month_index: 5
+      calendar_month: 2023-05
+      r: {fraction: 1/9, decimal: '0.111111111111111', decimal_is_exact: false}
+      derivation: r_5 = TR_5/TR_4 - 1 = 200/180 - 1 = 1/9 (~0.111111111111111)
+    - offset: -9
+      month_index: 6
+      calendar_month: 2023-06
+      r: {fraction: 1/10, decimal: '0.1', decimal_is_exact: true}
+      derivation: r_6 = TR_6/TR_5 - 1 = 220/200 - 1 = 1/10 (=0.1)
+    - offset: -8
+      month_index: 7
+      calendar_month: 2023-07
+      r: {fraction: -1/20, decimal: '-0.05', decimal_is_exact: true}
+      derivation: r_7 = TR_7/TR_6 - 1 = 209/220 - 1 = -1/20 (=-0.05)
+    - offset: -7
+      month_index: 8
+      calendar_month: 2023-08
+      r: {fraction: 1/19, decimal: '0.0526315789473684', decimal_is_exact: false}
+      derivation: r_8 = TR_8/TR_7 - 1 = 220/209 - 1 = 1/19 (~0.0526315789473684)
+    - offset: -6
+      month_index: 9
+      calendar_month: 2023-09
+      r: {fraction: 1/20, decimal: '0.05', decimal_is_exact: true}
+      derivation: r_9 = TR_9/TR_8 - 1 = 231/220 - 1 = 1/20 (=0.05)
+    - offset: -5
+      month_index: 10
+      calendar_month: 2023-10
+      r: {fraction: '0', decimal: '0', decimal_is_exact: true}
+      derivation: r_10 = TR_10/TR_9 - 1 = 231/231 - 1 = 0
+    - offset: -4
+      month_index: 11
+      calendar_month: 2023-11
+      r: {fraction: 1/21, decimal: '0.0476190476190476', decimal_is_exact: false}
+      derivation: r_11 = TR_11/TR_10 - 1 = 242/231 - 1 = 1/21 (~0.0476190476190476)
+    - offset: -3
+      month_index: 12
+      calendar_month: 2023-12
+      r: {fraction: '0', decimal: '0', decimal_is_exact: true}
+      derivation: r_12 = TR_12/TR_11 - 1 = 242/242 - 1 = 0
+    - offset: -2
+      month_index: 13
+      calendar_month: 2024-01
+      r: {fraction: 4/121, decimal: '0.0330578512396694', decimal_is_exact: false}
+      derivation: r_13 = TR_13/TR_12 - 1 = 250/242 - 1 = 4/121 (~0.0330578512396694)
+    product_of_one_plus_r: {fraction: 125/84, decimal: '1.48809523809524', decimal_is_exact: false}
+    signal_product_minus_one: {fraction: 41/84, decimal: '0.488095238095238', decimal_is_exact: false}
+    signal_tr_ratio_identity: {fraction: 41/84, decimal: '0.488095238095238', decimal_is_exact: false}
+    signal: {fraction: 41/84, decimal: '0.488095238095238', decimal_is_exact: false}
+    derivation: signal = prod_(k=3)^(13) (1 + r_k) - 1 = 125/84 (~1.48809523809524) - 1 = 41/84 (~0.488095238095238); identity TR_13/TR_2 - 1 = 250/168 - 1 = 41/84 (~0.488095238095238); product and ratio agree exactly (telescoping). Month 14 (2024-02,
+      the formation month) is excluded.
+    mutations:
+      wrong_window_t_minus_11_to_t_minus_1:
+        value: {fraction: 22/43, decimal: '0.511627906976744', decimal_is_exact: false}
+        derivation: 'skip month NOT skipped, window shifted forward: TR_14/TR_3 - 1 = 260/172 - 1 = 22/43 (~0.511627906976744)'
+      wrong_twelve_returns_t_minus_12_to_t_minus_1:
+        value: {fraction: 23/42, decimal: '0.547619047619048', decimal_is_exact: false}
+        derivation: '12 returns including the skipped month: TR_14/TR_2 - 1 = 260/168 - 1 = 23/42 (~0.547619047619048)'
+      wrong_window_t_minus_13_to_t_minus_3:
+        value: {fraction: 41/80, decimal: '0.5125', decimal_is_exact: true}
+        derivation: 'window lagged one month (returns t-13..t-3): TR_12/TR_1 - 1 = 242/160 - 1 = 41/80 (=0.5125)'
+      split_ignored_signal:
+        value: {fraction: -43/168, decimal: '-0.255952380952381', decimal_is_exact: false}
+        derivation: 'TR halved from m6 on (raw price ratio across the split, trap): TR''_13 = 250 x 1/2; TR''_2 = 168 x 1; ratio - 1 = -43/168 (~-0.255952380952381) (correct = 41/84 (~0.488095238095238))'
+  - security: S003
+    validity_rule: ALL_11_RETURNS_VALID
+    eligible: true
+    window_returns:
+    - offset: -12
+      month_index: 3
+      calendar_month: 2023-03
+      r: {fraction: 1/10, decimal: '0.1', decimal_is_exact: true}
+      derivation: r_3 = TR_3/TR_2 - 1 = 121/110 - 1 = 1/10 (=0.1)
+    - offset: -11
+      month_index: 4
+      calendar_month: 2023-04
+      r: {fraction: '0', decimal: '0', decimal_is_exact: true}
+      derivation: r_4 = TR_4/TR_3 - 1 = 121/121 - 1 = 0
+    - offset: -10
+      month_index: 5
+      calendar_month: 2023-05
+      r: {fraction: 1/11, decimal: '0.0909090909090909', decimal_is_exact: false}
+      derivation: r_5 = TR_5/TR_4 - 1 = 132/121 - 1 = 1/11 (~0.0909090909090909)
+    - offset: -9
+      month_index: 6
+      calendar_month: 2023-06
+      r: {fraction: -1/22, decimal: '-0.0454545454545455', decimal_is_exact: false}
+      derivation: r_6 = TR_6/TR_5 - 1 = 126/132 - 1 = -1/22 (~-0.0454545454545455)
+    - offset: -8
+      month_index: 7
+      calendar_month: 2023-07
+      r: {fraction: 2/21, decimal: '0.0952380952380952', decimal_is_exact: false}
+      derivation: r_7 = TR_7/TR_6 - 1 = 138/126 - 1 = 2/21 (~0.0952380952380952)
+    - offset: -7
+      month_index: 8
+      calendar_month: 2023-08
+      r: {fraction: 2/23, decimal: '0.0869565217391304', decimal_is_exact: false}
+      derivation: r_8 = TR_8/TR_7 - 1 = 150/138 - 1 = 2/23 (~0.0869565217391304)
+    - offset: -6
+      month_index: 9
+      calendar_month: 2023-09
+      r: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+      derivation: r_9 = TR_9/TR_8 - 1 = 156/150 - 1 = 1/25 (=0.04)
+    - offset: -5
+      month_index: 10
+      calendar_month: 2023-10
+      r: {fraction: '0', decimal: '0', decimal_is_exact: true}
+      derivation: r_10 = TR_10/TR_9 - 1 = 156/156 - 1 = 0
+    - offset: -4
+      month_index: 11
+      calendar_month: 2023-11
+      r: {fraction: -1/26, decimal: '-0.0384615384615385', decimal_is_exact: false}
+      derivation: r_11 = TR_11/TR_10 - 1 = 150/156 - 1 = -1/26 (~-0.0384615384615385)
+    - offset: -3
+      month_index: 12
+      calendar_month: 2023-12
+      r: {fraction: 3/25, decimal: '0.12', decimal_is_exact: true}
+      derivation: r_12 = TR_12/TR_11 - 1 = 168/150 - 1 = 3/25 (=0.12)
+    - offset: -2
+      month_index: 13
+      calendar_month: 2024-01
+      r: {fraction: 1/24, decimal: '0.0416666666666667', decimal_is_exact: false}
+      derivation: r_13 = TR_13/TR_12 - 1 = 175/168 - 1 = 1/24 (~0.0416666666666667)
+    product_of_one_plus_r: {fraction: 35/22, decimal: '1.59090909090909', decimal_is_exact: false}
+    signal_product_minus_one: {fraction: 13/22, decimal: '0.590909090909091', decimal_is_exact: false}
+    signal_tr_ratio_identity: {fraction: 13/22, decimal: '0.590909090909091', decimal_is_exact: false}
+    signal: {fraction: 13/22, decimal: '0.590909090909091', decimal_is_exact: false}
+    derivation: signal = prod_(k=3)^(13) (1 + r_k) - 1 = 35/22 (~1.59090909090909) - 1 = 13/22 (~0.590909090909091); identity TR_13/TR_2 - 1 = 175/110 - 1 = 13/22 (~0.590909090909091); product and ratio agree exactly (telescoping). Month 14 (2024-02, the
+      formation month) is excluded.
+    mutations:
+      wrong_window_t_minus_11_to_t_minus_1:
+        value: {fraction: 51/121, decimal: '0.421487603305785', decimal_is_exact: false}
+        derivation: 'skip month NOT skipped, window shifted forward: TR_14/TR_3 - 1 = 172/121 - 1 = 51/121 (~0.421487603305785)'
+      wrong_twelve_returns_t_minus_12_to_t_minus_1:
+        value: {fraction: 31/55, decimal: '0.563636363636364', decimal_is_exact: false}
+        derivation: '12 returns including the skipped month: TR_14/TR_2 - 1 = 172/110 - 1 = 31/55 (~0.563636363636364)'
+      wrong_window_t_minus_13_to_t_minus_3:
+        value: {fraction: 17/25, decimal: '0.68', decimal_is_exact: true}
+        derivation: 'window lagged one month (returns t-13..t-3): TR_12/TR_1 - 1 = 168/100 - 1 = 17/25 (=0.68)'
+      dividend_dropped_signal:
+        value: {fraction: 641/1144, decimal: '0.560314685314685', decimal_is_exact: false}
+        derivation: 'TR scaled by 51/52 from m9 on (dividend dropped, trap): TR''_13 = 175 x 51/52; TR''_2 = 110; ratio - 1 = 641/1144 (~0.560314685314685) (correct = 13/22 (~0.590909090909091))'
+  ranking_descending_signal_correct:
+    order: [S001, S003, S002]
+    derivation: 'sort by (-signal, id): S001 43/52 (~0.826923076923077), S003 13/22 (~0.590909090909091), S002 41/84 (~0.488095238095238)'
+  ranking_with_wrong_window_t_minus_11_to_t_minus_1:
+    order: [S002, S003, S001]
+    differs_from_correct: true
+    derivation: 'sort by (-wrong signal, id): S002 22/43 (~0.511627906976744), S003 51/121 (~0.421487603305785), S001 27/106 (~0.254716981132075)'

@@ -1,0 +1,1394 @@
+# WP9 hand-calculated fixture (equity momentum signal and diagnostic portfolio).
+# Independent oracle: written by the fixture author from [G] and specs/wp9_conventions.md only. Fictional securities and
+# synthetic numbers. Do not edit values by hand: a fixture changes only through a documented re-derivation.
+# Schema: tests/fixtures/hand/wp9/SCHEMA.md   Conventions: specs/wp9_conventions.md
+# Every computed number is {fraction, decimal, decimal_is_exact}: the EXACT value is the fraction; the decimal is a display
+# (exact when decimal_is_exact, otherwise rounded to 15 significant digits). Compare on the fraction.
+# CONDITIONAL ON SIGN-OFF: expected outputs depend on the PROPOSED DEFAULTS named in `conditional_on` (not yet approved).
+# Fixture 05: two formation dates, N = 100, hand-checked rankings.
+schema_version: 1
+fixture: wp9/05_two_dates_manual
+guide_refs: [G p.9, G p.10, G p.33]
+conventions_used: [M01, M03, M05, M06, M07, M08]
+conditional_on: [P3 validity ALL_11_RETURNS_VALID (sign-off (e)); all 100 names are fully valid so the result is rule-independent, 'P4 leg size floor(0.2 N): N = 100 gives k = 20 under floor, round and ceil', 'P5 tie-break ascending stable ID, one global
+    descending order']
+description: 'Hand-checked rankings for TWO formation dates [G p.10]: A (close of 2024-01-31, t-1 = m13) and B (close of 2024-02-29, t-1 = m14). Eight hand-designed named securities S001..S008 plus 92 filler names S009..S100 expanded to N = 100. Filler
+  j = id number - 8 (1..92) has TR = 200 for m1..m11, TR_12 = 154 + j, TR_13 = TR_14 = 247 - j, so its A signal is (j - 46)/200 and its B signal is (47 - j)/200 (reversed order between the dates). The named names probe the skipped month (S002, S005), the
+  month dropping out of the window (S003), and ties with fillers (S007, S008, plus 3-way tie at 0 at A: S002, S005, S054 and a tie at 0 at B: S003, S055).'
+filler_rule: {ids: 'S009..S100, j = n - 8', tr: '[200 x 11 (m1..m11), 154 + j, 247 - j, 247 - j]', signal_A: TR_12/TR_1 - 1 = (154 + j)/200 - 1 = (j - 46)/200, signal_B: TR_13/TR_2 - 1 = (247 - j)/200 - 1 = (47 - j)/200}
+validity_rule_param: ALL_11_RETURNS_VALID
+month_ends:
+- {m: 1, calendar_month: 2023-01, month_end_session: '2023-01-31'}
+- {m: 2, calendar_month: 2023-02, month_end_session: '2023-02-28'}
+- {m: 3, calendar_month: 2023-03, month_end_session: '2023-03-31'}
+- {m: 4, calendar_month: 2023-04, month_end_session: '2023-04-28'}
+- {m: 5, calendar_month: 2023-05, month_end_session: '2023-05-31'}
+- {m: 6, calendar_month: 2023-06, month_end_session: '2023-06-30'}
+- {m: 7, calendar_month: 2023-07, month_end_session: '2023-07-31'}
+- {m: 8, calendar_month: 2023-08, month_end_session: '2023-08-31'}
+- {m: 9, calendar_month: 2023-09, month_end_session: '2023-09-29'}
+- {m: 10, calendar_month: 2023-10, month_end_session: '2023-10-31'}
+- {m: 11, calendar_month: 2023-11, month_end_session: '2023-11-30'}
+- {m: 12, calendar_month: 2023-12, month_end_session: '2023-12-29'}
+- {m: 13, calendar_month: 2024-01, month_end_session: '2024-01-31'}
+- {m: 14, calendar_month: 2024-02, month_end_session: '2024-02-29'}
+securities:
+- id: S001
+  tr: [100, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200, 200, 200]
+- id: S002
+  tr: [100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 150, 150]
+- id: S003
+  tr: [100, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150]
+- id: S004
+  tr: [200, 190, 180, 170, 160, 150, 140, 130, 120, 110, 100, 100, 100, 100]
+- id: S005
+  tr: [100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 40, 40]
+- id: S006
+  tr: [100, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 148]
+- id: S007
+  tr: [100, 100, 102, 104, 106, 108, 110, 112, 114, 116, 118, 123, 110, 110]
+- id: S008
+  tr: [100, 100, 98, 96, 94, 92, 90, 88, 86, 84, 82, 85, 80, 80]
+- id: S009
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 155, 246, 246]
+- id: S010
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 156, 245, 245]
+- id: S011
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 157, 244, 244]
+- id: S012
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 158, 243, 243]
+- id: S013
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 159, 242, 242]
+- id: S014
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 160, 241, 241]
+- id: S015
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 161, 240, 240]
+- id: S016
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 162, 239, 239]
+- id: S017
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 163, 238, 238]
+- id: S018
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 164, 237, 237]
+- id: S019
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 165, 236, 236]
+- id: S020
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 166, 235, 235]
+- id: S021
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 167, 234, 234]
+- id: S022
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 168, 233, 233]
+- id: S023
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 169, 232, 232]
+- id: S024
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 170, 231, 231]
+- id: S025
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 171, 230, 230]
+- id: S026
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 172, 229, 229]
+- id: S027
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 173, 228, 228]
+- id: S028
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 174, 227, 227]
+- id: S029
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 175, 226, 226]
+- id: S030
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 176, 225, 225]
+- id: S031
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 177, 224, 224]
+- id: S032
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 178, 223, 223]
+- id: S033
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 179, 222, 222]
+- id: S034
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 180, 221, 221]
+- id: S035
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 181, 220, 220]
+- id: S036
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 182, 219, 219]
+- id: S037
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 183, 218, 218]
+- id: S038
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 184, 217, 217]
+- id: S039
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 185, 216, 216]
+- id: S040
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 186, 215, 215]
+- id: S041
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 187, 214, 214]
+- id: S042
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 188, 213, 213]
+- id: S043
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 189, 212, 212]
+- id: S044
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 190, 211, 211]
+- id: S045
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 191, 210, 210]
+- id: S046
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 192, 209, 209]
+- id: S047
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 193, 208, 208]
+- id: S048
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 194, 207, 207]
+- id: S049
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 195, 206, 206]
+- id: S050
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 196, 205, 205]
+- id: S051
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 197, 204, 204]
+- id: S052
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 198, 203, 203]
+- id: S053
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 199, 202, 202]
+- id: S054
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 201, 201]
+- id: S055
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 201, 200, 200]
+- id: S056
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 202, 199, 199]
+- id: S057
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 203, 198, 198]
+- id: S058
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 204, 197, 197]
+- id: S059
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 205, 196, 196]
+- id: S060
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 206, 195, 195]
+- id: S061
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 207, 194, 194]
+- id: S062
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 208, 193, 193]
+- id: S063
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 209, 192, 192]
+- id: S064
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 210, 191, 191]
+- id: S065
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 211, 190, 190]
+- id: S066
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 212, 189, 189]
+- id: S067
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 213, 188, 188]
+- id: S068
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 214, 187, 187]
+- id: S069
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 215, 186, 186]
+- id: S070
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 216, 185, 185]
+- id: S071
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 217, 184, 184]
+- id: S072
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 218, 183, 183]
+- id: S073
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 219, 182, 182]
+- id: S074
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 220, 181, 181]
+- id: S075
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 221, 180, 180]
+- id: S076
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 222, 179, 179]
+- id: S077
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 223, 178, 178]
+- id: S078
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 224, 177, 177]
+- id: S079
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 225, 176, 176]
+- id: S080
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 226, 175, 175]
+- id: S081
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 227, 174, 174]
+- id: S082
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 228, 173, 173]
+- id: S083
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 229, 172, 172]
+- id: S084
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 230, 171, 171]
+- id: S085
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 231, 170, 170]
+- id: S086
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 232, 169, 169]
+- id: S087
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 233, 168, 168]
+- id: S088
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 234, 167, 167]
+- id: S089
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 235, 166, 166]
+- id: S090
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 236, 165, 165]
+- id: S091
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 237, 164, 164]
+- id: S092
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 238, 163, 163]
+- id: S093
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 239, 162, 162]
+- id: S094
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 240, 161, 161]
+- id: S095
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 241, 160, 160]
+- id: S096
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 242, 159, 159]
+- id: S097
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 243, 158, 158]
+- id: S098
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 244, 157, 157]
+- id: S099
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 245, 156, 156]
+- id: S100
+  tr: [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 246, 155, 155]
+formations:
+- id: A
+  formation_session: '2024-01-31'
+  index_map: {t: 14, t_minus_1: 13, t_minus_2: 12, t_minus_12: 2, t_minus_13: 1}
+  universe_count: 100
+  eligible_count: 100
+  fraction_excluded: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  derivation_counts: all 100 securities have all 14 month-end TR values, so all have 11 valid returns; N = 100; k = floor(0.2 x 100) = 20 (round and ceil also 20); 100 >= 100 and 20 >= 20 -> available
+  status: available
+  k: 20
+  named_signals:
+  - id: S001
+    note: steady riser (strongest winner at both dates)
+    signal: {fraction: '1', decimal: '1', decimal_is_exact: true}
+    position: 1
+    leg: winner
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: '1', decimal: '1', decimal_is_exact: true}
+    derivation: signal = TR_12/TR_1 - 1 = 200/100 - 1 = 1; shifted-window mutation TR_13/TR_2 - 1 = 200/100 - 1 = 1
+  - id: S002
+    note: 'flat for 11 months, jumps in m13: m13 is month t-1 for A (skipped, so A signal is 0) but inside the window for B (signal 1/2)'
+    signal: {fraction: '0', decimal: '0', decimal_is_exact: true}
+    position: 51
+    leg: middle
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: 1/2, decimal: '0.5', decimal_is_exact: true}
+    derivation: signal = TR_12/TR_1 - 1 = 100/100 - 1 = 0; shifted-window mutation TR_13/TR_2 - 1 = 150/100 - 1 = 1/2 (=0.5)
+  - id: S003
+    note: 'jumps in m2 then flat: m2 is inside the window for A (signal 1/2) and drops out for B (m2 is t-13''s return base: r_2 is NOT in B''s window r_3..r_13, signal 0)'
+    signal: {fraction: 1/2, decimal: '0.5', decimal_is_exact: true}
+    position: 2
+    leg: winner
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: '0', decimal: '0', decimal_is_exact: true}
+    derivation: signal = TR_12/TR_1 - 1 = 150/100 - 1 = 1/2 (=0.5); shifted-window mutation TR_13/TR_2 - 1 = 150/150 - 1 = 0
+  - id: S004
+    note: steady decliner (strongest loser at A; non-decimal signal at B)
+    signal: {fraction: -1/2, decimal: '-0.5', decimal_is_exact: true}
+    position: 100
+    leg: loser
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: -9/19, decimal: '-0.473684210526316', decimal_is_exact: false}
+    derivation: signal = TR_12/TR_1 - 1 = 100/200 - 1 = -1/2 (=-0.5); shifted-window mutation TR_13/TR_2 - 1 = 100/190 - 1 = -9/19 (~-0.473684210526316)
+  - id: S005
+    note: 'flat then crashes in m13: skipped by A (signal 0), inside B''s window (signal -3/5)'
+    signal: {fraction: '0', decimal: '0', decimal_is_exact: true}
+    position: 52
+    leg: middle
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: -3/5, decimal: '-0.6', decimal_is_exact: true}
+    derivation: signal = TR_12/TR_1 - 1 = 100/100 - 1 = 0; shifted-window mutation TR_13/TR_2 - 1 = 40/100 - 1 = -3/5 (=-0.6)
+  - id: S006
+    note: moderate winner at both dates
+    signal: {fraction: 2/5, decimal: '0.4', decimal_is_exact: true}
+    position: 3
+    leg: winner
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: 11/25, decimal: '0.44', decimal_is_exact: true}
+    derivation: signal = TR_12/TR_1 - 1 = 140/100 - 1 = 2/5 (=0.4); shifted-window mutation TR_13/TR_2 - 1 = 144/100 - 1 = 11/25 (=0.44)
+  - id: S007
+    note: A signal 23/100 ties with filler S100; B signal 1/10 ties with filler S035
+    signal: {fraction: 23/100, decimal: '0.23', decimal_is_exact: true}
+    position: 4
+    leg: winner
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: 1/10, decimal: '0.1', decimal_is_exact: true}
+    derivation: signal = TR_12/TR_1 - 1 = 123/100 - 1 = 23/100 (=0.23); shifted-window mutation TR_13/TR_2 - 1 = 110/100 - 1 = 1/10 (=0.1)
+  - id: S008
+    note: A signal -3/20 ties with filler S024; B signal -1/5 ties with filler S095
+    signal: {fraction: -3/20, decimal: '-0.15', decimal_is_exact: true}
+    position: 83
+    leg: loser
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: -1/5, decimal: '-0.2', decimal_is_exact: true}
+    derivation: signal = TR_12/TR_1 - 1 = 85/100 - 1 = -3/20 (=-0.15); shifted-window mutation TR_13/TR_2 - 1 = 80/100 - 1 = -1/5 (=-0.2)
+  ranking:
+  - pos: 1
+    id: S001
+    signal: {fraction: '1', decimal: '1', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 200/100 - 1 = 1; pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 0 + 0 = 1'
+  - pos: 2
+    id: S003
+    signal: {fraction: 1/2, decimal: '0.5', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 150/100 - 1 = 1/2 (=0.5); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 1 + 0 = 2'
+  - pos: 3
+    id: S006
+    signal: {fraction: 2/5, decimal: '0.4', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 140/100 - 1 = 2/5 (=0.4); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 2 + 0 = 3'
+  - pos: 4
+    id: S007
+    signal: {fraction: 23/100, decimal: '0.23', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 123/100 - 1 = 23/100 (=0.23); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 3 + 0 = 4'
+  - pos: 5
+    id: S100
+    signal: {fraction: 23/100, decimal: '0.23', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 246/200 - 1 = 23/100 (=0.23); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 3 + 1 = 5'
+  - pos: 6
+    id: S099
+    signal: {fraction: 9/40, decimal: '0.225', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 245/200 - 1 = 9/40 (=0.225); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 5 + 0 = 6'
+  - pos: 7
+    id: S098
+    signal: {fraction: 11/50, decimal: '0.22', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 244/200 - 1 = 11/50 (=0.22); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 6 + 0 = 7'
+  - pos: 8
+    id: S097
+    signal: {fraction: 43/200, decimal: '0.215', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 243/200 - 1 = 43/200 (=0.215); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 7 + 0 = 8'
+  - pos: 9
+    id: S096
+    signal: {fraction: 21/100, decimal: '0.21', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 242/200 - 1 = 21/100 (=0.21); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 8 + 0 = 9'
+  - pos: 10
+    id: S095
+    signal: {fraction: 41/200, decimal: '0.205', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 241/200 - 1 = 41/200 (=0.205); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 9 + 0 = 10'
+  - pos: 11
+    id: S094
+    signal: {fraction: 1/5, decimal: '0.2', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 240/200 - 1 = 1/5 (=0.2); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 10 + 0 = 11'
+  - pos: 12
+    id: S093
+    signal: {fraction: 39/200, decimal: '0.195', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 239/200 - 1 = 39/200 (=0.195); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 11 + 0 = 12'
+  - pos: 13
+    id: S092
+    signal: {fraction: 19/100, decimal: '0.19', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 238/200 - 1 = 19/100 (=0.19); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 12 + 0 = 13'
+  - pos: 14
+    id: S091
+    signal: {fraction: 37/200, decimal: '0.185', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 237/200 - 1 = 37/200 (=0.185); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 13 + 0 = 14'
+  - pos: 15
+    id: S090
+    signal: {fraction: 9/50, decimal: '0.18', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 236/200 - 1 = 9/50 (=0.18); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 14 + 0 = 15'
+  - pos: 16
+    id: S089
+    signal: {fraction: 7/40, decimal: '0.175', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 235/200 - 1 = 7/40 (=0.175); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 15 + 0 = 16'
+  - pos: 17
+    id: S088
+    signal: {fraction: 17/100, decimal: '0.17', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 234/200 - 1 = 17/100 (=0.17); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 16 + 0 = 17'
+  - pos: 18
+    id: S087
+    signal: {fraction: 33/200, decimal: '0.165', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 233/200 - 1 = 33/200 (=0.165); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 17 + 0 = 18'
+  - pos: 19
+    id: S086
+    signal: {fraction: 4/25, decimal: '0.16', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 232/200 - 1 = 4/25 (=0.16); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 18 + 0 = 19'
+  - pos: 20
+    id: S085
+    signal: {fraction: 31/200, decimal: '0.155', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_12/TR_1 - 1 = 231/200 - 1 = 31/200 (=0.155); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 19 + 0 = 20'
+  - pos: 21
+    id: S084
+    signal: {fraction: 3/20, decimal: '0.15', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 230/200 - 1 = 3/20 (=0.15); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 20 + 0 = 21'
+  - pos: 22
+    id: S083
+    signal: {fraction: 29/200, decimal: '0.145', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 229/200 - 1 = 29/200 (=0.145); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 21 + 0 = 22'
+  - pos: 23
+    id: S082
+    signal: {fraction: 7/50, decimal: '0.14', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 228/200 - 1 = 7/50 (=0.14); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 22 + 0 = 23'
+  - pos: 24
+    id: S081
+    signal: {fraction: 27/200, decimal: '0.135', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 227/200 - 1 = 27/200 (=0.135); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 23 + 0 = 24'
+  - pos: 25
+    id: S080
+    signal: {fraction: 13/100, decimal: '0.13', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 226/200 - 1 = 13/100 (=0.13); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 24 + 0 = 25'
+  - pos: 26
+    id: S079
+    signal: {fraction: 1/8, decimal: '0.125', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 225/200 - 1 = 1/8 (=0.125); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 25 + 0 = 26'
+  - pos: 27
+    id: S078
+    signal: {fraction: 3/25, decimal: '0.12', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 224/200 - 1 = 3/25 (=0.12); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 26 + 0 = 27'
+  - pos: 28
+    id: S077
+    signal: {fraction: 23/200, decimal: '0.115', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 223/200 - 1 = 23/200 (=0.115); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 27 + 0 = 28'
+  - pos: 29
+    id: S076
+    signal: {fraction: 11/100, decimal: '0.11', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 222/200 - 1 = 11/100 (=0.11); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 28 + 0 = 29'
+  - pos: 30
+    id: S075
+    signal: {fraction: 21/200, decimal: '0.105', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 221/200 - 1 = 21/200 (=0.105); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 29 + 0 = 30'
+  - pos: 31
+    id: S074
+    signal: {fraction: 1/10, decimal: '0.1', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 220/200 - 1 = 1/10 (=0.1); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 30 + 0 = 31'
+  - pos: 32
+    id: S073
+    signal: {fraction: 19/200, decimal: '0.095', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 219/200 - 1 = 19/200 (=0.095); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 31 + 0 = 32'
+  - pos: 33
+    id: S072
+    signal: {fraction: 9/100, decimal: '0.09', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 218/200 - 1 = 9/100 (=0.09); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 32 + 0 = 33'
+  - pos: 34
+    id: S071
+    signal: {fraction: 17/200, decimal: '0.085', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 217/200 - 1 = 17/200 (=0.085); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 33 + 0 = 34'
+  - pos: 35
+    id: S070
+    signal: {fraction: 2/25, decimal: '0.08', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 216/200 - 1 = 2/25 (=0.08); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 34 + 0 = 35'
+  - pos: 36
+    id: S069
+    signal: {fraction: 3/40, decimal: '0.075', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 215/200 - 1 = 3/40 (=0.075); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 35 + 0 = 36'
+  - pos: 37
+    id: S068
+    signal: {fraction: 7/100, decimal: '0.07', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 214/200 - 1 = 7/100 (=0.07); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 36 + 0 = 37'
+  - pos: 38
+    id: S067
+    signal: {fraction: 13/200, decimal: '0.065', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 213/200 - 1 = 13/200 (=0.065); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 37 + 0 = 38'
+  - pos: 39
+    id: S066
+    signal: {fraction: 3/50, decimal: '0.06', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 212/200 - 1 = 3/50 (=0.06); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 38 + 0 = 39'
+  - pos: 40
+    id: S065
+    signal: {fraction: 11/200, decimal: '0.055', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 211/200 - 1 = 11/200 (=0.055); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 39 + 0 = 40'
+  - pos: 41
+    id: S064
+    signal: {fraction: 1/20, decimal: '0.05', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 210/200 - 1 = 1/20 (=0.05); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 40 + 0 = 41'
+  - pos: 42
+    id: S063
+    signal: {fraction: 9/200, decimal: '0.045', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 209/200 - 1 = 9/200 (=0.045); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 41 + 0 = 42'
+  - pos: 43
+    id: S062
+    signal: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 208/200 - 1 = 1/25 (=0.04); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 42 + 0 = 43'
+  - pos: 44
+    id: S061
+    signal: {fraction: 7/200, decimal: '0.035', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 207/200 - 1 = 7/200 (=0.035); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 43 + 0 = 44'
+  - pos: 45
+    id: S060
+    signal: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 206/200 - 1 = 3/100 (=0.03); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 44 + 0 = 45'
+  - pos: 46
+    id: S059
+    signal: {fraction: 1/40, decimal: '0.025', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 205/200 - 1 = 1/40 (=0.025); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 45 + 0 = 46'
+  - pos: 47
+    id: S058
+    signal: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 204/200 - 1 = 1/50 (=0.02); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 46 + 0 = 47'
+  - pos: 48
+    id: S057
+    signal: {fraction: 3/200, decimal: '0.015', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 203/200 - 1 = 3/200 (=0.015); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 47 + 0 = 48'
+  - pos: 49
+    id: S056
+    signal: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 202/200 - 1 = 1/100 (=0.01); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 48 + 0 = 49'
+  - pos: 50
+    id: S055
+    signal: {fraction: 1/200, decimal: '0.005', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 201/200 - 1 = 1/200 (=0.005); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 49 + 0 = 50'
+  - pos: 51
+    id: S002
+    signal: {fraction: '0', decimal: '0', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 100/100 - 1 = 0; pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 50 + 0 = 51'
+  - pos: 52
+    id: S005
+    signal: {fraction: '0', decimal: '0', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 100/100 - 1 = 0; pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 50 + 1 = 52'
+  - pos: 53
+    id: S054
+    signal: {fraction: '0', decimal: '0', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 200/200 - 1 = 0; pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 50 + 2 = 53'
+  - pos: 54
+    id: S053
+    signal: {fraction: -1/200, decimal: '-0.005', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 199/200 - 1 = -1/200 (=-0.005); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 53 + 0 = 54'
+  - pos: 55
+    id: S052
+    signal: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 198/200 - 1 = -1/100 (=-0.01); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 54 + 0 = 55'
+  - pos: 56
+    id: S051
+    signal: {fraction: -3/200, decimal: '-0.015', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 197/200 - 1 = -3/200 (=-0.015); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 55 + 0 = 56'
+  - pos: 57
+    id: S050
+    signal: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 196/200 - 1 = -1/50 (=-0.02); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 56 + 0 = 57'
+  - pos: 58
+    id: S049
+    signal: {fraction: -1/40, decimal: '-0.025', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 195/200 - 1 = -1/40 (=-0.025); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 57 + 0 = 58'
+  - pos: 59
+    id: S048
+    signal: {fraction: -3/100, decimal: '-0.03', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 194/200 - 1 = -3/100 (=-0.03); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 58 + 0 = 59'
+  - pos: 60
+    id: S047
+    signal: {fraction: -7/200, decimal: '-0.035', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 193/200 - 1 = -7/200 (=-0.035); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 59 + 0 = 60'
+  - pos: 61
+    id: S046
+    signal: {fraction: -1/25, decimal: '-0.04', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 192/200 - 1 = -1/25 (=-0.04); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 60 + 0 = 61'
+  - pos: 62
+    id: S045
+    signal: {fraction: -9/200, decimal: '-0.045', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 191/200 - 1 = -9/200 (=-0.045); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 61 + 0 = 62'
+  - pos: 63
+    id: S044
+    signal: {fraction: -1/20, decimal: '-0.05', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 190/200 - 1 = -1/20 (=-0.05); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 62 + 0 = 63'
+  - pos: 64
+    id: S043
+    signal: {fraction: -11/200, decimal: '-0.055', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 189/200 - 1 = -11/200 (=-0.055); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 63 + 0 = 64'
+  - pos: 65
+    id: S042
+    signal: {fraction: -3/50, decimal: '-0.06', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 188/200 - 1 = -3/50 (=-0.06); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 64 + 0 = 65'
+  - pos: 66
+    id: S041
+    signal: {fraction: -13/200, decimal: '-0.065', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 187/200 - 1 = -13/200 (=-0.065); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 65 + 0 = 66'
+  - pos: 67
+    id: S040
+    signal: {fraction: -7/100, decimal: '-0.07', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 186/200 - 1 = -7/100 (=-0.07); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 66 + 0 = 67'
+  - pos: 68
+    id: S039
+    signal: {fraction: -3/40, decimal: '-0.075', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 185/200 - 1 = -3/40 (=-0.075); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 67 + 0 = 68'
+  - pos: 69
+    id: S038
+    signal: {fraction: -2/25, decimal: '-0.08', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 184/200 - 1 = -2/25 (=-0.08); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 68 + 0 = 69'
+  - pos: 70
+    id: S037
+    signal: {fraction: -17/200, decimal: '-0.085', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 183/200 - 1 = -17/200 (=-0.085); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 69 + 0 = 70'
+  - pos: 71
+    id: S036
+    signal: {fraction: -9/100, decimal: '-0.09', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 182/200 - 1 = -9/100 (=-0.09); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 70 + 0 = 71'
+  - pos: 72
+    id: S035
+    signal: {fraction: -19/200, decimal: '-0.095', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 181/200 - 1 = -19/200 (=-0.095); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 71 + 0 = 72'
+  - pos: 73
+    id: S034
+    signal: {fraction: -1/10, decimal: '-0.1', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 180/200 - 1 = -1/10 (=-0.1); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 72 + 0 = 73'
+  - pos: 74
+    id: S033
+    signal: {fraction: -21/200, decimal: '-0.105', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 179/200 - 1 = -21/200 (=-0.105); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 73 + 0 = 74'
+  - pos: 75
+    id: S032
+    signal: {fraction: -11/100, decimal: '-0.11', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 178/200 - 1 = -11/100 (=-0.11); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 74 + 0 = 75'
+  - pos: 76
+    id: S031
+    signal: {fraction: -23/200, decimal: '-0.115', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 177/200 - 1 = -23/200 (=-0.115); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 75 + 0 = 76'
+  - pos: 77
+    id: S030
+    signal: {fraction: -3/25, decimal: '-0.12', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 176/200 - 1 = -3/25 (=-0.12); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 76 + 0 = 77'
+  - pos: 78
+    id: S029
+    signal: {fraction: -1/8, decimal: '-0.125', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 175/200 - 1 = -1/8 (=-0.125); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 77 + 0 = 78'
+  - pos: 79
+    id: S028
+    signal: {fraction: -13/100, decimal: '-0.13', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 174/200 - 1 = -13/100 (=-0.13); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 78 + 0 = 79'
+  - pos: 80
+    id: S027
+    signal: {fraction: -27/200, decimal: '-0.135', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_12/TR_1 - 1 = 173/200 - 1 = -27/200 (=-0.135); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 79 + 0 = 80'
+  - pos: 81
+    id: S026
+    signal: {fraction: -7/50, decimal: '-0.14', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 172/200 - 1 = -7/50 (=-0.14); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 80 + 0 = 81'
+  - pos: 82
+    id: S025
+    signal: {fraction: -29/200, decimal: '-0.145', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 171/200 - 1 = -29/200 (=-0.145); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 81 + 0 = 82'
+  - pos: 83
+    id: S008
+    signal: {fraction: -3/20, decimal: '-0.15', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 85/100 - 1 = -3/20 (=-0.15); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 82 + 0 = 83'
+  - pos: 84
+    id: S024
+    signal: {fraction: -3/20, decimal: '-0.15', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 170/200 - 1 = -3/20 (=-0.15); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 82 + 1 = 84'
+  - pos: 85
+    id: S023
+    signal: {fraction: -31/200, decimal: '-0.155', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 169/200 - 1 = -31/200 (=-0.155); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 84 + 0 = 85'
+  - pos: 86
+    id: S022
+    signal: {fraction: -4/25, decimal: '-0.16', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 168/200 - 1 = -4/25 (=-0.16); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 85 + 0 = 86'
+  - pos: 87
+    id: S021
+    signal: {fraction: -33/200, decimal: '-0.165', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 167/200 - 1 = -33/200 (=-0.165); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 86 + 0 = 87'
+  - pos: 88
+    id: S020
+    signal: {fraction: -17/100, decimal: '-0.17', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 166/200 - 1 = -17/100 (=-0.17); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 87 + 0 = 88'
+  - pos: 89
+    id: S019
+    signal: {fraction: -7/40, decimal: '-0.175', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 165/200 - 1 = -7/40 (=-0.175); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 88 + 0 = 89'
+  - pos: 90
+    id: S018
+    signal: {fraction: -9/50, decimal: '-0.18', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 164/200 - 1 = -9/50 (=-0.18); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 89 + 0 = 90'
+  - pos: 91
+    id: S017
+    signal: {fraction: -37/200, decimal: '-0.185', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 163/200 - 1 = -37/200 (=-0.185); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 90 + 0 = 91'
+  - pos: 92
+    id: S016
+    signal: {fraction: -19/100, decimal: '-0.19', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 162/200 - 1 = -19/100 (=-0.19); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 91 + 0 = 92'
+  - pos: 93
+    id: S015
+    signal: {fraction: -39/200, decimal: '-0.195', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 161/200 - 1 = -39/200 (=-0.195); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 92 + 0 = 93'
+  - pos: 94
+    id: S014
+    signal: {fraction: -1/5, decimal: '-0.2', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 160/200 - 1 = -1/5 (=-0.2); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 93 + 0 = 94'
+  - pos: 95
+    id: S013
+    signal: {fraction: -41/200, decimal: '-0.205', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 159/200 - 1 = -41/200 (=-0.205); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 94 + 0 = 95'
+  - pos: 96
+    id: S012
+    signal: {fraction: -21/100, decimal: '-0.21', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 158/200 - 1 = -21/100 (=-0.21); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 95 + 0 = 96'
+  - pos: 97
+    id: S011
+    signal: {fraction: -43/200, decimal: '-0.215', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 157/200 - 1 = -43/200 (=-0.215); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 96 + 0 = 97'
+  - pos: 98
+    id: S010
+    signal: {fraction: -11/50, decimal: '-0.22', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 156/200 - 1 = -11/50 (=-0.22); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 97 + 0 = 98'
+  - pos: 99
+    id: S009
+    signal: {fraction: -9/40, decimal: '-0.225', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 155/200 - 1 = -9/40 (=-0.225); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 98 + 0 = 99'
+  - pos: 100
+    id: S004
+    signal: {fraction: -1/2, decimal: '-0.5', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_12/TR_1 - 1 = 100/200 - 1 = -1/2 (=-0.5); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 99 + 0 = 100'
+  winners: [S001, S003, S006, S007, S100, S099, S098, S097, S096, S095, S094, S093, S092, S091, S090, S089, S088, S087, S086, S085]
+  losers: [S026, S025, S008, S024, S023, S022, S021, S020, S019, S018, S017, S016, S015, S014, S013, S012, S011, S010, S009, S004]
+  mutation_wrong_window_t_minus_11_to_t_minus_1:
+    winners_not_in_expected: [S002, S009, S010, S011, S012, S013, S014, S015, S016, S017, S018, S019, S020, S021, S022, S023, S024, S025]
+    winners_missing_vs_expected: [S003, S007, S085, S086, S087, S088, S089, S090, S091, S092, S093, S094, S095, S096, S097, S098, S099, S100]
+    losers_not_in_expected: [S005, S084, S085, S086, S087, S088, S089, S090, S091, S092, S093, S094, S095, S096, S097, S098, S099, S100]
+    losers_missing_vs_expected: [S009, S010, S011, S012, S013, S014, S015, S016, S017, S018, S019, S020, S021, S022, S023, S024, S025, S026]
+    derivation: 'same ranking procedure on TR_{t-1}/TR_{t-12} - 1; the listed names enter/leave the legs: a shifted or unskipped window changes membership'
+- id: B
+  formation_session: '2024-02-29'
+  index_map: {t: 15, t_minus_1: 14, t_minus_2: 13, t_minus_12: 3, t_minus_13: 2}
+  universe_count: 100
+  eligible_count: 100
+  fraction_excluded: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  derivation_counts: all 100 securities have all 14 month-end TR values, so all have 11 valid returns; N = 100; k = floor(0.2 x 100) = 20 (round and ceil also 20); 100 >= 100 and 20 >= 20 -> available
+  status: available
+  k: 20
+  named_signals:
+  - id: S001
+    note: steady riser (strongest winner at both dates)
+    signal: {fraction: '1', decimal: '1', decimal_is_exact: true}
+    position: 1
+    leg: winner
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: 9/11, decimal: '0.818181818181818', decimal_is_exact: false}
+    derivation: signal = TR_13/TR_2 - 1 = 200/100 - 1 = 1; shifted-window mutation TR_14/TR_3 - 1 = 200/110 - 1 = 9/11 (~0.818181818181818)
+  - id: S002
+    note: 'flat for 11 months, jumps in m13: m13 is month t-1 for A (skipped, so A signal is 0) but inside the window for B (signal 1/2)'
+    signal: {fraction: 1/2, decimal: '0.5', decimal_is_exact: true}
+    position: 2
+    leg: winner
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: 1/2, decimal: '0.5', decimal_is_exact: true}
+    derivation: signal = TR_13/TR_2 - 1 = 150/100 - 1 = 1/2 (=0.5); shifted-window mutation TR_14/TR_3 - 1 = 150/100 - 1 = 1/2 (=0.5)
+  - id: S003
+    note: 'jumps in m2 then flat: m2 is inside the window for A (signal 1/2) and drops out for B (m2 is t-13''s return base: r_2 is NOT in B''s window r_3..r_13, signal 0)'
+    signal: {fraction: '0', decimal: '0', decimal_is_exact: true}
+    position: 51
+    leg: middle
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: '0', decimal: '0', decimal_is_exact: true}
+    derivation: signal = TR_13/TR_2 - 1 = 150/150 - 1 = 0; shifted-window mutation TR_14/TR_3 - 1 = 150/150 - 1 = 0
+  - id: S004
+    note: steady decliner (strongest loser at A; non-decimal signal at B)
+    signal: {fraction: -9/19, decimal: '-0.473684210526316', decimal_is_exact: false}
+    position: 99
+    leg: loser
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: -4/9, decimal: '-0.444444444444444', decimal_is_exact: false}
+    derivation: signal = TR_13/TR_2 - 1 = 100/190 - 1 = -9/19 (~-0.473684210526316); shifted-window mutation TR_14/TR_3 - 1 = 100/180 - 1 = -4/9 (~-0.444444444444444)
+  - id: S005
+    note: 'flat then crashes in m13: skipped by A (signal 0), inside B''s window (signal -3/5)'
+    signal: {fraction: -3/5, decimal: '-0.6', decimal_is_exact: true}
+    position: 100
+    leg: loser
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: -3/5, decimal: '-0.6', decimal_is_exact: true}
+    derivation: signal = TR_13/TR_2 - 1 = 40/100 - 1 = -3/5 (=-0.6); shifted-window mutation TR_14/TR_3 - 1 = 40/100 - 1 = -3/5 (=-0.6)
+  - id: S006
+    note: moderate winner at both dates
+    signal: {fraction: 11/25, decimal: '0.44', decimal_is_exact: true}
+    position: 3
+    leg: winner
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: 11/26, decimal: '0.423076923076923', decimal_is_exact: false}
+    derivation: signal = TR_13/TR_2 - 1 = 144/100 - 1 = 11/25 (=0.44); shifted-window mutation TR_14/TR_3 - 1 = 148/104 - 1 = 11/26 (~0.423076923076923)
+  - id: S007
+    note: A signal 23/100 ties with filler S100; B signal 1/10 ties with filler S035
+    signal: {fraction: 1/10, decimal: '0.1', decimal_is_exact: true}
+    position: 30
+    leg: middle
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: 4/51, decimal: '0.0784313725490196', decimal_is_exact: false}
+    derivation: signal = TR_13/TR_2 - 1 = 110/100 - 1 = 1/10 (=0.1); shifted-window mutation TR_14/TR_3 - 1 = 110/102 - 1 = 4/51 (~0.0784313725490196)
+  - id: S008
+    note: A signal -3/20 ties with filler S024; B signal -1/5 ties with filler S095
+    signal: {fraction: -1/5, decimal: '-0.2', decimal_is_exact: true}
+    position: 92
+    leg: loser
+    wrong_window_t_minus_11_to_t_minus_1_signal: {fraction: -9/49, decimal: '-0.183673469387755', decimal_is_exact: false}
+    derivation: signal = TR_13/TR_2 - 1 = 80/100 - 1 = -1/5 (=-0.2); shifted-window mutation TR_14/TR_3 - 1 = 80/98 - 1 = -9/49 (~-0.183673469387755)
+  ranking:
+  - pos: 1
+    id: S001
+    signal: {fraction: '1', decimal: '1', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 200/100 - 1 = 1; pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 0 + 0 = 1'
+  - pos: 2
+    id: S002
+    signal: {fraction: 1/2, decimal: '0.5', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 150/100 - 1 = 1/2 (=0.5); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 1 + 0 = 2'
+  - pos: 3
+    id: S006
+    signal: {fraction: 11/25, decimal: '0.44', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 144/100 - 1 = 11/25 (=0.44); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 2 + 0 = 3'
+  - pos: 4
+    id: S009
+    signal: {fraction: 23/100, decimal: '0.23', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 246/200 - 1 = 23/100 (=0.23); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 3 + 0 = 4'
+  - pos: 5
+    id: S010
+    signal: {fraction: 9/40, decimal: '0.225', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 245/200 - 1 = 9/40 (=0.225); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 4 + 0 = 5'
+  - pos: 6
+    id: S011
+    signal: {fraction: 11/50, decimal: '0.22', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 244/200 - 1 = 11/50 (=0.22); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 5 + 0 = 6'
+  - pos: 7
+    id: S012
+    signal: {fraction: 43/200, decimal: '0.215', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 243/200 - 1 = 43/200 (=0.215); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 6 + 0 = 7'
+  - pos: 8
+    id: S013
+    signal: {fraction: 21/100, decimal: '0.21', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 242/200 - 1 = 21/100 (=0.21); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 7 + 0 = 8'
+  - pos: 9
+    id: S014
+    signal: {fraction: 41/200, decimal: '0.205', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 241/200 - 1 = 41/200 (=0.205); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 8 + 0 = 9'
+  - pos: 10
+    id: S015
+    signal: {fraction: 1/5, decimal: '0.2', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 240/200 - 1 = 1/5 (=0.2); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 9 + 0 = 10'
+  - pos: 11
+    id: S016
+    signal: {fraction: 39/200, decimal: '0.195', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 239/200 - 1 = 39/200 (=0.195); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 10 + 0 = 11'
+  - pos: 12
+    id: S017
+    signal: {fraction: 19/100, decimal: '0.19', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 238/200 - 1 = 19/100 (=0.19); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 11 + 0 = 12'
+  - pos: 13
+    id: S018
+    signal: {fraction: 37/200, decimal: '0.185', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 237/200 - 1 = 37/200 (=0.185); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 12 + 0 = 13'
+  - pos: 14
+    id: S019
+    signal: {fraction: 9/50, decimal: '0.18', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 236/200 - 1 = 9/50 (=0.18); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 13 + 0 = 14'
+  - pos: 15
+    id: S020
+    signal: {fraction: 7/40, decimal: '0.175', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 235/200 - 1 = 7/40 (=0.175); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 14 + 0 = 15'
+  - pos: 16
+    id: S021
+    signal: {fraction: 17/100, decimal: '0.17', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 234/200 - 1 = 17/100 (=0.17); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 15 + 0 = 16'
+  - pos: 17
+    id: S022
+    signal: {fraction: 33/200, decimal: '0.165', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 233/200 - 1 = 33/200 (=0.165); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 16 + 0 = 17'
+  - pos: 18
+    id: S023
+    signal: {fraction: 4/25, decimal: '0.16', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 232/200 - 1 = 4/25 (=0.16); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 17 + 0 = 18'
+  - pos: 19
+    id: S024
+    signal: {fraction: 31/200, decimal: '0.155', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 231/200 - 1 = 31/200 (=0.155); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 18 + 0 = 19'
+  - pos: 20
+    id: S025
+    signal: {fraction: 3/20, decimal: '0.15', decimal_is_exact: true}
+    leg: winner
+    derivation: 'signal = TR_13/TR_2 - 1 = 230/200 - 1 = 3/20 (=0.15); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 19 + 0 = 20'
+  - pos: 21
+    id: S026
+    signal: {fraction: 29/200, decimal: '0.145', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 229/200 - 1 = 29/200 (=0.145); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 20 + 0 = 21'
+  - pos: 22
+    id: S027
+    signal: {fraction: 7/50, decimal: '0.14', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 228/200 - 1 = 7/50 (=0.14); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 21 + 0 = 22'
+  - pos: 23
+    id: S028
+    signal: {fraction: 27/200, decimal: '0.135', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 227/200 - 1 = 27/200 (=0.135); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 22 + 0 = 23'
+  - pos: 24
+    id: S029
+    signal: {fraction: 13/100, decimal: '0.13', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 226/200 - 1 = 13/100 (=0.13); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 23 + 0 = 24'
+  - pos: 25
+    id: S030
+    signal: {fraction: 1/8, decimal: '0.125', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 225/200 - 1 = 1/8 (=0.125); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 24 + 0 = 25'
+  - pos: 26
+    id: S031
+    signal: {fraction: 3/25, decimal: '0.12', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 224/200 - 1 = 3/25 (=0.12); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 25 + 0 = 26'
+  - pos: 27
+    id: S032
+    signal: {fraction: 23/200, decimal: '0.115', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 223/200 - 1 = 23/200 (=0.115); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 26 + 0 = 27'
+  - pos: 28
+    id: S033
+    signal: {fraction: 11/100, decimal: '0.11', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 222/200 - 1 = 11/100 (=0.11); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 27 + 0 = 28'
+  - pos: 29
+    id: S034
+    signal: {fraction: 21/200, decimal: '0.105', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 221/200 - 1 = 21/200 (=0.105); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 28 + 0 = 29'
+  - pos: 30
+    id: S007
+    signal: {fraction: 1/10, decimal: '0.1', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 110/100 - 1 = 1/10 (=0.1); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 29 + 0 = 30'
+  - pos: 31
+    id: S035
+    signal: {fraction: 1/10, decimal: '0.1', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 220/200 - 1 = 1/10 (=0.1); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 29 + 1 = 31'
+  - pos: 32
+    id: S036
+    signal: {fraction: 19/200, decimal: '0.095', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 219/200 - 1 = 19/200 (=0.095); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 31 + 0 = 32'
+  - pos: 33
+    id: S037
+    signal: {fraction: 9/100, decimal: '0.09', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 218/200 - 1 = 9/100 (=0.09); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 32 + 0 = 33'
+  - pos: 34
+    id: S038
+    signal: {fraction: 17/200, decimal: '0.085', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 217/200 - 1 = 17/200 (=0.085); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 33 + 0 = 34'
+  - pos: 35
+    id: S039
+    signal: {fraction: 2/25, decimal: '0.08', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 216/200 - 1 = 2/25 (=0.08); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 34 + 0 = 35'
+  - pos: 36
+    id: S040
+    signal: {fraction: 3/40, decimal: '0.075', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 215/200 - 1 = 3/40 (=0.075); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 35 + 0 = 36'
+  - pos: 37
+    id: S041
+    signal: {fraction: 7/100, decimal: '0.07', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 214/200 - 1 = 7/100 (=0.07); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 36 + 0 = 37'
+  - pos: 38
+    id: S042
+    signal: {fraction: 13/200, decimal: '0.065', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 213/200 - 1 = 13/200 (=0.065); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 37 + 0 = 38'
+  - pos: 39
+    id: S043
+    signal: {fraction: 3/50, decimal: '0.06', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 212/200 - 1 = 3/50 (=0.06); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 38 + 0 = 39'
+  - pos: 40
+    id: S044
+    signal: {fraction: 11/200, decimal: '0.055', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 211/200 - 1 = 11/200 (=0.055); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 39 + 0 = 40'
+  - pos: 41
+    id: S045
+    signal: {fraction: 1/20, decimal: '0.05', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 210/200 - 1 = 1/20 (=0.05); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 40 + 0 = 41'
+  - pos: 42
+    id: S046
+    signal: {fraction: 9/200, decimal: '0.045', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 209/200 - 1 = 9/200 (=0.045); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 41 + 0 = 42'
+  - pos: 43
+    id: S047
+    signal: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 208/200 - 1 = 1/25 (=0.04); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 42 + 0 = 43'
+  - pos: 44
+    id: S048
+    signal: {fraction: 7/200, decimal: '0.035', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 207/200 - 1 = 7/200 (=0.035); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 43 + 0 = 44'
+  - pos: 45
+    id: S049
+    signal: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 206/200 - 1 = 3/100 (=0.03); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 44 + 0 = 45'
+  - pos: 46
+    id: S050
+    signal: {fraction: 1/40, decimal: '0.025', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 205/200 - 1 = 1/40 (=0.025); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 45 + 0 = 46'
+  - pos: 47
+    id: S051
+    signal: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 204/200 - 1 = 1/50 (=0.02); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 46 + 0 = 47'
+  - pos: 48
+    id: S052
+    signal: {fraction: 3/200, decimal: '0.015', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 203/200 - 1 = 3/200 (=0.015); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 47 + 0 = 48'
+  - pos: 49
+    id: S053
+    signal: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 202/200 - 1 = 1/100 (=0.01); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 48 + 0 = 49'
+  - pos: 50
+    id: S054
+    signal: {fraction: 1/200, decimal: '0.005', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 201/200 - 1 = 1/200 (=0.005); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 49 + 0 = 50'
+  - pos: 51
+    id: S003
+    signal: {fraction: '0', decimal: '0', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 150/150 - 1 = 0; pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 50 + 0 = 51'
+  - pos: 52
+    id: S055
+    signal: {fraction: '0', decimal: '0', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 200/200 - 1 = 0; pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 50 + 1 = 52'
+  - pos: 53
+    id: S056
+    signal: {fraction: -1/200, decimal: '-0.005', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 199/200 - 1 = -1/200 (=-0.005); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 52 + 0 = 53'
+  - pos: 54
+    id: S057
+    signal: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 198/200 - 1 = -1/100 (=-0.01); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 53 + 0 = 54'
+  - pos: 55
+    id: S058
+    signal: {fraction: -3/200, decimal: '-0.015', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 197/200 - 1 = -3/200 (=-0.015); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 54 + 0 = 55'
+  - pos: 56
+    id: S059
+    signal: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 196/200 - 1 = -1/50 (=-0.02); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 55 + 0 = 56'
+  - pos: 57
+    id: S060
+    signal: {fraction: -1/40, decimal: '-0.025', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 195/200 - 1 = -1/40 (=-0.025); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 56 + 0 = 57'
+  - pos: 58
+    id: S061
+    signal: {fraction: -3/100, decimal: '-0.03', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 194/200 - 1 = -3/100 (=-0.03); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 57 + 0 = 58'
+  - pos: 59
+    id: S062
+    signal: {fraction: -7/200, decimal: '-0.035', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 193/200 - 1 = -7/200 (=-0.035); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 58 + 0 = 59'
+  - pos: 60
+    id: S063
+    signal: {fraction: -1/25, decimal: '-0.04', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 192/200 - 1 = -1/25 (=-0.04); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 59 + 0 = 60'
+  - pos: 61
+    id: S064
+    signal: {fraction: -9/200, decimal: '-0.045', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 191/200 - 1 = -9/200 (=-0.045); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 60 + 0 = 61'
+  - pos: 62
+    id: S065
+    signal: {fraction: -1/20, decimal: '-0.05', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 190/200 - 1 = -1/20 (=-0.05); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 61 + 0 = 62'
+  - pos: 63
+    id: S066
+    signal: {fraction: -11/200, decimal: '-0.055', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 189/200 - 1 = -11/200 (=-0.055); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 62 + 0 = 63'
+  - pos: 64
+    id: S067
+    signal: {fraction: -3/50, decimal: '-0.06', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 188/200 - 1 = -3/50 (=-0.06); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 63 + 0 = 64'
+  - pos: 65
+    id: S068
+    signal: {fraction: -13/200, decimal: '-0.065', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 187/200 - 1 = -13/200 (=-0.065); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 64 + 0 = 65'
+  - pos: 66
+    id: S069
+    signal: {fraction: -7/100, decimal: '-0.07', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 186/200 - 1 = -7/100 (=-0.07); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 65 + 0 = 66'
+  - pos: 67
+    id: S070
+    signal: {fraction: -3/40, decimal: '-0.075', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 185/200 - 1 = -3/40 (=-0.075); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 66 + 0 = 67'
+  - pos: 68
+    id: S071
+    signal: {fraction: -2/25, decimal: '-0.08', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 184/200 - 1 = -2/25 (=-0.08); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 67 + 0 = 68'
+  - pos: 69
+    id: S072
+    signal: {fraction: -17/200, decimal: '-0.085', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 183/200 - 1 = -17/200 (=-0.085); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 68 + 0 = 69'
+  - pos: 70
+    id: S073
+    signal: {fraction: -9/100, decimal: '-0.09', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 182/200 - 1 = -9/100 (=-0.09); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 69 + 0 = 70'
+  - pos: 71
+    id: S074
+    signal: {fraction: -19/200, decimal: '-0.095', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 181/200 - 1 = -19/200 (=-0.095); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 70 + 0 = 71'
+  - pos: 72
+    id: S075
+    signal: {fraction: -1/10, decimal: '-0.1', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 180/200 - 1 = -1/10 (=-0.1); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 71 + 0 = 72'
+  - pos: 73
+    id: S076
+    signal: {fraction: -21/200, decimal: '-0.105', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 179/200 - 1 = -21/200 (=-0.105); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 72 + 0 = 73'
+  - pos: 74
+    id: S077
+    signal: {fraction: -11/100, decimal: '-0.11', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 178/200 - 1 = -11/100 (=-0.11); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 73 + 0 = 74'
+  - pos: 75
+    id: S078
+    signal: {fraction: -23/200, decimal: '-0.115', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 177/200 - 1 = -23/200 (=-0.115); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 74 + 0 = 75'
+  - pos: 76
+    id: S079
+    signal: {fraction: -3/25, decimal: '-0.12', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 176/200 - 1 = -3/25 (=-0.12); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 75 + 0 = 76'
+  - pos: 77
+    id: S080
+    signal: {fraction: -1/8, decimal: '-0.125', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 175/200 - 1 = -1/8 (=-0.125); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 76 + 0 = 77'
+  - pos: 78
+    id: S081
+    signal: {fraction: -13/100, decimal: '-0.13', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 174/200 - 1 = -13/100 (=-0.13); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 77 + 0 = 78'
+  - pos: 79
+    id: S082
+    signal: {fraction: -27/200, decimal: '-0.135', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 173/200 - 1 = -27/200 (=-0.135); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 78 + 0 = 79'
+  - pos: 80
+    id: S083
+    signal: {fraction: -7/50, decimal: '-0.14', decimal_is_exact: true}
+    leg: middle
+    derivation: 'signal = TR_13/TR_2 - 1 = 172/200 - 1 = -7/50 (=-0.14); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 79 + 0 = 80'
+  - pos: 81
+    id: S084
+    signal: {fraction: -29/200, decimal: '-0.145', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 171/200 - 1 = -29/200 (=-0.145); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 80 + 0 = 81'
+  - pos: 82
+    id: S085
+    signal: {fraction: -3/20, decimal: '-0.15', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 170/200 - 1 = -3/20 (=-0.15); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 81 + 0 = 82'
+  - pos: 83
+    id: S086
+    signal: {fraction: -31/200, decimal: '-0.155', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 169/200 - 1 = -31/200 (=-0.155); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 82 + 0 = 83'
+  - pos: 84
+    id: S087
+    signal: {fraction: -4/25, decimal: '-0.16', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 168/200 - 1 = -4/25 (=-0.16); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 83 + 0 = 84'
+  - pos: 85
+    id: S088
+    signal: {fraction: -33/200, decimal: '-0.165', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 167/200 - 1 = -33/200 (=-0.165); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 84 + 0 = 85'
+  - pos: 86
+    id: S089
+    signal: {fraction: -17/100, decimal: '-0.17', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 166/200 - 1 = -17/100 (=-0.17); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 85 + 0 = 86'
+  - pos: 87
+    id: S090
+    signal: {fraction: -7/40, decimal: '-0.175', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 165/200 - 1 = -7/40 (=-0.175); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 86 + 0 = 87'
+  - pos: 88
+    id: S091
+    signal: {fraction: -9/50, decimal: '-0.18', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 164/200 - 1 = -9/50 (=-0.18); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 87 + 0 = 88'
+  - pos: 89
+    id: S092
+    signal: {fraction: -37/200, decimal: '-0.185', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 163/200 - 1 = -37/200 (=-0.185); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 88 + 0 = 89'
+  - pos: 90
+    id: S093
+    signal: {fraction: -19/100, decimal: '-0.19', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 162/200 - 1 = -19/100 (=-0.19); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 89 + 0 = 90'
+  - pos: 91
+    id: S094
+    signal: {fraction: -39/200, decimal: '-0.195', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 161/200 - 1 = -39/200 (=-0.195); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 90 + 0 = 91'
+  - pos: 92
+    id: S008
+    signal: {fraction: -1/5, decimal: '-0.2', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 80/100 - 1 = -1/5 (=-0.2); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 91 + 0 = 92'
+  - pos: 93
+    id: S095
+    signal: {fraction: -1/5, decimal: '-0.2', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 160/200 - 1 = -1/5 (=-0.2); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 91 + 1 = 93'
+  - pos: 94
+    id: S096
+    signal: {fraction: -41/200, decimal: '-0.205', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 159/200 - 1 = -41/200 (=-0.205); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 93 + 0 = 94'
+  - pos: 95
+    id: S097
+    signal: {fraction: -21/100, decimal: '-0.21', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 158/200 - 1 = -21/100 (=-0.21); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 94 + 0 = 95'
+  - pos: 96
+    id: S098
+    signal: {fraction: -43/200, decimal: '-0.215', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 157/200 - 1 = -43/200 (=-0.215); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 95 + 0 = 96'
+  - pos: 97
+    id: S099
+    signal: {fraction: -11/50, decimal: '-0.22', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 156/200 - 1 = -11/50 (=-0.22); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 96 + 0 = 97'
+  - pos: 98
+    id: S100
+    signal: {fraction: -9/40, decimal: '-0.225', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 155/200 - 1 = -9/40 (=-0.225); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 97 + 0 = 98'
+  - pos: 99
+    id: S004
+    signal: {fraction: -9/19, decimal: '-0.473684210526316', decimal_is_exact: false}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 100/190 - 1 = -9/19 (~-0.473684210526316); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 98 + 0 = 99'
+  - pos: 100
+    id: S005
+    signal: {fraction: -3/5, decimal: '-0.6', decimal_is_exact: true}
+    leg: loser
+    derivation: 'signal = TR_13/TR_2 - 1 = 40/100 - 1 = -3/5 (=-0.6); pos = 1 + #(signal > it) + #(tied, smaller id) = 1 + 99 + 0 = 100'
+  winners: [S001, S002, S006, S009, S010, S011, S012, S013, S014, S015, S016, S017, S018, S019, S020, S021, S022, S023, S024, S025]
+  losers: [S084, S085, S086, S087, S088, S089, S090, S091, S092, S093, S094, S008, S095, S096, S097, S098, S099, S100, S004, S005]
+  mutation_wrong_window_t_minus_11_to_t_minus_1:
+    winners_not_in_expected: []
+    winners_missing_vs_expected: []
+    losers_not_in_expected: []
+    losers_missing_vs_expected: []
+    derivation: 'same ranking procedure on TR_{t-1}/TR_{t-12} - 1; the listed names enter/leave the legs: a shifted or unskipped window changes membership'
+  mutation_lagged_window_t_minus_13_to_t_minus_3:
+    winners: [S001, S003, S006, S007, S100, S099, S098, S097, S096, S095, S094, S093, S092, S091, S090, S089, S088, S087, S086, S085]
+    losers: [S026, S025, S008, S024, S023, S022, S021, S020, S019, S018, S017, S016, S015, S014, S013, S012, S011, S010, S009, S004]
+    winners_not_in_expected: [S003, S007, S085, S086, S087, S088, S089, S090, S091, S092, S093, S094, S095, S096, S097, S098, S099, S100]
+    winners_missing_vs_expected: [S002, S009, S010, S011, S012, S013, S014, S015, S016, S017, S018, S019, S020, S021, S022, S023, S024, S025]
+    losers_not_in_expected: [S009, S010, S011, S012, S013, S014, S015, S016, S017, S018, S019, S020, S021, S022, S023, S024, S025, S026]
+    losers_missing_vs_expected: [S005, S084, S085, S086, S087, S088, S089, S090, S091, S092, S093, S094, S095, S096, S097, S098, S099, S100]
+    derivation: 'WRONG: window lagged one month, signal TR_12/TR_1 - 1 = TR_12/TR_1 - 1, which is exactly formation A''s signal, so the legs equal A''s legs'

@@ -1,0 +1,335 @@
+# WP9 hand-calculated fixture (equity momentum signal and diagnostic portfolio).
+# Independent oracle: written by the fixture author from [G] and specs/wp9_conventions.md only. Fictional securities and
+# synthetic numbers. Do not edit values by hand: a fixture changes only through a documented re-derivation.
+# Schema: tests/fixtures/hand/wp9/SCHEMA.md   Conventions: specs/wp9_conventions.md
+# Every computed number is {fraction, decimal, decimal_is_exact}: the EXACT value is the fraction; the decimal is a display
+# (exact when decimal_is_exact, otherwise rounded to 15 significant digits). Compare on the fraction.
+# CONDITIONAL ON SIGN-OFF: expected outputs depend on the PROPOSED DEFAULTS named in `conditional_on` (not yet approved).
+# Fixture 04: minimum names (100 total, 20 per leg) and the allocation-rule comparison.
+schema_version: 1
+fixture: wp9/04_min_count
+guide_refs: [G p.9]
+conventions_used: [M06, M07, M10]
+conditional_on: ['P4 leg size floor(0.2 N) (sign-off item (a), UNRESOLVED)', P7 reason_code/detail encoding of an unavailable rebalance, P8 denominator of the excluded fraction]
+description: 'Minimum-count rule: at least 100 eligible names in total and at least 20 in each extreme leg, else the rebalance is unavailable [G p.9]. N = 99 unavailable, N = 100 available with 20 per leg. Also: the formal argument that N >= 100 with a
+  leg < 20 cannot happen under floor(0.2 N), and a table of floor/round/ceil for N = 95..110 flagging the values where they differ.'
+cases:
+- id: N99_unavailable
+  description: '99 eligible names S001..S099, signal(n) = n/100: below the minimum of 100 names.'
+  eligible_ids: [S001, S002, S003, S004, S005, S006, S007, S008, S009, S010, S011, S012, S013, S014, S015, S016, S017, S018, S019, S020, S021, S022, S023, S024, S025, S026, S027, S028, S029, S030, S031, S032, S033, S034, S035, S036, S037, S038, S039, S040,
+    S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067, S068, S069, S070, S071, S072, S073, S074, S075, S076, S077, S078, S079, S080, S081, S082,
+    S083, S084, S085, S086, S087, S088, S089, S090, S091, S092, S093, S094, S095, S096, S097, S098, S099]
+  signal_rule: signal(S0nn) = nn/100
+  universe_count: 99
+  eligible_count: 99
+  fraction_excluded: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  k_by_rule:
+    floor: 19
+    round: 20
+    ceil: 20
+    exact_N_over_5: {fraction: 99/5, decimal: '19.8', decimal_is_exact: true}
+  k_derivation: '0.2 x 99 = 19.8; floor 19, round 20 (19.8 > 19.5), ceil 20: THE RULES DIFFER; floor is the proposed default (P4)'
+  expected:
+    status: unavailable
+    reason_code: unknown
+    details: [BELOW_MIN_LEG_NAMES, BELOW_MIN_TOTAL_NAMES]
+    winners: null
+    losers: null
+    weights: null
+    derivation: 'total test: 99 < 100 fails [G p.9]. Leg test under floor: k = 19 < 20 fails. Under round or ceil k = 20 would pass the leg test, but the total test still fails, so the rebalance is unavailable under every allocation rule. reason_code is
+      the generic `unknown` with detail codes (PROPOSED default P7 reusing the WP7 pattern, [G p.7] has no code for this).'
+  expected_under_alternative_rules:
+    round:
+      status: unavailable
+      details: [BELOW_MIN_TOTAL_NAMES]
+      derivation: k = 20 passes the leg test; total 99 < 100 fails
+    ceil:
+      status: unavailable
+      details: [BELOW_MIN_TOTAL_NAMES]
+      derivation: k = 20 passes the leg test; total 99 < 100 fails
+- id: N100_available
+  description: '100 eligible names S001..S100, signal(n) = n/100: exactly the minimum.'
+  eligible_ids: [S001, S002, S003, S004, S005, S006, S007, S008, S009, S010, S011, S012, S013, S014, S015, S016, S017, S018, S019, S020, S021, S022, S023, S024, S025, S026, S027, S028, S029, S030, S031, S032, S033, S034, S035, S036, S037, S038, S039, S040,
+    S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067, S068, S069, S070, S071, S072, S073, S074, S075, S076, S077, S078, S079, S080, S081, S082,
+    S083, S084, S085, S086, S087, S088, S089, S090, S091, S092, S093, S094, S095, S096, S097, S098, S099, S100]
+  signal_rule: signal(S0nn) = nn/100
+  universe_count: 100
+  eligible_count: 100
+  fraction_excluded: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  k_by_rule:
+    floor: 20
+    round: 20
+    ceil: 20
+    exact_N_over_5: {fraction: '20', decimal: '20', decimal_is_exact: true}
+  k_derivation: '0.2 x 100 = 20 exactly: floor = round = ceil = 20 (no rule dependence)'
+  expected:
+    status: available
+    details: []
+    winners: [S100, S099, S098, S097, S096, S095, S094, S093, S092, S091, S090, S089, S088, S087, S086, S085, S084, S083, S082, S081]
+    losers: [S020, S019, S018, S017, S016, S015, S014, S013, S012, S011, S010, S009, S008, S007, S006, S005, S004, S003, S002, S001]
+    weights:
+      economic_factor_spread:
+        winner_weight: {fraction: 1/20, decimal: '0.05', decimal_is_exact: true}
+        loser_weight: {fraction: -1/20, decimal: '-0.05', decimal_is_exact: true}
+        gross_exposure: 2
+      funded_research_portfolio:
+        winner_weight: {fraction: 1/40, decimal: '0.025', decimal_is_exact: true}
+        loser_weight: {fraction: -1/40, decimal: '-0.025', decimal_is_exact: true}
+        gross_exposure: 1
+    derivation: N = 100 >= 100 and k = 20 >= 20 -> available. Descending signal puts S100 (1.00) first; winners = positions 1..20 = S100..S081; losers = positions 81..100 = S020..S001 (listed here in ranking order, S020 first). Weights 1/20 (economic,
+      gross 20 x 1/20 x 2 = 2) and 1/40 (funded, gross 1).
+- id: universe101_two_invalid_unavailable
+  description: 101 names exist at the formation date; S050 has a missing month-end inside the window (reason no_trade) and S101 listed too recently (pre_listing). Eligible = 99 -> unavailable. The sample is NOT filled with any later-listed name [G p.9];
+    S101 (the later-listed name) is not eligible and not substituted.
+  universe_ids: [S001, S002, S003, S004, S005, S006, S007, S008, S009, S010, S011, S012, S013, S014, S015, S016, S017, S018, S019, S020, S021, S022, S023, S024, S025, S026, S027, S028, S029, S030, S031, S032, S033, S034, S035, S036, S037, S038, S039, S040,
+    S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067, S068, S069, S070, S071, S072, S073, S074, S075, S076, S077, S078, S079, S080, S081, S082,
+    S083, S084, S085, S086, S087, S088, S089, S090, S091, S092, S093, S094, S095, S096, S097, S098, S099, S100, S101]
+  excluded:
+  - {id: S050, reason_code: no_trade, detail: MISSING_RETURN_IN_WINDOW}
+  - {id: S101, reason_code: pre_listing, detail: MISSING_RETURN_IN_WINDOW}
+  universe_count: 101
+  eligible_count: 99
+  fraction_excluded: {fraction: 2/101, decimal: '0.0198019801980198', decimal_is_exact: false}
+  k_by_rule:
+    floor: 19
+    round: 20
+    ceil: 20
+    exact_N_over_5: {fraction: 99/5, decimal: '19.8', decimal_is_exact: true}
+  k_derivation: 'eligible N = 99: 0.2 x 99 = 19.8; floor 19, round 20, ceil 20 (rules differ, but the total test 99 < 100 fails under every rule)'
+  excluded_derivation: S050 has a missing month-end inside m(t-13)..m(t-2) with reason no_trade; S101 has TR missing before its listing (pre_listing); eligible = 101 - 2 = 99; fraction excluded = 2/101
+  expected:
+    status: unavailable
+    reason_code: unknown
+    details: [BELOW_MIN_LEG_NAMES, BELOW_MIN_TOTAL_NAMES]
+    winners: null
+    losers: null
+    weights: null
+    derivation: 'eligible = 101 - 2 = 99 < 100 -> unavailable; fraction excluded = (101 - 99)/101 = 2/101 (denominator = names present in the security master at the formation date, PROPOSED default P8). No backfill: the name set is exactly the 99 eligible,
+      none added.'
+- id: N101_rules_differ_available
+  description: '101 eligible names S001..S101. floor/round/ceil DISAGREE (20, 20, 21): flagged; expected values below are for the PROPOSED floor rule, the ceil rule is given for information only.'
+  eligible_ids: [S001, S002, S003, S004, S005, S006, S007, S008, S009, S010, S011, S012, S013, S014, S015, S016, S017, S018, S019, S020, S021, S022, S023, S024, S025, S026, S027, S028, S029, S030, S031, S032, S033, S034, S035, S036, S037, S038, S039, S040,
+    S041, S042, S043, S044, S045, S046, S047, S048, S049, S050, S051, S052, S053, S054, S055, S056, S057, S058, S059, S060, S061, S062, S063, S064, S065, S066, S067, S068, S069, S070, S071, S072, S073, S074, S075, S076, S077, S078, S079, S080, S081, S082,
+    S083, S084, S085, S086, S087, S088, S089, S090, S091, S092, S093, S094, S095, S096, S097, S098, S099, S100, S101]
+  signal_rule: signal(S0nn) = nn/100 (distinct; S101 = 1.01 is highest)
+  universe_count: 101
+  eligible_count: 101
+  fraction_excluded: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  k_by_rule:
+    floor: 20
+    round: 20
+    ceil: 21
+    exact_N_over_5: {fraction: 101/5, decimal: '20.2', decimal_is_exact: true}
+  k_derivation: '0.2 x 101 = 20.2; floor 20, round 20 (0.2 < 0.5), ceil 21: ceil DIFFERS'
+  rules_agree: false
+  expected:
+    status: available
+    details: []
+    winners: [S101, S100, S099, S098, S097, S096, S095, S094, S093, S092, S091, S090, S089, S088, S087, S086, S085, S084, S083, S082]
+    losers: [S020, S019, S018, S017, S016, S015, S014, S013, S012, S011, S010, S009, S008, S007, S006, S005, S004, S003, S002, S001]
+    weights:
+      economic_factor_spread:
+        winner_weight: {fraction: 1/20, decimal: '0.05', decimal_is_exact: true}
+        loser_weight: {fraction: -1/20, decimal: '-0.05', decimal_is_exact: true}
+        gross_exposure: 2
+      funded_research_portfolio:
+        winner_weight: {fraction: 1/40, decimal: '0.025', decimal_is_exact: true}
+        loser_weight: {fraction: -1/40, decimal: '-0.025', decimal_is_exact: true}
+        gross_exposure: 1
+    unassigned_middle_count: 61
+    derivation: 'floor: k = 20; winners = positions 1..20 = S101..S082; losers = positions 82..101 = S020..S001 (listed in ranking order); middle = 101 - 40 = 61 names unassigned and held at zero weight'
+  expected_under_alternative_rules:
+    ceil:
+      status: available
+      k: 21
+      winners: [S101, S100, S099, S098, S097, S096, S095, S094, S093, S092, S091, S090, S089, S088, S087, S086, S085, S084, S083, S082, S081]
+      losers: [S021, S020, S019, S018, S017, S016, S015, S014, S013, S012, S011, S010, S009, S008, S007, S006, S005, S004, S003, S002, S001]
+      weights:
+        economic_factor_spread:
+          winner_weight: {fraction: 1/21, decimal: '0.0476190476190476', decimal_is_exact: false}
+          loser_weight: {fraction: -1/21, decimal: '-0.0476190476190476', decimal_is_exact: false}
+          gross_exposure: 2
+      derivation: 'NOT PROPOSED: ceil gives k = 21; winners S101..S081, losers S021..S001, weights +-1/21'
+- id: N200_available
+  description: '200 eligible names: k = 40 under all rules, counts only.'
+  universe_count: 200
+  eligible_count: 200
+  fraction_excluded: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  k_by_rule:
+    floor: 40
+    round: 40
+    ceil: 40
+    exact_N_over_5: {fraction: '40', decimal: '40', decimal_is_exact: true}
+  k_derivation: 0.2 x 200 = 40 exactly
+  expected:
+    status: available
+    details: []
+    leg_size: 40
+    derivation: 200 >= 100 and 40 >= 20
+allocation_table:
+- N: 95
+  N_over_5: {fraction: '19', decimal: '19', decimal_is_exact: true}
+  floor: 19
+  round: 19
+  ceil: 19
+  rules_agree: true
+  status_floor: unavailable
+  status_round: unavailable
+  status_ceil: unavailable
+  derivation: '0.2 x 95 = 19; floor 19, round 19 (fractional part 0 < 1/2 or zero), ceil 19; availability: N >= 100 and k >= 20'
+- N: 96
+  N_over_5: {fraction: 96/5, decimal: '19.2', decimal_is_exact: true}
+  floor: 19
+  round: 19
+  ceil: 20
+  rules_agree: false
+  status_floor: unavailable
+  status_round: unavailable
+  status_ceil: unavailable
+  derivation: '0.2 x 96 = 96/5 (=19.2); floor 19, round 19 (fractional part 1/5 (=0.2) < 1/2 or zero), ceil 20; availability: N >= 100 and k >= 20'
+- N: 97
+  N_over_5: {fraction: 97/5, decimal: '19.4', decimal_is_exact: true}
+  floor: 19
+  round: 19
+  ceil: 20
+  rules_agree: false
+  status_floor: unavailable
+  status_round: unavailable
+  status_ceil: unavailable
+  derivation: '0.2 x 97 = 97/5 (=19.4); floor 19, round 19 (fractional part 2/5 (=0.4) < 1/2 or zero), ceil 20; availability: N >= 100 and k >= 20'
+- N: 98
+  N_over_5: {fraction: 98/5, decimal: '19.6', decimal_is_exact: true}
+  floor: 19
+  round: 20
+  ceil: 20
+  rules_agree: false
+  status_floor: unavailable
+  status_round: unavailable
+  status_ceil: unavailable
+  derivation: '0.2 x 98 = 98/5 (=19.6); floor 19, round 20 (fractional part 3/5 (=0.6) > 1/2 or zero), ceil 20; availability: N >= 100 and k >= 20'
+- N: 99
+  N_over_5: {fraction: 99/5, decimal: '19.8', decimal_is_exact: true}
+  floor: 19
+  round: 20
+  ceil: 20
+  rules_agree: false
+  status_floor: unavailable
+  status_round: unavailable
+  status_ceil: unavailable
+  derivation: '0.2 x 99 = 99/5 (=19.8); floor 19, round 20 (fractional part 4/5 (=0.8) > 1/2 or zero), ceil 20; availability: N >= 100 and k >= 20'
+- N: 100
+  N_over_5: {fraction: '20', decimal: '20', decimal_is_exact: true}
+  floor: 20
+  round: 20
+  ceil: 20
+  rules_agree: true
+  status_floor: available
+  status_round: available
+  status_ceil: available
+  derivation: '0.2 x 100 = 20; floor 20, round 20 (fractional part 0 < 1/2 or zero), ceil 20; availability: N >= 100 and k >= 20'
+- N: 101
+  N_over_5: {fraction: 101/5, decimal: '20.2', decimal_is_exact: true}
+  floor: 20
+  round: 20
+  ceil: 21
+  rules_agree: false
+  status_floor: available
+  status_round: available
+  status_ceil: available
+  derivation: '0.2 x 101 = 101/5 (=20.2); floor 20, round 20 (fractional part 1/5 (=0.2) < 1/2 or zero), ceil 21; availability: N >= 100 and k >= 20'
+- N: 102
+  N_over_5: {fraction: 102/5, decimal: '20.4', decimal_is_exact: true}
+  floor: 20
+  round: 20
+  ceil: 21
+  rules_agree: false
+  status_floor: available
+  status_round: available
+  status_ceil: available
+  derivation: '0.2 x 102 = 102/5 (=20.4); floor 20, round 20 (fractional part 2/5 (=0.4) < 1/2 or zero), ceil 21; availability: N >= 100 and k >= 20'
+- N: 103
+  N_over_5: {fraction: 103/5, decimal: '20.6', decimal_is_exact: true}
+  floor: 20
+  round: 21
+  ceil: 21
+  rules_agree: false
+  status_floor: available
+  status_round: available
+  status_ceil: available
+  derivation: '0.2 x 103 = 103/5 (=20.6); floor 20, round 21 (fractional part 3/5 (=0.6) > 1/2 or zero), ceil 21; availability: N >= 100 and k >= 20'
+- N: 104
+  N_over_5: {fraction: 104/5, decimal: '20.8', decimal_is_exact: true}
+  floor: 20
+  round: 21
+  ceil: 21
+  rules_agree: false
+  status_floor: available
+  status_round: available
+  status_ceil: available
+  derivation: '0.2 x 104 = 104/5 (=20.8); floor 20, round 21 (fractional part 4/5 (=0.8) > 1/2 or zero), ceil 21; availability: N >= 100 and k >= 20'
+- N: 105
+  N_over_5: {fraction: '21', decimal: '21', decimal_is_exact: true}
+  floor: 21
+  round: 21
+  ceil: 21
+  rules_agree: true
+  status_floor: available
+  status_round: available
+  status_ceil: available
+  derivation: '0.2 x 105 = 21; floor 21, round 21 (fractional part 0 < 1/2 or zero), ceil 21; availability: N >= 100 and k >= 20'
+- N: 106
+  N_over_5: {fraction: 106/5, decimal: '21.2', decimal_is_exact: true}
+  floor: 21
+  round: 21
+  ceil: 22
+  rules_agree: false
+  status_floor: available
+  status_round: available
+  status_ceil: available
+  derivation: '0.2 x 106 = 106/5 (=21.2); floor 21, round 21 (fractional part 1/5 (=0.2) < 1/2 or zero), ceil 22; availability: N >= 100 and k >= 20'
+- N: 107
+  N_over_5: {fraction: 107/5, decimal: '21.4', decimal_is_exact: true}
+  floor: 21
+  round: 21
+  ceil: 22
+  rules_agree: false
+  status_floor: available
+  status_round: available
+  status_ceil: available
+  derivation: '0.2 x 107 = 107/5 (=21.4); floor 21, round 21 (fractional part 2/5 (=0.4) < 1/2 or zero), ceil 22; availability: N >= 100 and k >= 20'
+- N: 108
+  N_over_5: {fraction: 108/5, decimal: '21.6', decimal_is_exact: true}
+  floor: 21
+  round: 22
+  ceil: 22
+  rules_agree: false
+  status_floor: available
+  status_round: available
+  status_ceil: available
+  derivation: '0.2 x 108 = 108/5 (=21.6); floor 21, round 22 (fractional part 3/5 (=0.6) > 1/2 or zero), ceil 22; availability: N >= 100 and k >= 20'
+- N: 109
+  N_over_5: {fraction: 109/5, decimal: '21.8', decimal_is_exact: true}
+  floor: 21
+  round: 22
+  ceil: 22
+  rules_agree: false
+  status_floor: available
+  status_round: available
+  status_ceil: available
+  derivation: '0.2 x 109 = 109/5 (=21.8); floor 21, round 22 (fractional part 4/5 (=0.8) > 1/2 or zero), ceil 22; availability: N >= 100 and k >= 20'
+- N: 110
+  N_over_5: {fraction: '22', decimal: '22', decimal_is_exact: true}
+  floor: 22
+  round: 22
+  ceil: 22
+  rules_agree: true
+  status_floor: available
+  status_round: available
+  status_ceil: available
+  derivation: '0.2 x 110 = 22; floor 22, round 22 (fractional part 0 < 1/2 or zero), ceil 22; availability: N >= 100 and k >= 20'
+rules_disagree_for_N: [96, 97, 98, 99, 101, 102, 103, 104, 106, 107, 108, 109]
+impossibility_note: {claim: 'A case with N >= 100 in which a leg would have fewer than 20 names is IMPOSSIBLE under floor(0.2 N) (and under round and ceil). Under floor the leg test and the total test coincide (k >= 20 iff N >= 100); under ceil the leg
+    test never binds for N >= 96 and under round for N >= 98, so the total test alone blocks N = 98, 99 (both rules) and N = 96, 97 (ceil).', derivation: 'N >= 100 -> N/5 >= 20 -> floor(N/5) >= 20 because floor is monotone and floor(20) = 20; round(y)
+    >= floor(y) and ceil(y) >= floor(y) for every y, so round and ceil are >= 20 too. Hence with N >= 100 each leg has >= 20 names under all three rules and the leg test is implied by the total test. Under floor the converse also holds: k >= 20 requires
+    N/5 >= 20 i.e. N >= 100, so the two tests coincide (the leg test adds nothing); under round k >= 20 starts at N = 98 (98/5 = 19.6 rounds to 20) and under ceil at N = 96 (19.2 -> 20), where only the total test blocks the rebalance. The verifier brute-forces
+    N = 100..20000.'}

@@ -1,0 +1,1126 @@
+# WP9 hand-calculated fixture (equity momentum signal and diagnostic portfolio).
+# Independent oracle: written by the fixture author from [G] and specs/wp9_conventions.md only. Fictional securities and
+# synthetic numbers. Do not edit values by hand: a fixture changes only through a documented re-derivation.
+# Schema: tests/fixtures/hand/wp9/SCHEMA.md   Conventions: specs/wp9_conventions.md
+# Every computed number is {fraction, decimal, decimal_is_exact}: the EXACT value is the fraction; the decimal is a display
+# (exact when decimal_is_exact, otherwise rounded to 15 significant digits). Compare on the fraction.
+# CONDITIONAL ON SIGN-OFF: expected outputs depend on the PROPOSED DEFAULTS named in `conditional_on` (not yet approved).
+# Fixture 03: ranking, tie-break by ID, legs, leg returns, spread and funded return.
+schema_version: 1
+fixture: wp9/03_ranking_and_legs
+guide_refs: [G p.8, G p.9, G p.10]
+conventions_used: [M05, M06, M07, M08, M09]
+conditional_on: ['P4 leg size floor(0.2 N) (sign-off item (a), UNRESOLVED; at N = 100 floor, round and ceil all give 20, so the expected membership is rule-independent)', 'P5 tie-break direction: ascending stable ID within equal signals, one global descending
+    order, losers = last 20 positions (needs sign-off; the alternative reading is given as a mutation)']
+description: 'N = 100 eligible names S001..S100 with given signals (the TR-to-signal step is fixture 01/02/05). Descending signal ranking, ties by ascending ID, top 20 winners / bottom 20 losers. Three tie groups: T1 straddles the winner boundary, T2 (three
+  names) straddles the loser boundary, T3 is adjacent to the boundary but outside the leg. One holding month of per-name next-month returns gives the equal-weight leg returns, the ECONOMIC FACTOR SPREAD (gross 2) and the FUNDED RESEARCH PORTFOLIO (+0.5/-0.5,
+  gross 1).'
+signal_design_rule: b(n) = (37 n) mod 101 is a permutation of 1..100 (37 and 101 coprime, 101 prime); base signal(n) = (b(n) - 50)/100, strictly increasing in b. Then overrides T1, T2, T3 set equal signals.
+tie_overrides:
+- tie: T1
+  where: straddles the winner boundary (ranks 20/21)
+  names: [S024, S095]
+  signal: {fraction: 31/100, decimal: '0.31', decimal_is_exact: true}
+  derivation: S095 has b=81 -> signal (81-50)/100 = 31/100; S024 has b=80 -> (80-50)/100 = 3/10 by the base rule but is OVERRIDDEN to 31/100 so the two are tied
+- tie: T2
+  where: three-way tie straddling the loser boundary (ranks 79,80,81)
+  names: [S006, S047, S077]
+  signal: {fraction: -3/10, decimal: '-0.3', decimal_is_exact: true}
+  derivation: S006 has b=20 -> (20-50)/100 = -3/10; S077 (b=21, base -29/100) and S047 (b=22, base -7/25) are OVERRIDDEN to -3/10
+- tie: T3
+  where: adjacent to but outside the winner leg (ranks 22/23); must NOT change membership
+  names: [S054, S084]
+  signal: {fraction: 29/100, decimal: '0.29', decimal_is_exact: true}
+  derivation: S054 has b=79 -> (79-50)/100 = 29/100; S084 (b=78, base 14/50) is OVERRIDDEN to 29/100
+names:
+- id: S001
+  signal: {fraction: -13/100, decimal: '-0.13', decimal_is_exact: true}
+  derivation: b = 37 x 1 mod 101 = 37 mod 101 = 37; base signal = (b - 50)/100 = -13/100 (=-0.13)
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((1 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S002
+  signal: {fraction: 6/25, decimal: '0.24', decimal_is_exact: true}
+  derivation: b = 37 x 2 mod 101 = 74 mod 101 = 74; base signal = (b - 50)/100 = 6/25 (=0.24)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((2 mod 7) - 2)/100 = (2 - 2)/100 = 0
+- id: S003
+  signal: {fraction: -2/5, decimal: '-0.4', decimal_is_exact: true}
+  derivation: b = 37 x 3 mod 101 = 111 mod 101 = 10; base signal = (b - 50)/100 = -2/5 (=-0.4)
+  next_month_return: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((3 mod 7) - 2)/100 = (3 - 2)/100 = 1/100 (=0.01)
+- id: S004
+  signal: {fraction: -3/100, decimal: '-0.03', decimal_is_exact: true}
+  derivation: b = 37 x 4 mod 101 = 148 mod 101 = 47; base signal = (b - 50)/100 = -3/100 (=-0.03)
+  next_month_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((4 mod 7) - 2)/100 = (4 - 2)/100 = 1/50 (=0.02)
+- id: S005
+  signal: {fraction: 17/50, decimal: '0.34', decimal_is_exact: true}
+  derivation: b = 37 x 5 mod 101 = 185 mod 101 = 84; base signal = (b - 50)/100 = 17/50 (=0.34)
+  next_month_return: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((5 mod 7) - 2)/100 = (5 - 2)/100 = 3/100 (=0.03)
+- id: S006
+  signal: {fraction: -3/10, decimal: '-0.3', decimal_is_exact: true}
+  derivation: b = 37 x 6 mod 101 = 222 mod 101 = 20; base signal = (b - 50)/100 = -3/10 (=-0.3)
+  next_month_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((6 mod 7) - 2)/100 = (6 - 2)/100 = 1/25 (=0.04)
+- id: S007
+  signal: {fraction: 7/100, decimal: '0.07', decimal_is_exact: true}
+  derivation: b = 37 x 7 mod 101 = 259 mod 101 = 57; base signal = (b - 50)/100 = 7/100 (=0.07)
+  next_month_return: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((7 mod 7) - 2)/100 = (0 - 2)/100 = -1/50 (=-0.02)
+- id: S008
+  signal: {fraction: 11/25, decimal: '0.44', decimal_is_exact: true}
+  derivation: b = 37 x 8 mod 101 = 296 mod 101 = 94; base signal = (b - 50)/100 = 11/25 (=0.44)
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((8 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S009
+  signal: {fraction: -1/5, decimal: '-0.2', decimal_is_exact: true}
+  derivation: b = 37 x 9 mod 101 = 333 mod 101 = 30; base signal = (b - 50)/100 = -1/5 (=-0.2)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((9 mod 7) - 2)/100 = (2 - 2)/100 = 0
+- id: S010
+  signal: {fraction: 17/100, decimal: '0.17', decimal_is_exact: true}
+  derivation: b = 37 x 10 mod 101 = 370 mod 101 = 67; base signal = (b - 50)/100 = 17/100 (=0.17)
+  next_month_return: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((10 mod 7) - 2)/100 = (3 - 2)/100 = 1/100 (=0.01)
+- id: S011
+  signal: {fraction: -47/100, decimal: '-0.47', decimal_is_exact: true}
+  derivation: b = 37 x 11 mod 101 = 407 mod 101 = 3; base signal = (b - 50)/100 = -47/100 (=-0.47)
+  next_month_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((11 mod 7) - 2)/100 = (4 - 2)/100 = 1/50 (=0.02)
+- id: S012
+  signal: {fraction: -1/10, decimal: '-0.1', decimal_is_exact: true}
+  derivation: b = 37 x 12 mod 101 = 444 mod 101 = 40; base signal = (b - 50)/100 = -1/10 (=-0.1)
+  next_month_return: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((12 mod 7) - 2)/100 = (5 - 2)/100 = 3/100 (=0.03)
+- id: S013
+  signal: {fraction: 27/100, decimal: '0.27', decimal_is_exact: true}
+  derivation: b = 37 x 13 mod 101 = 481 mod 101 = 77; base signal = (b - 50)/100 = 27/100 (=0.27)
+  next_month_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((13 mod 7) - 2)/100 = (6 - 2)/100 = 1/25 (=0.04)
+- id: S014
+  signal: {fraction: -37/100, decimal: '-0.37', decimal_is_exact: true}
+  derivation: b = 37 x 14 mod 101 = 518 mod 101 = 13; base signal = (b - 50)/100 = -37/100 (=-0.37)
+  next_month_return: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((14 mod 7) - 2)/100 = (0 - 2)/100 = -1/50 (=-0.02)
+- id: S015
+  signal: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  derivation: b = 37 x 15 mod 101 = 555 mod 101 = 50; base signal = (b - 50)/100 = 0
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((15 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S016
+  signal: {fraction: 37/100, decimal: '0.37', decimal_is_exact: true}
+  derivation: b = 37 x 16 mod 101 = 592 mod 101 = 87; base signal = (b - 50)/100 = 37/100 (=0.37)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((16 mod 7) - 2)/100 = (2 - 2)/100 = 0
+- id: S017
+  signal: {fraction: -27/100, decimal: '-0.27', decimal_is_exact: true}
+  derivation: b = 37 x 17 mod 101 = 629 mod 101 = 23; base signal = (b - 50)/100 = -27/100 (=-0.27)
+  next_month_return: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((17 mod 7) - 2)/100 = (3 - 2)/100 = 1/100 (=0.01)
+- id: S018
+  signal: {fraction: 1/10, decimal: '0.1', decimal_is_exact: true}
+  derivation: b = 37 x 18 mod 101 = 666 mod 101 = 60; base signal = (b - 50)/100 = 1/10 (=0.1)
+  next_month_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((18 mod 7) - 2)/100 = (4 - 2)/100 = 1/50 (=0.02)
+- id: S019
+  signal: {fraction: 47/100, decimal: '0.47', decimal_is_exact: true}
+  derivation: b = 37 x 19 mod 101 = 703 mod 101 = 97; base signal = (b - 50)/100 = 47/100 (=0.47)
+  next_month_return: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((19 mod 7) - 2)/100 = (5 - 2)/100 = 3/100 (=0.03)
+- id: S020
+  signal: {fraction: -17/100, decimal: '-0.17', decimal_is_exact: true}
+  derivation: b = 37 x 20 mod 101 = 740 mod 101 = 33; base signal = (b - 50)/100 = -17/100 (=-0.17)
+  next_month_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((20 mod 7) - 2)/100 = (6 - 2)/100 = 1/25 (=0.04)
+- id: S021
+  signal: {fraction: 1/5, decimal: '0.2', decimal_is_exact: true}
+  derivation: b = 37 x 21 mod 101 = 777 mod 101 = 70; base signal = (b - 50)/100 = 1/5 (=0.2)
+  next_month_return: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((21 mod 7) - 2)/100 = (0 - 2)/100 = -1/50 (=-0.02)
+- id: S022
+  signal: {fraction: -11/25, decimal: '-0.44', decimal_is_exact: true}
+  derivation: b = 37 x 22 mod 101 = 814 mod 101 = 6; base signal = (b - 50)/100 = -11/25 (=-0.44)
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((22 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S023
+  signal: {fraction: -7/100, decimal: '-0.07', decimal_is_exact: true}
+  derivation: b = 37 x 23 mod 101 = 851 mod 101 = 43; base signal = (b - 50)/100 = -7/100 (=-0.07)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((23 mod 7) - 2)/100 = (2 - 2)/100 = 0
+- id: S024
+  signal: {fraction: 31/100, decimal: '0.31', decimal_is_exact: true}
+  derivation: b = 37 x 24 mod 101 = 888 mod 101 = 80; base signal = (b - 50)/100 = 3/10 (=0.3); OVERRIDDEN by T1 to 31/100 (=0.31)
+  next_month_return: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((24 mod 7) - 2)/100 = (3 - 2)/100 = 1/100 (=0.01)
+- id: S025
+  signal: {fraction: -17/50, decimal: '-0.34', decimal_is_exact: true}
+  derivation: b = 37 x 25 mod 101 = 925 mod 101 = 16; base signal = (b - 50)/100 = -17/50 (=-0.34)
+  next_month_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((25 mod 7) - 2)/100 = (4 - 2)/100 = 1/50 (=0.02)
+- id: S026
+  signal: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  derivation: b = 37 x 26 mod 101 = 962 mod 101 = 53; base signal = (b - 50)/100 = 3/100 (=0.03)
+  next_month_return: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((26 mod 7) - 2)/100 = (5 - 2)/100 = 3/100 (=0.03)
+- id: S027
+  signal: {fraction: 2/5, decimal: '0.4', decimal_is_exact: true}
+  derivation: b = 37 x 27 mod 101 = 999 mod 101 = 90; base signal = (b - 50)/100 = 2/5 (=0.4)
+  next_month_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((27 mod 7) - 2)/100 = (6 - 2)/100 = 1/25 (=0.04)
+- id: S028
+  signal: {fraction: -6/25, decimal: '-0.24', decimal_is_exact: true}
+  derivation: b = 37 x 28 mod 101 = 1036 mod 101 = 26; base signal = (b - 50)/100 = -6/25 (=-0.24)
+  next_month_return: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((28 mod 7) - 2)/100 = (0 - 2)/100 = -1/50 (=-0.02)
+- id: S029
+  signal: {fraction: 13/100, decimal: '0.13', decimal_is_exact: true}
+  derivation: b = 37 x 29 mod 101 = 1073 mod 101 = 63; base signal = (b - 50)/100 = 13/100 (=0.13)
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((29 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S030
+  signal: {fraction: 1/2, decimal: '0.5', decimal_is_exact: true}
+  derivation: b = 37 x 30 mod 101 = 1110 mod 101 = 100; base signal = (b - 50)/100 = 1/2 (=0.5)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((30 mod 7) - 2)/100 = (2 - 2)/100 = 0
+- id: S031
+  signal: {fraction: -7/50, decimal: '-0.14', decimal_is_exact: true}
+  derivation: b = 37 x 31 mod 101 = 1147 mod 101 = 36; base signal = (b - 50)/100 = -7/50 (=-0.14)
+  next_month_return: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((31 mod 7) - 2)/100 = (3 - 2)/100 = 1/100 (=0.01)
+- id: S032
+  signal: {fraction: 23/100, decimal: '0.23', decimal_is_exact: true}
+  derivation: b = 37 x 32 mod 101 = 1184 mod 101 = 73; base signal = (b - 50)/100 = 23/100 (=0.23)
+  next_month_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((32 mod 7) - 2)/100 = (4 - 2)/100 = 1/50 (=0.02)
+- id: S033
+  signal: {fraction: -41/100, decimal: '-0.41', decimal_is_exact: true}
+  derivation: b = 37 x 33 mod 101 = 1221 mod 101 = 9; base signal = (b - 50)/100 = -41/100 (=-0.41)
+  next_month_return: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((33 mod 7) - 2)/100 = (5 - 2)/100 = 3/100 (=0.03)
+- id: S034
+  signal: {fraction: -1/25, decimal: '-0.04', decimal_is_exact: true}
+  derivation: b = 37 x 34 mod 101 = 1258 mod 101 = 46; base signal = (b - 50)/100 = -1/25 (=-0.04)
+  next_month_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((34 mod 7) - 2)/100 = (6 - 2)/100 = 1/25 (=0.04)
+- id: S035
+  signal: {fraction: 33/100, decimal: '0.33', decimal_is_exact: true}
+  derivation: b = 37 x 35 mod 101 = 1295 mod 101 = 83; base signal = (b - 50)/100 = 33/100 (=0.33)
+  next_month_return: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((35 mod 7) - 2)/100 = (0 - 2)/100 = -1/50 (=-0.02)
+- id: S036
+  signal: {fraction: -31/100, decimal: '-0.31', decimal_is_exact: true}
+  derivation: b = 37 x 36 mod 101 = 1332 mod 101 = 19; base signal = (b - 50)/100 = -31/100 (=-0.31)
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((36 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S037
+  signal: {fraction: 3/50, decimal: '0.06', decimal_is_exact: true}
+  derivation: b = 37 x 37 mod 101 = 1369 mod 101 = 56; base signal = (b - 50)/100 = 3/50 (=0.06)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((37 mod 7) - 2)/100 = (2 - 2)/100 = 0
+- id: S038
+  signal: {fraction: 43/100, decimal: '0.43', decimal_is_exact: true}
+  derivation: b = 37 x 38 mod 101 = 1406 mod 101 = 93; base signal = (b - 50)/100 = 43/100 (=0.43)
+  next_month_return: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((38 mod 7) - 2)/100 = (3 - 2)/100 = 1/100 (=0.01)
+- id: S039
+  signal: {fraction: -21/100, decimal: '-0.21', decimal_is_exact: true}
+  derivation: b = 37 x 39 mod 101 = 1443 mod 101 = 29; base signal = (b - 50)/100 = -21/100 (=-0.21)
+  next_month_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((39 mod 7) - 2)/100 = (4 - 2)/100 = 1/50 (=0.02)
+- id: S040
+  signal: {fraction: 4/25, decimal: '0.16', decimal_is_exact: true}
+  derivation: b = 37 x 40 mod 101 = 1480 mod 101 = 66; base signal = (b - 50)/100 = 4/25 (=0.16)
+  next_month_return: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((40 mod 7) - 2)/100 = (5 - 2)/100 = 3/100 (=0.03)
+- id: S041
+  signal: {fraction: -12/25, decimal: '-0.48', decimal_is_exact: true}
+  derivation: b = 37 x 41 mod 101 = 1517 mod 101 = 2; base signal = (b - 50)/100 = -12/25 (=-0.48)
+  next_month_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((41 mod 7) - 2)/100 = (6 - 2)/100 = 1/25 (=0.04)
+- id: S042
+  signal: {fraction: -11/100, decimal: '-0.11', decimal_is_exact: true}
+  derivation: b = 37 x 42 mod 101 = 1554 mod 101 = 39; base signal = (b - 50)/100 = -11/100 (=-0.11)
+  next_month_return: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((42 mod 7) - 2)/100 = (0 - 2)/100 = -1/50 (=-0.02)
+- id: S043
+  signal: {fraction: 13/50, decimal: '0.26', decimal_is_exact: true}
+  derivation: b = 37 x 43 mod 101 = 1591 mod 101 = 76; base signal = (b - 50)/100 = 13/50 (=0.26)
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((43 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S044
+  signal: {fraction: -19/50, decimal: '-0.38', decimal_is_exact: true}
+  derivation: b = 37 x 44 mod 101 = 1628 mod 101 = 12; base signal = (b - 50)/100 = -19/50 (=-0.38)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((44 mod 7) - 2)/100 = (2 - 2)/100 = 0
+- id: S045
+  signal: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  derivation: b = 37 x 45 mod 101 = 1665 mod 101 = 49; base signal = (b - 50)/100 = -1/100 (=-0.01)
+  next_month_return: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((45 mod 7) - 2)/100 = (3 - 2)/100 = 1/100 (=0.01)
+- id: S046
+  signal: {fraction: 9/25, decimal: '0.36', decimal_is_exact: true}
+  derivation: b = 37 x 46 mod 101 = 1702 mod 101 = 86; base signal = (b - 50)/100 = 9/25 (=0.36)
+  next_month_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((46 mod 7) - 2)/100 = (4 - 2)/100 = 1/50 (=0.02)
+- id: S047
+  signal: {fraction: -3/10, decimal: '-0.3', decimal_is_exact: true}
+  derivation: b = 37 x 47 mod 101 = 1739 mod 101 = 22; base signal = (b - 50)/100 = -7/25 (=-0.28); OVERRIDDEN by T2 to -3/10 (=-0.3)
+  next_month_return: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((47 mod 7) - 2)/100 = (5 - 2)/100 = 3/100 (=0.03)
+- id: S048
+  signal: {fraction: 9/100, decimal: '0.09', decimal_is_exact: true}
+  derivation: b = 37 x 48 mod 101 = 1776 mod 101 = 59; base signal = (b - 50)/100 = 9/100 (=0.09)
+  next_month_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((48 mod 7) - 2)/100 = (6 - 2)/100 = 1/25 (=0.04)
+- id: S049
+  signal: {fraction: 23/50, decimal: '0.46', decimal_is_exact: true}
+  derivation: b = 37 x 49 mod 101 = 1813 mod 101 = 96; base signal = (b - 50)/100 = 23/50 (=0.46)
+  next_month_return: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((49 mod 7) - 2)/100 = (0 - 2)/100 = -1/50 (=-0.02)
+- id: S050
+  signal: {fraction: -9/50, decimal: '-0.18', decimal_is_exact: true}
+  derivation: b = 37 x 50 mod 101 = 1850 mod 101 = 32; base signal = (b - 50)/100 = -9/50 (=-0.18)
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((50 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S051
+  signal: {fraction: 19/100, decimal: '0.19', decimal_is_exact: true}
+  derivation: b = 37 x 51 mod 101 = 1887 mod 101 = 69; base signal = (b - 50)/100 = 19/100 (=0.19)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((51 mod 7) - 2)/100 = (2 - 2)/100 = 0
+- id: S052
+  signal: {fraction: -9/20, decimal: '-0.45', decimal_is_exact: true}
+  derivation: b = 37 x 52 mod 101 = 1924 mod 101 = 5; base signal = (b - 50)/100 = -9/20 (=-0.45)
+  next_month_return: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((52 mod 7) - 2)/100 = (3 - 2)/100 = 1/100 (=0.01)
+- id: S053
+  signal: {fraction: -2/25, decimal: '-0.08', decimal_is_exact: true}
+  derivation: b = 37 x 53 mod 101 = 1961 mod 101 = 42; base signal = (b - 50)/100 = -2/25 (=-0.08)
+  next_month_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((53 mod 7) - 2)/100 = (4 - 2)/100 = 1/50 (=0.02)
+- id: S054
+  signal: {fraction: 29/100, decimal: '0.29', decimal_is_exact: true}
+  derivation: b = 37 x 54 mod 101 = 1998 mod 101 = 79; base signal = (b - 50)/100 = 29/100 (=0.29)
+  next_month_return: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((54 mod 7) - 2)/100 = (5 - 2)/100 = 3/100 (=0.03)
+- id: S055
+  signal: {fraction: -7/20, decimal: '-0.35', decimal_is_exact: true}
+  derivation: b = 37 x 55 mod 101 = 2035 mod 101 = 15; base signal = (b - 50)/100 = -7/20 (=-0.35)
+  next_month_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((55 mod 7) - 2)/100 = (6 - 2)/100 = 1/25 (=0.04)
+- id: S056
+  signal: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  derivation: b = 37 x 56 mod 101 = 2072 mod 101 = 52; base signal = (b - 50)/100 = 1/50 (=0.02)
+  next_month_return: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((56 mod 7) - 2)/100 = (0 - 2)/100 = -1/50 (=-0.02)
+- id: S057
+  signal: {fraction: 39/100, decimal: '0.39', decimal_is_exact: true}
+  derivation: b = 37 x 57 mod 101 = 2109 mod 101 = 89; base signal = (b - 50)/100 = 39/100 (=0.39)
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((57 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S058
+  signal: {fraction: -1/4, decimal: '-0.25', decimal_is_exact: true}
+  derivation: b = 37 x 58 mod 101 = 2146 mod 101 = 25; base signal = (b - 50)/100 = -1/4 (=-0.25)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((58 mod 7) - 2)/100 = (2 - 2)/100 = 0
+- id: S059
+  signal: {fraction: 3/25, decimal: '0.12', decimal_is_exact: true}
+  derivation: b = 37 x 59 mod 101 = 2183 mod 101 = 62; base signal = (b - 50)/100 = 3/25 (=0.12)
+  next_month_return: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((59 mod 7) - 2)/100 = (3 - 2)/100 = 1/100 (=0.01)
+- id: S060
+  signal: {fraction: 49/100, decimal: '0.49', decimal_is_exact: true}
+  derivation: b = 37 x 60 mod 101 = 2220 mod 101 = 99; base signal = (b - 50)/100 = 49/100 (=0.49)
+  next_month_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((60 mod 7) - 2)/100 = (4 - 2)/100 = 1/50 (=0.02)
+- id: S061
+  signal: {fraction: -3/20, decimal: '-0.15', decimal_is_exact: true}
+  derivation: b = 37 x 61 mod 101 = 2257 mod 101 = 35; base signal = (b - 50)/100 = -3/20 (=-0.15)
+  next_month_return: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((61 mod 7) - 2)/100 = (5 - 2)/100 = 3/100 (=0.03)
+- id: S062
+  signal: {fraction: 11/50, decimal: '0.22', decimal_is_exact: true}
+  derivation: b = 37 x 62 mod 101 = 2294 mod 101 = 72; base signal = (b - 50)/100 = 11/50 (=0.22)
+  next_month_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((62 mod 7) - 2)/100 = (6 - 2)/100 = 1/25 (=0.04)
+- id: S063
+  signal: {fraction: -21/50, decimal: '-0.42', decimal_is_exact: true}
+  derivation: b = 37 x 63 mod 101 = 2331 mod 101 = 8; base signal = (b - 50)/100 = -21/50 (=-0.42)
+  next_month_return: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((63 mod 7) - 2)/100 = (0 - 2)/100 = -1/50 (=-0.02)
+- id: S064
+  signal: {fraction: -1/20, decimal: '-0.05', decimal_is_exact: true}
+  derivation: b = 37 x 64 mod 101 = 2368 mod 101 = 45; base signal = (b - 50)/100 = -1/20 (=-0.05)
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((64 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S065
+  signal: {fraction: 8/25, decimal: '0.32', decimal_is_exact: true}
+  derivation: b = 37 x 65 mod 101 = 2405 mod 101 = 82; base signal = (b - 50)/100 = 8/25 (=0.32)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((65 mod 7) - 2)/100 = (2 - 2)/100 = 0
+- id: S066
+  signal: {fraction: -8/25, decimal: '-0.32', decimal_is_exact: true}
+  derivation: b = 37 x 66 mod 101 = 2442 mod 101 = 18; base signal = (b - 50)/100 = -8/25 (=-0.32)
+  next_month_return: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((66 mod 7) - 2)/100 = (3 - 2)/100 = 1/100 (=0.01)
+- id: S067
+  signal: {fraction: 1/20, decimal: '0.05', decimal_is_exact: true}
+  derivation: b = 37 x 67 mod 101 = 2479 mod 101 = 55; base signal = (b - 50)/100 = 1/20 (=0.05)
+  next_month_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((67 mod 7) - 2)/100 = (4 - 2)/100 = 1/50 (=0.02)
+- id: S068
+  signal: {fraction: 21/50, decimal: '0.42', decimal_is_exact: true}
+  derivation: b = 37 x 68 mod 101 = 2516 mod 101 = 92; base signal = (b - 50)/100 = 21/50 (=0.42)
+  next_month_return: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((68 mod 7) - 2)/100 = (5 - 2)/100 = 3/100 (=0.03)
+- id: S069
+  signal: {fraction: -11/50, decimal: '-0.22', decimal_is_exact: true}
+  derivation: b = 37 x 69 mod 101 = 2553 mod 101 = 28; base signal = (b - 50)/100 = -11/50 (=-0.22)
+  next_month_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((69 mod 7) - 2)/100 = (6 - 2)/100 = 1/25 (=0.04)
+- id: S070
+  signal: {fraction: 3/20, decimal: '0.15', decimal_is_exact: true}
+  derivation: b = 37 x 70 mod 101 = 2590 mod 101 = 65; base signal = (b - 50)/100 = 3/20 (=0.15)
+  next_month_return: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((70 mod 7) - 2)/100 = (0 - 2)/100 = -1/50 (=-0.02)
+- id: S071
+  signal: {fraction: -49/100, decimal: '-0.49', decimal_is_exact: true}
+  derivation: b = 37 x 71 mod 101 = 2627 mod 101 = 1; base signal = (b - 50)/100 = -49/100 (=-0.49)
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((71 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S072
+  signal: {fraction: -3/25, decimal: '-0.12', decimal_is_exact: true}
+  derivation: b = 37 x 72 mod 101 = 2664 mod 101 = 38; base signal = (b - 50)/100 = -3/25 (=-0.12)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((72 mod 7) - 2)/100 = (2 - 2)/100 = 0
+- id: S073
+  signal: {fraction: 1/4, decimal: '0.25', decimal_is_exact: true}
+  derivation: b = 37 x 73 mod 101 = 2701 mod 101 = 75; base signal = (b - 50)/100 = 1/4 (=0.25)
+  next_month_return: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((73 mod 7) - 2)/100 = (3 - 2)/100 = 1/100 (=0.01)
+- id: S074
+  signal: {fraction: -39/100, decimal: '-0.39', decimal_is_exact: true}
+  derivation: b = 37 x 74 mod 101 = 2738 mod 101 = 11; base signal = (b - 50)/100 = -39/100 (=-0.39)
+  next_month_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((74 mod 7) - 2)/100 = (4 - 2)/100 = 1/50 (=0.02)
+- id: S075
+  signal: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  derivation: b = 37 x 75 mod 101 = 2775 mod 101 = 48; base signal = (b - 50)/100 = -1/50 (=-0.02)
+  next_month_return: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((75 mod 7) - 2)/100 = (5 - 2)/100 = 3/100 (=0.03)
+- id: S076
+  signal: {fraction: 7/20, decimal: '0.35', decimal_is_exact: true}
+  derivation: b = 37 x 76 mod 101 = 2812 mod 101 = 85; base signal = (b - 50)/100 = 7/20 (=0.35)
+  next_month_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((76 mod 7) - 2)/100 = (6 - 2)/100 = 1/25 (=0.04)
+- id: S077
+  signal: {fraction: -3/10, decimal: '-0.3', decimal_is_exact: true}
+  derivation: b = 37 x 77 mod 101 = 2849 mod 101 = 21; base signal = (b - 50)/100 = -29/100 (=-0.29); OVERRIDDEN by T2 to -3/10 (=-0.3)
+  next_month_return: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((77 mod 7) - 2)/100 = (0 - 2)/100 = -1/50 (=-0.02)
+- id: S078
+  signal: {fraction: 2/25, decimal: '0.08', decimal_is_exact: true}
+  derivation: b = 37 x 78 mod 101 = 2886 mod 101 = 58; base signal = (b - 50)/100 = 2/25 (=0.08)
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((78 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S079
+  signal: {fraction: 9/20, decimal: '0.45', decimal_is_exact: true}
+  derivation: b = 37 x 79 mod 101 = 2923 mod 101 = 95; base signal = (b - 50)/100 = 9/20 (=0.45)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((79 mod 7) - 2)/100 = (2 - 2)/100 = 0
+- id: S080
+  signal: {fraction: -19/100, decimal: '-0.19', decimal_is_exact: true}
+  derivation: b = 37 x 80 mod 101 = 2960 mod 101 = 31; base signal = (b - 50)/100 = -19/100 (=-0.19)
+  next_month_return: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((80 mod 7) - 2)/100 = (3 - 2)/100 = 1/100 (=0.01)
+- id: S081
+  signal: {fraction: 9/50, decimal: '0.18', decimal_is_exact: true}
+  derivation: b = 37 x 81 mod 101 = 2997 mod 101 = 68; base signal = (b - 50)/100 = 9/50 (=0.18)
+  next_month_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((81 mod 7) - 2)/100 = (4 - 2)/100 = 1/50 (=0.02)
+- id: S082
+  signal: {fraction: -23/50, decimal: '-0.46', decimal_is_exact: true}
+  derivation: b = 37 x 82 mod 101 = 3034 mod 101 = 4; base signal = (b - 50)/100 = -23/50 (=-0.46)
+  next_month_return: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((82 mod 7) - 2)/100 = (5 - 2)/100 = 3/100 (=0.03)
+- id: S083
+  signal: {fraction: -9/100, decimal: '-0.09', decimal_is_exact: true}
+  derivation: b = 37 x 83 mod 101 = 3071 mod 101 = 41; base signal = (b - 50)/100 = -9/100 (=-0.09)
+  next_month_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((83 mod 7) - 2)/100 = (6 - 2)/100 = 1/25 (=0.04)
+- id: S084
+  signal: {fraction: 29/100, decimal: '0.29', decimal_is_exact: true}
+  derivation: b = 37 x 84 mod 101 = 3108 mod 101 = 78; base signal = (b - 50)/100 = 7/25 (=0.28); OVERRIDDEN by T3 to 29/100 (=0.29)
+  next_month_return: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((84 mod 7) - 2)/100 = (0 - 2)/100 = -1/50 (=-0.02)
+- id: S085
+  signal: {fraction: -9/25, decimal: '-0.36', decimal_is_exact: true}
+  derivation: b = 37 x 85 mod 101 = 3145 mod 101 = 14; base signal = (b - 50)/100 = -9/25 (=-0.36)
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((85 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S086
+  signal: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  derivation: b = 37 x 86 mod 101 = 3182 mod 101 = 51; base signal = (b - 50)/100 = 1/100 (=0.01)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((86 mod 7) - 2)/100 = (2 - 2)/100 = 0
+- id: S087
+  signal: {fraction: 19/50, decimal: '0.38', decimal_is_exact: true}
+  derivation: b = 37 x 87 mod 101 = 3219 mod 101 = 88; base signal = (b - 50)/100 = 19/50 (=0.38)
+  next_month_return: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((87 mod 7) - 2)/100 = (3 - 2)/100 = 1/100 (=0.01)
+- id: S088
+  signal: {fraction: -13/50, decimal: '-0.26', decimal_is_exact: true}
+  derivation: b = 37 x 88 mod 101 = 3256 mod 101 = 24; base signal = (b - 50)/100 = -13/50 (=-0.26)
+  next_month_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((88 mod 7) - 2)/100 = (4 - 2)/100 = 1/50 (=0.02)
+- id: S089
+  signal: {fraction: 11/100, decimal: '0.11', decimal_is_exact: true}
+  derivation: b = 37 x 89 mod 101 = 3293 mod 101 = 61; base signal = (b - 50)/100 = 11/100 (=0.11)
+  next_month_return: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((89 mod 7) - 2)/100 = (5 - 2)/100 = 3/100 (=0.03)
+- id: S090
+  signal: {fraction: 12/25, decimal: '0.48', decimal_is_exact: true}
+  derivation: b = 37 x 90 mod 101 = 3330 mod 101 = 98; base signal = (b - 50)/100 = 12/25 (=0.48)
+  next_month_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((90 mod 7) - 2)/100 = (6 - 2)/100 = 1/25 (=0.04)
+- id: S091
+  signal: {fraction: -4/25, decimal: '-0.16', decimal_is_exact: true}
+  derivation: b = 37 x 91 mod 101 = 3367 mod 101 = 34; base signal = (b - 50)/100 = -4/25 (=-0.16)
+  next_month_return: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((91 mod 7) - 2)/100 = (0 - 2)/100 = -1/50 (=-0.02)
+- id: S092
+  signal: {fraction: 21/100, decimal: '0.21', decimal_is_exact: true}
+  derivation: b = 37 x 92 mod 101 = 3404 mod 101 = 71; base signal = (b - 50)/100 = 21/100 (=0.21)
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((92 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S093
+  signal: {fraction: -43/100, decimal: '-0.43', decimal_is_exact: true}
+  derivation: b = 37 x 93 mod 101 = 3441 mod 101 = 7; base signal = (b - 50)/100 = -43/100 (=-0.43)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((93 mod 7) - 2)/100 = (2 - 2)/100 = 0
+- id: S094
+  signal: {fraction: -3/50, decimal: '-0.06', decimal_is_exact: true}
+  derivation: b = 37 x 94 mod 101 = 3478 mod 101 = 44; base signal = (b - 50)/100 = -3/50 (=-0.06)
+  next_month_return: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((94 mod 7) - 2)/100 = (3 - 2)/100 = 1/100 (=0.01)
+- id: S095
+  signal: {fraction: 31/100, decimal: '0.31', decimal_is_exact: true}
+  derivation: b = 37 x 95 mod 101 = 3515 mod 101 = 81; base signal = (b - 50)/100 = 31/100 (=0.31)
+  next_month_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((95 mod 7) - 2)/100 = (4 - 2)/100 = 1/50 (=0.02)
+- id: S096
+  signal: {fraction: -33/100, decimal: '-0.33', decimal_is_exact: true}
+  derivation: b = 37 x 96 mod 101 = 3552 mod 101 = 17; base signal = (b - 50)/100 = -33/100 (=-0.33)
+  next_month_return: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((96 mod 7) - 2)/100 = (5 - 2)/100 = 3/100 (=0.03)
+- id: S097
+  signal: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  derivation: b = 37 x 97 mod 101 = 3589 mod 101 = 54; base signal = (b - 50)/100 = 1/25 (=0.04)
+  next_month_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((97 mod 7) - 2)/100 = (6 - 2)/100 = 1/25 (=0.04)
+- id: S098
+  signal: {fraction: 41/100, decimal: '0.41', decimal_is_exact: true}
+  derivation: b = 37 x 98 mod 101 = 3626 mod 101 = 91; base signal = (b - 50)/100 = 41/100 (=0.41)
+  next_month_return: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((98 mod 7) - 2)/100 = (0 - 2)/100 = -1/50 (=-0.02)
+- id: S099
+  signal: {fraction: -23/100, decimal: '-0.23', decimal_is_exact: true}
+  derivation: b = 37 x 99 mod 101 = 3663 mod 101 = 27; base signal = (b - 50)/100 = -23/100 (=-0.23)
+  next_month_return: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((99 mod 7) - 2)/100 = (1 - 2)/100 = -1/100 (=-0.01)
+- id: S100
+  signal: {fraction: 7/50, decimal: '0.14', decimal_is_exact: true}
+  derivation: b = 37 x 100 mod 101 = 3700 mod 101 = 64; base signal = (b - 50)/100 = 7/50 (=0.14)
+  next_month_return: {fraction: '0', decimal: '0', decimal_is_exact: true}
+  return_derivation: r_next = ((n mod 7) - 2)/100 = ((100 mod 7) - 2)/100 = (2 - 2)/100 = 0
+allocation:
+  N: 100
+  k_rule_proposed: floor(0.2 * N)
+  k_floor: {value: 20, derivation: floor(0.2 x 100) = floor(20) = 20}
+  k_round: {value: 20, derivation: round(0.2 x 100) = round(20) = 20}
+  k_ceil: {value: 20, derivation: ceil(0.2 x 100) = ceil(20) = 20}
+  rules_agree: true
+  k_used: 20
+availability: {status: available, derivation: 'N = 100 >= 100 and k = 20 >= 20 -> available [G p.9]'}
+expected:
+  ranking:
+  - pos: 1
+    id: S030
+    signal: {fraction: 1/2, decimal: '0.5', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 1/2 (=0.5)) + #(tied with smaller id) = 1 + 0 + 0 = 1; winners are pos 1..20, losers pos 81..100'
+  - pos: 2
+    id: S060
+    signal: {fraction: 49/100, decimal: '0.49', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 49/100 (=0.49)) + #(tied with smaller id) = 1 + 1 + 0 = 2; winners are pos 1..20, losers pos 81..100'
+  - pos: 3
+    id: S090
+    signal: {fraction: 12/25, decimal: '0.48', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 12/25 (=0.48)) + #(tied with smaller id) = 1 + 2 + 0 = 3; winners are pos 1..20, losers pos 81..100'
+  - pos: 4
+    id: S019
+    signal: {fraction: 47/100, decimal: '0.47', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 47/100 (=0.47)) + #(tied with smaller id) = 1 + 3 + 0 = 4; winners are pos 1..20, losers pos 81..100'
+  - pos: 5
+    id: S049
+    signal: {fraction: 23/50, decimal: '0.46', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 23/50 (=0.46)) + #(tied with smaller id) = 1 + 4 + 0 = 5; winners are pos 1..20, losers pos 81..100'
+  - pos: 6
+    id: S079
+    signal: {fraction: 9/20, decimal: '0.45', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 9/20 (=0.45)) + #(tied with smaller id) = 1 + 5 + 0 = 6; winners are pos 1..20, losers pos 81..100'
+  - pos: 7
+    id: S008
+    signal: {fraction: 11/25, decimal: '0.44', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 11/25 (=0.44)) + #(tied with smaller id) = 1 + 6 + 0 = 7; winners are pos 1..20, losers pos 81..100'
+  - pos: 8
+    id: S038
+    signal: {fraction: 43/100, decimal: '0.43', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 43/100 (=0.43)) + #(tied with smaller id) = 1 + 7 + 0 = 8; winners are pos 1..20, losers pos 81..100'
+  - pos: 9
+    id: S068
+    signal: {fraction: 21/50, decimal: '0.42', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 21/50 (=0.42)) + #(tied with smaller id) = 1 + 8 + 0 = 9; winners are pos 1..20, losers pos 81..100'
+  - pos: 10
+    id: S098
+    signal: {fraction: 41/100, decimal: '0.41', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 41/100 (=0.41)) + #(tied with smaller id) = 1 + 9 + 0 = 10; winners are pos 1..20, losers pos 81..100'
+  - pos: 11
+    id: S027
+    signal: {fraction: 2/5, decimal: '0.4', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 2/5 (=0.4)) + #(tied with smaller id) = 1 + 10 + 0 = 11; winners are pos 1..20, losers pos 81..100'
+  - pos: 12
+    id: S057
+    signal: {fraction: 39/100, decimal: '0.39', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 39/100 (=0.39)) + #(tied with smaller id) = 1 + 11 + 0 = 12; winners are pos 1..20, losers pos 81..100'
+  - pos: 13
+    id: S087
+    signal: {fraction: 19/50, decimal: '0.38', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 19/50 (=0.38)) + #(tied with smaller id) = 1 + 12 + 0 = 13; winners are pos 1..20, losers pos 81..100'
+  - pos: 14
+    id: S016
+    signal: {fraction: 37/100, decimal: '0.37', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 37/100 (=0.37)) + #(tied with smaller id) = 1 + 13 + 0 = 14; winners are pos 1..20, losers pos 81..100'
+  - pos: 15
+    id: S046
+    signal: {fraction: 9/25, decimal: '0.36', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 9/25 (=0.36)) + #(tied with smaller id) = 1 + 14 + 0 = 15; winners are pos 1..20, losers pos 81..100'
+  - pos: 16
+    id: S076
+    signal: {fraction: 7/20, decimal: '0.35', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 7/20 (=0.35)) + #(tied with smaller id) = 1 + 15 + 0 = 16; winners are pos 1..20, losers pos 81..100'
+  - pos: 17
+    id: S005
+    signal: {fraction: 17/50, decimal: '0.34', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 17/50 (=0.34)) + #(tied with smaller id) = 1 + 16 + 0 = 17; winners are pos 1..20, losers pos 81..100'
+  - pos: 18
+    id: S035
+    signal: {fraction: 33/100, decimal: '0.33', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 33/100 (=0.33)) + #(tied with smaller id) = 1 + 17 + 0 = 18; winners are pos 1..20, losers pos 81..100'
+  - pos: 19
+    id: S065
+    signal: {fraction: 8/25, decimal: '0.32', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 8/25 (=0.32)) + #(tied with smaller id) = 1 + 18 + 0 = 19; winners are pos 1..20, losers pos 81..100'
+  - pos: 20
+    id: S024
+    signal: {fraction: 31/100, decimal: '0.31', decimal_is_exact: true}
+    leg: winner
+    derivation: 'pos = 1 + #(signal > 31/100 (=0.31)) + #(tied with smaller id) = 1 + 19 + 0 = 20; winners are pos 1..20, losers pos 81..100'
+  - pos: 21
+    id: S095
+    signal: {fraction: 31/100, decimal: '0.31', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 31/100 (=0.31)) + #(tied with smaller id) = 1 + 19 + 1 = 21; winners are pos 1..20, losers pos 81..100'
+  - pos: 22
+    id: S054
+    signal: {fraction: 29/100, decimal: '0.29', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 29/100 (=0.29)) + #(tied with smaller id) = 1 + 21 + 0 = 22; winners are pos 1..20, losers pos 81..100'
+  - pos: 23
+    id: S084
+    signal: {fraction: 29/100, decimal: '0.29', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 29/100 (=0.29)) + #(tied with smaller id) = 1 + 21 + 1 = 23; winners are pos 1..20, losers pos 81..100'
+  - pos: 24
+    id: S013
+    signal: {fraction: 27/100, decimal: '0.27', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 27/100 (=0.27)) + #(tied with smaller id) = 1 + 23 + 0 = 24; winners are pos 1..20, losers pos 81..100'
+  - pos: 25
+    id: S043
+    signal: {fraction: 13/50, decimal: '0.26', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 13/50 (=0.26)) + #(tied with smaller id) = 1 + 24 + 0 = 25; winners are pos 1..20, losers pos 81..100'
+  - pos: 26
+    id: S073
+    signal: {fraction: 1/4, decimal: '0.25', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 1/4 (=0.25)) + #(tied with smaller id) = 1 + 25 + 0 = 26; winners are pos 1..20, losers pos 81..100'
+  - pos: 27
+    id: S002
+    signal: {fraction: 6/25, decimal: '0.24', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 6/25 (=0.24)) + #(tied with smaller id) = 1 + 26 + 0 = 27; winners are pos 1..20, losers pos 81..100'
+  - pos: 28
+    id: S032
+    signal: {fraction: 23/100, decimal: '0.23', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 23/100 (=0.23)) + #(tied with smaller id) = 1 + 27 + 0 = 28; winners are pos 1..20, losers pos 81..100'
+  - pos: 29
+    id: S062
+    signal: {fraction: 11/50, decimal: '0.22', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 11/50 (=0.22)) + #(tied with smaller id) = 1 + 28 + 0 = 29; winners are pos 1..20, losers pos 81..100'
+  - pos: 30
+    id: S092
+    signal: {fraction: 21/100, decimal: '0.21', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 21/100 (=0.21)) + #(tied with smaller id) = 1 + 29 + 0 = 30; winners are pos 1..20, losers pos 81..100'
+  - pos: 31
+    id: S021
+    signal: {fraction: 1/5, decimal: '0.2', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 1/5 (=0.2)) + #(tied with smaller id) = 1 + 30 + 0 = 31; winners are pos 1..20, losers pos 81..100'
+  - pos: 32
+    id: S051
+    signal: {fraction: 19/100, decimal: '0.19', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 19/100 (=0.19)) + #(tied with smaller id) = 1 + 31 + 0 = 32; winners are pos 1..20, losers pos 81..100'
+  - pos: 33
+    id: S081
+    signal: {fraction: 9/50, decimal: '0.18', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 9/50 (=0.18)) + #(tied with smaller id) = 1 + 32 + 0 = 33; winners are pos 1..20, losers pos 81..100'
+  - pos: 34
+    id: S010
+    signal: {fraction: 17/100, decimal: '0.17', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 17/100 (=0.17)) + #(tied with smaller id) = 1 + 33 + 0 = 34; winners are pos 1..20, losers pos 81..100'
+  - pos: 35
+    id: S040
+    signal: {fraction: 4/25, decimal: '0.16', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 4/25 (=0.16)) + #(tied with smaller id) = 1 + 34 + 0 = 35; winners are pos 1..20, losers pos 81..100'
+  - pos: 36
+    id: S070
+    signal: {fraction: 3/20, decimal: '0.15', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 3/20 (=0.15)) + #(tied with smaller id) = 1 + 35 + 0 = 36; winners are pos 1..20, losers pos 81..100'
+  - pos: 37
+    id: S100
+    signal: {fraction: 7/50, decimal: '0.14', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 7/50 (=0.14)) + #(tied with smaller id) = 1 + 36 + 0 = 37; winners are pos 1..20, losers pos 81..100'
+  - pos: 38
+    id: S029
+    signal: {fraction: 13/100, decimal: '0.13', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 13/100 (=0.13)) + #(tied with smaller id) = 1 + 37 + 0 = 38; winners are pos 1..20, losers pos 81..100'
+  - pos: 39
+    id: S059
+    signal: {fraction: 3/25, decimal: '0.12', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 3/25 (=0.12)) + #(tied with smaller id) = 1 + 38 + 0 = 39; winners are pos 1..20, losers pos 81..100'
+  - pos: 40
+    id: S089
+    signal: {fraction: 11/100, decimal: '0.11', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 11/100 (=0.11)) + #(tied with smaller id) = 1 + 39 + 0 = 40; winners are pos 1..20, losers pos 81..100'
+  - pos: 41
+    id: S018
+    signal: {fraction: 1/10, decimal: '0.1', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 1/10 (=0.1)) + #(tied with smaller id) = 1 + 40 + 0 = 41; winners are pos 1..20, losers pos 81..100'
+  - pos: 42
+    id: S048
+    signal: {fraction: 9/100, decimal: '0.09', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 9/100 (=0.09)) + #(tied with smaller id) = 1 + 41 + 0 = 42; winners are pos 1..20, losers pos 81..100'
+  - pos: 43
+    id: S078
+    signal: {fraction: 2/25, decimal: '0.08', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 2/25 (=0.08)) + #(tied with smaller id) = 1 + 42 + 0 = 43; winners are pos 1..20, losers pos 81..100'
+  - pos: 44
+    id: S007
+    signal: {fraction: 7/100, decimal: '0.07', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 7/100 (=0.07)) + #(tied with smaller id) = 1 + 43 + 0 = 44; winners are pos 1..20, losers pos 81..100'
+  - pos: 45
+    id: S037
+    signal: {fraction: 3/50, decimal: '0.06', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 3/50 (=0.06)) + #(tied with smaller id) = 1 + 44 + 0 = 45; winners are pos 1..20, losers pos 81..100'
+  - pos: 46
+    id: S067
+    signal: {fraction: 1/20, decimal: '0.05', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 1/20 (=0.05)) + #(tied with smaller id) = 1 + 45 + 0 = 46; winners are pos 1..20, losers pos 81..100'
+  - pos: 47
+    id: S097
+    signal: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 1/25 (=0.04)) + #(tied with smaller id) = 1 + 46 + 0 = 47; winners are pos 1..20, losers pos 81..100'
+  - pos: 48
+    id: S026
+    signal: {fraction: 3/100, decimal: '0.03', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 3/100 (=0.03)) + #(tied with smaller id) = 1 + 47 + 0 = 48; winners are pos 1..20, losers pos 81..100'
+  - pos: 49
+    id: S056
+    signal: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 1/50 (=0.02)) + #(tied with smaller id) = 1 + 48 + 0 = 49; winners are pos 1..20, losers pos 81..100'
+  - pos: 50
+    id: S086
+    signal: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 1/100 (=0.01)) + #(tied with smaller id) = 1 + 49 + 0 = 50; winners are pos 1..20, losers pos 81..100'
+  - pos: 51
+    id: S015
+    signal: {fraction: '0', decimal: '0', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > 0) + #(tied with smaller id) = 1 + 50 + 0 = 51; winners are pos 1..20, losers pos 81..100'
+  - pos: 52
+    id: S045
+    signal: {fraction: -1/100, decimal: '-0.01', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -1/100 (=-0.01)) + #(tied with smaller id) = 1 + 51 + 0 = 52; winners are pos 1..20, losers pos 81..100'
+  - pos: 53
+    id: S075
+    signal: {fraction: -1/50, decimal: '-0.02', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -1/50 (=-0.02)) + #(tied with smaller id) = 1 + 52 + 0 = 53; winners are pos 1..20, losers pos 81..100'
+  - pos: 54
+    id: S004
+    signal: {fraction: -3/100, decimal: '-0.03', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -3/100 (=-0.03)) + #(tied with smaller id) = 1 + 53 + 0 = 54; winners are pos 1..20, losers pos 81..100'
+  - pos: 55
+    id: S034
+    signal: {fraction: -1/25, decimal: '-0.04', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -1/25 (=-0.04)) + #(tied with smaller id) = 1 + 54 + 0 = 55; winners are pos 1..20, losers pos 81..100'
+  - pos: 56
+    id: S064
+    signal: {fraction: -1/20, decimal: '-0.05', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -1/20 (=-0.05)) + #(tied with smaller id) = 1 + 55 + 0 = 56; winners are pos 1..20, losers pos 81..100'
+  - pos: 57
+    id: S094
+    signal: {fraction: -3/50, decimal: '-0.06', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -3/50 (=-0.06)) + #(tied with smaller id) = 1 + 56 + 0 = 57; winners are pos 1..20, losers pos 81..100'
+  - pos: 58
+    id: S023
+    signal: {fraction: -7/100, decimal: '-0.07', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -7/100 (=-0.07)) + #(tied with smaller id) = 1 + 57 + 0 = 58; winners are pos 1..20, losers pos 81..100'
+  - pos: 59
+    id: S053
+    signal: {fraction: -2/25, decimal: '-0.08', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -2/25 (=-0.08)) + #(tied with smaller id) = 1 + 58 + 0 = 59; winners are pos 1..20, losers pos 81..100'
+  - pos: 60
+    id: S083
+    signal: {fraction: -9/100, decimal: '-0.09', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -9/100 (=-0.09)) + #(tied with smaller id) = 1 + 59 + 0 = 60; winners are pos 1..20, losers pos 81..100'
+  - pos: 61
+    id: S012
+    signal: {fraction: -1/10, decimal: '-0.1', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -1/10 (=-0.1)) + #(tied with smaller id) = 1 + 60 + 0 = 61; winners are pos 1..20, losers pos 81..100'
+  - pos: 62
+    id: S042
+    signal: {fraction: -11/100, decimal: '-0.11', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -11/100 (=-0.11)) + #(tied with smaller id) = 1 + 61 + 0 = 62; winners are pos 1..20, losers pos 81..100'
+  - pos: 63
+    id: S072
+    signal: {fraction: -3/25, decimal: '-0.12', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -3/25 (=-0.12)) + #(tied with smaller id) = 1 + 62 + 0 = 63; winners are pos 1..20, losers pos 81..100'
+  - pos: 64
+    id: S001
+    signal: {fraction: -13/100, decimal: '-0.13', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -13/100 (=-0.13)) + #(tied with smaller id) = 1 + 63 + 0 = 64; winners are pos 1..20, losers pos 81..100'
+  - pos: 65
+    id: S031
+    signal: {fraction: -7/50, decimal: '-0.14', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -7/50 (=-0.14)) + #(tied with smaller id) = 1 + 64 + 0 = 65; winners are pos 1..20, losers pos 81..100'
+  - pos: 66
+    id: S061
+    signal: {fraction: -3/20, decimal: '-0.15', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -3/20 (=-0.15)) + #(tied with smaller id) = 1 + 65 + 0 = 66; winners are pos 1..20, losers pos 81..100'
+  - pos: 67
+    id: S091
+    signal: {fraction: -4/25, decimal: '-0.16', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -4/25 (=-0.16)) + #(tied with smaller id) = 1 + 66 + 0 = 67; winners are pos 1..20, losers pos 81..100'
+  - pos: 68
+    id: S020
+    signal: {fraction: -17/100, decimal: '-0.17', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -17/100 (=-0.17)) + #(tied with smaller id) = 1 + 67 + 0 = 68; winners are pos 1..20, losers pos 81..100'
+  - pos: 69
+    id: S050
+    signal: {fraction: -9/50, decimal: '-0.18', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -9/50 (=-0.18)) + #(tied with smaller id) = 1 + 68 + 0 = 69; winners are pos 1..20, losers pos 81..100'
+  - pos: 70
+    id: S080
+    signal: {fraction: -19/100, decimal: '-0.19', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -19/100 (=-0.19)) + #(tied with smaller id) = 1 + 69 + 0 = 70; winners are pos 1..20, losers pos 81..100'
+  - pos: 71
+    id: S009
+    signal: {fraction: -1/5, decimal: '-0.2', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -1/5 (=-0.2)) + #(tied with smaller id) = 1 + 70 + 0 = 71; winners are pos 1..20, losers pos 81..100'
+  - pos: 72
+    id: S039
+    signal: {fraction: -21/100, decimal: '-0.21', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -21/100 (=-0.21)) + #(tied with smaller id) = 1 + 71 + 0 = 72; winners are pos 1..20, losers pos 81..100'
+  - pos: 73
+    id: S069
+    signal: {fraction: -11/50, decimal: '-0.22', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -11/50 (=-0.22)) + #(tied with smaller id) = 1 + 72 + 0 = 73; winners are pos 1..20, losers pos 81..100'
+  - pos: 74
+    id: S099
+    signal: {fraction: -23/100, decimal: '-0.23', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -23/100 (=-0.23)) + #(tied with smaller id) = 1 + 73 + 0 = 74; winners are pos 1..20, losers pos 81..100'
+  - pos: 75
+    id: S028
+    signal: {fraction: -6/25, decimal: '-0.24', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -6/25 (=-0.24)) + #(tied with smaller id) = 1 + 74 + 0 = 75; winners are pos 1..20, losers pos 81..100'
+  - pos: 76
+    id: S058
+    signal: {fraction: -1/4, decimal: '-0.25', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -1/4 (=-0.25)) + #(tied with smaller id) = 1 + 75 + 0 = 76; winners are pos 1..20, losers pos 81..100'
+  - pos: 77
+    id: S088
+    signal: {fraction: -13/50, decimal: '-0.26', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -13/50 (=-0.26)) + #(tied with smaller id) = 1 + 76 + 0 = 77; winners are pos 1..20, losers pos 81..100'
+  - pos: 78
+    id: S017
+    signal: {fraction: -27/100, decimal: '-0.27', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -27/100 (=-0.27)) + #(tied with smaller id) = 1 + 77 + 0 = 78; winners are pos 1..20, losers pos 81..100'
+  - pos: 79
+    id: S006
+    signal: {fraction: -3/10, decimal: '-0.3', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -3/10 (=-0.3)) + #(tied with smaller id) = 1 + 78 + 0 = 79; winners are pos 1..20, losers pos 81..100'
+  - pos: 80
+    id: S047
+    signal: {fraction: -3/10, decimal: '-0.3', decimal_is_exact: true}
+    leg: middle
+    derivation: 'pos = 1 + #(signal > -3/10 (=-0.3)) + #(tied with smaller id) = 1 + 78 + 1 = 80; winners are pos 1..20, losers pos 81..100'
+  - pos: 81
+    id: S077
+    signal: {fraction: -3/10, decimal: '-0.3', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -3/10 (=-0.3)) + #(tied with smaller id) = 1 + 78 + 2 = 81; winners are pos 1..20, losers pos 81..100'
+  - pos: 82
+    id: S036
+    signal: {fraction: -31/100, decimal: '-0.31', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -31/100 (=-0.31)) + #(tied with smaller id) = 1 + 81 + 0 = 82; winners are pos 1..20, losers pos 81..100'
+  - pos: 83
+    id: S066
+    signal: {fraction: -8/25, decimal: '-0.32', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -8/25 (=-0.32)) + #(tied with smaller id) = 1 + 82 + 0 = 83; winners are pos 1..20, losers pos 81..100'
+  - pos: 84
+    id: S096
+    signal: {fraction: -33/100, decimal: '-0.33', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -33/100 (=-0.33)) + #(tied with smaller id) = 1 + 83 + 0 = 84; winners are pos 1..20, losers pos 81..100'
+  - pos: 85
+    id: S025
+    signal: {fraction: -17/50, decimal: '-0.34', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -17/50 (=-0.34)) + #(tied with smaller id) = 1 + 84 + 0 = 85; winners are pos 1..20, losers pos 81..100'
+  - pos: 86
+    id: S055
+    signal: {fraction: -7/20, decimal: '-0.35', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -7/20 (=-0.35)) + #(tied with smaller id) = 1 + 85 + 0 = 86; winners are pos 1..20, losers pos 81..100'
+  - pos: 87
+    id: S085
+    signal: {fraction: -9/25, decimal: '-0.36', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -9/25 (=-0.36)) + #(tied with smaller id) = 1 + 86 + 0 = 87; winners are pos 1..20, losers pos 81..100'
+  - pos: 88
+    id: S014
+    signal: {fraction: -37/100, decimal: '-0.37', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -37/100 (=-0.37)) + #(tied with smaller id) = 1 + 87 + 0 = 88; winners are pos 1..20, losers pos 81..100'
+  - pos: 89
+    id: S044
+    signal: {fraction: -19/50, decimal: '-0.38', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -19/50 (=-0.38)) + #(tied with smaller id) = 1 + 88 + 0 = 89; winners are pos 1..20, losers pos 81..100'
+  - pos: 90
+    id: S074
+    signal: {fraction: -39/100, decimal: '-0.39', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -39/100 (=-0.39)) + #(tied with smaller id) = 1 + 89 + 0 = 90; winners are pos 1..20, losers pos 81..100'
+  - pos: 91
+    id: S003
+    signal: {fraction: -2/5, decimal: '-0.4', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -2/5 (=-0.4)) + #(tied with smaller id) = 1 + 90 + 0 = 91; winners are pos 1..20, losers pos 81..100'
+  - pos: 92
+    id: S033
+    signal: {fraction: -41/100, decimal: '-0.41', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -41/100 (=-0.41)) + #(tied with smaller id) = 1 + 91 + 0 = 92; winners are pos 1..20, losers pos 81..100'
+  - pos: 93
+    id: S063
+    signal: {fraction: -21/50, decimal: '-0.42', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -21/50 (=-0.42)) + #(tied with smaller id) = 1 + 92 + 0 = 93; winners are pos 1..20, losers pos 81..100'
+  - pos: 94
+    id: S093
+    signal: {fraction: -43/100, decimal: '-0.43', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -43/100 (=-0.43)) + #(tied with smaller id) = 1 + 93 + 0 = 94; winners are pos 1..20, losers pos 81..100'
+  - pos: 95
+    id: S022
+    signal: {fraction: -11/25, decimal: '-0.44', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -11/25 (=-0.44)) + #(tied with smaller id) = 1 + 94 + 0 = 95; winners are pos 1..20, losers pos 81..100'
+  - pos: 96
+    id: S052
+    signal: {fraction: -9/20, decimal: '-0.45', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -9/20 (=-0.45)) + #(tied with smaller id) = 1 + 95 + 0 = 96; winners are pos 1..20, losers pos 81..100'
+  - pos: 97
+    id: S082
+    signal: {fraction: -23/50, decimal: '-0.46', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -23/50 (=-0.46)) + #(tied with smaller id) = 1 + 96 + 0 = 97; winners are pos 1..20, losers pos 81..100'
+  - pos: 98
+    id: S011
+    signal: {fraction: -47/100, decimal: '-0.47', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -47/100 (=-0.47)) + #(tied with smaller id) = 1 + 97 + 0 = 98; winners are pos 1..20, losers pos 81..100'
+  - pos: 99
+    id: S041
+    signal: {fraction: -12/25, decimal: '-0.48', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -12/25 (=-0.48)) + #(tied with smaller id) = 1 + 98 + 0 = 99; winners are pos 1..20, losers pos 81..100'
+  - pos: 100
+    id: S071
+    signal: {fraction: -49/100, decimal: '-0.49', decimal_is_exact: true}
+    leg: loser
+    derivation: 'pos = 1 + #(signal > -49/100 (=-0.49)) + #(tied with smaller id) = 1 + 99 + 0 = 100; winners are pos 1..20, losers pos 81..100'
+  winners: [S030, S060, S090, S019, S049, S079, S008, S038, S068, S098, S027, S057, S087, S016, S046, S076, S005, S035, S065, S024]
+  losers: [S077, S036, S066, S096, S025, S055, S085, S014, S044, S074, S003, S033, S063, S093, S022, S052, S082, S011, S041, S071]
+  winners_sorted_by_position_note: winners and losers are listed in ranking order (position ascending)
+  tie_resolution:
+  - tie: T1
+    in_winner_leg: [S024]
+    out_of_winner_leg: [S095]
+    derivation: tied at 31/100 at positions 20 and 21; ascending ID puts S024 at position 20 (inside) and S095 at 21 (outside)
+  - tie: T2
+    in_loser_leg: [S077]
+    out_of_loser_leg: [S006, S047]
+    derivation: three names tied at -3/10 occupy positions 79, 80, 81; ascending ID order puts S006 at 79, S047 at 80, S077 at 81; losers are positions 81..100, so only S077 is a loser
+  - {tie: T3, derivation: 'positions 22 and 23, both outside the winner leg (1..20): membership is the same under either ID order'}
+  weights:
+    economic_factor_spread:
+      label: ECONOMIC_FACTOR_SPREAD
+      gross_exposure: 2
+      winner_weight: {fraction: 1/20, decimal: '0.05', decimal_is_exact: true}
+      loser_weight: {fraction: -1/20, decimal: '-0.05', decimal_is_exact: true}
+      derivation: 'unit long minus unit short: each of 20 winners +1/20, each of 20 losers -1/20; gross = 20 x 1/20 + 20 x 1/20 = 2; net = 0 [G p.9]'
+    funded_research_portfolio:
+      label: FUNDED_RESEARCH_PORTFOLIO
+      gross_exposure: 1
+      winner_weight: {fraction: 1/40, decimal: '0.025', decimal_is_exact: true}
+      loser_weight: {fraction: -1/40, decimal: '-0.025', decimal_is_exact: true}
+      derivation: +0.5 split equally over 20 winners = 1/40 each, -0.5 over 20 losers = -1/40 each; gross = 20/40 + 20/40 = 1; net = 0 [G p.9]
+  holding_month_returns:
+    path_label: ACADEMIC_CLOSE_TO_CLOSE_GROSS
+    note: per-name next-month returns r_next are the close(t-1)-to-close(t) total returns; this is the gross academic comparison path, NOT the next-open execution path (that is simulated by the WP3 engine from the frozen targets above and differs slightly
+      [G p.8])
+    winners_return_sum:
+      value: {fraction: 1/5, decimal: '0.2', decimal_is_exact: true}
+      derivation: sum of r_next over the 20 winners = 0 + 1/50 (=0.02) + 1/25 (=0.04) + 3/100 (=0.03) + (-1/50 (=-0.02)) + 0 + (-1/100 (=-0.01)) + 1/100 (=0.01) + 3/100 (=0.03) + (-1/50 (=-0.02)) + 1/25 (=0.04) + (-1/100 (=-0.01)) + 1/100 (=0.01) + 0 +
+        1/50 (=0.02) + 1/25 (=0.04) + 3/100 (=0.03) + (-1/50 (=-0.02)) + 0 + 1/100 (=0.01) = 1/5 (=0.2)
+    losers_return_sum:
+      value: {fraction: 4/25, decimal: '0.16', decimal_is_exact: true}
+      derivation: sum of r_next over the 20 losers = (-1/50 (=-0.02)) + (-1/100 (=-0.01)) + 1/100 (=0.01) + 3/100 (=0.03) + 1/50 (=0.02) + 1/25 (=0.04) + (-1/100 (=-0.01)) + (-1/50 (=-0.02)) + 0 + 1/50 (=0.02) + 1/100 (=0.01) + 3/100 (=0.03) + (-1/50 (=-0.02))
+        + 0 + (-1/100 (=-0.01)) + 1/100 (=0.01) + 3/100 (=0.03) + 1/50 (=0.02) + 1/25 (=0.04) + (-1/100 (=-0.01)) = 4/25 (=0.16)
+    R_high:
+      value: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+      derivation: 'equal weight: R_high = (sum over winners)/20 = 1/5 (=0.2)/20 = 1/100 (=0.01)'
+    R_low:
+      value: {fraction: 1/125, decimal: '0.008', decimal_is_exact: true}
+      derivation: R_low = (sum over losers)/20 = 4/25 (=0.16)/20 = 1/125 (=0.008)
+    economic_spread:
+      value: {fraction: 1/500, decimal: '0.002', decimal_is_exact: true}
+      label: ECONOMIC_FACTOR_SPREAD
+      derivation: R_high - R_low = 1/100 (=0.01) - (1/125 (=0.008)) = 1/500 (=0.002); gross exposure 2 [G p.9]
+    funded_return:
+      value: {fraction: 1/1000, decimal: '0.001', decimal_is_exact: true}
+      label: FUNDED_RESEARCH_PORTFOLIO
+      derivation: 0.5 x (R_high - R_low) = 0.5 x 1/500 (=0.002) = 1/1000 (=0.001); gross exposure 1, before costs, financing and cash treatment [G p.9]
+    funded_equals_half_economic: {value: true, derivation: funded / economic = 0.5 exactly (same market data)}
+mutations:
+  tie_break_id_descending:
+    winners: [S030, S060, S090, S019, S049, S079, S008, S038, S068, S098, S027, S057, S087, S016, S046, S076, S005, S035, S065, S095]
+    losers: [S006, S036, S066, S096, S025, S055, S085, S014, S044, S074, S003, S033, S063, S093, S022, S052, S082, S011, S041, S071]
+    winners_differ_from_expected: [S024, S095]
+    losers_differ_from_expected: [S006, S077]
+    R_high:
+      value: {fraction: 21/2000, decimal: '0.0105', decimal_is_exact: true}
+      derivation: 'same R_high computation with the wrong membership: sum r_next over wrong winners / 20 = 21/2000 (=0.0105)'
+    R_low:
+      value: {fraction: 11/1000, decimal: '0.011', decimal_is_exact: true}
+      derivation: sum r_next over wrong losers / 20 = 11/1000 (=0.011)
+    derivation: 'WRONG: ties broken by DESCENDING id inside the global descending-signal order'
+  bottom_leg_ranked_separately_ascending_signal_ties_ascending_id:
+    losers: [S071, S041, S011, S082, S052, S022, S093, S063, S033, S003, S074, S044, S014, S085, S055, S025, S096, S066, S036, S006]
+    losers_differ_from_expected: [S006, S077]
+    R_low:
+      value: {fraction: 11/1000, decimal: '0.011', decimal_is_exact: true}
+      derivation: sum r_next over these 20 / 20 = 11/1000 (=0.011)
+    status: 'ALTERNATIVE READING of [G p.9], not the proposed default: ascending-signal order for the loser leg with ascending-ID ties picks the SMALLEST id of tie T2, the proposed single global order picks the LARGEST. Needs sign-off together with P5.'
+    derivation: 'ascending signal, ties ascending id: the first 20 positions are the 19 lowest signals plus the smallest id of T2'
+  legs_swapped_spread:
+    value: {fraction: -1/500, decimal: '-0.002', decimal_is_exact: true}
+    derivation: 'WRONG sign (losers long): R_low - R_high = -1/500 (=-0.002)'
+  leg_return_divided_by_N:
+    R_high: {fraction: 1/500, decimal: '0.002', decimal_is_exact: true}
+    derivation: 'WRONG denominator N = 100 instead of 20: 1/5 (=0.2)/100 = 1/500 (=0.002)'
