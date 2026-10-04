@@ -1,0 +1,226 @@
+# WP7 hand-calculated fixture 01: the worked version example of [G p.6].
+# Fictional entity ENT_A, fictional values. Dates and times are real 2024 NYSE facts.
+# Schema: tests/fixtures/hand/wp7/SCHEMA.md   Conventions: specs/wp7_conventions.md (DRAFT, needs sign-off)
+# [G p.6]: "An annual period ends 31 December. The initial filing is accepted 20 February and reports equity of 100.
+# An amendment accepted 15 August reports 80 for the same period. A June portfolio may use 100 if all other
+# eligibility rules pass. It may not use 80. A September decision can use 80. Adding a six-month lag to the fiscal
+# year-end does not fix a database containing only the revised value."
+#
+# Calendar facts used (checked against the NYSE 2024 list and DST):
+#   2024-02-20 Tue, 02-21 Wed (EST, regular close 16:00 EST = 21:00Z; DST starts 2024-03-10)
+#   2024-02-29 Thu, 2024-01-31 Wed (EST, 21:00Z)
+#   2024-06-28 Fri = last NYSE session of June 2024 (06-29 Sat, 06-30 Sun); EDT, close 20:00Z
+#   2024-07-31 Wed, 2024-08-15 Thu, 08-16 Fri, 08-29 Thu, 08-30 Fri = last session of August (08-31 Sat), 09-30 Mon (09-02 Labor Day is earlier); all EDT, close 20:00Z
+# Six cases: A filing date only (D9), B timestamp with 0 h delay, C timestamp with 48 h delay (both illustrative, H19 UNRESOLVED),
+# D revised-only dataset, E mixed vintages, F six-month lag reconstruction.
+schema_version: 1
+fixture: "01_worked_example"
+guide_refs: ["G p.6", "G p.7", "G p.11", "G p.35"]
+conventions_used: ["W01", "W02", "W03", "W04", "W05", "W06", "W07", "W08", "P1", "P2", "P3", "P4", "P6", "P7", "P8", "P10"]
+description: "Original filing accepted 2024-02-20 reports equity 100 for the FY ending 2023-12-31; the amendment accepted 2024-08-15 reports 80. The June 2024 formation close (2024-06-28) selects 100, the September 2024 decision close (2024-09-30) selects 80. A dataset holding only the revised value (original vintage absent) must not return 80 to the PIT panel, even though the vendor carries the original publication date; the value goes to the exploratory panel flagged exclude_from_PIT_claim."
+cases:
+
+  # ---------------------------------------------------------------------------------------------------------------
+  - case_id: "A_filing_date_only"
+    description: "Filing-date-only availability (D9: close of the first NYSE session strictly after the filing day). Probes at the boundaries (filing day, one second before and exactly at available_at)."
+    period_rule_default: {annual: true, calendar_year: 2023, max_age_months: null}
+    rows:
+      - {row_id: "a_v1", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 100, units: "USD", form: "10-K", accession: "0009990001-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T05:00:00Z", published_at_precision: "date", available_at: "2024-02-21T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "a_v2", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 2, value: 80, units: "USD", form: "10-K/A", accession: "0009990001-24-000002", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "amendment", event_time: "2024-01-01T00:00:00Z", published_at: "2024-08-15T04:00:00Z", published_at_precision: "date", available_at: "2024-08-16T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+    availability:
+      - row_id: "a_v1"
+        method: "filing_date_only"
+        filing_date_local: "2024-02-20"
+        expected_published_at: "2024-02-20T05:00:00Z"
+        expected_available_at: "2024-02-21T21:00:00Z"
+        derivation: "2024-02-20 is a Tuesday. First NYSE session strictly after it = Wed 2024-02-21 (not a holiday). 2024-02-21 is in EST (DST starts 2024-03-10), regular close 16:00 EST = 16:00 + 5 h = 21:00Z. published_at = New York midnight starting 2024-02-20 = 00:00 EST = 05:00Z (P2)."
+      - row_id: "a_v2"
+        method: "filing_date_only"
+        filing_date_local: "2024-08-15"
+        expected_published_at: "2024-08-15T04:00:00Z"
+        expected_available_at: "2024-08-16T20:00:00Z"
+        derivation: "2024-08-15 is a Thursday. First NYSE session strictly after it = Fri 2024-08-16. 2024-08-16 is in EDT, regular close 16:00 EDT = 16:00 + 4 h = 20:00Z. published_at = 00:00 EDT on 2024-08-15 = 04:00Z (P2)."
+    decisions:
+      - {id: "dA1", time_utc: "2024-01-31T21:00:00Z", session: "2024-01-31", kind: "close", note: "January month-end close, before any filing"}
+      - {id: "dA2", time_utc: "2024-02-20T21:00:00Z", session: "2024-02-20", kind: "close", note: "close of the filing day itself: not yet usable"}
+      - {id: "dA3", time_utc: "2024-02-21T20:59:59Z", session: "2024-02-21", kind: "intraday", note: "one second before the next-session close"}
+      - {id: "dA4", time_utc: "2024-02-21T21:00:00Z", session: "2024-02-21", kind: "close", note: "equality: available_at <= d holds"}
+      - {id: "dA5", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", note: "JUNE FORMATION close (last NYSE session of June 2024)"}
+      - {id: "dA6", time_utc: "2024-08-15T20:00:00Z", session: "2024-08-15", kind: "close", note: "amendment filing day close: not yet usable"}
+      - {id: "dA7", time_utc: "2024-08-16T19:59:59Z", session: "2024-08-16", kind: "intraday", note: "one second before the amendment becomes available"}
+      - {id: "dA8", time_utc: "2024-08-16T20:00:00Z", session: "2024-08-16", kind: "close", note: "equality: amendment usable"}
+      - {id: "dA9", time_utc: "2024-09-30T20:00:00Z", session: "2024-09-30", kind: "close", note: "SEPTEMBER decision close"}
+    expected:
+      - {decision: "dA1", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "Step 1: a_v1 available_at 2024-02-21T21:00Z > d 2024-01-31T21:00Z; a_v2 available_at 2024-08-16T20:00Z > d. Eligible set empty, nothing to choose. Layer 1 reason is unknown/NO_VISIBLE_ROWS. Hindsight (full dataset): a verified FY2023 row exists with available_at after d, so late_publication."}
+      - {decision: "dA2", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "a_v1 available_at 2024-02-21T21:00Z is 24 hours after d 2024-02-20T21:00Z (the filing day close). Not eligible. A filing is never usable on its own filing day."}
+      - {decision: "dA3", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "21:00:00 > 20:59:59, a_v1 not eligible by one second."}
+      - {decision: "dA4", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["a_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "a_v1", derivation: "a_v1 available_at 2024-02-21T21:00:00Z <= d 2024-02-21T21:00:00Z (equality counts). a_v2 not eligible. Latest eligible version of FY:2023-12-31 = 1. Period 2023 required, selected value 100."}
+      - {decision: "dA5", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["a_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "a_v1", derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, derivation: "d local date 2024-06-28, y = 2024, required year y-1 = 2023. Step 1: a_v1 (2024-02-21T21:00Z <= 2024-06-28T20:00Z) yes; a_v2 (2024-08-16T20:00Z) no. Step 2: FY:2023-12-31 -> version 1. Step 3: period ends 2023-12-31, in 2023. Staleness cutoff = 2024-06-28 minus 18 months = 2022-12-28; 2023-12-31 >= 2022-12-28, not stale. Value 100, and not 80 (the amendment was accepted after the decision)."}
+      - {decision: "dA6", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["a_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "a_v1", derivation: "Amendment accepted 2024-08-15 is available only at 2024-08-16T20:00Z > d 2024-08-15T20:00Z. Latest eligible version 1, value 100."}
+      - {decision: "dA7", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["a_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "a_v1", derivation: "20:00:00 > 19:59:59, a_v2 not eligible by one second, version 1 value 100."}
+      - {decision: "dA8", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["a_v1", "a_v2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "a_v2", derivation: "a_v2 available_at 2024-08-16T20:00:00Z <= d (equality). Both versions eligible; the most recent (published 2024-08-15 vs 2024-02-20) is version 2, value 80."}
+      - {decision: "dA9", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["a_v1", "a_v2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "a_v2", derivation: "2024-09-30T20:00Z is after both availability instants. Most recent eligible version = 2, value 80."}
+
+  # ---------------------------------------------------------------------------------------------------------------
+  - case_id: "B_timestamp_delay_0h"
+    description: "Precise acceptance timestamps, ILLUSTRATIVE operational delay 0 hours (NOT a project default, H19 UNRESOLVED), illustrative decision schedule month_end_close. available_at = first month-end close STRICTLY after accepted_at + delay (D12)."
+    operational_delay_hours: 0
+    decision_schedule: "month_end_close (illustrative)"
+    period_rule_default: {annual: true, calendar_year: 2023, max_age_months: null}
+    rows:
+      - {row_id: "b_v1", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 100, units: "USD", form: "10-K", accession: "0009990001-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T21:15:00Z", published_at_precision: "instant", available_at: "2024-02-29T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "b_v2", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 2, value: 80, units: "USD", form: "10-K/A", accession: "0009990001-24-000002", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "amendment", event_time: "2024-01-01T00:00:00Z", published_at: "2024-08-15T14:05:00Z", published_at_precision: "instant", available_at: "2024-08-30T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+    availability:
+      - row_id: "b_v1"
+        method: "acceptance_timestamp"
+        accepted_at_utc: "2024-02-20T21:15:00Z"
+        operational_delay_hours: 0
+        ready_utc: "2024-02-20T21:15:00Z"
+        expected_available_at: "2024-02-29T21:00:00Z"
+        derivation: "ready = 2024-02-20T21:15:00Z + 0 h = 2024-02-20T21:15:00Z. Month-end closes: 2024-01-31T21:00Z (before ready), 2024-02-29T21:00Z (Thu, last session of February 2024, leap year, EST close 16:00 + 5 h = 21:00Z). First close strictly after ready = 2024-02-29T21:00:00Z."
+      - row_id: "b_v2"
+        method: "acceptance_timestamp"
+        accepted_at_utc: "2024-08-15T14:05:00Z"
+        operational_delay_hours: 0
+        ready_utc: "2024-08-15T14:05:00Z"
+        expected_available_at: "2024-08-30T20:00:00Z"
+        derivation: "ready = 2024-08-15T14:05:00Z + 0 h. Last session of August 2024 = Fri 2024-08-30 (08-31 is Saturday), EDT close 16:00 + 4 h = 20:00Z. The previous month-end close 2024-07-31T20:00Z is before ready. First close strictly after ready = 2024-08-30T20:00:00Z."
+    decisions:
+      - {id: "dB1", time_utc: "2024-01-31T21:00:00Z", session: "2024-01-31", kind: "close"}
+      - {id: "dB2", time_utc: "2024-02-28T21:00:00Z", session: "2024-02-28", kind: "close", note: "Wed, eight days after acceptance: still not usable, the next scheduled decision is 02-29"}
+      - {id: "dB3", time_utc: "2024-02-29T21:00:00Z", session: "2024-02-29", kind: "close"}
+      - {id: "dB4", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", note: "JUNE FORMATION close"}
+      - {id: "dB5", time_utc: "2024-07-31T20:00:00Z", session: "2024-07-31", kind: "close"}
+      - {id: "dB6", time_utc: "2024-08-29T20:00:00Z", session: "2024-08-29", kind: "close", note: "Thu, two weeks after the amendment: still not usable"}
+      - {id: "dB7", time_utc: "2024-08-30T20:00:00Z", session: "2024-08-30", kind: "close"}
+      - {id: "dB8", time_utc: "2024-09-30T20:00:00Z", session: "2024-09-30", kind: "close", note: "SEPTEMBER decision close"}
+    expected:
+      - {decision: "dB1", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "b_v1 available_at 2024-02-29T21:00Z > 2024-01-31T21:00Z; nothing eligible."}
+      - {decision: "dB2", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "b_v1 available_at 2024-02-29T21:00Z > d 2024-02-28T21:00Z although the filing was accepted on 2024-02-20: with timestamp availability the data are used at the next scheduled decision, not earlier."}
+      - {decision: "dB3", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["b_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "b_v1", derivation: "b_v1 available_at 2024-02-29T21:00Z <= d (equality). Version 1, value 100."}
+      - {decision: "dB4", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["b_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "b_v1", derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, derivation: "y = 2024, required year 2023, cutoff 2022-12-28, period end 2023-12-31 not stale. b_v2 available 2024-08-30T20:00Z > d. Value 100."}
+      - {decision: "dB5", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["b_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "b_v1", derivation: "b_v2 not yet available (2024-08-30T20:00Z > 2024-07-31T20:00Z). Value 100."}
+      - {decision: "dB6", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["b_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "b_v1", derivation: "2024-08-30T20:00Z > 2024-08-29T20:00Z, b_v2 not eligible. Value 100."}
+      - {decision: "dB7", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["b_v1", "b_v2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "b_v2", derivation: "b_v2 available_at 2024-08-30T20:00Z <= d (equality). Most recent version 2, value 80."}
+      - {decision: "dB8", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["b_v1", "b_v2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "b_v2", derivation: "Both versions eligible at 2024-09-30T20:00Z. Version 2, value 80."}
+
+  # ---------------------------------------------------------------------------------------------------------------
+  - case_id: "C_timestamp_delay_48h"
+    description: "Same acceptance timestamps as case B with a second ILLUSTRATIVE operational delay of 48 hours (NOT a project default). With these acceptance dates the delay does not move either row past a scheduled decision, so every expected result equals case B. Fixture 09 contains acceptance times where 48 h does change the outcome."
+    operational_delay_hours: 48
+    decision_schedule: "month_end_close (illustrative)"
+    period_rule_default: {annual: true, calendar_year: 2023, max_age_months: null}
+    rows:
+      - {row_id: "c_v1", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 100, units: "USD", form: "10-K", accession: "0009990001-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T21:15:00Z", published_at_precision: "instant", available_at: "2024-02-29T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "c_v2", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 2, value: 80, units: "USD", form: "10-K/A", accession: "0009990001-24-000002", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "amendment", event_time: "2024-01-01T00:00:00Z", published_at: "2024-08-15T14:05:00Z", published_at_precision: "instant", available_at: "2024-08-30T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+    availability:
+      - row_id: "c_v1"
+        method: "acceptance_timestamp"
+        accepted_at_utc: "2024-02-20T21:15:00Z"
+        operational_delay_hours: 48
+        ready_utc: "2024-02-22T21:15:00Z"
+        expected_available_at: "2024-02-29T21:00:00Z"
+        derivation: "ready = 2024-02-20T21:15:00Z + 48 h = 2024-02-22T21:15:00Z. Month-end closes: 2024-01-31T21:00Z (before), 2024-02-29T21:00Z (after ready). First close strictly after ready = 2024-02-29T21:00:00Z."
+      - row_id: "c_v2"
+        method: "acceptance_timestamp"
+        accepted_at_utc: "2024-08-15T14:05:00Z"
+        operational_delay_hours: 48
+        ready_utc: "2024-08-17T14:05:00Z"
+        expected_available_at: "2024-08-30T20:00:00Z"
+        derivation: "ready = 2024-08-15T14:05:00Z + 48 h = 2024-08-17T14:05:00Z (a Saturday). First month-end close strictly after = 2024-08-30T20:00:00Z (the 2024-07-31 close is earlier)."
+    decisions:
+      - {id: "dC1", time_utc: "2024-01-31T21:00:00Z", session: "2024-01-31", kind: "close"}
+      - {id: "dC2", time_utc: "2024-02-28T21:00:00Z", session: "2024-02-28", kind: "close"}
+      - {id: "dC3", time_utc: "2024-02-29T21:00:00Z", session: "2024-02-29", kind: "close"}
+      - {id: "dC4", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", note: "JUNE FORMATION close"}
+      - {id: "dC5", time_utc: "2024-07-31T20:00:00Z", session: "2024-07-31", kind: "close"}
+      - {id: "dC6", time_utc: "2024-08-29T20:00:00Z", session: "2024-08-29", kind: "close"}
+      - {id: "dC7", time_utc: "2024-08-30T20:00:00Z", session: "2024-08-30", kind: "close"}
+      - {id: "dC8", time_utc: "2024-09-30T20:00:00Z", session: "2024-09-30", kind: "close", note: "SEPTEMBER decision close"}
+    expected:
+      - {decision: "dC1", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "c_v1 available_at 2024-02-29T21:00Z > 2024-01-31T21:00Z."}
+      - {decision: "dC2", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "c_v1 available_at 2024-02-29T21:00Z > 2024-02-28T21:00Z."}
+      - {decision: "dC3", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["c_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "c_v1", derivation: "c_v1 available_at 2024-02-29T21:00Z <= d (equality). Value 100."}
+      - {decision: "dC4", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["c_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "c_v1", derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, derivation: "Same as dB4: required year 2023, not stale, c_v2 not yet available. Value 100."}
+      - {decision: "dC5", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["c_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "c_v1", derivation: "c_v2 available 2024-08-30T20:00Z > 2024-07-31T20:00Z. Value 100."}
+      - {decision: "dC6", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["c_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "c_v1", derivation: "c_v2 available 2024-08-30T20:00Z > 2024-08-29T20:00Z. Value 100."}
+      - {decision: "dC7", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["c_v1", "c_v2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "c_v2", derivation: "c_v2 available_at 2024-08-30T20:00Z <= d (equality). Value 80."}
+      - {decision: "dC8", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["c_v1", "c_v2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "c_v2", derivation: "Both eligible, most recent version 2, value 80."}
+
+  # ---------------------------------------------------------------------------------------------------------------
+  - case_id: "D_revised_value_only"
+    description: "The dataset holds ONLY the revised value 80 (a latest-restated vendor value). The vendor pairs it with the ORIGINAL publication date (2024-02-20), so a naive filter available_at <= d would return 80 in June. The oracle requires: the PIT panel returns missing (unknown / UNVERIFIED_VINTAGE_ONLY, route exploratory_panel_only) and the exploratory panel returns 80 flagged exclude_from_PIT_claim. 80 must never be returned by the PIT panel."
+    period_rule_default: {annual: true, calendar_year: 2023, max_age_months: null}
+    rows:
+      - {row_id: "d_v1", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 80, units: "USD", form: null, form_missing_reason: "unknown", accession: null, accession_missing_reason: "unknown", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "restated_unknown_vintage", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T05:00:00Z", published_at_precision: "date", available_at: "2024-02-21T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+    availability:
+      - row_id: "d_v1"
+        method: "filing_date_only"
+        filing_date_local: "2024-02-20"
+        expected_published_at: "2024-02-20T05:00:00Z"
+        expected_available_at: "2024-02-21T21:00:00Z"
+        derivation: "Vendor Publish Date 2024-02-20 (the ORIGINAL filing date, not the date of the revised value). Same arithmetic as a_v1: first session strictly after Tue 2024-02-20 is Wed 2024-02-21, EST close 21:00Z. The leak: the revised value 80 appears usable from 2024-02-21."
+    decisions:
+      - {id: "dD1", time_utc: "2024-01-31T21:00:00Z", session: "2024-01-31", kind: "close"}
+      - {id: "dD2", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", note: "JUNE FORMATION close"}
+      - {id: "dD3", time_utc: "2024-09-30T20:00:00Z", session: "2024-09-30", kind: "close"}
+    expected:
+      - {decision: "dD1", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_VERIFIED_ROW_FOR_REQUIRED_PERIOD_IN_DATASET"}, derivation: "d_v1 is unverified and in any case available only at 2024-02-21T21:00Z > d. No verified row exists anywhere in the dataset, so even the hindsight audit cannot call it late publication."}
+      - {decision: "dD1", entity: "ENT_A", concept: "StockholdersEquity", panel: "exploratory", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, derivation: "Exploratory panel: d_v1 available_at 2024-02-21T21:00Z > d. Nothing eligible."}
+      - {decision: "dD2", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "UNVERIFIED_VINTAGE_ONLY", route: "exploratory_panel_only", value: null, forbidden_values: [80], hindsight: {reason_code: "unknown", cause: "NO_VERIFIED_ROW_FOR_REQUIRED_PERIOD_IN_DATASET"}, derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, derivation: "Step 1 (PIT): d_v1 available_at 2024-02-21T21:00Z <= 2024-06-28T20:00Z, but vintage_status = restated_unknown_vintage is not verified, so it is removed. Eligible set empty. A visible unverified row has an annual period ending in 2023, no verified one does: detail UNVERIFIED_VINTAGE_ONLY, FREE-FIRST path 3. The value 80 must not be returned (and 100 cannot be returned either: the original is absent)."}
+      - {decision: "dD2", entity: "ENT_A", concept: "StockholdersEquity", panel: "exploratory", step1_row_ids: ["d_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 80, row_id: "d_v1", exclude_from_PIT_claim: true, derivation: "Exploratory panel keeps all vintages: d_v1 eligible (2024-02-21T21:00Z <= d), version 1, value 80, flagged exclude_from_PIT_claim because vintage_status is restated_unknown_vintage."}
+      - {decision: "dD3", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "UNVERIFIED_VINTAGE_ONLY", route: "exploratory_panel_only", value: null, forbidden_values: [80], hindsight: {reason_code: "unknown", cause: "NO_VERIFIED_ROW_FOR_REQUIRED_PERIOD_IN_DATASET"}, derivation: "Same as dD2: the revised-only row never enters the PIT panel at any date."}
+      - {decision: "dD3", entity: "ENT_A", concept: "StockholdersEquity", panel: "exploratory", step1_row_ids: ["d_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 80, row_id: "d_v1", exclude_from_PIT_claim: true, derivation: "Exploratory panel: version 1, value 80, flagged exclude_from_PIT_claim."}
+
+  # ---------------------------------------------------------------------------------------------------------------
+  - case_id: "E_mixed_vintages"
+    description: "A verified original (100) and a later vendor-restated unverified row (80, vendor publish date 2024-02-26, version 2) in one group. PIT panel: the unverified row is removed and does not block the verified one (P4), result 100. Exploratory panel: the most recent version over all rows (80), flagged exclude_from_PIT_claim."
+    period_rule_default: {annual: true, calendar_year: 2023, max_age_months: null}
+    rows:
+      - {row_id: "e_v1", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 100, units: "USD", form: "10-K", accession: "0009990001-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T05:00:00Z", published_at_precision: "date", available_at: "2024-02-21T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "e_v2", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 2, value: 80, units: "USD", form: null, form_missing_reason: "unknown", accession: null, accession_missing_reason: "unknown", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "restated_unknown_vintage", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-26T05:00:00Z", published_at_precision: "date", available_at: "2024-02-27T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+    availability:
+      - row_id: "e_v1"
+        method: "filing_date_only"
+        filing_date_local: "2024-02-20"
+        expected_published_at: "2024-02-20T05:00:00Z"
+        expected_available_at: "2024-02-21T21:00:00Z"
+        derivation: "As a_v1: Tue 2024-02-20 -> Wed 2024-02-21 EST close 21:00Z."
+      - row_id: "e_v2"
+        method: "filing_date_only"
+        filing_date_local: "2024-02-26"
+        expected_published_at: "2024-02-26T05:00:00Z"
+        expected_available_at: "2024-02-27T21:00:00Z"
+        derivation: "2024-02-26 is a Monday (02-20 Tue + 6 days). First session strictly after it = Tue 2024-02-27, EST close 21:00Z. published_at = 00:00 EST on 2024-02-26 = 05:00Z."
+    decisions:
+      - {id: "dE1", time_utc: "2024-02-26T21:00:00Z", session: "2024-02-26", kind: "close", note: "vendor row not yet available (its available_at is 02-27 close)"}
+      - {id: "dE2", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", note: "JUNE FORMATION close"}
+    expected:
+      - {decision: "dE1", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["e_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "e_v1", derivation: "e_v1 available 2024-02-21T21:00Z <= d 2024-02-26T21:00Z and verified. e_v2 not available (2024-02-27T21:00Z > d) and unverified anyway. Value 100."}
+      - {decision: "dE1", entity: "ENT_A", concept: "StockholdersEquity", panel: "exploratory", step1_row_ids: ["e_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "e_v1", exclude_from_PIT_claim: false, derivation: "Exploratory panel: e_v2 not yet available, so e_v1 (verified original) is the latest eligible: value 100, flag false because vintage_status is original."}
+      - {decision: "dE2", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["e_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "e_v1", derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, derivation: "PIT step 1: e_v1 eligible and verified; e_v2 (2024-02-27T21:00Z <= d) is eligible by time but unverified and removed (P4). Step 2: version 1. Step 3: FY ends 2023-12-31, cutoff 2022-12-28, not stale. Value 100."}
+      - {decision: "dE2", entity: "ENT_A", concept: "StockholdersEquity", panel: "exploratory", step1_row_ids: ["e_v1", "e_v2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "e_v2", exclude_from_PIT_claim: true, derivation: "Exploratory panel keeps both rows. Most recent version (published 2024-02-26 vs 2024-02-20) = 2, value 80, flagged exclude_from_PIT_claim."}
+
+  # ---------------------------------------------------------------------------------------------------------------
+  - case_id: "F_six_month_lag_reconstruction"
+    description: "[G p.6]: adding a six-month lag to the fiscal year-end does not fix a database containing only the revised value. The vendor value 80 gets a reconstructed availability: FY end 2023-12-31 plus six months = local date 2024-06-30, then the D9 rule (the lag date plays the role of the filing date). It is still restated_unknown_vintage, so the PIT panel never returns it, and the June decision cannot recover 100 either (the original is absent). The six-month lag is the guide's own illustration of a lag, not a project default (no lag is adopted here)."
+    period_rule_default: {annual: true, calendar_year: 2023, max_age_months: null}
+    rows:
+      - {row_id: "f_v1", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 80, units: "USD", form: null, form_missing_reason: "unknown", accession: null, accession_missing_reason: "unknown", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "restated_unknown_vintage", event_time: "2024-01-01T00:00:00Z", published_at: "2024-07-01T20:00:00Z", published_at_precision: "reconstructed", available_at: "2024-07-01T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+    availability:
+      - row_id: "f_v1"
+        method: "reconstruction_lag_then_filing_date_rule"
+        lag_months: 6
+        lag_is_project_default: false
+        lag_date_local: "2024-06-30"
+        expected_published_at: "2024-07-01T20:00:00Z"
+        expected_available_at: "2024-07-01T20:00:00Z"
+        derivation: "2023-12-31 + 6 months = 2024-06-30 (a Sunday). Treated as the filing date: first NYSE session strictly after = Mon 2024-07-01, EDT close 16:00 + 4 h = 20:00Z. published_at is unknown, so the conservative stand-in published_at = available_at (P2, precision reconstructed)."
+    decisions:
+      - {id: "dF1", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", note: "JUNE FORMATION close"}
+      - {id: "dF2", time_utc: "2024-09-30T20:00:00Z", session: "2024-09-30", kind: "close"}
+    expected:
+      - {decision: "dF1", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, forbidden_values: [80, 100], hindsight: {reason_code: "unknown", cause: "NO_VERIFIED_ROW_FOR_REQUIRED_PERIOD_IN_DATASET"}, derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, derivation: "f_v1 available_at 2024-07-01T20:00Z > d 2024-06-28T20:00Z, and unverified. Nothing visible for the PIT panel."}
+      - {decision: "dF1", entity: "ENT_A", concept: "StockholdersEquity", panel: "exploratory", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, derivation: "f_v1 not yet available even for the exploratory panel."}
+      - {decision: "dF2", entity: "ENT_A", concept: "StockholdersEquity", panel: "pit", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "UNVERIFIED_VINTAGE_ONLY", route: "exploratory_panel_only", value: null, forbidden_values: [80], hindsight: {reason_code: "unknown", cause: "NO_VERIFIED_ROW_FOR_REQUIRED_PERIOD_IN_DATASET"}, derivation: "f_v1 is eligible by time (2024-07-01T20:00Z <= 2024-09-30T20:00Z) but unverified, removed from the PIT panel. The lag changes only when the unverified value is visible, never its vintage status."}
+      - {decision: "dF2", entity: "ENT_A", concept: "StockholdersEquity", panel: "exploratory", step1_row_ids: ["f_v1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 80, row_id: "f_v1", exclude_from_PIT_claim: true, derivation: "Exploratory panel: f_v1 eligible, value 80, flagged exclude_from_PIT_claim."}

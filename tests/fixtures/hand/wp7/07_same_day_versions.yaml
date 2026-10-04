@@ -1,0 +1,118 @@
+# WP7 hand-calculated fixture 07: versions that cannot be told apart (same availability instant / same publication instant).
+# [G p.6] says "choose the most recent version satisfying that rule" and does not define recency or ties.
+# This fixture pins the PROPOSED DEFAULT P5 of specs/wp7_conventions.md (W05), which needs user sign-off:
+#   recency = published_at order; identical published_at (or same New York local date with a date-only row) -> REJECT with
+#   AMBIGUOUS_VERSION_ORDER; a higher version with a strictly earlier published_at among the eligible rows -> REJECT with
+#   VERSION_ORDER_INCONSISTENT; both checks look only at rows with available_at <= d (decision-scoped, invariant 1).
+#   Equal available_at alone is NOT an error when published_at differs (case B).
+# If the user chooses a different tie rule (higher version wins, or higher accession wins), only cases A, D and E change.
+# Fictional entities, concept StockholdersEquity, FY ending 2023-12-31.
+# Schema: tests/fixtures/hand/wp7/SCHEMA.md
+# Calendar facts: 2024-02-20 Tue -> 2024-02-21 Wed (EST 21:00Z); 2024-02-29 Thu = last session of February 2024 (EST 21:00Z);
+# 2024-03-28 Thu = last session of March 2024 (Good Friday 03-29 closed; EDT 20:00Z); 2024-01-31 Wed (EST 21:00Z);
+# 2024-06-28 Fri, 2024-08-16 Fri, 2024-09-30 Mon (EDT 20:00Z).
+schema_version: 1
+fixture: "07_same_day_versions"
+guide_refs: ["G p.6", "G p.7", "G p.12"]
+conventions_used: ["W03", "W05", "W06", "W07", "W10", "P1", "P2", "P5", "P8", "P9"]
+description: "Five cases. A: original and 10-K/A filed the same day with filing-date-only availability: identical published_at and available_at, rejected while they are the top eligible versions, harmless once a later unique version is eligible. B: same available_at from batching of precise timestamps but different published_at: NOT an error, the later publication wins. C: version ordinals contradict publication order: rejected only when both rows are eligible. D: a date-only row and a timestamped row on the same local day: rejected. E: tied versions with equal values are still rejected."
+cases:
+  # ---------------------------------------------------------------------------------------------------------------
+  - case_id: "A_same_day_date_only"
+    period_rule_default: {annual: true, calendar_year: 2023, max_age_months: null}
+    rows:
+      - {row_id: "t1", entity: "ENT_T", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 100, units: "USD", form: "10-K", accession: "0009990041-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T05:00:00Z", published_at_precision: "date", available_at: "2024-02-21T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "t2", entity: "ENT_T", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 2, value: 90, units: "USD", form: "10-K/A", accession: "0009990041-24-000002", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "amendment", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T05:00:00Z", published_at_precision: "date", available_at: "2024-02-21T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "t3", entity: "ENT_T", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 3, value: 80, units: "USD", form: "10-K/A", accession: "0009990041-24-000003", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "amendment", event_time: "2024-01-01T00:00:00Z", published_at: "2024-08-15T04:00:00Z", published_at_precision: "date", available_at: "2024-08-16T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+    availability:
+      - {row_id: "t1", method: "filing_date_only", filing_date_local: "2024-02-20", expected_available_at: "2024-02-21T21:00:00Z", derivation: "Tue 2024-02-20 -> Wed 2024-02-21, EST close 21:00Z. published_at = 05:00Z (P2)."}
+      - {row_id: "t2", method: "filing_date_only", filing_date_local: "2024-02-20", expected_available_at: "2024-02-21T21:00:00Z", derivation: "Same filing day as t1, same arithmetic: identical published_at and available_at."}
+      - {row_id: "t3", method: "filing_date_only", filing_date_local: "2024-08-15", expected_available_at: "2024-08-16T20:00:00Z", derivation: "Thu 2024-08-15 -> Fri 2024-08-16, EDT close 20:00Z. published_at = 04:00Z."}
+    decisions:
+      - {id: "dA1", time_utc: "2024-01-31T21:00:00Z", session: "2024-01-31", kind: "close", note: "before either version is available"}
+      - {id: "dA2", time_utc: "2024-02-21T21:00:00Z", session: "2024-02-21", kind: "close", note: "first instant at which the tie is eligible"}
+      - {id: "dA3", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, note: "JUNE FORMATION close"}
+      - {id: "dA4", time_utc: "2024-08-16T19:59:59Z", session: "2024-08-16", kind: "intraday", note: "one second before t3 becomes available"}
+      - {id: "dA5", time_utc: "2024-08-16T20:00:00Z", session: "2024-08-16", kind: "close", note: "t3 available (equality)"}
+      - {id: "dA6", time_utc: "2024-09-30T20:00:00Z", session: "2024-09-30", kind: "close"}
+    expected:
+      - {decision: "dA1", entity: "ENT_T", concept: "StockholdersEquity", panel: "pit", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "t1, t2 available 2024-02-21T21:00Z > 2024-01-31T21:00Z; nothing eligible. The future tie does not produce an error here (decision-scoped, W05.4)."}
+      - {decision: "dA2", entity: "ENT_T", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["t1", "t2"], status: "rejected", error_code: "AMBIGUOUS_VERSION_ORDER", error_message_must_contain: ["ENT_T", "StockholdersEquity", "FY:2023-12-31"], forbidden_values: [100, 90], derivation: "t1 and t2 both eligible (equality). Step 2: published_at identical (2024-02-20T05:00Z, date precision) so recency cannot be decided. Reject; do not return 100 or 90."}
+      - {decision: "dA3", entity: "ENT_T", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["t1", "t2"], status: "rejected", error_code: "AMBIGUOUS_VERSION_ORDER", error_message_must_contain: ["ENT_T", "StockholdersEquity", "FY:2023-12-31"], forbidden_values: [100, 90], derivation: "t3 not eligible (2024-08-16T20:00Z > d). The top eligible versions t1, t2 still tie. Reject."}
+      - {decision: "dA4", entity: "ENT_T", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["t1", "t2"], status: "rejected", error_code: "AMBIGUOUS_VERSION_ORDER", error_message_must_contain: ["ENT_T", "StockholdersEquity", "FY:2023-12-31"], forbidden_values: [100, 90, 80], derivation: "20:00:00 > 19:59:59, t3 not eligible by one second. Reject."}
+      - {decision: "dA5", entity: "ENT_T", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["t1", "t2", "t3"], step2: {"FY:2023-12-31": 3}, status: "selected", period: "FY:2023-12-31", version: 3, value: 80, row_id: "t3", derivation: "t3 eligible (equality). Greatest published_at is t3 (2024-08-15T04:00Z) and it is unique. The older tie t1/t2 is irrelevant because a strictly later unique version is eligible (W05.4). Ordinals 1 < 2 < 3 are consistent with published_at order (non-decreasing). Value 80."}
+      - {decision: "dA6", entity: "ENT_T", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["t1", "t2", "t3"], step2: {"FY:2023-12-31": 3}, status: "selected", period: "FY:2023-12-31", version: 3, value: 80, row_id: "t3", derivation: "Same as dA5. Value 80."}
+  # ---------------------------------------------------------------------------------------------------------------
+  - case_id: "B_same_available_at_different_published_at"
+    description: "Precise timestamps, ILLUSTRATIVE delay 0 h (NOT a default) and month_end_close schedule: both versions are used at the same decision, 2024-02-29T21:00Z, because the schedule batches them, but their publication instants differ, so the order is known. NOT an error."
+    operational_delay_hours: 0
+    decision_schedule: "month_end_close (illustrative)"
+    period_rule_default: {annual: true, calendar_year: 2023, max_age_months: null}
+    rows:
+      - {row_id: "u1", entity: "ENT_U", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 100, units: "USD", form: "10-K", accession: "0009990042-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-05T21:30:00Z", published_at_precision: "instant", available_at: "2024-02-29T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "u2", entity: "ENT_U", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 2, value: 90, units: "USD", form: "10-K/A", accession: "0009990042-24-000002", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "amendment", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T21:15:00Z", published_at_precision: "instant", available_at: "2024-02-29T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+    availability:
+      - {row_id: "u1", method: "acceptance_timestamp", accepted_at_utc: "2024-02-05T21:30:00Z", operational_delay_hours: 0, ready_utc: "2024-02-05T21:30:00Z", expected_available_at: "2024-02-29T21:00:00Z", derivation: "ready = 2024-02-05T21:30:00Z (Mon). January close 2024-01-31T21:00Z is before ready. First month-end close strictly after = 2024-02-29T21:00Z (Thu, last session of February, EST 21:00Z)."}
+      - {row_id: "u2", method: "acceptance_timestamp", accepted_at_utc: "2024-02-20T21:15:00Z", operational_delay_hours: 0, ready_utc: "2024-02-20T21:15:00Z", expected_available_at: "2024-02-29T21:00:00Z", derivation: "ready = 2024-02-20T21:15:00Z. First month-end close strictly after = 2024-02-29T21:00Z. Same available_at as u1."}
+    decisions:
+      - {id: "dB1", time_utc: "2024-01-31T21:00:00Z", session: "2024-01-31", kind: "close"}
+      - {id: "dB2", time_utc: "2024-02-29T21:00:00Z", session: "2024-02-29", kind: "close", note: "both versions eligible, same available_at"}
+      - {id: "dB3", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, note: "JUNE FORMATION close"}
+    expected:
+      - {decision: "dB1", entity: "ENT_U", concept: "StockholdersEquity", panel: "pit", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "Both available_at 2024-02-29T21:00Z > 2024-01-31T21:00Z."}
+      - {decision: "dB2", entity: "ENT_U", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["u1", "u2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 90, row_id: "u2", derivation: "Both eligible (equality). available_at ties, but published_at differs: u2 2024-02-20T21:15Z > u1 2024-02-05T21:30Z, and version 2 > version 1 agrees. Most recent = u2, value 90. No error."}
+      - {decision: "dB3", entity: "ENT_U", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["u1", "u2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 90, row_id: "u2", derivation: "Same as dB2. FY ends 2023-12-31, cutoff 2022-12-28, not stale. Value 90."}
+  # ---------------------------------------------------------------------------------------------------------------
+  - case_id: "C_version_ordinal_contradicts_publication_order"
+    description: "Version 2 was published BEFORE version 1 (data defect). Decision-scoped: while only version 2 is eligible there is nothing to contradict; once both are eligible the join rejects with VERSION_ORDER_INCONSISTENT."
+    operational_delay_hours: 0
+    decision_schedule: "month_end_close (illustrative)"
+    period_rule_default: {annual: true, calendar_year: 2023, max_age_months: null}
+    rows:
+      - {row_id: "v1", entity: "ENT_V", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 100, units: "USD", form: "10-K", accession: "0009990043-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-03-05T20:30:00Z", published_at_precision: "instant", available_at: "2024-03-28T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "v2", entity: "ENT_V", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 2, value: 90, units: "USD", form: "10-K/A", accession: "0009990043-24-000002", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "amendment", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T15:00:00Z", published_at_precision: "instant", available_at: "2024-02-29T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+    availability:
+      - {row_id: "v1", method: "acceptance_timestamp", accepted_at_utc: "2024-03-05T20:30:00Z", operational_delay_hours: 0, ready_utc: "2024-03-05T20:30:00Z", expected_available_at: "2024-03-28T20:00:00Z", derivation: "ready = 2024-03-05T20:30:00Z. The February close 2024-02-29T21:00Z is before ready. Last session of March 2024 = Thu 2024-03-28 (Fri 03-29 is Good Friday, closed; EDT since 03-10), close 20:00Z. First close strictly after ready = 2024-03-28T20:00:00Z."}
+      - {row_id: "v2", method: "acceptance_timestamp", accepted_at_utc: "2024-02-20T15:00:00Z", operational_delay_hours: 0, ready_utc: "2024-02-20T15:00:00Z", expected_available_at: "2024-02-29T21:00:00Z", derivation: "ready = 2024-02-20T15:00:00Z. First month-end close strictly after = 2024-02-29T21:00Z."}
+    decisions:
+      - {id: "dC1", time_utc: "2024-02-29T21:00:00Z", session: "2024-02-29", kind: "close", note: "only version 2 is eligible"}
+      - {id: "dC2", time_utc: "2024-03-28T20:00:00Z", session: "2024-03-28", kind: "close", note: "both eligible"}
+      - {id: "dC3", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, note: "JUNE FORMATION close"}
+    expected:
+      - {decision: "dC1", entity: "ENT_V", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["v2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 90, row_id: "v2", derivation: "v2 available_at 2024-02-29T21:00Z <= d (equality); v1 (2024-03-28T20:00Z) not. One eligible row: nothing to contradict. Selected version 2, value 90."}
+      - {decision: "dC2", entity: "ENT_V", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["v1", "v2"], status: "rejected", error_code: "VERSION_ORDER_INCONSISTENT", error_message_must_contain: ["ENT_V", "StockholdersEquity", "FY:2023-12-31"], forbidden_values: [100, 90], derivation: "Both eligible. Version 2 > version 1 but published_at 2024-02-20T15:00Z is strictly earlier than 2024-03-05T20:30Z. Contradiction: reject."}
+      - {decision: "dC3", entity: "ENT_V", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["v1", "v2"], status: "rejected", error_code: "VERSION_ORDER_INCONSISTENT", error_message_must_contain: ["ENT_V", "StockholdersEquity", "FY:2023-12-31"], forbidden_values: [100, 90], derivation: "Same contradiction at the June decision. Reject."}
+  # ---------------------------------------------------------------------------------------------------------------
+  - case_id: "D_date_only_and_timestamp_same_local_day"
+    description: "A date-only row (published_at is the start-of-day stand-in) and a timestamped row filed on the same New York local day cannot be ordered: tie, reject. Different available_at does not matter."
+    operational_delay_hours: 0
+    decision_schedule: "month_end_close (illustrative), used for w2 only"
+    period_rule_default: {annual: true, calendar_year: 2023, max_age_months: null}
+    rows:
+      - {row_id: "w1", entity: "ENT_W", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 100, units: "USD", form: "10-K", accession: "0009990044-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T05:00:00Z", published_at_precision: "date", available_at: "2024-02-21T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "w2", entity: "ENT_W", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 2, value: 90, units: "USD", form: "10-K/A", accession: "0009990044-24-000002", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "amendment", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T21:15:00Z", published_at_precision: "instant", available_at: "2024-02-29T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+    availability:
+      - {row_id: "w1", method: "filing_date_only", filing_date_local: "2024-02-20", expected_available_at: "2024-02-21T21:00:00Z", derivation: "Tue 2024-02-20 -> Wed 2024-02-21, EST close 21:00Z."}
+      - {row_id: "w2", method: "acceptance_timestamp", accepted_at_utc: "2024-02-20T21:15:00Z", operational_delay_hours: 0, ready_utc: "2024-02-20T21:15:00Z", expected_available_at: "2024-02-29T21:00:00Z", derivation: "ready = 2024-02-20T21:15:00Z (16:15 EST on 2024-02-20). First month-end close strictly after = 2024-02-29T21:00Z."}
+    decisions:
+      - {id: "dD1", time_utc: "2024-02-21T21:00:00Z", session: "2024-02-21", kind: "close", note: "only w1 eligible"}
+      - {id: "dD2", time_utc: "2024-02-29T21:00:00Z", session: "2024-02-29", kind: "close", note: "both eligible"}
+      - {id: "dD3", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, note: "JUNE FORMATION close"}
+    expected:
+      - {decision: "dD1", entity: "ENT_W", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["w1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "w1", derivation: "w1 available 2024-02-21T21:00Z <= d (equality); w2 (2024-02-29T21:00Z) not. Value 100."}
+      - {decision: "dD2", entity: "ENT_W", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["w1", "w2"], status: "rejected", error_code: "AMBIGUOUS_VERSION_ORDER", error_message_must_contain: ["ENT_W", "StockholdersEquity", "FY:2023-12-31"], forbidden_values: [100, 90], derivation: "Both eligible. published_at local dates are both 2024-02-20 (16:15 EST is still the 20th in New York) and w1 has date precision, so the order cannot be established: tie, reject."}
+      - {decision: "dD3", entity: "ENT_W", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["w1", "w2"], status: "rejected", error_code: "AMBIGUOUS_VERSION_ORDER", error_message_must_contain: ["ENT_W", "StockholdersEquity", "FY:2023-12-31"], forbidden_values: [100, 90], derivation: "Same tie at the June decision. Reject."}
+  # ---------------------------------------------------------------------------------------------------------------
+  - case_id: "E_tie_with_equal_values"
+    description: "Two same-day date-only versions with the SAME value still reject: duplicate reconciliation is a release step, not a join step (W05.6)."
+    period_rule_default: {annual: true, calendar_year: 2023, max_age_months: null}
+    rows:
+      - {row_id: "q1", entity: "ENT_Q", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 100, units: "USD", form: "10-K", accession: "0009990045-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T05:00:00Z", published_at_precision: "date", available_at: "2024-02-21T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "q2", entity: "ENT_Q", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 2, value: 100, units: "USD", form: "10-K/A", accession: "0009990045-24-000002", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "amendment", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T05:00:00Z", published_at_precision: "date", available_at: "2024-02-21T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+    availability:
+      - {row_id: "q1", method: "filing_date_only", filing_date_local: "2024-02-20", expected_available_at: "2024-02-21T21:00:00Z", derivation: "As t1."}
+      - {row_id: "q2", method: "filing_date_only", filing_date_local: "2024-02-20", expected_available_at: "2024-02-21T21:00:00Z", derivation: "As t1."}
+    decisions:
+      - {id: "dE1", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, note: "JUNE FORMATION close"}
+    expected:
+      - {decision: "dE1", entity: "ENT_Q", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["q1", "q2"], status: "rejected", error_code: "AMBIGUOUS_VERSION_ORDER", error_message_must_contain: ["ENT_Q", "StockholdersEquity", "FY:2023-12-31"], derivation: "Identical published_at and available_at; values are equal (100 = 100) but equal values do not rescue the tie. Reject."}

@@ -1,0 +1,87 @@
+# WP7 hand-calculated fixture 04: the "latest fiscal period globally" trap.
+# [G p.6]: "Within each company, fiscal period and accounting concept, choose the most recent version satisfying that
+# rule. Then choose the eligible fiscal period required by the factor. Never select the latest fiscal period globally
+# and lag it afterwards; the selection itself can already have used future knowledge."
+# [G p.11]: "find the issuer's latest eligible annual fiscal period ending in the previous calendar year. Require that
+# the particular statement vintage was available by the decision ... A delayed filing can cause exclusion even when its
+# fiscal year would ordinarily qualify." Investment = Assets_(y-1) / Assets_(y-2) - 1 ([G p.11]).
+# Fictional companies, concept Assets, filing-date-only availability (D9).
+# Schema: tests/fixtures/hand/wp7/SCHEMA.md   Conventions: specs/wp7_conventions.md W03, W08 (DRAFT, needs sign-off)
+#
+# Decision d1 = 2024-06-28T20:00Z (June formation, y = 2024, y-1 = 2023, y-2 = 2022).
+#   X: FY2022 available, FY2023 filed LATE (2024-07-10, available 2024-07-11T20:00Z, after d1).
+#   Y: FY2022 and FY2023 both available at d1.
+#   Z: FY2022 original and FY2023 available at d1; a FY2022 AMENDMENT (10-K/A, Saturday 2024-07-20) is published after d1.
+# Decision d2 = 2024-07-31T20:00Z (explicit period rules; the June formation rule is rejected outside June): X's FY2023 and Z's
+# amendment are now available.
+# Calendar facts: 2023-03-01 Wed -> 2023-03-02 Thu (EST, DST began 2023-03-12 so EST until then, close 21:00Z);
+# 2023-02-28 Tue -> 2023-03-01 Wed (21:00Z); 2023-02-24 Fri -> Mon 2023-02-27 (21:00Z); 2024-03-05 Tue -> 03-06 Wed (EST, 21:00Z);
+# 2024-03-12 Tue -> 03-13 Wed (EDT since 2024-03-10, 20:00Z); 2024-07-10 Wed -> 07-11 Thu (20:00Z);
+# 2024-07-20 Sat -> Mon 2024-07-22 (20:00Z). 2023-02-27 is an ordinary session (2023-02-20 was the holiday).
+schema_version: 1
+fixture: "04_latest_period_trap"
+guide_refs: ["G p.6", "G p.11"]
+conventions_used: ["W03", "W05", "W06", "W08", "P1", "P2", "P6", "P7"]
+description: "At the June 2024 decision only FY2022 is available for X while FY2023 is available for Y and Z. The correct per-company selection excludes X for the formation period (no fallback to its FY2022 value) but still gives X its y-2 value; Z's y-2 value is the ORIGINAL (300), not the later amendment (360). Three named wrong strategies and their wrong outputs are listed; an implementation must differ from all of them."
+rows:
+  - {row_id: "x22", entity: "ENT_X", concept: "Assets", period: "FY:2022-12-31", version: 1, value: 800, units: "USD", form: "10-K", accession: "0009990011-23-000001", fiscal_period: {type: "FY", period_start: "2022-01-01", period_end: "2022-12-31"}, vintage_status: "original", event_time: "2023-01-01T00:00:00Z", published_at: "2023-03-01T05:00:00Z", published_at_precision: "date", available_at: "2023-03-02T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+  - {row_id: "x23", entity: "ENT_X", concept: "Assets", period: "FY:2023-12-31", version: 1, value: 1000, units: "USD", form: "10-K", accession: "0009990011-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-07-10T04:00:00Z", published_at_precision: "date", available_at: "2024-07-11T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+  - {row_id: "y22", entity: "ENT_Y", concept: "Assets", period: "FY:2022-12-31", version: 1, value: 400, units: "USD", form: "10-K", accession: "0009990012-23-000001", fiscal_period: {type: "FY", period_start: "2022-01-01", period_end: "2022-12-31"}, vintage_status: "original", event_time: "2023-01-01T00:00:00Z", published_at: "2023-02-28T05:00:00Z", published_at_precision: "date", available_at: "2023-03-01T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+  - {row_id: "y23", entity: "ENT_Y", concept: "Assets", period: "FY:2023-12-31", version: 1, value: 500, units: "USD", form: "10-K", accession: "0009990012-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-03-05T05:00:00Z", published_at_precision: "date", available_at: "2024-03-06T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+  - {row_id: "z22a", entity: "ENT_Z", concept: "Assets", period: "FY:2022-12-31", version: 1, value: 300, units: "USD", form: "10-K", accession: "0009990013-23-000001", fiscal_period: {type: "FY", period_start: "2022-01-01", period_end: "2022-12-31"}, vintage_status: "original", event_time: "2023-01-01T00:00:00Z", published_at: "2023-02-24T05:00:00Z", published_at_precision: "date", available_at: "2023-02-27T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+  - {row_id: "z22b", entity: "ENT_Z", concept: "Assets", period: "FY:2022-12-31", version: 2, value: 360, units: "USD", form: "10-K/A", accession: "0009990013-24-000002", fiscal_period: {type: "FY", period_start: "2022-01-01", period_end: "2022-12-31"}, vintage_status: "amendment", event_time: "2023-01-01T00:00:00Z", published_at: "2024-07-20T04:00:00Z", published_at_precision: "date", available_at: "2024-07-22T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+  - {row_id: "z23", entity: "ENT_Z", concept: "Assets", period: "FY:2023-12-31", version: 1, value: 330, units: "USD", form: "10-K", accession: "0009990013-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-03-12T04:00:00Z", published_at_precision: "date", available_at: "2024-03-13T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+availability_derivations:
+  - {row_id: "x22", method: "filing_date_only", filing_date_local: "2023-03-01", expected_available_at: "2023-03-02T21:00:00Z", derivation: "Wed 2023-03-01 -> Thu 2023-03-02; EST (DST began 2023-03-12 after this date) close 16:00 + 5 h = 21:00Z. published_at = 2023-03-01T00:00-05:00 = 05:00Z."}
+  - {row_id: "x23", method: "filing_date_only", filing_date_local: "2024-07-10", expected_available_at: "2024-07-11T20:00:00Z", derivation: "Wed 2024-07-10 -> Thu 2024-07-11; EDT close 20:00Z. published_at = 04:00Z."}
+  - {row_id: "y22", method: "filing_date_only", filing_date_local: "2023-02-28", expected_available_at: "2023-03-01T21:00:00Z", derivation: "Tue 2023-02-28 -> Wed 2023-03-01; EST close 21:00Z."}
+  - {row_id: "y23", method: "filing_date_only", filing_date_local: "2024-03-05", expected_available_at: "2024-03-06T21:00:00Z", derivation: "Tue 2024-03-05 -> Wed 2024-03-06; EST (DST starts Sun 2024-03-10) close 21:00Z."}
+  - {row_id: "z22a", method: "filing_date_only", filing_date_local: "2023-02-24", expected_available_at: "2023-02-27T21:00:00Z", derivation: "Fri 2023-02-24 -> Sat, Sun skipped -> Mon 2023-02-27 (not a holiday; 2023-02-20 was Presidents' Day); EST close 21:00Z."}
+  - {row_id: "z22b", method: "filing_date_only", filing_date_local: "2024-07-20", expected_available_at: "2024-07-22T20:00:00Z", derivation: "Sat 2024-07-20 -> Sun skipped -> Mon 2024-07-22; EDT close 20:00Z. published_at = 2024-07-20T00:00-04:00 = 04:00Z."}
+  - {row_id: "z23", method: "filing_date_only", filing_date_local: "2024-03-12", expected_available_at: "2024-03-13T20:00:00Z", derivation: "Tue 2024-03-12 -> Wed 2024-03-13; EDT (DST began 2024-03-10) close 16:00 + 4 h = 20:00Z. published_at = 04:00Z."}
+decisions:
+  - {id: "d1", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", note: "JUNE FORMATION close"}
+  - {id: "d2", time_utc: "2024-07-31T20:00:00Z", session: "2024-07-31", kind: "close", note: "explicit period rules, not a June decision"}
+period_rules:
+  d1:
+    offset1: {source: "june_formation_offset_1", derived: {annual: true, calendar_year: 2023, max_age_months: 18}}
+    offset2: {source: "june_formation_offset_2", derived: {annual: true, calendar_year: 2022, max_age_months: null}}
+  d2:
+    offset1: {source: "explicit", rule: {annual: true, calendar_year: 2023, max_age_months: 18}}
+    offset2: {source: "explicit", rule: {annual: true, calendar_year: 2022, max_age_months: null}}
+expected:
+  # ---- d1, offset 1 (Assets_(y-1), the formation period) ----
+  - {decision: "d1", offset: 1, entity: "ENT_X", concept: "Assets", step1_row_ids: ["x22"], step2: {"FY:2022-12-31": 1}, status: "missing", reason_code: "unknown", detail: "NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR", value: null, forbidden_values: [800, 1000], hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "Step 1: x22 (2023-03-02T21:00Z) yes; x23 (2024-07-11T20:00Z > 2024-06-28T20:00Z) no. Step 2: FY:2022-12-31 -> 1. Step 3 needs a period ending in 2023: none survives. Cutoff = 2024-06-28 minus 18 months = 2022-12-28; latest period end 2022-12-31 >= cutoff, so not stale; detail NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR. X is excluded: it must not fall back to FY2022 (800), and must not see FY2023 (1000, published after d1). Hindsight: x23 exists with available_at after d1, so late_publication."}
+  - {decision: "d1", offset: 1, entity: "ENT_Y", concept: "Assets", step1_row_ids: ["y22", "y23"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 500, row_id: "y23", derivation: "y23 available 2024-03-06T21:00Z <= d1. Step 2: both periods version 1. Step 3: required year 2023 -> FY:2023-12-31; 2023-12-31 >= cutoff 2022-12-28. Value 500."}
+  - {decision: "d1", offset: 1, entity: "ENT_Z", concept: "Assets", step1_row_ids: ["z22a", "z23"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 330, row_id: "z23", derivation: "z23 available 2024-03-13T20:00Z <= d1; z22b (2024-07-22T20:00Z) not. Step 3: required year 2023 -> value 330."}
+  # ---- d1, offset 2 (Assets_(y-2), the comparison period; no age limit) ----
+  - {decision: "d1", offset: 2, entity: "ENT_X", concept: "Assets", step1_row_ids: ["x22"], step2: {"FY:2022-12-31": 1}, status: "selected", period: "FY:2022-12-31", version: 1, value: 800, row_id: "x22", derivation: "Required year 2022 (= 2024 - 2). x22 eligible, version 1, value 800. X's missing FY2023 does not affect its FY2022 value."}
+  - {decision: "d1", offset: 2, entity: "ENT_Y", concept: "Assets", step1_row_ids: ["y22", "y23"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2022-12-31", version: 1, value: 400, row_id: "y22", derivation: "Required year 2022 -> FY:2022-12-31 version 1, value 400."}
+  - {decision: "d1", offset: 2, entity: "ENT_Z", concept: "Assets", step1_row_ids: ["z22a", "z23"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2022-12-31", version: 1, value: 300, row_id: "z22a", forbidden_values: [360], derivation: "Step 1: z22a (2023-02-27T21:00Z) yes; z22b (10-K/A, 2024-07-22T20:00Z > d1) no. Step 2 happens before step 3: FY:2022-12-31 -> version 1. Value 300, not the later amendment 360."}
+  # ---- d2, offset 1 ----
+  - {decision: "d2", offset: 1, entity: "ENT_X", concept: "Assets", step1_row_ids: ["x22", "x23"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 1000, row_id: "x23", derivation: "x23 available 2024-07-11T20:00Z <= 2024-07-31T20:00Z. Required year 2023 -> value 1000. Cutoff 2024-07-31 minus 18 months = 2023-01-31; 2023-12-31 not stale."}
+  - {decision: "d2", offset: 1, entity: "ENT_Y", concept: "Assets", step1_row_ids: ["y22", "y23"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 500, row_id: "y23", derivation: "Value 500, unchanged."}
+  - {decision: "d2", offset: 1, entity: "ENT_Z", concept: "Assets", step1_row_ids: ["z22a", "z22b", "z23"], step2: {"FY:2022-12-31": 2, "FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 330, row_id: "z23", derivation: "Required year 2023 -> FY:2023-12-31, value 330 (the FY2022 amendment does not touch it)."}
+  # ---- d2, offset 2 ----
+  - {decision: "d2", offset: 2, entity: "ENT_X", concept: "Assets", step1_row_ids: ["x22", "x23"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2022-12-31", version: 1, value: 800, row_id: "x22", derivation: "Required year 2022 -> value 800."}
+  - {decision: "d2", offset: 2, entity: "ENT_Y", concept: "Assets", step1_row_ids: ["y22", "y23"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2022-12-31", version: 1, value: 400, row_id: "y22", derivation: "Value 400."}
+  - {decision: "d2", offset: 2, entity: "ENT_Z", concept: "Assets", step1_row_ids: ["z22a", "z22b", "z23"], step2: {"FY:2022-12-31": 2, "FY:2023-12-31": 1}, status: "selected", period: "FY:2022-12-31", version: 2, value: 360, row_id: "z22b", derivation: "z22b available 2024-07-22T20:00Z <= 2024-07-31T20:00Z. Latest eligible version of FY:2022-12-31 = 2, value 360."}
+# Derived investment ratios (WP11 recipe, shown to make the consequences of the selection concrete): Assets_(y-1) / Assets_(y-2) - 1.
+investment_check:
+  - {decision: "d1", entity: "ENT_X", status: "missing", reason_code: "unknown", detail: "NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR", value: null, derivation: "Assets_(y-1) is missing for X at d1, so the ratio is missing. Not zero, not 800/800 - 1."}
+  - {decision: "d1", entity: "ENT_Y", status: "computed", value_fraction: "1/4", value: 0.25, derivation: "500 / 400 - 1 = 1.25 - 1 = 0.25 = 1/4"}
+  - {decision: "d1", entity: "ENT_Z", status: "computed", value_fraction: "1/10", value: 0.1, derivation: "330 / 300 - 1 = 1.1 - 1 = 0.1 = 1/10. With the wrong amendment (360) it would be 330 / 360 - 1 = -1/12."}
+  - {decision: "d2", entity: "ENT_X", status: "computed", value_fraction: "1/4", value: 0.25, derivation: "1000 / 800 - 1 = 1.25 - 1 = 0.25 = 1/4"}
+  - {decision: "d2", entity: "ENT_Y", status: "computed", value_fraction: "1/4", value: 0.25, derivation: "500 / 400 - 1 = 0.25"}
+  - {decision: "d2", entity: "ENT_Z", status: "computed", value_fraction: "-1/12", value: -0.083333333333333, rounded_to_15_significant_digits: true, derivation: "330 / 360 - 1 = 11/12 - 1 = -1/12 = -0.0833333333333333 (rounded to 15 s.f.; exact -1/12). At d2 the amendment is available, so the y-2 base is 360."}
+# Named WRONG strategies. A correct implementation must NOT reproduce these outputs (use them as mutation checks).
+known_wrong_strategies:
+  - id: "W1_global_latest_period_first"
+    description: "Pick the latest fiscal period end over the whole unfiltered table (2023-12-31, because X, Y, Z all have an FY2023 row), assign it to every company, and only then drop rows that are not yet available or fall back."
+    wrong_outputs_at_d1: [{entity: "ENT_X", offset: 1, wrong_value: 1000, correct: "missing", why: "uses x23, published after d1"}]
+  - id: "W2_per_company_latest_available_no_calendar_rule"
+    description: "For each company take the latest AVAILABLE annual period regardless of the required calendar year."
+    wrong_outputs_at_d1: [{entity: "ENT_X", offset: 1, wrong_value: 800, correct: "missing", why: "falls back to FY2022, which ends in y-2; the age (17 months 28 days) is inside the 18-month limit, so only the calendar-year rule excludes it"}]
+  - id: "W3_latest_version_ignoring_availability"
+    description: "Take the highest version number of each (company, period) without the available_at <= d filter."
+    wrong_outputs_at_d1: [{entity: "ENT_Z", offset: 2, wrong_value: 360, correct: 300, why: "uses the 10-K/A published after d1"}, {entity: "ENT_X", offset: 1, wrong_value: 1000, correct: "missing", why: "uses x23"}]

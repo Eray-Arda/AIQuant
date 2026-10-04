@@ -1,0 +1,122 @@
+# WP7 hand-calculated fixture 02: INVARIANT 1 of [G p.6] (future perturbation).
+# [G p.6]: "Changing data first published after d must leave all decisions through d unchanged."
+# Fictional entities ENT_A, ENT_B, ENT_C; filing-date-only availability (D9) throughout.
+# Schema: tests/fixtures/hand/wp7/SCHEMA.md   Conventions: specs/wp7_conventions.md W10 (DRAFT, needs sign-off)
+#
+# d (the cut) = 2024-06-28T20:00:00Z = the June 2024 formation close (last NYSE session of June, Fri, EDT, close 20:00Z).
+# Dataset P1 differs from the base dataset ONLY in rows whose published_at and available_at are both after d:
+#   m1 modify r2 value 80 -> 55 (r2 available 2024-08-16T20:00Z)
+#   a1 add r6 (ENT_B equity v2, 45), available 2024-07-03T17:00Z (early close day, 13:00 EDT = 17:00Z)
+#   a2 add r7 (ENT_A equity v3, 70), available 2024-11-13T21:00Z
+#   a3 add r8 (ENT_C equity v1, 900; a new entity), available 2024-07-16T20:00Z
+# Dataset P2 changes only ingested_at of r1 (to a date after d); ingested_at is provenance and is never read ([G p.6]).
+# Non-vacuity: the perturbation IS visible in decisions De, Df, Dg (after d).
+#
+# Calendar facts: 2024-01-31 Wed (EST 21:00Z); 04-30 Tue, 05-31 Fri, 06-28 Fri, 07-31 Wed, 09-30 Mon (EDT 20:00Z);
+# 2024-11-29 Fri = early close 13:00 EST = 18:00Z; 2023-03-16 Thu (EDT, DST began 2023-03-12) close 20:00Z.
+schema_version: 1
+fixture: "02_future_perturbation"
+guide_refs: ["G p.6", "G p.27"]
+conventions_used: ["W03", "W05", "W06", "W08", "W10", "P1", "P2", "P6", "P7"]
+description: "Base dataset and two perturbed datasets. P1 changes/adds only rows first published after d = 2024-06-28T20:00Z: every layer-1 result at decisions Da..Dd (<= d) must equal the base result, while De, Df, Dg must show the perturbation. P2 changes ingested_at only: all results at all decisions are identical to base."
+cut_decision_id: "Dd"
+cut_time_utc: "2024-06-28T20:00:00Z"
+period_rule_default: {annual: true, calendar_year: 2023, max_age_months: 18}
+datasets:
+  base:
+    rows:
+      - {row_id: "r1", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 100, units: "USD", form: "10-K", accession: "0009990002-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T05:00:00Z", published_at_precision: "date", available_at: "2024-02-21T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "r2", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 2, value: 80, units: "USD", form: "10-K/A", accession: "0009990002-24-000002", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "amendment", event_time: "2024-01-01T00:00:00Z", published_at: "2024-08-15T04:00:00Z", published_at_precision: "date", available_at: "2024-08-16T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "r3", entity: "ENT_A", concept: "Assets", period: "FY:2023-12-31", version: 1, value: 500, units: "USD", form: "10-K", accession: "0009990002-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T05:00:00Z", published_at_precision: "date", available_at: "2024-02-21T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "r4", entity: "ENT_B", concept: "StockholdersEquity", period: "FY:2022-12-31", version: 1, value: 35, units: "USD", form: "10-K", accession: "0009990003-23-000001", fiscal_period: {type: "FY", period_start: "2022-01-01", period_end: "2022-12-31"}, vintage_status: "original", event_time: "2023-01-01T00:00:00Z", published_at: "2023-03-15T04:00:00Z", published_at_precision: "date", available_at: "2023-03-16T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "r5", entity: "ENT_B", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 40, units: "USD", form: "10-K", accession: "0009990003-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-05-01T04:00:00Z", published_at_precision: "date", available_at: "2024-05-02T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+  P1_future_changes:
+    modify:
+      - {row_id: "r2", set: {value: 55}}
+    add:
+      - {row_id: "r6", entity: "ENT_B", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 2, value: 45, units: "USD", form: "10-K/A", accession: "0009990003-24-000002", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "amendment", event_time: "2024-01-01T00:00:00Z", published_at: "2024-07-02T04:00:00Z", published_at_precision: "date", available_at: "2024-07-03T17:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "r7", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 3, value: 70, units: "USD", form: "10-K/A", accession: "0009990002-24-000003", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "amendment", event_time: "2024-01-01T00:00:00Z", published_at: "2024-11-12T05:00:00Z", published_at_precision: "date", available_at: "2024-11-13T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "r8", entity: "ENT_C", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 900, units: "USD", form: "10-K", accession: "0009990004-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-07-15T04:00:00Z", published_at_precision: "date", available_at: "2024-07-16T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+  P2_ingestion_only:
+    modify:
+      - {row_id: "r1", set: {ingested_at: "2024-07-15T00:00:00Z"}}
+availability_derivations:
+  - {row_id: "r1", method: "filing_date_only", filing_date_local: "2024-02-20", expected_available_at: "2024-02-21T21:00:00Z", derivation: "Tue 2024-02-20 -> Wed 2024-02-21; EST (DST starts 2024-03-10) close 16:00 + 5 h = 21:00Z. published_at = 2024-02-20T00:00-05:00 = 05:00Z."}
+  - {row_id: "r2", method: "filing_date_only", filing_date_local: "2024-08-15", expected_available_at: "2024-08-16T20:00:00Z", derivation: "Thu 2024-08-15 -> Fri 2024-08-16; EDT close 16:00 + 4 h = 20:00Z. published_at = 04:00Z."}
+  - {row_id: "r3", method: "filing_date_only", filing_date_local: "2024-02-20", expected_available_at: "2024-02-21T21:00:00Z", derivation: "Same filing as r1."}
+  - {row_id: "r4", method: "filing_date_only", filing_date_local: "2023-03-15", expected_available_at: "2023-03-16T20:00:00Z", derivation: "Wed 2023-03-15 -> Thu 2023-03-16 (an ordinary session); DST began Sun 2023-03-12 so EDT, close 16:00 + 4 h = 20:00Z. published_at = 2023-03-15T00:00-04:00 = 04:00Z."}
+  - {row_id: "r5", method: "filing_date_only", filing_date_local: "2024-05-01", expected_available_at: "2024-05-02T20:00:00Z", derivation: "Wed 2024-05-01 -> Thu 2024-05-02; EDT close 20:00Z."}
+  - {row_id: "r6", method: "filing_date_only", filing_date_local: "2024-07-02", expected_available_at: "2024-07-03T17:00:00Z", derivation: "Tue 2024-07-02 -> Wed 2024-07-03, an early-close session (13:00 ET). EDT: 13:00 + 4 h = 17:00Z."}
+  - {row_id: "r7", method: "filing_date_only", filing_date_local: "2024-11-12", expected_available_at: "2024-11-13T21:00:00Z", derivation: "Tue 2024-11-12 -> Wed 2024-11-13; EST since 2024-11-03, close 16:00 + 5 h = 21:00Z. published_at = 2024-11-12T00:00-05:00 = 05:00Z."}
+  - {row_id: "r8", method: "filing_date_only", filing_date_local: "2024-07-15", expected_available_at: "2024-07-16T20:00:00Z", derivation: "Mon 2024-07-15 -> Tue 2024-07-16; EDT close 20:00Z."}
+decisions:
+  - {id: "Da", time_utc: "2024-01-31T21:00:00Z", session: "2024-01-31", kind: "close"}
+  - {id: "Db", time_utc: "2024-04-30T20:00:00Z", session: "2024-04-30", kind: "close"}
+  - {id: "Dc", time_utc: "2024-05-31T20:00:00Z", session: "2024-05-31", kind: "close"}
+  - {id: "Dd", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", note: "d, the cut; JUNE FORMATION close"}
+  - {id: "De", time_utc: "2024-07-31T20:00:00Z", session: "2024-07-31", kind: "close", note: "after d"}
+  - {id: "Df", time_utc: "2024-09-30T20:00:00Z", session: "2024-09-30", kind: "close", note: "after d"}
+  - {id: "Dg", time_utc: "2024-11-29T18:00:00Z", session: "2024-11-29", kind: "close", note: "after d; early close 13:00 EST"}
+queries:
+  - {entity: "ENT_A", concept: "StockholdersEquity"}
+  - {entity: "ENT_A", concept: "Assets"}
+  - {entity: "ENT_B", concept: "StockholdersEquity"}
+  - {entity: "ENT_C", concept: "StockholdersEquity"}
+# Layer-1 expected results on the BASE dataset, all decisions. panel = pit.
+expected_base:
+  # ENT_A StockholdersEquity
+  - {decision: "Da", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "r1 available 2024-02-21T21:00Z > 2024-01-31T21:00Z. Empty. Hindsight: verified FY2023 row r1 is available after d."}
+  - {decision: "Db", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["r1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "r1", derivation: "r1 eligible; r2 available 2024-08-16 > d. Latest version 1. Value 100."}
+  - {decision: "Dc", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["r1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "r1", derivation: "As Db. Value 100."}
+  - {decision: "Dd", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["r1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "r1", derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, derivation: "y = 2024, year 2023; cutoff 2024-06-28 minus 18 months = 2022-12-28; 2023-12-31 not stale. r2 not yet available. Value 100."}
+  - {decision: "De", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["r1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "r1", derivation: "r2 available 2024-08-16T20:00Z > 2024-07-31T20:00Z. Value 100."}
+  - {decision: "Df", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["r1", "r2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "r2", derivation: "r2 eligible at 2024-09-30. Version 2 value 80."}
+  - {decision: "Dg", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["r1", "r2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "r2", derivation: "Same as Df (r7 is not in the base dataset). Value 80."}
+  # ENT_A Assets
+  - {decision: "Da", entity: "ENT_A", concept: "Assets", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "r3 available 2024-02-21T21:00Z > d."}
+  - {decision: "Db", entity: "ENT_A", concept: "Assets", step1_row_ids: ["r3"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 500, row_id: "r3", derivation: "r3 eligible. Value 500."}
+  - {decision: "Dc", entity: "ENT_A", concept: "Assets", step1_row_ids: ["r3"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 500, row_id: "r3", derivation: "Value 500."}
+  - {decision: "Dd", entity: "ENT_A", concept: "Assets", step1_row_ids: ["r3"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 500, row_id: "r3", derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, derivation: "Value 500. The equity amendment r2 never touches the Assets concept."}
+  - {decision: "De", entity: "ENT_A", concept: "Assets", step1_row_ids: ["r3"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 500, row_id: "r3", derivation: "Value 500."}
+  - {decision: "Df", entity: "ENT_A", concept: "Assets", step1_row_ids: ["r3"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 500, row_id: "r3", derivation: "Value 500: concepts are independent, equity version 2 does not create an Assets version 2."}
+  - {decision: "Dg", entity: "ENT_A", concept: "Assets", step1_row_ids: ["r3"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 500, row_id: "r3", derivation: "Value 500."}
+  # ENT_B StockholdersEquity
+  - {decision: "Da", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["r4"], step2: {"FY:2022-12-31": 1}, status: "missing", reason_code: "unknown", detail: "NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR", value: null, forbidden_values: [35], hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "r4 (FY ending 2022-12-31, available 2023-03-16T20:00Z) is eligible, r5 (FY2023) is not (2024-05-02 > d). Required year 2023: no candidate. Cutoff = 2024-01-31 minus 18 months = 2022-07-31; latest period end 2022-12-31 >= cutoff, not stale. Detail NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR. No fallback to FY2022 (35). Hindsight: r5 for 2023 is available after d."}
+  - {decision: "Db", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["r4"], step2: {"FY:2022-12-31": 1}, status: "missing", reason_code: "unknown", detail: "NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR", value: null, forbidden_values: [35], hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "r5 available 2024-05-02T20:00Z > d 2024-04-30T20:00Z. Cutoff 2024-04-30 minus 18 months = 2022-10-30, 2022-12-31 not stale. Excluded, not 35."}
+  - {decision: "Dc", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["r4", "r5"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 40, row_id: "r5", derivation: "r5 available 2024-05-02T20:00Z <= 2024-05-31T20:00Z. Required year 2023 -> FY:2023-12-31 version 1, value 40."}
+  - {decision: "Dd", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["r4", "r5"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 40, row_id: "r5", derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, derivation: "Value 40; r6 (amendment) is not in the base dataset."}
+  - {decision: "De", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["r4", "r5"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 40, row_id: "r5", derivation: "Base dataset has no r6. Value 40."}
+  - {decision: "Df", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["r4", "r5"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 40, row_id: "r5", derivation: "Value 40."}
+  - {decision: "Dg", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["r4", "r5"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 40, row_id: "r5", derivation: "Value 40."}
+  # ENT_C StockholdersEquity (no rows in the base dataset)
+  - {decision: "Da", entity: "ENT_C", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, derivation: "ENT_C has no row at all in the base dataset."}
+  - {decision: "Db", entity: "ENT_C", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, derivation: "No row."}
+  - {decision: "Dc", entity: "ENT_C", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, derivation: "No row."}
+  - {decision: "Dd", entity: "ENT_C", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, derivation: "No row."}
+  - {decision: "De", entity: "ENT_C", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, derivation: "No row."}
+  - {decision: "Df", entity: "ENT_C", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, derivation: "No row."}
+  - {decision: "Dg", entity: "ENT_C", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, derivation: "No row."}
+# Perturbed dataset P1. Layer-1 results for decisions Da..Dd must EQUAL the base records above (value, version, period, status,
+# reason_code, detail, step1_row_ids, step2). Only the decisions after d may differ; those expected results follow.
+expected_P1_through_d: "identical to expected_base for decisions Da, Db, Dc, Dd, all four queries (layer 1)"
+expected_P1_after_d:
+  - {decision: "De", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["r1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "r1", differs_from_base: false, derivation: "r2 (now 55) available 2024-08-16T20:00Z > 2024-07-31T20:00Z; r7 later still. Value 100, same as base."}
+  - {decision: "Df", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["r1", "r2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 55, row_id: "r2", differs_from_base: true, derivation: "r2 eligible at 2024-09-30; its value was modified from 80 to 55. r7 (2024-11-13T21:00Z) not yet. Version 2, value 55."}
+  - {decision: "Dg", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["r1", "r2", "r7"], step2: {"FY:2023-12-31": 3}, status: "selected", period: "FY:2023-12-31", version: 3, value: 70, row_id: "r7", differs_from_base: true, derivation: "r7 available 2024-11-13T21:00Z <= 2024-11-29T18:00Z. Most recent version 3, value 70."}
+  - {decision: "De", entity: "ENT_A", concept: "Assets", step1_row_ids: ["r3"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 500, row_id: "r3", differs_from_base: false, derivation: "Unchanged, 500."}
+  - {decision: "Df", entity: "ENT_A", concept: "Assets", step1_row_ids: ["r3"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 500, row_id: "r3", differs_from_base: false, derivation: "Unchanged, 500."}
+  - {decision: "Dg", entity: "ENT_A", concept: "Assets", step1_row_ids: ["r3"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 500, row_id: "r3", differs_from_base: false, derivation: "Unchanged, 500."}
+  - {decision: "De", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["r4", "r5", "r6"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 45, row_id: "r6", differs_from_base: true, derivation: "r6 available 2024-07-03T17:00Z <= 2024-07-31T20:00Z. Latest eligible version of FY:2023-12-31 = 2, value 45."}
+  - {decision: "Df", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["r4", "r5", "r6"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 45, row_id: "r6", differs_from_base: true, derivation: "Version 2, value 45."}
+  - {decision: "Dg", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["r4", "r5", "r6"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 45, row_id: "r6", differs_from_base: true, derivation: "Version 2, value 45."}
+  - {decision: "De", entity: "ENT_C", concept: "StockholdersEquity", step1_row_ids: ["r8"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 900, row_id: "r8", differs_from_base: true, derivation: "r8 available 2024-07-16T20:00Z <= 2024-07-31T20:00Z. FY2023 version 1, value 900. Staleness (max_age 18): cutoff 2024-07-31 minus 18 months = 2023-01-31; 2023-12-31 >= cutoff, not stale."}
+  - {decision: "Df", entity: "ENT_C", concept: "StockholdersEquity", step1_row_ids: ["r8"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 900, row_id: "r8", differs_from_base: true, derivation: "Value 900."}
+  - {decision: "Dg", entity: "ENT_C", concept: "StockholdersEquity", step1_row_ids: ["r8"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 900, row_id: "r8", differs_from_base: true, derivation: "Value 900."}
+# Hindsight (layer 2) is NOT part of invariant 1. For ENT_C at Da..Dd the P1 hindsight differs from base because the audit may read the future row r8.
+expected_P1_hindsight_differences_through_d:
+  - {decision: "Da", entity: "ENT_C", concept: "StockholdersEquity", hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "Full P1 dataset has verified FY2023 row r8 available 2024-07-16T20:00Z > d."}
+  - {decision: "Db", entity: "ENT_C", concept: "StockholdersEquity", hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "Same."}
+  - {decision: "Dc", entity: "ENT_C", concept: "StockholdersEquity", hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "Same."}
+  - {decision: "Dd", entity: "ENT_C", concept: "StockholdersEquity", hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "Same."}
+# Dataset P2 (ingested_at of r1 changed to 2024-07-15T00:00:00Z, after d): every record, at every decision, layer 1 AND layer 2, equals expected_base.
+expected_P2: "identical to expected_base for all seven decisions and all four queries (including hindsight)"

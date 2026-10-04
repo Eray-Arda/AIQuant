@@ -1,0 +1,98 @@
+# WP7 hand-calculated fixture 03: INVARIANT 2 of [G p.6] (append later versions, same snapshot id).
+# [G p.6]: "Appending later statement versions must not alter an earlier replay unless the snapshot identifier
+# deliberately changes. Archive the affected rows and expected join outcomes as regression fixtures."
+# [G p.7]: "Every run resolves all logical table names to exact snapshot IDs before evaluation."
+# Fictional entities ENT_A and ENT_B; filing-date-only availability (D9).
+# Schema: tests/fixtures/hand/wp7/SCHEMA.md   Conventions: specs/wp7_conventions.md W10 (DRAFT, needs sign-off)
+#
+# SNAP_S1 = base rows (ENT_A equity v1, v2).
+# SNAP_S2 = SNAP_S1 + appended LATER version s_a3 (published 2024-12-10, available 2024-12-11T21:00Z).
+# SNAP_S3 = SNAP_S1 + appended row s_b1 that was PUBLISHED EARLY (2024-03-05, available 2024-03-06T21:00Z): a back-filled row.
+#   Replaying SNAP_S3 may change earlier decisions: allowed, because the snapshot id changed.
+# Calendar facts: 2024-12-10 Tue -> 2024-12-11 Wed (EST close 21:00Z); 2024-11-29 Fri early close 13:00 EST = 18:00Z;
+# 2024-12-31 Tue is a session (EST close 21:00Z; 2025-01-01 is the next holiday); 2024-03-05 Tue -> 2024-03-06 Wed (EST, DST starts 03-10).
+schema_version: 1
+fixture: "03_append_later_version"
+guide_refs: ["G p.6", "G p.7"]
+conventions_used: ["W03", "W10", "P1", "P2", "P11"]
+description: "Replays of three snapshots over six decisions. (a) SNAP_S1 replayed after SNAP_S2 and SNAP_S3 exist gives exactly the same results as before they existed. (b) SNAP_S2 equals SNAP_S1 for every decision before the appended version becomes available (T1..T4) and differs from T5 on. (c) SNAP_S3 differs from SNAP_S1 for ENT_B at every decision; that is allowed because its snapshot id differs."
+period_rule_default: {annual: true, calendar_year: 2023, max_age_months: 18}
+snapshots:
+  SNAP_S1:
+    rows:
+      - {row_id: "s_a1", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 100, units: "USD", form: "10-K", accession: "0009990005-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-02-20T05:00:00Z", published_at_precision: "date", available_at: "2024-02-21T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "s_a2", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 2, value: 80, units: "USD", form: "10-K/A", accession: "0009990005-24-000002", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "amendment", event_time: "2024-01-01T00:00:00Z", published_at: "2024-08-15T04:00:00Z", published_at_precision: "date", available_at: "2024-08-16T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+  SNAP_S2:
+    derived_from: "SNAP_S1"
+    append:
+      - {row_id: "s_a3", entity: "ENT_A", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 3, value: 70, units: "USD", form: "10-K/A", accession: "0009990005-24-000003", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "amendment", event_time: "2024-01-01T00:00:00Z", published_at: "2024-12-10T05:00:00Z", published_at_precision: "date", available_at: "2024-12-11T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+  SNAP_S3:
+    derived_from: "SNAP_S1"
+    append:
+      - {row_id: "s_b1", entity: "ENT_B", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 40, units: "USD", form: "10-K", accession: "0009990006-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-03-05T05:00:00Z", published_at_precision: "date", available_at: "2024-03-06T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+availability_derivations:
+  - {row_id: "s_a1", method: "filing_date_only", filing_date_local: "2024-02-20", expected_available_at: "2024-02-21T21:00:00Z", derivation: "Tue 2024-02-20 -> Wed 2024-02-21, EST close 16:00 + 5 h = 21:00Z."}
+  - {row_id: "s_a2", method: "filing_date_only", filing_date_local: "2024-08-15", expected_available_at: "2024-08-16T20:00:00Z", derivation: "Thu 2024-08-15 -> Fri 2024-08-16, EDT close 16:00 + 4 h = 20:00Z."}
+  - {row_id: "s_a3", method: "filing_date_only", filing_date_local: "2024-12-10", expected_available_at: "2024-12-11T21:00:00Z", derivation: "Tue 2024-12-10 -> Wed 2024-12-11 (no holiday); EST close 21:00Z. published_at = 2024-12-10T00:00-05:00 = 05:00Z."}
+  - {row_id: "s_b1", method: "filing_date_only", filing_date_local: "2024-03-05", expected_available_at: "2024-03-06T21:00:00Z", derivation: "Tue 2024-03-05 -> Wed 2024-03-06; EST (DST starts Sun 2024-03-10) close 21:00Z."}
+decisions:
+  - {id: "T1", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", note: "JUNE FORMATION close"}
+  - {id: "T2", time_utc: "2024-09-30T20:00:00Z", session: "2024-09-30", kind: "close"}
+  - {id: "T3", time_utc: "2024-11-29T18:00:00Z", session: "2024-11-29", kind: "close", note: "early close 13:00 EST"}
+  - {id: "T4", time_utc: "2024-12-11T20:59:59Z", session: "2024-12-11", kind: "intraday", note: "one second before s_a3 becomes available"}
+  - {id: "T5", time_utc: "2024-12-11T21:00:00Z", session: "2024-12-11", kind: "close", note: "equality with s_a3 available_at"}
+  - {id: "T6", time_utc: "2024-12-31T21:00:00Z", session: "2024-12-31", kind: "close", note: "December month-end close"}
+queries:
+  - {entity: "ENT_A", concept: "StockholdersEquity"}
+  - {entity: "ENT_B", concept: "StockholdersEquity"}
+replay_assertions:
+  - "R1: replay(SNAP_S1) before SNAP_S2 and SNAP_S3 exist == replay(SNAP_S1) after they exist == expected_SNAP_S1 (all decisions, all queries)."
+  - "R2: for T1..T4 and ENT_A, replay(SNAP_S2) == replay(SNAP_S1) (the appended version is not yet available)."
+  - "R3: for T5, T6 and ENT_A, replay(SNAP_S2) != replay(SNAP_S1) (non-vacuity: the appended version is visible)."
+  - "R4: for every decision, ENT_B: replay(SNAP_S3) != replay(SNAP_S1) (the back-filled row changes earlier decisions; allowed, snapshot id differs). ENT_A under SNAP_S3 == SNAP_S1."
+  - "R5: every result record carries the snapshot_id it was computed on (P11)."
+expected_SNAP_S1:
+  - {snapshot_id: "SNAP_S1", decision: "T1", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "s_a1", derivation: "s_a1 available 2024-02-21T21:00Z <= 2024-06-28T20:00Z. s_a2 (2024-08-16T20:00Z) not. y=2024, year 2023, cutoff 2022-12-28, not stale. Value 100."}
+  - {snapshot_id: "SNAP_S1", decision: "T2", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "s_a2", derivation: "Both eligible at 2024-09-30T20:00Z. Version 2, value 80."}
+  - {snapshot_id: "SNAP_S1", decision: "T3", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "s_a2", derivation: "Version 2, value 80 (SNAP_S1 has no version 3)."}
+  - {snapshot_id: "SNAP_S1", decision: "T4", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "s_a2", derivation: "Version 2, value 80."}
+  - {snapshot_id: "SNAP_S1", decision: "T5", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "s_a2", derivation: "Version 2, value 80."}
+  - {snapshot_id: "SNAP_S1", decision: "T6", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "s_a2", derivation: "Version 2, value 80."}
+  - {snapshot_id: "SNAP_S1", decision: "T1", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, derivation: "SNAP_S1 has no ENT_B row."}
+  - {snapshot_id: "SNAP_S1", decision: "T2", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, derivation: "No ENT_B row."}
+  - {snapshot_id: "SNAP_S1", decision: "T3", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, derivation: "No ENT_B row."}
+  - {snapshot_id: "SNAP_S1", decision: "T4", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, derivation: "No ENT_B row."}
+  - {snapshot_id: "SNAP_S1", decision: "T5", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, derivation: "No ENT_B row."}
+  - {snapshot_id: "SNAP_S1", decision: "T6", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, derivation: "No ENT_B row."}
+expected_SNAP_S2:
+  - {snapshot_id: "SNAP_S2", decision: "T1", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "s_a1", equals_S1: true, derivation: "s_a3 available 2024-12-11T21:00Z > d. Same as SNAP_S1: 100."}
+  - {snapshot_id: "SNAP_S2", decision: "T2", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "s_a2", equals_S1: true, derivation: "s_a3 not yet available. 80."}
+  - {snapshot_id: "SNAP_S2", decision: "T3", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "s_a2", equals_S1: true, derivation: "2024-12-11T21:00Z > 2024-11-29T18:00Z. 80."}
+  - {snapshot_id: "SNAP_S2", decision: "T4", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "s_a2", equals_S1: true, derivation: "21:00:00 > 20:59:59, s_a3 not eligible by one second. 80."}
+  - {snapshot_id: "SNAP_S2", decision: "T5", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2", "s_a3"], step2: {"FY:2023-12-31": 3}, status: "selected", period: "FY:2023-12-31", version: 3, value: 70, row_id: "s_a3", equals_S1: false, derivation: "s_a3 available_at 2024-12-11T21:00:00Z <= d (equality). Most recent version 3, value 70."}
+  - {snapshot_id: "SNAP_S2", decision: "T6", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2", "s_a3"], step2: {"FY:2023-12-31": 3}, status: "selected", period: "FY:2023-12-31", version: 3, value: 70, row_id: "s_a3", equals_S1: false, derivation: "Version 3, value 70."}
+  - {snapshot_id: "SNAP_S2", decision: "T1", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, equals_S1: true, derivation: "No ENT_B row in SNAP_S2."}
+  - {snapshot_id: "SNAP_S2", decision: "T2", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, equals_S1: true, derivation: "No ENT_B row."}
+  - {snapshot_id: "SNAP_S2", decision: "T3", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, equals_S1: true, derivation: "No ENT_B row."}
+  - {snapshot_id: "SNAP_S2", decision: "T4", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, equals_S1: true, derivation: "No ENT_B row."}
+  - {snapshot_id: "SNAP_S2", decision: "T5", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, equals_S1: true, derivation: "No ENT_B row."}
+  - {snapshot_id: "SNAP_S2", decision: "T6", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: [], step2: {}, status: "missing", reason_code: "unknown", detail: "NO_VISIBLE_ROWS", value: null, hindsight: {reason_code: "unknown", cause: "NO_ROW_IN_DATASET"}, equals_S1: true, derivation: "No ENT_B row."}
+expected_SNAP_S3:
+  - {snapshot_id: "SNAP_S3", decision: "T1", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 100, row_id: "s_a1", equals_S1: true, derivation: "ENT_A rows are the same as SNAP_S1. 100."}
+  - {snapshot_id: "SNAP_S3", decision: "T2", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "s_a2", equals_S1: true, derivation: "80."}
+  - {snapshot_id: "SNAP_S3", decision: "T3", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "s_a2", equals_S1: true, derivation: "80."}
+  - {snapshot_id: "SNAP_S3", decision: "T4", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "s_a2", equals_S1: true, derivation: "80."}
+  - {snapshot_id: "SNAP_S3", decision: "T5", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "s_a2", equals_S1: true, derivation: "80."}
+  - {snapshot_id: "SNAP_S3", decision: "T6", entity: "ENT_A", concept: "StockholdersEquity", step1_row_ids: ["s_a1", "s_a2"], step2: {"FY:2023-12-31": 2}, status: "selected", period: "FY:2023-12-31", version: 2, value: 80, row_id: "s_a2", equals_S1: true, derivation: "80."}
+  - {snapshot_id: "SNAP_S3", decision: "T1", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["s_b1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 40, row_id: "s_b1", equals_S1: false, derivation: "s_b1 available 2024-03-06T21:00Z <= 2024-06-28T20:00Z. FY2023 version 1, value 40. Cutoff 2022-12-28, not stale. S1 had it missing, but the snapshot id differs, so the change is legitimate."}
+  - {snapshot_id: "SNAP_S3", decision: "T2", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["s_b1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 40, row_id: "s_b1", equals_S1: false, derivation: "Value 40."}
+  - {snapshot_id: "SNAP_S3", decision: "T3", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["s_b1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 40, row_id: "s_b1", equals_S1: false, derivation: "Value 40."}
+  - {snapshot_id: "SNAP_S3", decision: "T4", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["s_b1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 40, row_id: "s_b1", equals_S1: false, derivation: "Value 40."}
+  - {snapshot_id: "SNAP_S3", decision: "T5", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["s_b1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 40, row_id: "s_b1", equals_S1: false, derivation: "Value 40."}
+  - {snapshot_id: "SNAP_S3", decision: "T6", entity: "ENT_B", concept: "StockholdersEquity", step1_row_ids: ["s_b1"], step2: {"FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 40, row_id: "s_b1", equals_S1: false, derivation: "Value 40."}
+# Integration expectation (P11, scope WP1 + WP7): the same snapshot id with different content must fail visibly.
+integration_negative_case:
+  scope: "integration (WP1 registry + WP7 join)"
+  request: {snapshot_id: "SNAP_S1", rows_supplied: "the rows of SNAP_S2", decision: "T5", entity: "ENT_A", concept: "StockholdersEquity"}
+  expected: {status: "rejected", error_code: "SNAPSHOT_CONTENT_MISMATCH", must_not_return_value: 70, error_message_must_contain: ["SNAP_S1"]}
+  derivation: "SNAP_S1 resolves to two rows; the supplied content has three. Returning 70 under the id SNAP_S1 would silently alter an earlier replay, which [G p.6] allows only when the snapshot id changes."

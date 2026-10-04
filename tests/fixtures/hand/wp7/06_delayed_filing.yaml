@@ -1,0 +1,61 @@
+# WP7 hand-calculated fixture 06: delayed filing excluded at the June formation.
+# [G p.11]: "A delayed filing can cause exclusion even when its fiscal year would ordinarily qualify."
+# ENT_L: FY ends 2023-12-31 (would qualify), but the 10-K is accepted on 2024-07-15, after the 2024-06-28 June formation close.
+# ENT_L also has a FY2022 filing (2023-03-01) available at the decision; the formation must NOT fall back to it (value 600).
+# Fictional company, concept StockholdersEquity.
+# Schema: tests/fixtures/hand/wp7/SCHEMA.md   Conventions: specs/wp7_conventions.md W06, W08 (DRAFT, needs sign-off)
+# Cases: A filing-date-only availability (D9); B timestamp availability with ILLUSTRATIVE delay 0 h (H19 UNRESOLVED, not a default) and the
+# illustrative month_end_close schedule.
+# Note on staleness in the July probes: the FY2022 period ends 2022-12-31. At 2024-06-28 the cutoff is 2022-12-28 (not stale, by 3 days);
+# from 2024-07-01 on the cutoff passes 2022-12-31 (a probe on 2024-07-15 has cutoff 2023-01-15), so the July probes before the FY2023 filing
+# is available report STALE_OVER_MAX_AGE rather than NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR (W08 cascade, step 3.3 before 3.4).
+# Calendar facts: 2024-07-15 Mon -> 07-16 Tue (EDT close 20:00Z); 2024-07-30 Tue, 2024-07-31 Wed (EDT 20:00Z); 2024-06-28 Fri (20:00Z);
+# 2023-03-01 Wed -> 2023-03-02 Thu (EST close 21:00Z; DST began 2023-03-12); 2023-03-31 Fri = last session of March 2023
+# (Good Friday 2023 was 04-07), EDT close 20:00Z.
+schema_version: 1
+fixture: "06_delayed_filing"
+guide_refs: ["G p.11", "G p.6"]
+conventions_used: ["W02", "W03", "W06", "W08", "P1", "P2", "P6", "P7", "P8"]
+description: "At the 2024-06-28 June formation ENT_L has no eligible FY2023 statement (filed late). Result: missing with detail NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR at decision time; the hindsight audit classifies the cause as late_publication. The FY2022 value 600 must not be used. Once the filing is available the same query returns 700."
+cases:
+  # ---------------------------------------------------------------------------------------------------------------
+  - case_id: "A_filing_date_only"
+    period_rule_default: {annual: true, calendar_year: 2023, max_age_months: 18}
+    rows:
+      - {row_id: "l22", entity: "ENT_L", concept: "StockholdersEquity", period: "FY:2022-12-31", version: 1, value: 600, units: "USD", form: "10-K", accession: "0009990031-23-000001", fiscal_period: {type: "FY", period_start: "2022-01-01", period_end: "2022-12-31"}, vintage_status: "original", event_time: "2023-01-01T00:00:00Z", published_at: "2023-03-01T05:00:00Z", published_at_precision: "date", available_at: "2023-03-02T21:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "l23", entity: "ENT_L", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 700, units: "USD", form: "10-K", accession: "0009990031-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-07-15T04:00:00Z", published_at_precision: "date", available_at: "2024-07-16T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+    availability:
+      - {row_id: "l22", method: "filing_date_only", filing_date_local: "2023-03-01", expected_available_at: "2023-03-02T21:00:00Z", derivation: "Wed 2023-03-01 -> Thu 2023-03-02; EST close 16:00 + 5 h = 21:00Z."}
+      - {row_id: "l23", method: "filing_date_only", filing_date_local: "2024-07-15", expected_available_at: "2024-07-16T20:00:00Z", derivation: "Mon 2024-07-15 -> Tue 2024-07-16; EDT close 20:00Z. published_at = 2024-07-15T00:00-04:00 = 04:00Z."}
+    decisions:
+      - {id: "dA1", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, note: "JUNE FORMATION close"}
+      - {id: "dA2", time_utc: "2024-07-15T20:00:00Z", session: "2024-07-15", kind: "close", note: "filing day close (explicit rule)"}
+      - {id: "dA3", time_utc: "2024-07-16T19:59:59Z", session: "2024-07-16", kind: "intraday", note: "one second before availability"}
+      - {id: "dA4", time_utc: "2024-07-16T20:00:00Z", session: "2024-07-16", kind: "close", note: "equality"}
+      - {id: "dA5", time_utc: "2024-07-31T20:00:00Z", session: "2024-07-31", kind: "close", note: "July month-end close"}
+    expected:
+      - {decision: "dA1", entity: "ENT_L", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["l22"], step2: {"FY:2022-12-31": 1}, status: "missing", reason_code: "unknown", detail: "NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR", value: null, forbidden_values: [600, 700], hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "Step 1: l22 (2023-03-02T21:00Z) yes; l23 (2024-07-16T20:00Z > 2024-06-28T20:00Z) no. Step 3 needs a period ending in 2023: none. Cutoff = 2024-06-28 minus 18 months = 2022-12-28; latest period end 2022-12-31 >= cutoff, not stale; detail NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR. FY2023 would ordinarily qualify but is not available: excluded. No fallback to FY2022 (600). Hindsight: l23 has available_at after d, so late_publication."}
+      - {decision: "dA2", entity: "ENT_L", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["l22"], step2: {"FY:2022-12-31": 1}, status: "missing", reason_code: "unknown", detail: "STALE_OVER_MAX_AGE", value: null, forbidden_values: [600, 700], hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "l23 available_at 2024-07-16T20:00Z > d 2024-07-15T20:00Z. Cutoff = 2024-07-15 minus 18 months = 2023-01-15 (2024-07 -> 2023-01). Latest period end 2022-12-31 < 2023-01-15, stale. Detail STALE_OVER_MAX_AGE. Hindsight: late_publication."}
+      - {decision: "dA3", entity: "ENT_L", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["l22"], step2: {"FY:2022-12-31": 1}, status: "missing", reason_code: "unknown", detail: "STALE_OVER_MAX_AGE", value: null, forbidden_values: [600, 700], hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "20:00:00 > 19:59:59, l23 not eligible by one second. Cutoff = 2024-07-16 minus 18 months = 2023-01-16; 2022-12-31 < cutoff, stale."}
+      - {decision: "dA4", entity: "ENT_L", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["l22", "l23"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 700, row_id: "l23", derivation: "l23 available_at 2024-07-16T20:00:00Z <= d (equality). Required year 2023 -> FY:2023-12-31. Cutoff 2023-01-16, 2023-12-31 not stale. Value 700."}
+      - {decision: "dA5", entity: "ENT_L", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["l22", "l23"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 700, row_id: "l23", derivation: "Both eligible. FY:2023-12-31 version 1, value 700. Cutoff 2023-01-31, not stale."}
+  # ---------------------------------------------------------------------------------------------------------------
+  - case_id: "B_timestamp_delay_0h"
+    description: "Acceptance timestamps, ILLUSTRATIVE delay 0 h (NOT a project default) and the illustrative month_end_close schedule. l23b accepted 2024-07-15T20:30:00Z is used at the next month-end close strictly after it, 2024-07-31T20:00Z."
+    operational_delay_hours: 0
+    decision_schedule: "month_end_close (illustrative)"
+    period_rule_default: {annual: true, calendar_year: 2023, max_age_months: 18}
+    rows:
+      - {row_id: "l22b", entity: "ENT_L", concept: "StockholdersEquity", period: "FY:2022-12-31", version: 1, value: 600, units: "USD", form: "10-K", accession: "0009990031-23-000001", fiscal_period: {type: "FY", period_start: "2022-01-01", period_end: "2022-12-31"}, vintage_status: "original", event_time: "2023-01-01T00:00:00Z", published_at: "2023-03-01T21:30:00Z", published_at_precision: "instant", available_at: "2023-03-31T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+      - {row_id: "l23b", entity: "ENT_L", concept: "StockholdersEquity", period: "FY:2023-12-31", version: 1, value: 700, units: "USD", form: "10-K", accession: "0009990031-24-000001", fiscal_period: {type: "FY", period_start: "2023-01-01", period_end: "2023-12-31"}, vintage_status: "original", event_time: "2024-01-01T00:00:00Z", published_at: "2024-07-15T20:30:00Z", published_at_precision: "instant", available_at: "2024-07-31T20:00:00Z", ingested_at: "2026-10-04T09:00:00Z"}
+    availability:
+      - {row_id: "l22b", method: "acceptance_timestamp", accepted_at_utc: "2023-03-01T21:30:00Z", operational_delay_hours: 0, ready_utc: "2023-03-01T21:30:00Z", expected_available_at: "2023-03-31T20:00:00Z", derivation: "ready = 2023-03-01T21:30:00Z + 0 h. Last session of March 2023 = Fri 2023-03-31 (an ordinary session; 2023-03-12 DST start already happened so EDT), close 16:00 + 4 h = 20:00Z. The February close 2023-02-28T21:00Z is before ready. First close strictly after ready = 2023-03-31T20:00:00Z."}
+      - {row_id: "l23b", method: "acceptance_timestamp", accepted_at_utc: "2024-07-15T20:30:00Z", operational_delay_hours: 0, ready_utc: "2024-07-15T20:30:00Z", expected_available_at: "2024-07-31T20:00:00Z", derivation: "ready = 2024-07-15T20:30:00Z + 0 h. Last session of July 2024 = Wed 2024-07-31, EDT close 20:00Z. June close 2024-06-28T20:00Z is before ready. First close strictly after ready = 2024-07-31T20:00:00Z."}
+    decisions:
+      - {id: "dB1", time_utc: "2024-06-28T20:00:00Z", session: "2024-06-28", kind: "close", period_rule: "june_formation_offset_1", derived_period_rule: {annual: true, calendar_year: 2023, max_age_months: 18}, note: "JUNE FORMATION close"}
+      - {id: "dB2", time_utc: "2024-07-30T20:00:00Z", session: "2024-07-30", kind: "close", note: "Tue, fifteen days after acceptance; next scheduled decision is 07-31"}
+      - {id: "dB3", time_utc: "2024-07-31T20:00:00Z", session: "2024-07-31", kind: "close"}
+    expected:
+      - {decision: "dB1", entity: "ENT_L", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["l22b"], step2: {"FY:2022-12-31": 1}, status: "missing", reason_code: "unknown", detail: "NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR", value: null, forbidden_values: [600, 700], hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "l22b available 2023-03-31T20:00Z <= d; l23b available 2024-07-31T20:00Z > d. No period ends in 2023. Cutoff 2022-12-28, 2022-12-31 not stale. Excluded with NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR; hindsight late_publication."}
+      - {decision: "dB2", entity: "ENT_L", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["l22b"], step2: {"FY:2022-12-31": 1}, status: "missing", reason_code: "unknown", detail: "STALE_OVER_MAX_AGE", value: null, forbidden_values: [600, 700], hindsight: {reason_code: "late_publication", cause: "LATE_PUBLICATION_AFTER_DECISION"}, derivation: "l23b available 2024-07-31T20:00Z > 2024-07-30T20:00Z. Cutoff = 2024-07-30 minus 18 months = 2023-01-30; latest period end 2022-12-31 < cutoff, stale. Hindsight late_publication."}
+      - {decision: "dB3", entity: "ENT_L", concept: "StockholdersEquity", panel: "pit", step1_row_ids: ["l22b", "l23b"], step2: {"FY:2022-12-31": 1, "FY:2023-12-31": 1}, status: "selected", period: "FY:2023-12-31", version: 1, value: 700, row_id: "l23b", derivation: "l23b available_at 2024-07-31T20:00:00Z <= d (equality). Required year 2023 -> value 700. Cutoff 2023-01-31, 2023-12-31 not stale."}
