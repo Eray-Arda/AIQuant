@@ -60,6 +60,11 @@ mypy_path = "src"
 explicit_package_bases = true
 warn_unreachable = true
 
+[[tool.mypy.overrides]]
+# pyarrow ships no type stubs or py.typed marker.
+module = ["pyarrow", "pyarrow.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--strict-markers --strict-config --import-mode=importlib -ra"

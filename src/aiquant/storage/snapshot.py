@@ -1,0 +1,426 @@
+"""Immutable raw zone: ``raw/<source>/<snapshot_id>/<original_filename>``.
+
+Guide basis: [G p.5] ("Keep original archives in a restricted raw zone. Record SHA-256, byte
+size, row count, schema and adapter version. A refreshed vendor file is a new snapshot; never
+overwrite the evidence behind an old experiment") and [G p.7] (``source_snapshot`` payload;
+"A source checksum authenticates the downloaded bytes against that source, not their economic
+correctness").
+
+Design: ``specs/wp1_design.md`` sections 3.1, 4.1-4.3.
+
+``snapshot_id = f"{source}-{sha256_hex[:16]}"``: deterministic in (source, bytes), so identical
+bytes are idempotent and a refreshed file is a new snapshot. The full hash is stored and
+compared, so an ID collision between different bytes raises instead of aliasing evidence.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import os
+import re
+import tempfile
+from collections.abc import Mapping
+from datetime import datetime
+from pathlib import Path
+from typing import Final
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from aiquant.registry.sqlite_events import Registry, SourceSnapshot
+from aiquant.storage.errors import (
+    ChecksumMismatchError,
+    ImmutableSnapshotError,
+    SnapshotIntegrityError,
+    SnapshotNotFoundError,
+)
+from aiquant.utc import to_utc_iso_z
+
+__all__ = [
+    "DEFAULT_RAW_ROOT",
+    "MANIFEST_NAME",
+    "ChecksumMismatchError",
+    "ImmutableSnapshotError",
+    "SnapshotIntegrityError",
+    "SnapshotNotFoundError",
+    "SnapshotStore",
+    "SourceSnapshot",
+    "sha256_file",
+    "write_once",
+]
+
+DEFAULT_RAW_ROOT: Final = Path("data/raw")
+MANIFEST_NAME: Final = "manifest.json"
+
+_CHUNK_BYTES: Final = 1024 * 1024
+_READ_ONLY_MODE: Final = 0o444
+_SOURCE_RE: Final = re.compile(r"^[a-z0-9_]+$")
+_SNAPSHOT_ID_RE: Final = re.compile(r"^[a-z0-9_]+-[0-9a-f]{16}$")
+_MAX_FILENAME_BYTES: Final = 255
+
+
+def sha256_file(path: Path) -> tuple[str, int]:
+    """Stream a file and return ``(sha256_hex, byte_size)``."""
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as fh:
+        while chunk := fh.read(_CHUNK_BYTES):
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
+
+
+def _install_file(tmp: Path, dest: Path, sha256: str) -> None:
+    """Atomically place ``tmp`` at ``dest`` without ever overwriting.
+
+    ``os.link`` fails if ``dest`` exists. An existing ``dest`` is accepted only when its
+    content hash equals ``sha256`` (crash residue of the same ingest); otherwise
+    :class:`ImmutableSnapshotError`. The caller unlinks ``tmp``.
+    """
+    os.chmod(tmp, _READ_ONLY_MODE)
+    try:
+        os.link(tmp, dest)
+    except FileExistsError:
+        existing_sha, _ = sha256_file(dest)
+        if existing_sha != sha256:
+            raise ImmutableSnapshotError(
+                f"refusing to overwrite {dest}: existing content sha256={existing_sha} differs "
+                f"from new content sha256={sha256}"
+            ) from None
+        os.chmod(dest, _READ_ONLY_MODE)
+
+
+def write_once(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` atomically, read-only, and never overwrite.
+
+    Identical existing content is a no-op.
+
+    Raises:
+        ImmutableSnapshotError: if ``path`` exists with different content.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".write-once-")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        _install_file(tmp, path, hashlib.sha256(data).hexdigest())
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _require_text(name: str, value: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a non-empty string")
+
+
+def _validate_filename(name: str) -> None:
+    _require_text("original_filename", name)
+    if (
+        name in (".", "..", MANIFEST_NAME)
+        or any(sep in name for sep in ("/", "\\", "\x00"))
+        or any(ord(ch) < 0x20 for ch in name)
+        or len(name.encode("utf-8")) > _MAX_FILENAME_BYTES
+    ):
+        raise ValueError(f"invalid original_filename: {name!r}")
+
+
+def _count_rows(path: Path, filename: str) -> tuple[int | None, str]:
+    """Row count of a CSV or Parquet file, else ``None`` plus the reason (never 0)."""
+    suffix = Path(filename).suffix.lower()
+    if suffix == ".csv":
+        try:
+            with path.open("r", encoding="utf-8-sig", newline="") as fh:
+                records = 0
+                header_seen = False
+                for record in csv.reader(fh):
+                    if not record:
+                        continue
+                    if not header_seen:
+                        header_seen = True
+                        continue
+                    records += 1
+        except (UnicodeDecodeError, csv.Error) as exc:
+            return None, f"unavailable:csv_unreadable:{type(exc).__name__}"
+        if not header_seen:
+            return None, "unavailable:csv_has_no_header_record"
+        return records, "computed:csv_records_excluding_header"
+    if suffix == ".parquet":
+        try:
+            return int(pq.read_metadata(path).num_rows), "computed:parquet_metadata"
+        except (pa.ArrowException, OSError) as exc:
+            return None, f"unavailable:parquet_unreadable:{type(exc).__name__}"
+    return None, f"unavailable:unsupported_format:{suffix or 'no_extension'}"
+
+
+class SnapshotStore:
+    """The raw zone plus its registry.
+
+    Args:
+        registry: Where ``source_snapshot`` rows and events are persisted.
+        raw_root: Raw zone root (default ``data/raw``, relative to the working directory).
+    """
+
+    def __init__(self, registry: Registry, raw_root: Path | str = DEFAULT_RAW_ROOT) -> None:
+        self._registry = registry
+        self._raw_root = Path(raw_root)
+
+    @property
+    def raw_root(self) -> Path:
+        """The raw zone root."""
+        return self._raw_root
+
+    @property
+    def registry(self) -> Registry:
+        """The backing registry."""
+        return self._registry
+
+    # -- paths --------------------------------------------------------------
+
+    def snapshot_dir(self, snapshot_id: str) -> Path:
+        """Directory ``raw/<source>/<snapshot_id>/`` (does not check existence)."""
+        if not _SNAPSHOT_ID_RE.fullmatch(snapshot_id):
+            raise ValueError(f"invalid snapshot_id: {snapshot_id!r}")
+        source = snapshot_id.rsplit("-", 1)[0]
+        return self._raw_root / source / snapshot_id
+
+    def snapshot_path(self, snapshot_id: str) -> Path:
+        """Path of the snapshot's single data file.
+
+        Raises:
+            SnapshotIntegrityError: if the directory does not hold exactly one data file.
+        """
+        directory = self.snapshot_dir(snapshot_id)
+        files = self._data_files(directory)
+        if len(files) != 1:
+            raise SnapshotIntegrityError(
+                f"{directory} must hold exactly one data file besides {MANIFEST_NAME}, "
+                f"found {sorted(f.name for f in files)}"
+            )
+        return files[0]
+
+    @staticmethod
+    def _data_files(directory: Path) -> list[Path]:
+        if not directory.is_dir():
+            return []
+        return sorted(p for p in directory.iterdir() if p.name != MANIFEST_NAME)
+
+    # -- ingest -------------------------------------------------------------
+
+    def ingest_file(
+        self,
+        source: str,
+        path_or_bytes: Path | bytes,
+        *,
+        url: str,
+        fetched_at_utc: datetime,
+        schema_version: str,
+        license_note: str,
+        adapter_commit: str,
+        coverage_note: str,
+        original_filename: str | None = None,
+        row_count: int | None = None,
+    ) -> SourceSnapshot:
+        """Ingest one vendor file as an immutable snapshot (idempotent for identical bytes).
+
+        Args:
+            source: Provider key, ``[a-z0-9_]+`` (``simfin``, ``french``, ...).
+            path_or_bytes: A file path or the downloaded bytes.
+            url: Source URL (must not embed secrets).
+            fetched_at_utc: Timezone-aware UTC download time; naive or non-UTC is rejected.
+            schema_version: Adapter/vendor schema label.
+            license_note: Licence and permitted-use note.
+            adapter_commit: Git commit of the adapter code.
+            coverage_note: Measured coverage, or an explicit "not yet measured".
+            original_filename: Name under the snapshot directory. Defaults to the path's
+                name; required for ``bytes``.
+            row_count: Caller-supplied row count; wins over automatic counting. Automatic
+                counting covers ``.csv`` and ``.parquet`` only, otherwise it stays ``None``
+                and the reason is recorded in the ``ingested`` event payload.
+
+        Returns:
+            The (new or existing) :class:`SourceSnapshot`.
+
+        Raises:
+            ValueError: on invalid arguments, including naive/non-UTC ``fetched_at_utc``.
+            ImmutableSnapshotError: if a different file would land on an existing path/ID.
+            ChecksumMismatchError: if an existing identical snapshot no longer verifies.
+        """
+        if not _SOURCE_RE.fullmatch(source):
+            raise ValueError(f"invalid source {source!r}: must match [a-z0-9_]+")
+        for name, value in (
+            ("url", url),
+            ("schema_version", schema_version),
+            ("license_note", license_note),
+            ("adapter_commit", adapter_commit),
+            ("coverage_note", coverage_note),
+        ):
+            _require_text(name, value)
+        fetched_at = to_utc_iso_z(fetched_at_utc)
+        if row_count is not None and (isinstance(row_count, bool) or row_count < 0):
+            raise ValueError("row_count must be None or an int >= 0")
+        if original_filename is None:
+            if isinstance(path_or_bytes, bytes):
+                raise ValueError("original_filename is required when ingesting bytes")
+            original_filename = path_or_bytes.name
+        _validate_filename(original_filename)
+        if isinstance(path_or_bytes, Path) and not path_or_bytes.is_file():
+            raise FileNotFoundError(f"not a file: {path_or_bytes}")
+
+        source_dir = self._raw_root / source
+        source_dir.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=source_dir, prefix=".ingest-")
+        tmp = Path(tmp_name)
+        try:
+            sha256, byte_size = _stream_to(fd, path_or_bytes)
+            snapshot_id = f"{source}-{sha256[:16]}"
+
+            existing = self._registry.get_snapshot(snapshot_id)
+            if existing is not None:
+                if existing.sha256 != sha256:
+                    raise ImmutableSnapshotError(
+                        f"snapshot_id {snapshot_id} is already registered for different bytes "
+                        f"(registered sha256={existing.sha256}, new sha256={sha256})"
+                    )
+                self._verify_record(existing)
+                return existing
+
+            if row_count is not None:
+                counted: int | None = row_count
+                basis = "caller_supplied"
+            else:
+                counted, basis = _count_rows(tmp, original_filename)
+
+            snapshot_dir = self.snapshot_dir(snapshot_id)
+            snapshot_dir.mkdir(exist_ok=True)
+            for stray in self._data_files(snapshot_dir):
+                if stray.name != original_filename:
+                    raise SnapshotIntegrityError(
+                        f"{snapshot_dir} already holds a different file {stray.name!r}"
+                    )
+            _install_file(tmp, snapshot_dir / original_filename, sha256)
+
+            record = SourceSnapshot(
+                snapshot_id=snapshot_id,
+                provider=source,
+                url=url,
+                fetched_at=fetched_at,
+                sha256=sha256,
+                byte_size=byte_size,
+                row_count=counted,
+                schema_version=schema_version,
+                license_note=license_note,
+                coverage=coverage_note,
+                adapter_commit=adapter_commit,
+            )
+            record, recovered = self._write_manifest(snapshot_dir, record)
+            payload: Mapping[str, object] = {
+                "event": "ingested",
+                "original_filename": original_filename,
+                "relative_path": f"{source}/{snapshot_id}/{original_filename}",
+                "row_count_basis": basis,
+                "recovered_from_existing_manifest": recovered,
+            }
+            self._registry.register_snapshot(record, event_payload=payload)
+            return record
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    @staticmethod
+    def _write_manifest(snapshot_dir: Path, record: SourceSnapshot) -> tuple[SourceSnapshot, bool]:
+        """Write ``manifest.json`` or adopt a surviving one from an interrupted ingest."""
+        manifest_path = snapshot_dir / MANIFEST_NAME
+        if not manifest_path.exists():
+            write_once(manifest_path, record.to_manifest_json().encode("utf-8"))
+            return record, False
+        adopted = _read_manifest(manifest_path)
+        for name in ("snapshot_id", "provider", "sha256", "byte_size"):
+            if getattr(adopted, name) != getattr(record, name):
+                raise SnapshotIntegrityError(
+                    f"existing {manifest_path} disagrees on {name}: "
+                    f"{getattr(adopted, name)!r} != {getattr(record, name)!r}"
+                )
+        return adopted, True
+
+    # -- read / verify ------------------------------------------------------
+
+    def get_snapshot(self, snapshot_id: str) -> SourceSnapshot:
+        """The registered snapshot.
+
+        Raises:
+            ValueError: if ``snapshot_id`` is malformed.
+            SnapshotNotFoundError: if the registry has no such snapshot.
+        """
+        if not _SNAPSHOT_ID_RE.fullmatch(snapshot_id):
+            raise ValueError(f"invalid snapshot_id: {snapshot_id!r}")
+        record = self._registry.get_snapshot(snapshot_id)
+        if record is None:
+            raise SnapshotNotFoundError(f"no registered snapshot {snapshot_id!r}")
+        return record
+
+    def verify_snapshot(self, snapshot_id: str) -> SourceSnapshot:
+        """Recompute the SHA-256 and compare it with the registry.
+
+        Returns:
+            The verified record.
+
+        Raises:
+            SnapshotNotFoundError: unknown ID.
+            ChecksumMismatchError: bytes differ from the recorded SHA-256 or size.
+            SnapshotIntegrityError: missing or extra file, or manifest disagrees with the
+                registry.
+        """
+        record = self.get_snapshot(snapshot_id)
+        self._verify_record(record)
+        return record
+
+    def _verify_record(self, record: SourceSnapshot) -> None:
+        path = self.snapshot_path(record.snapshot_id)
+        manifest_path = path.parent / MANIFEST_NAME
+        if not manifest_path.is_file():
+            raise SnapshotIntegrityError(f"missing {manifest_path}")
+        manifest = _read_manifest(manifest_path)
+        if manifest != record:
+            raise SnapshotIntegrityError(f"{manifest_path} disagrees with the registry record")
+        sha256, size = sha256_file(path)
+        if sha256 != record.sha256 or size != record.byte_size:
+            raise ChecksumMismatchError(
+                f"{path}: expected sha256={record.sha256} size={record.byte_size}, "
+                f"found sha256={sha256} size={size}"
+            )
+
+
+def _read_manifest(manifest_path: Path) -> SourceSnapshot:
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("manifest is not a JSON object")
+        return SourceSnapshot.from_manifest_dict(data)
+    except (ValueError, OSError) as exc:  # JSONDecodeError and UnicodeDecodeError are ValueErrors
+        raise SnapshotIntegrityError(
+            f"unreadable or invalid manifest {manifest_path}: {exc}"
+        ) from exc
+
+
+def _stream_to(fd: int, source: Path | bytes) -> tuple[str, int]:
+    """Copy ``source`` into the open temp file ``fd`` while hashing, in one pass."""
+    digest = hashlib.sha256()
+    size = 0
+    with os.fdopen(fd, "wb") as out:
+        if isinstance(source, bytes):
+            out.write(source)
+            digest.update(source)
+            size = len(source)
+        else:
+            with source.open("rb") as src:
+                while chunk := src.read(_CHUNK_BYTES):
+                    out.write(chunk)
+                    digest.update(chunk)
+                    size += len(chunk)
+        out.flush()
+        os.fsync(out.fileno())
+    return digest.hexdigest(), size
