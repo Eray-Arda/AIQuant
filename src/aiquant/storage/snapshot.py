@@ -22,6 +22,7 @@ import re
 import tempfile
 from dataclasses import fields
 from datetime import datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Final
 from urllib.parse import parse_qsl, urlsplit
@@ -68,13 +69,33 @@ _SOURCE_RE: Final = re.compile(rf"[a-z0-9_]{{1,{MAX_SOURCE_LENGTH}}}")
 _SNAPSHOT_ID_RE: Final = re.compile(rf"[a-z0-9_]{{1,{MAX_SOURCE_LENGTH}}}-[0-9a-f]{{16}}")
 _MAX_FILENAME_BYTES: Final = 255
 _TMP_RESIDUE_PREFIX: Final = ".write-once-"
-# Decision D15: query-parameter names (matched in full, case-insensitively) that look like
-# credentials. Values are never echoed in error messages.
-_SECRET_PARAM_RE: Final = re.compile(
-    r"api[-_]?key|apikey|key|token|access[-_]?token|secret|signature|sig|password|pass|auth"
-    r"|credentials?",
-    re.IGNORECASE,
+# Decision D15: a query or fragment parameter name is split into tokens (camelCase boundaries
+# and any non-alphanumeric character); the name looks like a credential when any token, or the
+# concatenation of two adjacent tokens, is in this set. Values are never echoed in errors.
+_SECRET_TOKENS: Final = frozenset(
+    {
+        "key",
+        "apikey",
+        "token",
+        "accesstoken",
+        "secret",
+        "signature",
+        "sig",
+        "password",
+        "pass",
+        "passwd",
+        "auth",
+        "authorization",
+        "credential",
+        "credentials",
+        "session",
+        "sessionid",
+        "bearer",
+        "jwt",
+    }
 )
+_CAMEL_BOUNDARY_RE: Final = re.compile(r"(?<=[a-z])(?=[A-Z])")
+_NON_ALNUM_RE: Final = re.compile(r"[^a-z0-9]+")
 
 
 def sha256_file(path: Path) -> tuple[str, int]:
@@ -115,12 +136,27 @@ def _reject_symlink(path: Path) -> None:
         raise SnapshotIntegrityError(f"{path} is a symlink; snapshot paths must be real files")
 
 
+def _looks_like_secret_name(name: str) -> bool:
+    """True if a parameter name has a sensitive token or a sensitive adjacent-token join.
+
+    ``accessToken`` -> ``access``, ``token``; ``X-Amz-Signature`` -> ``x``, ``amz``,
+    ``signature``; ``api_key`` -> ``api``, ``key``, ``apikey``. Whole tokens only, so
+    ``keyword``, ``monkey``, ``passage``, ``signal`` and ``author`` are not flagged.
+    """
+    tokens = [t for t in _NON_ALNUM_RE.split(_CAMEL_BOUNDARY_RE.sub("-", name).lower()) if t]
+    joins = (a + b for a, b in pairwise(tokens))
+    return any(t in _SECRET_TOKENS for t in (*tokens, *joins))
+
+
 def validate_source_url(url: str) -> None:
     """Reject URLs that embed credentials (decision D15).
 
-    Rejected: userinfo (``user:pass@host``) and any query or fragment parameter whose name
-    (case-insensitive, whole name) is one of api key/apikey/key/token/access token/secret/
-    signature/sig/password/pass/auth/credential(s).
+    Rejected: userinfo (``user:pass@host``) and any query or fragment parameter whose
+    percent-decoded name, split into tokens on camelCase boundaries and non-alphanumeric
+    characters, has a token (or the join of two adjacent tokens) in the sensitive set
+    key/apikey/token/accesstoken/secret/signature/sig/password/pass/passwd/auth/authorization/
+    credential(s)/session/sessionid/bearer/jwt. Known over-rejection: any name with such a
+    token, e.g. ``session_date``; the screen errs toward refusing to store the URL.
 
     Raises:
         SecretInUrlError: the URL carries a credential. The message names the offending
@@ -132,7 +168,7 @@ def validate_source_url(url: str) -> None:
         raise SecretInUrlError("url embeds userinfo (credentials before '@'); refusing to store it")
     for component in (parts.query, parts.fragment):
         for name, _ in parse_qsl(component, keep_blank_values=True):
-            if _SECRET_PARAM_RE.fullmatch(name.strip()):
+            if _looks_like_secret_name(name):
                 raise SecretInUrlError(
                     f"url parameter {name!r} looks like a credential; refusing to store the url"
                 )

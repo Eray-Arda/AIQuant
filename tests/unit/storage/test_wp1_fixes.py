@@ -100,6 +100,21 @@ def _crash_before_registration(
         "https://example.invalid/x?api%5Fkey=SECRETVALUE",  # percent-encoded name
         "https://example.invalid/x?a=1&&token=SECRETVALUE#frag",
         "https://example.invalid/x#access_token=SECRETVALUE",  # OAuth-style fragment
+        "https://example.invalid/x?client_secret=SECRETVALUE",
+        "https://example.invalid/x?x-api-key=SECRETVALUE",
+        "https://example.invalid/x?accessToken=SECRETVALUE",  # camelCase
+        "https://example.invalid/x?X-Amz-Signature=SECRETVALUE",
+        "https://example.invalid/x?passwd=SECRETVALUE",
+        "https://example.invalid/x?authorization=SECRETVALUE",
+        "https://example.invalid/x?session=SECRETVALUE",
+        "https://example.invalid/x?sessionId=SECRETVALUE",
+        "https://example.invalid/x?session_date=SECRETVALUE",  # documented over-rejection
+        "https://example.invalid/x?bearer=SECRETVALUE",
+        "https://example.invalid/x?jwt=SECRETVALUE",
+        "https://example.invalid/x?x%2Dapi%2Dkey=SECRETVALUE",  # percent-encoded separators
+        "https://example.invalid/x#client_secret=SECRETVALUE",
+        "https://example.invalid/x#x-api-key=SECRETVALUE",
+        "https://example.invalid/x#X-Amz-Signature=SECRETVALUE",
     ],
 )
 def test_urls_with_credentials_are_rejected_before_any_write(
@@ -122,6 +137,12 @@ def test_urls_with_credentials_are_rejected_before_any_write(
         "https://example.invalid/data.csv#section-2",
         "https://example.invalid:8443/data.csv",
         "mailto-not-a-url",
+        "https://example.invalid/x?keyword=a&monkey=b&passage=c&signal=d&author=e",
+        "https://example.invalid/x?tokenizer=a&sigma=b&Keyword=c",
+        "https://example.invalid/x#keyword=a&signal=b&author=c",
+        "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Momentum_Factor_CSV.zip",
+        "https://data.sec.gov/submissions/CIK0000320193.json",
+        "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000320193&type=10-K",
     ],
 )
 def test_ordinary_urls_are_accepted_verbatim(store: SnapshotStore, url: str) -> None:
@@ -131,6 +152,49 @@ def test_ordinary_urls_are_accepted_verbatim(store: SnapshotStore, url: str) -> 
 def test_secret_in_url_error_is_a_storage_error_and_a_value_error() -> None:
     assert issubclass(SecretInUrlError, StorageError)
     assert issubclass(SecretInUrlError, ValueError)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://a/b?client_secret=1",
+        "https://a/b?x-api-key=1",
+        "https://a/b?api_key=1",
+        "https://a/b?API-KEY=1",
+        "https://a/b?access_token=1",
+        "https://a/b?accessToken=1",
+        "https://a/b?X-Amz-Signature=1",
+        "https://a/b?password=1",
+        "https://a/b?auth=1",
+        "https://a/b?sig=1",
+        "https://a/b#client_secret=1",
+        "https://a/b#x-api-key=1",
+    ],
+)
+def test_validate_source_url_rejects_tokenised_credential_names(url: str) -> None:
+    with pytest.raises(SecretInUrlError) as info:
+        validate_source_url(url)
+    assert "=1" not in str(info.value)  # the value is never echoed
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://a/b?keyword=1",
+        "https://a/b?monkey=1",
+        "https://a/b?passage=1",
+        "https://a/b?signal=1",
+        "https://a/b?author=1",
+        "https://a/b?tokenizer=1",
+        "https://a/b?sigma=1",
+        "https://a/b#keyword=1&signal=2",
+        "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/F-F_Momentum_Factor_CSV.zip",
+        "https://data.sec.gov/submissions/CIK0000320193.json",
+        "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000320193&type=10-K",
+    ],
+)
+def test_validate_source_url_accepts_benign_names(url: str) -> None:
+    validate_source_url(url)
 
 
 def test_validate_source_url_is_usable_on_its_own() -> None:
