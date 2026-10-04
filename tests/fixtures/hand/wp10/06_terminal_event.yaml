@@ -1,0 +1,311 @@
+# WP10 hand-calculated fixture (equity low-volatility signal).
+# Independent oracle: written by the fixture author from [G] and specs/wp10_conventions.md only. Fictional securities and
+# synthetic numbers. Do not edit values by hand: a fixture changes only through a documented re-derivation.
+# Schema: tests/fixtures/hand/wp10/SCHEMA.md   Conventions: specs/wp10_conventions.md
+# Every computed number is {fraction, decimal, decimal_is_exact} (exact value = fraction), or, where the value is a square root of a
+# rational, {exact_square, decimal (25 significant digits), decimal_is_exact: false}. Compare on the exact value / exact square.
+# CONDITIONAL ON SIGN-OFF: expected outputs depend on the PROPOSED DEFAULTS named in `conditional_on` and on max_gap_sessions
+# (sign-off item (b), UNRESOLVED). The values 2 and 5 used for max_gap_sessions are ILLUSTRATIVE, NOT project defaults.
+# Fixture 06: unresolved terminal event -> excluded, reason terminated.
+schema_version: 1
+fixture: wp10/06_terminal_event
+guide_refs: [G p.10, G p.8, G p.7]
+conventions_used: [L08, L09]
+conditional_on: [P-L9 unresolved = terminal event with effective date on or before the formation close and no documented proceeds (WP3 C12), 'P-L7 exclusion encoding: reason_code terminated takes precedence,
+    details sorted', max_gap_sessions illustrative values 2 and 5 (sign-off item (b) UNRESOLVED)]
+description: No unresolved terminal event. S002 (event 3 sessions before the formation close) and S003 (event on the formation session) are excluded with reason terminated; S004 shows an event after the
+  formation close is invisible at F1 and decisive at F2; S001 is the control; S005 documents the unspecified resolved-event case.
+parameters:
+  max_gap_sessions_illustrative_values: [2, 5]
+  status: NOT project defaults (sign-off item (b) UNRESOLVED)
+  min_valid_observations: 240
+  window_sessions: 252
+calendar:
+  calendar: NYSE 2023-2024 sessions (weekday, minus the full-day closures below); no early-close effect on sessions
+  holidays_excluded_2023: ['2023-01-02', '2023-01-16', '2023-02-20', '2023-04-07', '2023-05-29', '2023-06-19', '2023-07-04', '2023-09-04', '2023-11-23', '2023-12-25']
+  holidays_excluded_2024: ['2024-01-01', '2024-01-15', '2024-02-19', '2024-03-29', '2024-05-27', '2024-06-19', '2024-07-04', '2024-09-02', '2024-11-28', '2024-12-25']
+  note: The verifier regenerates both lists from NYSE holiday rules (nth weekday, Easter, Saturday/Sunday observance). 2023 has 250 sessions.
+formations:
+- {id: F1, formation_close: '2024-01-31', anchor_session: '2023-01-30', first_session: '2023-01-31', last_session: '2024-01-31', session_count: 252, return_observation_slots: 252, anchor_index_j: 0, first_index_j: 1,
+  last_index_j: 252}
+- {id: F2, formation_close: '2024-02-29', anchor_session: '2023-02-28', first_session: '2023-03-01', last_session: '2024-02-29', session_count: 252, return_observation_slots: 252, anchor_index_j: 20, first_index_j: 21,
+  last_index_j: 272}
+sessions:
+  first_index_j: 0
+  last_index_j: 272
+  dates: ['2023-01-30', '2023-01-31', '2023-02-01', '2023-02-02', '2023-02-03', '2023-02-06', '2023-02-07', '2023-02-08', '2023-02-09', '2023-02-10', '2023-02-13', '2023-02-14', '2023-02-15', '2023-02-16',
+    '2023-02-17', '2023-02-21', '2023-02-22', '2023-02-23', '2023-02-24', '2023-02-27', '2023-02-28', '2023-03-01', '2023-03-02', '2023-03-03', '2023-03-06', '2023-03-07', '2023-03-08', '2023-03-09', '2023-03-10',
+    '2023-03-13', '2023-03-14', '2023-03-15', '2023-03-16', '2023-03-17', '2023-03-20', '2023-03-21', '2023-03-22', '2023-03-23', '2023-03-24', '2023-03-27', '2023-03-28', '2023-03-29', '2023-03-30', '2023-03-31',
+    '2023-04-03', '2023-04-04', '2023-04-05', '2023-04-06', '2023-04-10', '2023-04-11', '2023-04-12', '2023-04-13', '2023-04-14', '2023-04-17', '2023-04-18', '2023-04-19', '2023-04-20', '2023-04-21', '2023-04-24',
+    '2023-04-25', '2023-04-26', '2023-04-27', '2023-04-28', '2023-05-01', '2023-05-02', '2023-05-03', '2023-05-04', '2023-05-05', '2023-05-08', '2023-05-09', '2023-05-10', '2023-05-11', '2023-05-12', '2023-05-15',
+    '2023-05-16', '2023-05-17', '2023-05-18', '2023-05-19', '2023-05-22', '2023-05-23', '2023-05-24', '2023-05-25', '2023-05-26', '2023-05-30', '2023-05-31', '2023-06-01', '2023-06-02', '2023-06-05', '2023-06-06',
+    '2023-06-07', '2023-06-08', '2023-06-09', '2023-06-12', '2023-06-13', '2023-06-14', '2023-06-15', '2023-06-16', '2023-06-20', '2023-06-21', '2023-06-22', '2023-06-23', '2023-06-26', '2023-06-27', '2023-06-28',
+    '2023-06-29', '2023-06-30', '2023-07-03', '2023-07-05', '2023-07-06', '2023-07-07', '2023-07-10', '2023-07-11', '2023-07-12', '2023-07-13', '2023-07-14', '2023-07-17', '2023-07-18', '2023-07-19', '2023-07-20',
+    '2023-07-21', '2023-07-24', '2023-07-25', '2023-07-26', '2023-07-27', '2023-07-28', '2023-07-31', '2023-08-01', '2023-08-02', '2023-08-03', '2023-08-04', '2023-08-07', '2023-08-08', '2023-08-09', '2023-08-10',
+    '2023-08-11', '2023-08-14', '2023-08-15', '2023-08-16', '2023-08-17', '2023-08-18', '2023-08-21', '2023-08-22', '2023-08-23', '2023-08-24', '2023-08-25', '2023-08-28', '2023-08-29', '2023-08-30', '2023-08-31',
+    '2023-09-01', '2023-09-05', '2023-09-06', '2023-09-07', '2023-09-08', '2023-09-11', '2023-09-12', '2023-09-13', '2023-09-14', '2023-09-15', '2023-09-18', '2023-09-19', '2023-09-20', '2023-09-21', '2023-09-22',
+    '2023-09-25', '2023-09-26', '2023-09-27', '2023-09-28', '2023-09-29', '2023-10-02', '2023-10-03', '2023-10-04', '2023-10-05', '2023-10-06', '2023-10-09', '2023-10-10', '2023-10-11', '2023-10-12', '2023-10-13',
+    '2023-10-16', '2023-10-17', '2023-10-18', '2023-10-19', '2023-10-20', '2023-10-23', '2023-10-24', '2023-10-25', '2023-10-26', '2023-10-27', '2023-10-30', '2023-10-31', '2023-11-01', '2023-11-02', '2023-11-03',
+    '2023-11-06', '2023-11-07', '2023-11-08', '2023-11-09', '2023-11-10', '2023-11-13', '2023-11-14', '2023-11-15', '2023-11-16', '2023-11-17', '2023-11-20', '2023-11-21', '2023-11-22', '2023-11-24', '2023-11-27',
+    '2023-11-28', '2023-11-29', '2023-11-30', '2023-12-01', '2023-12-04', '2023-12-05', '2023-12-06', '2023-12-07', '2023-12-08', '2023-12-11', '2023-12-12', '2023-12-13', '2023-12-14', '2023-12-15', '2023-12-18',
+    '2023-12-19', '2023-12-20', '2023-12-21', '2023-12-22', '2023-12-26', '2023-12-27', '2023-12-28', '2023-12-29', '2024-01-02', '2024-01-03', '2024-01-04', '2024-01-05', '2024-01-08', '2024-01-09', '2024-01-10',
+    '2024-01-11', '2024-01-12', '2024-01-16', '2024-01-17', '2024-01-18', '2024-01-19', '2024-01-22', '2024-01-23', '2024-01-24', '2024-01-25', '2024-01-26', '2024-01-29', '2024-01-30', '2024-01-31', '2024-02-01',
+    '2024-02-02', '2024-02-05', '2024-02-06', '2024-02-07', '2024-02-08', '2024-02-09', '2024-02-12', '2024-02-13', '2024-02-14', '2024-02-15', '2024-02-16', '2024-02-20', '2024-02-21', '2024-02-22', '2024-02-23',
+    '2024-02-26', '2024-02-27', '2024-02-28', '2024-02-29']
+  index_note: index j = 0 is the anchor session 2023-01-30 of formation F1 (close of 2024-01-31 = j 252); j 272 = 2024-02-29 = formation F2
+flags_legend: . genuine bar; S stale; M missing (close null, reason in missing_reasons; terminated after a terminal event)
+securities:
+- id: S001
+  description: 'Control: no events, pure alternating pattern (same vol as fixture 01 S001)'
+  first_index_j: 0
+  closes: [100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100]
+  flags: '.............................................................................................................................................................................................................................................................'
+  missing_reasons: {}
+  dividends_per_share_split_adjusted: {}
+  terminal_events: []
+  expected:
+  - formation: F1
+    max_gap_sessions: 2
+    max_gap_sessions_status: ILLUSTRATIVE, NOT a project default
+    status: eligible
+    reason_code: null
+    details: []
+    valid_observation_count: 252
+    invalid_return_count: 0
+    longest_gap_sessions: 0
+    gap_runs: []
+    mean: {fraction: 1/220, decimal: '0.00454545454545455', decimal_is_exact: false}
+    sum_squared_deviations: {fraction: 27783/12100, decimal: '2.29611570247934', decimal_is_exact: false}
+    variance_sample_n_minus_1: {fraction: 27783/3037100, decimal: '0.00914787132461888', decimal_is_exact: false}
+    daily_sd: {exact_square: 27783/3037100, decimal: '0.09564450493686963432193737', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    annualised_variance: {fraction: 1750329/759275, decimal: '2.30526357380396', decimal_is_exact: false}
+    vol: {exact_square: 1750329/759275, decimal: '1.518309445997079253772781', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN: sqrt
+        of the exact square, rounded to 25 significant digits'}
+    signal_negative_vol: {exact_square: 1750329/759275, sign: negative, decimal: '-1.518309445997079253772781', decimal_is_exact: false, decimal_significant_digits: 25}
+    derivation: 'window = returns on sessions 2023-01-31..2024-01-31 (252 slots, index j = 1..252); invalid slots = 0; 252 >= 240; longest gap 0 <= 2; no unresolved terminal event; valid returns by value:
+      126 x (-1/11) + 126 x (1/10); n = 252; sum = 126*(-1/11) + 126*(1/10) = 63/55; mean = sum/n = 1/220; SSD = sum count*(value-mean)^2 = 126*(-21/220)^2 + 126*(21/220)^2 = 27783/12100; sample variance
+      = SSD/(n-1) = 27783/12100/251 = 27783/3037100; annualised variance = 252*variance = 1750329/759275; vol = sqrt(annualised variance) = daily sd x sqrt(252)'
+  - formation: F1
+    max_gap_sessions: 5
+    max_gap_sessions_status: ILLUSTRATIVE, NOT a project default
+    status: eligible
+    reason_code: null
+    details: []
+    valid_observation_count: 252
+    invalid_return_count: 0
+    longest_gap_sessions: 0
+    gap_runs: []
+    mean: {fraction: 1/220, decimal: '0.00454545454545455', decimal_is_exact: false}
+    sum_squared_deviations: {fraction: 27783/12100, decimal: '2.29611570247934', decimal_is_exact: false}
+    variance_sample_n_minus_1: {fraction: 27783/3037100, decimal: '0.00914787132461888', decimal_is_exact: false}
+    daily_sd: {exact_square: 27783/3037100, decimal: '0.09564450493686963432193737', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    annualised_variance: {fraction: 1750329/759275, decimal: '2.30526357380396', decimal_is_exact: false}
+    vol: {exact_square: 1750329/759275, decimal: '1.518309445997079253772781', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN: sqrt
+        of the exact square, rounded to 25 significant digits'}
+    signal_negative_vol: {exact_square: 1750329/759275, sign: negative, decimal: '-1.518309445997079253772781', decimal_is_exact: false, decimal_significant_digits: 25}
+    derivation: 'window = returns on sessions 2023-01-31..2024-01-31 (252 slots, index j = 1..252); invalid slots = 0; 252 >= 240; longest gap 0 <= 5; no unresolved terminal event; valid returns by value:
+      126 x (-1/11) + 126 x (1/10); n = 252; sum = 126*(-1/11) + 126*(1/10) = 63/55; mean = sum/n = 1/220; SSD = sum count*(value-mean)^2 = 126*(-21/220)^2 + 126*(21/220)^2 = 27783/12100; sample variance
+      = SSD/(n-1) = 27783/12100/251 = 27783/3037100; annualised variance = 252*variance = 1750329/759275; vol = sqrt(annualised variance) = daily sd x sqrt(252)'
+- id: S002
+  description: 'Unresolved terminal event effective 2024-01-26 (j 249): proceeds unknown; closes from that session on are missing (terminated): 4 invalid slots, 248 valid'
+  first_index_j: 0
+  closes: [100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, null, null, null, null]
+  flags: '.........................................................................................................................................................................................................................................................MMMM'
+  missing_reasons: {'2024-01-26': terminated, '2024-01-29': terminated, '2024-01-30': terminated, '2024-01-31': terminated}
+  dividends_per_share_split_adjusted: {}
+  terminal_events:
+  - {effective_date: '2024-01-26', effective_j: 249, status: unresolved, proceeds_per_share: null, known_by_formation_close: true}
+  expected:
+  - formation: F1
+    max_gap_sessions: 2
+    max_gap_sessions_status: ILLUSTRATIVE, NOT a project default
+    status: excluded
+    reason_code: terminated
+    details: [MAX_GAP_EXCEEDED, UNRESOLVED_TERMINAL_EVENT]
+    valid_observation_count: 248
+    invalid_return_count: 4
+    longest_gap_sessions: 4
+    gap_runs:
+    - {first_session: '2024-01-26', last_session: '2024-01-31', length: 4}
+    derivation: 'window j = 1..252; 252 slots, invalid = 4, valid = 248; runs of invalid slots: 2024-01-26..2024-01-31 (length 4); excluded because longest gap 4 > max_gap_sessions 2; unresolved terminal
+      event effective on or before the formation close; reason_code = terminated (terminal rule has precedence) = terminated. '
+  - formation: F1
+    max_gap_sessions: 5
+    max_gap_sessions_status: ILLUSTRATIVE, NOT a project default
+    status: excluded
+    reason_code: terminated
+    details: [UNRESOLVED_TERMINAL_EVENT]
+    valid_observation_count: 248
+    invalid_return_count: 4
+    longest_gap_sessions: 4
+    gap_runs:
+    - {first_session: '2024-01-26', last_session: '2024-01-31', length: 4}
+    derivation: 'window j = 1..252; 252 slots, invalid = 4, valid = 248; runs of invalid slots: 2024-01-26..2024-01-31 (length 4); excluded because unresolved terminal event effective on or before the formation
+      close; reason_code = terminated (terminal rule has precedence) = terminated. '
+- id: S003
+  description: 'Unresolved terminal event effective on the formation session 2024-01-31 (j 252): only the formation close is missing: 1 invalid slot, 251 valid'
+  first_index_j: 0
+  closes: [100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, null]
+  flags: '............................................................................................................................................................................................................................................................M'
+  missing_reasons: {'2024-01-31': terminated}
+  dividends_per_share_split_adjusted: {}
+  terminal_events:
+  - {effective_date: '2024-01-31', effective_j: 252, status: unresolved, proceeds_per_share: null, known_by_formation_close: true}
+  expected:
+  - formation: F1
+    max_gap_sessions: 2
+    max_gap_sessions_status: ILLUSTRATIVE, NOT a project default
+    status: excluded
+    reason_code: terminated
+    details: [UNRESOLVED_TERMINAL_EVENT]
+    valid_observation_count: 251
+    invalid_return_count: 1
+    longest_gap_sessions: 1
+    gap_runs:
+    - {first_session: '2024-01-31', last_session: '2024-01-31', length: 1}
+    derivation: 'window j = 1..252; 252 slots, invalid = 1, valid = 251; runs of invalid slots: 2024-01-31..2024-01-31 (length 1); excluded because unresolved terminal event effective on or before the formation
+      close; reason_code = terminated (terminal rule has precedence) = terminated. '
+  - formation: F1
+    max_gap_sessions: 5
+    max_gap_sessions_status: ILLUSTRATIVE, NOT a project default
+    status: excluded
+    reason_code: terminated
+    details: [UNRESOLVED_TERMINAL_EVENT]
+    valid_observation_count: 251
+    invalid_return_count: 1
+    longest_gap_sessions: 1
+    gap_runs:
+    - {first_session: '2024-01-31', last_session: '2024-01-31', length: 1}
+    derivation: 'window j = 1..252; 252 slots, invalid = 1, valid = 251; runs of invalid slots: 2024-01-31..2024-01-31 (length 1); excluded because unresolved terminal event effective on or before the formation
+      close; reason_code = terminated (terminal rule has precedence) = terminated. '
+- id: S004
+  description: 'Terminal event AFTER F1: genuine pattern to 2024-02-02 (j 254), unresolved terminal event effective 2024-02-05 (j 255), closes missing (terminated) j 255..272. Invisible at F1, decisive
+    at F2'
+  first_index_j: 0
+  closes: [100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null]
+  flags: '...............................................................................................................................................................................................................................................................MMMMMMMMMMMMMMMMMM'
+  missing_reasons: {'2024-02-05': terminated, '2024-02-06': terminated, '2024-02-07': terminated, '2024-02-08': terminated, '2024-02-09': terminated, '2024-02-12': terminated, '2024-02-13': terminated,
+    '2024-02-14': terminated, '2024-02-15': terminated, '2024-02-16': terminated, '2024-02-20': terminated, '2024-02-21': terminated, '2024-02-22': terminated, '2024-02-23': terminated, '2024-02-26': terminated,
+    '2024-02-27': terminated, '2024-02-28': terminated, '2024-02-29': terminated}
+  dividends_per_share_split_adjusted: {}
+  terminal_events:
+  - {effective_date: '2024-02-05', effective_j: 255, status: unresolved, proceeds_per_share: null, known_by_formation_close: false}
+  expected:
+  - formation: F1
+    max_gap_sessions: 2
+    max_gap_sessions_status: ILLUSTRATIVE, NOT a project default
+    status: eligible
+    reason_code: null
+    details: []
+    valid_observation_count: 252
+    invalid_return_count: 0
+    longest_gap_sessions: 0
+    gap_runs: []
+    mean: {fraction: 1/220, decimal: '0.00454545454545455', decimal_is_exact: false}
+    sum_squared_deviations: {fraction: 27783/12100, decimal: '2.29611570247934', decimal_is_exact: false}
+    variance_sample_n_minus_1: {fraction: 27783/3037100, decimal: '0.00914787132461888', decimal_is_exact: false}
+    daily_sd: {exact_square: 27783/3037100, decimal: '0.09564450493686963432193737', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    annualised_variance: {fraction: 1750329/759275, decimal: '2.30526357380396', decimal_is_exact: false}
+    vol: {exact_square: 1750329/759275, decimal: '1.518309445997079253772781', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN: sqrt
+        of the exact square, rounded to 25 significant digits'}
+    signal_negative_vol: {exact_square: 1750329/759275, sign: negative, decimal: '-1.518309445997079253772781', decimal_is_exact: false, decimal_significant_digits: 25}
+    derivation: 'window = returns on sessions 2023-01-31..2024-01-31 (252 slots, index j = 1..252); invalid slots = 0; 252 >= 240; longest gap 0 <= 2; no unresolved terminal event; valid returns by value:
+      126 x (-1/11) + 126 x (1/10); n = 252; sum = 126*(-1/11) + 126*(1/10) = 63/55; mean = sum/n = 1/220; SSD = sum count*(value-mean)^2 = 126*(-21/220)^2 + 126*(21/220)^2 = 27783/12100; sample variance
+      = SSD/(n-1) = 27783/12100/251 = 27783/3037100; annualised variance = 252*variance = 1750329/759275; vol = sqrt(annualised variance) = daily sd x sqrt(252)'
+  - formation: F1
+    max_gap_sessions: 5
+    max_gap_sessions_status: ILLUSTRATIVE, NOT a project default
+    status: eligible
+    reason_code: null
+    details: []
+    valid_observation_count: 252
+    invalid_return_count: 0
+    longest_gap_sessions: 0
+    gap_runs: []
+    mean: {fraction: 1/220, decimal: '0.00454545454545455', decimal_is_exact: false}
+    sum_squared_deviations: {fraction: 27783/12100, decimal: '2.29611570247934', decimal_is_exact: false}
+    variance_sample_n_minus_1: {fraction: 27783/3037100, decimal: '0.00914787132461888', decimal_is_exact: false}
+    daily_sd: {exact_square: 27783/3037100, decimal: '0.09564450493686963432193737', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    annualised_variance: {fraction: 1750329/759275, decimal: '2.30526357380396', decimal_is_exact: false}
+    vol: {exact_square: 1750329/759275, decimal: '1.518309445997079253772781', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN: sqrt
+        of the exact square, rounded to 25 significant digits'}
+    signal_negative_vol: {exact_square: 1750329/759275, sign: negative, decimal: '-1.518309445997079253772781', decimal_is_exact: false, decimal_significant_digits: 25}
+    derivation: 'window = returns on sessions 2023-01-31..2024-01-31 (252 slots, index j = 1..252); invalid slots = 0; 252 >= 240; longest gap 0 <= 5; no unresolved terminal event; valid returns by value:
+      126 x (-1/11) + 126 x (1/10); n = 252; sum = 126*(-1/11) + 126*(1/10) = 63/55; mean = sum/n = 1/220; SSD = sum count*(value-mean)^2 = 126*(-21/220)^2 + 126*(21/220)^2 = 27783/12100; sample variance
+      = SSD/(n-1) = 27783/12100/251 = 27783/3037100; annualised variance = 252*variance = 1750329/759275; vol = sqrt(annualised variance) = daily sd x sqrt(252)'
+  - formation: F2
+    max_gap_sessions: 2
+    max_gap_sessions_status: ILLUSTRATIVE, NOT a project default
+    status: excluded
+    reason_code: terminated
+    details: [BELOW_MIN_VALID_OBSERVATIONS, MAX_GAP_EXCEEDED, UNRESOLVED_TERMINAL_EVENT]
+    valid_observation_count: 234
+    invalid_return_count: 18
+    longest_gap_sessions: 18
+    gap_runs:
+    - {first_session: '2024-02-05', last_session: '2024-02-29', length: 18}
+    derivation: 'window j = 21..272; 252 slots, invalid = 18, valid = 234; runs of invalid slots: 2024-02-05..2024-02-29 (length 18); excluded because valid 234 < 240; longest gap 18 > max_gap_sessions
+      2; unresolved terminal event effective on or before the formation close; reason_code = terminated (terminal rule has precedence) = terminated. '
+  - formation: F2
+    max_gap_sessions: 5
+    max_gap_sessions_status: ILLUSTRATIVE, NOT a project default
+    status: excluded
+    reason_code: terminated
+    details: [BELOW_MIN_VALID_OBSERVATIONS, MAX_GAP_EXCEEDED, UNRESOLVED_TERMINAL_EVENT]
+    valid_observation_count: 234
+    invalid_return_count: 18
+    longest_gap_sessions: 18
+    gap_runs:
+    - {first_session: '2024-02-05', last_session: '2024-02-29', length: 18}
+    derivation: 'window j = 21..272; 252 slots, invalid = 18, valid = 234; runs of invalid slots: 2024-02-05..2024-02-29 (length 18); excluded because valid 234 < 240; longest gap 18 > max_gap_sessions
+      5; unresolved terminal event effective on or before the formation close; reason_code = terminated (terminal rule has precedence) = terminated. '
+unspecified_probe:
+  id: S005
+  description: 'RESOLVED terminal event (illustrative synthetic proceeds 108 per share documented) effective 2024-01-26: same bars as S002; not an asserted case (UNSPECIFIED, see conventions L08)'
+  first_index_j: 0
+  closes: [100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, null, null, null, null]
+  flags: '.........................................................................................................................................................................................................................................................MMMM'
+  missing_reasons: {'2024-01-26': terminated, '2024-01-29': terminated, '2024-01-30': terminated, '2024-01-31': terminated}
+  dividends_per_share_split_adjusted: {}
+  terminal_events:
+  - {effective_date: '2024-01-26', effective_j: 249, status: resolved, proceeds_per_share: 108, known_by_formation_close: true}
+  expected:
+    status: UNSPECIFIED_NOT_ASSERTED
+    note: '[G p.10] says ''no unresolved terminal event''; a RESOLVED event inside the window is not covered, and a name whose data end before the formation close cannot be traded at the next open. No expected
+      eligibility is asserted; the implementation must not silently choose (spec ambiguity U-L2).'
+    literal_rule_diagnostics: {valid_observation_count: 248, longest_gap_sessions: 4, derivation: '4 invalid slots (j 249..252), valid 248 >= 240, longest gap 4: the count and gap tests alone would pass
+        at max_gap_sessions >= 4 and fail at 2'}

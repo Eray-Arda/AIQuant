@@ -29,6 +29,7 @@ import pytest
 from aiquant.clocks import ClockError
 from aiquant.pit import (
     FiscalPeriod,
+    HindsightCause,
     JoinRejectedError,
     JoinResult,
     JoinStatus,
@@ -63,6 +64,7 @@ from aiquant.storage.reasons import MissingReason
 CONCEPT = "Equity"
 JUNE_28 = datetime(2024, 6, 28, 20, 0, tzinfo=UTC)
 RULE_2023 = PeriodRule(calendar_year=2023, max_age_months=None)
+PUBLISHED = datetime(2024, 2, 20, 21, 15, tzinfo=UTC)
 
 
 def utc(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> datetime:
@@ -78,7 +80,7 @@ def mk(
     end: date = date(2023, 12, 31),
     fp_type: str = "FY",
     vintage: VintageStatus = VintageStatus.ORIGINAL,
-    published: datetime = utc(2024, 2, 20, 21, 15),
+    published: datetime = PUBLISHED,
     precision: PublishedAtPrecision = PublishedAtPrecision.INSTANT,
     available: datetime | None = None,
     **overrides: Any,
@@ -106,6 +108,8 @@ def mk(
         "form_missing_reason": MissingReason.UNKNOWN if unverified else None,
         "accession_missing_reason": MissingReason.UNKNOWN if unverified else None,
     }
+    if "value_raw" in overrides:  # an invalid value must reach the record unconverted
+        fields["value"] = overrides.pop("value_raw")
     fields.update(overrides)
     return StatementVersion(**fields)
 
@@ -137,13 +141,13 @@ def one(rows: list[StatementVersion], when: datetime = JUNE_28, **kw: Any) -> Jo
         ({"version": True}, "version"),
         ({"version": 1.0}, "version"),
         ({"version": "1"}, "version"),
-        ({"value": 100.0}, "Decimal"),
-        ({"value": 100}, "Decimal"),
-        ({"value": "100"}, "Decimal"),
-        ({"value": None}, "Decimal"),
-        ({"value": Decimal("NaN")}, "finite"),
-        ({"value": Decimal("Infinity")}, "finite"),
-        ({"value": Decimal("-Infinity")}, "finite"),
+        ({"value_raw": 100.0}, "Decimal"),
+        ({"value_raw": 100}, "Decimal"),
+        ({"value_raw": "100"}, "Decimal"),
+        ({"value_raw": None}, "Decimal"),
+        ({"value_raw": Decimal("NaN")}, "finite"),
+        ({"value_raw": Decimal("Infinity")}, "finite"),
+        ({"value_raw": Decimal("-Infinity")}, "finite"),
         ({"form": None}, "form is null"),
         ({"accession": None}, "accession is null"),
         ({"form": "", "form_missing_reason": None}, "form"),
@@ -169,7 +173,7 @@ def test_invalid_row_fields_are_schema_errors(overrides: dict[str, Any], match: 
 
 @pytest.mark.parametrize("clock", ["event_time", "published_at", "available_at", "ingested_at"])
 def test_naive_clock_is_a_schema_error(clock: str) -> None:
-    naive = datetime(2024, 3, 1, 12, 0)  # noqa: DTZ001  (the point of the test)
+    naive = datetime(2024, 3, 1, 12, 0)
     with pytest.raises(StatementVersionSchemaError, match="invalid clocks"):
         mk(**{clock: naive})
 
@@ -307,7 +311,9 @@ def _assert_rejected(res: JoinResult, code: RejectionCode, versions: tuple[int, 
 def test_identical_published_at_rejects_whatever_the_values(v1: int, v2: int) -> None:
     """P5.2 and P5.6: equal values do not rescue a tie."""
     t = utc(2024, 2, 20, 21, 15)
-    res = one([mk("a", version=1, value=v1, published=t), mk("b", version=2, value=v2, published=t)])
+    res = one(
+        [mk("a", version=1, value=v1, published=t), mk("b", version=2, value=v2, published=t)]
+    )
     _assert_rejected(res, RejectionCode.AMBIGUOUS_VERSION_ORDER, (1, 2))
 
 
@@ -328,12 +334,18 @@ def test_tie_is_independent_of_row_order() -> None:
 
 
 def test_same_ny_day_with_a_date_only_row_is_a_tie() -> None:
-    date_row = mk("a", version=1, published=utc(2024, 2, 20, 5), precision=PublishedAtPrecision.DATE)
+    date_row = mk(
+        "a", version=1, published=utc(2024, 2, 20, 5), precision=PublishedAtPrecision.DATE
+    )
     instant_row = mk("b", version=2, published=utc(2024, 2, 20, 22), available=utc(2024, 2, 21, 21))
     _assert_rejected(one([date_row, instant_row]), RejectionCode.AMBIGUOUS_VERSION_ORDER, (1, 2))
     # the date-only row may be the later version as well
-    date_later = mk("c", version=2, published=utc(2024, 2, 20, 5), precision=PublishedAtPrecision.DATE)
-    instant_first = mk("d", version=1, published=utc(2024, 2, 20, 4), available=utc(2024, 2, 21, 21))
+    date_later = mk(
+        "c", version=2, published=utc(2024, 2, 20, 5), precision=PublishedAtPrecision.DATE
+    )
+    instant_first = mk(
+        "d", version=1, published=utc(2024, 2, 20, 4), available=utc(2024, 2, 21, 21)
+    )
     # published 04:00Z is NY Feb 19 23:00 (EST): different local day -> NOT a tie, v2 wins
     assert one([instant_first, date_later]).version == 2
 
@@ -623,9 +635,7 @@ _DIGEST_VARIANTS: dict[str, Any] = {
     "vintage": lambda r: dataclasses.replace(r, vintage_status=VintageStatus.AMENDMENT),
     "event_time": lambda r: dataclasses.replace(r, event_time=r.event_time + timedelta(days=1)),
     "published_at": lambda r: dataclasses.replace(r, published_at=r.published_at + timedelta(1)),
-    "precision": lambda r: dataclasses.replace(
-        r, published_at_precision=PublishedAtPrecision.DATE
-    ),
+    "precision": lambda r: dataclasses.replace(r, published_at_precision=PublishedAtPrecision.DATE),
     "available_at": lambda r: dataclasses.replace(r, available_at=r.available_at + timedelta(1)),
     "ingested_at": lambda r: dataclasses.replace(r, ingested_at=r.ingested_at + timedelta(1)),
     "version": lambda r: dataclasses.replace(r, version=2),
@@ -661,7 +671,7 @@ def test_outside_june_is_not_a_june_decision(month: int, offset: int) -> None:
         june_formation_rule(when, offset)
     assert info.value.code is RejectionCode.NOT_A_JUNE_DECISION
     assert isinstance(info.value, ValueError)
-    assert "2024-%02d-15" % month in info.value.detail
+    assert f"2024-{month:02d}-15" in info.value.detail
 
 
 @pytest.mark.parametrize(
@@ -674,7 +684,9 @@ def test_outside_june_is_not_a_june_decision(month: int, offset: int) -> None:
         (datetime(2024, 7, 1, 4, 0, 0, tzinfo=UTC), False),  # NY: July 1 00:00 EDT
     ],
 )
-def test_june_is_decided_by_the_new_york_local_date_not_utc(instant: datetime, is_june: bool) -> None:
+def test_june_is_decided_by_the_new_york_local_date_not_utc(
+    instant: datetime, is_june: bool
+) -> None:
     if is_june:
         assert june_formation_rule(instant, 1).calendar_year == 2023
     else:
@@ -701,12 +713,13 @@ def test_june_rule_values_are_exact() -> None:
     one_rule, two_rule = june_formation_rule(JUNE_28, 1), june_formation_rule(JUNE_28, 2)
     assert (one_rule.calendar_year, one_rule.max_age_months) == (2023, 18)
     assert (two_rule.calendar_year, two_rule.max_age_months) == (2022, None)
-    assert one_rule.annual and two_rule.annual
+    assert one_rule.annual
+    assert two_rule.annual
 
 
 def test_june_rule_requires_a_utc_decision() -> None:
     with pytest.raises(ValueError, match="UTC"):
-        june_formation_rule(datetime(2024, 6, 28, 16), 1)  # noqa: DTZ001
+        june_formation_rule(datetime(2024, 6, 28, 16), 1)
     with pytest.raises(TypeError):
         june_formation_rule("2024-06-28", 1)  # type: ignore[arg-type]
 
@@ -760,7 +773,10 @@ def test_june_formation_join_returns_rejected_records_without_reading_rows(
 
 
 def test_june_formation_join_requires_a_utc_decision() -> None:
-    for bad in (datetime(2024, 6, 28, 16), datetime(2024, 6, 28, 16, tzinfo=timezone(timedelta(hours=2)))):  # noqa: DTZ001
+    for bad in (
+        datetime(2024, 6, 28, 16),
+        datetime(2024, 6, 28, 16, tzinfo=timezone(timedelta(hours=2))),
+    ):
         with pytest.raises(ValueError, match="UTC"):
             june_formation_join(
                 [mk("a")], bad, "SNAP", offset=1, queries=[Query("E", CONCEPT)], panel=Panel.PIT
@@ -799,7 +815,7 @@ def test_june_formation_join_with_a_registry_still_checks_content() -> None:
 @pytest.mark.parametrize(
     "bad",
     [
-        datetime(2024, 6, 28, 20),  # noqa: DTZ001
+        datetime(2024, 6, 28, 20),
         datetime(2024, 6, 28, 16, tzinfo=timezone(timedelta(hours=-4))),
         datetime(2024, 6, 28, 22, tzinfo=timezone(timedelta(hours=2))),
     ],
@@ -840,18 +856,16 @@ def test_bad_panel_rule_and_queries_are_type_errors() -> None:
 
 def test_empty_query_list_returns_no_records() -> None:
     assert (
-        as_of_join(
-            [mk("a")], JUNE_28, "SNAP", queries=[], panel=Panel.PIT, period_rule=RULE_2023
-        )
+        as_of_join([mk("a")], JUNE_28, "SNAP", queries=[], panel=Panel.PIT, period_rule=RULE_2023)
         == ()
     )
 
 
 @pytest.mark.parametrize("entity", ["", "  ", None, 3])
 def test_query_fields_must_be_non_empty_strings(entity: Any) -> None:
-    with pytest.raises(ValueError, match="Query.entity"):
+    with pytest.raises(ValueError, match=r"Query\.entity"):
         Query(entity, CONCEPT)
-    with pytest.raises(ValueError, match="Query.concept"):
+    with pytest.raises(ValueError, match=r"Query\.concept"):
         Query("E", entity)
 
 
@@ -877,11 +891,11 @@ def test_invalid_period_rules(kwargs: dict[str, Any], match: str) -> None:
 
 def test_non_utc_and_naive_inputs_to_period_helpers() -> None:
     with pytest.raises(ValueError, match="UTC"):
-        local_date_new_york(datetime(2024, 6, 28, 20))  # noqa: DTZ001
+        local_date_new_york(datetime(2024, 6, 28, 20))
     with pytest.raises(ValueError, match="UTC"):
-        staleness_cutoff(datetime(2024, 6, 28, 20), 18)  # noqa: DTZ001
+        staleness_cutoff(datetime(2024, 6, 28, 20), 18)
     with pytest.raises(ValueError, match="UTC"):
-        is_stale(date(2023, 12, 31), datetime(2024, 6, 28, 20), 18)  # noqa: DTZ001
+        is_stale(date(2023, 12, 31), datetime(2024, 6, 28, 20), 18)
     with pytest.raises(TypeError):
         local_date_new_york(date(2024, 6, 28))  # type: ignore[arg-type]
 
@@ -927,7 +941,7 @@ def test_bad_delay_values_and_clock_inputs() -> None:
         )
     with pytest.raises(ValueError, match="UTC"):
         derive_clocks_from_acceptance_timestamp(
-            datetime(2024, 2, 20, 21, 15),  # noqa: DTZ001
+            datetime(2024, 2, 20, 21, 15),
             operational_delay=timedelta(0),
             decision_schedule=_schedule,
         )
@@ -1000,7 +1014,9 @@ def test_staleness_boundary_uses_the_local_date_and_allows_equality(
 
 def test_stale_result_is_missing_not_zero_and_not_an_older_year() -> None:
     older = mk("o", end=date(2022, 12, 31), published=utc(2023, 2, 1, 15), value=55)
-    res = one([older, _fy2023_available()], when=utc(2025, 3, 3, 20), period_rule=PeriodRule(2023, 12))
+    res = one(
+        [older, _fy2023_available()], when=utc(2025, 3, 3, 20), period_rule=PeriodRule(2023, 12)
+    )
     assert res.status is JoinStatus.MISSING
     assert res.value is None  # in particular not Decimal(0) and not 55
     assert res.row_id is None
@@ -1210,7 +1226,26 @@ def test_hindsight_audit_uses_only_verified_annual_rows_ending_in_the_required_y
     for name, (row, reason) in cases.items():
         assert hindsight_audit(res, [row]).reason_code is reason, name
     no_row = hindsight_audit(res, [cases["other_entity"][0]])
-    assert no_row.cause.value == "NO_ROW_IN_DATASET" or no_row.cause.value.startswith("NO_")
+    assert no_row.cause is HindsightCause.NO_ROW_IN_DATASET
     # a row visible at d (available_at == d) is not "late"
     visible = mk("v", published=utc(2024, 6, 27, 20), available=JUNE_28)
     assert hindsight_audit(one([]), [visible]).reason_code is MissingReason.UNKNOWN
+
+
+def test_transition_period_takes_the_latest_period_end_in_the_required_year() -> None:
+    """W08.1: several FY periods ending in the year (transition period): latest period_end."""
+    early = mk("e", end=date(2023, 3, 31), value=1, published=utc(2023, 5, 1, 15))
+    late = mk("l", end=date(2023, 12, 31), value=2, published=utc(2024, 2, 20, 21, 15))
+    for rows in ([early, late], [late, early]):
+        res = one(rows)
+        assert (res.status, res.period, res.value) == (
+            JoinStatus.SELECTED,
+            "FY:2023-12-31",
+            Decimal(2),
+        )
+    # before the later one is available the earlier one is the only candidate (no fallback
+    # applies: it ends in the required year itself)
+    assert one([early, late], when=utc(2024, 1, 31, 21)).period == "FY:2023-03-31"
+    # a defect in the earlier period is ignored while the later period is chosen
+    tie_v2 = mk("u", end=date(2023, 3, 31), version=2, published=utc(2023, 5, 1, 15))
+    assert one([early, tie_v2, late]).period == "FY:2023-12-31"

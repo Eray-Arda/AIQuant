@@ -1,0 +1,184 @@
+# WP10 hand-calculated fixture (equity low-volatility signal).
+# Independent oracle: written by the fixture author from [G] and specs/wp10_conventions.md only. Fictional securities and
+# synthetic numbers. Do not edit values by hand: a fixture changes only through a documented re-derivation.
+# Schema: tests/fixtures/hand/wp10/SCHEMA.md   Conventions: specs/wp10_conventions.md
+# Every computed number is {fraction, decimal, decimal_is_exact} (exact value = fraction), or, where the value is a square root of a
+# rational, {exact_square, decimal (25 significant digits), decimal_is_exact: false}. Compare on the exact value / exact square.
+# CONDITIONAL ON SIGN-OFF: expected outputs depend on the PROPOSED DEFAULTS named in `conditional_on` and on max_gap_sessions
+# (sign-off item (b), UNRESOLVED). The values 2 and 5 used for max_gap_sessions are ILLUSTRATIVE, NOT project defaults.
+# Fixture 04: future returns after the formation close must not change the signal.
+schema_version: 1
+fixture: wp10/04_forward_leakage_trap
+guide_refs: [G p.10, G p.8]
+conventions_used: [L01, L07]
+conditional_on: [P-L1 window ends AT the formation close (inclusive) and contains no later session]
+description: 'Forward-vol leakage trap. The same security with two different futures (calm vs wild after the formation close 2024-01-31) must give the IDENTICAL signal at F1 (information cutoff = close
+  of 2024-01-31). At F2 (2024-02-29) the former future is past information and legitimately changes the signal. Mutation references: window ending at t-1 (formation close excluded by mistake) and a window
+  shifted forward onto the future.'
+parameters: {max_gap_sessions: 5, max_gap_sessions_status: 'ILLUSTRATIVE ONLY, NOT a project default; no invalid slot exists in any window here', min_valid_observations: 240, window_sessions: 252}
+calendar:
+  calendar: NYSE 2023-2024 sessions (weekday, minus the full-day closures below); no early-close effect on sessions
+  holidays_excluded_2023: ['2023-01-02', '2023-01-16', '2023-02-20', '2023-04-07', '2023-05-29', '2023-06-19', '2023-07-04', '2023-09-04', '2023-11-23', '2023-12-25']
+  holidays_excluded_2024: ['2024-01-01', '2024-01-15', '2024-02-19', '2024-03-29', '2024-05-27', '2024-06-19', '2024-07-04', '2024-09-02', '2024-11-28', '2024-12-25']
+  note: The verifier regenerates both lists from NYSE holiday rules (nth weekday, Easter, Saturday/Sunday observance). 2023 has 250 sessions.
+formations:
+- {id: F1, formation_close: '2024-01-31', anchor_session: '2023-01-30', first_session: '2023-01-31', last_session: '2024-01-31', session_count: 252, return_observation_slots: 252, anchor_index_j: 0, first_index_j: 1,
+  last_index_j: 252}
+- {id: F2, formation_close: '2024-02-29', anchor_session: '2023-02-28', first_session: '2023-03-01', last_session: '2024-02-29', session_count: 252, return_observation_slots: 252, anchor_index_j: 20, first_index_j: 21,
+  last_index_j: 272}
+decision_info_cutoff: close of the formation session
+sessions:
+  first_index_j: -1
+  last_index_j: 272
+  dates: ['2023-01-27', '2023-01-30', '2023-01-31', '2023-02-01', '2023-02-02', '2023-02-03', '2023-02-06', '2023-02-07', '2023-02-08', '2023-02-09', '2023-02-10', '2023-02-13', '2023-02-14', '2023-02-15',
+    '2023-02-16', '2023-02-17', '2023-02-21', '2023-02-22', '2023-02-23', '2023-02-24', '2023-02-27', '2023-02-28', '2023-03-01', '2023-03-02', '2023-03-03', '2023-03-06', '2023-03-07', '2023-03-08', '2023-03-09',
+    '2023-03-10', '2023-03-13', '2023-03-14', '2023-03-15', '2023-03-16', '2023-03-17', '2023-03-20', '2023-03-21', '2023-03-22', '2023-03-23', '2023-03-24', '2023-03-27', '2023-03-28', '2023-03-29', '2023-03-30',
+    '2023-03-31', '2023-04-03', '2023-04-04', '2023-04-05', '2023-04-06', '2023-04-10', '2023-04-11', '2023-04-12', '2023-04-13', '2023-04-14', '2023-04-17', '2023-04-18', '2023-04-19', '2023-04-20', '2023-04-21',
+    '2023-04-24', '2023-04-25', '2023-04-26', '2023-04-27', '2023-04-28', '2023-05-01', '2023-05-02', '2023-05-03', '2023-05-04', '2023-05-05', '2023-05-08', '2023-05-09', '2023-05-10', '2023-05-11', '2023-05-12',
+    '2023-05-15', '2023-05-16', '2023-05-17', '2023-05-18', '2023-05-19', '2023-05-22', '2023-05-23', '2023-05-24', '2023-05-25', '2023-05-26', '2023-05-30', '2023-05-31', '2023-06-01', '2023-06-02', '2023-06-05',
+    '2023-06-06', '2023-06-07', '2023-06-08', '2023-06-09', '2023-06-12', '2023-06-13', '2023-06-14', '2023-06-15', '2023-06-16', '2023-06-20', '2023-06-21', '2023-06-22', '2023-06-23', '2023-06-26', '2023-06-27',
+    '2023-06-28', '2023-06-29', '2023-06-30', '2023-07-03', '2023-07-05', '2023-07-06', '2023-07-07', '2023-07-10', '2023-07-11', '2023-07-12', '2023-07-13', '2023-07-14', '2023-07-17', '2023-07-18', '2023-07-19',
+    '2023-07-20', '2023-07-21', '2023-07-24', '2023-07-25', '2023-07-26', '2023-07-27', '2023-07-28', '2023-07-31', '2023-08-01', '2023-08-02', '2023-08-03', '2023-08-04', '2023-08-07', '2023-08-08', '2023-08-09',
+    '2023-08-10', '2023-08-11', '2023-08-14', '2023-08-15', '2023-08-16', '2023-08-17', '2023-08-18', '2023-08-21', '2023-08-22', '2023-08-23', '2023-08-24', '2023-08-25', '2023-08-28', '2023-08-29', '2023-08-30',
+    '2023-08-31', '2023-09-01', '2023-09-05', '2023-09-06', '2023-09-07', '2023-09-08', '2023-09-11', '2023-09-12', '2023-09-13', '2023-09-14', '2023-09-15', '2023-09-18', '2023-09-19', '2023-09-20', '2023-09-21',
+    '2023-09-22', '2023-09-25', '2023-09-26', '2023-09-27', '2023-09-28', '2023-09-29', '2023-10-02', '2023-10-03', '2023-10-04', '2023-10-05', '2023-10-06', '2023-10-09', '2023-10-10', '2023-10-11', '2023-10-12',
+    '2023-10-13', '2023-10-16', '2023-10-17', '2023-10-18', '2023-10-19', '2023-10-20', '2023-10-23', '2023-10-24', '2023-10-25', '2023-10-26', '2023-10-27', '2023-10-30', '2023-10-31', '2023-11-01', '2023-11-02',
+    '2023-11-03', '2023-11-06', '2023-11-07', '2023-11-08', '2023-11-09', '2023-11-10', '2023-11-13', '2023-11-14', '2023-11-15', '2023-11-16', '2023-11-17', '2023-11-20', '2023-11-21', '2023-11-22', '2023-11-24',
+    '2023-11-27', '2023-11-28', '2023-11-29', '2023-11-30', '2023-12-01', '2023-12-04', '2023-12-05', '2023-12-06', '2023-12-07', '2023-12-08', '2023-12-11', '2023-12-12', '2023-12-13', '2023-12-14', '2023-12-15',
+    '2023-12-18', '2023-12-19', '2023-12-20', '2023-12-21', '2023-12-22', '2023-12-26', '2023-12-27', '2023-12-28', '2023-12-29', '2024-01-02', '2024-01-03', '2024-01-04', '2024-01-05', '2024-01-08', '2024-01-09',
+    '2024-01-10', '2024-01-11', '2024-01-12', '2024-01-16', '2024-01-17', '2024-01-18', '2024-01-19', '2024-01-22', '2024-01-23', '2024-01-24', '2024-01-25', '2024-01-26', '2024-01-29', '2024-01-30', '2024-01-31',
+    '2024-02-01', '2024-02-02', '2024-02-05', '2024-02-06', '2024-02-07', '2024-02-08', '2024-02-09', '2024-02-12', '2024-02-13', '2024-02-14', '2024-02-15', '2024-02-16', '2024-02-20', '2024-02-21', '2024-02-22',
+    '2024-02-23', '2024-02-26', '2024-02-27', '2024-02-28', '2024-02-29']
+  index_note: index j = 0 is the anchor session 2023-01-30 of formation F1 (close of 2024-01-31 = j 252); j 272 = 2024-02-29 = formation F2
+flags_legend: . genuine bar; every bar of every variant is genuine
+variants:
+- id: S001
+  description: 'Leak-trap security, CALM future: pattern 100/110 alternating up to 2024-01-30, formation-close close 150 (return +4/11, an outlier), future closes keep the 100/110 pattern'
+  first_index_j: -1
+  closes: [110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110,
+    100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110,
+    100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110,
+    100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110,
+    100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110,
+    100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110,
+    100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 150, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100]
+  flags: '..................................................................................................................................................................................................................................................................................'
+  missing_reasons: {}
+  dividends_per_share_split_adjusted: {}
+  terminal_events: []
+- id: S001
+  description: 'Leak-trap security, WILD future: identical to the calm variant up to and including the formation close 2024-01-31; closes after it alternate 300/150 (returns +1 and -1/2)'
+  first_index_j: -1
+  closes: [110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110,
+    100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110,
+    100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110,
+    100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110,
+    100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110,
+    100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110,
+    100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 150, 300, 150, 300, 150, 300, 150, 300, 150, 300, 150, 300, 150, 300, 150, 300, 150, 300, 150, 300, 150]
+  flags: '..................................................................................................................................................................................................................................................................................'
+  missing_reasons: {}
+  dividends_per_share_split_adjusted: {}
+  terminal_events: []
+variant_difference: {first_changed_index_j: 253, first_changed_session: '2024-02-01', last_unchanged_session: '2024-01-31', derivation: closes for j = -1..252 are identical in both variants (checked); the
+    calm variant continues 110 (j odd) / 100 (j even); the wild variant alternates 300 (j odd) / 150 (j even) from 2024-02-01 on}
+expected:
+  F1:
+    formation_close: '2024-01-31'
+    calm:
+      status: eligible
+      reason_code: null
+      details: []
+      valid_observation_count: 252
+      vol: {exact_square: 1841054/759275, decimal: '1.557161700019590860472727', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN: sqrt
+          of the exact square, rounded to 25 significant digits'}
+      signal_negative_vol: {exact_square: 1841054/759275, sign: negative, decimal: '-1.557161700019590860472727', decimal_is_exact: false, decimal_significant_digits: 25}
+      variance_sample_n_minus_1: {fraction: 920527/95668650, decimal: '0.00962203396828533', decimal_is_exact: false}
+      annualised_variance: {fraction: 1841054/759275, decimal: '2.42475256000790', decimal_is_exact: false}
+      derivation: 'valid returns by value: 125 x (-1/11) + 126 x (1/10) + 1 x (4/11); n = 252; sum = 125*(-1/11) + 126*(1/10) + 1*(4/11) = 8/5; mean = sum/n = 2/315; SSD = sum count*(value-mean)^2 = 125*(-337/3465)^2
+        + 126*(59/630)^2 + 1*(1238/3465)^2 = 920527/381150; sample variance = SSD/(n-1) = 920527/381150/251 = 920527/95668650; annualised variance = 252*variance = 1841054/759275; vol = sqrt(annualised
+        variance) = daily sd x sqrt(252)'
+    wild:
+      status: eligible
+      reason_code: null
+      details: []
+      valid_observation_count: 252
+      vol: {exact_square: 1841054/759275, decimal: '1.557161700019590860472727', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN: sqrt
+          of the exact square, rounded to 25 significant digits'}
+      signal_negative_vol: {exact_square: 1841054/759275, sign: negative, decimal: '-1.557161700019590860472727', decimal_is_exact: false, decimal_significant_digits: 25}
+      variance_sample_n_minus_1: {fraction: 920527/95668650, decimal: '0.00962203396828533', decimal_is_exact: false}
+      annualised_variance: {fraction: 1841054/759275, decimal: '2.42475256000790', decimal_is_exact: false}
+      derivation: 'valid returns by value: 125 x (-1/11) + 126 x (1/10) + 1 x (4/11); n = 252; sum = 125*(-1/11) + 126*(1/10) + 1*(4/11) = 8/5; mean = sum/n = 2/315; SSD = sum count*(value-mean)^2 = 125*(-337/3465)^2
+        + 126*(59/630)^2 + 1*(1238/3465)^2 = 920527/381150; sample variance = SSD/(n-1) = 920527/381150/251 = 920527/95668650; annualised variance = 252*variance = 1841054/759275; vol = sqrt(annualised
+        variance) = daily sd x sqrt(252)'
+    calm_equals_wild: true
+    derivation: 'window returns j = 1..252: j odd 1..251 give +1/10 (126), j even 2..250 give -1/11 (125), j = 252 gives 150/110 - 1 = 4/11 (the formation-close return, 1). Nothing after j = 252 enters.
+      valid returns by value: 125 x (-1/11) + 126 x (1/10) + 1 x (4/11); n = 252; sum = 125*(-1/11) + 126*(1/10) + 1*(4/11) = 8/5; mean = sum/n = 2/315; SSD = sum count*(value-mean)^2 = 125*(-337/3465)^2
+      + 126*(59/630)^2 + 1*(1238/3465)^2 = 920527/381150; sample variance = SSD/(n-1) = 920527/381150/251 = 920527/95668650; annualised variance = 252*variance = 1841054/759275; vol = sqrt(annualised variance)
+      = daily sd x sqrt(252)'
+  F2:
+    formation_close: '2024-02-29'
+    calm:
+      status: eligible
+      reason_code: null
+      details: []
+      valid_observation_count: 252
+      vol: {exact_square: 68068139/27333900, decimal: '1.578051374714567174207801', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+          sqrt of the exact square, rounded to 25 significant digits'}
+      signal_negative_vol: {exact_square: 68068139/27333900, sign: negative, decimal: '-1.578051374714567174207801', decimal_is_exact: false, decimal_significant_digits: 25}
+      variance_sample_n_minus_1: {fraction: 68068139/6888142800, decimal: '0.00988192913189895', decimal_is_exact: false}
+      annualised_variance: {fraction: 68068139/27333900, decimal: '2.49024614123854', decimal_is_exact: false}
+      derivation: 'valid returns by value: 1 x (-4/15) + 125 x (-1/11) + 125 x (1/10) + 1 x (4/11); n = 252; sum = 1*(-4/15) + 125*(-1/11) + 125*(1/10) + 1*(4/11) = 37/30; mean = sum/n = 37/7560; SSD =
+        sum count*(value-mean)^2 = 1*(-2053/7560)^2 + 125*(-7967/83160)^2 + 125*(719/7560)^2 + 1*(29833/83160)^2 = 68068139/27442800; sample variance = SSD/(n-1) = 68068139/27442800/251 = 68068139/6888142800;
+        annualised variance = 252*variance = 68068139/27333900; vol = sqrt(annualised variance) = daily sd x sqrt(252)'
+    wild:
+      status: eligible
+      reason_code: null
+      details: []
+      valid_observation_count: 252
+      vol: {exact_square: 1010014/69025, decimal: '3.825255860420580974608047', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN: sqrt
+          of the exact square, rounded to 25 significant digits'}
+      signal_negative_vol: {exact_square: 1010014/69025, sign: negative, decimal: '-3.825255860420580974608047', decimal_is_exact: false, decimal_significant_digits: 25}
+      variance_sample_n_minus_1: {fraction: 505007/8697150, decimal: '0.0580658031654048', decimal_is_exact: false}
+      annualised_variance: {fraction: 1010014/69025, decimal: '14.6325823976820', decimal_is_exact: false}
+      derivation: 'valid returns by value: 10 x (-1/2) + 115 x (-1/11) + 116 x (1/10) + 1 x (4/11) + 10 x (1); n = 252; sum = 10*(-1/2) + 115*(-1/11) + 116*(1/10) + 1*(4/11) + 10*(1) = 358/55; mean = sum/n
+        = 179/6930; SSD = sum count*(value-mean)^2 = 10*(-1822/3465)^2 + 115*(-809/6930)^2 + 116*(257/3465)^2 + 1*(2341/6930)^2 + 10*(6751/6930)^2 = 505007/34650; sample variance = SSD/(n-1) = 505007/34650/251
+        = 505007/8697150; annualised variance = 252*variance = 1010014/69025; vol = sqrt(annualised variance) = daily sd x sqrt(252)'
+    calm_differs_from_wild: true
+    derivation: 'window j = 21..272 now contains the former future returns (j = 253..272): calm = -4/15 once (150->110), then -1/11 (10) and +1/10 (9); wild = +1 (10) and -1/2 (10). Both are information
+      at 2024-02-29.'
+mutation_references:
+  window_ending_at_t_minus_1_formation_close_excluded:
+    description: 252 return slots on the 252 sessions ending 2024-01-30 (j = 0..251; needs the close of 2024-01-27 j = -1). The formation-close return (+4/11) is lost. Identical for calm and wild.
+    valid_observation_count: 252
+    vol: {exact_square: 1750329/759275, decimal: '1.518309445997079253772781', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN: sqrt
+        of the exact square, rounded to 25 significant digits'}
+    signal_negative_vol: {exact_square: 1750329/759275, sign: negative, decimal: '-1.518309445997079253772781', decimal_is_exact: false, decimal_significant_digits: 25}
+    variance_sample_n_minus_1: {fraction: 27783/3037100, decimal: '0.00914787132461888', decimal_is_exact: false}
+    annualised_variance: {fraction: 1750329/759275, decimal: '2.30526357380396', decimal_is_exact: false}
+    derivation: 'valid returns by value: 126 x (-1/11) + 126 x (1/10); n = 252; sum = 126*(-1/11) + 126*(1/10) = 63/55; mean = sum/n = 1/220; SSD = sum count*(value-mean)^2 = 126*(-21/220)^2 + 126*(21/220)^2
+      = 27783/12100; sample variance = SSD/(n-1) = 27783/12100/251 = 27783/3037100; annualised variance = 252*variance = 1750329/759275; vol = sqrt(annualised variance) = daily sd x sqrt(252)'
+    differs_from_correct: true
+  window_shifted_forward_onto_future:
+    description: 'window j = 21..272 evaluated at F1 (20 future sessions included). Values equal the legitimate F2 values, so at F1 the calm and wild outputs differ: any difference between calm and wild
+      at F1 is a leak.'
+    calm:
+      valid_observation_count: 252
+      vol: {exact_square: 68068139/27333900, decimal: '1.578051374714567174207801', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+          sqrt of the exact square, rounded to 25 significant digits'}
+      signal_negative_vol: {exact_square: 68068139/27333900, sign: negative, decimal: '-1.578051374714567174207801', decimal_is_exact: false, decimal_significant_digits: 25}
+      variance_sample_n_minus_1: {fraction: 68068139/6888142800, decimal: '0.00988192913189895', decimal_is_exact: false}
+      annualised_variance: {fraction: 68068139/27333900, decimal: '2.49024614123854', decimal_is_exact: false}
+      derivation: 'valid returns by value: 1 x (-4/15) + 125 x (-1/11) + 125 x (1/10) + 1 x (4/11); n = 252; sum = 1*(-4/15) + 125*(-1/11) + 125*(1/10) + 1*(4/11) = 37/30; mean = sum/n = 37/7560; SSD =
+        sum count*(value-mean)^2 = 1*(-2053/7560)^2 + 125*(-7967/83160)^2 + 125*(719/7560)^2 + 1*(29833/83160)^2 = 68068139/27442800; sample variance = SSD/(n-1) = 68068139/27442800/251 = 68068139/6888142800;
+        annualised variance = 252*variance = 68068139/27333900; vol = sqrt(annualised variance) = daily sd x sqrt(252)'
+    wild:
+      valid_observation_count: 252
+      vol: {exact_square: 1010014/69025, decimal: '3.825255860420580974608047', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN: sqrt
+          of the exact square, rounded to 25 significant digits'}
+      signal_negative_vol: {exact_square: 1010014/69025, sign: negative, decimal: '-3.825255860420580974608047', decimal_is_exact: false, decimal_significant_digits: 25}
+      variance_sample_n_minus_1: {fraction: 505007/8697150, decimal: '0.0580658031654048', decimal_is_exact: false}
+      annualised_variance: {fraction: 1010014/69025, decimal: '14.6325823976820', decimal_is_exact: false}
+      derivation: 'valid returns by value: 10 x (-1/2) + 115 x (-1/11) + 116 x (1/10) + 1 x (4/11) + 10 x (1); n = 252; sum = 10*(-1/2) + 115*(-1/11) + 116*(1/10) + 1*(4/11) + 10*(1) = 358/55; mean = sum/n
+        = 179/6930; SSD = sum count*(value-mean)^2 = 10*(-1822/3465)^2 + 115*(-809/6930)^2 + 116*(257/3465)^2 + 1*(2341/6930)^2 + 10*(6751/6930)^2 = 505007/34650; sample variance = SSD/(n-1) = 505007/34650/251
+        = 505007/8697150; annualised variance = 252*variance = 1010014/69025; vol = sqrt(annualised variance) = daily sd x sqrt(252)'

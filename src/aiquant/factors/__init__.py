@@ -1,5 +1,7 @@
-"""Package placeholder for WP9, WP10 and WP11.
+"""Factor recipes: momentum and portfolio construction (WP9); low volatility, value etc. follow.
 
-Covers momentum, low volatility, value, profitability, investment and portfolio construction.
-Guide basis: [G p.9, 10, 11]. No implementation yet; see docs/plan_phase0a.md.
+Guide basis: [G p.8, 9, 10, 11]. WP9 (this package so far) covers the month-end TR index
+(``tr_index``), the eleven-return momentum signal (``momentum``), the equal-weight diagnostic
+portfolios and frozen targets (``portfolios``). Design: ``specs/wp9_design.md``; conventions:
+``specs/wp9_conventions.md``. Import from the submodules; nothing is re-exported here.
 """

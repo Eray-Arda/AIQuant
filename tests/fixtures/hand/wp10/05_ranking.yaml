@@ -1,0 +1,765 @@
+# WP10 hand-calculated fixture (equity low-volatility signal).
+# Independent oracle: written by the fixture author from [G] and specs/wp10_conventions.md only. Fictional securities and
+# synthetic numbers. Do not edit values by hand: a fixture changes only through a documented re-derivation.
+# Schema: tests/fixtures/hand/wp10/SCHEMA.md   Conventions: specs/wp10_conventions.md
+# Every computed number is {fraction, decimal, decimal_is_exact} (exact value = fraction), or, where the value is a square root of a
+# rational, {exact_square, decimal (25 significant digits), decimal_is_exact: false}. Compare on the exact value / exact square.
+# CONDITIONAL ON SIGN-OFF: expected outputs depend on the PROPOSED DEFAULTS named in `conditional_on` and on max_gap_sessions
+# (sign-off item (b), UNRESOLVED). The values 2 and 5 used for max_gap_sessions are ILLUSTRATIVE, NOT project defaults.
+# Fixture 05: ranking of -vol, ties at both boundaries, D32/D33.
+schema_version: 1
+fixture: wp10/05_ranking
+guide_refs: [G p.9, G p.10]
+conventions_used: [L10, L11]
+conditional_on: ['D31-D33 as approved: one global order (signal desc, id asc), floor(0.2 N) per leg, minimum 100 total and 20 per leg', 'P-L10 signal = -vol (low risk is the positive/long leg), applied
+    to the vol values given below as inputs', P-L11 ties between vols are decided on exact equality (inputs are exact rationals here), P8 (reused from WP9) fraction_excluded = (U-N)/U; P7 (reused) unavailable
+    encoding]
+description: Ranking of N = 100 eligible names by the NEGATIVE of volatility (vols given as exact inputs, not derived from prices). Tie groups straddle both leg boundaries. Long leg = the 20 lowest-vol
+  names, short leg = the 20 highest-vol names. Three further names are excluded (never given vol 0).
+formation: {id: F1, formation_close: '2024-01-31', holding_month: 2024-02, is_last_session_of_month: true}
+inputs_construction: 'ids S001..S100; v(n) = (37 n mod 101) is a permutation of 1..100; vol(n) = (v(n) + 10)/100, then four tie groups are imposed by giving the names with base v in the group the vol of
+  the group''s middle value: T_a base v {19,20,21} -> vol 3/10; T_b base v {80,81,82} -> vol 91/100; T_c base v {50,51} -> vol 3/5; T_d base v {5,6} -> vol 3/20.'
+input_order_note: 'Tests must run the ranking on ids ascending, ids descending (adversarial for stable sorts) and a fixed shuffle: the result must not depend on input order.'
+universe_count: 103
+eligible_count: 100
+fraction_excluded: {fraction: 3/103, decimal: '0.0291262135922330', decimal_is_exact: false}
+counts_derivation: U = 103 names present in the security master (S001..S103); 3 excluded (S101, S102, S103); N = 103 - 3 = 100; fraction_excluded = (103 - 100)/103 = 3/103 (P8 reused from WP9)
+excluded:
+- id: S101
+  status: excluded
+  reason_code: terminated
+  details: [UNRESOLVED_TERMINAL_EVENT]
+  vol: null
+  derivation: 'unresolved terminal event inside the window (see fixture 06): excluded, vol never computed and never 0'
+- id: S102
+  status: excluded
+  reason_code: no_trade
+  details: [BELOW_MIN_VALID_OBSERVATIONS]
+  vol: null
+  valid_observation_count: 239
+  derivation: '239 valid observations < 240 (see fixture 02): excluded'
+- id: S103
+  status: excluded
+  reason_code: outage
+  details: [MAX_GAP_EXCEEDED]
+  vol: null
+  longest_gap_sessions: 6
+  derivation: 'longest gap 6 > both illustrative max_gap_sessions values (2 and 5) (see fixture 02): excluded at either value'
+eligible:
+- pos: 1
+  id: S071
+  vol: {fraction: 11/100, decimal: '0.11', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -11/100, decimal: '-0.11', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 0 + 0 = 1; signal = -vol = -11/100'
+- pos: 2
+  id: S041
+  vol: {fraction: 3/25, decimal: '0.12', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -3/25, decimal: '-0.12', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 1 + 0 = 2; signal = -vol = -3/25'
+- pos: 3
+  id: S011
+  vol: {fraction: 13/100, decimal: '0.13', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -13/100, decimal: '-0.13', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 2 + 0 = 3; signal = -vol = -13/100'
+- pos: 4
+  id: S082
+  vol: {fraction: 7/50, decimal: '0.14', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -7/50, decimal: '-0.14', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 3 + 0 = 4; signal = -vol = -7/50'
+- pos: 5
+  id: S022
+  vol: {fraction: 3/20, decimal: '0.15', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -3/20, decimal: '-0.15', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 4 + 0 = 5; signal = -vol = -3/20'
+- pos: 6
+  id: S052
+  vol: {fraction: 3/20, decimal: '0.15', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -3/20, decimal: '-0.15', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 4 + 1 = 6; signal = -vol = -3/20'
+- pos: 7
+  id: S093
+  vol: {fraction: 17/100, decimal: '0.17', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -17/100, decimal: '-0.17', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 6 + 0 = 7; signal = -vol = -17/100'
+- pos: 8
+  id: S063
+  vol: {fraction: 9/50, decimal: '0.18', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -9/50, decimal: '-0.18', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 7 + 0 = 8; signal = -vol = -9/50'
+- pos: 9
+  id: S033
+  vol: {fraction: 19/100, decimal: '0.19', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -19/100, decimal: '-0.19', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 8 + 0 = 9; signal = -vol = -19/100'
+- pos: 10
+  id: S003
+  vol: {fraction: 1/5, decimal: '0.2', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -1/5, decimal: '-0.2', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 9 + 0 = 10; signal = -vol = -1/5'
+- pos: 11
+  id: S074
+  vol: {fraction: 21/100, decimal: '0.21', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -21/100, decimal: '-0.21', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 10 + 0 = 11; signal = -vol = -21/100'
+- pos: 12
+  id: S044
+  vol: {fraction: 11/50, decimal: '0.22', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -11/50, decimal: '-0.22', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 11 + 0 = 12; signal = -vol = -11/50'
+- pos: 13
+  id: S014
+  vol: {fraction: 23/100, decimal: '0.23', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -23/100, decimal: '-0.23', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 12 + 0 = 13; signal = -vol = -23/100'
+- pos: 14
+  id: S085
+  vol: {fraction: 6/25, decimal: '0.24', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -6/25, decimal: '-0.24', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 13 + 0 = 14; signal = -vol = -6/25'
+- pos: 15
+  id: S055
+  vol: {fraction: 1/4, decimal: '0.25', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -1/4, decimal: '-0.25', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 14 + 0 = 15; signal = -vol = -1/4'
+- pos: 16
+  id: S025
+  vol: {fraction: 13/50, decimal: '0.26', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -13/50, decimal: '-0.26', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 15 + 0 = 16; signal = -vol = -13/50'
+- pos: 17
+  id: S096
+  vol: {fraction: 27/100, decimal: '0.27', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -27/100, decimal: '-0.27', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 16 + 0 = 17; signal = -vol = -27/100'
+- pos: 18
+  id: S066
+  vol: {fraction: 7/25, decimal: '0.28', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -7/25, decimal: '-0.28', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 17 + 0 = 18; signal = -vol = -7/25'
+- pos: 19
+  id: S006
+  vol: {fraction: 3/10, decimal: '0.3', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -3/10, decimal: '-0.3', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 18 + 0 = 19; signal = -vol = -3/10'
+- pos: 20
+  id: S036
+  vol: {fraction: 3/10, decimal: '0.3', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -3/10, decimal: '-0.3', decimal_is_exact: true}
+  leg: long_low_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 18 + 1 = 20; signal = -vol = -3/10'
+- pos: 21
+  id: S077
+  vol: {fraction: 3/10, decimal: '0.3', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -3/10, decimal: '-0.3', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 18 + 2 = 21; signal = -vol = -3/10'
+- pos: 22
+  id: S047
+  vol: {fraction: 8/25, decimal: '0.32', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -8/25, decimal: '-0.32', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 21 + 0 = 22; signal = -vol = -8/25'
+- pos: 23
+  id: S017
+  vol: {fraction: 33/100, decimal: '0.33', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -33/100, decimal: '-0.33', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 22 + 0 = 23; signal = -vol = -33/100'
+- pos: 24
+  id: S088
+  vol: {fraction: 17/50, decimal: '0.34', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -17/50, decimal: '-0.34', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 23 + 0 = 24; signal = -vol = -17/50'
+- pos: 25
+  id: S058
+  vol: {fraction: 7/20, decimal: '0.35', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -7/20, decimal: '-0.35', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 24 + 0 = 25; signal = -vol = -7/20'
+- pos: 26
+  id: S028
+  vol: {fraction: 9/25, decimal: '0.36', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -9/25, decimal: '-0.36', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 25 + 0 = 26; signal = -vol = -9/25'
+- pos: 27
+  id: S099
+  vol: {fraction: 37/100, decimal: '0.37', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -37/100, decimal: '-0.37', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 26 + 0 = 27; signal = -vol = -37/100'
+- pos: 28
+  id: S069
+  vol: {fraction: 19/50, decimal: '0.38', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -19/50, decimal: '-0.38', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 27 + 0 = 28; signal = -vol = -19/50'
+- pos: 29
+  id: S039
+  vol: {fraction: 39/100, decimal: '0.39', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -39/100, decimal: '-0.39', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 28 + 0 = 29; signal = -vol = -39/100'
+- pos: 30
+  id: S009
+  vol: {fraction: 2/5, decimal: '0.4', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -2/5, decimal: '-0.4', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 29 + 0 = 30; signal = -vol = -2/5'
+- pos: 31
+  id: S080
+  vol: {fraction: 41/100, decimal: '0.41', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -41/100, decimal: '-0.41', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 30 + 0 = 31; signal = -vol = -41/100'
+- pos: 32
+  id: S050
+  vol: {fraction: 21/50, decimal: '0.42', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -21/50, decimal: '-0.42', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 31 + 0 = 32; signal = -vol = -21/50'
+- pos: 33
+  id: S020
+  vol: {fraction: 43/100, decimal: '0.43', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -43/100, decimal: '-0.43', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 32 + 0 = 33; signal = -vol = -43/100'
+- pos: 34
+  id: S091
+  vol: {fraction: 11/25, decimal: '0.44', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -11/25, decimal: '-0.44', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 33 + 0 = 34; signal = -vol = -11/25'
+- pos: 35
+  id: S061
+  vol: {fraction: 9/20, decimal: '0.45', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -9/20, decimal: '-0.45', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 34 + 0 = 35; signal = -vol = -9/20'
+- pos: 36
+  id: S031
+  vol: {fraction: 23/50, decimal: '0.46', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -23/50, decimal: '-0.46', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 35 + 0 = 36; signal = -vol = -23/50'
+- pos: 37
+  id: S001
+  vol: {fraction: 47/100, decimal: '0.47', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -47/100, decimal: '-0.47', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 36 + 0 = 37; signal = -vol = -47/100'
+- pos: 38
+  id: S072
+  vol: {fraction: 12/25, decimal: '0.48', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -12/25, decimal: '-0.48', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 37 + 0 = 38; signal = -vol = -12/25'
+- pos: 39
+  id: S042
+  vol: {fraction: 49/100, decimal: '0.49', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -49/100, decimal: '-0.49', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 38 + 0 = 39; signal = -vol = -49/100'
+- pos: 40
+  id: S012
+  vol: {fraction: 1/2, decimal: '0.5', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -1/2, decimal: '-0.5', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 39 + 0 = 40; signal = -vol = -1/2'
+- pos: 41
+  id: S083
+  vol: {fraction: 51/100, decimal: '0.51', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -51/100, decimal: '-0.51', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 40 + 0 = 41; signal = -vol = -51/100'
+- pos: 42
+  id: S053
+  vol: {fraction: 13/25, decimal: '0.52', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -13/25, decimal: '-0.52', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 41 + 0 = 42; signal = -vol = -13/25'
+- pos: 43
+  id: S023
+  vol: {fraction: 53/100, decimal: '0.53', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -53/100, decimal: '-0.53', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 42 + 0 = 43; signal = -vol = -53/100'
+- pos: 44
+  id: S094
+  vol: {fraction: 27/50, decimal: '0.54', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -27/50, decimal: '-0.54', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 43 + 0 = 44; signal = -vol = -27/50'
+- pos: 45
+  id: S064
+  vol: {fraction: 11/20, decimal: '0.55', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -11/20, decimal: '-0.55', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 44 + 0 = 45; signal = -vol = -11/20'
+- pos: 46
+  id: S034
+  vol: {fraction: 14/25, decimal: '0.56', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -14/25, decimal: '-0.56', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 45 + 0 = 46; signal = -vol = -14/25'
+- pos: 47
+  id: S004
+  vol: {fraction: 57/100, decimal: '0.57', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -57/100, decimal: '-0.57', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 46 + 0 = 47; signal = -vol = -57/100'
+- pos: 48
+  id: S075
+  vol: {fraction: 29/50, decimal: '0.58', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -29/50, decimal: '-0.58', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 47 + 0 = 48; signal = -vol = -29/50'
+- pos: 49
+  id: S045
+  vol: {fraction: 59/100, decimal: '0.59', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -59/100, decimal: '-0.59', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 48 + 0 = 49; signal = -vol = -59/100'
+- pos: 50
+  id: S015
+  vol: {fraction: 3/5, decimal: '0.6', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -3/5, decimal: '-0.6', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 49 + 0 = 50; signal = -vol = -3/5'
+- pos: 51
+  id: S086
+  vol: {fraction: 3/5, decimal: '0.6', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -3/5, decimal: '-0.6', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 49 + 1 = 51; signal = -vol = -3/5'
+- pos: 52
+  id: S056
+  vol: {fraction: 31/50, decimal: '0.62', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -31/50, decimal: '-0.62', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 51 + 0 = 52; signal = -vol = -31/50'
+- pos: 53
+  id: S026
+  vol: {fraction: 63/100, decimal: '0.63', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -63/100, decimal: '-0.63', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 52 + 0 = 53; signal = -vol = -63/100'
+- pos: 54
+  id: S097
+  vol: {fraction: 16/25, decimal: '0.64', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -16/25, decimal: '-0.64', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 53 + 0 = 54; signal = -vol = -16/25'
+- pos: 55
+  id: S067
+  vol: {fraction: 13/20, decimal: '0.65', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -13/20, decimal: '-0.65', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 54 + 0 = 55; signal = -vol = -13/20'
+- pos: 56
+  id: S037
+  vol: {fraction: 33/50, decimal: '0.66', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -33/50, decimal: '-0.66', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 55 + 0 = 56; signal = -vol = -33/50'
+- pos: 57
+  id: S007
+  vol: {fraction: 67/100, decimal: '0.67', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -67/100, decimal: '-0.67', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 56 + 0 = 57; signal = -vol = -67/100'
+- pos: 58
+  id: S078
+  vol: {fraction: 17/25, decimal: '0.68', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -17/25, decimal: '-0.68', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 57 + 0 = 58; signal = -vol = -17/25'
+- pos: 59
+  id: S048
+  vol: {fraction: 69/100, decimal: '0.69', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -69/100, decimal: '-0.69', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 58 + 0 = 59; signal = -vol = -69/100'
+- pos: 60
+  id: S018
+  vol: {fraction: 7/10, decimal: '0.7', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -7/10, decimal: '-0.7', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 59 + 0 = 60; signal = -vol = -7/10'
+- pos: 61
+  id: S089
+  vol: {fraction: 71/100, decimal: '0.71', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -71/100, decimal: '-0.71', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 60 + 0 = 61; signal = -vol = -71/100'
+- pos: 62
+  id: S059
+  vol: {fraction: 18/25, decimal: '0.72', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -18/25, decimal: '-0.72', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 61 + 0 = 62; signal = -vol = -18/25'
+- pos: 63
+  id: S029
+  vol: {fraction: 73/100, decimal: '0.73', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -73/100, decimal: '-0.73', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 62 + 0 = 63; signal = -vol = -73/100'
+- pos: 64
+  id: S100
+  vol: {fraction: 37/50, decimal: '0.74', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -37/50, decimal: '-0.74', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 63 + 0 = 64; signal = -vol = -37/50'
+- pos: 65
+  id: S070
+  vol: {fraction: 3/4, decimal: '0.75', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -3/4, decimal: '-0.75', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 64 + 0 = 65; signal = -vol = -3/4'
+- pos: 66
+  id: S040
+  vol: {fraction: 19/25, decimal: '0.76', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -19/25, decimal: '-0.76', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 65 + 0 = 66; signal = -vol = -19/25'
+- pos: 67
+  id: S010
+  vol: {fraction: 77/100, decimal: '0.77', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -77/100, decimal: '-0.77', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 66 + 0 = 67; signal = -vol = -77/100'
+- pos: 68
+  id: S081
+  vol: {fraction: 39/50, decimal: '0.78', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -39/50, decimal: '-0.78', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 67 + 0 = 68; signal = -vol = -39/50'
+- pos: 69
+  id: S051
+  vol: {fraction: 79/100, decimal: '0.79', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -79/100, decimal: '-0.79', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 68 + 0 = 69; signal = -vol = -79/100'
+- pos: 70
+  id: S021
+  vol: {fraction: 4/5, decimal: '0.8', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -4/5, decimal: '-0.8', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 69 + 0 = 70; signal = -vol = -4/5'
+- pos: 71
+  id: S092
+  vol: {fraction: 81/100, decimal: '0.81', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -81/100, decimal: '-0.81', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 70 + 0 = 71; signal = -vol = -81/100'
+- pos: 72
+  id: S062
+  vol: {fraction: 41/50, decimal: '0.82', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -41/50, decimal: '-0.82', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 71 + 0 = 72; signal = -vol = -41/50'
+- pos: 73
+  id: S032
+  vol: {fraction: 83/100, decimal: '0.83', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -83/100, decimal: '-0.83', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 72 + 0 = 73; signal = -vol = -83/100'
+- pos: 74
+  id: S002
+  vol: {fraction: 21/25, decimal: '0.84', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -21/25, decimal: '-0.84', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 73 + 0 = 74; signal = -vol = -21/25'
+- pos: 75
+  id: S073
+  vol: {fraction: 17/20, decimal: '0.85', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -17/20, decimal: '-0.85', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 74 + 0 = 75; signal = -vol = -17/20'
+- pos: 76
+  id: S043
+  vol: {fraction: 43/50, decimal: '0.86', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -43/50, decimal: '-0.86', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 75 + 0 = 76; signal = -vol = -43/50'
+- pos: 77
+  id: S013
+  vol: {fraction: 87/100, decimal: '0.87', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -87/100, decimal: '-0.87', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 76 + 0 = 77; signal = -vol = -87/100'
+- pos: 78
+  id: S084
+  vol: {fraction: 22/25, decimal: '0.88', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -22/25, decimal: '-0.88', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 77 + 0 = 78; signal = -vol = -22/25'
+- pos: 79
+  id: S054
+  vol: {fraction: 89/100, decimal: '0.89', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -89/100, decimal: '-0.89', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 78 + 0 = 79; signal = -vol = -89/100'
+- pos: 80
+  id: S024
+  vol: {fraction: 91/100, decimal: '0.91', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -91/100, decimal: '-0.91', decimal_is_exact: true}
+  leg: middle
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 79 + 0 = 80; signal = -vol = -91/100'
+- pos: 81
+  id: S065
+  vol: {fraction: 91/100, decimal: '0.91', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -91/100, decimal: '-0.91', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 79 + 1 = 81; signal = -vol = -91/100'
+- pos: 82
+  id: S095
+  vol: {fraction: 91/100, decimal: '0.91', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -91/100, decimal: '-0.91', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 79 + 2 = 82; signal = -vol = -91/100'
+- pos: 83
+  id: S035
+  vol: {fraction: 93/100, decimal: '0.93', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -93/100, decimal: '-0.93', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 82 + 0 = 83; signal = -vol = -93/100'
+- pos: 84
+  id: S005
+  vol: {fraction: 47/50, decimal: '0.94', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -47/50, decimal: '-0.94', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 83 + 0 = 84; signal = -vol = -47/50'
+- pos: 85
+  id: S076
+  vol: {fraction: 19/20, decimal: '0.95', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -19/20, decimal: '-0.95', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 84 + 0 = 85; signal = -vol = -19/20'
+- pos: 86
+  id: S046
+  vol: {fraction: 24/25, decimal: '0.96', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -24/25, decimal: '-0.96', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 85 + 0 = 86; signal = -vol = -24/25'
+- pos: 87
+  id: S016
+  vol: {fraction: 97/100, decimal: '0.97', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -97/100, decimal: '-0.97', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 86 + 0 = 87; signal = -vol = -97/100'
+- pos: 88
+  id: S087
+  vol: {fraction: 49/50, decimal: '0.98', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -49/50, decimal: '-0.98', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 87 + 0 = 88; signal = -vol = -49/50'
+- pos: 89
+  id: S057
+  vol: {fraction: 99/100, decimal: '0.99', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -99/100, decimal: '-0.99', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 88 + 0 = 89; signal = -vol = -99/100'
+- pos: 90
+  id: S027
+  vol: {fraction: '1', decimal: '1', decimal_is_exact: true}
+  signal_negative_vol: {fraction: '-1', decimal: '-1', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 89 + 0 = 90; signal = -vol = -1'
+- pos: 91
+  id: S098
+  vol: {fraction: 101/100, decimal: '1.01', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -101/100, decimal: '-1.01', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 90 + 0 = 91; signal = -vol = -101/100'
+- pos: 92
+  id: S068
+  vol: {fraction: 51/50, decimal: '1.02', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -51/50, decimal: '-1.02', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 91 + 0 = 92; signal = -vol = -51/50'
+- pos: 93
+  id: S038
+  vol: {fraction: 103/100, decimal: '1.03', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -103/100, decimal: '-1.03', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 92 + 0 = 93; signal = -vol = -103/100'
+- pos: 94
+  id: S008
+  vol: {fraction: 26/25, decimal: '1.04', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -26/25, decimal: '-1.04', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 93 + 0 = 94; signal = -vol = -26/25'
+- pos: 95
+  id: S079
+  vol: {fraction: 21/20, decimal: '1.05', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -21/20, decimal: '-1.05', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 94 + 0 = 95; signal = -vol = -21/20'
+- pos: 96
+  id: S049
+  vol: {fraction: 53/50, decimal: '1.06', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -53/50, decimal: '-1.06', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 95 + 0 = 96; signal = -vol = -53/50'
+- pos: 97
+  id: S019
+  vol: {fraction: 107/100, decimal: '1.07', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -107/100, decimal: '-1.07', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 96 + 0 = 97; signal = -vol = -107/100'
+- pos: 98
+  id: S090
+  vol: {fraction: 27/25, decimal: '1.08', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -27/25, decimal: '-1.08', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 97 + 0 = 98; signal = -vol = -27/25'
+- pos: 99
+  id: S060
+  vol: {fraction: 109/100, decimal: '1.09', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -109/100, decimal: '-1.09', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 98 + 0 = 99; signal = -vol = -109/100'
+- pos: 100
+  id: S030
+  vol: {fraction: 11/10, decimal: '1.1', decimal_is_exact: true}
+  signal_negative_vol: {fraction: -11/10, decimal: '-1.1', decimal_is_exact: true}
+  leg: short_high_vol
+  derivation: 'pos = 1 + #(smaller vol) + #(equal vol with smaller id) = 1 + 99 + 0 = 100; signal = -vol = -11/10'
+tie_groups:
+- vol: {fraction: 3/20, decimal: '0.15', decimal_is_exact: true}
+  ids: [S022, S052]
+  positions: [5, 6]
+  straddles_long_boundary: false
+  straddles_short_boundary: false
+  assignment: {S022: 5, S052: 6}
+  derivation: 'equal vol 3/20: ids ascending get consecutive positions 5..6 in id order'
+- vol: {fraction: 3/10, decimal: '0.3', decimal_is_exact: true}
+  ids: &id001 [S006, S036, S077]
+  positions: &id002 [19, 20, 21]
+  straddles_long_boundary: true
+  straddles_short_boundary: false
+  assignment: {S006: 19, S036: 20, S077: 21}
+  derivation: 'equal vol 3/10: ids ascending get consecutive positions 19..21 in id order'
+- vol: {fraction: 3/5, decimal: '0.6', decimal_is_exact: true}
+  ids: [S015, S086]
+  positions: [50, 51]
+  straddles_long_boundary: false
+  straddles_short_boundary: false
+  assignment: {S015: 50, S086: 51}
+  derivation: 'equal vol 3/5: ids ascending get consecutive positions 50..51 in id order'
+- vol: {fraction: 91/100, decimal: '0.91', decimal_is_exact: true}
+  ids: &id003 [S024, S065, S095]
+  positions: &id004 [80, 81, 82]
+  straddles_long_boundary: false
+  straddles_short_boundary: true
+  assignment: {S024: 80, S065: 81, S095: 82}
+  derivation: 'equal vol 91/100: ids ascending get consecutive positions 80..82 in id order'
+tie_resolution:
+  long_boundary_group_ids: *id001
+  long_boundary_group_positions: *id002
+  in_long_leg: [S006, S036]
+  out_of_long_leg: [S077]
+  short_boundary_group_ids: *id003
+  short_boundary_group_positions: *id004
+  out_of_short_leg: [S024]
+  in_short_leg: [S065, S095]
+  derivation: 'Equal vols (equal signals -vol) are ordered by ascending id (D33). Long boundary: the two smallest ids of the tie fill positions 19 and 20 (long), the largest id is position 21 (not long).
+    Short boundary: the smallest id is position 80 (middle), the two LARGEST ids are positions 81 and 82 (short).'
+expected:
+  long_low_vol_in_ranking_order: &id005 [S071, S041, S011, S082, S022, S052, S093, S063, S033, S003, S074, S044, S014, S085, S055, S025, S096, S066, S006, S036]
+  short_high_vol_in_ranking_order: &id006 [S065, S095, S035, S005, S076, S046, S016, S087, S057, S027, S098, S068, S038, S008, S079, S049, S019, S090, S060, S030]
+  k: 20
+  middle_count: 60
+  weights:
+    economic_factor_spread:
+      long_weight: {fraction: 1/20, decimal: '0.05', decimal_is_exact: true}
+      short_weight: {fraction: -1/20, decimal: '-0.05', decimal_is_exact: true}
+      gross_exposure: 2
+    funded_research_portfolio:
+      long_weight: {fraction: 1/40, decimal: '0.025', decimal_is_exact: true}
+      short_weight: {fraction: -1/40, decimal: '-0.025', decimal_is_exact: true}
+      gross_exposure: 1
+  derivation: N = 100 -> k = floor(0.2*100) = 20 (floor = round = ceil at N = 100). Order by signal = -vol descending, i.e. vol ascending, ties id ascending. Long leg = positions 1..20, short leg = positions
+    81..100 (the 20 highest vols; position 100 is the highest vol).
+availability_cases:
+- id: N100_available
+  universe_count: 103
+  eligible_count: 100
+  fraction_excluded: {fraction: 3/103, decimal: '0.0291262135922330', decimal_is_exact: false}
+  k_floor_0_2_N: 20
+  expected:
+    status: available
+    details: []
+    long_low_vol: *id005
+    short_high_vol: *id006
+    weights:
+      economic_factor_spread:
+        long_weight: {fraction: 1/20, decimal: '0.05', decimal_is_exact: true}
+        short_weight: {fraction: -1/20, decimal: '-0.05', decimal_is_exact: true}
+        gross_exposure: 2
+      funded_research_portfolio:
+        long_weight: {fraction: 1/40, decimal: '0.025', decimal_is_exact: true}
+        short_weight: {fraction: -1/40, decimal: '-0.025', decimal_is_exact: true}
+        gross_exposure: 1
+  derivation: 'U = 103 names in the security master, 3 excluded (S101..S103), N = 100 >= 100 and k = floor(0.2*100) = 20 >= 20: available. fraction_excluded = (103-100)/103 = 3/103 (P8 reused). Weights:
+    economic +-1/20 (gross 20*(1/20)*2 = 2), funded +-1/40 (gross 1).'
+- id: N99_unavailable_after_one_more_exclusion
+  universe_count: 103
+  eligible_count: 99
+  additional_excluded:
+  - id: S050
+    reason_code: no_trade
+    details: [BELOW_MIN_VALID_OBSERVATIONS]
+    valid_observation_count: 239
+  fraction_excluded: {fraction: 4/103, decimal: '0.0388349514563107', decimal_is_exact: false}
+  k_floor_0_2_N: 19
+  expected:
+    status: unavailable
+    reason_code: unknown
+    details: [BELOW_MIN_LEG_NAMES, BELOW_MIN_TOTAL_NAMES]
+    long_low_vol: null
+    short_high_vol: null
+    weights: null
+  derivation: 'S050 has 239 valid observations (excluded): N = 99 < 100 and k = floor(19.8) = 19 < 20: unavailable, detail codes sorted. No later-listed or lower-ranked name is added to reach 100 [G p.9].
+    fraction_excluded = 4/103.'
+mutation_references:
+  sign_flipped_rank_plus_vol:
+    long_leg_in_ranking_order: [S030, S060, S090, S019, S049, S079, S008, S038, S068, S098, S027, S057, S087, S016, S046, S076, S005, S035, S024, S065]
+    short_leg_in_ranking_order: [S036, S077, S066, S096, S025, S055, S085, S014, S044, S074, S003, S033, S063, S093, S022, S052, S082, S011, S041, S071]
+    derivation: 'ranking +vol (high risk long): long = the 20 highest vols, short = the 20 lowest; legs swapped relative to the expected'
+  ties_by_id_descending:
+    long_leg_in_ranking_order: [S071, S041, S011, S082, S052, S022, S093, S063, S033, S003, S074, S044, S014, S085, S055, S025, S096, S066, S077, S036]
+    short_leg_in_ranking_order: [S065, S024, S035, S005, S076, S046, S016, S087, S057, S027, S098, S068, S038, S008, S079, S049, S019, S090, S060, S030]
+    derivation: 'id descending inside ties: at the long boundary the SMALLEST id of the tie is the one left out (largest two enter); at the short boundary the LARGEST id of the tie stays out and the smallest
+      id enters the short leg'
+  short_leg_ranked_separately_from_the_bottom:
+    short_leg: [S030, S060, S090, S019, S049, S079, S008, S038, S068, S098, S027, S057, S087, S016, S046, S076, S005, S035, S024, S065]
+    derivation: 'short leg chosen as the 20 highest vols with ties broken by ascending id: the two SMALLEST ids of the short-boundary tie are taken instead of the two largest (D33 uses one global order)'
+  missing_vol_treated_as_zero:
+    universe_with_zero_vols: 103
+    k: 20
+    long_leg_in_ranking_order: [S101, S102, S103, S071, S041, S011, S082, S022, S052, S093, S063, S033, S003, S074, S044, S014, S085, S055, S025, S096]
+    short_leg_in_ranking_order: [S065, S095, S035, S005, S076, S046, S016, S087, S057, S027, S098, S068, S038, S008, S079, S049, S019, S090, S060, S030]
+    fraction_excluded_reported: {fraction: '0', decimal: '0', decimal_is_exact: true}
+    derivation: S101, S102, S103 given vol 0 enter the long leg at positions 1..3 (ids ascending among equal 0), pushing real names out; N = 103 -> k = floor(20.6) = 20. Missing must never be 0 [G p.7]

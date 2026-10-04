@@ -1,0 +1,255 @@
+# WP10 hand-calculated fixture (equity low-volatility signal).
+# Independent oracle: written by the fixture author from [G] and specs/wp10_conventions.md only. Fictional securities and
+# synthetic numbers. Do not edit values by hand: a fixture changes only through a documented re-derivation.
+# Schema: tests/fixtures/hand/wp10/SCHEMA.md   Conventions: specs/wp10_conventions.md
+# Every computed number is {fraction, decimal, decimal_is_exact} (exact value = fraction), or, where the value is a square root of a
+# rational, {exact_square, decimal (25 significant digits), decimal_is_exact: false}. Compare on the exact value / exact square.
+# CONDITIONAL ON SIGN-OFF: expected outputs depend on the PROPOSED DEFAULTS named in `conditional_on` and on max_gap_sessions
+# (sign-off item (b), UNRESOLVED). The values 2 and 5 used for max_gap_sessions are ILLUSTRATIVE, NOT project defaults.
+# Fixture 01: the vol definition on exact 252-session windows.
+schema_version: 1
+fixture: wp10/01_vol_definition
+guide_refs: [G p.8, G p.10]
+conventions_used: [L01, L02, L03, L07, L12]
+conditional_on: [P-L1 window = 252 return slots on 252 sessions ending at the formation close (253 closes), P-L3 valid return needs both closes genuine, 'P-L5 daily total return = (P_end,adj + D)/P_start,adj
+    - 1 with the dividend on the ex-date session', P-L6 sample variance with divisor n-1 over the VALID returns only]
+description: 'Vol definition on a full 252-session window: sample sd (divisor n-1) of daily total returns x sqrt(252). Three securities with periodic patterns; mean, SSD, variance, daily sd and annualised
+  vol are derived exactly; mutation references show population sd, sqrt(365), no annualisation, x252, zero-mean RMS, a 251-return window and dividend traps.'
+parameters: {max_gap_sessions: 5, max_gap_sessions_status: 'ILLUSTRATIVE ONLY, NOT a project default (sign-off item (b) UNRESOLVED); irrelevant here because no invalid slot exists', min_valid_observations: 240,
+  window_sessions: 252, annualisation_factor: sqrt(252)}
+calendar:
+  calendar: NYSE 2023-2024 sessions (weekday, minus the full-day closures below); no early-close effect on sessions
+  holidays_excluded_2023: ['2023-01-02', '2023-01-16', '2023-02-20', '2023-04-07', '2023-05-29', '2023-06-19', '2023-07-04', '2023-09-04', '2023-11-23', '2023-12-25']
+  holidays_excluded_2024: ['2024-01-01', '2024-01-15', '2024-02-19', '2024-03-29', '2024-05-27', '2024-06-19', '2024-07-04', '2024-09-02', '2024-11-28', '2024-12-25']
+  note: The verifier regenerates both lists from NYSE holiday rules (nth weekday, Easter, Saturday/Sunday observance). 2023 has 250 sessions.
+formations:
+- {id: F1, formation_close: '2024-01-31', anchor_session: '2023-01-30', first_session: '2023-01-31', last_session: '2024-01-31', session_count: 252, return_observation_slots: 252, anchor_index_j: 0, first_index_j: 1,
+  last_index_j: 252}
+- {id: F2, formation_close: '2024-02-29', anchor_session: '2023-02-28', first_session: '2023-03-01', last_session: '2024-02-29', session_count: 252, return_observation_slots: 252, anchor_index_j: 20, first_index_j: 21,
+  last_index_j: 272}
+formation_notes: 'F1 = last NYSE session of 2024-01 (holding month 2024-02), F2 = last NYSE session of 2024-02 (holding month 2024-03). Window of F1: anchor 2023-01-30 (j 0, supplies the previous close),
+  252 return slots on 2023-01-31..2024-01-31. The window of F2 is not used by this fixture (see 04).'
+sessions:
+  first_index_j: 0
+  last_index_j: 252
+  dates: ['2023-01-30', '2023-01-31', '2023-02-01', '2023-02-02', '2023-02-03', '2023-02-06', '2023-02-07', '2023-02-08', '2023-02-09', '2023-02-10', '2023-02-13', '2023-02-14', '2023-02-15', '2023-02-16',
+    '2023-02-17', '2023-02-21', '2023-02-22', '2023-02-23', '2023-02-24', '2023-02-27', '2023-02-28', '2023-03-01', '2023-03-02', '2023-03-03', '2023-03-06', '2023-03-07', '2023-03-08', '2023-03-09', '2023-03-10',
+    '2023-03-13', '2023-03-14', '2023-03-15', '2023-03-16', '2023-03-17', '2023-03-20', '2023-03-21', '2023-03-22', '2023-03-23', '2023-03-24', '2023-03-27', '2023-03-28', '2023-03-29', '2023-03-30', '2023-03-31',
+    '2023-04-03', '2023-04-04', '2023-04-05', '2023-04-06', '2023-04-10', '2023-04-11', '2023-04-12', '2023-04-13', '2023-04-14', '2023-04-17', '2023-04-18', '2023-04-19', '2023-04-20', '2023-04-21', '2023-04-24',
+    '2023-04-25', '2023-04-26', '2023-04-27', '2023-04-28', '2023-05-01', '2023-05-02', '2023-05-03', '2023-05-04', '2023-05-05', '2023-05-08', '2023-05-09', '2023-05-10', '2023-05-11', '2023-05-12', '2023-05-15',
+    '2023-05-16', '2023-05-17', '2023-05-18', '2023-05-19', '2023-05-22', '2023-05-23', '2023-05-24', '2023-05-25', '2023-05-26', '2023-05-30', '2023-05-31', '2023-06-01', '2023-06-02', '2023-06-05', '2023-06-06',
+    '2023-06-07', '2023-06-08', '2023-06-09', '2023-06-12', '2023-06-13', '2023-06-14', '2023-06-15', '2023-06-16', '2023-06-20', '2023-06-21', '2023-06-22', '2023-06-23', '2023-06-26', '2023-06-27', '2023-06-28',
+    '2023-06-29', '2023-06-30', '2023-07-03', '2023-07-05', '2023-07-06', '2023-07-07', '2023-07-10', '2023-07-11', '2023-07-12', '2023-07-13', '2023-07-14', '2023-07-17', '2023-07-18', '2023-07-19', '2023-07-20',
+    '2023-07-21', '2023-07-24', '2023-07-25', '2023-07-26', '2023-07-27', '2023-07-28', '2023-07-31', '2023-08-01', '2023-08-02', '2023-08-03', '2023-08-04', '2023-08-07', '2023-08-08', '2023-08-09', '2023-08-10',
+    '2023-08-11', '2023-08-14', '2023-08-15', '2023-08-16', '2023-08-17', '2023-08-18', '2023-08-21', '2023-08-22', '2023-08-23', '2023-08-24', '2023-08-25', '2023-08-28', '2023-08-29', '2023-08-30', '2023-08-31',
+    '2023-09-01', '2023-09-05', '2023-09-06', '2023-09-07', '2023-09-08', '2023-09-11', '2023-09-12', '2023-09-13', '2023-09-14', '2023-09-15', '2023-09-18', '2023-09-19', '2023-09-20', '2023-09-21', '2023-09-22',
+    '2023-09-25', '2023-09-26', '2023-09-27', '2023-09-28', '2023-09-29', '2023-10-02', '2023-10-03', '2023-10-04', '2023-10-05', '2023-10-06', '2023-10-09', '2023-10-10', '2023-10-11', '2023-10-12', '2023-10-13',
+    '2023-10-16', '2023-10-17', '2023-10-18', '2023-10-19', '2023-10-20', '2023-10-23', '2023-10-24', '2023-10-25', '2023-10-26', '2023-10-27', '2023-10-30', '2023-10-31', '2023-11-01', '2023-11-02', '2023-11-03',
+    '2023-11-06', '2023-11-07', '2023-11-08', '2023-11-09', '2023-11-10', '2023-11-13', '2023-11-14', '2023-11-15', '2023-11-16', '2023-11-17', '2023-11-20', '2023-11-21', '2023-11-22', '2023-11-24', '2023-11-27',
+    '2023-11-28', '2023-11-29', '2023-11-30', '2023-12-01', '2023-12-04', '2023-12-05', '2023-12-06', '2023-12-07', '2023-12-08', '2023-12-11', '2023-12-12', '2023-12-13', '2023-12-14', '2023-12-15', '2023-12-18',
+    '2023-12-19', '2023-12-20', '2023-12-21', '2023-12-22', '2023-12-26', '2023-12-27', '2023-12-28', '2023-12-29', '2024-01-02', '2024-01-03', '2024-01-04', '2024-01-05', '2024-01-08', '2024-01-09', '2024-01-10',
+    '2024-01-11', '2024-01-12', '2024-01-16', '2024-01-17', '2024-01-18', '2024-01-19', '2024-01-22', '2024-01-23', '2024-01-24', '2024-01-25', '2024-01-26', '2024-01-29', '2024-01-30', '2024-01-31']
+  index_note: index j = 0 is the anchor session 2023-01-30 of formation F1 (close of 2024-01-31 = j 252); j 272 = 2024-02-29 = formation F2
+flags_legend: . genuine bar; S stale (carried previous close, NOT a valid observation, reason no_trade); M missing (close null, reason in missing_reasons)
+daily_total_return_definition_cases:
+- id: DR1_plain
+  inputs: {prev_close_split_adjusted: 50, close_split_adjusted: 51, dividend: 0}
+  expected_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  derivation: (51 + 0)/50 - 1 = 1/50 = 0.02
+- id: DR2_dividend_on_ex_date
+  inputs: {prev_close_split_adjusted: 50, close_split_adjusted: 51, dividend: 1, ex_date_is_this_session: true}
+  expected_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  price_only_trap_return: {fraction: 1/50, decimal: '0.02', decimal_is_exact: true}
+  derivation: (P_end + D)/P_start - 1 = (51 + 1)/50 - 1 = 52/50 - 1 = 1/25 = 0.04 [G p.8]; the price-only trap gives 51/50 - 1 = 1/50 = 0.02
+- id: DR3_two_for_one_split
+  inputs: {raw_prev_close: 100, raw_close: 55, split_ratio_new_shares_per_old: 2, dividend: 0}
+  expected_return: {fraction: 1/10, decimal: '0.1', decimal_is_exact: true}
+  split_ignored_trap_return: {fraction: -9/20, decimal: '-0.45', decimal_is_exact: true}
+  derivation: 'split-adjust the previous close: 100/2 = 50 (same share basis as 55); return = 55/50 - 1 = 1/10 = 0.10; the trap that ignores the split gives 55/100 - 1 = -9/20 = -0.45'
+- id: DR4_vendor_adjusted_series_used_alone
+  inputs: {price_basis: dividend_adjusted, adj_prev_close: 50, adj_close: 52, explicit_dividend: null}
+  expected_return: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+  derivation: 'a verified vendor total-return/adjusted series is used ALONE [G p.8]: 52/50 - 1 = 1/25 = 0.04; no dividend is added'
+- id: DR5_adjusted_series_plus_dividend_rejected
+  inputs: {price_basis: dividend_adjusted, adj_prev_close: 50, adj_close: 52, explicit_dividend: 1}
+  expected_rejection:
+    error_code: DOUBLE_COUNTED_DIVIDEND
+    events: []
+  wrong_value_if_not_rejected: {fraction: 3/50, decimal: '0.06', decimal_is_exact: true}
+  derivation: '[G p.8] ''Never use a dividend-adjusted return and add the same dividend again'': whole run rejected (same code as WP3 C08). The trap value would be (52 + 1)/50 - 1 = 3/50 = 0.06 (double-counted)'
+securities:
+- id: S001
+  description: 'Alternating pattern: closes 100,110,100,110,... so returns alternate +1/10 and -1/11 (126 each in the window)'
+  first_index_j: 0
+  closes: [100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100]
+  flags: '.............................................................................................................................................................................................................................................................'
+  missing_reasons: {}
+  dividends_per_share_split_adjusted: {}
+  terminal_events: []
+  expected:
+    status: eligible
+    reason_code: null
+    details: []
+    valid_observation_count: 252
+    mean: {fraction: 1/220, decimal: '0.00454545454545455', decimal_is_exact: false}
+    sum_squared_deviations: {fraction: 27783/12100, decimal: '2.29611570247934', decimal_is_exact: false}
+    variance_sample_n_minus_1: {fraction: 27783/3037100, decimal: '0.00914787132461888', decimal_is_exact: false}
+    daily_sd: {exact_square: 27783/3037100, decimal: '0.09564450493686963432193737', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    annualised_variance: {fraction: 1750329/759275, decimal: '2.30526357380396', decimal_is_exact: false}
+    vol: {exact_square: 1750329/759275, decimal: '1.518309445997079253772781', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN: sqrt
+        of the exact square, rounded to 25 significant digits'}
+    signal_negative_vol: {exact_square: 1750329/759275, sign: negative, decimal: '-1.518309445997079253772781', decimal_is_exact: false, decimal_significant_digits: 25}
+    derivation: 'no invalid slot (all 253 closes genuine, none stale or missing): 252 valid >= 240, longest gap 0. valid returns by value: 126 x (-1/11) + 126 x (1/10); n = 252; sum = 126*(-1/11) + 126*(1/10)
+      = 63/55; mean = sum/n = 1/220; SSD = sum count*(value-mean)^2 = 126*(-21/220)^2 + 126*(21/220)^2 = 27783/12100; sample variance = SSD/(n-1) = 27783/12100/251 = 27783/3037100; annualised variance =
+      252*variance = 1750329/759275; vol = sqrt(annualised variance) = daily sd x sqrt(252)'
+  wrong_values_mutation_references:
+  - name: population_sd_divisor_n
+    wrong_vol: {exact_square: 27783/12100, decimal: '1.515293932700629156378198', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: 'divide SSD by n instead of n-1: variance = 27783/12100/252 = 441/48400; x252 = 27783/12100; wrong vol = sqrt of that'
+  - name: annualise_with_sqrt_365
+    wrong_vol: {exact_square: 2028159/607420, decimal: '1.827285701111320781671999', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: sample variance 27783/3037100 x 365 = 2028159/607420; wrong vol = sqrt of that (calendar-day annualisation instead of sqrt(252))
+  - name: no_annualisation_daily_sd
+    wrong_vol: {exact_square: 27783/3037100, decimal: '0.09564450493686963432193737', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: daily sd = sqrt(sample variance) = sqrt(27783/3037100); sqrt(252) not applied
+  - name: multiply_by_252_instead_of_sqrt_252
+    wrong_vol: {exact_square: 441082908/759275, decimal: '24.10241524409114784912822', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: 'daily sd x 252 (not sqrt(252)): square = 252^2 x 27783/3037100 = 441082908/759275'
+  - name: zero_mean_rms_denominator_n_minus_1
+    wrong_vol: {exact_square: 1754298/759275, decimal: '1.520029910510512645926416', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: 'mean not subtracted: sum of squares 13923/6050/251 x 252 = 1754298/759275; wrong vol = sqrt of that'
+  mutation_not_distinguishable_on_this_series:
+  - {name: window_of_251_returns_oldest_dropped, reason: 'exact algebra: the two-point series (equal up/down counts) gives the identical annualised variance 63*(a-b)^2*252/251 with n = 251 and counts 125/126
+      (125*126/250 = 63), so this mutation cannot be detected here; it is detected on S002'}
+- id: S002
+  description: 'Period-4 pattern: closes 100,120,100,80,100,... so returns cycle +1/5, -1/6, -1/5, +1/4 (63 each)'
+  first_index_j: 0
+  closes: [100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100,
+    120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100,
+    80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100,
+    120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100,
+    80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100,
+    120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100, 80, 100, 120, 100,
+    80, 100]
+  flags: '.............................................................................................................................................................................................................................................................'
+  missing_reasons: {}
+  dividends_per_share_split_adjusted: {}
+  terminal_events: []
+  expected:
+    status: eligible
+    reason_code: null
+    details: []
+    valid_observation_count: 252
+    mean: {fraction: 1/48, decimal: '0.0208333333333333', decimal_is_exact: false}
+    sum_squared_deviations: {fraction: 16989/1600, decimal: '10.618125', decimal_is_exact: true}
+    variance_sample_n_minus_1: {fraction: 16989/401600, decimal: '0.0423032868525896', decimal_is_exact: false}
+    daily_sd: {exact_square: 16989/401600, decimal: '0.2056776284688970285441023', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    annualised_variance: {fraction: 1070307/100400, decimal: '10.6604282868526', decimal_is_exact: false}
+    vol: {exact_square: 1070307/100400, decimal: '3.265031131069440452822047', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN: sqrt
+        of the exact square, rounded to 25 significant digits'}
+    signal_negative_vol: {exact_square: 1070307/100400, sign: negative, decimal: '-3.265031131069440452822047', decimal_is_exact: false, decimal_significant_digits: 25}
+    derivation: 'no invalid slot (all 253 closes genuine, none stale or missing): 252 valid >= 240, longest gap 0. valid returns by value: 63 x (-1/5) + 63 x (-1/6) + 63 x (1/5) + 63 x (1/4); n = 252; sum
+      = 63*(-1/5) + 63*(-1/6) + 63*(1/5) + 63*(1/4) = 21/4; mean = sum/n = 1/48; SSD = sum count*(value-mean)^2 = 63*(-53/240)^2 + 63*(-3/16)^2 + 63*(43/240)^2 + 63*(11/48)^2 = 16989/1600; sample variance
+      = SSD/(n-1) = 16989/1600/251 = 16989/401600; annualised variance = 252*variance = 1070307/100400; vol = sqrt(annualised variance) = daily sd x sqrt(252)'
+  wrong_values_mutation_references:
+  - name: population_sd_divisor_n
+    wrong_vol: {exact_square: 16989/1600, decimal: '3.258546455093129403458409', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN: sqrt
+        of the exact square, rounded to 25 significant digits'}
+    derivation: 'divide SSD by n instead of n-1: variance = 16989/1600/252 = 809/19200; x252 = 16989/1600; wrong vol = sqrt of that'
+  - name: annualise_with_sqrt_365
+    wrong_vol: {exact_square: 1240197/80320, decimal: '3.929465574501858277287215', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: sample variance 16989/401600 x 365 = 1240197/80320; wrong vol = sqrt of that (calendar-day annualisation instead of sqrt(252))
+  - name: no_annualisation_daily_sd
+    wrong_vol: {exact_square: 16989/401600, decimal: '0.2056776284688970285441023', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: daily sd = sqrt(sample variance) = sqrt(16989/401600); sqrt(252) not applied
+  - name: multiply_by_252_instead_of_sqrt_252
+    wrong_vol: {exact_square: 67429341/25100, decimal: '51.83076237416205119311379', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: 'daily sd x 252 (not sqrt(252)): square = 252^2 x 16989/401600 = 67429341/25100'
+  - name: zero_mean_rms_denominator_n_minus_1
+    wrong_vol: {exact_square: 270333/25100, decimal: '3.281804236060509017396408', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: 'mean not subtracted: sum of squares 4291/400/251 x 252 = 270333/25100; wrong vol = sqrt of that'
+  - name: window_of_251_returns_oldest_dropped
+    wrong_vol: {exact_square: 8369739/784375, decimal: '3.266585921976853575922524', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: 'oldest return (session 2023-01-31) dropped: n = 251; sum = 101/20; SSD = 132853/12550; variance = 132853/3137500; x252 = 8369739/784375'
+- id: S003
+  description: 'Alternating pattern as S001 plus a cash dividend of 1 per share going ex on 2023-06-23 (index j 100): the total return that day is (100+1)/110-1 = -9/110 instead of -1/11'
+  first_index_j: 0
+  closes: [100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100,
+    110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100, 110, 100]
+  flags: '.............................................................................................................................................................................................................................................................'
+  missing_reasons: {}
+  dividends_per_share_split_adjusted: {'2023-06-23': 1}
+  terminal_events: []
+  expected:
+    status: eligible
+    reason_code: null
+    details: []
+    valid_observation_count: 252
+    mean: {fraction: 127/27720, decimal: '0.00458152958152958', decimal_is_exact: false}
+    sum_squared_deviations: {fraction: 25441/11088, decimal: '2.29446248196248', decimal_is_exact: false}
+    variance_sample_n_minus_1: {fraction: 25441/2783088, decimal: '0.00914128478869515', decimal_is_exact: false}
+    daily_sd: {exact_square: 25441/2783088, decimal: '0.09561006635650425727030158', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    annualised_variance: {fraction: 25441/11044, decimal: '2.30360376675118', decimal_is_exact: false}
+    vol: {exact_square: 25441/11044, decimal: '1.517762750482161856163082', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN: sqrt of
+        the exact square, rounded to 25 significant digits'}
+    signal_negative_vol: {exact_square: 25441/11044, sign: negative, decimal: '-1.517762750482161856163082', decimal_is_exact: false, decimal_significant_digits: 25}
+    derivation: 'no invalid slot (all 253 closes genuine, none stale or missing): 252 valid >= 240, longest gap 0. valid returns by value: 125 x (-1/11) + 1 x (-9/110) + 126 x (1/10); n = 252; sum = 125*(-1/11)
+      + 1*(-9/110) + 126*(1/10) = 127/110; mean = sum/n = 127/27720; SSD = sum count*(value-mean)^2 = 125*(-2647/27720)^2 + 1*(-479/5544)^2 + 126*(529/5544)^2 = 25441/11088; sample variance = SSD/(n-1)
+      = 25441/11088/251 = 25441/2783088; annualised variance = 252*variance = 25441/11044; vol = sqrt(annualised variance) = daily sd x sqrt(252)'
+  wrong_values_mutation_references:
+  - name: population_sd_divisor_n
+    wrong_vol: {exact_square: 25441/11088, decimal: '1.514748322977279933084120', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: 'divide SSD by n instead of n-1: variance = 25441/11088/252 = 25441/2794176; x252 = 25441/11088; wrong vol = sqrt of that'
+  - name: annualise_with_sqrt_365
+    wrong_vol: {exact_square: 9285965/2783088, decimal: '1.826627752957270916714509', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: sample variance 25441/2783088 x 365 = 9285965/2783088; wrong vol = sqrt of that (calendar-day annualisation instead of sqrt(252))
+  - name: no_annualisation_daily_sd
+    wrong_vol: {exact_square: 25441/2783088, decimal: '0.09561006635650425727030158', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: daily sd = sqrt(sample variance) = sqrt(25441/2783088); sqrt(252) not applied
+  - name: multiply_by_252_instead_of_sqrt_252
+    wrong_vol: {exact_square: 1602783/2761, decimal: '24.09373672183907283211600', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: 'daily sd x 252 (not sqrt(252)): square = 252^2 x 25441/2783088 = 1602783/2761'
+  - name: zero_mean_rms_denominator_n_minus_1
+    wrong_vol: {exact_square: 1753101/759275, decimal: '1.519511245415725346995804', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: 'mean not subtracted: sum of squares 27827/12100/251 x 252 = 1753101/759275; wrong vol = sqrt of that'
+  - name: window_of_251_returns_oldest_dropped
+    wrong_vol: {exact_square: 1749069/759275, decimal: '1.517762858951504202446827', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: 'oldest return (session 2023-01-31) dropped: n = 251; sum = 58/55; SSD = 138815/60742; variance = 27763/3037100; x252 = 1749069/759275'
+  - name: dividend_dropped_price_only_return
+    wrong_vol: {exact_square: 1750329/759275, decimal: '1.518309445997079253772781', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: 'return on 2023-06-23 taken as 100/110-1 = -1/11 (dividend ignored): the series equals S001''s, annualised variance 1750329/759275'
+  - name: dividend_counted_twice
+    wrong_vol: {exact_square: 1747934/759275, decimal: '1.517270328239036922531940', decimal_is_exact: false, decimal_significant_digits: 25, computed_with: 'decimal context precision 60, ROUND_HALF_EVEN:
+        sqrt of the exact square, rounded to 25 significant digits'}
+    derivation: 'return on 2023-06-23 taken as (100+1+1)/110-1 = -4/55 (dividend added to a series that already contains it): annualised variance 1747934/759275'
