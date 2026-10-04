@@ -1,5 +1,5 @@
 # AI Quant Phase 0A. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test fixtures acquire audit gate-a
+.PHONY: check lint format-check typecheck test fixtures acquire acquire-benchmarks audit gate-a
 
 check: lint format-check typecheck test
 
@@ -24,9 +24,16 @@ fixtures:
 	uv run pytest -q tests/integration/test_wp3_fixtures.py tests/unit/engine
 	uv run python -m aiquant.engine.fixture_report
 
+# WP5: frozen public benchmarks (French, OSAP, JKP) into data/raw (gitignored) with the registry
+# at data/registry.sqlite. The identifying User-Agent must be supplied by the operator, e.g.
+#   AIQUANT_USER_AGENT="aiquant-phase0a (research; contact: <you>)" make acquire-benchmarks
+acquire-benchmarks:
+	@test -n "$$AIQUANT_USER_AGENT" || { echo "set AIQUANT_USER_AGENT to an identifying string"; exit 2; }
+	uv run python -m aiquant.adapters.acquire_benchmarks
+
 # The targets below are deliberate stubs: they exit 2 and never fake success.
 acquire:
-	@echo "not implemented yet: WP4/WP5 (SimFin and public-benchmark acquisition)"; exit 2
+	@echo "not implemented yet: WP4 (SimFin acquisition); public benchmarks: make acquire-benchmarks"; exit 2
 
 audit:
 	@echo "not implemented yet: WP4 (acquisition audit)"; exit 2

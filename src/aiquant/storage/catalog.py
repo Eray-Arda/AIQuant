@@ -23,7 +23,12 @@ from typing import Final, Literal, Self
 import duckdb
 
 from aiquant.registry.sqlite_events import Registry, canonical_json
-from aiquant.storage.errors import ChecksumMismatchError, StaleCacheError, UnresolvedTableError
+from aiquant.storage.errors import (
+    CacheCorruptError,
+    ChecksumMismatchError,
+    StaleCacheError,
+    UnresolvedTableError,
+)
 from aiquant.storage.release import DEFAULT_NORMALIZED_ROOT
 from aiquant.storage.snapshot import sha256_file
 
@@ -49,11 +54,25 @@ TableKind = Literal["snapshot", "release"]
 
 @dataclass(frozen=True)
 class ResolvedTable:
-    """One logical table name bound to an exact snapshot or release ID."""
+    """One logical table name bound to an exact snapshot or release ID.
+
+    Raises:
+        ValueError: on an invalid logical name, an unknown kind or a blank resolved ID.
+    """
 
     logical_name: str
     kind: TableKind
     resolved_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.logical_name, str) or not _LOGICAL_NAME_RE.fullmatch(
+            self.logical_name
+        ):
+            raise ValueError(f"invalid logical table name {self.logical_name!r}")
+        if self.kind not in ("snapshot", "release"):
+            raise ValueError(f"unknown table kind {self.kind!r}")
+        if not isinstance(self.resolved_id, str) or not self.resolved_id.strip():
+            raise ValueError("resolved_id must be a non-empty string")
 
 
 @dataclass(frozen=True)
@@ -121,11 +140,15 @@ class RunManifest:
             kind = item["kind"]
             if kind not in ("snapshot", "release"):
                 raise ValueError(f"unknown table kind {kind!r}")
+            if not isinstance(item["logical_name"], str) or not isinstance(
+                item["resolved_id"], str
+            ):
+                raise ValueError("run manifest logical_name and resolved_id must be strings")
             tables.append(
                 ResolvedTable(
-                    logical_name=str(item["logical_name"]),
+                    logical_name=item["logical_name"],
                     kind=kind,
-                    resolved_id=str(item["resolved_id"]),
+                    resolved_id=item["resolved_id"],
                 )
             )
         return cls(tuple(tables))
@@ -338,6 +361,7 @@ class DerivedCache:
         """Return the cached payload, ``None`` on a miss.
 
         Raises:
+            CacheCorruptError: ``entry.json`` is unreadable or structurally invalid.
             StaleCacheError: the entry was stored under a different key (no data returned).
             ChecksumMismatchError: the payload no longer matches its recorded hash.
         """
@@ -345,8 +369,17 @@ class DerivedCache:
         entry_path = directory / "entry.json"
         if not entry_path.is_file():
             return None
-        entry = json.loads(entry_path.read_text(encoding="utf-8"))
-        stored_key = str(entry["key"])
+        try:
+            entry = json.loads(entry_path.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as exc:  # JSONDecodeError/UnicodeDecodeError are ValueErrors
+            raise CacheCorruptError(f"cache entry {entry_path} is unreadable: {exc}") from exc
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("key"), str)
+            or not isinstance(entry.get("sha256"), str)
+        ):
+            raise CacheCorruptError(f"cache entry {entry_path} lacks a string 'key' and 'sha256'")
+        stored_key = entry["key"]
         if stored_key != key:
             raise StaleCacheError(
                 f"cache {name!r} was stored under key {stored_key}, requested key {key}; "

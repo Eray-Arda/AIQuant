@@ -52,6 +52,7 @@ def _publish(registry: Registry, tmp_path: Path, **overrides: Any) -> Any:
         "code_commit": COMMIT,
         "published_at_utc": PUBLISHED_AT,
         "normalized_root": tmp_path / "normalized",
+        "raw_root": tmp_path / "raw",
         "schema_check": PASS,
         "duplicate_reconciliation": PASS,
     }
@@ -110,7 +111,9 @@ def test_blocked_when_a_check_failed_or_report_missing_on_disk_or_empty(
     registry: Registry, tmp_path: Path, snapshot_id: str, parquet: Path, coverage: Path
 ) -> None:
     common: dict[str, Any] = {"parquet_files": [parquet], "input_snapshot_ids": [snapshot_id]}
-    failed = CheckResult(passed=False, summary="3 duplicate keys unresolved")
+    failed = CheckResult(
+        passed=False, summary="3 duplicate keys unresolved", details={"duplicates": 3}
+    )
     with pytest.raises(ReleaseBlockedError, match="schema check did not pass"):
         _publish(registry, tmp_path, coverage_report_path=coverage, schema_check=failed, **common)
     with pytest.raises(ReleaseBlockedError, match="duplicate-key reconciliation did not pass"):

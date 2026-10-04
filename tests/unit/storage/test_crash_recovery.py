@@ -81,13 +81,22 @@ def test_orphan_manifest_is_adopted_by_the_next_ingest_of_the_same_bytes(
     orphan_manifest = (directory / MANIFEST_NAME).read_bytes()
     orphan_data = (directory / "prices.csv").read_bytes()
 
-    # Retry with *different* provenance arguments: the surviving manifest wins.
-    recovered = _ingest(
-        store, fetched_at_utc=RETRY_LATER, url="https://retry.invalid/other", coverage_note="later"
-    )
+    # A retry with *different* provenance arguments is refused, naming every differing field.
+    with pytest.raises(SnapshotIntegrityError, match=r"fields \['coverage', 'fetched_at', 'url'\]"):
+        _ingest(
+            store,
+            fetched_at_utc=RETRY_LATER,
+            url="https://retry.invalid/other",
+            coverage_note="later",
+        )
+    assert store.registry.get_snapshot(snapshot_id) is None
+    assert (directory / MANIFEST_NAME).read_bytes() == orphan_manifest
+
+    # A retry that agrees on every supplied field adopts the surviving manifest.
+    recovered = _ingest(store)
 
     assert recovered.snapshot_id == snapshot_id
-    assert recovered.fetched_at == "2026-10-04T09:30:00.000000Z"  # the original, not RETRY_LATER
+    assert recovered.fetched_at == "2026-10-04T09:30:00.000000Z"
     assert recovered.url == "https://example.invalid/data.csv"
     assert recovered.coverage == "not yet measured"
     assert recovered.to_manifest_json().encode() == orphan_manifest  # byte-identical adoption
@@ -105,10 +114,23 @@ def test_orphan_manifest_is_adopted_by_the_next_ingest_of_the_same_bytes(
 def test_orphan_adoption_preserves_the_original_row_count_even_if_the_retry_differs(
     store: SnapshotStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    snapshot_id = _crash_during_registration(store, monkeypatch)
-    recovered = _ingest(store)  # automatic count again
+    snapshot_id = _crash_during_registration(store, monkeypatch, row_count=3)
+    recovered = _ingest(store)  # the retry supplies no count: the adopted record's count stands
     assert recovered.row_count == 3
+    assert recovered.row_count_basis == "caller_supplied"
     assert store.registry.get_snapshot(snapshot_id).row_count == 3  # type: ignore[union-attr]
+    (event,) = store.registry.events("source_snapshot", snapshot_id)
+    assert event.payload["row_count_basis"] == "caller_supplied"
+
+
+def test_orphan_adoption_refuses_a_conflicting_explicit_row_count(
+    store: SnapshotStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    snapshot_id = _crash_during_registration(store, monkeypatch, row_count=3)
+    with pytest.raises(SnapshotIntegrityError, match=r"fields \['row_count'\]"):
+        _ingest(store, row_count=4)
+    assert store.registry.get_snapshot(snapshot_id) is None
+    assert _ingest(store, row_count=3).row_count == 3  # the same explicit count is fine
 
 
 def test_crash_after_data_file_before_manifest_is_completed_with_the_new_arguments(
@@ -193,7 +215,7 @@ def test_orphan_manifest_that_disagrees_on_byte_size_is_refused(
     data["byte_size"] = data["byte_size"] + 1
     manifest.chmod(0o644)
     manifest.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n")
-    with pytest.raises(SnapshotIntegrityError, match="disagrees on byte_size"):
+    with pytest.raises(SnapshotIntegrityError, match=r"fields \['byte_size'\]"):
         _ingest(store)
     assert store.registry.get_snapshot(snapshot_id) is None
     assert store.registry.events() == []
@@ -235,14 +257,15 @@ def test_orphan_manifest_with_a_changed_provider_hash_pair_is_refused(
         sha256="ab" * 32,
         byte_size=len(CSV),
         row_count=3,
+        row_count_basis="caller_supplied",
         schema_version="v",
         license_note="l",
         coverage="c",
-        adapter_commit="a",
+        adapter_commit="a" * 40,
     )
     manifest.chmod(0o644)
     manifest.write_text(forged.to_manifest_json())
-    with pytest.raises(SnapshotIntegrityError, match="disagrees on snapshot_id"):
+    with pytest.raises(SnapshotIntegrityError, match=r"fields \[.*'snapshot_id'.*\]"):
         _ingest(store)
     assert store.registry.get_snapshot(snapshot_id) is None
 
@@ -298,7 +321,8 @@ _INGEST_CRASH_SCRIPT = textwrap.dedent(
         "simfin", b"a,b\\n1,2\\n3,4\\n5,6\\n", original_filename="prices.csv",
         url="https://example.invalid/data.csv",
         fetched_at_utc=datetime(2026, 10, 4, 9, 30, tzinfo=UTC),
-        schema_version="test-v1", license_note="test data", adapter_commit="0" * 40,
+        schema_version="test-v1", license_note="test data, not redistributable",
+        adapter_commit="0123456789abcdef0123456789abcdef01234567",
         coverage_note="not yet measured",
     )
     """
@@ -336,7 +360,7 @@ def test_hard_crash_during_ingest_is_recoverable_by_rerunning(tmp_path: Path) ->
 # Releases
 # ---------------------------------------------------------------------------------------------
 
-PASS = CheckResult(passed=True, summary="ok")
+PASS = CheckResult(passed=True, summary="ok", details={"rows": 3})
 PUBLISHED_AT = datetime(2026, 10, 4, 11, 0, 0, tzinfo=UTC)
 
 
@@ -359,6 +383,7 @@ def release_kwargs(store: SnapshotStore, tmp_path: Path) -> dict[str, Any]:
         "code_commit": COMMIT,
         "published_at_utc": PUBLISHED_AT,
         "normalized_root": tmp_path / "normalized",
+        "raw_root": tmp_path / "raw",
     }
 
 
@@ -471,12 +496,13 @@ _RELEASE_CRASH_SCRIPT = textwrap.dedent(
         version="v1",
         parquet_files=[work / "part-0.parquet"],
         input_snapshot_ids=[sys.argv[2]],
-        schema_check=CheckResult(passed=True, summary="ok"),
-        duplicate_reconciliation=CheckResult(passed=True, summary="ok"),
+        schema_check=CheckResult(passed=True, summary="ok", details={"rows": 3}),
+        duplicate_reconciliation=CheckResult(passed=True, summary="ok", details={"rows": 3}),
         coverage_report_path=work / "coverage.txt",
         code_commit="0" * 40,
         published_at_utc=datetime(2026, 10, 4, 11, tzinfo=UTC),
         normalized_root=root / "normalized",
+        raw_root=root / "raw",
     )
     """
 )
@@ -525,6 +551,7 @@ def test_hard_crash_between_rename_and_commit_leaves_a_visible_orphan_not_a_sile
             "code_commit": COMMIT,
             "published_at_utc": PUBLISHED_AT,
             "normalized_root": tmp_path / "normalized",
+            "raw_root": tmp_path / "raw",
         }
         with pytest.raises(ReleaseVersionExistsError):
             publish_release(reopened, **kwargs)  # visible, needs a human

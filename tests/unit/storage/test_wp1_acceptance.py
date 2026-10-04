@@ -44,7 +44,7 @@ from aiquant.storage.snapshot import SnapshotStore, write_once
 from .conftest import COMMIT, FETCHED_AT, ingest_kwargs
 
 CSV = b"a,b\n1,2\n3,4\n5,6\n"
-PASS = CheckResult(passed=True, summary="ok")
+PASS = CheckResult(passed=True, summary="ok", details={"rows": 3})
 PUBLISHED_AT = datetime(2026, 10, 4, 11, 0, 0, tzinfo=UTC)
 
 
@@ -157,6 +157,7 @@ def test_plan_overwrite_attempts_raise_publishing_an_existing_release_version(
         "duplicate_reconciliation": PASS, "coverage_report_path": coverage,
         "code_commit": COMMIT, "published_at_utc": PUBLISHED_AT,
         "normalized_root": tmp_path / "normalized",
+        "raw_root": tmp_path / "raw",
     }  # fmt: skip
     publish_release(registry, **kwargs)
     before = _tree(tmp_path / "normalized")
@@ -422,6 +423,7 @@ def _good_kwargs(tmp_path: Path, snapshot_id: str, parquet: Path, coverage: Path
         "code_commit": COMMIT,
         "published_at_utc": PUBLISHED_AT,
         "normalized_root": tmp_path / "normalized",
+        "raw_root": tmp_path / "raw",
     }
 
 
@@ -487,7 +489,9 @@ def test_plan_release_blocked_when_schema_check_failed(
     registry: Registry, tmp_path: Path, snapshot_id: str, parquet: Path, coverage: Path
 ) -> None:
     kwargs = _good_kwargs(tmp_path, snapshot_id, parquet, coverage)
-    kwargs["schema_check"] = CheckResult(passed=False, summary="column close has type str")
+    kwargs["schema_check"] = CheckResult(
+        passed=False, summary="column close has type str", details={"bad_columns": 1}
+    )
     with pytest.raises(ReleaseBlockedError) as info:
         publish_release(registry, **kwargs)
     message = str(info.value)
@@ -560,8 +564,10 @@ def test_plan_release_blocked_lists_all_problems_together(
 ) -> None:
     kwargs = _good_kwargs(tmp_path, snapshot_id, parquet, coverage)
     kwargs.update(
-        schema_check=CheckResult(passed=False, summary="schema broke"),
-        duplicate_reconciliation=CheckResult(passed=False, summary="dups remain"),
+        schema_check=CheckResult(passed=False, summary="schema broke", details={"bad_columns": 1}),
+        duplicate_reconciliation=CheckResult(
+            passed=False, summary="dups remain", details={"duplicates": 2}
+        ),
         coverage_report_path=None,
         input_snapshot_ids=[],
     )
@@ -593,11 +599,14 @@ def test_plan_release_blocked_lists_every_kind_of_problem_in_one_message(
             parquet_files=[junk, tmp_path / "work" / "no spaces allowed.parquet"],
             input_snapshot_ids=["simfin-0123456789abcdef", "simfin-0123456789abcdef"],
             schema_check=None,
-            duplicate_reconciliation=CheckResult(passed=False, summary="bad"),
+            duplicate_reconciliation=CheckResult(
+                passed=False, summary="bad", details={"duplicates": 1}
+            ),
             coverage_report_path=tmp_path / "work" / "missing.txt",
             code_commit=COMMIT,
             published_at_utc=PUBLISHED_AT,
             normalized_root=tmp_path / "normalized",
+            raw_root=tmp_path / "raw",
         )
     message = str(info.value)
     for expected in (

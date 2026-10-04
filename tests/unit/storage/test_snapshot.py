@@ -35,7 +35,8 @@ def test_ingest_layout_hash_manifest_and_registry(store: SnapshotStore, registry
     assert snap.provider == "simfin"
     assert snap.snapshot_id == f"simfin-{snap.sha256[:16]}"
     assert snap.byte_size == len(CSV)
-    assert snap.row_count == 3
+    assert snap.row_count is None  # CSV rows are never counted automatically (D14)
+    assert snap.row_count_basis == "unavailable:csv_not_auto_counted"
     assert snap.fetched_at == "2026-10-04T09:30:00.000000Z"
     path = store.raw_root / "simfin" / snap.snapshot_id / "prices.csv"
     assert path.read_bytes() == CSV
@@ -45,7 +46,7 @@ def test_ingest_layout_hash_manifest_and_registry(store: SnapshotStore, registry
     assert registry.get_snapshot(snap.snapshot_id) == snap
     event = registry.events("source_snapshot", snap.snapshot_id)[0]
     assert event.code_commit == snap.adapter_commit
-    assert event.payload["row_count_basis"] == "computed:csv_records_excluding_header"
+    assert event.payload["row_count_basis"] == "unavailable:csv_not_auto_counted"
     assert event.payload["original_filename"] == "prices.csv"
 
 
@@ -54,7 +55,8 @@ def test_manifest_fields_exact(store: SnapshotStore) -> None:
     manifest_path = store.snapshot_path(snap.snapshot_id).parent / "manifest.json"
     assert set(json.loads(manifest_path.read_text())) == {
         "snapshot_id", "provider", "url", "fetched_at", "sha256", "byte_size",
-        "row_count", "schema_version", "license_note", "coverage", "adapter_commit",
+        "row_count", "row_count_basis", "schema_version", "license_note", "coverage",
+        "adapter_commit",
     }  # fmt: skip
 
 
@@ -85,7 +87,7 @@ def test_changed_bytes_give_new_snapshot_and_keep_the_old_one(store: SnapshotSto
     assert store.verify_snapshot(old.snapshot_id) == old
     assert store.verify_snapshot(new.snapshot_id) == new
     assert store.snapshot_path(old.snapshot_id).read_bytes() == CSV
-    assert new.row_count == 4
+    assert new.row_count is None
 
 
 def test_same_bytes_different_source_is_a_different_snapshot(store: SnapshotStore) -> None:
@@ -234,11 +236,14 @@ def test_bytes_need_a_filename_and_path_defaults_to_its_name(
 
 
 def test_row_count_rules(store: SnapshotStore, registry: Registry, tmp_path: Path) -> None:
-    # CSV: computed, empty lines ignored, header-only is a real 0.
+    # CSV: never counted automatically (D14), not even a header-only file (no stand-in 0).
     header_only = _ingest(store, b"a,b\n", original_filename="h.csv")
-    assert header_only.row_count == 0
+    assert header_only.row_count is None
     quoted = _ingest(store, b'a,b\n"x\ny",2\n\n3,4\n', original_filename="q.csv")
-    assert quoted.row_count == 2  # embedded newline is one record
+    assert quoted.row_count is None
+    assert quoted.row_count_basis == "unavailable:csv_not_auto_counted"
+    counted = _ingest(store, b"a,b\n1,2\n3,4\n5,6\n", original_filename="q.csv", row_count=3)
+    assert counted.row_count == 3 and counted.row_count_basis == "caller_supplied"
     # Parquet: from the footer.
     parquet_path = tmp_path / "t.parquet"
     pl.DataFrame({"x": [1, 2, 3, 4, 5]}).write_parquet(parquet_path)
@@ -249,13 +254,12 @@ def test_row_count_rules(store: SnapshotStore, registry: Registry, tmp_path: Pat
     assert zipped.row_count is None
     payload = registry.events("source_snapshot", zipped.snapshot_id)[0].payload
     assert payload["row_count_basis"] == "unavailable:unsupported_format:.zip"
-    # Undecodable CSV and empty CSV: None with reason.
+    # Undecodable CSV and empty CSV: None with the same reason.
     bad = _ingest(store, b"\xff\xfe\x00\x01,\x80\n1,2\n", original_filename="bad.csv")
     assert bad.row_count is None
     assert (
-        registry.events("source_snapshot", bad.snapshot_id)[0]
-        .payload["row_count_basis"]
-        .startswith("unavailable:csv_unreadable")
+        registry.events("source_snapshot", bad.snapshot_id)[0].payload["row_count_basis"]
+        == "unavailable:csv_not_auto_counted"
     )
     empty = _ingest(store, b"", original_filename="empty.csv")
     assert empty.row_count is None
@@ -281,11 +285,16 @@ def test_interrupted_ingest_is_completed_by_the_next_one(
     fresh = Registry(registry.path.parent / "fresh.sqlite3")
     try:
         store2 = SnapshotStore(fresh, store.raw_root)
-        again = store2.ingest_file(
-            "simfin", CSV, original_filename="prices.csv",
-            **{**ingest_kwargs(), "fetched_at_utc": FETCHED_AT + timedelta(days=9)},
-        )  # type: ignore[arg-type]  # fmt: skip
-        assert again == first  # original manifest metadata preserved, not the new fetched_at
+        # A retry that supplies a different fetched_at is refused, naming the field ...
+        with pytest.raises(SnapshotIntegrityError, match=r"fields \['fetched_at'\]"):
+            store2.ingest_file(
+                "simfin", CSV, original_filename="prices.csv",
+                **{**ingest_kwargs(), "fetched_at_utc": FETCHED_AT + timedelta(days=9)},
+            )  # type: ignore[arg-type]  # fmt: skip
+        assert fresh.get_snapshot(first.snapshot_id) is None
+        # ... and one that agrees on every supplied field adopts the surviving manifest.
+        again = store2.ingest_file("simfin", CSV, original_filename="prices.csv", **ingest_kwargs())  # type: ignore[arg-type]
+        assert again == first
         assert fresh.get_snapshot(first.snapshot_id) == first
         assert (
             fresh.events("source_snapshot")[0].payload["recovered_from_existing_manifest"] is True

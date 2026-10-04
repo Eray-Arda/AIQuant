@@ -372,7 +372,7 @@ def test_event_payload_documents_the_ingest(store: SnapshotStore) -> None:
         "event": "ingested",
         "original_filename": "p.csv",
         "relative_path": f"simfin/{snap.snapshot_id}/p.csv",
-        "row_count_basis": "computed:csv_records_excluding_header",
+        "row_count_basis": "unavailable:csv_not_auto_counted",
         "recovered_from_existing_manifest": False,
     }
     assert event.created_at_utc == "2026-10-04T10:00:00.000000Z"  # injected clock, not wall time
@@ -384,21 +384,21 @@ def test_event_payload_documents_the_ingest(store: SnapshotStore) -> None:
 @pytest.mark.parametrize(
     ("name", "data", "expected", "basis"),
     [
-        ("a.csv", b"h1,h2\n1,2\n3,4\n", 2, "computed:csv_records_excluding_header"),
-        ("a.csv", b"h1,h2\r\n1,2\r\n3,4\r\n", 2, "computed:csv_records_excluding_header"),
-        ("a.csv", b"h1,h2\n1,2\n3,4", 2, "computed:csv_records_excluding_header"),  # no final EOL
-        ("a.CSV", b"h1,h2\n1,2\n", 1, "computed:csv_records_excluding_header"),
-        ("a.csv", b"\xef\xbb\xbfh1,h2\n1,2\n", 1, "computed:csv_records_excluding_header"),  # BOM
-        ("a.csv", b"h1,h2\n\n\n1,2\n\n", 1, "computed:csv_records_excluding_header"),  # blanks
-        ("a.csv", b"h\n" + b"x\n" * 1000, 1000, "computed:csv_records_excluding_header"),
-        ("a.csv", b'h\n"multi\nline"\n"a,b"\n', 2, "computed:csv_records_excluding_header"),
-        ("a.csv", b"only_header\n", 0, "computed:csv_records_excluding_header"),
-        ("a.csv", b"only_header", 0, "computed:csv_records_excluding_header"),
-        ("a.csv", b"", None, "unavailable:csv_has_no_header_record"),
-        ("a.csv", b"\n\n\n", None, "unavailable:csv_has_no_header_record"),
-        ("a.csv", b"\xef\xbb\xbf", None, "unavailable:csv_has_no_header_record"),
-        ("a.csv", b"\xff\xfe\x00\x01", None, "unavailable:csv_unreadable:UnicodeDecodeError"),
-        ("a.csv", b"h\n" + b"x" * 200_000 + b"\n", None, "unavailable:csv_unreadable:Error"),
+        ("a.csv", b"h1,h2\n1,2\n3,4\n", None, "unavailable:csv_not_auto_counted"),
+        ("a.csv", b"h1,h2\r\n1,2\r\n3,4\r\n", None, "unavailable:csv_not_auto_counted"),
+        ("a.csv", b"h1,h2\n1,2\n3,4", None, "unavailable:csv_not_auto_counted"),  # no final EOL
+        ("a.CSV", b"h1,h2\n1,2\n", None, "unavailable:csv_not_auto_counted"),
+        ("a.csv", b"\xef\xbb\xbfh1,h2\n1,2\n", None, "unavailable:csv_not_auto_counted"),  # BOM
+        ("a.csv", b"h1,h2\n\n\n1,2\n\n", None, "unavailable:csv_not_auto_counted"),  # blanks
+        ("a.csv", b"h\n" + b"x\n" * 1000, None, "unavailable:csv_not_auto_counted"),
+        ("a.csv", b'h\n"multi\nline"\n"a,b"\n', None, "unavailable:csv_not_auto_counted"),
+        ("a.csv", b"only_header\n", None, "unavailable:csv_not_auto_counted"),
+        ("a.csv", b"only_header", None, "unavailable:csv_not_auto_counted"),
+        ("a.csv", b"", None, "unavailable:csv_not_auto_counted"),
+        ("a.csv", b"\n\n\n", None, "unavailable:csv_not_auto_counted"),
+        ("a.csv", b"\xef\xbb\xbf", None, "unavailable:csv_not_auto_counted"),
+        ("a.csv", b"\xff\xfe\x00\x01", None, "unavailable:csv_not_auto_counted"),
+        ("a.csv", b"h\n" + b"x" * 200_000 + b"\n", None, "unavailable:csv_not_auto_counted"),
         ("a.zip", b"PK\x03\x04", None, "unavailable:unsupported_format:.zip"),
         ("a.txt", b"h\n1\n", None, "unavailable:unsupported_format:.txt"),
         ("noext", b"h\n1\n", None, "unavailable:unsupported_format:no_extension"),
@@ -509,6 +509,7 @@ def test_verify_detects_a_corrupt_manifest(
         ("byte_size", 1),
         ("row_count", 999),
         ("row_count", None),
+        ("row_count_basis", "computed:parquet_metadata"),
         ("schema_version", "other"),
         ("license_note", "redistributable"),
         ("coverage", "complete"),
@@ -518,11 +519,13 @@ def test_verify_detects_a_corrupt_manifest(
 def test_verify_detects_a_manifest_edit_of_any_field(
     store: SnapshotStore, field: str, value: object
 ) -> None:
-    snap = _ingest(store)
+    snap = _ingest(store, row_count=2)  # a known count, so that row_count may be edited to None
     manifest = store.snapshot_dir(snap.snapshot_id) / MANIFEST_NAME
     data = json.loads(manifest.read_text())
     assert data[field] != value
     data[field] = value
+    if field == "row_count" and value is None:
+        data["row_count_basis"] = "unavailable:csv_not_auto_counted"  # keep the manifest valid
     _unlock(manifest)
     manifest.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n")
     with pytest.raises(SnapshotIntegrityError, match="disagrees with the registry"):

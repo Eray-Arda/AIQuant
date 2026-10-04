@@ -63,8 +63,21 @@ def percent_to_decimal(unit_frame: UnitFrame) -> UnitFrame:
             f"refusing percent-to-decimal conversion: frame unit is {unit_frame.unit.value!r}, "
             "only 'percent' frames may be converted (and only once)"
         )
+    # Plain IEEE true division of the parsed double by 100.0, one value at a time. A Polars
+    # expression is not used: the engine may rewrite division by a constant into a
+    # multiplication by its reciprocal, which differs from x / 100.0 in the last bit.
     converted = unit_frame.frame.with_columns(
-        [(pl.col(c) / _PERCENT_DIVISOR).alias(c) for c in unit_frame.value_columns]
+        [
+            pl.Series(
+                c,
+                [
+                    None if v is None else v / _PERCENT_DIVISOR
+                    for v in unit_frame.frame[c].to_list()
+                ],
+                dtype=pl.Float64,
+            )
+            for c in unit_frame.value_columns
+        ]
     )
     return UnitFrame(
         frame=converted, unit=ValueUnit.DECIMAL, value_columns=unit_frame.value_columns

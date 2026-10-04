@@ -47,7 +47,7 @@ PROVENANCE_FIELDS = {
     "coverage",
     "adapter_commit",
 }
-CONTENT_FIELDS = {"snapshot_id", "provider", "sha256", "byte_size", "row_count"}
+CONTENT_FIELDS = {"snapshot_id", "provider", "sha256", "byte_size", "row_count", "row_count_basis"}
 
 
 @pytest.fixture(scope="module")
@@ -268,6 +268,7 @@ def _publish(
         code_commit=COMMIT,
         published_at_utc=PUBLISHED_AT,
         normalized_root=root / "normalized",
+        raw_root=root / "raw",
     )
 
 
@@ -314,6 +315,7 @@ def test_release_published_twice_in_separate_roots_gives_identical_records(
             code_commit=COMMIT,
             published_at_utc=PUBLISHED_AT + timedelta(seconds=1),
             normalized_root=root_a / "normalized_other",
+            raw_root=root_a / "raw",
         )
         reg_c.close()
         assert later != record_a
@@ -385,6 +387,7 @@ _PIPELINE_SCRIPT = textwrap.dedent(
         duplicate_reconciliation=CheckResult(True, "ok", {"n": 0}),
         coverage_report_path=shared / "coverage.txt", code_commit="0" * 40,
         published_at_utc=datetime(2026, 10, 4, 11, tzinfo=UTC), normalized_root=root / "normalized",
+        raw_root=root / "raw",
     )
     manifest = resolve_run(registry, {"t": record.release_id, "raw": ids[0]})
     tree = {}

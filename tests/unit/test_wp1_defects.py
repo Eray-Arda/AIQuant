@@ -53,10 +53,11 @@ def _valid() -> SourceSnapshot:
         sha256=SHA,
         byte_size=3,
         row_count=2,
+        row_count_basis="caller_supplied",
         schema_version="v",
         license_note="l",
         coverage="c",
-        adapter_commit="a",
+        adapter_commit="a" * 40,
     )
 
 

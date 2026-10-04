@@ -72,6 +72,7 @@ def kwargs(tmp_path: Path, snapshot_id: str, parquet: Path, coverage: Path) -> d
         "code_commit": COMMIT,
         "published_at_utc": PUBLISHED_AT,
         "normalized_root": tmp_path / "normalized",
+        "raw_root": tmp_path / "raw",
     }
 
 
@@ -190,8 +191,8 @@ def test_check_release_gate_open_returns_empty_list(coverage: Path) -> None:
 
 def test_check_release_gate_returns_problems_in_a_stable_order(tmp_path: Path) -> None:
     problems = check_release_gate(
-        schema_check=CheckResult(False, "s"),
-        duplicate_reconciliation=CheckResult(False, "d"),
+        schema_check=CheckResult(False, "s", {"n": 1}),
+        duplicate_reconciliation=CheckResult(False, "d", {"n": 1}),
         coverage_report_path=tmp_path / "missing.txt",
     )
     assert problems == [
@@ -234,7 +235,6 @@ def test_check_result_as_record_is_json_compatible_and_copies_details() -> None:
     details["rows"] = 99
     assert result.as_record() == {"passed": True, "summary": "ok", "details": {"rows": 99}}
     assert record["details"] == {"rows": 3}  # the earlier record is an independent copy
-    assert CheckResult(passed=False, summary="x").as_record()["details"] == {}
     with pytest.raises(AttributeError):
         result.passed = False  # type: ignore[misc]
 

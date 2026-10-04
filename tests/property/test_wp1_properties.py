@@ -57,6 +57,7 @@ non_blank_text = st.text(min_size=1, max_size=40).filter(lambda s: bool(s.strip(
 sources = st.from_regex(r"[a-z0-9_]{1,12}", fullmatch=True)
 filenames = st.sampled_from(["f.csv", "f.bin", "f.parquet", "f.zip", "f.CSV", "noext", "a b.txt"])
 payloads = st.binary(max_size=3000)
+adapter_commits = st.from_regex(r"[0-9a-f]{40}(-dirty)?", fullmatch=True)
 sha256s = st.binary(min_size=32, max_size=32).map(lambda b: b.hex())
 canonical_datetimes = st.datetimes(
     min_value=datetime(1000, 1, 1), max_value=datetime(9999, 12, 31, 23, 59, 59, 999999)
@@ -390,6 +391,7 @@ def test_cache_key_is_stable_across_processes_for_generated_inputs(
 def snapshots(draw: st.DrawFn) -> SourceSnapshot:
     provider = draw(sources)
     sha = draw(sha256s)
+    row_count = draw(st.none() | st.integers(min_value=0, max_value=2**62))
     return SourceSnapshot(
         snapshot_id=f"{provider}-{sha[:16]}",
         provider=provider,
@@ -397,11 +399,16 @@ def snapshots(draw: st.DrawFn) -> SourceSnapshot:
         fetched_at=to_utc_iso_z(draw(canonical_datetimes)),
         sha256=sha,
         byte_size=draw(st.integers(min_value=0, max_value=2**62)),
-        row_count=draw(st.none() | st.integers(min_value=0, max_value=2**62)),
+        row_count=row_count,
+        row_count_basis=(
+            "unavailable:unsupported_format:.bin"
+            if row_count is None
+            else draw(st.sampled_from(["caller_supplied", "computed:parquet_metadata"]))
+        ),
         schema_version=draw(non_blank_text),
         license_note=draw(non_blank_text),
         coverage=draw(non_blank_text),
-        adapter_commit=draw(non_blank_text),
+        adapter_commit=draw(adapter_commits),
     )
 
 
@@ -589,6 +596,7 @@ check_details = st.dictionaries(
     | st.integers(min_value=-(2**53), max_value=2**53)
     | st.floats(allow_nan=False, allow_infinity=False)
     | st.text(max_size=12),
+    min_size=1,  # CheckResult requires evidence: empty details are rejected
     max_size=5,
 )
 
@@ -622,6 +630,7 @@ def test_published_release_round_trips_through_registry_and_release_json(
             code_commit=COMMIT,
             published_at_utc=CLOCK,
             normalized_root=root / "normalized",
+            raw_root=root / "raw",
         )
         assert store.registry.get_release("t@v1") == record
         on_disk = json.loads((root / "normalized" / "t" / "v1" / "release.json").read_text("utf-8"))

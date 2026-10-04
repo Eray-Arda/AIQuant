@@ -28,7 +28,7 @@ from aiquant.registry.sqlite_events import (
 )
 
 SHA = "ab" * 32
-COMMIT = "deadbeef"
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
 ALL_STATES = sorted(TRIAL_TRANSITIONS)
 
 
@@ -41,6 +41,7 @@ def _valid_snapshot() -> SourceSnapshot:
         sha256=SHA,
         byte_size=3,
         row_count=2,
+        row_count_basis="caller_supplied",
         schema_version="v1",
         license_note="test",
         coverage="not yet measured",
@@ -106,7 +107,10 @@ def test_source_snapshot_rejects_invalid_fields(changes: dict[str, object], mess
 
 def test_source_snapshot_accepts_boundary_values() -> None:
     assert replace(_valid_snapshot(), byte_size=0, row_count=0).row_count == 0
-    assert replace(_valid_snapshot(), row_count=None).row_count is None
+    unknown = replace(
+        _valid_snapshot(), row_count=None, row_count_basis="unavailable:unsupported_format:.zip"
+    )
+    assert unknown.row_count is None
     underscored = replace(_valid_snapshot(), provider="a_1", snapshot_id="a_1-" + SHA[:16])
     assert underscored.provider == "a_1"
 
@@ -133,7 +137,7 @@ def _manifest() -> dict[str, object]:
 def test_from_manifest_dict_round_trip() -> None:
     snap = _valid_snapshot()
     assert SourceSnapshot.from_manifest_dict(snap.to_manifest_dict()) == snap
-    null_count = replace(snap, row_count=None)
+    null_count = replace(snap, row_count=None, row_count_basis="unavailable:csv_not_auto_counted")
     assert SourceSnapshot.from_manifest_dict(null_count.to_manifest_dict()) == null_count
 
 
@@ -216,7 +220,7 @@ def test_append_event_rejects_blank_required_fields(
     registry: Registry, field: str, blank: str
 ) -> None:
     kwargs: dict[str, object] = {
-        "entity_type": "note",
+        "entity_type": "cache",
         "entity_id": "n",
         "from_state": None,
         "to_state": "s",
@@ -243,7 +247,7 @@ def test_append_event_rejects_non_json_payload_without_side_effects(
 ) -> None:
     with pytest.raises(error):
         registry.append_event(
-            entity_type="note",
+            entity_type="cache",
             entity_id="n",
             from_state=None,
             to_state="s",
@@ -264,7 +268,7 @@ def test_clock_must_return_aware_utc(tmp_path: Path, clock_value: datetime, mess
     with Registry(tmp_path / "r.sqlite3", clock=lambda: clock_value) as reg:
         with pytest.raises(ValueError, match=message):
             reg.append_event(
-                entity_type="note",
+                entity_type="cache",
                 entity_id="n",
                 from_state=None,
                 to_state="s",
@@ -278,7 +282,7 @@ def test_default_clock_is_utc_wall_clock(tmp_path: Path) -> None:
     before = datetime.now(UTC) - timedelta(seconds=1)
     with Registry(tmp_path / "r.sqlite3") as reg:
         reg.append_event(
-            entity_type="note",
+            entity_type="cache",
             entity_id="n",
             from_state=None,
             to_state="s",
@@ -293,7 +297,7 @@ def test_default_clock_is_utc_wall_clock(tmp_path: Path) -> None:
 def test_event_ids_are_strictly_increasing_and_never_reused(registry: Registry) -> None:
     ids = [
         registry.append_event(
-            entity_type="note",
+            entity_type="cache",
             entity_id=f"n{i}",
             from_state=None,
             to_state="s",
@@ -308,7 +312,7 @@ def test_event_ids_are_strictly_increasing_and_never_reused(registry: Registry) 
 
 
 def test_events_filters_by_type_and_id(registry: Registry) -> None:
-    for entity_type, entity_id in [("a", "1"), ("a", "2"), ("b", "1")]:
+    for entity_type, entity_id in [("cache", "1"), ("cache", "2"), ("release", "1")]:
         registry.append_event(
             entity_type=entity_type,
             entity_id=entity_id,
@@ -318,9 +322,9 @@ def test_events_filters_by_type_and_id(registry: Registry) -> None:
             code_commit=COMMIT,
         )
     assert len(registry.events()) == 3
-    assert len(registry.events("a")) == 2
+    assert len(registry.events("cache")) == 2
     assert len(registry.events(entity_id="1")) == 2
-    assert len(registry.events("a", "2")) == 1
+    assert len(registry.events("cache", "2")) == 1
     assert registry.events("zzz") == []
 
 
@@ -599,7 +603,7 @@ def test_reopening_is_idempotent_and_does_not_duplicate_triggers(tmp_path: Path)
         conn.close()
 
 
-@pytest.mark.parametrize("version", [2, 99, -1])
+@pytest.mark.parametrize("version", [1, 99, -1])
 def test_foreign_schema_version_is_refused_and_the_connection_is_released(
     tmp_path: Path, version: int
 ) -> None:

@@ -21,7 +21,7 @@ from aiquant.registry.sqlite_events import (
 )
 
 SHA = "ab" * 32
-COMMIT = "deadbeef"
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 
 def _fixed_clock() -> datetime:
@@ -37,6 +37,7 @@ def _snapshot(provider: str = "simfin", sha: str = SHA) -> SourceSnapshot:
         sha256=sha,
         byte_size=3,
         row_count=None,
+        row_count_basis="unavailable:unsupported_format:.bin",
         schema_version="v1",
         license_note="test",
         coverage="not yet measured",
@@ -144,7 +145,7 @@ def test_update_delete_blocked_on_every_table(registry: Registry, statement: str
         "INSERT OR REPLACE INTO source_snapshot VALUES "
         "('simfin-abababababababab','simfin','u','2026-01-01T00:00:00.000000Z',"
         "'abababababababababababababababababababababababababababababababab',9,NULL,"
-        "'v','l','c','a')",
+        "'unavailable:x','v','l','c','a')",
         "INSERT OR REPLACE INTO event (event_id, entity_type, entity_id, from_state, to_state, "
         "payload_json, created_at_utc, code_commit) VALUES (1,'a','b',NULL,'c','{}','t','x')",
     ],
@@ -188,7 +189,8 @@ def test_release_round_trip(registry: Registry) -> None:
 def test_manifest_fields_exact() -> None:
     assert list(_snapshot().to_manifest_dict()) == [
         "snapshot_id", "provider", "url", "fetched_at", "sha256", "byte_size",
-        "row_count", "schema_version", "license_note", "coverage", "adapter_commit",
+        "row_count", "row_count_basis", "schema_version", "license_note", "coverage",
+        "adapter_commit",
     ]  # fmt: skip
 
 
@@ -255,16 +257,16 @@ def test_registry_rejects_invalid_and_stale_transitions(registry: Registry) -> N
 
 def test_non_trial_entities_are_not_state_validated(registry: Registry) -> None:
     registry.append_event(
-        entity_type="note", entity_id="n", from_state=None, to_state="anything",
+        entity_type="cache", entity_id="n", from_state=None, to_state="anything",
         payload={}, code_commit=COMMIT,
     )  # fmt: skip
-    assert registry.current_state("note", "n") == "anything"
+    assert registry.current_state("cache", "n") == "anything"
 
 
 def test_payload_must_be_json_without_nan(registry: Registry) -> None:
     with pytest.raises(ValueError, match="Out of range float"):
         registry.append_event(
-            entity_type="x", entity_id="y", from_state=None, to_state="z",
+            entity_type="cache", entity_id="y", from_state=None, to_state="z",
             payload={"v": float("nan")}, code_commit=COMMIT,
         )  # fmt: skip
 
@@ -272,10 +274,10 @@ def test_payload_must_be_json_without_nan(registry: Registry) -> None:
 def test_sql_injection_text_is_stored_verbatim(registry: Registry) -> None:
     evil = "x'); DROP TABLE event; --"
     registry.append_event(
-        entity_type="note", entity_id=evil, from_state=None, to_state="s",
+        entity_type="cache", entity_id=evil, from_state=None, to_state="s",
         payload={"q": evil}, code_commit=COMMIT,
     )  # fmt: skip
-    assert registry.events("note", evil)[0].payload == {"q": evil}
+    assert registry.events("cache", evil)[0].payload == {"q": evil}
 
 
 @pytest.mark.parametrize("wal", [True, False])

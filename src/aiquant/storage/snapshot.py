@@ -20,7 +20,6 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Mapping
 from dataclasses import fields
 from datetime import datetime
 from pathlib import Path
@@ -278,30 +277,42 @@ class SnapshotStore:
         """Ingest one vendor file as an immutable snapshot (idempotent for identical bytes).
 
         Args:
-            source: Provider key, ``[a-z0-9_]+`` (``simfin``, ``french``, ...).
+            source: Provider key, ``[a-z0-9_]{1,64}`` (``simfin``, ``french``, ...).
             path_or_bytes: A file path or the downloaded bytes.
-            url: Source URL (must not embed secrets).
+            url: Source URL. Must not embed credentials: userinfo or a secret-looking query
+                parameter raises :class:`SecretInUrlError` before anything is written.
             fetched_at_utc: Timezone-aware UTC download time; naive or non-UTC is rejected.
             schema_version: Adapter/vendor schema label.
             license_note: Licence and permitted-use note.
-            adapter_commit: Git commit of the adapter code.
+            adapter_commit: Git commit of the adapter code: 40 lowercase hex characters,
+                optionally suffixed ``-dirty``.
             coverage_note: Measured coverage, or an explicit "not yet measured".
             original_filename: Name under the snapshot directory. Defaults to the path's
                 name; required for ``bytes``.
-            row_count: Caller-supplied row count; wins over automatic counting. Automatic
-                counting covers ``.csv`` and ``.parquet`` only, otherwise it stays ``None``
-                and the reason is recorded in the ``ingested`` event payload.
+            row_count: Caller-supplied row count (an ``int``, ``0 <= n < 2**63``); wins over
+                automatic counting. Only ``.parquet`` footers are counted automatically; for
+                every other file, including CSV, the count stays ``None`` with basis
+                ``unavailable:<reason>`` (decision D14). The basis is stored in the manifest
+                and the registry row.
 
         Returns:
             The (new or existing) :class:`SourceSnapshot`.
 
         Raises:
-            ValueError: on invalid arguments, including naive/non-UTC ``fetched_at_utc``.
+            ValueError: on invalid arguments, including naive/non-UTC ``fetched_at_utc``, a
+                non-int or out-of-range ``row_count`` and a malformed ``adapter_commit``.
+            SecretInUrlError: ``url`` embeds credentials.
             ImmutableSnapshotError: if a different file would land on an existing path/ID.
             ChecksumMismatchError: if an existing identical snapshot no longer verifies.
+            SnapshotIntegrityError: a symlink, stray file, or a surviving manifest that
+                disagrees with this call (the message names the fields).
+
+        All argument validation happens before any file is written.
         """
         if not _SOURCE_RE.fullmatch(source):
-            raise ValueError(f"invalid source {source!r}: must match [a-z0-9_]+")
+            raise ValueError(
+                f"invalid source {source!r}: must match [a-z0-9_]{{1,{MAX_SOURCE_LENGTH}}}"
+            )
         for name, value in (
             ("url", url),
             ("schema_version", schema_version),
@@ -310,9 +321,11 @@ class SnapshotStore:
             ("coverage_note", coverage_note),
         ):
             _require_text(name, value)
+        validate_adapter_commit(adapter_commit)
+        validate_source_url(url)
         fetched_at = to_utc_iso_z(fetched_at_utc)
-        if row_count is not None and (isinstance(row_count, bool) or row_count < 0):
-            raise ValueError("row_count must be None or an int >= 0")
+        if row_count is not None:
+            require_db_int("row_count", row_count, or_none=True)
         if original_filename is None:
             if isinstance(path_or_bytes, bytes):
                 raise ValueError("original_filename is required when ingesting bytes")
@@ -346,6 +359,7 @@ class SnapshotStore:
                 counted, basis = _count_rows(tmp, original_filename)
 
             snapshot_dir = self.snapshot_dir(snapshot_id)
+            _reject_symlink(snapshot_dir)
             snapshot_dir.mkdir(exist_ok=True)
             for stray in self._data_files(snapshot_dir):
                 if stray.name != original_filename:
@@ -362,39 +376,70 @@ class SnapshotStore:
                 sha256=sha256,
                 byte_size=byte_size,
                 row_count=counted,
+                row_count_basis=basis,
                 schema_version=schema_version,
                 license_note=license_note,
                 coverage=coverage_note,
                 adapter_commit=adapter_commit,
             )
-            record, recovered = self._write_manifest(snapshot_dir, record)
-            payload: Mapping[str, object] = {
+            record, recovered, ignored_row_count = self._write_manifest(
+                snapshot_dir, record, row_count_supplied=row_count is not None
+            )
+            payload: dict[str, object] = {
                 "event": "ingested",
                 "original_filename": original_filename,
                 "relative_path": f"{source}/{snapshot_id}/{original_filename}",
-                "row_count_basis": basis,
+                # The registered record's basis, which for an adopted manifest is the
+                # adopted record's basis, not this call's.
+                "row_count_basis": record.row_count_basis,
                 "recovered_from_existing_manifest": recovered,
             }
+            if ignored_row_count is not None:
+                payload["ignored_retry_row_count"] = ignored_row_count
             self._registry.register_snapshot(record, event_payload=payload)
             return record
         finally:
             tmp.unlink(missing_ok=True)
 
     @staticmethod
-    def _write_manifest(snapshot_dir: Path, record: SourceSnapshot) -> tuple[SourceSnapshot, bool]:
-        """Write ``manifest.json`` or adopt a surviving one from an interrupted ingest."""
+    def _write_manifest(
+        snapshot_dir: Path, record: SourceSnapshot, *, row_count_supplied: bool
+    ) -> tuple[SourceSnapshot, bool, int | None]:
+        """Write ``manifest.json`` or adopt a surviving one from an interrupted ingest.
+
+        Returns ``(record_to_register, adopted, ignored_retry_row_count)``.
+
+        Adoption compares every field this call supplies; any difference raises
+        :class:`SnapshotIntegrityError` naming the fields. ``row_count`` is compared only
+        when the caller passed one explicitly and the surviving manifest has a count; a
+        surviving manifest without a count wins (its ``row_count_basis`` explains why) and
+        the ignored retry value is returned so the event can record it. ``row_count_basis``
+        is never compared: the adopted record's basis is authoritative.
+        """
         manifest_path = snapshot_dir / MANIFEST_NAME
+        _reject_symlink(manifest_path)
         if not manifest_path.exists():
             write_once(manifest_path, record.to_manifest_json().encode("utf-8"))
-            return record, False
+            return record, False, None
         adopted = _read_manifest(manifest_path)
-        for name in ("snapshot_id", "provider", "sha256", "byte_size"):
-            if getattr(adopted, name) != getattr(record, name):
-                raise SnapshotIntegrityError(
-                    f"existing {manifest_path} disagrees on {name}: "
-                    f"{getattr(adopted, name)!r} != {getattr(record, name)!r}"
-                )
-        return adopted, True
+        mismatched = [
+            f.name
+            for f in fields(SourceSnapshot)
+            if f.name not in ("row_count", "row_count_basis")
+            and getattr(adopted, f.name) != getattr(record, f.name)
+        ]
+        ignored: int | None = None
+        if row_count_supplied:
+            if adopted.row_count is None:
+                ignored = record.row_count
+            elif adopted.row_count != record.row_count:
+                mismatched.append("row_count")
+        if mismatched:
+            raise SnapshotIntegrityError(
+                f"existing {manifest_path} disagrees with this ingest on fields "
+                f"{sorted(mismatched)}"
+            )
+        return adopted, True, ignored
 
     # -- read / verify ------------------------------------------------------
 
@@ -431,6 +476,7 @@ class SnapshotStore:
     def _verify_record(self, record: SourceSnapshot) -> None:
         path = self.snapshot_path(record.snapshot_id)
         manifest_path = path.parent / MANIFEST_NAME
+        _reject_symlink(manifest_path)
         if not manifest_path.is_file():
             raise SnapshotIntegrityError(f"missing {manifest_path}")
         manifest = _read_manifest(manifest_path)

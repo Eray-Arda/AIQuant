@@ -32,7 +32,7 @@ from aiquant.registry.sqlite_events import (
 
 SHA = "ab" * 32
 SHA_2 = "cd" * 32
-COMMIT = "deadbeef"
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 # Static column lists (cross-checked against PRAGMA table_info in test_column_lists_are_current).
 COLUMNS: dict[str, tuple[str, ...]] = {
@@ -44,6 +44,7 @@ COLUMNS: dict[str, tuple[str, ...]] = {
         "sha256",
         "byte_size",
         "row_count",
+        "row_count_basis",
         "schema_version",
         "license_note",
         "coverage",
@@ -91,6 +92,7 @@ def _snapshot(provider: str = "simfin", sha: str = SHA) -> SourceSnapshot:
         sha256=sha,
         byte_size=3,
         row_count=1,
+        row_count_basis="caller_supplied",
         schema_version="v1",
         license_note="test",
         coverage="not yet measured",
@@ -248,9 +250,10 @@ def test_plan_registry_rejects_replace_that_collides_only_on_a_secondary_unique_
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             conn.execute(
                 "INSERT OR REPLACE INTO source_snapshot (snapshot_id, provider, url, fetched_at, "
-                "sha256, byte_size, row_count, schema_version, license_note, coverage, "
-                "adapter_commit) SELECT 'simfin-ffffffffffffffff', provider, 'evil', fetched_at, "
-                "sha256, 999, row_count, schema_version, license_note, coverage, adapter_commit "
+                "sha256, byte_size, row_count, row_count_basis, schema_version, license_note, "
+                "coverage, adapter_commit) SELECT 'simfin-ffffffffffffffff', provider, 'evil', "
+                "fetched_at, sha256, 999, row_count, row_count_basis, schema_version, "
+                "license_note, coverage, adapter_commit "
                 "FROM source_snapshot"
             )
         # Same (table_name, version) as the stored release, different release_id.

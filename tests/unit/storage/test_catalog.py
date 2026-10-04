@@ -25,7 +25,7 @@ from aiquant.storage.snapshot import SnapshotStore
 
 from .conftest import COMMIT, ingest_kwargs
 
-OK = CheckResult(passed=True, summary="ok")
+OK = CheckResult(passed=True, summary="ok", details={"rows": 3})
 
 
 def _release(registry: Registry, tmp_path: Path, snapshot_id: str, version: str, rows: int) -> str:
@@ -46,6 +46,7 @@ def _release(registry: Registry, tmp_path: Path, snapshot_id: str, version: str,
         code_commit=COMMIT,
         published_at_utc=datetime(2026, 10, 4, tzinfo=UTC),
         normalized_root=tmp_path / "normalized",
+        raw_root=tmp_path / "raw",
     ).release_id
 
 

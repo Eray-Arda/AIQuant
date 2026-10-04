@@ -83,16 +83,19 @@ class RegistryIntegrityError(RuntimeError):
     """The registry file does not carry the expected schema (version or table/trigger DDL)."""
 
 
-def require_db_int(name: str, value: object) -> int:
+def require_db_int(name: str, value: object, *, or_none: bool = False) -> int:
     """Return ``value`` if it is a real ``int`` (not ``bool``) with ``0 <= value < 2**63``.
 
-    ``2**63`` is the first value SQLite's 64-bit INTEGER cannot store.
+    ``2**63`` is the first value SQLite's 64-bit INTEGER cannot store. ``or_none`` only
+    changes the wording of the error (for optional fields such as ``row_count``); the caller
+    handles ``None`` itself.
 
     Raises:
         ValueError: otherwise (the message names ``name``).
     """
     if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value < _INT64_LIMIT:
-        raise ValueError(f"{name} must be an int with 0 <= {name} < 2**63, got {value!r}")
+        subject = f"{name} must be None or an int" if or_none else f"{name} must be an int"
+        raise ValueError(f"{subject} >= 0 and < 2**63, got {value!r}")
     return value
 
 
@@ -223,7 +226,7 @@ class SourceSnapshot:
             raise ValueError("snapshot_id must equal '<provider>-<sha256[:16]>'")
         require_db_int("byte_size", self.byte_size)
         if self.row_count is not None:
-            require_db_int("row_count", self.row_count)
+            require_db_int("row_count", self.row_count, or_none=True)
         for name in (
             "url",
             "row_count_basis",
@@ -247,7 +250,7 @@ class SourceSnapshot:
             parse_utc_iso_z(self.fetched_at)
         except ValueError as exc:
             raise ValueError(
-                "fetched_at must be canonical UTC ISO-8601 with microseconds and 'Z' "
+                "fetched_at must be a canonical UTC ISO-8601 string ending in 'Z' "
                 f"(YYYY-MM-DDTHH:MM:SS.ffffffZ), got {self.fetched_at!r}"
             ) from exc
 

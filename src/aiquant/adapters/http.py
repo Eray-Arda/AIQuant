@@ -43,6 +43,19 @@ _SERVICE_UNAVAILABLE: Final = 503
 _MAX_REDIRECTS: Final = 5
 
 
+def _quiet_third_party_loggers() -> None:
+    """Pin httpx/httpcore to WARNING or higher (their own level, not inherited from the root).
+
+    httpx logs ``HTTP Request: GET <full url incl. query string>`` at INFO and httpcore logs
+    response headers at DEBUG; either would leak secrets that travel in a query string or
+    headers. This client's own log lines are the only per-request lines (``safe_url`` only).
+    """
+    for name in ("httpx", "httpcore"):
+        third_party = logging.getLogger(name)
+        if third_party.level < logging.WARNING:  # NOTSET (0) means "inherit": pin it
+            third_party.setLevel(logging.WARNING)
+
+
 class HttpError(AdapterError):
     """Base class of HTTP-layer failures. Messages never contain query strings or headers."""
 
@@ -188,6 +201,7 @@ class HttpClient:
         monotonic: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        _quiet_third_party_loggers()
         self._config = config
         self._sleep = sleep
         self._limiter = RateLimiter(config.min_interval_s, monotonic=monotonic, sleep=sleep)
