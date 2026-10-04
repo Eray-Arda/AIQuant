@@ -1,0 +1,10 @@
+# Data is never committed: SimFin raw data and any restricted data must stay out of git.
+data/
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
