@@ -712,3 +712,22 @@ def test_interleaved_trials_never_affect_each_other(attempts: list[tuple[str, st
                     registry.append_event(**kwargs)
         for trial, model in models.items():
             assert registry.current_state("trial", trial) == model
+
+
+# -- utc: the whole datetime range (D1) -----------------------------------------------------------
+
+full_range_datetimes = st.datetimes(
+    min_value=datetime(1, 1, 1), max_value=datetime(9999, 12, 31, 23, 59, 59, 999999)
+).map(lambda d: d.replace(tzinfo=UTC))
+
+
+@PROPERTY
+@given(a=full_range_datetimes, b=full_range_datetimes)
+def test_utc_text_round_trips_and_sorts_like_time_over_years_1_to_9999(
+    a: datetime, b: datetime
+) -> None:
+    text_a, text_b = to_utc_iso_z(a), to_utc_iso_z(b)
+    assert len(text_a) == len("2026-10-04T09:30:00.000000Z")
+    assert parse_utc_iso_z(text_a) == a
+    assert (text_a < text_b) == (a < b)
+    assert (text_a == text_b) == (a == b)

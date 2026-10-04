@@ -142,3 +142,51 @@ def test_parse_inverts_format(moment: datetime) -> None:
 def test_parse_rejects_non_canonical_text(text: str) -> None:
     with pytest.raises(ValueError, match="not a canonical UTC timestamp"):
         parse_utc_iso_z(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2026-1-4T9:3:0.5Z",  # unpadded fields
+        "2026-10-04T09:30:00.5Z",  # short fraction
+        "2026-10-04T09:30:00.000000z",  # lowercase z
+        "2026-10-04t09:30:00.000000Z",  # lowercase t
+        "2026-10-04T09:30:00.000000Z\r\n",
+        "2026-10-04T09:30:00.000000Z\x00",
+        "２０２６-10-04T09:30:00.000000Z",  # full-width digits are not ASCII  # noqa: RUF001
+        "2026-10-04T09:30:00,000000Z",  # comma as the decimal separator
+        "2026-10-04T09:30:60.000000Z",  # leap second: datetime cannot represent it
+        "0000-01-01T00:00:00.000000Z",  # year 0 does not exist
+        "+2026-10-04T09:30:00.000000Z",
+        "20261004T093000.000000Z",  # basic format
+    ],
+)
+def test_parse_rejects_more_non_canonical_text(text: str) -> None:
+    with pytest.raises(ValueError, match="not a canonical UTC timestamp"):
+        parse_utc_iso_z(text)
+
+
+@pytest.mark.parametrize(
+    "not_text", [None, 5, b"2026-10-04T09:30:00.000000Z", datetime(2026, 1, 1)]
+)
+def test_parse_rejects_non_text_with_value_error(not_text: object) -> None:
+    with pytest.raises(ValueError, match="not a canonical UTC timestamp"):
+        parse_utc_iso_z(not_text)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("year", [1, 9, 99, 100, 999, 1000, 1001, 9999])
+def test_every_year_has_a_four_digit_field_and_round_trips(year: int) -> None:
+    moment = datetime(year, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
+    text = to_utc_iso_z(moment)
+    assert text[:4] == f"{year:04d}"
+    assert len(text) == len("2026-10-04T09:30:00.000000Z")
+    assert parse_utc_iso_z(text) == moment
+
+
+def test_lexical_order_equals_time_order_across_the_whole_year_range() -> None:
+    moments = [
+        datetime(y, m, 1, tzinfo=UTC)
+        for y in (1, 2, 9, 10, 99, 100, 999, 1000, 9999)
+        for m in (1, 12)
+    ]
+    assert sorted(moments, key=to_utc_iso_z) == sorted(moments)

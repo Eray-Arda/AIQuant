@@ -243,7 +243,8 @@ def test_row_count_rules(store: SnapshotStore, registry: Registry, tmp_path: Pat
     assert quoted.row_count is None
     assert quoted.row_count_basis == "unavailable:csv_not_auto_counted"
     counted = _ingest(store, b"a,b\n1,2\n3,4\n5,6\n", original_filename="q.csv", row_count=3)
-    assert counted.row_count == 3 and counted.row_count_basis == "caller_supplied"
+    assert counted.row_count == 3
+    assert counted.row_count_basis == "caller_supplied"
     # Parquet: from the footer.
     parquet_path = tmp_path / "t.parquet"
     pl.DataFrame({"x": [1, 2, 3, 4, 5]}).write_parquet(parquet_path)

@@ -66,6 +66,25 @@ def three_factor_csv(*, code_sentence: bool = False, with_code_cell: bool = True
     return crlf(preamble + body)
 
 
+def five_factor_csv() -> str:
+    """5-factor-like layout (column names only; fictional numbers), no code sentence."""
+    text = (
+        f"This file was created using the {RELEASE} CRSP database.\n"
+        "Synthetic fixture with fictional numbers.\n"
+        "\n"
+        ",Mkt-RF,SMB,HML,RMW,CMA,RF\n"
+        "209801,   1.00,  -2.00,   3.00,   0.40,  -0.50,   0.10\n"
+        "209802,   2.00,   1.00,  -1.00,   0.20,   0.30,   0.10\n"
+        "\n"
+        " Annual Factors: January-December \n"
+        ",Mkt-RF,SMB,HML,RMW,CMA,RF\n"
+        "  2098,   3.00,  -1.00,   2.00,   0.60,  -0.20,   0.20\n"
+        "\n"
+        "Copyright 2099 Synthetic Fixture Author\n"
+    )
+    return crlf(text)
+
+
 def momentum_csv() -> str:
     """Mom-like layout: 12-line preamble with the missing-code sentence, two-line annual title."""
     text = (
