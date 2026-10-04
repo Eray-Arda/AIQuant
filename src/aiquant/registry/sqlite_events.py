@@ -13,6 +13,9 @@ Design: ``specs/wp1_design.md``. Highlights:
 * ``PRAGMA foreign_keys=ON``. ``journal_mode=WAL`` is optional (``wal`` argument).
 * All statements are parameterized; DDL is static text.
 * Trial transitions come from the data table :data:`TRIAL_TRANSITIONS`.
+* On open, the stored table and trigger DDL is compared with the expected DDL; any drift
+  raises :class:`RegistryIntegrityError` (a dropped, renamed or altered trigger would
+  silently disable the append-only guarantee).
 
 This module has no dependency on :mod:`aiquant.storage`.
 """
@@ -26,36 +29,87 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 from types import MappingProxyType, TracebackType
 from typing import Final, Self
 
-from aiquant.utc import to_utc_iso_z
+from aiquant.utc import parse_utc_iso_z, to_utc_iso_z
 
 __all__ = [
+    "ENTITY_TYPES",
+    "MAX_SOURCE_LENGTH",
     "SCHEMA_VERSION",
     "TRIAL_INITIAL_STATE",
     "TRIAL_TRANSITIONS",
     "InvalidTransitionError",
     "Registry",
     "RegistryEvent",
+    "RegistryIntegrityError",
     "ReleaseFile",
     "ReleaseRecord",
     "SourceSnapshot",
     "canonical_json",
+    "require_db_int",
+    "validate_adapter_commit",
     "validate_transition",
 ]
 
-SCHEMA_VERSION: Final = 1
-"""Value of ``PRAGMA user_version`` for this DDL."""
+SCHEMA_VERSION: Final = 2
+"""Value of ``PRAGMA user_version`` for this DDL.
+
+Version 2 adds ``source_snapshot.row_count_basis`` (decision D14). Version 1 databases are
+not migrated: no Phase 0A registry holding data existed when the column was added.
+"""
+
+MAX_SOURCE_LENGTH: Final = 64
+"""Maximum length of a ``source``/``provider`` key."""
+
+ENTITY_TYPES: Final = frozenset({"source_snapshot", "release", "trial", "cache"})
+"""The closed set of ``event.entity_type`` values; anything else is rejected."""
 
 _SHA256_RE: Final = re.compile(r"^[0-9a-f]{64}$")
-_SNAPSHOT_ID_RE: Final = re.compile(r"^[a-z0-9_]+-[0-9a-f]{16}$")
-_SOURCE_RE: Final = re.compile(r"^[a-z0-9_]+$")
+_SNAPSHOT_ID_RE: Final = re.compile(rf"^[a-z0-9_]{{1,{MAX_SOURCE_LENGTH}}}-[0-9a-f]{{16}}$")
+_SOURCE_RE: Final = re.compile(rf"^[a-z0-9_]{{1,{MAX_SOURCE_LENGTH}}}$")
+_ADAPTER_COMMIT_RE: Final = re.compile(r"^[0-9a-f]{40}(-dirty)?$")
+_INT64_LIMIT: Final = 2**63
 
 
 class InvalidTransitionError(ValueError):
     """A state transition is not allowed by the transition table [G p.26]."""
+
+
+class RegistryIntegrityError(RuntimeError):
+    """The registry file does not carry the expected schema (version or table/trigger DDL)."""
+
+
+def require_db_int(name: str, value: object) -> int:
+    """Return ``value`` if it is a real ``int`` (not ``bool``) with ``0 <= value < 2**63``.
+
+    ``2**63`` is the first value SQLite's 64-bit INTEGER cannot store.
+
+    Raises:
+        ValueError: otherwise (the message names ``name``).
+    """
+    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value < _INT64_LIMIT:
+        raise ValueError(f"{name} must be an int with 0 <= {name} < 2**63, got {value!r}")
+    return value
+
+
+def validate_adapter_commit(value: object) -> str:
+    """Return ``value`` if it is a git SHA-1 (40 lowercase hex), optionally ``-dirty``.
+
+    Raises:
+        ValueError: if empty or not of that form (decision D16).
+    """
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("adapter_commit must be a non-empty string")
+    if not _ADAPTER_COMMIT_RE.fullmatch(value):
+        raise ValueError(
+            f"adapter_commit must be 40 lowercase hex characters, optionally suffixed "
+            f"'-dirty', got {value!r}"
+        )
+    return value
 
 
 # ---------------------------------------------------------------------------
@@ -138,8 +192,11 @@ def canonical_json(obj: object) -> str:
 class SourceSnapshot:
     """One immutable raw-zone file [G p.7 ``source_snapshot``].
 
-    Field set and order are exactly those of ``manifest.json``. ``row_count`` is ``None``
-    when it was neither supplied nor computable; it is never 0 as a stand-in.
+    Field set and order are exactly those of ``manifest.json``: the [G p.5/p.7] fields plus
+    ``row_count_basis`` (decision D14). ``row_count`` is ``None`` when it was neither
+    supplied nor computable; it is never 0 as a stand-in, and ``row_count_basis`` then reads
+    ``unavailable:<reason>``. A known count has basis ``caller_supplied`` or
+    ``computed:<method>``.
     """
 
     snapshot_id: str
@@ -149,6 +206,7 @@ class SourceSnapshot:
     sha256: str
     byte_size: int
     row_count: int | None
+    row_count_basis: str
     schema_version: str
     license_note: str
     coverage: str
@@ -163,15 +221,35 @@ class SourceSnapshot:
             raise ValueError("sha256 must be 64 lowercase hex characters")
         if self.snapshot_id != f"{self.provider}-{self.sha256[:16]}":
             raise ValueError("snapshot_id must equal '<provider>-<sha256[:16]>'")
-        if isinstance(self.byte_size, bool) or self.byte_size < 0:
-            raise ValueError("byte_size must be an int >= 0")
-        if self.row_count is not None and (isinstance(self.row_count, bool) or self.row_count < 0):
-            raise ValueError("row_count must be None or an int >= 0")
-        for name in ("url", "schema_version", "license_note", "coverage", "adapter_commit"):
-            if not getattr(self, name).strip():
+        require_db_int("byte_size", self.byte_size)
+        if self.row_count is not None:
+            require_db_int("row_count", self.row_count)
+        for name in (
+            "url",
+            "row_count_basis",
+            "schema_version",
+            "license_note",
+            "coverage",
+            "adapter_commit",
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
-        if not self.fetched_at.endswith("Z"):
-            raise ValueError("fetched_at must be a UTC ISO-8601 string ending in 'Z'")
+        validate_adapter_commit(self.adapter_commit)
+        if self.row_count is None:
+            if not self.row_count_basis.startswith("unavailable:"):
+                raise ValueError("row_count is None, so row_count_basis must start 'unavailable:'")
+        elif self.row_count_basis != "caller_supplied" and not self.row_count_basis.startswith(
+            "computed:"
+        ):
+            raise ValueError("row_count_basis must be 'caller_supplied' or start 'computed:'")
+        try:
+            parse_utc_iso_z(self.fetched_at)
+        except ValueError as exc:
+            raise ValueError(
+                "fetched_at must be canonical UTC ISO-8601 with microseconds and 'Z' "
+                f"(YYYY-MM-DDTHH:MM:SS.ffffffZ), got {self.fetched_at!r}"
+            ) from exc
 
     def to_manifest_dict(self) -> dict[str, object]:
         """The manifest payload: exactly the record fields."""
@@ -196,19 +274,24 @@ class SourceSnapshot:
             raise ValueError("manifest row_count must be an int or null")
         if not isinstance(byte_size, int):
             raise ValueError("manifest byte_size must be an int")
-        return cls(
-            snapshot_id=str(data["snapshot_id"]),
-            provider=str(data["provider"]),
-            url=str(data["url"]),
-            fetched_at=str(data["fetched_at"]),
-            sha256=str(data["sha256"]),
-            byte_size=byte_size,
-            row_count=row_count,
-            schema_version=str(data["schema_version"]),
-            license_note=str(data["license_note"]),
-            coverage=str(data["coverage"]),
-            adapter_commit=str(data["adapter_commit"]),
-        )
+        text: dict[str, str] = {}
+        for name in (
+            "snapshot_id",
+            "provider",
+            "url",
+            "fetched_at",
+            "sha256",
+            "row_count_basis",
+            "schema_version",
+            "license_note",
+            "coverage",
+            "adapter_commit",
+        ):
+            value = data[name]
+            if not isinstance(value, str):
+                raise ValueError(f"manifest {name} must be a string")
+            text[name] = value
+        return cls(byte_size=byte_size, row_count=row_count, **text)
 
 
 @dataclass(frozen=True)
@@ -294,6 +377,7 @@ _TABLES_DDL: Final = (
         sha256         TEXT NOT NULL CHECK (length(sha256) = 64),
         byte_size      INTEGER NOT NULL CHECK (byte_size >= 0),
         row_count      INTEGER CHECK (row_count IS NULL OR row_count >= 0),
+        row_count_basis TEXT NOT NULL,
         schema_version TEXT NOT NULL,
         license_note   TEXT NOT NULL,
         coverage       TEXT NOT NULL,
@@ -381,6 +465,30 @@ def _trigger_ddl() -> tuple[str, ...]:
 APPEND_ONLY_TABLES: Final = tuple(_CONFLICT_PREDICATES)
 """Names of every registry table (each is append-only)."""
 
+_SchemaObject = tuple[str, str, str, str | None]  # (type, name, tbl_name, sql)
+
+
+def _read_schema(conn: sqlite3.Connection) -> frozenset[_SchemaObject]:
+    """Every user table, trigger and index of ``conn`` as ``(type, name, tbl_name, sql)``."""
+    rows = conn.execute(
+        "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE substr(name, 1, 7) <> 'sqlite_'"
+    ).fetchall()
+    return frozenset(
+        (str(r[0]), str(r[1]), str(r[2]), None if r[3] is None else str(r[3])) for r in rows
+    )
+
+
+@cache
+def _expected_schema() -> frozenset[_SchemaObject]:
+    """The schema this module installs, as SQLite itself stores it (built in memory once)."""
+    conn = sqlite3.connect(":memory:")
+    try:
+        for ddl in (*_TABLES_DDL, *_trigger_ddl()):
+            conn.execute(ddl)
+        return _read_schema(conn)
+    finally:
+        conn.close()
+
 
 def _default_clock() -> datetime:
     return datetime.now(UTC)
@@ -446,18 +554,33 @@ class Registry:
         self.close()
 
     def _init_schema(self) -> None:
-        version = int(self._conn.execute("PRAGMA user_version").fetchone()[0])
-        if version not in (0, SCHEMA_VERSION):
-            raise RuntimeError(
-                f"registry {self._path} has schema version {version}, expected {SCHEMA_VERSION}"
-            )
+        """Initialise an empty database, or verify an existing one against the expected DDL.
+
+        Only a database with ``user_version = 0`` and no tables/triggers/indexes is
+        initialised. Anything else must have the current version and exactly the expected
+        DDL; a dropped, renamed or altered table or trigger raises
+        :class:`RegistryIntegrityError` instead of being silently recreated.
+        """
         with self.transaction():
-            for ddl in _TABLES_DDL:
-                self._conn.execute(ddl)
-            for ddl in _trigger_ddl():
-                self._conn.execute(ddl)
-            if version == 0:
+            version = int(self._conn.execute("PRAGMA user_version").fetchone()[0])
+            actual = _read_schema(self._conn)
+            if version == 0 and not actual:
+                for ddl in (*_TABLES_DDL, *_trigger_ddl()):
+                    self._conn.execute(ddl)
                 self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                return
+            if version != SCHEMA_VERSION:
+                raise RegistryIntegrityError(
+                    f"registry {self._path} has schema version {version}, expected {SCHEMA_VERSION}"
+                )
+            expected = _expected_schema()
+            if actual != expected:
+                missing_or_altered = sorted(f"{o[0]} {o[1]}" for o in expected - actual)
+                unexpected = sorted(f"{o[0]} {o[1]}" for o in actual - expected)
+                raise RegistryIntegrityError(
+                    f"registry {self._path} schema drift: missing or altered "
+                    f"{missing_or_altered}; unexpected {unexpected}"
+                )
 
     # -- transactions -------------------------------------------------------
 
@@ -512,6 +635,10 @@ class Registry:
         ):
             if not value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
+        if entity_type not in ENTITY_TYPES:
+            raise ValueError(
+                f"unknown entity_type {entity_type!r}; allowed: {sorted(ENTITY_TYPES)}"
+            )
         payload_json = canonical_json(payload)
         created = to_utc_iso_z(self._clock())
         with self.transaction():
@@ -580,8 +707,8 @@ class Registry:
         with self.transaction():
             self._conn.execute(
                 "INSERT INTO source_snapshot (snapshot_id, provider, url, fetched_at, sha256, "
-                "byte_size, row_count, schema_version, license_note, coverage, adapter_commit) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "byte_size, row_count, row_count_basis, schema_version, license_note, coverage, "
+                "adapter_commit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     snapshot.snapshot_id,
                     snapshot.provider,
@@ -590,6 +717,7 @@ class Registry:
                     snapshot.sha256,
                     snapshot.byte_size,
                     snapshot.row_count,
+                    snapshot.row_count_basis,
                     snapshot.schema_version,
                     snapshot.license_note,
                     snapshot.coverage,
@@ -609,7 +737,7 @@ class Registry:
         """The registered snapshot, or ``None``."""
         row = self._conn.execute(
             "SELECT snapshot_id, provider, url, fetched_at, sha256, byte_size, row_count, "
-            "schema_version, license_note, coverage, adapter_commit "
+            "row_count_basis, schema_version, license_note, coverage, adapter_commit "
             "FROM source_snapshot WHERE snapshot_id = ?",
             (snapshot_id,),
         ).fetchone()
@@ -619,7 +747,7 @@ class Registry:
         """Snapshots in registration order, optionally for one provider."""
         rows = self._conn.execute(
             "SELECT snapshot_id, provider, url, fetched_at, sha256, byte_size, row_count, "
-            "schema_version, license_note, coverage, adapter_commit "
+            "row_count_basis, schema_version, license_note, coverage, adapter_commit "
             "FROM source_snapshot WHERE (? IS NULL OR provider = ?) ORDER BY rowid",
             (provider, provider),
         ).fetchall()
@@ -742,6 +870,7 @@ def _snapshot_from_row(row: sqlite3.Row) -> SourceSnapshot:
         sha256=str(row["sha256"]),
         byte_size=int(row["byte_size"]),
         row_count=None if row["row_count"] is None else int(row["row_count"]),
+        row_count_basis=str(row["row_count_basis"]),
         schema_version=str(row["schema_version"]),
         license_note=str(row["license_note"]),
         coverage=str(row["coverage"]),

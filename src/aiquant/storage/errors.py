@@ -37,3 +37,15 @@ class UnresolvedTableError(StorageError):
 
 class StaleCacheError(StorageError):
     """A cache entry was stored under a different key than the one requested."""
+
+
+class SecretInUrlError(StorageError, ValueError):
+    """A source URL embeds credentials (userinfo or a secret-looking query parameter).
+
+    Raised before anything is written: URLs are stored verbatim in the registry and the
+    manifest, so a secret in a URL would be persisted as evidence.
+    """
+
+
+class CacheCorruptError(StorageError):
+    """A derived-cache entry exists but is unreadable or structurally invalid."""

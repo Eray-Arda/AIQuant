@@ -15,24 +15,32 @@ compared, so an ID collision between different bytes raises instead of aliasing 
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import json
 import os
 import re
 import tempfile
 from collections.abc import Mapping
+from dataclasses import fields
 from datetime import datetime
 from pathlib import Path
 from typing import Final
+from urllib.parse import parse_qsl, urlsplit
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from aiquant.registry.sqlite_events import Registry, SourceSnapshot
+from aiquant.registry.sqlite_events import (
+    MAX_SOURCE_LENGTH,
+    Registry,
+    SourceSnapshot,
+    require_db_int,
+    validate_adapter_commit,
+)
 from aiquant.storage.errors import (
     ChecksumMismatchError,
     ImmutableSnapshotError,
+    SecretInUrlError,
     SnapshotIntegrityError,
     SnapshotNotFoundError,
 )
@@ -43,6 +51,7 @@ __all__ = [
     "MANIFEST_NAME",
     "ChecksumMismatchError",
     "ImmutableSnapshotError",
+    "SecretInUrlError",
     "SnapshotIntegrityError",
     "SnapshotNotFoundError",
     "SnapshotStore",
@@ -56,9 +65,17 @@ MANIFEST_NAME: Final = "manifest.json"
 
 _CHUNK_BYTES: Final = 1024 * 1024
 _READ_ONLY_MODE: Final = 0o444
-_SOURCE_RE: Final = re.compile(r"^[a-z0-9_]+$")
-_SNAPSHOT_ID_RE: Final = re.compile(r"^[a-z0-9_]+-[0-9a-f]{16}$")
+_SOURCE_RE: Final = re.compile(rf"[a-z0-9_]{{1,{MAX_SOURCE_LENGTH}}}")
+_SNAPSHOT_ID_RE: Final = re.compile(rf"[a-z0-9_]{{1,{MAX_SOURCE_LENGTH}}}-[0-9a-f]{{16}}")
 _MAX_FILENAME_BYTES: Final = 255
+_TMP_RESIDUE_PREFIX: Final = ".write-once-"
+# Decision D15: query-parameter names (matched in full, case-insensitively) that look like
+# credentials. Values are never echoed in error messages.
+_SECRET_PARAM_RE: Final = re.compile(
+    r"api[-_]?key|apikey|key|token|access[-_]?token|secret|signature|sig|password|pass|auth"
+    r"|credentials?",
+    re.IGNORECASE,
+)
 
 
 def sha256_file(path: Path) -> tuple[str, int]:
@@ -79,6 +96,7 @@ def _install_file(tmp: Path, dest: Path, sha256: str) -> None:
     content hash equals ``sha256`` (crash residue of the same ingest); otherwise
     :class:`ImmutableSnapshotError`. The caller unlinks ``tmp``.
     """
+    _reject_symlink(dest)
     os.chmod(tmp, _READ_ONLY_MODE)
     try:
         os.link(tmp, dest)
@@ -92,6 +110,35 @@ def _install_file(tmp: Path, dest: Path, sha256: str) -> None:
         os.chmod(dest, _READ_ONLY_MODE)
 
 
+def _reject_symlink(path: Path) -> None:
+    """Raise if ``path`` is a symlink (checked with ``lstat``, so dangling links count)."""
+    if path.is_symlink():
+        raise SnapshotIntegrityError(f"{path} is a symlink; snapshot paths must be real files")
+
+
+def validate_source_url(url: str) -> None:
+    """Reject URLs that embed credentials (decision D15).
+
+    Rejected: userinfo (``user:pass@host``) and any query or fragment parameter whose name
+    (case-insensitive, whole name) is one of api key/apikey/key/token/access token/secret/
+    signature/sig/password/pass/auth/credential(s).
+
+    Raises:
+        SecretInUrlError: the URL carries a credential. The message names the offending
+            part but never echoes a value.
+        ValueError: the URL cannot be parsed.
+    """
+    parts = urlsplit(url)
+    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+        raise SecretInUrlError("url embeds userinfo (credentials before '@'); refusing to store it")
+    for component in (parts.query, parts.fragment):
+        for name, _ in parse_qsl(component, keep_blank_values=True):
+            if _SECRET_PARAM_RE.fullmatch(name.strip()):
+                raise SecretInUrlError(
+                    f"url parameter {name!r} looks like a credential; refusing to store the url"
+                )
+
+
 def write_once(path: Path, data: bytes) -> None:
     """Write ``data`` to ``path`` atomically, read-only, and never overwrite.
 
@@ -101,7 +148,7 @@ def write_once(path: Path, data: bytes) -> None:
         ImmutableSnapshotError: if ``path`` exists with different content.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".write-once-")
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=_TMP_RESIDUE_PREFIX)
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -130,25 +177,14 @@ def _validate_filename(name: str) -> None:
 
 
 def _count_rows(path: Path, filename: str) -> tuple[int | None, str]:
-    """Row count of a CSV or Parquet file, else ``None`` plus the reason (never 0)."""
+    """Row count of a Parquet file from its footer, else ``None`` plus the reason (never 0).
+
+    CSV rows are deliberately not counted (decision D14): multi-block or preamble files make
+    any automatic count unreliable, so the caller must supply ``row_count`` for them.
+    """
     suffix = Path(filename).suffix.lower()
     if suffix == ".csv":
-        try:
-            with path.open("r", encoding="utf-8-sig", newline="") as fh:
-                records = 0
-                header_seen = False
-                for record in csv.reader(fh):
-                    if not record:
-                        continue
-                    if not header_seen:
-                        header_seen = True
-                        continue
-                    records += 1
-        except (UnicodeDecodeError, csv.Error) as exc:
-            return None, f"unavailable:csv_unreadable:{type(exc).__name__}"
-        if not header_seen:
-            return None, "unavailable:csv_has_no_header_record"
-        return records, "computed:csv_records_excluding_header"
+        return None, "unavailable:csv_not_auto_counted"
     if suffix == ".parquet":
         try:
             return int(pq.read_metadata(path).num_rows), "computed:parquet_metadata"
@@ -205,9 +241,23 @@ class SnapshotStore:
 
     @staticmethod
     def _data_files(directory: Path) -> list[Path]:
+        """Data files of a snapshot directory, ignoring the manifest and temp residue.
+
+        ``.write-once-*`` files are residue of a crashed atomic write and are not data.
+
+        Raises:
+            SnapshotIntegrityError: the directory or any entry in it is a symlink.
+        """
+        _reject_symlink(directory)
         if not directory.is_dir():
             return []
-        return sorted(p for p in directory.iterdir() if p.name != MANIFEST_NAME)
+        files: list[Path] = []
+        for entry in directory.iterdir():
+            _reject_symlink(entry)
+            if entry.name == MANIFEST_NAME or entry.name.startswith(_TMP_RESIDUE_PREFIX):
+                continue
+            files.append(entry)
+        return sorted(files)
 
     # -- ingest -------------------------------------------------------------
 
