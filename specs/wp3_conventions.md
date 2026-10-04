@@ -1,6 +1,6 @@
 # WP3 accounting conventions (assumed by the hand fixtures)
 
-Status: APPROVED v1 + v1.1 amendments (orchestrator decisions D18, D19 aligned to [G p.8]; pending user acknowledgement). v1: user signed off P1–P22 on 2026-10-04 (docs/decision_log.md D8); U1–U12 remain out of scope and must be rejected at runtime. v1.1 changes only C17 (label rule, optional input `borrow_data_provenance`), adds C23 (rejection `TERMINATED_WITHOUT_EVENT`) and the register rows P23 and P24; no numeric expected value of any v1 fixture changes (labels only). Author: `quant-fixture-author` (independent oracle role, [G p.34]).
+Status: APPROVED v1 + v1.1 amendments (orchestrator decisions D18, D19 aligned to [G p.8]; user acknowledged 2026-10-04). v1: user signed off P1–P22 on 2026-10-04 (docs/decision_log.md D8); U1–U12 remain out of scope and must be rejected at runtime. v1.1 changes only C17 (label rule, optional input `borrow_data_provenance`), adds C23 (rejection `TERMINATED_WITHOUT_EVENT`) and the register rows P23 and P24; no numeric expected value of any v1 fixture changes (labels only). Author: `quant-fixture-author` (independent oracle role, [G p.34]).
 Fixtures: `tests/fixtures/hand/wp3/` (schema in `SCHEMA.md` there). Plan: `docs/plan_phase0a.md`, WP3.
 
 **Source key.** [G] = *AI Quant Phase 0A to Phase 1 Implementation Guide* (v1.0, 4 Oct 2026). `[G p.N]` is the printed
