@@ -31,10 +31,13 @@ class _NoOffsetTz(tzinfo):
         (datetime(2026, 10, 4, 9, 30, 0, tzinfo=UTC), "2026-10-04T09:30:00.000000Z"),
         (datetime(2026, 10, 4, 9, 30, 0, 1, tzinfo=UTC), "2026-10-04T09:30:00.000001Z"),
         (datetime(2026, 10, 4, 9, 30, 0, 999999, tzinfo=UTC), "2026-10-04T09:30:00.999999Z"),
-        (datetime(2000, 1, 1, tzinfo=timezone.utc), "2000-01-01T00:00:00.000000Z"),
+        (datetime(2000, 1, 1, tzinfo=UTC), "2000-01-01T00:00:00.000000Z"),
         (datetime(1000, 1, 1, tzinfo=UTC), "1000-01-01T00:00:00.000000Z"),
         (datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC), "9999-12-31T23:59:59.999999Z"),
-        (datetime(2026, 2, 28, 23, 59, 59, tzinfo=timezone(timedelta(0))), "2026-02-28T23:59:59.000000Z"),
+        (
+            datetime(2026, 2, 28, 23, 59, 59, tzinfo=timezone(timedelta(0))),
+            "2026-02-28T23:59:59.000000Z",
+        ),
     ],
 )
 def test_formats_fixed_width_utc_z(moment: datetime, expected: str) -> None:
@@ -43,7 +46,9 @@ def test_formats_fixed_width_utc_z(moment: datetime, expected: str) -> None:
 
 def test_zero_offset_zone_is_accepted_only_while_its_offset_is_zero() -> None:
     london = ZoneInfo("Europe/London")
-    assert to_utc_iso_z(datetime(2026, 1, 15, 12, 0, tzinfo=london)) == "2026-01-15T12:00:00.000000Z"
+    assert (
+        to_utc_iso_z(datetime(2026, 1, 15, 12, 0, tzinfo=london)) == "2026-01-15T12:00:00.000000Z"
+    )
     assert to_utc_iso_z(datetime(2026, 1, 15, 12, 0, tzinfo=ZoneInfo("UTC"))) == (
         "2026-01-15T12:00:00.000000Z"
     )

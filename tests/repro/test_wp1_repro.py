@@ -16,7 +16,6 @@ import stat
 import subprocess
 import sys
 import textwrap
-from collections.abc import Iterator
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -84,7 +83,9 @@ def _ingest_all(
 ) -> tuple[Registry, SnapshotStore, list[SourceSnapshot]]:
     registry = Registry(root / "registry" / "r.sqlite3", clock=lambda: CLOCK)
     store = SnapshotStore(registry, root / "raw")
-    records = [store.ingest_file(source, path, **_provenance(**overrides)) for source, path in files]
+    records = [
+        store.ingest_file(source, path, **_provenance(**overrides)) for source, path in files
+    ]
     return registry, store, records
 
 
@@ -112,8 +113,8 @@ def _tree(root: Path) -> dict[str, tuple[str, int]]:
 
 
 @pytest.fixture
-def two_roots(tmp_path: Path) -> Iterator[tuple[Path, Path]]:
-    yield tmp_path / "root_a", tmp_path / "root_b"
+def two_roots(tmp_path: Path) -> tuple[Path, Path]:
+    return tmp_path / "root_a", tmp_path / "root_b"
 
 
 def test_fixture_inputs_are_real_files(input_files: list[tuple[str, Path]]) -> None:
@@ -122,7 +123,7 @@ def test_fixture_inputs_are_real_files(input_files: list[tuple[str, Path]]) -> N
     assert len({path for _, path in input_files}) == len(input_files)
 
 
-# -- ingest -----------------------------------------------------------------------------------------
+# -- ingest --------------------------------------------------------------------------------------
 
 
 def test_same_files_ingested_twice_give_identical_manifests_and_trees(
@@ -171,7 +172,7 @@ def test_only_allowed_provenance_fields_differ_when_provenance_differs(
     two_roots: tuple[Path, Path], input_files: list[tuple[str, Path]]
 ) -> None:
     root_a, root_b = two_roots
-    reg_a, store_a, records_a = _ingest_all(root_a, input_files)
+    reg_a, _, records_a = _ingest_all(root_a, input_files)
     reg_b, store_b, records_b = _ingest_all(
         root_b,
         input_files,
@@ -183,7 +184,7 @@ def test_only_allowed_provenance_fields_differ_when_provenance_differs(
         coverage_note="measured later",
     )
     try:
-        assert {f for f in SourceSnapshot.__dataclass_fields__} == PROVENANCE_FIELDS | CONTENT_FIELDS
+        assert set(SourceSnapshot.__dataclass_fields__) == PROVENANCE_FIELDS | CONTENT_FIELDS
         for a, b in zip(records_a, records_b, strict=True):
             da, db = asdict(a), asdict(b)
             differing = {k for k in da if da[k] != db[k]}
@@ -229,7 +230,7 @@ def test_rerunning_the_whole_ingest_in_the_same_root_changes_nothing(
         registry.close()
 
 
-# -- release ----------------------------------------------------------------------------------------------
+# -- release -------------------------------------------------------------------------------------
 
 
 def _make_release_inputs(work: Path) -> tuple[list[Path], Path]:
@@ -287,8 +288,12 @@ def test_release_published_twice_in_separate_roots_gives_identical_records(
         assert record_a.to_dict() == record_b.to_dict()
         assert reg_a.get_release("prices@2026.10") == reg_b.get_release("prices@2026.10")
         assert _tree(root_a / "normalized") == _tree(root_b / "normalized")
-        release_json_a = (root_a / "normalized" / "prices" / "2026.10" / "release.json").read_bytes()
-        release_json_b = (root_b / "normalized" / "prices" / "2026.10" / "release.json").read_bytes()
+        release_json_a = (
+            root_a / "normalized" / "prices" / "2026.10" / "release.json"
+        ).read_bytes()
+        release_json_b = (
+            root_b / "normalized" / "prices" / "2026.10" / "release.json"
+        ).read_bytes()
         assert release_json_a == release_json_b
         assert _dump(reg_a.path) == _dump(reg_b.path)  # incl. published event with injected clock
         assert record_a.published_at_utc == "2026-10-04T11:00:00.000000Z"
@@ -321,7 +326,7 @@ def test_release_published_twice_in_separate_roots_gives_identical_records(
 def test_release_records_differ_only_in_the_coverage_path_when_inputs_live_elsewhere(
     two_roots: tuple[Path, Path], input_files: list[tuple[str, Path]], tmp_path: Path
 ) -> None:
-    """The coverage report is referenced by path + SHA-256 (design 4.4); the path is machine-local."""
+    """Coverage report is referenced by path + SHA-256 (design 4.4); the path is machine-local."""
     root_a, root_b = two_roots
     reg_a, _, records_a = _ingest_all(root_a, input_files)
     reg_b, _, records_b = _ingest_all(root_b, input_files)
@@ -341,7 +346,7 @@ def test_release_records_differ_only_in_the_coverage_path_when_inputs_live_elsew
         reg_b.close()
 
 
-# -- across processes -------------------------------------------------------------------------------------
+# -- across processes ----------------------------------------------------------------------------
 
 _PIPELINE_SCRIPT = textwrap.dedent(
     """
@@ -366,7 +371,8 @@ _PIPELINE_SCRIPT = textwrap.dedent(
     for path in sorted(shared.glob("input_*")):
         ids.append(store.ingest_file(
             "simfin" if path.suffix == ".csv" else "osap", path,
-            url="https://example.invalid/x", fetched_at_utc=datetime(2026, 10, 4, 9, 30, tzinfo=UTC),
+            url="https://example.invalid/x",
+            fetched_at_utc=datetime(2026, 10, 4, 9, 30, tzinfo=UTC),
             schema_version="v1", license_note="test", adapter_commit="0" * 40,
             coverage_note="not yet measured",
         ).snapshot_id)

@@ -44,7 +44,8 @@ def base_doc() -> dict[str, Any]:
             "cash_rate_daily": num("0"),
             "assets": [{"id": "A", "price_basis": "raw"}],
             "sessions": [
-                {"date": d, "quotes": {"A": quote(o, c)}} for d, (o, c) in zip(DATES, prices)
+                {"date": d, "quotes": {"A": quote(o, c)}}
+                for d, (o, c) in zip(DATES, prices, strict=False)
             ],
             "dividends": [],
             "splits": [],
@@ -61,7 +62,7 @@ def two_asset_doc() -> dict[str, Any]:
     inputs = doc["inputs"]
     inputs["assets"].append({"id": "B", "price_basis": "raw"})
     b_prices = [("20", "20"), ("20", "18"), ("19", "24"), ("25", "26")]
-    for session, (o, c) in zip(inputs["sessions"], b_prices):
+    for session, (o, c) in zip(inputs["sessions"], b_prices, strict=False):
         session["quotes"]["B"] = quote(o, c)
     inputs["targets"] = [{"decision_date": DATES[0], "weights": {"A": num("0.4"), "B": num("0.3")}}]
     return doc

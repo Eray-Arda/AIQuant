@@ -72,9 +72,11 @@ def _manifest_problems() -> list[str]:
             problems.append(f"{name}: listed in the manifest but missing")
         elif hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             problems.append(f"{name}: SHA-256 differs from MANIFEST.sha256 (fixture modified)")
-    for path in FIXTURE_PATHS:
-        if path.name not in entries:
-            problems.append(f"{path.name}: fixture not listed in MANIFEST.sha256")
+    problems.extend(
+        f"{path.name}: fixture not listed in MANIFEST.sha256"
+        for path in FIXTURE_PATHS
+        if path.name not in entries
+    )
     return problems
 
 
@@ -183,9 +185,11 @@ def test_reference_simulator_matches_fixture(path: Path) -> None:
         errors.append(f"event count: expected {len(expected_events)}, got {len(result.events)}")
     for i, (exp_event, act_event) in enumerate(zip(expected_events, result.events, strict=False)):
         assert act_event["seq"] == i
-        for key in ("type", "session", "subtype", "asset"):
-            if exp_event.get(key) != act_event.get(key):
-                errors.append(f"event {i}.{key}: {exp_event.get(key)!r} != {act_event.get(key)!r}")
+        errors.extend(
+            f"event {i}.{key}: {exp_event.get(key)!r} != {act_event.get(key)!r}"
+            for key in ("type", "session", "subtype", "asset")
+            if exp_event.get(key) != act_event.get(key)
+        )
         compare(exp_event, act_event, f"events[{i}]", tolerance, errors)
         for key in sorted(DIAGNOSTIC_KEYS & set(exp_event)):
             computed = DIAGNOSTICS[key](scenario, result.events, i)
@@ -224,7 +228,8 @@ def test_double_counted_dividend_trap_is_rejected_before_any_event() -> None:
     doc = load_yaml_exact(path)
     expected = doc["expected"]
     assert expected["outcome"] == "rejected"
-    assert expected["events"] == [] and expected["rejected_before_any_event"] is True
+    assert expected["events"] == []
+    assert expected["rejected_before_any_event"] is True
     # Nothing under diagnostic_only may be asserted (it is an illustration, asserted: false).
     assert expected["diagnostic_only"]["asserted"] is False
 
@@ -246,9 +251,8 @@ _FLOAT_TOL = 1e-10
 def _close_to(expected: Fraction | None, actual: float, what: str) -> None:
     assert expected is not None, what
     assert math.isfinite(actual), f"{what}: vector value {actual} is not finite"
-    assert abs(float(expected) - actual) <= _FLOAT_TOL, (
-        f"{what}: vector {actual!r} vs exact {expected} (|diff| {abs(float(expected) - actual):.3e})"
-    )
+    diff = abs(float(expected) - actual)
+    assert diff <= _FLOAT_TOL, f"{what}: vector {actual!r} vs exact {expected} (|diff| {diff:.3e})"
 
 
 def _session_row(scenario: Scenario, session: str) -> int:
@@ -258,8 +262,9 @@ def _session_row(scenario: Scenario, session: str) -> int:
 def _compare_vector_with_events(
     scenario: Scenario, events: Sequence[Mapping[str, Any]], vec: VectorResult, label: str
 ) -> None:
-    """Close- and execution-level agreement of a vector result with an event log (exact or fixture)."""
-    assert vec.asset_ids == scenario.asset_ids and vec.session_dates == scenario.session_dates
+    """Close- and execution-level agreement of a vector result with an event log."""
+    assert vec.asset_ids == scenario.asset_ids
+    assert vec.session_dates == scenario.session_dates
     assert vec.labels == scenario.labels
     for event in events:
         if event["type"] == "execution":
@@ -297,7 +302,9 @@ def _compare_vector_with_events(
                         block["period_return"], vec.scenario_return[k, t], f"{where} {key} return"
                     )
                     ledger = block["ledger_identity"]
-                    _close_to(ledger["price_pnl"], vec.scenario_price_pnl[k, t], f"{where} {key} pnl")
+                    _close_to(
+                        ledger["price_pnl"], vec.scenario_price_pnl[k, t], f"{where} {key} pnl"
+                    )
                     assert abs(vec.scenario_ledger_residual[k, t]) <= _FLOAT_TOL
             else:
                 _close_to(event["equity"], vec.equity[t], f"{where} equity")

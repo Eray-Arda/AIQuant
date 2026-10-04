@@ -153,15 +153,17 @@ Each is the minimal reading that keeps the fixtures exact; none changes a fixtur
 - **B11** The double-counted check applies to any non-raw `price_basis` with an explicit dividend for the asset (C08 wording "not raw").
 - **B12** Split ratio 1 (integer, no change) is accepted; it is neither reverse nor fractional.
 - **B13** The `research_identity` and `economic_spread_identity` diagnostics use the constant 0.5 of the funded research portfolio ([G p.9], H14) and require exactly one long and one short asset in the entry execution; otherwise they raise.
+- **B15** `MAX_SCENARIO_BYTES = 5_000_000` rejects pathological input files. It is an engineering guard (like the hash prefix length in WP1), not a research threshold; no [G] page applies.
+- **B16** Optional analytic blocks of the fixture schema (`exposure`, `drift_formula_check`, ...) are produced by `engine/diagnostics.py` from the event log, not emitted by the simulators; the integration test requests exactly the blocks present in `expected`, and compares all other keys by exact key-set equality.
 - **B14** Cash non-negativity in the float engine uses the 1e-10 [G p.12] tolerance as a noise guard (cash of exactly 0 in exact arithmetic can be -1e-13 in float64).
 
-## 10. Implementation plan
+## 10. Implementation status
 
 - [x] Read plan, conventions, schema, all fixtures, guide pages.
-- [ ] `engine/errors.py`, `equity/returns.py`, `engine/ledger.py`.
-- [ ] `engine/scenario.py` and rejection unit tests.
-- [ ] `engine/ref_simulator.py`; run against fixtures 01-12 field by field.
-- [ ] `engine/vector_engine.py`; parity with the reference.
-- [ ] `engine/diagnostics.py`, `engine/canonical.py`, `engine/fixture_report.py`, `make fixtures`.
-- [ ] Integration and unit tests, randomised parity test, coverage report.
-- [ ] ruff, ruff format, mypy --strict, pytest, `make fixtures` twice.
+- [x] `engine/errors.py`, `equity/returns.py`, `engine/ledger.py`.
+- [x] `engine/scenario.py` and rejection unit tests (`tests/unit/engine/test_scenario_rejections.py`).
+- [x] `engine/ref_simulator.py`; matches fixtures 01-12 field by field (exact).
+- [x] `engine/vector_engine.py`; parity with the reference (fixtures and randomised, `test_parity_random.py`).
+- [x] `engine/diagnostics.py`, `engine/canonical.py`, `engine/fixture_report.py`, `make fixtures`.
+- [x] Integration and unit tests, coverage report (section 8).
+- [x] ruff, ruff format, mypy --strict, pytest, `make fixtures` twice (results in the builder report).

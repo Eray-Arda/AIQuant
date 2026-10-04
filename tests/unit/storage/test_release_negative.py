@@ -36,7 +36,10 @@ PUBLISHED_AT = datetime(2026, 10, 4, 11, 0, 0, tzinfo=UTC)
 @pytest.fixture
 def snapshot_id(store: SnapshotStore) -> str:
     return store.ingest_file(
-        "simfin", b"a,b\n1,2\n", original_filename="x.csv", **ingest_kwargs()  # type: ignore[arg-type]
+        "simfin",
+        b"a,b\n1,2\n",
+        original_filename="x.csv",
+        **ingest_kwargs(),  # type: ignore[arg-type]
     ).snapshot_id
 
 
@@ -251,7 +254,10 @@ def test_input_snapshot_ids_are_recorded_sorted(
     registry: Registry, store: SnapshotStore, kwargs: dict[str, Any], snapshot_id: str
 ) -> None:
     other = store.ingest_file(
-        "french", b"zz", original_filename="y.bin", **ingest_kwargs()  # type: ignore[arg-type]
+        "french",
+        b"zz",
+        original_filename="y.bin",
+        **ingest_kwargs(),  # type: ignore[arg-type]
     ).snapshot_id
     ordered = sorted([snapshot_id, other])
     record = publish_release(registry, **{**kwargs, "input_snapshot_ids": ordered[::-1]})
@@ -271,7 +277,14 @@ def test_unregistered_or_malformed_input_ids_are_blocked_not_trusted(
 
 @pytest.mark.parametrize(
     "name",
-    ["data.txt", "data.parquet.bak", ".hidden.parquet", "-lead.parquet", "sp ace.parquet", "a;b.parquet"],
+    [
+        "data.txt",
+        "data.parquet.bak",
+        ".hidden.parquet",
+        "-lead.parquet",
+        "sp ace.parquet",
+        "a;b.parquet",
+    ],
 )
 def test_invalid_parquet_file_names_are_blocked(
     registry: Registry, tmp_path: Path, kwargs: dict[str, Any], parquet: Path, name: str

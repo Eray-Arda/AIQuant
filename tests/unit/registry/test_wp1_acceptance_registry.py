@@ -17,7 +17,6 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
-from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -38,19 +37,41 @@ COMMIT = "deadbeef"
 # Static column lists (cross-checked against PRAGMA table_info in test_column_lists_are_current).
 COLUMNS: dict[str, tuple[str, ...]] = {
     "source_snapshot": (
-        "snapshot_id", "provider", "url", "fetched_at", "sha256", "byte_size", "row_count",
-        "schema_version", "license_note", "coverage", "adapter_commit",
-    ),  # fmt: skip
+        "snapshot_id",
+        "provider",
+        "url",
+        "fetched_at",
+        "sha256",
+        "byte_size",
+        "row_count",
+        "schema_version",
+        "license_note",
+        "coverage",
+        "adapter_commit",
+    ),
     "release": (
-        "release_id", "table_name", "version", "published_at_utc", "schema_check_json",
-        "duplicate_reconciliation_json", "coverage_report_path", "coverage_report_sha256",
-        "files_json", "code_commit",
-    ),  # fmt: skip
+        "release_id",
+        "table_name",
+        "version",
+        "published_at_utc",
+        "schema_check_json",
+        "duplicate_reconciliation_json",
+        "coverage_report_path",
+        "coverage_report_sha256",
+        "files_json",
+        "code_commit",
+    ),
     "release_input": ("release_id", "snapshot_id"),
     "event": (
-        "event_id", "entity_type", "entity_id", "from_state", "to_state", "payload_json",
-        "created_at_utc", "code_commit",
-    ),  # fmt: skip
+        "event_id",
+        "entity_type",
+        "entity_id",
+        "from_state",
+        "to_state",
+        "payload_json",
+        "created_at_utc",
+        "code_commit",
+    ),
 }
 
 _SELECT_ALL = {
@@ -94,18 +115,24 @@ def _release(snapshot_id: str) -> ReleaseRecord:
 
 
 @pytest.fixture(params=[True, False], ids=["wal", "rollback-journal"])
-def seeded(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Path]:
+def seeded(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
     """A registry file with at least one row in every table, closed and ready for raw access."""
     path = tmp_path / "registry.sqlite3"
-    with Registry(path, clock=lambda: datetime(2026, 10, 4, 12, 0, tzinfo=UTC), wal=request.param) as reg:
+    with Registry(
+        path, clock=lambda: datetime(2026, 10, 4, 12, 0, tzinfo=UTC), wal=request.param
+    ) as reg:
         snap = _snapshot()
         reg.register_snapshot(snap, event_payload={"event": "ingested"})
         reg.register_release(_release(snap.snapshot_id))
         reg.append_event(
-            entity_type="trial", entity_id="t1", from_state=None, to_state="proposed",
-            payload={}, code_commit=COMMIT,
-        )  # fmt: skip
-    yield path
+            entity_type="trial",
+            entity_id="t1",
+            from_state=None,
+            to_state="proposed",
+            payload={},
+            code_commit=COMMIT,
+        )
+    return path
 
 
 def _dump(path: Path) -> dict[str, list[tuple[object, ...]]]:
@@ -126,7 +153,7 @@ def test_column_lists_are_current(seeded: Path) -> None:
     try:
         assert set(COLUMNS) == set(APPEND_ONLY_TABLES)
         for table, columns in COLUMNS.items():
-            info = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]  # noqa: S608
+            info = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
             assert tuple(info) == columns, table
     finally:
         conn.close()
@@ -176,7 +203,7 @@ def test_plan_registry_rejects_replace_of_an_existing_row_on_every_table(
     conn = _raw(seeded)
     try:
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-            conn.execute(f"{verb} {table} VALUES ({placeholders})", row)  # noqa: S608
+            conn.execute(f"{verb} {table} VALUES ({placeholders})", row)
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             conn.execute(f"{verb} {table} SELECT * FROM {table}")  # noqa: S608
     finally:
@@ -296,7 +323,8 @@ def test_plan_raw_sqlite_connection_in_a_fresh_interpreter_cannot_modify_rows(
             "delete_event": "DELETE FROM event",
             "update_event": "UPDATE event SET to_state = 'x'",
             "replace_event": "INSERT OR REPLACE INTO event SELECT * FROM event",
-            "replace_snapshot": "INSERT OR REPLACE INTO source_snapshot SELECT * FROM source_snapshot",
+            "replace_snapshot": "INSERT OR REPLACE INTO source_snapshot "
+                               "SELECT * FROM source_snapshot",
         }
         for label, sql in attempts.items():
             conn = sqlite3.connect(path, isolation_level=None)
@@ -347,7 +375,9 @@ def test_register_release_with_one_unknown_input_inserts_nothing(tmp_path: Path)
         good = _snapshot()
         reg.register_snapshot(good, event_payload={})
         bad_inputs = (good.snapshot_id, "simfin-0123456789abcdef")  # second one is unregistered
-        record = ReleaseRecord(**{**_release(good.snapshot_id).__dict__, "input_snapshot_ids": bad_inputs})
+        record = ReleaseRecord(
+            **{**_release(good.snapshot_id).__dict__, "input_snapshot_ids": bad_inputs}
+        )
         with pytest.raises(sqlite3.IntegrityError):
             reg.register_release(record)
         assert reg.list_releases() == []

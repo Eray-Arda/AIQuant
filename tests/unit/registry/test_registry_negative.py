@@ -243,9 +243,13 @@ def test_append_event_rejects_non_json_payload_without_side_effects(
 ) -> None:
     with pytest.raises(error):
         registry.append_event(
-            entity_type="note", entity_id="n", from_state=None, to_state="s",
-            payload=payload, code_commit=COMMIT,
-        )  # fmt: skip
+            entity_type="note",
+            entity_id="n",
+            from_state=None,
+            to_state="s",
+            payload=payload,
+            code_commit=COMMIT,
+        )
     assert registry.events() == []
 
 
@@ -260,9 +264,13 @@ def test_clock_must_return_aware_utc(tmp_path: Path, clock_value: datetime, mess
     with Registry(tmp_path / "r.sqlite3", clock=lambda: clock_value) as reg:
         with pytest.raises(ValueError, match=message):
             reg.append_event(
-                entity_type="note", entity_id="n", from_state=None, to_state="s",
-                payload={}, code_commit=COMMIT,
-            )  # fmt: skip
+                entity_type="note",
+                entity_id="n",
+                from_state=None,
+                to_state="s",
+                payload={},
+                code_commit=COMMIT,
+            )
         assert reg.events() == []
 
 
@@ -270,9 +278,13 @@ def test_default_clock_is_utc_wall_clock(tmp_path: Path) -> None:
     before = datetime.now(UTC) - timedelta(seconds=1)
     with Registry(tmp_path / "r.sqlite3") as reg:
         reg.append_event(
-            entity_type="note", entity_id="n", from_state=None, to_state="s",
-            payload={}, code_commit=COMMIT,
-        )  # fmt: skip
+            entity_type="note",
+            entity_id="n",
+            from_state=None,
+            to_state="s",
+            payload={},
+            code_commit=COMMIT,
+        )
         stamp = reg.events()[0].created_at_utc
     assert stamp.endswith("Z")
     assert before <= datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
@@ -281,21 +293,30 @@ def test_default_clock_is_utc_wall_clock(tmp_path: Path) -> None:
 def test_event_ids_are_strictly_increasing_and_never_reused(registry: Registry) -> None:
     ids = [
         registry.append_event(
-            entity_type="note", entity_id=f"n{i}", from_state=None, to_state="s",
-            payload={"i": i}, code_commit=COMMIT,
-        )  # fmt: skip
+            entity_type="note",
+            entity_id=f"n{i}",
+            from_state=None,
+            to_state="s",
+            payload={"i": i},
+            code_commit=COMMIT,
+        )
         for i in range(5)
     ]
-    assert ids == sorted(ids) and len(set(ids)) == 5
+    assert ids == sorted(ids)
+    assert len(set(ids)) == 5
     assert [e.event_id for e in registry.events()] == ids
 
 
 def test_events_filters_by_type_and_id(registry: Registry) -> None:
     for entity_type, entity_id in [("a", "1"), ("a", "2"), ("b", "1")]:
         registry.append_event(
-            entity_type=entity_type, entity_id=entity_id, from_state=None, to_state="s",
-            payload={}, code_commit=COMMIT,
-        )  # fmt: skip
+            entity_type=entity_type,
+            entity_id=entity_id,
+            from_state=None,
+            to_state="s",
+            payload={},
+            code_commit=COMMIT,
+        )
     assert len(registry.events()) == 3
     assert len(registry.events("a")) == 2
     assert len(registry.events(entity_id="1")) == 2
@@ -342,13 +363,25 @@ _PATH_TO = {
     "failed": ["proposed", "queued", "running", "failed"],
     "rejected": ["proposed", "queued", "running", "completed", "rejected"],
     "final_decision": [
-        "proposed", "queued", "running", "completed", "screened",
-        "frozen_for_validation", "frozen_for_holdout", "final_decision",
+        "proposed",
+        "queued",
+        "running",
+        "completed",
+        "screened",
+        "frozen_for_validation",
+        "frozen_for_holdout",
+        "final_decision",
     ],
-}  # fmt: skip
+}
 _REJECTED_LATE = [
-    "proposed", "queued", "running", "completed", "screened", "frozen_for_validation", "rejected",
-]  # fmt: skip
+    "proposed",
+    "queued",
+    "running",
+    "completed",
+    "screened",
+    "frozen_for_validation",
+    "rejected",
+]
 
 
 def _walk(reg: Registry, path: list[str], entity_id: str) -> None:
@@ -442,13 +475,23 @@ def test_every_listed_edge_is_accepted_by_the_registry_from_the_correct_state(
         "completed": ["proposed", "queued", "running", "completed"],
         "screened": ["proposed", "queued", "running", "completed", "screened"],
         "frozen_for_validation": [
-            "proposed", "queued", "running", "completed", "screened", "frozen_for_validation",
+            "proposed",
+            "queued",
+            "running",
+            "completed",
+            "screened",
+            "frozen_for_validation",
         ],
         "frozen_for_holdout": [
-            "proposed", "queued", "running", "completed", "screened", "frozen_for_validation",
+            "proposed",
+            "queued",
+            "running",
+            "completed",
+            "screened",
+            "frozen_for_validation",
             "frozen_for_holdout",
         ],
-    }  # fmt: skip
+    }
     count = 0
     for source, targets in TRIAL_TRANSITIONS.items():
         for target in sorted(targets):
@@ -464,27 +507,35 @@ def test_every_listed_edge_is_accepted_by_the_registry_from_the_correct_state(
 
 
 def test_transaction_rolls_back_everything_on_error(registry: Registry) -> None:
-    class Boom(Exception):
+    class BoomError(Exception):
         pass
 
-    with pytest.raises(Boom), registry.transaction():
-        _append(registry, None, "proposed", "x")
-        raise Boom
+    def work() -> None:
+        with registry.transaction():
+            _append(registry, None, "proposed", "x")
+            raise BoomError
+
+    with pytest.raises(BoomError):
+        work()
     assert registry.events() == []
     _append(registry, None, "proposed", "x")  # the registry is usable afterwards
     assert len(registry.events()) == 1
 
 
 def test_nested_transaction_joins_the_outer_one(registry: Registry) -> None:
-    class Boom(Exception):
+    class BoomError(Exception):
         pass
 
-    with pytest.raises(Boom), registry.transaction():
+    def work() -> None:
         with registry.transaction():
-            _append(registry, None, "proposed", "inner")
-        _append(registry, None, "proposed", "outer")
-        assert len(registry.events()) == 2  # visible inside, not yet committed
-        raise Boom
+            with registry.transaction():
+                _append(registry, None, "proposed", "inner")
+            _append(registry, None, "proposed", "outer")
+            assert len(registry.events()) == 2  # visible inside, not yet committed
+            raise BoomError
+
+    with pytest.raises(BoomError):
+        work()
     assert registry.events() == []  # inner work was rolled back with the outer transaction
 
 
@@ -515,9 +566,14 @@ def test_transaction_survives_a_statement_that_already_ended_the_transaction(
     registry: Registry,
 ) -> None:
     """If the transaction was already rolled back by SQLite, the error still propagates."""
-    with pytest.raises(RuntimeError, match="boom"), registry.transaction():
-        registry._conn.execute("ROLLBACK")  # noqa: SLF001 - simulate an engine-side rollback
-        raise RuntimeError("boom")
+
+    def work() -> None:
+        with registry.transaction():
+            registry._conn.execute("ROLLBACK")
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        work()
     _append(registry, None, "proposed", "after")  # depth counter was reset
     assert len(registry.events()) == 1
 
@@ -535,7 +591,9 @@ def test_reopening_is_idempotent_and_does_not_duplicate_triggers(tmp_path: Path)
         Registry(path).close()
     conn = sqlite3.connect(path)
     try:
-        assert conn.execute("SELECT count(*) FROM sqlite_master WHERE type='trigger'").fetchone() == (12,)
+        assert conn.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type='trigger'"
+        ).fetchone() == (12,)
         assert conn.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
     finally:
         conn.close()
@@ -605,9 +663,7 @@ def test_listings_preserve_registration_order_and_filter(registry: Registry) -> 
     shas = ["11" * 32, "22" * 32, "33" * 32]
     providers = ["simfin", "french", "simfin"]
     snaps = [
-        replace(
-            _valid_snapshot(), snapshot_id=f"{p}-{s[:16]}", provider=p, sha256=s
-        )
+        replace(_valid_snapshot(), snapshot_id=f"{p}-{s[:16]}", provider=p, sha256=s)
         for p, s in zip(providers, shas, strict=True)
     ]
     for snap in snaps:
@@ -616,3 +672,10 @@ def test_listings_preserve_registration_order_and_filter(registry: Registry) -> 
     assert registry.list_snapshots("simfin") == [snaps[0], snaps[2]]
     assert registry.list_snapshots("french") == [snaps[1]]
     assert registry.list_snapshots("osap") == []
+
+
+def test_connection_hardening_pragmas_are_set(registry: Registry) -> None:
+    conn = registry._conn
+    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2  # FULL
+    assert conn.execute("PRAGMA recursive_triggers").fetchone()[0] == 1
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1

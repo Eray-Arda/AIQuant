@@ -43,7 +43,10 @@ OK = CheckResult(passed=True, summary="ok")
 @pytest.fixture
 def snapshot_id(store: SnapshotStore) -> str:
     return store.ingest_file(
-        "simfin", b"a\n1\n", original_filename="x.csv", **ingest_kwargs()  # type: ignore[arg-type]
+        "simfin",
+        b"a\n1\n",
+        original_filename="x.csv",
+        **ingest_kwargs(),  # type: ignore[arg-type]
     ).snapshot_id
 
 
@@ -118,7 +121,10 @@ def test_run_manifest_get_and_to_dict() -> None:
 
 def test_run_manifest_json_is_canonical_and_data_version_is_its_sha256() -> None:
     manifest = RunManifest(
-        (ResolvedTable("a", "release", "t@v1"), ResolvedTable("b", "snapshot", "s-0123456789abcdef"))
+        (
+            ResolvedTable("a", "release", "t@v1"),
+            ResolvedTable("b", "snapshot", "s-0123456789abcdef"),
+        )
     )
     text = manifest.to_json()
     assert text == (
@@ -184,7 +190,10 @@ def test_run_manifest_from_json_rejects_malformed_input(text: str, message: str)
 
 def test_run_manifest_json_round_trip_keeps_identity_and_data_version() -> None:
     manifest = RunManifest(
-        (ResolvedTable("a", "release", "t@v1"), ResolvedTable("b", "snapshot", "s-0123456789abcdef"))
+        (
+            ResolvedTable("a", "release", "t@v1"),
+            ResolvedTable("b", "snapshot", "s-0123456789abcdef"),
+        )
     )
     again = RunManifest.from_json(manifest.to_json())
     assert again == manifest
@@ -217,7 +226,9 @@ def test_resolve_run_refuses_unregistered_or_malformed_snapshot_ids(
         resolve_run(registry, {"raw": reference})
 
 
-@pytest.mark.parametrize("name", ["", "A", "Prices", "1a", "_a", "a-b", "a b", "a.b", "a" * 65, "é"])
+@pytest.mark.parametrize(
+    "name", ["", "A", "Prices", "1a", "_a", "a-b", "a b", "a.b", "a" * 65, "é"]
+)
 def test_resolve_run_refuses_invalid_logical_names(
     registry: Registry, snapshot_id: str, name: str
 ) -> None:
@@ -649,7 +660,9 @@ def test_cache_key_has_no_concatenation_ambiguity_across_every_boundary() -> Non
         assert key not in seen
         seen.add(key)
     # separators and quotes inside values cannot forge another tuple either
-    assert cache_key('a","operator_version":"b', "c", "u", "s", "h") != cache_key("a", "b", "c", "u", "s")
+    assert cache_key('a","operator_version":"b', "c", "u", "s", "h") != cache_key(
+        "a", "b", "c", "u", "s"
+    )
 
 
 def test_cache_key_parts_are_not_interchangeable() -> None:

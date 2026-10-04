@@ -205,7 +205,7 @@ def test_fetched_at_is_stored_as_canonical_z_string(store: SnapshotStore) -> Non
 def test_invalid_original_filename_is_rejected_before_any_write(
     store: SnapshotStore, name: str
 ) -> None:
-    with pytest.raises(ValueError, match="original_filename|invalid original_filename"):
+    with pytest.raises(ValueError, match="original_filename"):
         _ingest(store, original_filename=name)
     assert _raw_zone_is_untouched(store)
 
@@ -251,7 +251,9 @@ def test_bytes_need_a_filename(store: SnapshotStore) -> None:
     assert _raw_zone_is_untouched(store)
 
 
-def test_missing_path_and_directory_are_file_not_found(store: SnapshotStore, tmp_path: Path) -> None:
+def test_missing_path_and_directory_are_file_not_found(
+    store: SnapshotStore, tmp_path: Path
+) -> None:
     with pytest.raises(FileNotFoundError, match="not a file"):
         _ingest(store, tmp_path / "does_not_exist.csv")
     directory = tmp_path / "a_directory.csv"
@@ -618,3 +620,21 @@ def test_manifest_on_disk_round_trips_to_the_registry_record(store: SnapshotStor
     assert SourceSnapshot.from_manifest_dict(json.loads(text)) == snap
     assert store.registry.get_snapshot(snap.snapshot_id) == snap
     assert snap.fetched_at.endswith("Z")
+
+
+@pytest.mark.parametrize("glob_name", ["zone[1]", "zone*", "zone?x"])
+def test_glob_characters_in_source_or_raw_root_paths_are_read_literally(
+    registry: Registry, tmp_path: Path, glob_name: str
+) -> None:
+    """Only the DuckDB view layer refuses glob characters; raw ingest treats paths literally."""
+    decoy = tmp_path / "zone1" / "decoy.csv"
+    decoy.parent.mkdir()
+    decoy.write_bytes(b"decoy,bytes\n9,9\n")
+    source = tmp_path / glob_name / "in[1].csv"
+    source.parent.mkdir()
+    source.write_bytes(CSV)
+    store = SnapshotStore(registry, tmp_path / f"raw{glob_name}")
+    snap = _ingest(store, source)
+    assert snap.sha256 == hashlib.sha256(CSV).hexdigest()
+    assert store.snapshot_path(snap.snapshot_id).name == "in[1].csv"
+    assert store.verify_snapshot(snap.snapshot_id) == snap

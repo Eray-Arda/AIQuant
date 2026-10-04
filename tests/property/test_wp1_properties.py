@@ -71,6 +71,15 @@ def fresh_store(*, wal: bool = False) -> Iterator[tuple[SnapshotStore, Path]]:
             yield SnapshotStore(registry, root / "raw"), root
 
 
+@contextmanager
+def temp_registry() -> Iterator[Registry]:
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        Registry(Path(tmp) / "r.sqlite3", clock=lambda: CLOCK, wal=False) as registry,
+    ):
+        yield registry
+
+
 def ingest(
     store: SnapshotStore,
     source: str,
@@ -171,7 +180,7 @@ def test_row_count_is_never_a_stand_in_zero_for_files_that_cannot_be_counted(
             assert snap.row_count is None
 
 
-# -- snapshot_id is a pure function of (source, bytes) -------------------------------------------------
+# -- snapshot_id is a pure function of (source, bytes) -------------------------------------------
 
 
 @PROPERTY
@@ -273,9 +282,11 @@ def test_write_once_only_ever_accepts_identical_content(first: bytes, second: by
         assert [p.name for p in target.parent.iterdir()] == ["f.bin"]
 
 
-# -- cache_key -------------------------------------------------------------------------------------------
+# -- cache_key -----------------------------------------------------------------------------------
 
-five_parts = st.tuples(non_blank_text, non_blank_text, non_blank_text, non_blank_text, non_blank_text)
+five_parts = st.tuples(
+    non_blank_text, non_blank_text, non_blank_text, non_blank_text, non_blank_text
+)
 
 
 @PROPERTY
@@ -372,7 +383,7 @@ def test_cache_key_is_stable_across_processes_for_generated_inputs(
     assert there["keys"] == [cache_key(*parts) for parts in batch]
 
 
-# -- manifest JSON round trips -----------------------------------------------------------------------------
+# -- manifest JSON round trips -------------------------------------------------------------------
 
 
 @st.composite
@@ -410,12 +421,11 @@ def test_manifest_json_round_trips(snap: SourceSnapshot) -> None:
 @PROPERTY
 @given(snap=snapshots())
 def test_snapshot_round_trips_through_the_registry(snap: SourceSnapshot) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        with Registry(Path(tmp) / "r.sqlite3", clock=lambda: CLOCK, wal=False) as registry:
-            registry.register_snapshot(snap, event_payload={"u": snap.url})
-            assert registry.get_snapshot(snap.snapshot_id) == snap
-            assert registry.list_snapshots(snap.provider) == [snap]
-            assert registry.events("source_snapshot", snap.snapshot_id)[0].payload == {"u": snap.url}
+    with temp_registry() as registry:
+        registry.register_snapshot(snap, event_payload={"u": snap.url})
+        assert registry.get_snapshot(snap.snapshot_id) == snap
+        assert registry.list_snapshots(snap.provider) == [snap]
+        assert registry.events("source_snapshot", snap.snapshot_id)[0].payload == {"u": snap.url}
 
 
 @PROPERTY
@@ -440,7 +450,7 @@ def test_manifest_on_disk_equals_registry_record_for_any_ingest(
         assert store.registry.get_snapshot(snap.snapshot_id) == snap
 
 
-# -- UTC ------------------------------------------------------------------------------------------------------
+# -- UTC -----------------------------------------------------------------------------------------
 
 
 @PROPERTY
@@ -483,12 +493,17 @@ def test_utc_never_accepts_a_naive_datetime(moment: datetime) -> None:
         to_utc_iso_z(moment)
 
 
-# -- canonical JSON -----------------------------------------------------------------------------------------------
+# -- canonical JSON ------------------------------------------------------------------------------
 
 json_values = st.recursive(
-    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False, allow_infinity=False)
+    st.none()
+    | st.booleans()
+    | st.integers()
+    | st.floats(allow_nan=False, allow_infinity=False)
     | st.text(max_size=10),
-    lambda inner: st.lists(inner, max_size=4) | st.dictionaries(st.text(max_size=6), inner, max_size=4),
+    lambda inner: (
+        st.lists(inner, max_size=4) | st.dictionaries(st.text(max_size=6), inner, max_size=4)
+    ),
     max_leaves=12,
 )
 
@@ -503,7 +518,7 @@ def test_canonical_json_ignores_key_order_and_round_trips(obj: dict[str, Any], s
     assert json.loads(canonical_json(obj)) == obj
 
 
-# -- run manifest --------------------------------------------------------------------------------------------------
+# -- run manifest --------------------------------------------------------------------------------
 
 logical_names = st.from_regex(r"[a-z][a-z0-9_]{0,15}", fullmatch=True)
 resolved_entries = st.tuples(st.sampled_from(["snapshot", "release"]), non_blank_text)
@@ -536,12 +551,15 @@ def test_run_manifest_data_version_changes_when_a_binding_changes(
     assume(manifest.tables)
     first = manifest.tables[0]
     altered = RunManifest(
-        (ResolvedTable(first.logical_name, first.kind, first.resolved_id + suffix), *manifest.tables[1:])
+        (
+            ResolvedTable(first.logical_name, first.kind, first.resolved_id + suffix),
+            *manifest.tables[1:],
+        )
     )
     assert altered.data_version != manifest.data_version
 
 
-# -- derived cache ----------------------------------------------------------------------------------------------------
+# -- derived cache -------------------------------------------------------------------------------
 
 
 @PROPERTY
@@ -562,12 +580,15 @@ def test_derived_cache_round_trips_and_any_other_key_is_stale(
         assert cache.get("entry", key) == payload  # failing visibly changed nothing
 
 
-# -- release round trip ----------------------------------------------------------------------------------------------------
+# -- release round trip --------------------------------------------------------------------------
 
 check_details = st.dictionaries(
     st.text(max_size=8),
-    st.none() | st.booleans() | st.integers(min_value=-(2**53), max_value=2**53)
-    | st.floats(allow_nan=False, allow_infinity=False) | st.text(max_size=12),
+    st.none()
+    | st.booleans()
+    | st.integers(min_value=-(2**53), max_value=2**53)
+    | st.floats(allow_nan=False, allow_infinity=False)
+    | st.text(max_size=12),
     max_size=5,
 )
 
@@ -609,7 +630,7 @@ def test_published_release_round_trips_through_registry_and_release_json(
         assert record.schema_check["details"] == schema_details
 
 
-# -- trial state machine ----------------------------------------------------------------------------------------------------
+# -- trial state machine -------------------------------------------------------------------------
 
 _STATES = [*sorted(TRIAL_TRANSITIONS), "bogus"]
 
@@ -617,67 +638,68 @@ _STATES = [*sorted(TRIAL_TRANSITIONS), "bogus"]
 @PROPERTY
 @given(attempts=st.lists(st.sampled_from(_STATES), max_size=25))
 def test_trial_history_is_always_a_legal_path_whatever_is_attempted(attempts: list[str]) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        with Registry(Path(tmp) / "r.sqlite3", clock=lambda: CLOCK, wal=False) as registry:
-            model: str | None = None
-            for target in attempts:
-                legal = (model is None and target == "proposed") or (
-                    model is not None and target in TRIAL_TRANSITIONS[model]
-                )
-                kwargs: dict[str, Any] = {
-                    "entity_type": "trial",
-                    "entity_id": "t",
-                    "from_state": model,
-                    "to_state": target,
-                    "payload": {},
-                    "code_commit": COMMIT,
-                }
-                if legal:
+    with temp_registry() as registry:
+        model: str | None = None
+        for target in attempts:
+            legal = (model is None and target == "proposed") or (
+                model is not None and target in TRIAL_TRANSITIONS[model]
+            )
+            kwargs: dict[str, Any] = {
+                "entity_type": "trial",
+                "entity_id": "t",
+                "from_state": model,
+                "to_state": target,
+                "payload": {},
+                "code_commit": COMMIT,
+            }
+            if legal:
+                registry.append_event(**kwargs)
+                model = target
+            else:
+                with pytest.raises(InvalidTransitionError):
                     registry.append_event(**kwargs)
-                    model = target
-                else:
-                    with pytest.raises(InvalidTransitionError):
-                        registry.append_event(**kwargs)
-                assert registry.current_state("trial", "t") == model
-            history = [(e.from_state, e.to_state) for e in registry.events("trial", "t")]
-            previous: str | None = None
-            for from_state, to_state in history:
-                assert from_state == previous
-                if previous is None:
-                    assert to_state == "proposed"
-                else:
-                    assert to_state in TRIAL_TRANSITIONS[previous]
-                previous = to_state
-            if model is not None and not TRIAL_TRANSITIONS[model]:
-                for target in _STATES:  # terminal: nothing can follow
-                    with pytest.raises(InvalidTransitionError):
-                        registry.append_event(
-                            entity_type="trial", entity_id="t", from_state=model, to_state=target,
-                            payload={}, code_commit=COMMIT,
-                        )  # fmt: skip
+            assert registry.current_state("trial", "t") == model
+        history = [(e.from_state, e.to_state) for e in registry.events("trial", "t")]
+        previous: str | None = None
+        for from_state, to_state in history:
+            assert from_state == previous
+            if previous is None:
+                assert to_state == "proposed"
+            else:
+                assert to_state in TRIAL_TRANSITIONS[previous]
+            previous = to_state
+        if model is not None and not TRIAL_TRANSITIONS[model]:
+            for target in _STATES:  # terminal: nothing can follow
+                with pytest.raises(InvalidTransitionError):
+                    registry.append_event(
+                        entity_type="trial", entity_id="t", from_state=model, to_state=target,
+                        payload={}, code_commit=COMMIT,
+                    )  # fmt: skip
 
 
 @PROPERTY
-@given(attempts=st.lists(st.tuples(st.sampled_from(["a", "b", "c"]), st.sampled_from(_STATES)), max_size=30))
+@given(
+    attempts=st.lists(
+        st.tuples(st.sampled_from(["a", "b", "c"]), st.sampled_from(_STATES)), max_size=30
+    )
+)
 def test_interleaved_trials_never_affect_each_other(attempts: list[tuple[str, str]]) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        with Registry(Path(tmp) / "r.sqlite3", clock=lambda: CLOCK, wal=False) as registry:
-            models: dict[str, str | None] = {"a": None, "b": None, "c": None}
-            for trial, target in attempts:
-                model = models[trial]
-                legal = (model is None and target == "proposed") or (
-                    model is not None and target in TRIAL_TRANSITIONS[model]
-                )
-                kwargs: dict[str, Any] = {
-                    "entity_type": "trial", "entity_id": trial, "from_state": model,
-                    "to_state": target, "payload": {}, "code_commit": COMMIT,
-                }  # fmt: skip
-                if legal:
+    with temp_registry() as registry:
+        models: dict[str, str | None] = {"a": None, "b": None, "c": None}
+        for trial, target in attempts:
+            model = models[trial]
+            legal = (model is None and target == "proposed") or (
+                model is not None and target in TRIAL_TRANSITIONS[model]
+            )
+            kwargs: dict[str, Any] = {
+                "entity_type": "trial", "entity_id": trial, "from_state": model,
+                "to_state": target, "payload": {}, "code_commit": COMMIT,
+            }  # fmt: skip
+            if legal:
+                registry.append_event(**kwargs)
+                models[trial] = target
+            else:
+                with pytest.raises(InvalidTransitionError):
                     registry.append_event(**kwargs)
-                    models[trial] = target
-                else:
-                    with pytest.raises(InvalidTransitionError):
-                        registry.append_event(**kwargs)
-            for trial, model in models.items():
-                assert registry.current_state("trial", trial) == model
-
+        for trial, model in models.items():
+            assert registry.current_state("trial", trial) == model

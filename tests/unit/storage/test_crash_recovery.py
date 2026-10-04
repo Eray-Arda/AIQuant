@@ -320,7 +320,9 @@ def test_hard_crash_during_ingest_is_recoverable_by_rerunning(tmp_path: Path) ->
     leftovers = [p.name for p in source_dir.iterdir() if p.is_file()]
     assert all(name.startswith(".ingest-") for name in leftovers)  # the killed run's temp file
 
-    with Registry(tmp_path / "registry.sqlite3", clock=lambda: datetime(2026, 10, 5, tzinfo=UTC)) as reg:
+    with Registry(
+        tmp_path / "registry.sqlite3", clock=lambda: datetime(2026, 10, 5, tzinfo=UTC)
+    ) as reg:
         assert reg.list_snapshots() == []  # the dead process never registered anything
         store = SnapshotStore(reg, tmp_path / "raw")
         done = store.ingest_file("simfin", CSV, original_filename="prices.csv", **ingest_kwargs())  # type: ignore[arg-type]
@@ -385,14 +387,14 @@ class _CommitFailsConnection:
 def test_failed_commit_after_rename_restores_everything(
     registry: Registry, tmp_path: Path, release_kwargs: dict[str, Any]
 ) -> None:
-    real = registry._conn  # noqa: SLF001 - fault injection point
+    real = registry._conn
     proxy = _CommitFailsConnection(real)
-    registry._conn = proxy  # type: ignore[assignment]  # noqa: SLF001
+    registry._conn = proxy  # type: ignore[assignment]
     try:
         with pytest.raises(RuntimeError, match="simulated COMMIT failure"):
             publish_release(registry, **release_kwargs)
     finally:
-        registry._conn = real  # noqa: SLF001
+        registry._conn = real
     assert proxy.commit_attempts == 1
     assert _no_release_residue(tmp_path)  # directory renamed back, then staging removed
     assert registry.list_releases() == []
@@ -488,7 +490,11 @@ def test_hard_crash_between_rename_and_commit_leaves_a_visible_orphan_not_a_sile
     registry.close()  # the child process opens its own connection to the same file
     result = subprocess.run(  # noqa: S603 - fixed argv, test-controlled script
         [
-            sys.executable, "-c", _RELEASE_CRASH_SCRIPT, str(tmp_path), snapshot.snapshot_id,
+            sys.executable,
+            "-c",
+            _RELEASE_CRASH_SCRIPT,
+            str(tmp_path),
+            snapshot.snapshot_id,
             str(registry.path),
         ],
         capture_output=True,
