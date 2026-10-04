@@ -1,4 +1,96 @@
-"""Package placeholder for WP7 (point-in-time statement-version join).
+"""Point-in-time statement-version join (WP7, Gate A2). Guide basis: [G p.6, 7, 11].
 
-Guide basis: [G p.6, 7]. No implementation yet; see docs/plan_phase0a.md.
+Design: ``specs/wp7_design.md``; conventions: ``specs/wp7_conventions.md``.
 """
+
+from aiquant.pit.availability import (
+    DerivedClocks,
+    derive_clocks_from_acceptance_timestamp,
+    derive_clocks_from_filing_date,
+    derive_clocks_reconstructed,
+    event_time_from_period_end,
+    published_at_from_filing_date,
+)
+from aiquant.pit.model import (
+    FiscalPeriod,
+    HindsightCause,
+    JoinRejectedError,
+    JoinStatus,
+    MissingDetail,
+    Panel,
+    PublishedAtPrecision,
+    RejectionCode,
+    Route,
+    StatementVersion,
+    StatementVersionSchemaError,
+    VintageStatus,
+    period_key,
+    validate_dataset,
+)
+from aiquant.pit.periods import (
+    PeriodRule,
+    PeriodRuleError,
+    is_stale,
+    june_formation_rule,
+    local_date_new_york,
+    shift_months,
+    staleness_cutoff,
+)
+from aiquant.pit.snapshots import (
+    SnapshotContentMismatchError,
+    SnapshotContentRegistry,
+    UnknownSnapshotError,
+    content_digest,
+    snapshot_id_from_manifest,
+)
+from aiquant.pit.statement_versions import (
+    HindsightAudit,
+    JoinResult,
+    Query,
+    as_of_join,
+    as_of_join_one,
+    hindsight_audit,
+    june_formation_join,
+)
+
+__all__ = [
+    "DerivedClocks",
+    "FiscalPeriod",
+    "HindsightAudit",
+    "HindsightCause",
+    "JoinRejectedError",
+    "JoinResult",
+    "JoinStatus",
+    "MissingDetail",
+    "Panel",
+    "PeriodRule",
+    "PeriodRuleError",
+    "PublishedAtPrecision",
+    "Query",
+    "RejectionCode",
+    "Route",
+    "SnapshotContentMismatchError",
+    "SnapshotContentRegistry",
+    "StatementVersion",
+    "StatementVersionSchemaError",
+    "UnknownSnapshotError",
+    "VintageStatus",
+    "as_of_join",
+    "as_of_join_one",
+    "content_digest",
+    "derive_clocks_from_acceptance_timestamp",
+    "derive_clocks_from_filing_date",
+    "derive_clocks_reconstructed",
+    "event_time_from_period_end",
+    "hindsight_audit",
+    "is_stale",
+    "june_formation_join",
+    "june_formation_rule",
+    "local_date_new_york",
+    "period_key",
+    "published_at_from_filing_date",
+    "shift_months",
+    "snapshot_id_from_manifest",
+    "staleness_cutoff",
+    "validate_dataset",
+]
