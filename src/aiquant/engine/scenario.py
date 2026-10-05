@@ -67,6 +67,9 @@ PORTFOLIO_GROSS_EXPOSURE: Final = {
 }
 SESSION_VALIDATION_MODES: Final = (None, "nyse")
 COST_SCENARIO_LABEL: Final = "cost_scenario"
+#: v1.3 segment tags (C24): the two portfolio labels and the flat tag of an unavailable rebalance.
+FLAT_SEGMENT_TAG: Final = "FLAT_UNAVAILABLE"
+SEGMENT_TAGS: Final = frozenset({*PORTFOLIO_LABELS, FLAT_SEGMENT_TAG})
 #: Declared price bases. Anything other than ``raw`` is rejected with an explicit dividend (C08)
 #: or without one (U6).
 KNOWN_PRICE_BASES: Final = frozenset(
@@ -159,10 +162,48 @@ class TerminalEvent:
 
 @dataclass(frozen=True)
 class Target:
-    """Target weights of pre-trade equity decided at the close of ``decision_date`` (C01, C03)."""
+    """Target weights of pre-trade equity decided at the close of ``decision_date`` (C01, C03).
+
+    ``segment`` (C24, v1.3) is the segment tag, ``None`` when the key is absent; a scenario is
+    segmented iff some target has it. ``portfolio_label`` (C24) is only meaningful on a segmented
+    target (``None`` = absent or ``null``).
+    """
 
     decision_date: str
     weights: Mapping[str, Fraction]
+    segment: str | None = None
+    portfolio_label: str | None = None
+
+
+@dataclass(frozen=True)
+class SegmentSpec:
+    """One segment of the plan (C27 rule 1): a maximal run of consecutive targets, equal tags."""
+
+    segment_id: int
+    tag: str
+    opened_by_decision_date: str
+    #: Listed session whose open executes the segment's first target (boundary, C27 rule 2).
+    opened_at_session: str
+    #: Execution session of the next segment's first target; ``None`` for the last segment.
+    closed_at_session: str | None
+    decision_dates: tuple[str, ...]
+
+    @property
+    def is_flat(self) -> bool:
+        """True for a ``FLAT_UNAVAILABLE`` segment."""
+        return self.tag == FLAT_SEGMENT_TAG
+
+
+@dataclass(frozen=True)
+class SegmentPlan:
+    """The segmentation of a segmented scenario, derived from its inputs only."""
+
+    segments: tuple[SegmentSpec, ...]
+    segment_id_by_decision_date: Mapping[str, int]
+
+    def spec(self, segment_id: int) -> SegmentSpec:
+        """The segment with the given 1-based id."""
+        return self.segments[segment_id - 1]
 
 
 @dataclass(frozen=True)
@@ -219,6 +260,50 @@ class Scenario:
         """Return the decision date whose orders execute at ``execution_session``."""
         dates = self.session_dates
         return dates[dates.index(execution_session) - 1]
+
+    @property
+    def segmented(self) -> bool:
+        """True iff at least one target has a ``segment`` key (C24)."""
+        return any(t.segment is not None for t in self.targets)
+
+    def segment_plan(self) -> SegmentPlan:
+        """Segments as maximal runs of equal tags in decision-date order (C27 rule 1, B27).
+
+        Raises:
+            ValueError: if the scenario is not segmented.
+        """
+        if not self.segmented:
+            raise ValueError("segment_plan needs a segmented scenario")
+        dates = self.session_dates
+        ordered = sorted(self.targets, key=lambda t: t.decision_date)
+        tags: list[str] = []
+        decisions: list[list[str]] = []
+        id_by_decision: dict[str, int] = {}
+        for target in ordered:
+            tag = target.segment
+            if tag is None:  # unreachable after validation; refuse rather than guess
+                raise ValueError(f"target {target.decision_date} has no segment tag")
+            if not tags or tags[-1] != tag:
+                tags.append(tag)
+                decisions.append([])
+            decisions[-1].append(target.decision_date)
+            id_by_decision[target.decision_date] = len(tags)
+
+        def exec_session(decision_date: str) -> str:
+            return dates[dates.index(decision_date) + 1]
+
+        specs = tuple(
+            SegmentSpec(
+                segment_id=i + 1,
+                tag=tags[i],
+                opened_by_decision_date=decisions[i][0],
+                opened_at_session=exec_session(decisions[i][0]),
+                closed_at_session=exec_session(decisions[i + 1][0]) if i + 1 < len(tags) else None,
+                decision_dates=tuple(decisions[i]),
+            )
+            for i in range(len(tags))
+        )
+        return SegmentPlan(specs, MappingProxyType(id_by_decision))
 
     def unfilled_override(self, session: str, asset: str) -> FillOverride | None:
         """Return the input override that blocks the fill of ``asset`` in ``session``, if any."""
@@ -774,10 +859,15 @@ def _parse_targets(
     raw: object, asset_ids: tuple[str, ...], dates: tuple[str, ...], location: str
 ) -> tuple[Target, ...]:
     out: list[Target] = []
-    for i, item in enumerate(_sequence(raw, location)):
+    items = _sequence(raw, location)
+    # C24: a scenario is segmented iff some target has the ``segment`` key; only then is a
+    # target-level ``portfolio_label`` known (otherwise it is an unknown key, exactly as in v1.2).
+    segmented = any(isinstance(item, Mapping) and "segment" in item for item in items)
+    optional = ("segment", "portfolio_label") if segmented else ("segment",)
+    for i, item in enumerate(items):
         loc = f"{location}[{i}]"
         m = _mapping(item, loc)
-        _check_keys(m, loc, required=("decision_date", "weights"))
+        _check_keys(m, loc, required=("decision_date", "weights"), optional=optional)
         decision = _listed_date(m["decision_date"], dates, f"{loc}.decision_date")
         if decision == dates[-1]:
             raise _schema(
@@ -794,7 +884,19 @@ def _parse_targets(
         for asset in sorted(weights_raw):
             _known_asset(asset, asset_ids, f"{loc}.weights.{asset}")
             weights[asset] = _number(weights_raw[asset], f"{loc}.weights.{asset}")
-        out.append(Target(decision, MappingProxyType(weights)))
+        segment: str | None = None
+        if "segment" in m:
+            if not isinstance(m["segment"], str):
+                raise _schema(
+                    SchemaCode.WRONG_TYPE,
+                    f"segment must be a string tag, got {type(m['segment']).__name__} (B28)",
+                    f"{loc}.segment",
+                )
+            segment = m["segment"]
+        target_label: str | None = None
+        if m.get("portfolio_label") is not None:
+            target_label = _text(m["portfolio_label"], f"{loc}.portfolio_label")
+        out.append(Target(decision, MappingProxyType(weights), segment, target_label))
     return tuple(out)
 
 
@@ -883,9 +985,14 @@ def _cross_check(scenario: Scenario) -> None:
                 "dividend is per pre- or post-split share is unspecified",
                 "inputs.dividends",
             )
-    _check_portfolio_label(scenario)
+    if scenario.segmented:
+        _check_segments(scenario)
+    else:
+        _check_portfolio_label(scenario)
     _check_terminal_events(scenario)
     _check_terminated_targets(scenario)
+    if scenario.segmented:
+        _check_segmented_actions(scenario)
 
 
 def _check_portfolio_label(scenario: Scenario) -> None:
@@ -914,24 +1021,151 @@ def _check_portfolio_label(scenario: Scenario) -> None:
             "inputs.targets",
         )
     for i, target in enumerate(scenario.targets):
-        longs = sum((w for w in target.weights.values() if w > 0), Fraction(0))
-        shorts = sum((-w for w in target.weights.values() if w < 0), Fraction(0))
-        gross, net = longs + shorts, longs - shorts
-        problem: str | None = None
-        if gross == 0:
-            problem = (
-                f"flat target (gross exposure is 0, net 0): {label} requires gross {required} "
-                "and net 0 at every target, no flat exit inside a labelled scenario (D52)"
-            )
-        elif gross != required:
-            problem = f"gross exposure is {gross}, {label} requires {required}"
-        elif net != 0:
-            problem = f"net exposure is {net}, {label} requires 0"
+        problem = _label_exposure_problem(label, target.weights)
         if problem is not None:
             raise _schema(
                 SchemaCode.PORTFOLIO_LABEL_EXPOSURE_MISMATCH,
                 f"target for decision date {target.decision_date}: {problem} ([G p.9])",
                 f"inputs.targets[{i}]",
+            )
+
+
+def target_gross_net(weights: Mapping[str, Fraction]) -> tuple[Fraction, Fraction]:
+    """Exact gross (sum of absolute weights) and net (sum of weights) exposure of a target."""
+    longs = sum((w for w in weights.values() if w > 0), Fraction(0))
+    shorts = sum((-w for w in weights.values() if w < 0), Fraction(0))
+    return longs + shorts, longs - shorts
+
+
+def _label_exposure_problem(label: str, weights: Mapping[str, Fraction]) -> str | None:
+    """Why a target does not satisfy its portfolio label (D52), or ``None`` if it does."""
+    required = PORTFOLIO_GROSS_EXPOSURE[label]
+    gross, net = target_gross_net(weights)
+    if gross == 0:
+        return (
+            f"flat target (gross exposure is 0, net 0): {label} requires gross {required} "
+            "and net 0 at every target, no flat exit inside a labelled scenario (D52)"
+        )
+    if gross != required:
+        return f"gross exposure is {gross}, {label} requires {required}"
+    if net != 0:
+        return f"net exposure is {net}, {label} requires 0"
+    return None
+
+
+def _check_segments(scenario: Scenario) -> None:
+    """C25: validation of a segmented scenario, whole-run rejection, in the fixed order (D73).
+
+    Scenario-level ``portfolio_label`` is forbidden first (U15, B29); then per target, in input
+    order: rule 1 missing tag, rule 2 unknown tag, then for a flat tag rule 3 (carries a label)
+    before rule 4 (non-zero weight), for a labelled tag rule 5 (label conflict) before rule 6 (the
+    strict D52 exposure); finally rule 7 (more than one portfolio label in the run). Gross and net
+    are exact ``Fraction`` values, no tolerance.
+    """
+    if scenario.portfolio_label is not None:
+        raise _schema(
+            SchemaCode.SCENARIO_LABEL_IN_SEGMENTED_RUN,
+            f"scenario-level portfolio_label {scenario.portfolio_label} is forbidden in a "
+            "segmented scenario: the label of a labelled segment comes from its targets' "
+            "segment tag (D73, U15)",
+            "inputs.portfolio_label",
+        )
+    for i, target in enumerate(scenario.targets):
+        loc = f"inputs.targets[{i}]"
+        day, tag = target.decision_date, target.segment
+        if tag is None:
+            raise _schema(
+                SchemaCode.SEGMENT_TAG_MISSING,
+                f"target for decision date {day} has no segment tag in a segmented scenario; "
+                "every target needs one (C25 rule 1)",
+                loc,
+            )
+        if tag not in SEGMENT_TAGS:
+            raise _schema(
+                SchemaCode.SEGMENT_TAG_UNKNOWN,
+                f"target for decision date {day} has segment tag {tag!r}; allowed: "
+                f"{sorted(SEGMENT_TAGS)} (C25 rule 2)",
+                f"{loc}.segment",
+            )
+        if tag == FLAT_SEGMENT_TAG:
+            if target.portfolio_label is not None:
+                raise _schema(
+                    SchemaCode.FLAT_SEGMENT_CARRIES_LABEL,
+                    f"target for decision date {day} is tagged {FLAT_SEGMENT_TAG} but carries the "
+                    f"portfolio label {target.portfolio_label}: a flat period is never relabelled "
+                    "(D69, C25 rule 3)",
+                    f"{loc}.portfolio_label",
+                )
+            nonzero = sorted(a for a, w in target.weights.items() if w != 0)
+            if nonzero:
+                raise _schema(
+                    SchemaCode.FLAT_SEGMENT_NONZERO_TARGET,
+                    f"target for decision date {day} is tagged {FLAT_SEGMENT_TAG} but has a "
+                    f"non-zero weight for {nonzero}: a flat target is all-zero (D63, D69, C25 "
+                    "rule 4)",
+                    f"{loc}.weights",
+                )
+            continue
+        if target.portfolio_label is not None and target.portfolio_label != tag:
+            raise _schema(
+                SchemaCode.SEGMENT_LABEL_CONFLICT,
+                f"target for decision date {day} has segment tag {tag} but portfolio_label "
+                f"{target.portfolio_label} (C25 rule 5)",
+                f"{loc}.portfolio_label",
+            )
+        problem = _label_exposure_problem(tag, target.weights)
+        if problem is not None:
+            raise _schema(
+                SchemaCode.PORTFOLIO_LABEL_EXPOSURE_MISMATCH,
+                f"target for decision date {day} (segment {tag}): {problem} (D52, C25 rule 6)",
+                loc,
+            )
+    labels = sorted({t.segment for t in scenario.targets if t.segment in PORTFOLIO_LABELS})
+    if len(labels) > 1:
+        raise _schema(
+            SchemaCode.SEGMENT_LABEL_MIXED,
+            f"one account carries one portfolio label, found {labels} (D69, D73 U25, C25 rule 7)",
+            "inputs.targets",
+        )
+
+
+def _check_segmented_actions(scenario: Scenario) -> None:
+    """U23 (conventions v1.3, unresolved): corporate actions in or at a flat segment raise.
+
+    A dividend, split or terminal event dated from the execution session of a flat segment through
+    the execution session of the next segment (inclusive; the end of the sample for the last one)
+    is rejected, held or not. An unresolved terminal event in a segmented run is rejected too: the
+    C27 legs are equity ratios and C12 removes the headline equity (B33).
+    """
+    plan = scenario.segment_plan()
+    last_session = scenario.session_dates[-1]
+    actions: list[tuple[str, str, str]] = [
+        *((d.ex_date, "dividend", d.asset) for d in scenario.dividends),
+        *((x.effective_date, "split", x.asset) for x in scenario.splits),
+        *((e.effective_date, "terminal event", e.asset) for e in scenario.terminal_events),
+    ]
+    for spec in plan.segments:
+        if not spec.is_flat:
+            continue
+        end = spec.closed_at_session if spec.closed_at_session is not None else last_session
+        for day, kind, asset in sorted(actions):
+            if spec.opened_at_session <= day <= end:
+                raise _unsupported(
+                    UnsupportedCode.U23_CORPORATE_ACTION_IN_FLAT_SEGMENT,
+                    f"{kind} of {asset} on {day} falls inside or at the exit session of the "
+                    f"{FLAT_SEGMENT_TAG} segment {spec.segment_id} (executed "
+                    f"{spec.opened_at_session}, ends {end}); how corporate actions interact "
+                    "with a flat segment is unresolved (U23): not handled implicitly",
+                    "inputs",
+                )
+    for event in scenario.terminal_events:
+        if event.proceeds_per_share is None:
+            raise _unsupported(
+                UnsupportedCode.U23_UNRESOLVED_TERMINAL_IN_SEGMENTED_RUN,
+                f"terminal event of {event.asset} on {event.effective_date} has unknown proceeds: "
+                "a segmented run needs a single headline equity for the segment legs (C27), which "
+                "an unresolved terminal event removes (C12); unresolved (U23)",
+                "inputs.terminal_events",
             )
 
 
@@ -1028,6 +1262,9 @@ _TOP_LEVEL_KEYS: Final = (
     "labels",
     "inputs",
     "expected",
+    # v1.3 descriptive keys of the segment fixtures; never read (B35)
+    "conventions_version",
+    "regression_of",
 )
 _INPUT_REQUIRED: Final = (
     "currency",

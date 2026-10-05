@@ -37,10 +37,61 @@ from aiquant.engine.errors import (
     UnsupportedScenarioError,
 )
 from aiquant.engine.ledger import ToleranceSpec, check_ledger_identity
-from aiquant.engine.scenario import Scenario, result_labels
+from aiquant.engine.scenario import (
+    COST_SCENARIO_LABEL,
+    Scenario,
+    SegmentPlan,
+    result_labels,
+)
 
 F64 = NDArray[np.float64]
 Bool = NDArray[np.bool_]
+I64 = NDArray[np.int64]
+
+#: ``VectorResult.execution_kind`` codes.
+KIND_NONE, KIND_DECISION, KIND_RETRY = 0, 1, 2
+
+
+@dataclass(frozen=True)
+class VectorSegments:
+    """Segment overlay of a segmented run (C27), float64, computed from the engine's own arrays.
+
+    Per-session arrays have one row per listed session. Segment ids are 1-based; ``0`` means "no
+    segment" (before the first execution). Per-segment arrays are indexed ``segment_id - 1``.
+    """
+
+    # per segment
+    tags: tuple[str, ...]
+    labels: tuple[tuple[str, ...], ...]
+    opened_row: I64  # session row of the opening execution
+    closed_row: I64  # session row of the next segment's opening execution, -1 for the last
+    close_rows: tuple[I64, ...]  # session rows whose close belongs to the segment
+    start_equity: F64
+    end_equity: F64
+    segment_return: F64
+    costs_total: F64
+    borrow_total: F64
+    short_held: Bool
+    not_fully_flat: Bool
+    residual_close_rows: tuple[I64, ...]
+    # per session: the leg before the open (``prior_close_to_open``) and the main leg
+    # (``open_to_close`` after an execution, else ``prior_close_to_close``)
+    pre_leg_owner: I64
+    unowned_pre_open_leg: Bool
+    pre_leg_start: F64
+    pre_leg_end: F64
+    pre_leg_return: F64
+    pre_leg_cumulative: F64
+    main_leg_owner: I64
+    main_leg_start: F64
+    main_leg_end: F64
+    main_leg_return: F64
+    main_leg_cumulative: F64
+    gross_exposure_close: F64  # sum |market value| at the close (USD)
+    net_exposure_close: F64
+    # account continuity
+    account_return_from_equities: float
+    account_return_from_segment_chain: float
 
 
 @dataclass(frozen=True)
@@ -82,6 +133,11 @@ class VectorResult:
     scenario_return: F64
     scenario_price_pnl: F64
     scenario_ledger_residual: F64
+    # v1.3: ``KIND_NONE`` / ``KIND_DECISION`` / ``KIND_RETRY`` per session, the orders of a flat
+    # exit that are blocked or unfilled, and the segment overlay (``None`` if unsegmented)
+    execution_kind: NDArray[np.int8]
+    flat_exit_blocked: Bool
+    segments: VectorSegments | None
 
 
 @dataclass(frozen=True)
@@ -103,6 +159,8 @@ class _Panel:
     term_unresolved: Bool  # [T, N]
     fractions: F64  # [K] recovery fractions of the unresolved event
     keys: tuple[str, ...]  # [K]
+    exec_segment: I64  # [T] segment id of the target executed in session t (0 if none, C27)
+    flat_exec: Bool  # [T] the target executed in session t is FLAT_UNAVAILABLE (C28)
 
 
 def _build_panel(scenario: Scenario) -> _Panel:
@@ -151,10 +209,19 @@ def _build_panel(scenario: Scenario) -> _Panel:
             term_unresolved[t, j] = True
             fractions = [float(r.fraction) for r in e.recovery_scenarios]
             keys = [r.key for r in e.recovery_scenarios]
+    exec_segment = np.zeros(t_n, dtype=np.int64)
+    flat_exec = np.zeros(t_n, dtype=np.bool_)
+    if scenario.segmented:
+        plan = scenario.segment_plan()
+        for exec_session, target in scenario.execution_targets().items():
+            seg_id = plan.segment_id_by_decision_date[target.decision_date]
+            exec_segment[dates.index(exec_session)] = seg_id
+            flat_exec[dates.index(exec_session)] = plan.spec(seg_id).is_flat
     return _Panel(
         open_, close, quoted, terminated_quote, has_evidence, is_exec, weight, unfilled, dividend,
         split_ratio,
         term_known, term_price, term_unresolved, np.array(fractions, dtype=np.float64), tuple(keys),
+        exec_segment, flat_exec,
     )  # fmt: skip
 
 
@@ -164,6 +231,106 @@ _NEGATIVE_CASH_HINT = (
     "plus costs (or a short debit) can need more cash than exists; declare a cash buffer "
     "explicitly (target weights summing to less than 1) instead of relying on leverage or margin"
 )
+
+
+def _u26(code: UnsupportedCode, day: str, message: str) -> UnsupportedScenarioError:
+    return UnsupportedScenarioError(code, f"{message} (U26, D74)", day)
+
+
+def _segment_overlay(
+    plan: SegmentPlan,
+    *,
+    provenance_declared: bool,
+    executed: Bool,
+    exec_segment: I64,
+    previous_equity: F64,
+    pretrade_equity: F64,
+    equity: F64,
+    costs: F64,
+    borrow: F64,
+    shares: F64,
+    market_value: F64,
+) -> VectorSegments:
+    """C27 from the engine's own arrays: legs, segment totals, labels, continuity (float64).
+
+    Segment ids increase with time, so the segment in force is the running maximum of the executed
+    segment ids; the pre-open leg of an execution belongs to the segment in force before it.
+    """
+    n_seg = len(plan.segments)
+    owner = np.maximum.accumulate(exec_segment)
+    owner_before = np.concatenate((np.zeros(1, dtype=np.int64), owner[:-1]))
+    owned = owner > 0
+    sid0 = np.maximum(owner - 1, 0)  # 0-based index, valid where ``owned``
+
+    opened = np.array(
+        [int(np.flatnonzero(exec_segment == i + 1)[0]) for i in range(n_seg)], dtype=np.int64
+    )
+    start = pretrade_equity[opened]
+    end = np.append(start[1:], equity[-1])
+    closed = np.append(opened[1:], -1)
+
+    pre_owner = np.where(executed & (owner_before > 0), owner_before, 0)
+    unowned = executed & (owner_before == 0)
+    pre_start = np.where(executed, previous_equity, np.nan)
+    pre_end = np.where(executed, pretrade_equity, np.nan)
+    main_start = np.where(executed, pretrade_equity, previous_equity)
+    start_of = np.concatenate((start, np.full(1, np.nan)))  # index -1 for "no segment"
+    pre_base = start_of[np.where(pre_owner > 0, pre_owner - 1, -1)]
+    main_base = start_of[np.where(owned, sid0, -1)]
+
+    segment_costs = np.bincount(
+        exec_segment[executed], weights=costs[executed], minlength=n_seg + 1
+    )
+    borrow_total = np.bincount(owner[owned], weights=borrow[owned], minlength=n_seg + 1)
+    short_row = (shares < 0).any(axis=1)
+    short_count = np.bincount(owner[owned & short_row], minlength=n_seg + 1)
+    held_row = (shares != 0).any(axis=1)
+    close_rows = tuple(np.flatnonzero(owner == i + 1) for i in range(n_seg))
+    residual_rows = tuple(np.flatnonzero((owner == i + 1) & held_row) for i in range(n_seg))
+    short_held = short_count[1:] > 0
+    flat = [plan.spec(i + 1).is_flat for i in range(n_seg)]
+    labels = tuple(
+        tuple(
+            sorted(
+                ([] if flat[i] else [plan.spec(i + 1).tag])
+                + ([COST_SCENARIO_LABEL] if short_held[i] and not provenance_declared else [])
+            )
+        )
+        for i in range(n_seg)
+    )
+    seg_return = end / start - 1
+    return VectorSegments(
+        tags=tuple(spec.tag for spec in plan.segments),
+        labels=labels,
+        opened_row=opened,
+        closed_row=closed,
+        close_rows=close_rows,
+        start_equity=start,
+        end_equity=end,
+        segment_return=seg_return,
+        costs_total=segment_costs[1:].astype(np.float64),
+        borrow_total=borrow_total[1:].astype(np.float64),
+        short_held=short_held,
+        not_fully_flat=np.array(
+            [flat[i] and len(residual_rows[i]) > 0 for i in range(n_seg)], dtype=np.bool_
+        ),
+        residual_close_rows=residual_rows,
+        pre_leg_owner=pre_owner.astype(np.int64),
+        unowned_pre_open_leg=unowned,
+        pre_leg_start=pre_start,
+        pre_leg_end=pre_end,
+        pre_leg_return=pre_end / pre_start - 1,
+        pre_leg_cumulative=pre_end / pre_base - 1,
+        main_leg_owner=owner,
+        main_leg_start=main_start,
+        main_leg_end=equity,
+        main_leg_return=equity / main_start - 1,
+        main_leg_cumulative=equity / main_base - 1,
+        gross_exposure_close=np.abs(market_value).sum(axis=1),
+        net_exposure_close=market_value.sum(axis=1),
+        account_return_from_equities=float(equity[-1] / start[0] - 1),
+        account_return_from_segment_chain=float(np.prod(1.0 + seg_return) - 1.0),
+    )
 
 
 def _unsupported_cash(day: str, cash: float, where: str) -> UnsupportedScenarioError:
@@ -232,6 +399,11 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
     u_t, u_shares, u_price = -1, 0.0, 0.0
     scen_prev = np.full(k_n, np.nan)
     short_held = False
+    retry_pending, retry_seg = False, 0  # C28: an incomplete flat exit waits for the next open
+    out_exec = np.zeros(t_n, dtype=np.bool_)
+    out_kind = np.zeros(t_n, dtype=np.int8)
+    out_seg = np.zeros(t_n, dtype=np.int64)
+    out_blocked = np.zeros((t_n, a_n), dtype=np.bool_)
 
     for t in range(t_n):
         day = dates[t]
@@ -239,6 +411,21 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
         unevidenced = p.terminated_quote[t] & ~p.has_evidence[t] & (sh != 0)
         if unevidenced.any():
             raise TerminatedWithoutEventError(ids[int(np.argmax(unevidenced))], day, "held")
+        decision_now = bool(p.is_exec[t])
+        if decision_now and retry_pending:
+            raise _u26(
+                UnsupportedCode.U26_NEW_DECISION_AT_PENDING_RETRY,
+                day,
+                f"a decision executes at the open of {day}, which is also the retry open of an "
+                "unfilled flat exit; which target governs is undecided",
+            )
+        is_retry = retry_pending and not decision_now
+        do_exec = decision_now or is_retry
+        weight_row = p.weight[t] if decision_now else np.zeros(a_n)
+        exec_seg = int(p.exec_segment[t]) if decision_now else retry_seg
+        flat_exec = bool(p.flat_exec[t]) if decision_now else is_retry
+        blocked_now = np.zeros(a_n, dtype=np.bool_)
+        unfilled_now = np.zeros(a_n, dtype=np.bool_)
         q = p.quoted[t]
         o_px, c_px = p.open[t], p.close[t]
         zeros = np.zeros(a_n)
@@ -277,7 +464,7 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
             prev_eq = float("nan")
 
         # 2. execution at the open: size from E_pre, fill, charge costs (C03, C05, C06, C13).
-        if p.is_exec[t]:
+        if do_exec:
             valuation = np.where(q, o_px, price)
             mv_pre = sh * np.nan_to_num(valuation)
             e_pre = cash + float(np.sum(np.where(live, mv_pre, 0.0)))
@@ -288,8 +475,11 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
                     day,
                 )
             safe_open = np.where(q, o_px, 1.0)
-            target_shares = np.where(q, p.weight[t] * e_pre / safe_open, sh)
+            target_shares = np.where(q, weight_row * e_pre / safe_open, sh)
             delta = np.where(p.unfilled[t] | ~live, 0.0, target_shares - sh)
+            if flat_exec:  # target 0: an order is needed iff shares are held (C28)
+                blocked_now = live & ~q & (sh != 0)
+                unfilled_now = live & q & p.unfilled[t] & (sh != 0)
             signed = delta * np.nan_to_num(o_px)
             traded = float(np.sum(np.abs(signed)))
             cost_t = rate_cost * traded
@@ -306,9 +496,40 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
             out_turn[t] = traded / e_pre
             out_cash_post[t] = cash
             out_eq_post[t] = cash + float(np.sum(np.where(live, mv_post, 0.0)))
+            out_exec[t], out_seg[t] = True, exec_seg
+            out_kind[t] = KIND_RETRY if is_retry else KIND_DECISION
+            out_blocked[t] = blocked_now | unfilled_now
+            if is_retry:
+                retry_pending = False
+            if unfilled_now.any():
+                names = [ids[j] for j in np.flatnonzero(unfilled_now)]
+                raise _u26(
+                    UnsupportedCode.U26_RETRY_AFTER_UNFILLED_OVERRIDE,
+                    day,
+                    f"the flat exit executed on {day} leaves {names} unfilled by an input fill "
+                    "override; retrying after an override is undecided",
+                )
+            if blocked_now.any():
+                names = [ids[j] for j in np.flatnonzero(blocked_now)]
+                if is_retry:
+                    raise _u26(
+                        UnsupportedCode.U26_EXIT_STILL_BLOCKED_AT_RETRY,
+                        day,
+                        f"{names} are still blocked at the retry open of {day}; repeated retries "
+                        "are undecided",
+                    )
+                if t + 1 >= t_n:
+                    raise _u26(
+                        UnsupportedCode.U26_STALE_UNTIL_END_OF_SAMPLE,
+                        day,
+                        f"the flat exit executed on {day} leaves {names} blocked and there is no "
+                        "later listed session: the position stays stale until the end of the "
+                        "sample, which is undecided",
+                    )
+                retry_pending, retry_seg = True, exec_seg
 
         # 3. close: marks, price P&L, borrow, equity, return, ledger identity (C17-C19).
-        base = np.where(p.is_exec[t], np.nan_to_num(o_px), np.nan_to_num(price))
+        base = np.where(do_exec, np.nan_to_num(o_px), np.nan_to_num(price))
         pnl_close = np.where(q & (sh != 0), sh * (np.nan_to_num(c_px) - base), 0.0)
         price = np.where(q, c_px, price)
         stale = ~q & (sh != 0)
@@ -390,6 +611,21 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
                 out_s_pnl[k, t] = s_pnl
                 scen_prev[k] = s_equity
 
+    segments: VectorSegments | None = None
+    if scenario.segmented:
+        segments = _segment_overlay(
+            scenario.segment_plan(),
+            provenance_declared=scenario.borrow_data_provenance is not None,
+            executed=out_exec,
+            exec_segment=out_seg,
+            previous_equity=out_prev,
+            pretrade_equity=out_epre,
+            equity=out_eq,
+            costs=out_cost,
+            borrow=out_borrow,
+            shares=out_shares,
+            market_value=out_mv,
+        )
     return VectorResult(
         scenario=scenario.name,
         labels=result_labels(scenario, short_held_at_close=short_held),
@@ -397,7 +633,7 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
         asset_ids=ids,
         session_dates=dates,
         scenario_keys=p.keys,
-        executed=p.is_exec.copy(),
+        executed=out_exec,
         cash=out_cash,
         equity=out_eq,
         previous_equity=out_prev,
@@ -421,4 +657,7 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
         scenario_return=out_s_ret,
         scenario_price_pnl=out_s_pnl,
         scenario_ledger_residual=out_s_res,
+        execution_kind=out_kind,
+        flat_exit_blocked=out_blocked,
+        segments=segments,
     )

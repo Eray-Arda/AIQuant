@@ -18,6 +18,10 @@ Order of assurance:
 6. The reference simulator in ``precision="decimal34"`` reproduces every fixture too, and lies
    within 1e-20 of the exact run in every numeric field (decision D21, [G p.7]).
 7. Labels (v1.1, C17) are computed by each engine and compared with the fixture's ``labels``.
+8. v1.3 (C24-C28, D69, D71-D74): fixtures 15, 15b and 18 (segmented, one continuous account) match
+   in the exact engine (events, segment records, account continuity), in decimal34 and in the
+   vector engine (legs, segment totals, labels, flat-exit status); 16a-16c are rejected at load
+   with their codes before any event; 17 reproduces 09 (no segment key anywhere).
 
 The engines never read ``expected``; only this test does.
 """
@@ -56,7 +60,22 @@ REJECTED_FIXTURES = (
     "14_terminated_quote_without_event",
     "14b_terminated_quote_targeted_without_event",
 )
-OK_FIXTURE_PATHS = [p for p in FIXTURE_PATHS if p.stem not in REJECTED_FIXTURES]
+#: v1.3 (C25, D73): segmented scenarios rejected at load, before any event (fixtures 16a-16c).
+SEGMENT_REJECTED_FIXTURES = (
+    "16a_reject_labelled_segment_net_nonzero",
+    "16b_reject_flat_segment_nonzero_target",
+    "16c_reject_flat_segment_carries_label",
+)
+#: Segmented ok fixtures (15, 15b, 18) and the unsegmented regression of 09 (17).
+SEGMENTED_OK_FIXTURES = (
+    "15_segment_flat_unavailable",
+    "15b_segment_spread_borrow_flat",
+    "18_segment_flat_exit_unfilled",
+)
+OK_FIXTURE_PATHS = [
+    p for p in FIXTURE_PATHS if p.stem not in (*REJECTED_FIXTURES, *SEGMENT_REJECTED_FIXTURES)
+]
+SEGMENTED_OK_PATHS = [p for p in OK_FIXTURE_PATHS if p.stem in SEGMENTED_OK_FIXTURES]
 #: Decimal34 must lie this close to the exact run in every numeric field (decision D21).
 DECIMAL34_TOLERANCE = Fraction(1, 10**20)
 
@@ -104,7 +123,7 @@ def _manifest_guard() -> None:
 
 
 def test_manifest_intact() -> None:
-    assert len(_manifest_entries()) == 18
+    assert len(_manifest_entries()) == 25  # 18 v1.1/v1.2 fixtures + 15, 15b, 16a-c, 17, 18
     assert _manifest_problems() == []
 
 
@@ -177,6 +196,14 @@ def compare(
             )
         for key in sorted(expected_keys & set(actual)):
             compare(expected[key], actual[key], f"{path}.{key}", tolerance, errors, numeric_tol)
+    elif isinstance(expected, list):  # v1.3: labels, observations, segment records, sessions
+        if not isinstance(actual, list | tuple):
+            errors.append(f"{path}: expected a list, got {actual!r}")
+            return
+        if len(expected) != len(actual):
+            errors.append(f"{path}: expected {len(expected)} items, got {len(actual)}")
+        for i, (exp_item, act_item) in enumerate(zip(expected, actual, strict=False)):
+            compare(exp_item, act_item, f"{path}[{i}]", tolerance, errors, numeric_tol)
     elif isinstance(expected, bool) or expected is None or isinstance(expected, str):
         if expected != actual or type(expected) is not type(actual):
             errors.append(f"{path}: expected {expected!r}, got {actual!r}")
@@ -322,7 +349,10 @@ def test_reference_output_hash_is_stable_across_two_runs() -> None:
     # 11 and 11b share every number (same market data); they differ only in the label
     # (v1.1, C17), which is not part of the event log. Every other pair differs.
     assert first["11_short_borrow_cost_scenario"] == first["11b_short_with_borrow_provenance"]
-    distinct = {k: v for k, v in first.items() if k != "11b_short_with_borrow_provenance"}
+    # 17 is the v1.3 regression of 09 (identical inputs and expected values): same events as 09.
+    assert first["17_regression_unsegmented_reuses_09"] == first["09_funded_long_short"]
+    duplicates = ("11b_short_with_borrow_provenance", "17_regression_unsegmented_reuses_09")
+    distinct = {k: v for k, v in first.items() if k not in duplicates}
     assert len(set(distinct.values())) == len(distinct)
 
 
@@ -498,6 +528,229 @@ def _strip_nodes(value: Any) -> Any:
     return value
 
 
+# --------------------------------------------------------------------------- v1.3 segments
+
+
+@pytest.mark.parametrize("path", SEGMENTED_OK_PATHS, ids=lambda p: p.stem)
+def test_segment_records_and_continuity_match_fixture(path: Path) -> None:
+    """C27 rule 4 records and the continuity block: exact engine exactly, decimal34 within 1e-20."""
+    scenario = load_scenario(path)
+    doc = load_yaml_exact(path)
+    expected = doc["expected"]
+    tolerance = _tolerance(expected)
+    exact = simulate(scenario)
+    errors: list[str] = []
+    compare(expected["segments"], list(exact.segments), "segments", tolerance, errors)
+    compare(
+        expected["account_continuity"], exact.account_continuity, "continuity", tolerance, errors
+    )
+    decimal34 = simulate(scenario, precision="decimal34")
+    compare(
+        expected["segments"],
+        list(decimal34.segments),
+        "segments[decimal34]",
+        tolerance,
+        errors,
+        DECIMAL34_TOLERANCE,
+    )
+    compare(
+        expected["account_continuity"],
+        decimal34.account_continuity,
+        "continuity[decimal34]",
+        tolerance,
+        errors,
+        DECIMAL34_TOLERANCE,
+    )
+    assert not errors, f"{path.stem}: {len(errors)} differences:\n" + "\n".join(errors[:40])
+    # the exact chain of segment returns IS the account return (C27 rule 3, continuity)
+    continuity = exact.account_continuity
+    assert continuity is not None
+    assert (
+        continuity["account_return_from_equities"]
+        == continuity["account_return_from_segment_chain"]
+    )
+
+
+@pytest.mark.parametrize("path", SEGMENTED_OK_PATHS, ids=lambda p: p.stem)
+def test_account_labels_are_cost_scenario_only(path: Path) -> None:
+    """D73 U20: the account label of a segmented run never carries a portfolio label."""
+    doc = load_yaml_exact(path)
+    result = simulate(load_scenario(path))
+    assert set(result.labels) <= {"cost_scenario"}
+    assert list(result.labels) == list(doc.get("labels", []))
+
+
+def _rows(scenario: Scenario, sessions: Sequence[str]) -> list[int]:
+    return [scenario.session_dates.index(s) for s in sessions]
+
+
+@pytest.mark.parametrize("path", SEGMENTED_OK_PATHS, ids=lambda p: p.stem)
+def test_vector_segments_match_fixture(path: Path) -> None:
+    """The float64 overlay reproduces segment totals, labels, legs and flat-exit status (1e-10)."""
+    scenario = load_scenario(path)
+    doc = load_yaml_exact(path)
+    expected = doc["expected"]
+    vec = run_vector(scenario, tolerance=FIXTURE_TOLERANCE)
+    seg = vec.segments
+    assert seg is not None
+
+    def num(node: Any) -> Fraction:
+        return Fraction(node["value"])
+
+    for i, rec in enumerate(expected["segments"]):
+        where = f"{path.stem} segment {rec['segment_id']}"
+        assert i + 1 == rec["segment_id"]
+        assert seg.tags[i] == rec["tag"]
+        assert list(seg.labels[i]) == rec["labels"], where
+        assert scenario.session_dates[int(seg.opened_row[i])] == rec["opened_at_session_open"]
+        closed = int(seg.closed_row[i])
+        closed_session = None if closed < 0 else scenario.session_dates[closed]
+        assert closed_session == rec["closed_at_open_of_session"], where
+        assert _rows(scenario, rec["close_sessions"]) == [int(r) for r in seg.close_rows[i]]
+        for key, value in (
+            ("start_equity", seg.start_equity[i]),
+            ("end_equity", seg.end_equity[i]),
+            ("return", seg.segment_return[i]),
+            ("costs_total", seg.costs_total[i]),
+            ("borrow_total", seg.borrow_total[i]),
+        ):
+            _close_to(num(rec[key]), float(value), f"{where} {key}")
+        assert bool(seg.short_held[i]) is rec["short_held_at_a_close"], where
+        if "not_fully_flat" in rec:
+            assert bool(seg.not_fully_flat[i]) is rec["not_fully_flat"], where
+            assert [int(r) for r in seg.residual_close_rows[i]] == _rows(
+                scenario, rec["residual_exposure_closes"]
+            )
+        else:
+            assert not (seg.tags[i] == "FLAT_UNAVAILABLE" and bool(seg.not_fully_flat[i]))
+    cont = expected["account_continuity"]
+    _close_to(
+        num(cont["account_return_from_equities"]),
+        seg.account_return_from_equities,
+        "continuity equities",
+    )
+    _close_to(
+        num(cont["account_return_from_segment_chain"]),
+        seg.account_return_from_segment_chain,
+        "continuity chain",
+    )
+
+    for event in doc["expected"]["events"]:
+        if event["type"] == "execution":
+            t = _session_row(scenario, event["session"])
+            kind = event.get("execution_kind", "decision")
+            assert int(vec.execution_kind[t]) == (2 if kind == "retry" else 1)
+            flat_exit = event.get("flat_exit")
+            blocked = [scenario.asset_ids[j] for j in np.flatnonzero(vec.flat_exit_blocked[t])]
+            if flat_exit is not None:
+                assert blocked == flat_exit["blocked_assets"], event["session"]
+            else:
+                assert blocked == [] or event["segment_tag_of_target"] != "FLAT_UNAVAILABLE"
+            continue
+        if event["type"] != "close":
+            continue
+        t = _session_row(scenario, event["session"])
+        where = f"{path.stem} close {event['session']}"
+        series = event["segment_series"]
+        if series is None:
+            assert int(seg.main_leg_owner[t]) == 0, where
+            continue
+        if "unowned_pre_open_leg" in event:
+            assert bool(seg.unowned_pre_open_leg[t]), where
+            _close_to(
+                num(event["unowned_pre_open_leg"]["return"]), float(seg.pre_leg_return[t]), where
+            )
+        for obs in series["observations"]:
+            if obs["leg"] == "prior_close_to_open":
+                owner, start, end, ret, cum = (
+                    seg.pre_leg_owner[t],
+                    seg.pre_leg_start[t],
+                    seg.pre_leg_end[t],
+                    seg.pre_leg_return[t],
+                    seg.pre_leg_cumulative[t],
+                )
+            else:
+                owner, start, end, ret, cum = (
+                    seg.main_leg_owner[t],
+                    seg.main_leg_start[t],
+                    seg.main_leg_end[t],
+                    seg.main_leg_return[t],
+                    seg.main_leg_cumulative[t],
+                )
+            tag_where = f"{where} {obs['leg']}"
+            assert int(owner) == obs["segment_id"], tag_where
+            assert list(seg.labels[int(owner) - 1]) == obs["labels"], tag_where
+            _close_to(num(obs["start_equity"]), float(start), tag_where + " start")
+            _close_to(num(obs["end_equity"]), float(end), tag_where + " end")
+            _close_to(num(obs["return"]), float(ret), tag_where + " return")
+            _close_to(num(obs["cumulative_return_in_segment"]), float(cum), tag_where + " cum")
+        status = event.get("flat_period_status")
+        if status is not None:
+            residual = status["residual_exposure"]
+            held = bool((vec.shares[t] != 0).any())
+            assert held is status["not_fully_flat"], where
+            if residual is not None:
+                _close_to(num(residual["gross"]), float(seg.gross_exposure_close[t]), where)
+                _close_to(num(residual["net"]), float(seg.net_exposure_close[t]), where)
+
+
+@pytest.mark.parametrize("name", SEGMENT_REJECTED_FIXTURES, ids=lambda n: n)
+def test_segment_rejection_fixtures_are_rejected_before_any_event(name: str) -> None:
+    """C25 (D73): code, message substrings, whole-run rejection (no scenario, so no event)."""
+    path = FIXTURE_DIR / f"{name}.yaml"
+    doc = load_yaml_exact(path)
+    expected = doc["expected"]
+    assert expected["outcome"] == "rejected"
+    assert expected["events"] == []
+    assert expected["rejected_before_any_event"] is True
+    with pytest.raises(ScenarioError) as excinfo:
+        load_scenario(path)
+    error = excinfo.value
+    assert error.code == expected["error_code"]
+    message = str(error).lower()
+    for needle in expected["error_message_must_contain"]:
+        assert needle.lower() in message
+    assert expected["rejection_trigger"]["decision_date"] in str(error)
+
+
+def test_unsegmented_regression_fixture_17_reproduces_fixture_09() -> None:
+    """D69: no segment tag anywhere, so the v1.2 output (events, labels, hash) is reproduced."""
+    scenario_17 = load_scenario(FIXTURE_DIR / "17_regression_unsegmented_reuses_09.yaml")
+    scenario_09 = load_scenario(FIXTURE_DIR / "09_funded_long_short.yaml")
+    assert not scenario_17.segmented
+    result_17, result_09 = simulate(scenario_17), simulate(scenario_09)
+    assert events_hash(result_17.events) == events_hash(result_09.events)
+    assert result_17.labels == result_09.labels == ("FUNDED_RESEARCH_PORTFOLIO", "cost_scenario")
+    assert result_17.segments == ()
+    assert result_17.account_continuity is None
+    segment_keys = {
+        "segment_series",
+        "segment_series_reason",
+        "unowned_pre_open_leg",
+        "segment_tag_of_target",
+        "target_exposure_check",
+        "execution_kind",
+        "flat_exit",
+        "flat_period_status",
+    }
+    assert all(not (segment_keys & set(e)) for e in result_17.events)
+    vec = run_vector(scenario_17, tolerance=FIXTURE_TOLERANCE)
+    assert vec.segments is None
+
+
+def test_the_d72_key_group_appears_only_in_the_run_with_a_retry() -> None:
+    """B30: fixture 18 (retry) carries execution_kind / flat_exit / flat_period_status; 15 and 15b
+    (the exit fills, no retry) do not."""
+    with_retry = simulate(load_scenario(FIXTURE_DIR / "18_segment_flat_exit_unfilled.yaml"))
+    kinds = [e["execution_kind"] for e in with_retry.events if e["type"] == "execution"]
+    assert kinds == ["decision", "decision", "retry", "decision"]
+    for name in ("15_segment_flat_unavailable", "15b_segment_spread_borrow_flat"):
+        result = simulate(load_scenario(FIXTURE_DIR / f"{name}.yaml"))
+        assert all("execution_kind" not in e for e in result.events)
+        assert all("flat_period_status" not in e for e in result.events)
+        assert all("not_fully_flat" not in rec for rec in result.segments)
+
+
 def test_fixture_set_is_the_expected_one() -> None:
     assert [p.stem for p in FIXTURE_PATHS] == [
         "01_cash_only",
@@ -518,5 +771,12 @@ def test_fixture_set_is_the_expected_one() -> None:
         "13_double_counted_dividend_trap",
         "14_terminated_quote_without_event",
         "14b_terminated_quote_targeted_without_event",
+        "15_segment_flat_unavailable",
+        "15b_segment_spread_borrow_flat",
+        "16a_reject_labelled_segment_net_nonzero",
+        "16b_reject_flat_segment_nonzero_target",
+        "16c_reject_flat_segment_carries_label",
+        "17_regression_unsegmented_reuses_09",
+        "18_segment_flat_exit_unfilled",
     ]
     assert np.float64 is not None  # numpy is a hard dependency of the vector engine

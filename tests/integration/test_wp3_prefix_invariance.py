@@ -15,6 +15,15 @@ removed with the sessions. Run-level labels are not part of the comparison: ``co
 property of the whole run (a short opened after the cut makes it appear), not of an event.
 
 Hypothesis runs with ``derandomize=True`` (plan section 6: nondeterminism is a defect).
+
+v1.3 (segment tags): the segment overlay is a REPORTING layer with three hindsight fields that are
+specified, not accidental: the labels of a segment series observation are the FINAL labels of the
+segment (C27 rule 7: ``cost_scenario`` iff some close of the segment holds a short), the D72 key
+group (``execution_kind``, ``flat_exit``, ``flat_period_status``) is present iff the whole run has a
+retry (builder decision B30), and ``U26_STALE_UNTIL_END_OF_SAMPLE`` is by definition a property of
+where the sample ends. The accounting events (everything else, including the rest of the overlay
+whenever the cut scenario is still segmented) stay byte-identical; the hindsight fields are removed
+before comparing and the sample-end error is the one allowed difference of a truncated run.
 """
 
 from __future__ import annotations
@@ -212,8 +221,34 @@ def _outcome(run: Callable[[Scenario], Any], scenario: Scenario) -> Any:
         return error
 
 
-def _event_bytes(events: Any) -> list[bytes]:
-    return [canonical_json([e]).encode("utf-8") for e in events]
+#: v1.3 reporting overlay: tags and legs, stable under truncation while the cut run is segmented.
+_OVERLAY_KEYS = (
+    "segment_series",
+    "segment_series_reason",
+    "unowned_pre_open_leg",
+    "segment_tag_of_target",
+    "target_exposure_check",
+)
+#: v1.3 hindsight fields (see the module docstring): never compared.
+_HINDSIGHT_KEYS = ("execution_kind", "flat_exit", "flat_period_status")
+#: Allowed difference of a truncated run: it depends on where the sample ends (D74 d, B32).
+_SAMPLE_END_CODE = "U26_STALE_UNTIL_END_OF_SAMPLE"
+
+
+def _causal_view(event: dict[str, Any], *, overlay: bool) -> dict[str, Any]:
+    """The event without its hindsight fields (and without the overlay if ``overlay`` is false)."""
+    drop = _HINDSIGHT_KEYS if overlay else (*_HINDSIGHT_KEYS, *_OVERLAY_KEYS)
+    view = {k: v for k, v in event.items() if k not in drop}
+    series = view.get("segment_series")
+    if series is not None:
+        view["segment_series"] = {
+            "observations": [{**o, "labels": None} for o in series["observations"]]
+        }
+    return view
+
+
+def _event_bytes(events: Any, *, overlay: bool = False) -> list[bytes]:
+    return [canonical_json([_causal_view(e, overlay=overlay)]).encode("utf-8") for e in events]
 
 
 def _ref_prefix(full_events: Any, last_session: str) -> list[Any]:
@@ -256,8 +291,12 @@ def check_prefix_invariance(scenario: Scenario) -> None:
     for name, run in engines.items():
         full = _outcome(run, scenario)
         for k, day in enumerate(dates):
-            cut = _outcome(run, truncate(scenario, k))
+            cut_scenario = truncate(scenario, k)
+            cut = _outcome(run, cut_scenario)
             where = f"{scenario.name} {name} cut at {day}"
+            if isinstance(cut, ScenarioError) and cut.code == _SAMPLE_END_CODE:
+                assert cut.location == day, where  # the sample end is the cut itself
+                continue
             if isinstance(full, ScenarioError):
                 if _stopped_in_the_past(full, day):
                     # the full run stops at or before the cut: so does the truncated one
@@ -270,8 +309,9 @@ def check_prefix_invariance(scenario: Scenario) -> None:
             if name == "vector":
                 assert _rows_equal(full, cut, k + 1) == [], where
             else:
-                expected = _event_bytes(_ref_prefix(full.events, day))
-                assert _event_bytes(cut.events) == expected, where
+                overlay = cut_scenario.segmented
+                expected = _event_bytes(_ref_prefix(full.events, day), overlay=overlay)
+                assert _event_bytes(cut.events, overlay=overlay) == expected, where
 
 
 # ------------------------------------------------------------------------------------- tests

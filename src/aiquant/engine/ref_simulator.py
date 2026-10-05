@@ -16,12 +16,20 @@ strings. The simulator reads only the validated :class:`~aiquant.engine.scenario
 Processing order inside one listed session (C01):
 
 1. corporate actions: splits, then dividends, then terminal events;
-2. execution, if the session is the next listed one after a decision date;
+2. execution, if the session is the next listed one after a decision date (v1.3: or the retry of
+   an unfilled flat exit, C28);
 3. close: marks, borrow, equity, period return, ledger identity.
+
+v1.3 (conventions C24-C28, decisions D69, D71-D74): a segmented scenario runs through the same
+continuous account (C26). The segment overlay (C27) is recorded during the run and attached after
+it (:meth:`_Simulation._finalise_segments`): per-close ``segment_series``, the segment records and
+the account continuity. An unsegmented scenario takes none of these paths and its events are
+byte-identical to v1.2.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any, Generic, TypeVar
@@ -41,13 +49,18 @@ from aiquant.engine.numeric import (
     RunMetadata,
 )
 from aiquant.engine.scenario import (
+    COST_SCENARIO_LABEL,
+    FLAT_SEGMENT_TAG,
+    PORTFOLIO_GROSS_EXPOSURE,
     Dividend,
     RecoveryScenario,
     Scenario,
+    SegmentPlan,
     Session,
     Split,
     TerminalEvent,
     result_labels,
+    target_gross_net,
 )
 
 Event = dict[str, Any]
@@ -73,6 +86,11 @@ class SimulationResult:
     labels: tuple[str, ...]
     events: tuple[Event, ...]
     metadata: RunMetadata
+    #: v1.3 (C27 rule 4): one record per segment; empty for an unsegmented scenario.
+    segments: tuple[Event, ...] = ()
+    #: v1.3: ``{first_segment_start_equity, final_equity, account_return_from_equities,
+    #: account_return_from_segment_chain}``; ``None`` for an unsegmented scenario.
+    account_continuity: Event | None = None
 
 
 @dataclass
@@ -85,6 +103,68 @@ class _Unresolved(Generic[N]):
     last_valid_price: N
     scenarios: tuple[RecoveryScenario, ...]
     previous_equity: dict[str, N] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _ExecutionOrder:
+    """What one execution executes: a decision's target or the retry of a flat exit (C28)."""
+
+    weights: Mapping[str, Fraction]
+    decision_date: str
+    kind: str  # "decision" or "retry"
+    tag: str | None  # segment tag of the target (None in an unsegmented run)
+    retry_of: str | None
+
+
+@dataclass(frozen=True)
+class _PendingRetry:
+    """An incomplete flat exit waiting for the next listed open (C28 item 3, D72)."""
+
+    weights: Mapping[str, Fraction]
+    decision_date: str
+    tag: str
+    attempt_session: str
+
+
+@dataclass
+class _ExecutionRecord:
+    """An execution event with what the D72 reporting group needs (B30)."""
+
+    event: Event
+    kind: str
+    is_flat: bool
+    blocked_assets: list[str]
+
+
+@dataclass
+class _SessionRecord(Generic[N]):
+    """Per-session numbers of the segment overlay (C27), kept in the run's number type."""
+
+    session: str
+    previous_equity: N
+    pre_equity: N | None
+    close_equity: N
+    costs: N
+    borrow: N
+    executed_segment: int | None
+    short_held: bool
+    close_event: Event
+
+
+@dataclass
+class _SegmentState(Generic[N]):
+    """Accumulator of one segment during :meth:`_Simulation._finalise_segments`."""
+
+    segment_id: int
+    tag: str
+    start_equity: N
+    opened_at_session: str
+    costs: list[N] = field(default_factory=list)
+    borrow: list[N] = field(default_factory=list)
+    close_sessions: list[str] = field(default_factory=list)
+    short_held: bool = False
+    labels: tuple[str, ...] = ()
+    end_equity: N | None = None
 
 
 @dataclass(frozen=True)
@@ -150,6 +230,14 @@ class _Simulation(Generic[N]):
         self.inexact_at_session_start = arithmetic.inexact_count()
         self.inexact_previous_session = 0
         self.session_scale: N = self.zero
+
+        # v1.3 segment overlay and flat-exit retry (segmented runs only; empty otherwise)
+        self.plan: SegmentPlan | None = scenario.segment_plan() if scenario.segmented else None
+        self.pending_retry: _PendingRetry | None = None
+        self.executions: list[_ExecutionRecord] = []
+        self.records: list[_SessionRecord[N]] = []
+        self.session_pre_equity: N | None = None
+        self.session_segment: int | None = None
 
     # ------------------------------------------------------------------ number helpers
 
@@ -222,17 +310,54 @@ class _Simulation(Generic[N]):
         )
         for session in self.sc.sessions:
             self._reject_unevidenced_termination(session)
+            target = self.exec_targets.get(session.date)
+            if target is not None and self.pending_retry is not None:
+                raise self._pending_retry_error(
+                    UnsupportedCode.U26_NEW_DECISION_AT_PENDING_RETRY,
+                    session.date,
+                    f"the decision of {target.decision_date} executes at the open of "
+                    f"{session.date}, which is also the retry open of the unfilled flat exit "
+                    f"of {self.pending_retry.attempt_session}; which target governs is "
+                    "undecided",
+                )
             self._start_session()
             self._corporate_actions(session)
-            if session.date in self.exec_targets:
-                self._execute(session)
+            if target is not None:
+                self._execute(
+                    session,
+                    _ExecutionOrder(
+                        target.weights,
+                        self.sc.decision_date_of(session.date),
+                        "decision",
+                        target.segment,
+                        None,
+                    ),
+                )
+            elif self.pending_retry is not None:
+                pending = self.pending_retry
+                self._execute(
+                    session,
+                    _ExecutionOrder(
+                        pending.weights,
+                        pending.decision_date,
+                        "retry",
+                        pending.tag,
+                        pending.attempt_session,
+                    ),
+                )
             self._close(session)
+        segments: tuple[Event, ...] = ()
+        continuity: Event | None = None
+        if self.plan is not None:
+            segments, continuity = self._finalise_segments(self.plan)
         events = tuple(self.ar.unwrap(list(self.events)))
         return SimulationResult(
             self.sc.name,
             result_labels(self.sc, short_held_at_close=self.short_held_at_close),
             events,
             self.ar.metadata(),
+            tuple(self.ar.unwrap(list(segments))),
+            None if continuity is None else self.ar.unwrap(continuity),
         )
 
     def _reject_unevidenced_termination(self, session: Session) -> None:
@@ -253,6 +378,8 @@ class _Simulation(Generic[N]):
         self.session_pnl = dict.fromkeys(self.ids, self.zero)
         self.session_executed = False
         self.session_open = {}
+        self.session_pre_equity = None
+        self.session_segment = None
         now = self.ar.inexact_count()
         self.inexact_previous_session = now - self.inexact_at_session_start
         self.inexact_at_session_start = now
@@ -426,11 +553,14 @@ class _Simulation(Generic[N]):
 
     # ------------------------------------------------------------------ step 2: execution
 
-    def _execute(self, session: Session) -> None:
-        """C01 step 2: mark at the open, size from E_pre, fill at the open, charge costs."""
+    def _execute(self, session: Session, exec_order: _ExecutionOrder) -> None:
+        """C01 step 2: mark at the open, size from E_pre, fill at the open, charge costs.
+
+        ``exec_order`` is a decision's target, or (C28) the flat weights of an unfilled flat exit
+        being retried; both run through exactly the same steps.
+        """
         day = session.date
-        target = self.exec_targets[day]
-        decision_date = self.sc.decision_date_of(day)
+        decision_date = exec_order.decision_date
         live = self._live_ids()
         opens: dict[str, N | None] = {a: self._px(session.quotes[a].open) for a in live}
 
@@ -467,7 +597,8 @@ class _Simulation(Generic[N]):
         deltas: dict[str, N] = {}
         signed_notional: dict[str, N] = {}
         weights = {
-            a: self._n(target.weights[a]) if a in target.weights else self.zero for a in live
+            a: self._n(exec_order.weights[a]) if a in exec_order.weights else self.zero
+            for a in live
         }
         for a in live:
             quote = session.quotes[a]
@@ -557,7 +688,12 @@ class _Simulation(Generic[N]):
             market_value_sum=sum(post_mv.values(), self.zero),
             tolerance=self._budget(),
         )
-        self._emit(
+        extra: Event = {}
+        if self.plan is not None:
+            extra = self._segment_execution_fields(exec_order)
+        if exec_order.kind == "retry":
+            extra["retry_of_execution_session"] = exec_order.retry_of
+        event = self._emit(
             "execution",
             session=day,
             decision_date=decision_date,
@@ -575,6 +711,80 @@ class _Simulation(Generic[N]):
                 },
                 "equity": post_equity,
             },
+            **extra,
+        )
+        if self.plan is not None:
+            self.session_pre_equity = pre_equity
+            self.session_segment = self.plan.segment_id_by_decision_date[decision_date]
+            self._after_segmented_execution(session, exec_order, event, orders)
+
+    # ------------------------------------------------------------------ v1.3: segments and retry
+
+    def _segment_execution_fields(self, order: _ExecutionOrder) -> Event:
+        """C25 / SCHEMA 9.2: the tag of the executed target and its exposure check (exact)."""
+        tag = _required(order.tag, "segment tag of an executed target")
+        gross, net = target_gross_net(order.weights)
+        required = PORTFOLIO_GROSS_EXPOSURE.get(tag)
+        return {
+            "segment_tag_of_target": tag,
+            "target_exposure_check": {
+                "tag": tag,
+                "required_gross": None if required is None else self._n(required),
+                "required_net": self.zero,
+                "target_gross": self._n(gross),
+                "target_net": self._n(net),
+            },
+        }
+
+    def _pending_retry_error(
+        self, code: UnsupportedCode, session: str, message: str
+    ) -> UnsupportedScenarioError:
+        return UnsupportedScenarioError(code, f"{message} (U26, D74)", session)
+
+    def _after_segmented_execution(
+        self, session: Session, order: _ExecutionOrder, event: Event, orders: dict[str, Event]
+    ) -> None:
+        """C28 / D72 / D74: after a flat target executed, decide complete, retry or raise."""
+        day = session.date
+        blocked = sorted(
+            a for a, o in orders.items() if o["fill_status"] in ("blocked", "unfilled")
+        )
+        unfilled = sorted(a for a, o in orders.items() if o["fill_status"] == "unfilled")
+        is_flat = order.tag == FLAT_SEGMENT_TAG
+        self.executions.append(_ExecutionRecord(event, order.kind, is_flat, blocked))
+        if order.kind == "retry":
+            self.pending_retry = None
+        if not is_flat or not blocked:
+            return
+        if unfilled:
+            raise self._pending_retry_error(
+                UnsupportedCode.U26_RETRY_AFTER_UNFILLED_OVERRIDE,
+                day,
+                f"the flat exit executed on {day} leaves {unfilled} unfilled by an input "
+                "fill override; retrying after an override is undecided",
+            )
+        if order.kind == "retry":
+            raise self._pending_retry_error(
+                UnsupportedCode.U26_EXIT_STILL_BLOCKED_AT_RETRY,
+                day,
+                f"{blocked} are still blocked at the retry open of {day} (the exit of "
+                f"{order.retry_of} was retried once); repeated retries are undecided",
+            )
+        dates = self.sc.session_dates
+        position = dates.index(day)
+        if position + 1 >= len(dates):
+            raise self._pending_retry_error(
+                UnsupportedCode.U26_STALE_UNTIL_END_OF_SAMPLE,
+                day,
+                f"the flat exit executed on {day} leaves {blocked} blocked and there is no later "
+                "listed session: the position stays stale until the end of the sample, which is "
+                "undecided",
+            )
+        self.pending_retry = _PendingRetry(
+            order.weights,
+            order.decision_date,
+            _required(order.tag, "tag of a flat exit"),
+            day,
         )
 
     # ------------------------------------------------------------------ step 3: close
@@ -617,7 +827,8 @@ class _Simulation(Generic[N]):
             positions[a] = position
 
         # C17 label rule (D19): realised holdings at this close, stale shorts included.
-        if any(self.shares[a] < 0 for a in live):
+        short_now = any(self.shares[a] < 0 for a in live)
+        if short_now:
             self.short_held_at_close = True
         short_notional = sum(
             (
@@ -656,7 +867,7 @@ class _Simulation(Generic[N]):
                 price_pnl=live_pnl,
                 tolerance=self._budget(),
             )
-            self._emit(
+            close_event = self._emit(
                 "close",
                 **common,
                 previous_equity=previous,
@@ -673,6 +884,20 @@ class _Simulation(Generic[N]):
                 },
             )
             self.prev_equity = equity
+            if self.plan is not None:
+                self.records.append(
+                    _SessionRecord(
+                        day,
+                        previous,
+                        self.session_pre_equity,
+                        equity,
+                        self.session_costs,
+                        borrow,
+                        self.session_segment,
+                        short_now,
+                        close_event,
+                    )
+                )
         else:
             self._emit(
                 "close",
@@ -682,6 +907,237 @@ class _Simulation(Generic[N]):
                 equity_missing_reason="terminated",
                 scenarios=self._close_scenarios(day, mv_sum, live_pnl, borrow),
             )
+
+    # ------------------------------------------------------------------ v1.3: segment overlay
+
+    def _finalise_segments(self, plan: SegmentPlan) -> tuple[tuple[Event, ...], Event]:
+        """C27: legs, segment series, segment records and account continuity (B30, B31, B34).
+
+        The overlay is attached after the run because the labels of an observation are the FINAL
+        labels of its segment (C27 rule 7, SCHEMA 9.2).
+        """
+        records = self.records
+        provenance_declared = self.sc.borrow_data_provenance is not None
+        states: dict[int, _SegmentState[N]] = {}
+        order: list[int] = []
+        owners: list[tuple[int | None, int | None]] = []
+        owner: int | None = None
+        for rec in records:
+            owner_before = owner
+            if rec.executed_segment is not None:
+                sid = rec.executed_segment
+                if sid not in states:
+                    states[sid] = _SegmentState(
+                        sid,
+                        plan.spec(sid).tag,
+                        _required(rec.pre_equity, "pre-trade equity of an opening execution"),
+                        rec.session,
+                    )
+                    order.append(sid)
+                states[sid].costs.append(rec.costs)
+                owner = sid
+            owners.append((owner_before, owner))
+            if owner is None:
+                continue
+            state = states[owner]
+            state.close_sessions.append(rec.session)
+            state.borrow.append(rec.borrow)
+            state.short_held = state.short_held or rec.short_held
+        final_equity = records[-1].close_equity
+        for k, sid in enumerate(order):
+            state = states[sid]
+            state.end_equity = (
+                states[order[k + 1]].start_equity if k + 1 < len(order) else final_equity
+            )
+            labelled = [] if plan.spec(sid).is_flat else [state.tag]
+            if state.short_held and not provenance_declared:
+                labelled.append(COST_SCENARIO_LABEL)
+            state.labels = tuple(sorted(labelled))
+
+        for rec, (owner_before, owner_now) in zip(records, owners, strict=True):
+            self._attach_series(rec, owner_before, owner_now, states)
+        segments, continuity = self._segment_records(plan, order, states, final_equity)
+        if any(x.kind == "retry" for x in self.executions):
+            self._attach_flat_exit_group(plan, records, states, segments)
+        return segments, continuity
+
+    def _attach_series(
+        self,
+        rec: _SessionRecord[N],
+        owner_before: int | None,
+        owner_now: int | None,
+        states: dict[int, _SegmentState[N]],
+    ) -> None:
+        """Put ``segment_series`` (and the unowned pre-open leg) into the close event of ``rec``."""
+        event = rec.close_event
+        if owner_now is None:
+            event["segment_series"] = None
+            event["segment_series_reason"] = "pre_first_execution"
+            return
+
+        def observation(
+            sid: int,
+            leg: str,
+            start: N,
+            end: N,
+            costs: N | None = None,
+            borrow: N | None = None,
+        ) -> Event:
+            state = states[sid]
+            obs: Event = {
+                "segment_id": sid,
+                "tag": state.tag,
+                "labels": list(state.labels),
+                "leg": leg,
+                "start_equity": start,
+                "end_equity": end,
+                "return": end / start - 1,
+                "cumulative_return_in_segment": end / state.start_equity - 1,
+            }
+            if costs is not None and borrow is not None:
+                obs["costs_charged_at_open"] = costs
+                obs["borrow_accrued_at_close"] = borrow
+            return obs
+
+        observations: list[Event] = []
+        if rec.pre_equity is not None:
+            if owner_before is None:
+                event["unowned_pre_open_leg"] = {
+                    "reason": "pre_first_execution",
+                    "start_equity": rec.previous_equity,
+                    "end_equity": rec.pre_equity,
+                    "return": rec.pre_equity / rec.previous_equity - 1,
+                }
+            else:
+                observations.append(
+                    observation(
+                        owner_before, "prior_close_to_open", rec.previous_equity, rec.pre_equity
+                    )
+                )
+            observations.append(
+                observation(
+                    owner_now,
+                    "open_to_close",
+                    rec.pre_equity,
+                    rec.close_equity,
+                    rec.costs,
+                    rec.borrow,
+                )
+            )
+        else:
+            observations.append(
+                observation(
+                    owner_now,
+                    "prior_close_to_close",
+                    rec.previous_equity,
+                    rec.close_equity,
+                    self.zero,
+                    rec.borrow,
+                )
+            )
+        event["segment_series"] = {"observations": observations}
+
+    def _segment_records(
+        self,
+        plan: SegmentPlan,
+        order: list[int],
+        states: dict[int, _SegmentState[N]],
+        final_equity: N,
+    ) -> tuple[tuple[Event, ...], Event]:
+        """C27 rule 4 segment records and the account continuity block."""
+        out: list[Event] = []
+        chain = self.ar.one
+        for k, sid in enumerate(order):
+            state = states[sid]
+            spec = plan.spec(sid)
+            end_equity = _required(state.end_equity, "segment end equity")
+            ret = end_equity / state.start_equity - 1
+            chain = chain * (self.ar.one + ret)
+            out.append(
+                {
+                    "segment_id": sid,
+                    "tag": state.tag,
+                    "labels": list(state.labels),
+                    "opened_by_decision_date": spec.opened_by_decision_date,
+                    "opened_at_session_open": state.opened_at_session,
+                    "closed_at_open_of_session": (
+                        states[order[k + 1]].opened_at_session if k + 1 < len(order) else None
+                    ),
+                    "close_sessions": list(state.close_sessions),
+                    "start_equity": state.start_equity,
+                    "end_equity": end_equity,
+                    "return": ret,
+                    "costs_total": sum(state.costs, self.zero),
+                    "borrow_total": sum(state.borrow, self.zero),
+                    "short_held_at_a_close": state.short_held,
+                }
+            )
+        first_equity = states[order[0]].start_equity
+        continuity: Event = {
+            "first_segment_start_equity": first_equity,
+            "final_equity": final_equity,
+            "account_return_from_equities": final_equity / first_equity - 1,
+            "account_return_from_segment_chain": chain - 1,
+        }
+        return tuple(out), continuity
+
+    def _attach_flat_exit_group(
+        self,
+        plan: SegmentPlan,
+        records: list[_SessionRecord[N]],
+        states: dict[int, _SegmentState[N]],
+        segments: tuple[Event, ...],
+    ) -> None:
+        """C28 reporting group, emitted when the run has a retry (B30): flat-exit status of every
+        flat execution, the not-fully-flat marker and residual exposure at flat closes."""
+        for x in self.executions:
+            x.event["execution_kind"] = x.kind
+            if x.is_flat:
+                x.event["flat_exit"] = {
+                    "complete": not x.blocked_assets,
+                    "blocked_assets": list(x.blocked_assets),
+                    "retry_at_next_session_open": bool(x.blocked_assets),
+                }
+        flat_ids = {sid for sid in states if plan.spec(sid).is_flat}
+        residual_closes: dict[int, list[str]] = {sid: [] for sid in flat_ids}
+        for rec in records:
+            sid = next((i for i in flat_ids if rec.session in states[i].close_sessions), None)
+            if sid is None:
+                continue
+            held = {
+                a: {
+                    "shares": p["shares"],
+                    "price_used": p["price_used"],
+                    "stale": p["stale"],
+                    "market_value": p["market_value"],
+                }
+                for a, p in rec.close_event["positions"].items()
+                if p["shares"] != 0
+            }
+            if not held:
+                rec.close_event["flat_period_status"] = {
+                    "not_fully_flat": False,
+                    "residual_exposure": None,
+                }
+                continue
+            residual_closes[sid].append(rec.session)
+            gross = sum((abs(p["market_value"]) for p in held.values()), self.zero)
+            net = sum((p["market_value"] for p in held.values()), self.zero)
+            rec.close_event["flat_period_status"] = {
+                "not_fully_flat": True,
+                "residual_exposure": {
+                    "positions": held,
+                    "gross": gross,
+                    "net": net,
+                    "gross_over_equity": gross / rec.close_equity,
+                    "net_over_equity": net / rec.close_equity,
+                },
+            }
+        for record in segments:
+            sid = record["segment_id"]
+            if sid in flat_ids:
+                record["not_fully_flat"] = bool(residual_closes[sid])
+                record["residual_exposure_closes"] = residual_closes[sid]
 
     def _close_scenarios(self, day: str, live_mv: N, live_pnl: N, borrow: N) -> dict[str, Event]:
         """C12: equity, return and ledger identity per recovery scenario."""

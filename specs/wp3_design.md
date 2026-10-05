@@ -202,3 +202,97 @@ Each is the minimal reading that keeps the fixtures exact; none changes a fixtur
 - [x] Integration and unit tests, coverage report (section 8).
 - [x] ruff, ruff format, mypy --strict, pytest, `make fixtures` twice (results in the builder report).
 - [x] Conventions v1.1 and review fixes (M1-M4, MINORs; M5 deferred): TERMINATED_WITHOUT_EVENT in both engines, engine-computed labels with provenance and portfolio validation, `ToleranceSpec`, `precision="decimal34"`, large-integer canonical hashing, prefix invariance, golden-hash pin, strict `fixture_report`, `YAML_TOO_DEEP`, `validate_sessions="nyse"` (section 9, B17-B26).
+
+## 11. v1.3 amendment: segment tags, one continuous account (decisions D69, D71-D74)
+
+Status: builder design, written before the v1.3 code. Sources: conventions v1.3 (C24-C28, register P25-P31, open items U21, U23, U26), decisions D8, D18-D22, D49, D51, D52, D55, D63, D68, D69, D71-D74, [G p.8, 9, 12] (execution at the next open with costs; cash left by an unfilled trade stays cash; failed results are kept; tolerance 1e-10 for small Float64 fixtures). Fixtures (manifest-locked, read-only for the builder): 15, 15b (ok), 16a, 16b, 16c (rejected), 17 (regression of 09), 18 (D72). Frontend perspective N/A; the security perspective is the same untrusted-input boundary as sections 1-10 (the YAML file); every new rule is a rejection or a typed error, never a fallback.
+
+### 11.1 Scope
+
+1. Loader (`engine/scenario.py`): `targets[].segment` and `targets[].portfolio_label` (C24), the C25 validation in the fixed order, `Scenario.segmented`, `Scenario.segment_plan()` (maximal runs of equal tags in decision-date order, C27 rule 1), the load-time U23 checks, the new top-level descriptive keys `conventions_version` and `regression_of` (never read).
+2. Reference simulator (`engine/ref_simulator.py`, exact and decimal34): one continuous account unchanged (C26); the flat-exit retry (C28, D72) and the four D74 errors; the segment overlay (C27): legs, segment series per close, segment records, account continuity, per-segment labels.
+3. Vector engine (`engine/vector_engine.py`): the same accounting and retry logic in float64 masks; a `VectorSegments` overlay computed from the engine's own arrays. It still does not import `ref_simulator` (the existing import test covers it).
+4. `engine/fixture_report.py`: hash of a segmented run covers the segment report; the legacy 18-fixture OVERALL is printed next to the full-set OVERALL.
+5. Tests (section 11.8). No change to `tests/fixtures/hand/`, to any tolerance, or to any old expected value.
+
+Out of scope (still UNRESOLVED, raise): U21 (combining segments for Sharpe, drawdown, turnover: segments are reported separately), U23 (corporate actions in or at a flat segment, end-of-sample liquidation), U26 (four retry cases).
+
+### 11.2 Data contracts
+
+Input (C24): `Target.segment: str | None` (`None` = key absent) and `Target.portfolio_label: str | None` (`None` = absent or `null`; present-and-not-null is what C25 rule 3 tests). `Scenario.segmented` is true iff some target has the `segment` key. Defaults keep `Target(decision_date, weights)` valid (the factors module constructs it positionally). An unsegmented scenario never sees any of the new code: a target-level `portfolio_label` there is `UNKNOWN_KEY` exactly as in v1.2, the label check is the v1.2 `_check_portfolio_label`, and no event gets a new key.
+
+Output, segmented runs only (names from SCHEMA section 9):
+- `execution`: `segment_tag_of_target`, `target_exposure_check {tag, required_gross (null for flat), required_net, target_gross, target_net}`.
+- `close`: before the first execution `segment_series: null`, `segment_series_reason: "pre_first_execution"`; otherwise `segment_series {observations: [...]}` with 1 or 2 observations (legs `prior_close_to_open`, `open_to_close`, `prior_close_to_close`); the close of the first execution also has `unowned_pre_open_leg`. Observation `labels` are the FINAL labels of the segment (hindsight by specification, see B31).
+- `SimulationResult.segments` (records per C27 rule 4) and `SimulationResult.account_continuity`; both are empty / `None` for an unsegmented run.
+- D72 group, emitted only when the run contains at least one retry (B30): `execution_kind` on every execution (`decision` / `retry`), `retry_of_execution_session` on a retry, `flat_exit {complete, blocked_assets (sorted), retry_at_next_session_open}` on every flat-target execution, `flat_period_status {not_fully_flat, residual_exposure}` on every close inside a flat segment, `not_fully_flat` and `residual_exposure_closes` on flat segment records.
+
+`VectorResult.segments: VectorSegments | None` (float64 arrays per session: the owning segment of the pre-open leg and of the main leg with their start and end equities, costs per leg, `execution_kind`, blocked mask of the flat exit, gross and net exposure at the close; per segment: tag, labels, start, end, return, costs, borrow, short flag, close-session rows, `not_fully_flat`), plus `execution_kind` and `flat_exit_blocked` at result level.
+
+### 11.3 C25 validation (order, codes, messages)
+
+`_check_segments` runs where `_check_portfolio_label` ran (after C08, U6, U5), only for a segmented scenario:
+0. scenario-level `portfolio_label` present: `SCENARIO_LABEL_IN_SEGMENTED_RUN` (D73 U15; checked first because it is an input-level conflict; engineering name, B29);
+1. per target in input order: rule 1 `SEGMENT_TAG_MISSING`; rule 2 `SEGMENT_TAG_UNKNOWN`; flat tag: rule 3 `FLAT_SEGMENT_CARRIES_LABEL` before rule 4 `FLAT_SEGMENT_NONZERO_TARGET` (message names the date, `FLAT_UNAVAILABLE`, the label or the non-zero assets); labelled tag: rule 5 `SEGMENT_LABEL_CONFLICT` before rule 6 `PORTFOLIO_LABEL_EXPOSURE_MISMATCH` (message names the date, the tag and the word `gross` or `net`; an all-zero labelled target says it is a flat target tagged with a portfolio label);
+2. rule 7 `SEGMENT_LABEL_MIXED` after all per-target rules.
+Gross and net are exact `Fraction`s, no tolerance (D52). The rule-6 arithmetic is the v1.2 helper (one implementation for both modes, so the unsegmented messages are byte-identical). Rejection is whole-run: the loader raises, no engine runs, `events: []`.
+
+### 11.4 Accounting (C26, C28, D72, D74), reference simulator
+
+C26 needs no accounting change: the continuous account is the v1.1 engine fed with the same weights; the tag only changes validation and reporting. Re-entry sizing on `E_pre`, costs on absolute filled notional, flat period cash earns nothing, genuine zero returns, borrow per C17 on realised shorts (including a stale short) all fall out of the existing steps.
+
+Retry state machine (segmented runs only; unsegmented flat targets keep C13 "no retry"). After every execution of a FLAT_UNAVAILABLE target (decision or retry) compute `blocked_assets` = assets whose order is `blocked` or `unfilled`:
+- none: exit complete, nothing pending;
+- any `unfilled` (input override): raise `U26_RETRY_AFTER_UNFILLED_OVERRIDE` (D74 c);
+- only `blocked`, and this execution was already a retry: raise `U26_EXIT_STILL_BLOCKED_AT_RETRY` (D74 b);
+- only `blocked`, first attempt, no later listed session: raise `U26_STALE_UNTIL_END_OF_SAMPLE` (D74 d);
+- only `blocked`, first attempt, later session exists: pending retry.
+At the start of every session with a pending retry: if a decision executes in that session raise `U26_NEW_DECISION_AT_PENDING_RETRY` (D74 a); otherwise execute the retry (`execution_kind: "retry"`, the same decision date and cutoff, the flat weights, normal fills at the raw open, costs c x sum |filled notional|, `retry_of_execution_session` = the previous attempt). The stale carry (C10), blocked order rows, stale borrow and the zero price p&l of the stale asset are the existing C10/C13/C17 paths.
+
+Load-time U23 (`U23_CORPORATE_ACTION_IN_FLAT_SEGMENT`): for every flat segment of the plan, any dividend (`ex_date`), split or terminal event (`effective_date`) dated from the segment's execution session through the execution session of the next segment (inclusive; a corporate action at session start precedes the open, so it belongs to the old segment's `prior_close_to_open` leg; the end of sample for the last segment) is rejected, whether or not the asset is held. This reads "inside a flat segment or at the exit session" literally and conservatively. Also at load: an unresolved terminal event in a segmented run raises `U23_UNRESOLVED_TERMINAL_IN_SEGMENTED_RUN` (B33: C27 legs are equity ratios and C12 removes the headline equity; not specified, so it raises).
+
+### 11.5 Segment overlay (C27)
+
+Recorded per session during the run (typed numbers, so decimal34 stays checked): previous equity, `E_pre` (if an execution happened), close equity, execution costs, borrow, the executed segment id, whether a short is held at the close, and the close event itself. After the last close `_finalise_segments` builds: owner before / after each execution (a running maximum, segment ids increase in time); the observations (pre-open leg owned by the segment in force before; `open_to_close` owned by the segment whose target is executed, base `E_pre`, net of costs and borrow; or one `prior_close_to_close`); per segment `start_equity` = `E_pre` of its opening execution, `end_equity` = `E_pre` of the next segment's opening execution (last: final close), `return`, `costs_total` (costs of every execution of its targets, retry included), `borrow_total` (borrow of its close sessions), `short_held_at_a_close`, `labels` = sorted({tag if labelled} + {`cost_scenario` iff short at a close of the segment and no provenance}); `account_continuity` {first start, final equity, return from equities, return from the chain}. Then it patches `segment_series` observations (labels, `cumulative_return_in_segment`) into the stored close events. Account-level `labels` stay `result_labels` (portfolio label absent in segmented runs, so `cost_scenario` only, D73 U20).
+
+### 11.6 Failure modes added
+
+| Code | Where | Cause |
+|---|---|---|
+| `SCENARIO_LABEL_IN_SEGMENTED_RUN`, `SEGMENT_TAG_MISSING`, `SEGMENT_TAG_UNKNOWN`, `FLAT_SEGMENT_CARRIES_LABEL`, `FLAT_SEGMENT_NONZERO_TARGET`, `SEGMENT_LABEL_CONFLICT`, `PORTFOLIO_LABEL_EXPOSURE_MISMATCH`, `SEGMENT_LABEL_MIXED` (`SchemaCode`) | loader | C25 |
+| `U23_CORPORATE_ACTION_IN_FLAT_SEGMENT`, `U23_UNRESOLVED_TERMINAL_IN_SEGMENTED_RUN` | loader | section 11.4 |
+| `U26_NEW_DECISION_AT_PENDING_RETRY`, `U26_EXIT_STILL_BLOCKED_AT_RETRY`, `U26_RETRY_AFTER_UNFILLED_OVERRIDE`, `U26_STALE_UNTIL_END_OF_SAMPLE` | both engines at run time | D74 a to d; the message names the session, the assets and U26 |
+All are `UnsupportedScenarioError` (U codes) or `ScenarioSchemaError` (C25); none produces an event.
+
+### 11.7 Invariants (new, asserted by tests)
+
+I10 Unsegmented equivalence: a scenario without `segment` keys gives byte-identical events, labels and hash to v1.2 (the 18 old per-fixture hashes and the legacy OVERALL are pinned; a property test compares a random unsegmented scenario run through the v1.3 engines against the same run with segment tags removed from a tagged twin whose tags are all one labelled tag, and with the v1.2 behaviours for the checks).
+I11 Continuity: the product of `(1 + leg return)` of a session equals `1 + period_return`; the product of `(1 + segment return)` equals `E_final / E_first_start`; exact in the Fraction engine, within 1e-10 in the vector engine (hypothesis, `derandomize=True`).
+I12 Costs partition: the sum of `costs_total` over segments equals the sum of execution costs; the sum of `borrow_total` equals the sum of close borrow.
+I13 Flat-segment rules: a fully flat close has zero shares, zero borrow, and `observation return == 0` except the first observation (`-costs / E_pre`).
+I14 Engine parity event by event on every ok fixture and on random segmented scenarios, including the same typed error from both engines.
+
+### 11.8 How each acceptance test is satisfied
+
+| Acceptance | Satisfied by |
+|---|---|
+| Fixtures 15, 15b, 17, 18 match in both engines at 1e-10 and exactly in the Fraction engine; decimal34 within 1e-20 | the existing parametrised tests in `test_wp3_fixtures.py` now run over the 15/15b/17/18 files (list comparison added to `compare`), plus `test_segment_records_and_continuity_match_fixture` (reference vs `expected.segments` and `account_continuity`) and `test_vector_segments_match_fixture` |
+| 16a, 16b, 16c rejected with their codes, messages and `events: []` | `test_segment_rejection_fixtures` (code, message substrings, no scenario, no event); unit tests for every C25 code and order |
+| All 18 old fixtures unchanged | manifest guard (25 entries), `test_wp3_golden_hash.py`: the legacy pin (OVERALL `4de5e9b0...` computed over the original 18 names, per-fixture hashes unchanged) and a new full-set pin |
+| Unit test per validation code, per D74 error, per U23 error | `tests/unit/engine/test_v13_segments.py` |
+| Engine parity event by event | fixtures (`test_engines_agree_at_every_close_and_execution` incl. segment legs) and a randomised segmented parity test |
+| Unsegmented scenario equal to v1.2 (property) | `test_unsegmented_scenarios_are_unchanged_by_v13` and fixture 17 against 09 |
+| Segment-return chain equals account return (property) | hypothesis tests on random segmented scenarios, exact and vector |
+| No look-ahead | `test_wp3_prefix_invariance.py` now also covers the segmented fixtures; the hindsight reporting fields (final segment labels, the D72 key group) and the sample-end-dependent `U26_STALE_UNTIL_END_OF_SAMPLE` are excluded by design (B31, B32) and tested separately |
+
+### 11.9 Builder decisions (for the decision log or overruling; none changes a fixture number)
+
+- **B27** The segment plan sorts targets by decision date (the list order is not constrained by the schema); C25 is applied in input order as the conventions say "in target order".
+- **B28** `segment` must be a string (else `WRONG_TYPE`); any string outside the three tags is `SEGMENT_TAG_UNKNOWN`; `segment: null` is a type error, not a missing tag. A target-level `portfolio_label` must be a string or `null`.
+- **B29** The scenario-level label in a segmented run is rejected first, with the engineering code `SCENARIO_LABEL_IN_SEGMENTED_RUN` (D73 U15 says "explicit error", no name).
+- **B30** SPEC AMBIGUITY resolved by the fixtures: the D72 key group appears in fixture 18 (all executions carry `execution_kind`) and not in fixtures 15 and 15b (same schema, no retry). The only run-level difference is the retry, so the group is emitted iff the run contains at least one retry. The decision is hindsight (a prefix of the run before the exit has no retry); it is a reporting choice, not an accounting one.
+- **B31** Observation `labels` are the final labels of the segment (SCHEMA 9.2, C27 rule 7), therefore known only after the segment ends; the overlay is patched after the run. The prefix-invariance test compares the accounting events byte for byte and the overlay without these hindsight fields.
+- **B32** D74 (c) is raised at the moment the retry would be scheduled (the exit execution that leaves an `unfilled` order), not one session later; (d) is raised at the exit execution that has no later session. `U26_STALE_UNTIL_END_OF_SAMPLE` depends on where the sample ends, so a truncated sample can raise it where the full sample does not; the prefix test names it as the one allowed difference.
+- **B33** An unresolved terminal event in a segmented run raises `U23_UNRESOLVED_TERMINAL_IN_SEGMENTED_RUN` (new ambiguity, folded into the U23 family; see the report). Dividends, splits and resolved terminal events in a LABELLED segment need no new rule: legs are equity ratios.
+- **B34** The result hash of a segmented run covers the events plus one `segment_report` mapping (segments and continuity); an unsegmented run hashes events only, so no old hash moves.
+- **B35** `conventions_version` and `regression_of` are accepted as descriptive top-level keys and never read.
