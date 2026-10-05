@@ -39,8 +39,10 @@ line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
 # Vendored third-party skills and the guide must never be rewritten by ruff (it formats
-# Markdown code blocks).
-extend-exclude = [".claude", "docs", "data"]
+# Markdown code blocks). The independent hand-fixture oracles are excluded too: they are written by
+# the fixture author, locked by each MANIFEST.sha256 and must not be rewritten (D46); `make check`
+# runs them instead.
+extend-exclude = [".claude", "docs", "data", "tests/fixtures/hand/*/verify_oracle.py"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "C4", "PT", "N", "S", "T20", "PLE", "PLW", "PERF"]

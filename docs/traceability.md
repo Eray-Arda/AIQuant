@@ -124,9 +124,9 @@ Source column: a [G] page, or the exact label **proposed default - needs sign-of
 | H16 | Maximum age of the annual fiscal period used for accounting factors | 18 months (project staleness rule) | [G p.11] | WP11 | planned |
 | H17 | Accounting formation month and holding period | June formation, held July-June | [G p.11, 35] | WP11 | planned |
 | H18 | Filing with date only: availability | end of that local calendar day plus one trading session | [G p.6] | WP2 | frozen: NEXT_SESSION_CLOSE (D9) |
-| H19 | Filing with precise accepted timestamp: operational delay | "a fixed operational delay"; value not specified in [G] | sign-off item (c): proposed default - needs sign-off | WP2 | UNRESOLVED |
-| H20 | Equity cost scenarios (commissions, spread/impact, financing, rebate) | not specified in [G] (plan WP8: no numbers given in [G] for equities) | sign-off item (d): proposed default - needs sign-off | WP3, WP8 | UNRESOLVED |
-| H21 | Short borrow cost daily rate | "the declared daily rate"; value not specified in [G] | part of sign-off item (d): proposed default - needs sign-off | WP3, WP8 | UNRESOLVED |
+| H19 | Filing with precise accepted timestamp: operational delay | "a fixed operational delay"; value not specified in [G] | sign-off item (c) | WP2, WP7 | frozen: same as H18, NEXT_SESSION_CLOSE of the acceptance date (D50) |
+| H20 | Equity cost scenarios (commissions, spread/impact, financing, rebate) | not specified in [G] (plan WP8: no numbers given in [G] for equities) | sign-off item (d) | WP3, WP8 | frozen: 10 bp per side at 1x/2x/3x, no rebate, labelled cost scenario (D49) |
+| H21 | Short borrow cost daily rate | "the declared daily rate"; value not specified in [G] | part of sign-off item (d) | WP3, WP8 | frozen: 0.25%/yr as 0.0025/252 per session, labelled cost scenario (D49) |
 | H22 | Action if raw prices cannot be reconstructed from the SimFin export | not specified in [G] | sign-off item (f): proposed default - needs sign-off | WP4, WP8 | frozen: rebuild raw close from detected splits, apply $5 with rounding band (D41, supersedes D40) |
 | H23 | Triage alert: correlation | below 0.7 (investigation trigger, not acceptance threshold; "such as") | [G p.12] | WP12 | planned |
 | H24 | Triage alert: volatility ratio | outside 0.5-2.0 (investigation trigger, not acceptance threshold; "such as") | [G p.12] | WP12 | planned |
@@ -140,19 +140,20 @@ Source column: a [G] page, or the exact label **proposed default - needs sign-of
 | H32 | Branch-coverage target on `engine/`, `pit/`, `factors/`, `storage/` | >= 95% | proposed default - needs sign-off (plan section 6, engineering target, not a [G] provision) | WP1, WP3, WP7, WP9-WP11 | planned |
 | H33 | Maximum fixer rounds per failing WP before escalation | 3 | proposed default - needs sign-off (plan section 2.3, process rule) | all | planned |
 | H34 | Percent-to-decimal conversion count | exactly once | [G p.12] | WP5, WP12 | planned |
+| H35 | Minimum usable sessions in the trailing 60-session dollar-volume window | 60 of 60 (no minimum stated in [G]) | sign-off (user) | WP4, WP8 | frozen: all 60 required (D48) |
 
 ### 3.2 Sign-off items (plan WP8): required before any performance is computed
 
-All six are **UNRESOLVED**. None may be given a value by an agent. The user signs them off on `specs/calibration_spec.yaml` v1 before WP9-WP12 compute any performance ([G p.3, 9]).
+Status as of 2026-10-05: all six are signed off by the user (decision rows in the Status column). None may be given a value by an agent. The user signs them off on `specs/calibration_spec.yaml` v1 before WP9-WP12 compute any performance ([G p.3, 9]).
 
 | Item | Decision needed | What [G] says | Proposed in plan | Threshold ID | Status |
 |---|---|---|---|---|---|
-| (a) | Integer allocation rule for the 20% quintile legs | "a documented integer allocation rule" [G p.9]; the rule itself is not specified | none | H12 | UNRESOLVED |
-| (b) | Low-vol "specified maximum gap" | "a specified maximum gap" [G p.10]; value not specified | none | H09 | UNRESOLVED |
-| (c) | Operational delay for timestamped filings | "a fixed operational delay" [G p.6]; value not specified | none | H19 | UNRESOLVED |
-| (d) | Equity cost scenarios | [G p.8]: label as cost scenario when historical borrow availability and fees are absent; no equity numbers given | none | H20, H21 | UNRESOLVED |
-| (e) | Meaning of "12 months of valid history" for momentum | "Require 12 months of valid history for momentum" [G p.9]; the signal has eleven returns [G p.10] | all 11 returns t-12..t-2 valid | H05 | UNRESOLVED |
-| (f) | Action if raw prices cannot be reconstructed (WP4 item 1) | raw prices required for the dollar-price filter [G p.8] | document as exception; never silently apply the filter to adjusted levels (plan WP4 item 1) | H22 | UNRESOLVED |
+| (a) | Integer allocation rule for the 20% quintile legs | "a documented integer allocation rule" [G p.9]; the rule itself is not specified | none | H12 | SIGNED OFF: floor(0.2*N) (D32) |
+| (b) | Low-vol "specified maximum gap" | "a specified maximum gap" [G p.10]; value not specified | none | H09 | SIGNED OFF: 5 sessions (D37) |
+| (c) | Operational delay for timestamped filings | "a fixed operational delay" [G p.6]; value not specified | none | H19 | SIGNED OFF: D9 rule (D50) |
+| (d) | Equity cost scenarios | [G p.8]: label as cost scenario when historical borrow availability and fees are absent; no equity numbers given | none | H20, H21 | SIGNED OFF: 10 bp/side x1/2/3, borrow 0.25%/yr (D49) |
+| (e) | Meaning of "12 months of valid history" for momentum | "Require 12 months of valid history for momentum" [G p.9]; the signal has eleven returns [G p.10] | all 11 returns t-12..t-2 valid | H05 | SIGNED OFF: all 11 returns valid (D31) |
+| (f) | Action if raw prices cannot be reconstructed (WP4 item 1) | raw prices required for the dollar-price filter [G p.8] | document as exception; never silently apply the filter to adjusted levels (plan WP4 item 1) | H22 | SIGNED OFF: rebuild raw close, apply $5 (D41); unsupported raw close excluded (D47) |
 
 ### 3.3 Acceptance check for this document (plan WP0)
 

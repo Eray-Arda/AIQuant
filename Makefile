@@ -1,7 +1,7 @@
 # AI Quant Phase 0A. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test fixtures acquire acquire-benchmarks acquire-sec audit gate-a
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec audit gate-a
 
-check: lint format-check typecheck test
+check: lint format-check typecheck oracles test
 
 lint:
 	uv run ruff check .
@@ -11,6 +11,17 @@ format-check:
 
 typecheck:
 	uv run mypy --strict src
+
+# Independent hand-fixture oracles (stdlib + PyYAML, no project code): each re-derives every expected
+# value of its fixtures. Not linted (D46); run here so a broken oracle fails the gate.
+oracles:
+	cd tests/fixtures/hand/wp7 && sha256sum -c --quiet MANIFEST.sha256
+	cd tests/fixtures/hand/wp9 && sha256sum -c --quiet MANIFEST.sha256
+	cd tests/fixtures/hand/wp10 && sha256sum -c --quiet MANIFEST.sha256
+	uv run python tests/fixtures/hand/wp3/verify_derivations.py
+	uv run python tests/fixtures/hand/wp7/verify_oracle.py
+	uv run python tests/fixtures/hand/wp9/verify_oracle.py
+	uv run python tests/fixtures/hand/wp10/verify_oracle.py
 
 test:
 	uv run pytest -q
