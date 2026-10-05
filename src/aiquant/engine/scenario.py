@@ -18,7 +18,8 @@ Strictness (security and determinism):
 * a non-zero target for an asset whose execution-session quote is ``terminated`` with no terminal
   event raises ``TerminatedWithoutEventError`` (C23, D18); the held case depends on the realised
   holdings and is rejected at run time by both engines;
-* a declared ``portfolio_label`` must match the exposure of every target (C14, C15), and an invalid
+* a declared ``portfolio_label`` must match the exposure of every target (C14, C15, D52: gross 1 or
+  2 AND net 0, exact arithmetic, no flat exit target), and an invalid
   ``borrow_data_provenance`` is rejected (U13). Result labels are NOT stored here: each engine
   computes them from its realised holdings (:func:`result_labels`, C17, D19);
 * deeply nested YAML is a ``ScenarioSchemaError``, not a ``RecursionError``;
@@ -59,6 +60,7 @@ MAX_SCENARIO_BYTES: Final = 5_000_000
 
 PORTFOLIO_LABELS: Final = frozenset({"FUNDED_RESEARCH_PORTFOLIO", "ECONOMIC_FACTOR_SPREAD"})
 #: Gross target exposure each portfolio label requires ([G p.9]: funded gross 1, spread gross 2).
+#: Both labels also require net exactly 0 at every target (decision D52).
 PORTFOLIO_GROSS_EXPOSURE: Final = {
     "FUNDED_RESEARCH_PORTFOLIO": Fraction(1),
     "ECONOMIC_FACTOR_SPREAD": Fraction(2),
@@ -889,9 +891,16 @@ def _cross_check(scenario: Scenario) -> None:
 def _check_portfolio_label(scenario: Scenario) -> None:
     """A declared portfolio label must match the exposure of every target (C14, C15, [G p.9]).
 
-    ``FUNDED_RESEARCH_PORTFOLIO``: gross exposure 1 and net 0 (+0.5 / -0.5 legs).
-    ``ECONOMIC_FACTOR_SPREAD``: gross exposure 2 (unit long minus unit short). Exact arithmetic,
-    no tolerance. A labelled scenario without any target never takes the exposure it claims.
+    Strict rule (decision D52, closes O2), exact ``Fraction`` arithmetic, no tolerance:
+
+    * ``FUNDED_RESEARCH_PORTFOLIO``: gross exposure exactly 1 and net exactly 0 (+0.5 / -0.5 legs);
+    * ``ECONOMIC_FACTOR_SPREAD``: gross exposure exactly 2 AND net exactly 0 (unit long minus
+      unit short).
+
+    The rule holds for EVERY target of a labelled scenario. A flat (all-zero) target, e.g. an
+    exit, has gross 0 and is therefore rejected: an end-of-sample liquidation is reported
+    separately and never relabelled. A labelled scenario without any target never takes the
+    exposure it claims and is rejected as well.
     """
     label = scenario.portfolio_label
     if label is None:
@@ -900,8 +909,8 @@ def _check_portfolio_label(scenario: Scenario) -> None:
     if not scenario.targets:
         raise _schema(
             SchemaCode.PORTFOLIO_LABEL_EXPOSURE_MISMATCH,
-            f"portfolio_label {label} claims gross exposure {required} but the scenario has no "
-            "target",
+            f"portfolio_label {label} claims gross exposure {required} and net 0 but the "
+            "scenario has no target",
             "inputs.targets",
         )
     for i, target in enumerate(scenario.targets):
@@ -909,9 +918,14 @@ def _check_portfolio_label(scenario: Scenario) -> None:
         shorts = sum((-w for w in target.weights.values() if w < 0), Fraction(0))
         gross, net = longs + shorts, longs - shorts
         problem: str | None = None
-        if gross != required:
+        if gross == 0:
+            problem = (
+                f"flat target (gross exposure is 0, net 0): {label} requires gross {required} "
+                "and net 0 at every target, no flat exit inside a labelled scenario (D52)"
+            )
+        elif gross != required:
             problem = f"gross exposure is {gross}, {label} requires {required}"
-        elif label == "FUNDED_RESEARCH_PORTFOLIO" and net != 0:
+        elif net != 0:
             problem = f"net exposure is {net}, {label} requires 0"
         if problem is not None:
             raise _schema(

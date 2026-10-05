@@ -19,13 +19,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from aiquant.clocks import (
-    AvailabilityInstant,
-    DecisionSchedule,
-    available_from_acceptance_timestamp,
-    available_from_filing_date,
-)
-from aiquant.pit.model import PublishedAtPrecision
+from aiquant.clocks import DecisionSchedule, available_from_acceptance_timestamp
+from aiquant.pit.model import PublishedAtPrecision, filing_date_availability
 
 __all__ = [
     "DerivedClocks",
@@ -67,11 +62,7 @@ def derive_clocks_from_filing_date(filing_date_local: date) -> DerivedClocks:
     return DerivedClocks(
         published_at=published_at_from_filing_date(filing_date_local),
         published_at_precision=PublishedAtPrecision.DATE,
-        available_at=available_from_filing_date(
-            filing_date_local,
-            _NEW_YORK,
-            availability_instant=AvailabilityInstant.NEXT_SESSION_CLOSE,
-        ),
+        available_at=filing_date_availability(filing_date_local),
     )
 
 

@@ -14,14 +14,15 @@ from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from fractions import Fraction
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from aiquant.clocks import available_from_acceptance_timestamp
 from aiquant.pit import (
+    AvailabilityRuleError,
     FiscalPeriod,
-    HindsightCause,
     JoinRejectedError,
     JoinResult,
     JoinStatus,
@@ -32,32 +33,37 @@ from aiquant.pit import (
     PublishedAtPrecision,
     Query,
     RejectionCode,
+    ReleaseSource,
     Route,
     SnapshotContentMismatchError,
-    SnapshotContentRegistry,
     StatementVersion,
     StatementVersionSchemaError,
     UnknownSnapshotError,
+    VerifiedRelease,
     VintageStatus,
     as_of_join,
     as_of_join_one,
-    content_digest,
     derive_clocks_from_acceptance_timestamp,
     derive_clocks_from_filing_date,
     derive_clocks_reconstructed,
     event_time_from_period_end,
-    hindsight_audit,
+    filing_date_availability,
     is_stale,
     june_formation_join,
     june_formation_rule,
+    load_verified_release,
     local_date_new_york,
     period_key,
     published_at_from_filing_date,
+    release_source_from_manifest,
     shift_months,
-    snapshot_id_from_manifest,
     staleness_cutoff,
     validate_dataset,
+    write_statement_version_parquet,
 )
+from aiquant.pit.hindsight import HindsightCause, hindsight_audit
+from aiquant.pit.statement_versions import _join_verified
+from aiquant.registry.sqlite_events import Registry, ReleaseRecord
 from aiquant.storage.catalog import ResolvedTable, RunManifest
 from aiquant.storage.errors import UnresolvedTableError
 from aiquant.storage.reasons import MissingReason
@@ -65,6 +71,7 @@ from aiquant.storage.reasons import MissingReason
 EQ = "StockholdersEquity"
 JUNE_28 = datetime(2024, 6, 28, 20, 0, tzinfo=UTC)
 RULE_2023 = PeriodRule(calendar_year=2023, max_age_months=None)
+PIT: Any = None  # the session PitStore, bound per module by tests/pit/conftest.py
 
 
 def _utc(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> datetime:
@@ -91,6 +98,12 @@ def make_row(
     end = period_end or date(year, 12, 31)
     fiscal = FiscalPeriod(fp_type, date(end.year - 1, end.month, 28), end)
     published = published_at or _utc(2024, 2, 20, 12)
+    if available_at is None and precision is not PublishedAtPrecision.RECONSTRUCTED:
+        # D34/D50: a row is available no earlier than the D9 availability of its New York day.
+        try:
+            available_at = filing_date_availability(local_date_new_york(published))
+        except (TypeError, ValueError):  # a deliberately invalid clock: the record rejects it
+            available_at = None
     fields: dict[str, Any] = {
         "row_id": row_id,
         "entity": entity,
@@ -318,7 +331,7 @@ def test_june_rule_check_order_and_types() -> None:
 
 def _result_kwargs(**over: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
-        "snapshot_id": None,
+        "snapshot_id": "statement_version@v1",
         "decision_utc": JUNE_28,
         "entity": "E",
         "concept": EQ,
@@ -336,11 +349,15 @@ def test_join_result_rejects_impossible_field_combinations() -> None:
         "period": "FY:2023-12-31",
         "version": 1,
         "value": Decimal(1),
+        "units": "USD",
         "row_id": "r",
+        "published_at_precision": PublishedAtPrecision.INSTANT,
     }
     JoinResult(**_result_kwargs(**selected_ok))
     bad_selected = [
         {**selected_ok, "value": None},
+        {**selected_ok, "units": None},  # units travel with every value (MINOR 4)
+        {**selected_ok, "published_at_precision": None},
         {**selected_ok, "step2": None},
         {**selected_ok, "reason_code": MissingReason.UNKNOWN},
         {**selected_ok, "error_code": RejectionCode.AMBIGUOUS_VERSION_ORDER, "message": "m"},
@@ -361,6 +378,8 @@ def test_join_result_rejects_impossible_field_combinations() -> None:
         {**missing_ok, "route": Route.EXPLORATORY_PANEL_ONLY},  # only with UNVERIFIED_VINTAGE_ONLY
         {**missing_ok, "step2": None},
         {**missing_ok, "exclude_from_pit_claim": True},
+        {**missing_ok, "units": "USD"},
+        {**missing_ok, "published_at_precision": PublishedAtPrecision.INSTANT},
     ]
     rejected_ok = {
         "status": JoinStatus.REJECTED,
@@ -374,10 +393,22 @@ def test_join_result_rejects_impossible_field_combinations() -> None:
         {**rejected_ok, "step2": ()},
         {**rejected_ok, "value": Decimal(1)},
         {**rejected_ok, "reason_code": MissingReason.UNKNOWN},
+        {**rejected_ok, "units": "USD"},
     ]
     for bad in (*bad_selected, *bad_missing, *bad_rejected):
         with pytest.raises(ValueError, match="inconsistent JoinResult"):
             JoinResult(**_result_kwargs(**bad))
+    # D35: the snapshot id is the exact release id, never empty or absent.
+    for bad_id in ("", None):
+        with pytest.raises(ValueError, match="snapshot_id"):
+            JoinResult(**_result_kwargs(**{**selected_ok, "snapshot_id": bad_id}))
+    # D36: a reconstructed row can never be reported without the reconstruction flag.
+    with pytest.raises(ValueError, match="is_reconstruction"):
+        JoinResult(
+            **_result_kwargs(
+                **{**selected_ok, "published_at_precision": PublishedAtPrecision.RECONSTRUCTED}
+            )
+        )
 
 
 def test_unverified_route_is_allowed_with_its_detail() -> None:
@@ -399,9 +430,7 @@ def test_raise_if_rejected_carries_the_code() -> None:
         make_row("a", version=1, precision=PublishedAtPrecision.DATE),
         make_row("b", version=2, precision=PublishedAtPrecision.DATE),
     ]
-    res = as_of_join_one(
-        rows, JUNE_28, None, entity="ENT_A", concept=EQ, panel=Panel.PIT, period_rule=RULE_2023
-    )
+    res = _join(rows)
     with pytest.raises(JoinRejectedError) as info:
         res.raise_if_rejected()
     assert info.value.code is RejectionCode.AMBIGUOUS_VERSION_ORDER
@@ -414,6 +443,7 @@ def test_raise_if_rejected_carries_the_code() -> None:
 
 
 def _join(rows: list[StatementVersion], when: datetime = JUNE_28, **kw: Any) -> JoinResult:
+    """Join against a persistent release holding exactly ``rows`` (D35)."""
     params: dict[str, Any] = {
         "entity": "ENT_A",
         "concept": EQ,
@@ -421,8 +451,7 @@ def _join(rows: list[StatementVersion], when: datetime = JUNE_28, **kw: Any) -> 
         "period_rule": RULE_2023,
     }
     params.update(kw)
-    snapshot_id = params.pop("snapshot_id", None)
-    return as_of_join_one(rows, when, snapshot_id, **params)
+    return as_of_join_one(PIT.source(rows), when, **params)
 
 
 def test_join_rejects_bad_arguments() -> None:
@@ -439,26 +468,54 @@ def test_join_rejects_bad_arguments() -> None:
         _join([row], period_rule={"calendar_year": 2023})
     with pytest.raises(TypeError, match="Query"):
         as_of_join(
-            [row],
+            PIT.source([row]),
             JUNE_28,
-            None,
             queries=[("ENT_A", EQ)],  # type: ignore[list-item]
             panel=Panel.PIT,
             period_rule=RULE_2023,
         )
     with pytest.raises(ValueError, match=r"Query\.entity"):
         Query("", EQ)
-    with pytest.raises(ValueError, match="snapshot_id is None"):
-        _join([row], registry=SnapshotContentRegistry())
+
+
+def test_join_has_no_in_memory_row_path_and_no_free_text_snapshot_label() -> None:
+    """D35: rows (or a label) are not accepted; only a ReleaseSource is."""
+    row = make_row()
+    for not_a_source in ([row], (row,), "statement_version@v1", None):
+        with pytest.raises(TypeError, match="ReleaseSource"):
+            as_of_join(
+                not_a_source,  # type: ignore[arg-type]
+                JUNE_28,
+                queries=[Query("ENT_A", EQ)],
+                panel=Panel.PIT,
+                period_rule=RULE_2023,
+            )
+        with pytest.raises(TypeError, match="ReleaseSource"):
+            june_formation_join(
+                not_a_source,  # type: ignore[arg-type]
+                JUNE_28,
+                offset=1,
+                queries=[],
+                panel=Panel.PIT,
+            )
+    assert "registry" not in inspect.signature(as_of_join).parameters
+    assert "snapshot_id" not in inspect.signature(as_of_join).parameters
+    assert "snapshot_id" not in inspect.signature(as_of_join_one).parameters
+    assert "registry" not in inspect.signature(june_formation_join).parameters
+    with pytest.raises(ValueError, match="release_id"):
+        ReleaseSource(PIT.registry, "free-text-label", PIT.normalized_root)
+    with pytest.raises(ValueError, match="release_id"):
+        ReleaseSource(PIT.registry, "a@", PIT.normalized_root)
+    with pytest.raises(TypeError, match="Registry"):
+        ReleaseSource(object(), "statement_version@v1", PIT.normalized_root)  # type: ignore[arg-type]
+
+
+def test_unregistered_release_is_an_error_not_an_empty_result() -> None:
+    ghost = ReleaseSource(PIT.registry, "statement_version@never_published", PIT.normalized_root)
     with pytest.raises(UnknownSnapshotError):
-        _join([row], snapshot_id="NOT_REGISTERED", registry=SnapshotContentRegistry())
-
-
-def test_two_eligible_rows_with_the_same_key_are_a_data_defect() -> None:
-    a = make_row("a", version=1)
-    b = make_row("b", version=1)  # same key (entity, period, concept, version)
-    with pytest.raises(StatementVersionSchemaError, match="share the key"):
-        _join([a, b])
+        as_of_join(
+            ghost, JUNE_28, queries=[Query("ENT_A", EQ)], panel=Panel.PIT, period_rule=RULE_2023
+        )
 
 
 def test_multiple_queries_keep_order_and_never_mix_concepts() -> None:
@@ -466,16 +523,17 @@ def test_multiple_queries_keep_order_and_never_mix_concepts() -> None:
         make_row("e", concept=EQ, value=1),
         make_row("a", concept="Assets", value=2),
     ]
+    source = PIT.source(rows)
     results = as_of_join(
-        rows,
+        source,
         JUNE_28,
-        "SNAP",
         queries=[Query("ENT_A", "Assets"), Query("ENT_A", EQ), Query("ENT_Z", EQ)],
         panel=Panel.PIT,
         period_rule=RULE_2023,
     )
     assert [r.value for r in results] == [Decimal(2), Decimal(1), None]
-    assert {r.snapshot_id for r in results} == {"SNAP"}
+    assert {r.snapshot_id for r in results} == {source.release_id}
+    assert len({r.snapshot_digest for r in results}) == 1
 
 
 # ---------------------------------------------------------------------------------------------
@@ -657,40 +715,45 @@ def test_pit_panel_never_returns_an_unverified_value_even_if_it_is_the_only_row(
 # ---------------------------------------------------------------------------------------------
 
 
-def test_june_join_rejects_outside_june_without_reading_rows() -> None:
-    class Exploding:
-        """A sequence that explodes on iteration: proves rows are not read."""
-
-        def __iter__(self) -> Any:
-            raise AssertionError("rows must not be read when the rule is undefined")
-
-        def __len__(self) -> int:
-            return 1
-
+def test_june_join_rejects_outside_june_without_reading_the_release() -> None:
+    # The release does not exist: reading it would raise UnknownSnapshotError.
+    ghost = ReleaseSource(PIT.registry, "statement_version@never_published", PIT.normalized_root)
     july = _utc(2024, 7, 31, 20)
     results = june_formation_join(
-        Exploding(),  # type: ignore[arg-type]
+        ghost,
         july,
-        "S",
         offset=1,
         queries=[Query("A", EQ), Query("B", EQ)],
         panel=Panel.PIT,
     )
     assert [r.error_code for r in results] == [RejectionCode.NOT_A_JUNE_DECISION] * 2
-    assert all(r.period_rule is None and r.snapshot_id == "S" for r in results)
+    assert all(
+        r.period_rule is None and r.snapshot_id == ghost.release_id and r.snapshot_digest is None
+        for r in results
+    )
     with pytest.raises(ValueError, match="UTC"):
-        june_formation_join([], datetime(2024, 6, 28), None, offset=1, queries=[], panel=Panel.PIT)
+        june_formation_join(ghost, datetime(2024, 6, 28), offset=1, queries=[], panel=Panel.PIT)
+    # A bad query is reported even when the rule is undefined (arguments are validated once).
+    with pytest.raises(TypeError, match="Query"):
+        june_formation_join(
+            ghost,
+            july,
+            offset=1,
+            queries=["A"],  # type: ignore[list-item]
+            panel=Panel.PIT,
+        )
 
 
 def test_june_join_selects_and_has_no_fallback() -> None:
     fy2022 = make_row("a", year=2022, published_at=_utc(2023, 3, 1))
+    source = PIT.source([fy2022])
     res = june_formation_join(
-        [fy2022], JUNE_28, None, offset=1, queries=[Query("ENT_A", EQ)], panel=Panel.PIT
+        source, JUNE_28, offset=1, queries=[Query("ENT_A", EQ)], panel=Panel.PIT
     )[0]
     assert res.detail is MissingDetail.NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR  # no fallback
     assert res.period_rule == PeriodRule(2023, 18)
     res2 = june_formation_join(
-        [fy2022], JUNE_28, None, offset=2, queries=[Query("ENT_A", EQ)], panel=Panel.PIT
+        source, JUNE_28, offset=2, queries=[Query("ENT_A", EQ)], panel=Panel.PIT
     )[0]
     assert res2.value == Decimal(100)
 
@@ -770,6 +833,9 @@ def _spy(row: StatementVersion) -> _SpyRow:
 
 @pytest.mark.parametrize("panel", list(Panel))
 def test_future_rows_expose_only_available_at_to_the_join(panel: Panel) -> None:
+    """I-A on the decision logic. The persistent release is loaded and verified first (it has to
+    read every row to hash and validate them: that is outside invariant 1); the spy rows are
+    handed to the decision core, exactly as ``as_of_join`` does after verification."""
     rows = [
         make_row("past1", version=1, published_at=_utc(2024, 2, 1)),
         make_row("past2", version=2, published_at=_utc(2024, 3, 1)),
@@ -777,98 +843,136 @@ def test_future_rows_expose_only_available_at_to_the_join(panel: Panel) -> None:
         make_row("fut2", entity="ENT_B", published_at=_utc(2024, 8, 1)),
         make_row("fut3", year=2022, published_at=_utc(2024, 9, 1)),
     ]
-    spies = [_spy(r) for r in rows]
+    verified = load_verified_release(PIT.source(rows))
+    assert {r.row_id for r in verified.rows} == {r.row_id for r in rows}
+    spies = VerifiedRelease(
+        verified.release_id, verified.content_digest, tuple(_spy(r) for r in verified.rows)
+    )
     _ACCESSED.clear()
-    results = as_of_join(
+    results = _join_verified(
         spies,
         JUNE_28,
-        None,
-        queries=[Query("ENT_A", EQ), Query("ENT_B", EQ)],
-        panel=panel,
-        period_rule=RULE_2023,
+        [Query("ENT_A", EQ), Query("ENT_B", EQ)],
+        panel,
+        RULE_2023,
     )
     assert results[0].row_id == "past2"
     for row_id in ("fut1", "fut2", "fut3"):
         assert _ACCESSED[row_id] == {"available_at"}, row_id
     assert {"vintage_status", "value", "published_at"} <= _ACCESSED["past2"]
     assert all("ingested_at" not in names for names in _ACCESSED.values())
-    # Same through the June join.
-    _ACCESSED.clear()
-    june_formation_join(spies, JUNE_28, None, offset=1, queries=[Query("ENT_A", EQ)], panel=panel)
-    assert all(_ACCESSED[r] == {"available_at"} for r in ("fut1", "fut2", "fut3"))
 
 
 # ---------------------------------------------------------------------------------------------
-# Snapshots (P11)
+# Persistent snapshots (P11, D35)
 # ---------------------------------------------------------------------------------------------
 
 
-def test_content_digest_is_order_independent_and_content_sensitive() -> None:
+def _tamper(source: ReleaseSource, rows: list[StatementVersion]) -> None:
+    """Overwrite the release's Parquet file in place with the bytes of other content."""
+    (target,) = sorted(PIT.release_dir(source).glob("*.parquet"))
+    target.chmod(0o644)
+    write_statement_version_parquet(rows, target)
+
+
+def _join_one(source: ReleaseSource, **kw: Any) -> JoinResult:
+    params: dict[str, Any] = {
+        "entity": "ENT_A",
+        "concept": EQ,
+        "panel": Panel.PIT,
+        "period_rule": RULE_2023,
+    }
+    params.update(kw)
+    return as_of_join_one(source, JUNE_28, **params)
+
+
+def test_join_on_a_release_carries_the_id_and_the_verified_digest() -> None:
     a = make_row("a", version=1, published_at=_utc(2024, 2, 1))
-    b = make_row("b", version=2, published_at=_utc(2024, 3, 1))
-    assert content_digest([a, b]) == content_digest([b, a])
-    assert content_digest([a, b]) != content_digest([a])
-    assert content_digest([a]) != content_digest([dataclasses.replace(a, value=Decimal(101))])
-    assert content_digest([a]) != content_digest(
-        [dataclasses.replace(a, ingested_at=_utc(2026, 10, 5))]
-    )
-    assert content_digest([a]) != content_digest([dataclasses.replace(a, value=Decimal("100.0"))])
-    with pytest.raises(StatementVersionSchemaError):
-        content_digest([a, a])
+    source = PIT.source([a], version="UNITS_DIGEST_OK")
+    res = _join_one(source)
+    assert res.snapshot_id == "statement_version@UNITS_DIGEST_OK"
+    assert res.value == Decimal(100)
+    release = load_verified_release(source)
+    assert res.snapshot_digest == release.content_digest
+    # The release content digest identifies the content: another release has another digest.
+    other = PIT.source([a, make_row("b", version=2, published_at=_utc(2024, 3, 1), value=70)])
+    assert load_verified_release(other).content_digest != release.content_digest
+    assert [r.row_id for r in release.rows] == ["a"]
 
 
-def test_registry_binds_ids_to_immutable_content() -> None:
-    a = make_row("a", version=1, published_at=_utc(2024, 2, 1))
-    b = make_row("b", version=2, published_at=_utc(2024, 3, 1))
-    registry = SnapshotContentRegistry()
-    digest = registry.register("S1", [a])
-    assert registry.register("S1", [a]) == digest  # idempotent
-    assert registry.digest("S1") == digest
-    registry.verify("S1", [a])
-    with pytest.raises(SnapshotContentMismatchError, match="SNAPSHOT_CONTENT_MISMATCH") as info:
-        registry.register("S1", [a, b])
-    assert info.value.code is RejectionCode.SNAPSHOT_CONTENT_MISMATCH
-    assert info.value.snapshot_id == "S1"
-    with pytest.raises(SnapshotContentMismatchError):
-        registry.verify("S1", [b])
-    with pytest.raises(UnknownSnapshotError):
-        registry.verify("S9", [a])
-    with pytest.raises(UnknownSnapshotError):
-        registry.digest("S9")
-    for bad in ("", "  ", None):
-        with pytest.raises(ValueError, match="snapshot_id"):
-            registry.register(bad, [a])  # type: ignore[arg-type]
-        with pytest.raises(ValueError, match="snapshot_id"):
-            registry.verify(bad, [a])  # type: ignore[arg-type]
-    # Registries are independent objects (no global state).
-    assert SnapshotContentRegistry().register("S1", [a, b]) != digest
-
-
-def test_join_on_a_registered_snapshot_carries_the_id_and_rejects_changed_content() -> None:
+def test_changed_release_content_fails_visibly_for_every_query() -> None:
     a = make_row("a", version=1, published_at=_utc(2024, 2, 1))
     b = make_row("b", version=2, published_at=_utc(2024, 3, 1), value=70)
-    registry = SnapshotContentRegistry()
-    registry.register("S1", [a])
-    ok = _join([a], snapshot_id="S1", registry=registry)
-    assert ok.snapshot_id == "S1" and ok.value == Decimal(100)
+    source = PIT.source([a], version="UNITS_DIGEST_BAD")
+    assert _join_one(source).value == Decimal(100)
+    _tamper(source, [a, b])  # same id, different bytes
     bad = as_of_join(
-        [a, b],
+        source,
         JUNE_28,
-        "S1",
         queries=[Query("ENT_A", EQ), Query("ENT_B", EQ)],
         panel=Panel.PIT,
         period_rule=RULE_2023,
-        registry=registry,
     )
     assert [r.status for r in bad] == [JoinStatus.REJECTED] * 2
-    assert all(r.value is None and r.snapshot_id == "S1" for r in bad)
-    assert all("S1" in (r.message or "") for r in bad)
+    assert all(r.error_code is RejectionCode.SNAPSHOT_CONTENT_MISMATCH for r in bad)
+    assert all(r.value is None and r.snapshot_digest is None for r in bad)
+    assert all(r.snapshot_id == source.release_id for r in bad)
+    assert all("UNITS_DIGEST_BAD" in (r.message or "") for r in bad)
+    with pytest.raises(JoinRejectedError):
+        bad[0].raise_if_rejected()
+    with pytest.raises(SnapshotContentMismatchError, match="SNAPSHOT_CONTENT_MISMATCH") as info:
+        load_verified_release(source)
+    assert info.value.code is RejectionCode.SNAPSHOT_CONTENT_MISMATCH
+    assert info.value.snapshot_id == source.release_id
 
 
-def test_snapshot_id_from_manifest() -> None:
+def test_missing_release_file_is_a_content_mismatch() -> None:
+    a = make_row("a", version=1, published_at=_utc(2024, 2, 1))
+    source = PIT.source([a], version="UNITS_FILE_GONE")
+    (target,) = sorted(PIT.release_dir(source).glob("*.parquet"))
+    target.unlink()
+    res = _join_one(source)
+    assert res.error_code is RejectionCode.SNAPSHOT_CONTENT_MISMATCH and res.value is None
+    assert "cannot be read" in (res.message or "")
+
+
+def test_release_row_count_must_match_the_registry_record(tmp_path: Path) -> None:
+    """Bytes whose hash matches but whose registry row count disagrees are still rejected."""
+
+    class _LyingRegistry(Registry):
+        def __init__(self, real: Registry) -> None:
+            super().__init__(tmp_path / "lying.sqlite3")
+            self._real = real
+
+        def get_release(self, release_id: str) -> ReleaseRecord | None:
+            record = self._real.get_release(release_id)
+            assert record is not None
+            wrong = dataclasses.replace(record.files[0], row_count=record.files[0].row_count + 1)
+            return dataclasses.replace(record, files=(wrong,))
+
+    a = make_row("a", version=1, published_at=_utc(2024, 2, 1))
+    source = PIT.source([a], version="UNITS_ROWCOUNT")
+    liar = ReleaseSource(_LyingRegistry(PIT.registry), source.release_id, PIT.normalized_root)
+    with pytest.raises(SnapshotContentMismatchError, match="registry recorded"):
+        load_verified_release(liar)
+
+
+def test_release_source_from_manifest() -> None:
     manifest = RunManifest(
-        (ResolvedTable("statement_version", "snapshot", "simfin-0123456789abcdef"),)
+        (
+            ResolvedTable("raw_simfin", "snapshot", "simfin-0123456789abcdef"),
+            ResolvedTable("statement_version", "release", "statement_version@v1"),
+        )
     )
-    assert snapshot_id_from_manifest(manifest, "statement_version") == "simfin-0123456789abcdef"
+    src = release_source_from_manifest(
+        PIT.registry, manifest, "statement_version", normalized_root=PIT.normalized_root
+    )
+    assert src.release_id == "statement_version@v1"
+    with pytest.raises(UnresolvedTableError, match="not a normalized release"):
+        release_source_from_manifest(
+            PIT.registry, manifest, "raw_simfin", normalized_root=PIT.normalized_root
+        )
     with pytest.raises(UnresolvedTableError):
-        snapshot_id_from_manifest(manifest, "equity_bar")
+        release_source_from_manifest(
+            PIT.registry, manifest, "equity_bar", normalized_root=PIT.normalized_root
+        )

@@ -37,7 +37,7 @@ from aiquant.pit import (
     PublishedAtPrecision,
     Query,
     RejectionCode,
-    SnapshotContentRegistry,
+    ReleaseSource,
     StatementVersion,
     VintageStatus,
     as_of_join,
@@ -45,7 +45,6 @@ from aiquant.pit import (
     derive_clocks_from_filing_date,
     derive_clocks_reconstructed,
     event_time_from_period_end,
-    hindsight_audit,
     is_stale,
     june_formation_join,
     june_formation_rule,
@@ -53,10 +52,15 @@ from aiquant.pit import (
     shift_months,
     staleness_cutoff,
     validate_dataset,
+    write_statement_version_parquet,
 )
+from aiquant.pit.hindsight import hindsight_audit
 from aiquant.pit.model import FiscalPeriod
 from aiquant.pit.periods import PeriodRuleError
 from aiquant.storage.reasons import MissingReason
+
+PIT: Any = None  # the session PitStore, bound per module by tests/pit/conftest.py
+RELEASE_PREFIX = "statement_version@"
 
 FIXTURE_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "hand" / "wp7"
 FIXTURE_FILES = (
@@ -207,8 +211,7 @@ class RuleSpec:
 class Scenario:
     sid: str
     rows: tuple[StatementVersion, ...]
-    snapshot_id: str | None
-    registry: SnapshotContentRegistry | None
+    release_version: str | None  # fixture-local snapshot label -> the WP1 release version
     decisions: tuple[tuple[str, datetime, RuleSpec], ...]
     pairs: tuple[tuple[str, str], ...]
 
@@ -250,8 +253,7 @@ def _build(
     expected: list[dict[str, Any]],
     default: PeriodRule | None,
     *,
-    snapshot_id: str | None = None,
-    registry: SnapshotContentRegistry | None = None,
+    release_version: str | None = None,
     spec_of: Callable[[dict[str, Any], dict[str, Any]], RuleSpec] | None = None,
     primary: bool = True,
 ) -> tuple[Scenario, list[Check]]:
@@ -263,9 +265,7 @@ def _build(
     scenario_decisions = tuple(
         (d["id"], _instant(d["time_utc"]), spec_fn({}, d)) for d in decisions
     )
-    scenario = Scenario(
-        sid, rows, snapshot_id, registry, scenario_decisions, _pairs(rows, expected)
-    )
+    scenario = Scenario(sid, rows, release_version, scenario_decisions, _pairs(rows, expected))
     checks = []
     for idx, exp in enumerate(expected):
         decision = by_id[exp["decision"]]
@@ -390,11 +390,9 @@ def _snapshots_03() -> dict[str, tuple[StatementVersion, ...]]:
 def _fixture_03() -> tuple[list[Scenario], list[Check]]:
     doc = _doc("03_append_later_version.yaml")
     default = _rule(doc["period_rule_default"])
-    registry = SnapshotContentRegistry()
     scenarios: list[Scenario] = []
     checks: list[Check] = []
     for sid, rows in _snapshots_03().items():
-        registry.register(sid, rows)
         expected = doc[f"expected_{sid}"]
         assert {e["snapshot_id"] for e in expected} == {sid}
         s, c = _build(
@@ -403,8 +401,7 @@ def _fixture_03() -> tuple[list[Scenario], list[Check]]:
             doc["decisions"],
             expected,
             default,
-            snapshot_id=sid,
-            registry=registry,
+            release_version=sid,
         )
         scenarios.append(s)
         checks.extend(c)
@@ -442,7 +439,7 @@ def _fixture_04() -> tuple[list[Scenario], list[Check]]:
         for (did, off), spec in sorted(spec_by_key.items())
     )
     scenario = Scenario(
-        "04/latest_period_trap", rows, None, None, s_decisions, _pairs(rows, doc["expected"])
+        "04/latest_period_trap", rows, None, s_decisions, _pairs(rows, doc["expected"])
     )
     scenarios.append(scenario)
     by_id = {d["id"]: d for d in doc["decisions"]}
@@ -543,32 +540,25 @@ def _run(
     entity: str,
     concept: str,
     *,
-    snapshot_id: str | None = None,
-    registry: SnapshotContentRegistry | None = None,
+    release_version: str | None = None,
 ) -> JoinResult:
+    """Join against a persistent release holding exactly ``rows`` (D35)."""
+    source = PIT.source(rows, version=release_version)
     query = [Query(entity, concept)]
     if spec.june_offset is not None:
         (result,) = june_formation_join(
-            rows,
-            when,
-            snapshot_id,
-            offset=spec.june_offset,
-            queries=query,
-            panel=panel,
-            registry=registry,
+            source, when, offset=spec.june_offset, queries=query, panel=panel
         )
         return result
     assert spec.rule is not None
-    (result,) = as_of_join(
-        rows,
-        when,
-        snapshot_id,
-        queries=query,
-        panel=panel,
-        period_rule=spec.rule,
-        registry=registry,
-    )
+    (result,) = as_of_join(source, when, queries=query, panel=panel, period_rule=spec.rule)
     return result
+
+
+def _run_plain(*args: Any, **kwargs: Any) -> JoinResult:
+    """:func:`_run` with the release identity neutralised: datasets that differ (a prefix, a
+    perturbed copy) necessarily live in different releases, and only the decision is compared."""
+    return dataclasses.replace(_run(*args, **kwargs), snapshot_id="-", snapshot_digest=None)
 
 
 def _run_check(check: Check) -> JoinResult:
@@ -580,8 +570,7 @@ def _run_check(check: Check) -> JoinResult:
         Panel(check.expected.get("panel", "pit")),
         check.expected["entity"],
         check.expected["concept"],
-        snapshot_id=sc.snapshot_id,
-        registry=sc.registry,
+        release_version=sc.release_version,
     )
 
 
@@ -594,7 +583,8 @@ def _assert_matches(
     assert result.panel.value == exp.get("panel", "pit"), where
     assert result.status.value == exp["status"], f"{where}: {result}"
     if "snapshot_id" in exp:
-        assert result.snapshot_id == exp["snapshot_id"], where
+        # The fixture-local label is the version of the persistent WP1 release (D35).
+        assert result.snapshot_id == RELEASE_PREFIX + exp["snapshot_id"], where
     if "step1_row_ids" in exp:
         assert result.step1_row_ids == frozenset(exp["step1_row_ids"]), where
     if exp["status"] == "rejected":
@@ -886,6 +876,289 @@ def test_prefix_equals_full(scenario: Scenario) -> None:
         prefix = tuple(r for r in scenario.rows if r.published_at <= when)
         for panel in Panel:
             for entity, concept in scenario.pairs:
+                full = _run_plain(scenario.rows, when, spec, panel, entity, concept)
+                cut = _run_plain(prefix, when, spec, panel, entity, concept)
+                assert full == cut, (scenario.sid, _did, panel, entity, concept)
+
+
+def test_prefix_truncation_is_not_vacuous() -> None:
+    """At least some decisions drop rows in the prefix (otherwise (c) proves nothing)."""
+    dropped = 0
+    for scenario in _SCENARIOS:
+        for _did, when, _ in scenario.decisions:
+            dropped += sum(1 for r in scenario.rows if r.published_at > when)
+    assert dropped > 50
+
+
+# (a) future perturbation (fixture 02) -----------------------------------------------------------
+
+
+def _fixture02_bundle() -> tuple[
+    dict[str, Any],
+    tuple[StatementVersion, ...],
+    tuple[StatementVersion, ...],
+    tuple[StatementVersion, ...],
+]:
+    doc = _doc("02_future_perturbation.yaml")
+    base = _rows(doc["datasets"]["base"]["rows"])
+    return doc, base, _p1_rows(doc, base), _p2_rows(doc, base)
+
+
+def test_invariant1_future_perturbation_through_d_and_visible_after_d() -> None:
+    doc, base, p1, _ = _fixture02_bundle()
+    default = _rule(doc["period_rule_default"])
+    cut = _instant(doc["cut_time_utc"])
+    # P1 differs from the base only in rows with published_at and available_at after d.
+    changed = {r.row_id for r in p1} ^ {r.row_id for r in base}
+    changed |= {r.row_id for r in p1 if r.row_id in {b.row_id for b in base} and r not in base}
+    assert changed == {"r2", "r6", "r7", "r8"}
+    for row in p1:
+        if row.row_id in changed:
+            assert row.published_at > cut and row.available_at > cut
+    pairs = [(q["entity"], q["concept"]) for q in doc["queries"]]
+    differing_after = 0
+    for dec in doc["decisions"]:
+        when = _instant(dec["time_utc"])
+        spec = RuleSpec(1, None) if dec.get("period_rule") else RuleSpec(None, default)
+        for entity, concept in pairs:
+            res_base = _run_plain(base, when, spec, Panel.PIT, entity, concept)
+            res_p1 = _run_plain(p1, when, spec, Panel.PIT, entity, concept)
+            if when <= cut:
+                assert res_p1 == res_base, (dec["id"], entity, concept)
+            else:
+                differing_after += res_p1 != res_base
+    # Non-vacuity: the perturbation is visible after d
+    # (ENT_A Df, Dg; ENT_B De, Df, Dg; ENT_C De, Df, Dg).
+    assert differing_after == 8
+    for rec in doc["expected_P1_after_d"]:
+        when = _instant(next(d for d in doc["decisions"] if d["id"] == rec["decision"])["time_utc"])
+        res_base = _run_plain(
+            base, when, RuleSpec(None, default), Panel.PIT, rec["entity"], rec["concept"]
+        )
+        res_p1 = _run_plain(
+            p1, when, RuleSpec(None, default), Panel.PIT, rec["entity"], rec["concept"]
+        )
+        assert (res_base != res_p1) is rec["differs_from_base"], rec["decision"]
+
+
+def test_invariant1_ingested_at_is_provenance_only() -> None:
+    doc, base, _, p2 = _fixture02_bundle()
+    assert p2 != base  # the perturbation exists
+    default = _rule(doc["period_rule_default"])
+    for dec in doc["decisions"]:
+        when = _instant(dec["time_utc"])
+        spec = RuleSpec(1, None) if dec.get("period_rule") else RuleSpec(None, default)
+        for q in doc["queries"]:
+            res_base = _run_plain(base, when, spec, Panel.PIT, q["entity"], q["concept"])
+            res_p2 = _run_plain(p2, when, spec, Panel.PIT, q["entity"], q["concept"])
+            assert res_base == res_p2
+            if res_base.status is JoinStatus.MISSING:
+                assert hindsight_audit(res_base, base) == hindsight_audit(res_p2, p2)
+
+
+def test_hindsight_is_not_part_of_invariant1() -> None:
+    """Layer 2 may differ through d because it reads the future (excluded by W06)."""
+    doc, base, p1, _ = _fixture02_bundle()
+    default = _rule(doc["period_rule_default"])
+    for h in doc["expected_P1_hindsight_differences_through_d"]:
+        when = _instant(next(d for d in doc["decisions"] if d["id"] == h["decision"])["time_utc"])
+        spec = RuleSpec(1, None) if h["decision"] == "Dd" else RuleSpec(None, default)
+        res_base = _run_plain(base, when, spec, Panel.PIT, h["entity"], h["concept"])
+        res_p1 = _run_plain(p1, when, spec, Panel.PIT, h["entity"], h["concept"])
+        assert res_base == res_p1  # layer 1 identical
+        assert hindsight_audit(res_base, base) != hindsight_audit(res_p1, p1)
+
+
+# (b) append-later-version replay (fixture 03) ---------------------------------------------------
+
+
+def _replay(rows: tuple[StatementVersion, ...], sid: str) -> list[JoinResult]:
+    doc = _doc("03_append_later_version.yaml")
+    default = _rule(doc["period_rule_default"])
+    out: list[JoinResult] = []
+    for dec in doc["decisions"]:
+        spec = _spec(dec, default)
+        out.extend(
+            _run(
+                rows,
+                _instant(dec["time_utc"]),
+                spec,
+                Panel.PIT,
+                q["entity"],
+                q["concept"],
+                release_version=sid,
+            )
+            for q in doc["queries"]
+        )
+    return out
+
+
+def _unsnapshot(results: list[JoinResult]) -> list[JoinResult]:
+    return [dataclasses.replace(r, snapshot_id="-", snapshot_digest=None) for r in results]
+
+
+def test_invariant2_append_later_version_replay() -> None:
+    doc = _doc("03_append_later_version.yaml")
+    snaps = _snapshots_03()
+    before = _replay(snaps["SNAP_S1"], "SNAP_S1")
+    s2 = _replay(snaps["SNAP_S2"], "SNAP_S2")
+    s3 = _replay(snaps["SNAP_S3"], "SNAP_S3")
+    after = _replay(snaps["SNAP_S1"], "SNAP_S1")
+    # R1: replay of SNAP_S1 is unchanged after SNAP_S2 and SNAP_S3 exist.
+    assert before == after
+    for res in before:
+        _assert_matches(
+            res,
+            next(
+                e
+                for e in doc["expected_SNAP_S1"]
+                if e["decision"] == _decision_id(res.decision_utc, doc)
+                and e["entity"] == res.entity
+            ),
+            snaps["SNAP_S1"],
+        )
+    # R5: every record carries its snapshot id.
+    assert {r.snapshot_id for r in before} == {RELEASE_PREFIX + "SNAP_S1"}
+    assert {r.snapshot_id for r in s2} == {RELEASE_PREFIX + "SNAP_S2"}
+    assert {r.snapshot_id for r in s3} == {RELEASE_PREFIX + "SNAP_S3"}
+    labels = [(dec["id"], q["entity"]) for dec in doc["decisions"] for q in doc["queries"]]
+    s1_plain, s2_plain, s3_plain = _unsnapshot(before), _unsnapshot(s2), _unsnapshot(s3)
+    for idx, (decision_id, entity) in enumerate(labels):
+        early = decision_id in {"T1", "T2", "T3", "T4"}
+        if entity == "ENT_A":
+            # R2 / R3: S2 equals S1 until the appended version is available, then differs.
+            assert (s2_plain[idx] == s1_plain[idx]) is early, (decision_id, entity)
+            # R4 (ENT_A part): S3 equals S1.
+            assert s3_plain[idx] == s1_plain[idx]
+        else:
+            assert s2_plain[idx] == s1_plain[idx]
+            # R4: the back-filled row changes ENT_B at every decision (the snapshot id changed).
+            assert s3_plain[idx] != s1_plain[idx], (decision_id, entity)
+    # equals_S1 flags of the oracle agree with the computed comparison.
+    for name, results in (("SNAP_S2", s2_plain), ("SNAP_S3", s3_plain)):
+        for exp in doc[f"expected_{name}"]:
+            idx = labels.index((exp["decision"], exp["entity"]))
+            assert (results[idx] == s1_plain[idx]) is exp["equals_S1"], (name, exp["decision"])
+
+
+def _decision_id(when: datetime, doc: dict[str, Any]) -> str:
+    return next(d["id"] for d in doc["decisions"] if _instant(d["time_utc"]) == when)
+
+
+def test_same_snapshot_id_with_different_content_fails_visibly() -> None:
+    """Fixture 03 integration case: the bytes behind release SNAP_S1 now hold SNAP_S2's rows."""
+    doc = _doc("03_append_later_version.yaml")
+    neg = doc["integration_negative_case"]
+    snaps = _snapshots_03()
+    req = neg["request"]
+    source = PIT.source(snaps["SNAP_S1"], version=req["snapshot_id"])
+    when = _instant(next(d for d in doc["decisions"] if d["id"] == req["decision"])["time_utc"])
+    rule = _rule(doc["period_rule_default"])
+
+    def run() -> JoinResult:
+        (res,) = as_of_join(
+            source,
+            when,
+            queries=[Query(req["entity"], req["concept"])],
+            panel=Panel.PIT,
+            period_rule=rule,
+        )
+        return res
+
+    assert run().status is not JoinStatus.REJECTED  # intact release: a decision
+    (target,) = sorted(PIT.release_dir(source).glob("*.parquet"))
+    target.chmod(0o644)
+    write_statement_version_parquet(snaps["SNAP_S2"], target)  # different content, same id
+    result = run()
+    exp = neg["expected"]
+    assert result.status is JoinStatus.REJECTED
+    assert result.error_code is RejectionCode.SNAPSHOT_CONTENT_MISMATCH
+    assert result.error_code.value == exp["error_code"]
+    assert result.value is None and result.value != Decimal(exp["must_not_return_value"])
+    assert result.message is not None
+    for needle in exp["error_message_must_contain"]:
+        assert needle in result.message
+    # A published release cannot be re-published under the same id with other content either.
+    with pytest.raises(AssertionError, match="immutable"):
+        PIT.source(snaps["SNAP_S2"], version=req["snapshot_id"])
+
+
+# ---------------------------------------------------------------------------------------------
+
+
+def test_manifest_sha256_is_verified_first() -> None:
+    """Every fixture file matches ``MANIFEST.sha256`` exactly (no accidental edits)."""
+    assert _verified_manifest() == tuple(sorted((*FIXTURE_FILES, "verify_oracle.py")))
+
+
+def test_all_nine_fixture_files_load() -> None:
+    for name in FIXTURE_FILES:
+        assert _doc(name)["schema_version"] == 1
+
+
+def test_every_expected_record_has_a_check() -> None:
+    """No expected record is skipped by the harness (independent count from the YAML)."""
+    _, checks = _all()
+    for name in FIXTURE_FILES:
+        prefix = name[:2]
+        primary = [c for c in checks if c.check_id.startswith(f"{prefix}") and c.primary]
+        assert len(primary) == _count_expected_in_doc(name), name
+    assert len({c.check_id for c in checks}) == len(checks)
+
+
+_CHECKS = _all()[1]
+
+
+@pytest.mark.parametrize("check", _CHECKS, ids=[c.check_id for c in _CHECKS])
+def test_expected_record(check: Check) -> None:
+    """Every expected selection / missing reason / rejection code matches exactly."""
+    result = _run_check(check)
+    _assert_matches(result, check.expected, check.scenario.rows)
+
+
+def test_worked_example_june_100_september_80() -> None:
+    """[G p.6]: June may use 100 and not 80, September can use 80 (fixture 01 A, B, C)."""
+    for case in _doc("01_worked_example.yaml")["cases"][:3]:
+        rows = _rows(case["rows"])
+        default = _rule(case["period_rule_default"])
+        ids = {d["id"]: _instant(d["time_utc"]) for d in case["decisions"]}
+        june_id = next(d["id"] for d in case["decisions"] if d.get("period_rule"))
+        june = _run(rows, ids[june_id], RuleSpec(1, None), Panel.PIT, "ENT_A", "StockholdersEquity")
+        assert june.value == Decimal(100) and june.value != Decimal(80)
+        sep_id = max(ids, key=lambda k: ids[k])
+        sep = _run(
+            rows, ids[sep_id], RuleSpec(None, default), Panel.PIT, "ENT_A", "StockholdersEquity"
+        )
+        assert sep.value == Decimal(80)
+
+
+def test_june_query_with_only_the_revised_value_never_returns_80() -> None:
+    """[G p.6]: a database with only the revised value must not feed a PIT factor."""
+    case = next(c for c in _doc("01_worked_example.yaml")["cases"] if c["case_id"].startswith("D_"))
+    rows = _rows(case["rows"])
+    assert [r.vintage_status for r in rows] == [VintageStatus.RESTATED_UNKNOWN_VINTAGE]
+    for decision in case["decisions"]:
+        when = _instant(decision["time_utc"])
+        for spec in (RuleSpec(1, None), RuleSpec(None, _rule(case["period_rule_default"]))):
+            if spec.june_offset is not None and local_date_new_york(when).month != 6:
+                continue
+            res = _run(rows, when, spec, Panel.PIT, "ENT_A", "StockholdersEquity")
+            assert res.status is JoinStatus.MISSING and res.value is None
+            assert res.step1_row_ids == frozenset()
+
+
+# (c) prefix-vs-full ----------------------------------------------------------------------------
+
+_SCENARIOS = _all()[0]
+
+
+@pytest.mark.parametrize("scenario", _SCENARIOS, ids=[s.sid for s in _SCENARIOS])
+def test_prefix_equals_full(scenario: Scenario) -> None:
+    """Truncating to rows published at or before d never changes the output at d (every d)."""
+    for _did, when, spec in scenario.decisions:
+        prefix = tuple(r for r in scenario.rows if r.published_at <= when)
+        for panel in Panel:
+            for entity, concept in scenario.pairs:
                 full = _run(scenario.rows, when, spec, panel, entity, concept)
                 cut = _run(prefix, when, spec, panel, entity, concept)
                 assert full == cut, (scenario.sid, _did, panel, entity, concept)
@@ -980,11 +1253,7 @@ def test_hindsight_is_not_part_of_invariant1() -> None:
 # (b) append-later-version replay (fixture 03) ---------------------------------------------------
 
 
-def _replay(
-    rows: tuple[StatementVersion, ...],
-    sid: str,
-    registry: SnapshotContentRegistry,
-) -> list[JoinResult]:
+def _replay(rows: tuple[StatementVersion, ...], sid: str) -> list[JoinResult]:
     doc = _doc("03_append_later_version.yaml")
     default = _rule(doc["period_rule_default"])
     out: list[JoinResult] = []
@@ -998,8 +1267,7 @@ def _replay(
                 Panel.PIT,
                 q["entity"],
                 q["concept"],
-                snapshot_id=sid,
-                registry=registry,
+                release_version=sid,
             )
             for q in doc["queries"]
         )
@@ -1007,20 +1275,16 @@ def _replay(
 
 
 def _unsnapshot(results: list[JoinResult]) -> list[JoinResult]:
-    return [dataclasses.replace(r, snapshot_id=None) for r in results]
+    return [dataclasses.replace(r, snapshot_id="-", snapshot_digest=None) for r in results]
 
 
 def test_invariant2_append_later_version_replay() -> None:
     doc = _doc("03_append_later_version.yaml")
     snaps = _snapshots_03()
-    registry = SnapshotContentRegistry()
-    registry.register("SNAP_S1", snaps["SNAP_S1"])
-    before = _replay(snaps["SNAP_S1"], "SNAP_S1", registry)
-    registry.register("SNAP_S2", snaps["SNAP_S2"])
-    registry.register("SNAP_S3", snaps["SNAP_S3"])
-    s2 = _replay(snaps["SNAP_S2"], "SNAP_S2", registry)
-    s3 = _replay(snaps["SNAP_S3"], "SNAP_S3", registry)
-    after = _replay(snaps["SNAP_S1"], "SNAP_S1", registry)
+    before = _replay(snaps["SNAP_S1"], "SNAP_S1")
+    s2 = _replay(snaps["SNAP_S2"], "SNAP_S2")
+    s3 = _replay(snaps["SNAP_S3"], "SNAP_S3")
+    after = _replay(snaps["SNAP_S1"], "SNAP_S1")
     # R1: replay of SNAP_S1 is unchanged after SNAP_S2 and SNAP_S3 exist.
     assert before == after
     for res in before:
@@ -1035,9 +1299,9 @@ def test_invariant2_append_later_version_replay() -> None:
             snaps["SNAP_S1"],
         )
     # R5: every record carries its snapshot id.
-    assert {r.snapshot_id for r in before} == {"SNAP_S1"}
-    assert {r.snapshot_id for r in s2} == {"SNAP_S2"}
-    assert {r.snapshot_id for r in s3} == {"SNAP_S3"}
+    assert {r.snapshot_id for r in before} == {RELEASE_PREFIX + "SNAP_S1"}
+    assert {r.snapshot_id for r in s2} == {RELEASE_PREFIX + "SNAP_S2"}
+    assert {r.snapshot_id for r in s3} == {RELEASE_PREFIX + "SNAP_S3"}
     labels = [(dec["id"], q["entity"]) for dec in doc["decisions"] for q in doc["queries"]]
     s1_plain, s2_plain, s3_plain = _unsnapshot(before), _unsnapshot(s2), _unsnapshot(s3)
     for idx, (decision_id, entity) in enumerate(labels):
@@ -1234,11 +1498,13 @@ def test_june_rule_cases(case: dict[str, Any]) -> None:
         with pytest.raises(PeriodRuleError) as info:
             june_formation_rule(when, case["offset"])
         assert info.value.code.value == case["error_code"]
-        # The join surfaces the same code as a rejected record and reads no rows.
+        # The join surfaces the same code as a rejected record and reads no release content.
+        ghost = ReleaseSource(
+            PIT.registry, "statement_version@never_published", PIT.normalized_root
+        )
         (result,) = june_formation_join(
-            (),
+            ghost,
             when,
-            None,
             offset=case["offset"],
             queries=[Query("ENT_C", "StockholdersEquity")],
             panel=Panel.PIT,

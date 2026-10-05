@@ -13,12 +13,15 @@ residual is a real cross-check on the equity computation. The functions are gene
 ``Fraction`` (exact reference ledger, tolerance 0) and ``float`` (vector engine, tolerance 1e-10
 absolute, [G p.12]).
 
-Tolerance policy (decision D20). [G p.12] fixes 1e-10 only "for small Float64 fixtures" and says to
-investigate larger production rounding differences "at their actual cash scale". A dollar quantity
-of 1e7 carries float64 noise of order 1e-9, so 1e-10 absolute cannot be a production tolerance.
-:class:`ToleranceSpec` therefore separates a return-scale tolerance from a cash-scale tolerance and
-the vector engine has no default: the caller states both. :data:`FIXTURE_TOLERANCE` is the fixture
-value, valid only at fixture scale. The production value is UNRESOLVED and needs user sign-off.
+Tolerance policy (decisions D20 and D51). [G p.12] fixes 1e-10 only "for small Float64 fixtures"
+and says to investigate larger production rounding differences "at their actual cash scale". A
+dollar quantity of 1e7 carries float64 noise of order 1e-9, so 1e-10 absolute cannot be a cash
+tolerance at production scale. :class:`ToleranceSpec` therefore separates a return-scale tolerance
+from a cash-scale tolerance and the vector engine has no default: the caller states both.
+:data:`FIXTURE_TOLERANCE` is the fixture value, valid only at fixture scale. The production value
+is signed off in D51 and built by :func:`production_tolerance`: ``return_abs = 1e-10`` and
+``cash_abs = 1e-10 x starting equity``. A breach raises :class:`LedgerIdentityError`; it never
+passes silently.
 """
 
 from __future__ import annotations
@@ -39,7 +42,7 @@ N = TypeVar("N", Fraction, float, CheckedDecimal)
 
 @dataclass(frozen=True)
 class ToleranceSpec:
-    """Absolute tolerances of the float64 engine, stated by the caller (decision D20).
+    """Absolute tolerances of the float64 engine, stated by the caller (decisions D20, D51).
 
     Attributes:
         return_abs: Largest acceptable ledger residual measured as a return, i.e. the residual
@@ -61,6 +64,30 @@ class ToleranceSpec:
 #: The [G p.12] fixture tolerance for both quantities. Valid at fixture scale (equity of the order
 #: of 1e3) only; not a production tolerance.
 FIXTURE_TOLERANCE = ToleranceSpec(return_abs=FLOAT_TOLERANCE_ABS, cash_abs=FLOAT_TOLERANCE_ABS)
+
+
+def production_tolerance(starting_equity: float) -> ToleranceSpec:
+    """The production tolerance of float64 runs on real data (decision D51, [G p.12]).
+
+    ``return_abs = 1e-10`` (the [G p.12] value, kept at return scale) and
+    ``cash_abs = 1e-10 x starting_equity`` ("investigate larger production rounding differences at
+    their actual cash scale"), e.g. 0.0001 USD on 1,000,000. A residual above either bound raises
+    :class:`~aiquant.engine.errors.LedgerIdentityError` in ``run_vector`` and stops the run for
+    investigation; the tolerance is never widened by the engine.
+
+    Args:
+        starting_equity: Starting equity of the run in USD; finite and strictly positive.
+
+    Raises:
+        ValueError: if ``starting_equity`` is not a real number, not finite, or not positive.
+    """
+    if not isinstance(starting_equity, float | int) or isinstance(starting_equity, bool):
+        raise ValueError(f"starting_equity must be a number, got {starting_equity!r}")
+    if not math.isfinite(starting_equity) or starting_equity <= 0:
+        raise ValueError(f"starting_equity must be finite and positive, got {starting_equity!r}")
+    return ToleranceSpec(
+        return_abs=FLOAT_TOLERANCE_ABS, cash_abs=FLOAT_TOLERANCE_ABS * float(starting_equity)
+    )
 
 
 def ledger_residual(equity_change: N, dividends: N, costs: N, borrow: N, price_pnl: N) -> N:

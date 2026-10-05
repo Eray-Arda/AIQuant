@@ -14,11 +14,12 @@ undefined and is never a stand-in for zero: the headline equity after an unresol
 event, the pre-trade equity of a session without execution, the price of an asset that was never
 priced. Agreement with the reference is tested to 1e-10 absolute ([G p.12]) at fixture scale.
 
-Tolerance policy (decision D20, [G p.12]: "investigate larger production rounding differences at
-their actual cash scale"): the engine hard-codes no tolerance. The caller passes a
+Tolerance policy (decisions D20, D51, [G p.12]: "investigate larger production rounding differences
+at their actual cash scale"): the engine hard-codes no tolerance. The caller passes a
 :class:`~aiquant.engine.ledger.ToleranceSpec` (return scale and cash scale); without one the run
-stops with :class:`~aiquant.engine.errors.ToleranceNotSpecifiedError`. The production value is
-unresolved and needs user sign-off.
+stops with :class:`~aiquant.engine.errors.ToleranceNotSpecifiedError`. Production runs pass
+:func:`~aiquant.engine.ledger.production_tolerance` (``1e-10`` return, ``1e-10 x starting equity``
+cash); a breach raises :class:`~aiquant.engine.errors.LedgerIdentityError`.
 """
 
 from __future__ import annotations
@@ -181,8 +182,9 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
         scenario: Validated scenario (inputs only).
         tolerance: Required. ``cash_abs`` bounds the ledger-identity residual and the cash-sign
             noise guard in USD; ``return_abs`` bounds the residual divided by the previous equity.
-            Fixture runs pass :data:`~aiquant.engine.ledger.FIXTURE_TOLERANCE`; there is no
-            default because the production value is unresolved (decision D20, [G p.12]).
+            Fixture runs pass :data:`~aiquant.engine.ledger.FIXTURE_TOLERANCE`; production runs
+            pass :func:`~aiquant.engine.ledger.production_tolerance` (decision D51, [G p.12]).
+            There is no default: the caller states the scale (decision D20).
 
     Raises:
         ToleranceNotSpecifiedError: if ``tolerance`` is ``None``.
@@ -195,8 +197,8 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
         raise ToleranceNotSpecifiedError(
             "run_vector needs an explicit ToleranceSpec(return_abs, cash_abs): the [G p.12] "
             "1e-10 is a fixture-scale value (pass aiquant.engine.ledger.FIXTURE_TOLERANCE for "
-            "fixtures only); for any other scale the tolerance is UNRESOLVED and needs user "
-            "sign-off (decision D20)"
+            "fixtures only; pass aiquant.engine.ledger.production_tolerance(starting_equity) "
+            "for real-data runs, decisions D20 and D51)"
         )
     cash_tol, return_tol = tolerance.cash_abs, tolerance.return_abs
     p = _build_panel(scenario)

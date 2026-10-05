@@ -14,15 +14,18 @@ order (``specs/wp7_conventions.md`` W03):
    ties and ordinal contradictions are rejected, decision-scoped);
 3. choose the fiscal period required by the factor (W08), with no fallback to an older year.
 
-Structure enforces the order: the unfiltered rows are touched exactly once, by
+The join takes a :class:`~aiquant.pit.snapshots.ReleaseSource` (a persistent WP1 release), never
+rows: the release digest is verified and the dataset validated at join time, before the decision
+logic runs (D35). Structure enforces the order: the unfiltered rows are touched exactly once, by
 :func:`_visible_rows`, which reads ``available_at`` only. Every later function receives the
-filtered rows. ``ingested_at`` is never read. The only function allowed to look at rows with
-``available_at > d`` is :func:`hindsight_audit` (W06 layer 2, reporting only).
+filtered rows. ``ingested_at`` is never read. The hindsight audit (W06 layer 2, the only code
+allowed to look at rows with ``available_at > d``) lives in :mod:`aiquant.pit.hindsight` and is
+not imported here.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -30,7 +33,6 @@ from itertools import pairwise
 from typing import cast
 
 from aiquant.pit.model import (
-    HindsightCause,
     JoinRejectedError,
     JoinStatus,
     MissingDetail,
@@ -39,7 +41,6 @@ from aiquant.pit.model import (
     RejectionCode,
     Route,
     StatementVersion,
-    StatementVersionSchemaError,
 )
 from aiquant.pit.periods import (
     PeriodRule,
@@ -48,16 +49,19 @@ from aiquant.pit.periods import (
     june_formation_rule,
     local_date_new_york,
 )
-from aiquant.pit.snapshots import SnapshotContentMismatchError, SnapshotContentRegistry
+from aiquant.pit.snapshots import (
+    ReleaseSource,
+    SnapshotContentMismatchError,
+    VerifiedRelease,
+    load_verified_release,
+)
 from aiquant.storage.reasons import MissingReason
 
 __all__ = [
-    "HindsightAudit",
     "JoinResult",
     "Query",
     "as_of_join",
     "as_of_join_one",
-    "hindsight_audit",
     "june_formation_join",
 ]
 
@@ -80,27 +84,41 @@ class Query:
 class JoinResult:
     """One join record (W07): ``selected``, ``missing`` or ``rejected``.
 
+    ``snapshot_id`` is the exact WP1 release id the rows were read from (P11, D35) and
+    ``snapshot_digest`` the verified content digest of that release (``None`` only when no
+    release content was read: a period-rule rejection, or a digest mismatch).
+
     ``step2`` lists ``(period, version)`` sorted by period; the version is ``None`` for a group
     whose most recent version cannot be decided (a defect outside the chosen period, which does
     not affect the selection). ``step2`` is ``None`` only for ``rejected``.
     ``exclude_from_pit_claim`` is ``None`` on the PIT panel (not applicable) and a bool on the
     exploratory panel (W04). ``reason_code`` of a missing result is always ``unknown`` at
     decision time (P6 layer 1); the cause is in ``detail``.
+
+    ``units`` and ``published_at_precision`` are those of the selected row (``None`` otherwise).
+    ``is_reconstruction`` (D36, [G p.6] "classify the result as a reconstruction") is true if any
+    row the outcome depends on (the rows of the chosen period group; for a missing result the
+    candidate rows) carries a reconstructed availability; such a result is never verified PIT
+    evidence (:attr:`is_verified_pit_evidence`).
     """
 
-    snapshot_id: str | None
+    snapshot_id: str
     decision_utc: datetime
     entity: str
     concept: str
     panel: Panel
     period_rule: PeriodRule | None
     status: JoinStatus
+    snapshot_digest: str | None = None
     step1_row_ids: frozenset[str] = frozenset()
     step2: tuple[tuple[str, int | None], ...] | None = None
     period: str | None = None
     version: int | None = None
     value: Decimal | None = None
+    units: str | None = None
     row_id: str | None = None
+    published_at_precision: PublishedAtPrecision | None = None
+    is_reconstruction: bool = False
     exclude_from_pit_claim: bool | None = None
     reason_code: MissingReason | None = None
     detail: MissingDetail | None = None
@@ -111,8 +129,21 @@ class JoinResult:
     error_versions: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
-        selected_fields = (self.period, self.version, self.value, self.row_id)
+        selected_fields = (
+            self.period,
+            self.version,
+            self.value,
+            self.units,
+            self.row_id,
+            self.published_at_precision,
+        )
         has_selected = any(f is not None for f in selected_fields)
+        if not isinstance(self.snapshot_id, str) or not self.snapshot_id:
+            raise ValueError("snapshot_id must be the exact, non-empty WP1 release id")
+        if self.published_at_precision is PublishedAtPrecision.RECONSTRUCTED and not (
+            self.is_reconstruction
+        ):
+            raise ValueError("a reconstructed row must set is_reconstruction (D36)")
         if self.status is JoinStatus.SELECTED:
             ok = (
                 all(f is not None for f in selected_fields)
@@ -150,6 +181,18 @@ class JoinResult:
         if not ok:
             raise ValueError(f"inconsistent JoinResult fields for status {self.status.value!r}")
 
+    @property
+    def is_verified_pit_evidence(self) -> bool:
+        """True only for a selected PIT-panel value not built on a reconstruction (D36).
+
+        Exploratory-panel results and reconstructions never certify a PIT claim ([G p.6]).
+        """
+        return (
+            self.status is JoinStatus.SELECTED
+            and self.panel is Panel.PIT
+            and not self.is_reconstruction
+        )
+
     def step2_map(self) -> dict[str, int | None]:
         """``step2`` as ``{period: version}`` (empty if the record is rejected)."""
         return dict(self.step2 or ())
@@ -158,14 +201,6 @@ class JoinResult:
         """Raise :class:`JoinRejectedError` if this record is ``rejected`` (P9 fail visibly)."""
         if self.status is JoinStatus.REJECTED:
             raise JoinRejectedError(cast(RejectionCode, self.error_code), cast(str, self.message))
-
-
-@dataclass(frozen=True)
-class HindsightAudit:
-    """Layer-2 (hindsight) classification of a missing PIT result (W06). Not PIT."""
-
-    reason_code: MissingReason
-    cause: HindsightCause
 
 
 @dataclass(frozen=True)
@@ -204,17 +239,13 @@ def _same_local_day_tie(first: StatementVersion, second: StatementVersion) -> bo
 def _resolve_group(rows: Sequence[StatementVersion]) -> StatementVersion | _Defect:
     """Step 2 for one group: the most recent eligible version or a defect (P5).
 
-    Order: (1) ordinal consistency, (2) tie with the greatest ``published_at``.
+    Order: (1) ordinal consistency, (2) tie with the greatest ``published_at``. Keys are unique
+    inside a verified release (:func:`~aiquant.pit.model.validate_dataset` ran at load time).
     """
     if len(rows) == 1:
         return rows[0]
     ordered = sorted(rows, key=lambda r: r.version)
     for lower, higher in pairwise(ordered):
-        if lower.version == higher.version:
-            raise StatementVersionSchemaError(
-                f"two eligible rows share the key {lower.key!r}: {lower.row_id!r}, "
-                f"{higher.row_id!r} (duplicate keys must be removed at load time)"
-            )
         if higher.published_at < lower.published_at:
             return _Defect(RejectionCode.VERSION_ORDER_INCONSISTENT, tuple(ordered))
     latest_published_at = max(r.published_at for r in ordered)
@@ -248,7 +279,8 @@ def _defect_message(entity: str, concept: str, period: str, defect: _Defect) -> 
 
 def _rejected(
     *,
-    snapshot_id: str | None,
+    snapshot_id: str,
+    snapshot_digest: str | None,
     decision_utc: datetime,
     query: Query,
     panel: Panel,
@@ -258,9 +290,11 @@ def _rejected(
     step1_row_ids: frozenset[str] = frozenset(),
     error_period: str | None = None,
     error_versions: tuple[int, ...] = (),
+    is_reconstruction: bool = False,
 ) -> JoinResult:
     return JoinResult(
         snapshot_id=snapshot_id,
+        snapshot_digest=snapshot_digest,
         decision_utc=decision_utc,
         entity=query.entity,
         concept=query.concept,
@@ -268,6 +302,7 @@ def _rejected(
         period_rule=period_rule,
         status=JoinStatus.REJECTED,
         step1_row_ids=step1_row_ids,
+        is_reconstruction=is_reconstruction,
         error_code=code,
         message=message,
         error_period=error_period,
@@ -275,12 +310,16 @@ def _rejected(
     )
 
 
+def _has_reconstruction(rows: Iterable[StatementVersion]) -> bool:
+    return any(r.published_at_precision is PublishedAtPrecision.RECONSTRUCTED for r in rows)
+
+
 def _select_one(
     visible_for_key: Sequence[StatementVersion],
     *,
     query: Query,
     decision_utc: datetime,
-    snapshot_id: str | None,
+    release: VerifiedRelease,
     panel: Panel,
     period_rule: PeriodRule,
 ) -> JoinResult:
@@ -319,7 +358,9 @@ def _select_one(
             reason_code=MissingReason.UNKNOWN,
             detail=detail,
             route=route,
-            snapshot_id=snapshot_id,
+            is_reconstruction=_has_reconstruction(candidates),
+            snapshot_id=release.release_id,
+            snapshot_digest=release.content_digest,
             decision_utc=decision_utc,
             entity=query.entity,
             concept=query.concept,
@@ -332,7 +373,8 @@ def _select_one(
         outcome = resolved[chosen]
         if isinstance(outcome, _Defect):
             return _rejected(
-                snapshot_id=snapshot_id,
+                snapshot_id=release.release_id,
+                snapshot_digest=release.content_digest,
                 decision_utc=decision_utc,
                 query=query,
                 panel=panel,
@@ -342,6 +384,7 @@ def _select_one(
                 step1_row_ids=step1_row_ids,
                 error_period=chosen,
                 error_versions=tuple(r.version for r in outcome.rows),
+                is_reconstruction=_has_reconstruction(groups[chosen]),
             )
         if period_rule.max_age_months is not None and is_stale(
             outcome.fiscal_period.period_end, decision_utc, period_rule.max_age_months
@@ -354,11 +397,15 @@ def _select_one(
             period=outcome.period,
             version=outcome.version,
             value=outcome.value,
+            units=outcome.units,
             row_id=outcome.row_id,
+            published_at_precision=outcome.published_at_precision,
+            is_reconstruction=_has_reconstruction(groups[chosen]),
             exclude_from_pit_claim=(
                 outcome.vintage_status.is_verified is False if panel is Panel.EXPLORATORY else None
             ),
-            snapshot_id=snapshot_id,
+            snapshot_id=release.release_id,
+            snapshot_digest=release.content_digest,
             decision_utc=decision_utc,
             entity=query.entity,
             concept=query.concept,
@@ -387,71 +434,41 @@ def _select_one(
     return missing(MissingDetail.NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR)
 
 
-def as_of_join(
-    rows: Sequence[StatementVersion],
+def _validated_inputs(
+    source: ReleaseSource,
     decision_utc: datetime,
-    snapshot_id: str | None,
-    *,
-    queries: Sequence[Query],
+    queries: Iterable[Query],
     panel: Panel,
     period_rule: PeriodRule,
-    registry: SnapshotContentRegistry | None = None,
-) -> tuple[JoinResult, ...]:
-    """Run the [G p.6] join at decision ``d`` for each query (one record per query, in order).
-
-    Args:
-        rows: the ``statement_version`` rows of one snapshot (any order; keys unique, see
-            :func:`aiquant.pit.model.validate_dataset`, which is a load-time check).
-        decision_utc: decision instant, timezone-aware UTC.
-        snapshot_id: the exact snapshot id the rows belong to (P11); copied into every record.
-        queries: the ``(entity, concept)`` pairs to resolve.
-        panel: ``Panel.PIT`` (verified vintages only) or ``Panel.EXPLORATORY`` (all rows,
-            flagged ``exclude_from_PIT_claim``).
-        period_rule: step-3 parameters (see :func:`june_formation_join` for the June rule).
-        registry: if given, ``rows`` must be exactly the content registered under
-            ``snapshot_id``; otherwise every record is ``rejected`` with
-            ``SNAPSHOT_CONTENT_MISMATCH`` and no value is returned.
-
-    Returns:
-        One :class:`JoinResult` per query. Rejections (ties, contradictory ordinals, snapshot
-        content mismatch) are returned as ``rejected`` records, never as a missing value or an
-        older version; :meth:`JoinResult.raise_if_rejected` turns them into exceptions.
-
-    Raises:
-        TypeError / ValueError: for a naive/non-UTC decision, a bad panel/rule/query, or a
-            registry without a snapshot id.
-        UnknownSnapshotError: if a registry is given and does not know ``snapshot_id``.
-        StatementVersionSchemaError: if two eligible rows share a key (data defect).
-    """
+) -> tuple[datetime, tuple[Query, ...]]:
+    """Validate the arguments once, at entry; the result does not depend on the query order."""
+    if not isinstance(source, ReleaseSource):
+        raise TypeError(
+            "the as-of join reads a persistent WP1 release: pass a ReleaseSource, not "
+            f"{type(source).__name__} (D35: no in-memory rows, no free-text snapshot label)"
+        )
     d = _require_utc_decision(decision_utc)
     if not isinstance(panel, Panel):
         raise TypeError(f"panel must be a Panel, got {panel!r}")
     if not isinstance(period_rule, PeriodRule):
         raise TypeError(f"period_rule must be a PeriodRule, got {period_rule!r}")
-    for query in queries:
-        if not isinstance(query, Query):
-            raise TypeError(f"queries must hold Query objects, got {query!r}")
-    if registry is not None:
-        if snapshot_id is None:
-            raise ValueError("a snapshot registry was given but snapshot_id is None")
-        try:
-            registry.verify(snapshot_id, rows)
-        except SnapshotContentMismatchError as exc:
-            return tuple(
-                _rejected(
-                    snapshot_id=snapshot_id,
-                    decision_utc=d,
-                    query=q,
-                    panel=panel,
-                    period_rule=period_rule,
-                    code=RejectionCode.SNAPSHOT_CONTENT_MISMATCH,
-                    message=str(exc),
-                )
-                for q in queries
-            )
+    query_tuple = tuple(queries)  # one pass: a generator is consumed exactly once
+    invalid = sorted(repr(q) for q in query_tuple if not isinstance(q, Query))
+    if invalid:
+        raise TypeError(f"queries must hold Query objects, got {', '.join(invalid)}")
+    return d, query_tuple
 
+
+def _join_verified(
+    release: VerifiedRelease,
+    decision_utc: datetime,
+    queries: Sequence[Query],
+    panel: Panel,
+    period_rule: PeriodRule,
+) -> tuple[JoinResult, ...]:
+    """The decision logic over the rows of a verified release (inputs already validated)."""
     # Step 1a is the only pass over the unfiltered rows; nothing below sees a future row.
-    visible = _visible_rows(rows, d)
+    visible = _visible_rows(release.rows, decision_utc)
     by_key: dict[tuple[str, str], list[StatementVersion]] = {}
     for row in visible:
         by_key.setdefault((row.entity, row.concept), []).append(row)
@@ -459,8 +476,8 @@ def as_of_join(
         _select_one(
             by_key.get((q.entity, q.concept), ()),
             query=q,
-            decision_utc=d,
-            snapshot_id=snapshot_id,
+            decision_utc=decision_utc,
+            release=release,
             panel=panel,
             period_rule=period_rule,
         )
@@ -468,52 +485,108 @@ def as_of_join(
     )
 
 
-def as_of_join_one(
-    rows: Sequence[StatementVersion],
+def as_of_join(
+    source: ReleaseSource,
     decision_utc: datetime,
-    snapshot_id: str | None,
+    *,
+    queries: Iterable[Query],
+    panel: Panel,
+    period_rule: PeriodRule,
+) -> tuple[JoinResult, ...]:
+    """Run the [G p.6] join at decision ``d`` for each query (one record per query, in order).
+
+    Args:
+        source: the persistent WP1 release to read (registry, exact release id, normalized
+            root). Its Parquet files are re-hashed against the registry and the dataset is
+            validated at join time (D35); there is no in-memory row path.
+        decision_utc: decision instant, timezone-aware UTC.
+        queries: the ``(entity, concept)`` pairs to resolve (any iterable, consumed once).
+        panel: ``Panel.PIT`` (verified vintages only) or ``Panel.EXPLORATORY`` (all rows,
+            flagged ``exclude_from_PIT_claim``).
+        period_rule: step-3 parameters (see :func:`june_formation_join` for the June rule).
+
+    Returns:
+        One :class:`JoinResult` per query, each carrying the release id and the verified
+        digest. Rejections (ties, contradictory ordinals, digest mismatch) are returned as
+        ``rejected`` records, never as a missing value or an older version;
+        :meth:`JoinResult.raise_if_rejected` turns them into exceptions. If the release digest
+        does not match, every record is ``rejected`` with ``SNAPSHOT_CONTENT_MISMATCH`` and no
+        value is returned.
+
+    Raises:
+        TypeError / ValueError: for a non-``ReleaseSource`` source, a naive/non-UTC decision, a
+            bad panel/rule/query.
+        UnknownSnapshotError: the release id is not registered.
+        StatementVersionSchemaError: the release holds an invalid row or dataset.
+    """
+    d, query_tuple = _validated_inputs(source, decision_utc, queries, panel, period_rule)
+    try:
+        release = load_verified_release(source)
+    except SnapshotContentMismatchError as exc:
+        return tuple(
+            _rejected(
+                snapshot_id=source.release_id,
+                snapshot_digest=None,
+                decision_utc=d,
+                query=q,
+                panel=panel,
+                period_rule=period_rule,
+                code=RejectionCode.SNAPSHOT_CONTENT_MISMATCH,
+                message=str(exc),
+            )
+            for q in query_tuple
+        )
+    return _join_verified(release, d, query_tuple, panel, period_rule)
+
+
+def as_of_join_one(
+    source: ReleaseSource,
+    decision_utc: datetime,
     *,
     entity: str,
     concept: str,
     panel: Panel,
     period_rule: PeriodRule,
-    registry: SnapshotContentRegistry | None = None,
 ) -> JoinResult:
     """Single-query form of :func:`as_of_join`."""
     (result,) = as_of_join(
-        rows,
+        source,
         decision_utc,
-        snapshot_id,
         queries=[Query(entity, concept)],
         panel=panel,
         period_rule=period_rule,
-        registry=registry,
     )
     return result
 
 
 def june_formation_join(
-    rows: Sequence[StatementVersion],
+    source: ReleaseSource,
     decision_utc: datetime,
-    snapshot_id: str | None,
     *,
     offset: int,
-    queries: Sequence[Query],
+    queries: Iterable[Query],
     panel: Panel,
-    registry: SnapshotContentRegistry | None = None,
 ) -> tuple[JoinResult, ...]:
     """:func:`as_of_join` with the June-formation rule derived from ``d`` (W08, D29).
 
     If the rule is undefined (offset not 1 or 2, or ``d`` not in June New York time) every
-    query is ``rejected`` with ``UNSUPPORTED_OFFSET`` / ``NOT_A_JUNE_DECISION``; no rows are read.
+    query is ``rejected`` with ``UNSUPPORTED_OFFSET`` / ``NOT_A_JUNE_DECISION``; no release
+    content is read.
     """
+    query_tuple = tuple(queries)  # consumed once here, then passed on as a tuple
+    if not isinstance(source, ReleaseSource):
+        raise TypeError(f"source must be a ReleaseSource, got {type(source).__name__}")
     d = _require_utc_decision(decision_utc)
     try:
         rule = june_formation_rule(d, offset)
     except PeriodRuleError as exc:
+        invalid = sorted(repr(q) for q in query_tuple if not isinstance(q, Query))
+        if invalid:
+            raise TypeError(f"queries must hold Query objects, got {', '.join(invalid)}") from exc
         return tuple(
             _rejected(
-                snapshot_id=snapshot_id,
+                snapshot_id=source.release_id,
+                snapshot_digest=None,
                 decision_utc=d,
                 query=q,
                 panel=panel,
@@ -521,47 +594,6 @@ def june_formation_join(
                 code=exc.code,
                 message=exc.detail,
             )
-            for q in queries
+            for q in query_tuple
         )
-    return as_of_join(
-        rows,
-        d,
-        snapshot_id,
-        queries=queries,
-        panel=panel,
-        period_rule=rule,
-        registry=registry,
-    )
-
-
-def hindsight_audit(result: JoinResult, all_rows: Sequence[StatementVersion]) -> HindsightAudit:
-    """Layer-2 cause of a missing PIT result (W06). NOT PIT: reporting only, never a decision input.
-
-    This is the one function that reads rows with ``available_at > d``. Rule: any missing
-    layer-1 result gets ``late_publication`` iff ``all_rows`` has a verified annual row for the
-    same ``(entity, concept)`` ending in the required year with ``available_at > d``; otherwise
-    ``unknown`` / ``NO_VERIFIED_ROW_FOR_REQUIRED_PERIOD_IN_DATASET``, or ``unknown`` /
-    ``NO_ROW_IN_DATASET`` if the pair has no row at all.
-
-    Raises:
-        ValueError: if ``result`` is not a ``missing`` result of the PIT panel.
-    """
-    if result.status is not JoinStatus.MISSING or result.panel is not Panel.PIT:
-        raise ValueError("hindsight_audit is defined for missing PIT-panel results only (W06)")
-    rule = cast(PeriodRule, result.period_rule)  # guaranteed by JoinResult.__post_init__
-    pair_rows = [r for r in all_rows if r.entity == result.entity and r.concept == result.concept]
-    if not pair_rows:
-        return HindsightAudit(MissingReason.UNKNOWN, HindsightCause.NO_ROW_IN_DATASET)
-    if any(
-        r.vintage_status.is_verified
-        and r.fiscal_period.is_annual
-        and r.fiscal_period.period_end.year == rule.calendar_year
-        and r.available_at > result.decision_utc
-        for r in pair_rows
-    ):
-        return HindsightAudit(
-            MissingReason.LATE_PUBLICATION, HindsightCause.LATE_PUBLICATION_AFTER_DECISION
-        )
-    return HindsightAudit(
-        MissingReason.UNKNOWN, HindsightCause.NO_VERIFIED_ROW_FOR_REQUIRED_PERIOD_IN_DATASET
-    )
+    return as_of_join(source, d, queries=query_tuple, panel=panel, period_rule=rule)

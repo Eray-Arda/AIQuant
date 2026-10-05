@@ -163,9 +163,10 @@ class TerminatedWithoutEventError(ScenarioError):
 class ToleranceNotSpecifiedError(ValueError):
     """The vector engine was called without an explicit ``ToleranceSpec`` (``engine.ledger``).
 
-    The production tolerance is UNRESOLVED (needs user sign-off, decision D20): [G p.12] fixes
-    1e-10 only for small Float64 fixtures and says to investigate larger production rounding
-    differences at their actual cash scale. No default is provided on purpose.
+    [G p.12] fixes 1e-10 only for small Float64 fixtures and says to investigate larger production
+    rounding differences at their actual cash scale. The production value is
+    ``aiquant.engine.ledger.production_tolerance`` (decision D51); no default is provided on
+    purpose (decision D20), the caller states the scale.
     """
 
 

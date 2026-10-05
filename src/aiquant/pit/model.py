@@ -12,18 +12,27 @@ converted ([G p.7] "decimals or checked precision").
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
+from typing import Final
+from zoneinfo import ZoneInfo
 
-from aiquant.clocks import ObservationClocks
+from aiquant.calendar import nyse
+from aiquant.clocks import (
+    AvailabilityInstant,
+    ObservationClocks,
+    available_from_filing_date,
+)
 from aiquant.storage.reasons import MissingReason
 
 __all__ = [
+    "AVAILABILITY_FLOOR_RULE",
+    "AvailabilityRuleError",
     "FiscalPeriod",
-    "HindsightCause",
     "JoinRejectedError",
     "JoinStatus",
     "MissingDetail",
@@ -34,13 +43,44 @@ __all__ = [
     "StatementVersion",
     "StatementVersionSchemaError",
     "VintageStatus",
+    "filing_date_availability",
     "period_key",
     "validate_dataset",
 ]
 
+_NEW_YORK: Final = ZoneInfo("America/New_York")
+
 
 class StatementVersionSchemaError(ValueError):
     """A row or a dataset violates the W01 schema rules (the dataset is invalid)."""
+
+
+class AvailabilityRuleError(StatementVersionSchemaError):
+    """A date- or instant-precision row is available earlier than the D9 rule allows (D34, D50).
+
+    Attributes:
+        row_id: the offending row.
+        filing_date: the New York local date of the row's ``published_at`` (filing or acceptance).
+        available_at: the value the row carries.
+        earliest_available_at: the D9 availability derived from ``filing_date`` (``None`` if it
+            cannot be derived because the date is outside the calendar bounds).
+        reason: a short machine-stable reason string.
+    """
+
+    def __init__(
+        self,
+        row_id: str,
+        filing_date: date,
+        available_at: datetime,
+        earliest_available_at: datetime | None,
+        reason: str,
+    ) -> None:
+        super().__init__(f"row {row_id!r}: {reason}")
+        self.row_id = row_id
+        self.filing_date = filing_date
+        self.available_at = available_at
+        self.earliest_available_at = earliest_available_at
+        self.reason = reason
 
 
 class VintageStatus(StrEnum):
@@ -104,16 +144,6 @@ class RejectionCode(StrEnum):
     SNAPSHOT_CONTENT_MISMATCH = "SNAPSHOT_CONTENT_MISMATCH"
 
 
-class HindsightCause(StrEnum):
-    """Layer-2 (hindsight, not PIT) cause attached to a missing result (W06)."""
-
-    LATE_PUBLICATION_AFTER_DECISION = "LATE_PUBLICATION_AFTER_DECISION"
-    NO_VERIFIED_ROW_FOR_REQUIRED_PERIOD_IN_DATASET = (
-        "NO_VERIFIED_ROW_FOR_REQUIRED_PERIOD_IN_DATASET"
-    )
-    NO_ROW_IN_DATASET = "NO_ROW_IN_DATASET"
-
-
 class JoinRejectedError(ValueError):
     """A join query was rejected (fail visibly, P9); carries the error code."""
 
@@ -157,6 +187,72 @@ class FiscalPeriod:
 def period_key(fiscal_period: FiscalPeriod) -> str:
     """The P1 encoding of the ``period`` key: ``"<type>:<period_end ISO date>"``."""
     return f"{fiscal_period.type}:{fiscal_period.period_end.isoformat()}"
+
+
+def _new_york_date(instant_utc: datetime) -> date:
+    """The America/New_York calendar date of an instant already validated as aware UTC."""
+    return instant_utc.astimezone(_NEW_YORK).date()
+
+
+def filing_date_availability(filing_date_local: date) -> datetime:
+    """D9: close of the first NYSE session strictly after the New York filing day, in UTC.
+
+    The single place where the frozen filing-date rule (``NEXT_SESSION_CLOSE``) is applied for
+    this package; :mod:`aiquant.pit.availability` and the D34 row check both use it.
+
+    Raises:
+        TypeError: ``filing_date_local`` is not a ``date``.
+        aiquant.calendar.nyse.CalendarBoundsError: the answer is outside the calendar bounds.
+    """
+    return available_from_filing_date(
+        filing_date_local,
+        "America/New_York",
+        availability_instant=AvailabilityInstant.NEXT_SESSION_CLOSE,
+    )
+
+
+AVAILABILITY_FLOOR_RULE: Final = (
+    "D9/D34/D50: available_at is not earlier than the close of the first NYSE session strictly "
+    "after the New York calendar day of the filing date (date precision) or of the acceptance "
+    "instant (instant precision, H19 resolved by D50)"
+)
+"""Named rule behind the record-level availability check (no numeric delay exists, D50)."""
+
+
+def _check_availability_floor(row: StatementVersion) -> None:
+    """D34 + D50: ``available_at`` is not earlier than the D9 availability of the filing day.
+
+    For ``date`` precision the filing date is the New York local date of ``published_at`` (P2
+    stand-in: New York midnight starting the filing day). For ``instant`` precision it is the New
+    York date of the acceptance instant (``published_at``, H19 resolved by D50: the same rule as
+    a date-only filing, no separate operational delay). A row that claims to be usable earlier
+    would be a look-ahead route ([G p.6]). ``reconstructed`` rows are exempt: their lag date is a
+    disclosed caller input and ``published_at`` is already ``available_at`` (P2).
+    """
+    filing_date = _new_york_date(row.published_at)
+    kind = "acceptance" if row.published_at_precision is PublishedAtPrecision.INSTANT else "filing"
+    try:
+        earliest = filing_date_availability(filing_date)
+    except nyse.CalendarBoundsError as exc:
+        raise AvailabilityRuleError(
+            row.row_id,
+            filing_date,
+            row.available_at,
+            None,
+            f"{row.published_at_precision.value}-precision row: the D9 availability of {kind} "
+            f"date {filing_date.isoformat()} cannot be derived ({exc})",
+        ) from exc
+    if row.available_at < earliest:
+        raise AvailabilityRuleError(
+            row.row_id,
+            filing_date,
+            row.available_at,
+            earliest,
+            f"{row.published_at_precision.value}-precision row: available_at "
+            f"{row.available_at.astimezone(UTC).isoformat()} is earlier than the D9 availability "
+            f"{earliest.isoformat()} of {kind} date {filing_date.isoformat()} (close of the first "
+            "NYSE session after the New York day, [G p.6], D50)",
+        )
 
 
 def _require_text(value: object, name: str) -> str:
@@ -253,6 +349,8 @@ class StatementVersion:
             raise StatementVersionSchemaError(
                 f"row {self.row_id!r}: invalid clocks: {exc}"
             ) from exc
+        if self.published_at_precision is not PublishedAtPrecision.RECONSTRUCTED:
+            _check_availability_floor(self)
 
     @property
     def key(self) -> tuple[str, str, str, int]:
@@ -264,27 +362,36 @@ def validate_dataset(rows: Iterable[StatementVersion]) -> tuple[StatementVersion
     """Check dataset-level W01 rules and return the rows as a tuple.
 
     Rules: every element is a :class:`StatementVersion`; the key is unique; ``row_id`` is
-    unique. This reads every row, so it belongs to load/registration time and is never called
-    by the decision-time join.
+    unique. This reads every row, so it belongs to load/registration time and is never part of
+    the decision logic. All problems are collected and reported in one error whose text depends
+    only on the set of rows, never on their order.
 
     Raises:
         StatementVersionSchemaError: on a non-row element, a duplicate key or a duplicate row_id.
     """
     materialized = tuple(rows)
-    seen_keys: dict[tuple[str, str, str, int], str] = {}
-    seen_ids: set[str] = set()
-    for row in materialized:
-        if not isinstance(row, StatementVersion):
-            raise StatementVersionSchemaError(
-                f"dataset element must be a StatementVersion, got {type(row).__name__}"
-            )
-        if row.key in seen_keys:
-            raise StatementVersionSchemaError(
-                f"duplicate key {row.key!r}: rows {seen_keys[row.key]!r} and {row.row_id!r} "
-                "(duplicate reconciliation is a release step, [G p.7])"
-            )
-        if row.row_id in seen_ids:
-            raise StatementVersionSchemaError(f"duplicate row_id {row.row_id!r}")
-        seen_keys[row.key] = row.row_id
-        seen_ids.add(row.row_id)
+    problems: list[str] = []
+    bad_types = sorted(
+        {type(r).__name__ for r in materialized if not isinstance(r, StatementVersion)}
+    )
+    if bad_types:
+        problems.append(f"dataset elements must be StatementVersion, got {', '.join(bad_types)}")
+    typed = [r for r in materialized if isinstance(r, StatementVersion)]
+    by_key: defaultdict[tuple[str, str, str, int], list[str]] = defaultdict(list)
+    by_id: defaultdict[str, int] = defaultdict(int)
+    for row in typed:
+        by_key[row.key].append(row.row_id)
+        by_id[row.row_id] += 1
+    problems.extend(
+        f"duplicate key {key!r}: rows {sorted(by_key[key])!r} "
+        "(duplicate reconciliation is a release step, [G p.7])"
+        for key in sorted(k for k, ids in by_key.items() if len(ids) > 1)
+    )
+    problems.extend(
+        f"duplicate row_id {row_id!r} ({count} rows)"
+        for row_id, count in sorted(by_id.items())
+        if count > 1
+    )
+    if problems:
+        raise StatementVersionSchemaError("; ".join(problems))
     return materialized

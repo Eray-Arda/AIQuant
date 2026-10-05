@@ -1,43 +1,49 @@
-"""Snapshot-content registry: one snapshot id, one immutable row set (WP7 P11, W10 invariant 2).
+"""Persistent snapshot access for the as-of join (WP7 P11, W10 invariant 2, D35).
 
 [G p.7]: "Every run resolves all logical table names to exact snapshot IDs before evaluation ...
 Reusing a cache with a changed mask or vendor revision must fail visibly." [G p.6]: "Appending
 later statement versions must not alter an earlier replay unless the snapshot identifier
 deliberately changes."
 
-The registry binds a snapshot id to the SHA-256 of the canonical content of its rows. Registering
-the same id with different content raises ``SnapshotContentMismatchError`` (code
-``SNAPSHOT_CONTENT_MISMATCH``); appending rows therefore needs a new id. The registry is an
-explicit in-memory object (no global state); persisting digests into the WP1 registry is a later
-integration step. The digest covers every field (including ``ingested_at`` and ``row_id``) and
-the textual form of ``value``: ``100`` and ``100.0`` are different content (conservative).
+The join does not accept rows. It accepts a :class:`ReleaseSource`: a WP1 registry, an exact
+release id (``<table>@<version>``) and the normalized-zone root. :func:`load_verified_release`
+re-hashes every Parquet file of the release against the SHA-256, byte size and row count recorded
+in the registry at publication, in the same read that decodes it (no check-then-read gap), and
+validates the dataset. A release is immutable (publishing an existing ``(table, version)`` fails
+in WP1), so one release id resolves to exactly one row set; appending rows is a new release.
+There is no in-memory registry and no free-text snapshot label: the only identifier is the
+registered release id.
+
+A digest mismatch is a :class:`SnapshotContentMismatchError`; the join turns it into a
+``rejected`` record with code ``SNAPSHOT_CONTENT_MISMATCH`` for every query. An unregistered
+release raises :class:`UnknownSnapshotError`.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from pathlib import Path
 
-from aiquant.pit.model import (
-    RejectionCode,
-    StatementVersion,
-    validate_dataset,
-)
+from aiquant.pit.model import RejectionCode, StatementVersion, validate_dataset
+from aiquant.pit.parquet_io import read_statement_version_parquet_bytes
+from aiquant.registry.sqlite_events import Registry
 from aiquant.storage.catalog import RunManifest
+from aiquant.storage.errors import UnresolvedTableError
 
 __all__ = [
+    "ReleaseSource",
     "SnapshotContentMismatchError",
-    "SnapshotContentRegistry",
     "UnknownSnapshotError",
-    "content_digest",
-    "snapshot_id_from_manifest",
+    "VerifiedRelease",
+    "load_verified_release",
+    "release_source_from_manifest",
 ]
 
 
 class SnapshotContentMismatchError(ValueError):
-    """The rows supplied for a snapshot id differ from the content registered under it."""
+    """The bytes on disk differ from the digest the registry recorded for the release."""
 
     code = RejectionCode.SNAPSHOT_CONTENT_MISMATCH
 
@@ -48,116 +54,116 @@ class SnapshotContentMismatchError(ValueError):
 
 
 class UnknownSnapshotError(KeyError):
-    """The snapshot id is not registered (a registry was supplied but has no such id)."""
+    """The release id is not registered in the WP1 registry."""
 
 
-def _instant_text(value: datetime) -> str:
-    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-
-
-def _row_record(row: StatementVersion) -> dict[str, object]:
-    return {
-        "row_id": row.row_id,
-        "entity": row.entity,
-        "concept": row.concept,
-        "period": row.period,
-        "version": row.version,
-        "value": str(row.value),
-        "units": row.units,
-        "form": row.form,
-        "form_missing_reason": None
-        if row.form_missing_reason is None
-        else str(row.form_missing_reason),
-        "accession": row.accession,
-        "accession_missing_reason": (
-            None if row.accession_missing_reason is None else str(row.accession_missing_reason)
-        ),
-        "fiscal_period": {
-            "type": row.fiscal_period.type,
-            "period_start": row.fiscal_period.period_start.isoformat(),
-            "period_end": row.fiscal_period.period_end.isoformat(),
-        },
-        "vintage_status": str(row.vintage_status),
-        "event_time": _instant_text(row.event_time),
-        "published_at": _instant_text(row.published_at),
-        "published_at_precision": str(row.published_at_precision),
-        "available_at": _instant_text(row.available_at),
-        "ingested_at": _instant_text(row.ingested_at),
-    }
-
-
-def content_digest(rows: Sequence[StatementVersion]) -> str:
-    """SHA-256 hex of the canonical content of ``rows`` (independent of row order).
+@dataclass(frozen=True)
+class ReleaseSource:
+    """Where a persistent release lives: registry, exact release id, normalized-zone root.
 
     Raises:
-        StatementVersionSchemaError: if the dataset has a duplicate key or row_id.
+        ValueError: if ``release_id`` is not of the form ``<table>@<version>``.
+        TypeError: if ``registry`` is not a WP1 :class:`Registry`.
     """
-    validated = validate_dataset(rows)
-    records = [_row_record(r) for r in sorted(validated, key=lambda r: r.key)]
-    text = json.dumps(records, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(text.encode("ascii")).hexdigest()
 
+    registry: Registry
+    release_id: str
+    normalized_root: Path
 
-class SnapshotContentRegistry:
-    """Binds snapshot ids to immutable content digests (P11)."""
-
-    def __init__(self) -> None:
-        self._digests: dict[str, str] = {}
-
-    def register(self, snapshot_id: str, rows: Sequence[StatementVersion]) -> str:
-        """Bind ``snapshot_id`` to the content of ``rows`` and return the digest.
-
-        Registering the same id with identical content is idempotent.
-
-        Raises:
-            ValueError: if ``snapshot_id`` is not a non-empty string.
-            SnapshotContentMismatchError: if the id is already bound to different content.
-        """
-        _require_snapshot_id(snapshot_id)
-        digest = content_digest(rows)
-        registered = self._digests.get(snapshot_id)
-        if registered is None:
-            self._digests[snapshot_id] = digest
-        elif registered != digest:
-            raise SnapshotContentMismatchError(
-                snapshot_id,
-                "the id is already bound to different content (a correction needs a new id)",
+    def __post_init__(self) -> None:
+        if not isinstance(self.registry, Registry):
+            raise TypeError(f"registry must be a WP1 Registry, got {type(self.registry).__name__}")
+        parts = self.release_id.split("@") if isinstance(self.release_id, str) else []
+        if len(parts) != 2 or not all(parts):
+            raise ValueError(
+                f"release_id must be an exact '<table>@<version>' WP1 release id, "
+                f"got {self.release_id!r}"
             )
-        return digest
-
-    def verify(self, snapshot_id: str, rows: Sequence[StatementVersion]) -> None:
-        """Check that ``rows`` are exactly the content registered under ``snapshot_id``.
-
-        Raises:
-            UnknownSnapshotError: if the id is not registered.
-            SnapshotContentMismatchError: if the content differs.
-        """
-        _require_snapshot_id(snapshot_id)
-        registered = self._digests.get(snapshot_id)
-        if registered is None:
-            raise UnknownSnapshotError(snapshot_id)
-        if content_digest(rows) != registered:
-            raise SnapshotContentMismatchError(
-                snapshot_id, "the supplied rows differ from the registered content"
-            )
-
-    def digest(self, snapshot_id: str) -> str:
-        """The registered digest of ``snapshot_id`` (``UnknownSnapshotError`` if absent)."""
-        registered = self._digests.get(snapshot_id)
-        if registered is None:
-            raise UnknownSnapshotError(snapshot_id)
-        return registered
+        object.__setattr__(self, "normalized_root", Path(self.normalized_root))
 
 
-def _require_snapshot_id(snapshot_id: str) -> None:
-    if not isinstance(snapshot_id, str) or not snapshot_id.strip():
-        raise ValueError(f"snapshot_id must be a non-empty string, got {snapshot_id!r}")
+@dataclass(frozen=True)
+class VerifiedRelease:
+    """The rows of one release after the digest check and dataset validation.
+
+    ``content_digest`` is the SHA-256 of the canonical JSON of the registered per-file
+    ``(path, sha256, byte_size, row_count)`` entries; it identifies the exact content.
+    """
+
+    release_id: str
+    content_digest: str
+    rows: tuple[StatementVersion, ...]
 
 
-def snapshot_id_from_manifest(manifest: RunManifest, logical_name: str) -> str:
-    """The exact snapshot/release id a WP1 ``RunManifest`` binds to ``logical_name`` ([G p.7]).
+def load_verified_release(source: ReleaseSource) -> VerifiedRelease:
+    """Read a release, verify its recorded digests and validate the dataset (D35).
 
     Raises:
-        UnresolvedTableError: if the run did not resolve that logical name.
+        UnknownSnapshotError: the release id is not registered.
+        SnapshotContentMismatchError: a file is missing, or its SHA-256, byte size or row count
+            differs from the registry record.
+        StatementVersionSchemaError: a file is not a valid ``statement_version`` Parquet file,
+            a row is invalid, or the dataset has a duplicate key or row_id.
     """
-    return manifest.get(logical_name).resolved_id
+    record = source.registry.get_release(source.release_id)
+    if record is None:
+        raise UnknownSnapshotError(source.release_id)
+    directory = source.normalized_root / record.table_name / record.version
+    rows: list[StatementVersion] = []
+    for entry in sorted(record.files, key=lambda f: f.path):
+        path = directory / entry.path
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            raise SnapshotContentMismatchError(
+                source.release_id, f"release file {entry.path!r} cannot be read: {exc}"
+            ) from exc
+        sha256 = hashlib.sha256(data).hexdigest()
+        if sha256 != entry.sha256 or len(data) != entry.byte_size:
+            raise SnapshotContentMismatchError(
+                source.release_id,
+                f"release file {entry.path!r} differs from the registry record "
+                f"(expected sha256={entry.sha256} size={entry.byte_size}, "
+                f"found sha256={sha256} size={len(data)})",
+            )
+        file_rows = read_statement_version_parquet_bytes(data)
+        if len(file_rows) != entry.row_count:
+            raise SnapshotContentMismatchError(
+                source.release_id,
+                f"release file {entry.path!r} has {len(file_rows)} rows, registry recorded "
+                f"{entry.row_count}",
+            )
+        rows.extend(file_rows)
+    digest_text = json.dumps(
+        [
+            [f.path, f.sha256, f.byte_size, f.row_count]
+            for f in sorted(record.files, key=lambda f: f.path)
+        ],
+        separators=(",", ":"),
+    )
+    return VerifiedRelease(
+        release_id=source.release_id,
+        content_digest=hashlib.sha256(digest_text.encode("ascii")).hexdigest(),
+        rows=validate_dataset(rows),
+    )
+
+
+def release_source_from_manifest(
+    registry: Registry,
+    manifest: RunManifest,
+    logical_name: str,
+    *,
+    normalized_root: Path | str,
+) -> ReleaseSource:
+    """The :class:`ReleaseSource` a WP1 ``RunManifest`` binds to ``logical_name`` ([G p.7]).
+
+    Raises:
+        UnresolvedTableError: the run did not resolve that logical name, or it resolved to a
+            raw snapshot rather than a normalized release.
+    """
+    table = manifest.get(logical_name)
+    if table.kind != "release":
+        raise UnresolvedTableError(
+            f"logical table {logical_name!r} resolves to a {table.kind}, not a normalized release"
+        )
+    return ReleaseSource(registry, table.resolved_id, Path(normalized_root))
