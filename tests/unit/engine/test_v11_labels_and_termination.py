@@ -3,13 +3,16 @@
 Labels are computed by each engine from its realised holdings, never echoed from the input:
 ``cost_scenario`` iff a short is held at some close and ``borrow_data_provenance`` is absent or
 null; the result list is sorted in code-point order. A declared ``portfolio_label`` must match the
-exposure of every target. A terminated quote with no terminal event rejects a held (run time) or a
+exposure of every target (D52: funded gross 1 / net 0, spread gross 2 / net 0, exact arithmetic, no
+flat exit target). A terminated quote with no terminal event rejects a held (run time) or a
 targeted (load time) asset.
 """
 
 from __future__ import annotations
 
+from fractions import Fraction
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -23,10 +26,11 @@ from aiquant.engine.errors import (
 )
 from aiquant.engine.ledger import FIXTURE_TOLERANCE
 from aiquant.engine.ref_simulator import simulate
-from aiquant.engine.scenario import parse_scenario
+from aiquant.engine.scenario import load_scenario, parse_scenario
 from aiquant.engine.vector_engine import run_vector
 
 _vector = partial(run_vector, tolerance=FIXTURE_TOLERANCE)
+FIXTURE_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "hand" / "wp3"
 
 
 def _inputs(doc: dict[str, Any]) -> dict[str, Any]:
@@ -170,7 +174,7 @@ def _labelled(b: SimpleNamespace, label: str, weights: dict[str, str]) -> dict[s
         ("FUNDED_RESEARCH_PORTFOLIO", {"A": "0.5", "B": "-0.5"}),
         ("FUNDED_RESEARCH_PORTFOLIO", {"A": "0.25", "B": "0.25", "C": "-0.5"}),
         ("ECONOMIC_FACTOR_SPREAD", {"A": "1", "B": "-1"}),
-        ("ECONOMIC_FACTOR_SPREAD", {"A": "1.5", "B": "-0.5"}),  # gross 2 is the only requirement
+        ("ECONOMIC_FACTOR_SPREAD", {"A": "0.6", "B": "0.4", "C": "-1"}),  # gross 2, net 0 (D52)
     ],
 )
 def test_portfolio_label_with_matching_exposure_is_accepted(
@@ -199,6 +203,25 @@ def test_portfolio_label_with_matching_exposure_is_accepted(
         ("ECONOMIC_FACTOR_SPREAD", {"A": "0.5", "B": "-0.5"}, "gross exposure is 1"),
         ("ECONOMIC_FACTOR_SPREAD", {"A": "1", "B": "-0.9"}, "gross exposure is 19/10"),
         ("ECONOMIC_FACTOR_SPREAD", {}, "gross exposure is 0"),
+        # D52: the spread needs net exactly 0 as well; gross 2 alone is no longer enough
+        ("ECONOMIC_FACTOR_SPREAD", {"A": "1.5", "B": "-0.5"}, "net exposure is 1"),
+        ("ECONOMIC_FACTOR_SPREAD", {"A": "1", "B": "1"}, "net exposure is 2"),
+        ("ECONOMIC_FACTOR_SPREAD", {"A": "-1", "B": "-1"}, "net exposure is -2"),
+        # exact arithmetic: a net of one part in 10^12 is not zero (no tolerance)
+        ("ECONOMIC_FACTOR_SPREAD", {"A": "1.000000000001", "B": "-1"}, "gross exposure is"),
+        (
+            "ECONOMIC_FACTOR_SPREAD",
+            {"A": "1.0000000000005", "B": "-0.9999999999995"},
+            "net exposure is 1/",
+        ),
+        (
+            "FUNDED_RESEARCH_PORTFOLIO",
+            {"A": "0.5000000000005", "B": "-0.4999999999995"},
+            "net exposure is 1/",
+        ),
+        # D52: a flat (all-zero) target is rejected in each label
+        ("FUNDED_RESEARCH_PORTFOLIO", {"A": "0", "B": "0"}, "flat target"),
+        ("ECONOMIC_FACTOR_SPREAD", {"A": "0", "B": "0"}, "flat target"),
     ],
 )
 def test_portfolio_label_with_mismatching_exposure_is_rejected(
@@ -210,6 +233,68 @@ def test_portfolio_label_with_mismatching_exposure_is_rejected(
     assert excinfo.value.code == SchemaCode.PORTFOLIO_LABEL_EXPOSURE_MISMATCH.value
     assert needle in str(excinfo.value)
     assert excinfo.value.location == "inputs.targets[0]"
+
+
+@pytest.mark.parametrize(
+    ("label", "entry"),
+    [
+        ("FUNDED_RESEARCH_PORTFOLIO", {"A": "0.5", "B": "-0.5"}),
+        ("ECONOMIC_FACTOR_SPREAD", {"A": "1", "B": "-1"}),
+    ],
+)
+def test_flat_exit_target_inside_a_labelled_scenario_is_rejected(
+    builders: SimpleNamespace, label: str, entry: dict[str, str]
+) -> None:
+    """D52 (closes O2): entry then exit-to-flat is not a labelled scenario; the exit is rejected.
+
+    An end-of-sample liquidation is reported separately, never relabelled.
+    """
+    b = builders
+    doc = _labelled(b, label, entry)
+    parse_scenario(doc)  # the entry target alone is a valid labelled scenario
+    for flat in ({"A": b.num("0"), "B": b.num("0")}, {}):
+        exit_doc = _labelled(b, label, entry)
+        _inputs(exit_doc)["targets"].append({"decision_date": "2024-02-01", "weights": flat})
+        with pytest.raises(ScenarioSchemaError) as excinfo:
+            parse_scenario(exit_doc)
+        assert excinfo.value.code == SchemaCode.PORTFOLIO_LABEL_EXPOSURE_MISMATCH.value
+        assert excinfo.value.location == "inputs.targets[1]"
+        assert "flat target" in str(excinfo.value)
+        assert "D52" in str(excinfo.value)
+
+
+def test_economic_spread_second_target_with_nonzero_net_is_rejected(
+    builders: SimpleNamespace,
+) -> None:
+    """D52: net 0 is checked at EVERY target of a spread, not only the first."""
+    b = builders
+    doc = _labelled(b, "ECONOMIC_FACTOR_SPREAD", {"A": "1", "B": "-1"})
+    _inputs(doc)["targets"].append(
+        {"decision_date": "2024-02-01", "weights": {"A": b.num("1.5"), "B": b.num("-0.5")}}
+    )
+    with pytest.raises(ScenarioSchemaError) as excinfo:
+        parse_scenario(doc)
+    assert excinfo.value.code == SchemaCode.PORTFOLIO_LABEL_EXPOSURE_MISMATCH.value
+    assert excinfo.value.location == "inputs.targets[1]"
+    assert "net exposure is 1" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("fixture", "label"),
+    [
+        ("09_funded_long_short", "FUNDED_RESEARCH_PORTFOLIO"),
+        ("10_economic_spread", "ECONOMIC_FACTOR_SPREAD"),
+    ],
+)
+def test_labelled_hand_fixtures_satisfy_the_strict_rule(fixture: str, label: str) -> None:
+    """D52: the existing labelled fixtures (gross 1/2, net 0, one entry target) still load."""
+    scenario = load_scenario(FIXTURE_DIR / f"{fixture}.yaml")
+    assert scenario.portfolio_label == label
+    for target in scenario.targets:
+        weights = target.weights.values()
+        gross = sum((abs(w) for w in weights), Fraction(0))
+        assert gross == (1 if label == "FUNDED_RESEARCH_PORTFOLIO" else 2)
+        assert sum(weights, Fraction(0)) == 0
 
 
 def test_portfolio_label_is_checked_for_every_target_and_needs_a_target(

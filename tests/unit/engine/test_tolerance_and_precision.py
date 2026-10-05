@@ -4,6 +4,8 @@
   fixtures; at a cash scale of 1e7 float64 noise is of order 1e-9, which is rounding, not an
   accounting error ("investigate larger production rounding differences at their actual cash
   scale"). The caller must pass a ``ToleranceSpec``; there is no default.
+* D51 (closes D20 / O1): production runs pass ``production_tolerance(starting_equity)`` =
+  ``ToleranceSpec(return_abs=1e-10, cash_abs=1e-10 x starting_equity)``; a breach raises.
 * M4: the reference simulator has ``precision="exact"`` and ``precision="decimal34"``
   ("decimals or checked precision for the final ledger", [G p.7]); hashing never fails on large
   exact values.
@@ -20,11 +22,12 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any
 
+import numpy as np
 import pytest
 
 from aiquant.engine.canonical import canonical_json, events_hash, format_int
 from aiquant.engine.errors import LedgerIdentityError, ToleranceNotSpecifiedError
-from aiquant.engine.ledger import FIXTURE_TOLERANCE, ToleranceSpec
+from aiquant.engine.ledger import FIXTURE_TOLERANCE, ToleranceSpec, production_tolerance
 from aiquant.engine.numeric import (
     DECIMAL_PRECISION,
     CheckedDecimal,
@@ -123,7 +126,7 @@ def test_vector_engine_requires_an_explicit_tolerance(builders: Any) -> None:
             call()
         message = str(excinfo.value)
         assert "ToleranceSpec" in message
-        assert "UNRESOLVED" in message
+        assert "production_tolerance" in message  # D51: the production constructor is named
         assert "FIXTURE_TOLERANCE" in message
         assert "fixture" in message
     assert isinstance(ToleranceNotSpecifiedError("x"), ValueError)
@@ -153,16 +156,91 @@ def test_reviewer_case_fails_loudly_at_fixture_scale_and_passes_at_cash_scale() 
     with pytest.raises(LedgerIdentityError, match="exceeds tolerance 1e-10"):
         run_vector(scenario, tolerance=FIXTURE_TOLERANCE)
 
-    # With an explicit cash-scale tolerance the same run passes, and the float run agrees with
-    # the exact one to that cash tolerance at every close.
-    cash_scale = ToleranceSpec(return_abs=1e-10, cash_abs=1e-6)
-    vec = run_vector(scenario, tolerance=cash_scale)
-    assert vec.tolerance == cash_scale
+    # Under the production tolerance (D51: 1e-10 x starting equity = 1e-3 USD here) the same run
+    # passes, and the float run agrees with the exact one at every close. The agreement bound is
+    # kept at the stricter 1e-6 USD of the original test (float noise is of order 1e-9).
+    production = production_tolerance(float(scenario.starting_cash))
+    vec = run_vector(scenario, tolerance=production)
+    assert vec.tolerance == production
     assert float(abs(vec.ledger_residual).max()) > FIXTURE_TOLERANCE.cash_abs  # real float noise
-    assert float(abs(vec.ledger_residual).max()) <= cash_scale.cash_abs
+    assert float(abs(vec.ledger_residual).max()) <= production.cash_abs
+    agreement_usd = 1e-6
+    assert agreement_usd < production.cash_abs
     for t, event in enumerate(closes):
-        assert abs(float(event["equity"]) - float(vec.equity[t])) <= cash_scale.cash_abs
-        assert abs(float(event["cash"]) - float(vec.cash[t])) <= cash_scale.cash_abs
+        assert abs(float(event["equity"]) - float(vec.equity[t])) <= agreement_usd
+        assert abs(float(event["cash"]) - float(vec.cash[t])) <= agreement_usd
+
+
+def test_production_tolerance_is_one_e_minus_ten_of_starting_equity() -> None:
+    """D51: return_abs 1e-10, cash_abs 1e-10 x starting equity ([G p.12])."""
+    one_million = production_tolerance(1_000_000)
+    assert one_million.return_abs == 1e-10
+    assert one_million.cash_abs == 1e-10 * 1_000_000.0
+    assert one_million.cash_abs == pytest.approx(0.0001, rel=1e-12)  # $0.0001 on $1M (D51)
+    ten_million = production_tolerance(10_000_000.0)
+    assert ten_million == ToleranceSpec(return_abs=1e-10, cash_abs=1e-10 * 10_000_000.0)
+    assert ten_million.cash_abs == pytest.approx(1e-3, rel=1e-12)
+    # a fixture-scale equity gives back the fixture value: 1e-10 x 1 = 1e-10
+    assert production_tolerance(1) == FIXTURE_TOLERANCE
+    # the fixture constant is unchanged by D51
+    assert ToleranceSpec(return_abs=1e-10, cash_abs=1e-10) == FIXTURE_TOLERANCE
+
+
+@pytest.mark.parametrize(
+    "bad", [0, 0.0, -1.0, -1_000_000, float("nan"), float("inf"), -float("inf"), True, "1e6", None]
+)
+def test_production_tolerance_validates_starting_equity(bad: Any) -> None:
+    with pytest.raises(ValueError, match="starting_equity"):
+        production_tolerance(bad)
+
+
+def test_b19_evidence_scenario_passes_under_production_tolerance() -> None:
+    """10,000,000 cash, 250 sessions, 5 assets, monthly rebalance: float noise is below 1e-3 USD."""
+    scenario = reviewer_scenario()
+    assert scenario.starting_cash == 10_000_000
+    assert len(scenario.sessions) == 250
+    assert len(scenario.assets) == 5
+    tolerance = production_tolerance(float(scenario.starting_cash))
+    vec = run_vector(scenario, tolerance=tolerance)  # no LedgerIdentityError
+    worst_usd = float(np.nanmax(np.abs(vec.ledger_residual)))
+    assert 0.0 < worst_usd <= tolerance.cash_abs  # real noise (about 2e-9), far below 1e-3
+    assert worst_usd > FIXTURE_TOLERANCE.cash_abs  # which is why the fixture value cannot be used
+    worst_return = float(np.nanmax(np.abs(vec.ledger_residual) / vec.previous_equity))
+    assert worst_return <= tolerance.return_abs
+
+
+def _inject_residual(monkeypatch: pytest.MonkeyPatch, session: str, amount: float) -> None:
+    """Add ``amount`` USD to the price P&L of one session so the ledger residual moves by it."""
+    import aiquant.engine.vector_engine as vector_module
+
+    real = vector_module.check_ledger_identity
+
+    def shifted(**kwargs: Any) -> float:
+        if kwargs["context"] == session:
+            kwargs["price_pnl"] = kwargs["price_pnl"] + amount
+        return float(real(**kwargs))
+
+    monkeypatch.setattr(vector_module, "check_ledger_identity", shifted)
+
+
+def test_a_residual_above_one_e_minus_ten_of_equity_raises_under_production_tolerance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D51: a breach raises and stops the run; a residual just inside the bound passes."""
+    scenario = reviewer_scenario()
+    tolerance = production_tolerance(float(scenario.starting_cash))  # 1e-3 USD at 1e7
+    day = scenario.session_dates[100]
+    # injected 1.5e-4 USD = 0.15 x the cash bound (real noise is about 1e-9): inside, passes
+    _inject_residual(monkeypatch, day, 0.15 * tolerance.cash_abs)
+    run_vector(scenario, tolerance=tolerance)
+    monkeypatch.undo()
+    # injected 2 x the cash bound (> 1e-10 x equity): raises, naming the session
+    _inject_residual(monkeypatch, day, 2 * tolerance.cash_abs)
+    with pytest.raises(LedgerIdentityError, match=f"ledger identity failed at {day}"):
+        run_vector(scenario, tolerance=tolerance)
+    # no silent pass: the same injected run under a tolerance of 4 x the bound passes, which
+    # shows the raise comes from the production bound and not from some other check
+    run_vector(scenario, tolerance=ToleranceSpec(return_abs=1e-9, cash_abs=4 * tolerance.cash_abs))
 
 
 def test_return_scale_tolerance_binds_independently() -> None:

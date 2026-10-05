@@ -196,6 +196,9 @@ size (they are sized from the same `E_pre`). Returns use the shares actually hel
 `unfilled` (quote exists; the input `fill_overrides` says no fill; all-or-nothing, no partial fills, U8) and `blocked` (no quote, C10).
 The reason code used for a venue non-fill is `no_trade` (the nearest member of the [G p.7] list). There is no automatic retry. Only the targets of the next decision matter.
 
+
+**v1.2 amendment (decision D52, user sign-off 2026-10-05):** a labelled scenario must satisfy its label at EVERY target, in exact arithmetic: `FUNDED_RESEARCH_PORTFOLIO` gross 1 and net 0, `ECONOMIC_FACTOR_SPREAD` gross 2 AND net 0; a flat (all-zero) target inside a labelled scenario is rejected (`PORTFOLIO_LABEL_EXPOSURE_MISMATCH`); an end-of-sample liquidation is reported separately. No v1 fixture value changes (fixtures 09 and 10 satisfy the rule).
+
 ## C14 Funded research portfolio
 
 Mandated [G p.9]: allocate +0.5 and -0.5 of starting equity to the two legs: gross exposure 1, about zero net exposure. Return contribution
