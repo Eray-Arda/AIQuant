@@ -31,8 +31,16 @@ class FactorErrorCode(StrEnum):
     EXACT_PATH_REQUIRED = "EXACT_PATH_REQUIRED"
     #: D54: the WP8 gate (pre-exclusions, or the explicit synthetic-only sentinel) is mandatory.
     WP8_GATE_REQUIRED = "WP8_GATE_REQUIRED"
+    #: D54 (review M1): the gate's decision date is not the formation session of the call.
+    WP8_GATE_DATE_MISMATCH = "WP8_GATE_DATE_MISMATCH"
+    #: D54 (review M1): the universe of the call is not the universe U the gate vouches for.
+    WP8_GATE_UNIVERSE_MISMATCH = "WP8_GATE_UNIVERSE_MISMATCH"
     #: D55: a headline return was read although a terminal exposure is unresolved.
     UNRESOLVED_TERMINAL_EXPOSURE = "UNRESOLVED_TERMINAL_EXPOSURE"
+    #: Review m6: a terminal event's effective date lies outside the holding month.
+    TERMINAL_EVENT_OUTSIDE_HOLDING_MONTH = "TERMINAL_EVENT_OUTSIDE_HOLDING_MONTH"
+    #: D68: a stale mark's last valid session lies after the holding month or before the formation.
+    STALE_MARK_OUTSIDE_WINDOW = "STALE_MARK_OUTSIDE_WINDOW"
     #: WP10 P-L8: ``max_gap_sessions`` has no default; ``None`` is rejected before any signal.
     MAX_GAP_SESSIONS_NOT_SPECIFIED = "MAX_GAP_SESSIONS_NOT_SPECIFIED"
     #: WP10 U-L2 (undecided): a resolved terminal event on or before the formation close.

@@ -56,7 +56,7 @@ from aiquant.factors.lowvol import (
     lowvol_window,
 )
 from aiquant.factors.months import formation_session, month_end_session, month_ordinal
-from aiquant.factors.portfolios import NO_WP8_SCREENS_SYNTHETIC_ONLY, PortfolioLabel
+from aiquant.factors.portfolios import PortfolioLabel, Wp8Gate
 from aiquant.factors.tr_index import PriceBasis
 from aiquant.storage.reasons import MissingReason
 
@@ -762,7 +762,7 @@ def form05(results: list[LowVolResult], order: str) -> LowVolFormation:
         ordered,
         FORMATION_MONTH["F1"],
         max_gap_sessions=FROZEN_GAP,
-        pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+        synthetic=True,
     )
 
 
@@ -875,13 +875,50 @@ def test_05_availability_cases(fx05: dict[str, Any]) -> None:
     assert expected["weights"] is None
     assert worse.signal_exclusions_by_reason[MissingReason.NO_TRADE] == 2  # S102 and S050
     with pytest.raises(FactorError) as excinfo:  # no target is invented (U1)
-        worse.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO)
+        worse.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO, synthetic=True)
     assert excinfo.value.code is FactorErrorCode.REBALANCE_UNAVAILABLE
+
+
+def test_05_a_wp8_gate_changes_nothing_but_the_record(fx05: dict[str, Any]) -> None:
+    """D54 (review M1, m5): the production gate (an empty one: the screens were applied and nothing
+    failed) gives the fixture's legs, records the spec hash it was given, and a gate of another
+    date or universe is refused; the synthetic formation differs only in the record."""
+    results = results_for(fx05)
+    by_id = {r.security_id: r for r in results}
+    ids = sorted(by_id)
+    spec_hash = hashlib.sha256(b"calibration spec stand-in for the WP10 fixture tests").hexdigest()
+    month = FORMATION_MONTH["F1"]
+    gate = Wp8Gate(F1, tuple(ids), {}, spec_hash)
+    gated = form_lowvol_portfolio_from_results(
+        [by_id[n] for n in ids], ids, month, max_gap_sessions=FROZEN_GAP, gate=gate
+    )
+    synthetic = form05(results, "ascending")
+    assert gated.rebalance.ranking == synthetic.rebalance.ranking
+    assert gated.rebalance.winners == synthetic.rebalance.winners
+    assert (gated.wp8_screens_applied, gated.calibration_spec_sha256) == (True, spec_hash)
+    assert (synthetic.wp8_screens_applied, synthetic.calibration_spec_sha256) == (False, None)
+    frozen = gated.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO)  # no synthetic flag needed
+    assert frozen.calibration_spec_sha256 == spec_hash
+    with pytest.raises(FactorError) as screened_only:  # the synthetic one needs the flag again
+        synthetic.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO)
+    assert screened_only.value.code is FactorErrorCode.WP8_GATE_REQUIRED
+    wrong_day = Wp8Gate(date(2024, 2, 29), tuple(ids), {}, spec_hash)
+    with pytest.raises(FactorError) as caught:
+        form_lowvol_portfolio_from_results(
+            [by_id[n] for n in ids], ids, month, max_gap_sessions=FROZEN_GAP, gate=wrong_day
+        )
+    assert caught.value.code is FactorErrorCode.WP8_GATE_DATE_MISMATCH
+    wrong_universe = Wp8Gate(F1, tuple(ids[:-1]), {}, spec_hash)
+    with pytest.raises(FactorError) as caught2:
+        form_lowvol_portfolio_from_results(
+            [by_id[n] for n in ids], ids, month, max_gap_sessions=FROZEN_GAP, gate=wrong_universe
+        )
+    assert caught2.value.code is FactorErrorCode.WP8_GATE_UNIVERSE_MISMATCH
 
 
 def test_05_frozen_targets_of_the_available_formation(fx05: dict[str, Any]) -> None:
     outcome = form05(results_for(fx05), "ascending")
-    frozen = outcome.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO)
+    frozen = outcome.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO, synthetic=True)
     assert frozen.decision_date == F1
     assert frozen.holding_month == FORMATION_MONTH["F1"] + 1
     assert fx05["formation"]["holding_month"] == "2024-02" == outcome.month_label()

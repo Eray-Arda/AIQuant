@@ -32,7 +32,6 @@ from aiquant.factors.lowvol import (
     exact_close_observation,
     form_lowvol_portfolio,
 )
-from aiquant.factors.portfolios import NO_WP8_SCREENS_SYNTHETIC_ONLY
 from aiquant.factors.tr_index import PriceBasis, VendorVerification
 from aiquant.storage.reasons import MissingReason
 
@@ -77,7 +76,7 @@ def test_max_gap_keyword_cannot_be_omitted() -> None:
         compute_lowvol("X", clean(), F1, price_basis=W.BASIS)  # type: ignore[call-arg]
     with pytest.raises(TypeError, match="max_gap_sessions"):
         form_lowvol_portfolio(  # type: ignore[call-arg]
-            {}, [], W.FM, price_basis=W.BASIS, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
+            {}, [], W.FM, price_basis=W.BASIS, synthetic=True
         )
 
 
@@ -96,7 +95,7 @@ def test_max_gap_none_is_rejected_by_the_portfolio_even_for_an_empty_universe() 
             W.FM,
             max_gap_sessions=None,
             price_basis=W.BASIS,
-            pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+            synthetic=True,
         )
     assert code_of(excinfo) is FactorErrorCode.MAX_GAP_SESSIONS_NOT_SPECIFIED
 
@@ -239,7 +238,7 @@ def test_a_free_string_basis_is_never_accepted() -> None:
             W.FM,
             max_gap_sessions=5,
             price_basis="split_adjusted",  # type: ignore[arg-type]
-            pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+            synthetic=True,
         )
     assert code_of(excinfo) is FactorErrorCode.UNSUPPORTED_PRICE_BASIS
 

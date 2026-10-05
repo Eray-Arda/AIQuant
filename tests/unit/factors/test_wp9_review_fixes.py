@@ -12,7 +12,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
@@ -34,11 +36,11 @@ from aiquant.factors.momentum import (
 )
 from aiquant.factors.months import month_end_session, month_ordinal
 from aiquant.factors.portfolios import (
-    NO_WP8_SCREENS_SYNTHETIC_ONLY,
     ExclusionRecord,
     PortfolioLabel,
     PreExclusionReason,
     UnavailableDetail,
+    Wp8Gate,
     freeze_targets,
 )
 from aiquant.factors.tr_index import MonthEndObservation, PriceBasis, build_month_end_tr_index
@@ -46,7 +48,6 @@ from aiquant.storage.reasons import MissingReason
 
 F = month_ordinal(2024, 1)
 TR_MONTHS = signal_window(F).tr_months
-GATE = NO_WP8_SCREENS_SYNTHETIC_ONLY
 
 
 def fr(x: int, y: int = 1) -> Fraction:
@@ -186,7 +187,7 @@ def test_tie_straddling_the_leg_boundary_follows_d33_on_the_production_path() ->
     world = _tie_world()
     vendor = _vendor_histories(world)
     exact_histories = {name: exact_history(h) for name, h in vendor.items()}
-    formation = form_momentum_portfolio(exact_histories, sorted(world), F, pre_excluded=GATE)
+    formation = form_momentum_portfolio(exact_histories, sorted(world), F, synthetic=True)
 
     # (1) the analytic ties are exact ties on the exact path
     by_id = {s.security_id: s.signal for s in formation.signals}
@@ -229,12 +230,12 @@ def test_tie_world_is_permutation_invariant_and_both_labels_freeze() -> None:
     world = _tie_world()
     histories = {name: exact_history(h) for name, h in _vendor_histories(world).items()}
     ids = sorted(world)
-    a = form_momentum_portfolio(histories, ids, F, pre_excluded=GATE)
+    a = form_momentum_portfolio(histories, ids, F, synthetic=True)
     b = form_momentum_portfolio(
-        dict(reversed(list(histories.items()))), list(reversed(ids)), F, pre_excluded=GATE
+        dict(reversed(list(histories.items()))), list(reversed(ids)), F, synthetic=True
     )
     assert a == b
-    funded = a.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO)
+    funded = a.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO, synthetic=True)
     assert funded.weights["A1"] == fr(1, 40)
     assert "A3" not in funded.weights
     assert funded.weights["B3"] == fr(-1, 40)
@@ -260,10 +261,23 @@ def screened(reason: PreExclusionReason = PreExclusionReason.PRICE_BELOW_MIN) ->
     return ExclusionRecord(reason)
 
 
+#: A stand-in for the canonical SHA-256 of the frozen calibration spec (the runner supplies it).
+SPEC_SHA = hashlib.sha256(b"calibration spec stand-in for the WP9 review-fix tests").hexdigest()
+
+
+def gate_for(
+    histories: Mapping[str, Any],
+    screens: Mapping[str, ExclusionRecord] | None = None,
+    session: date = date(2024, 1, 31),
+) -> Wp8Gate:
+    """A WP8 gate for the universe ``histories`` evaluated at ``session`` (default: F's close)."""
+    return Wp8Gate(session, tuple(histories), dict(screens or {}), SPEC_SHA)
+
+
 def test_a_screened_name_with_a_valid_signal_never_enters_ranking_or_legs() -> None:
     histories = synthetic(105)  # S105 has the highest signal 105/1000 and a valid history
     formation = form_momentum_portfolio(
-        histories, sorted(histories), F, pre_excluded={"S105": screened()}
+        histories, sorted(histories), F, gate=gate_for(histories, {"S105": screened()})
     )
     rebalance = formation.rebalance
     assert "S105" not in {r.id for r in rebalance.ranking}
@@ -280,7 +294,7 @@ def test_a_screened_name_with_a_valid_signal_never_enters_ranking_or_legs() -> N
     assert (excluded.security_id, excluded.reason) == ("S105", PreExclusionReason.PRICE_BELOW_MIN)
     assert formation.screen_exclusions == (excluded,)
     assert formation.signal_exclusions == ()
-    unscreened = form_momentum_portfolio(histories, sorted(histories), F, pre_excluded=GATE)
+    unscreened = form_momentum_portfolio(histories, sorted(histories), F, synthetic=True)
     assert unscreened.rebalance.winners is not None
     assert unscreened.rebalance.winners[0] == "S105"
     assert unscreened.fraction_excluded == 0
@@ -304,7 +318,9 @@ def test_screen_and_history_exclusions_are_listed_together_with_a_breakdown_that
         "S070": screened(PreExclusionReason.DOLLAR_VOLUME_BELOW_MIN),
         "S002": screened(PreExclusionReason.PRICE_BAND_STRADDLES_5USD),  # screen wins over history
     }
-    formation = form_momentum_portfolio(histories, sorted(histories), F, pre_excluded=pre)
+    formation = form_momentum_portfolio(
+        histories, sorted(histories), F, gate=gate_for(histories, pre)
+    )
     assert formation.eligible_count == 107 - 4 - 2  # S001 and S003 lack a signal
     # S002 is screened (not a history exclusion): history exclusions are S001 and S003 only
     assert formation.signal_exclusions_by_reason == {
@@ -336,7 +352,9 @@ def test_the_100_20_rule_uses_the_per_factor_eligible_count_not_the_post_screen_
     """103 names, 2 screened (post-screen 101), 2 more without a signal: N = 99 -> unavailable."""
     histories = synthetic(103, {"S001": MissingReason.NO_TRADE, "S002": MissingReason.NO_TRADE})
     pre = {"S100": screened(), "S101": screened(PreExclusionReason.DOLLAR_VOLUME_BELOW_MIN)}
-    formation = form_momentum_portfolio(histories, sorted(histories), F, pre_excluded=pre)
+    formation = form_momentum_portfolio(
+        histories, sorted(histories), F, gate=gate_for(histories, pre)
+    )
     assert formation.post_screen_count == 101  # >= 100, yet the rule does not use it
     assert formation.eligible_count == 99
     assert not formation.rebalance.available
@@ -350,35 +368,55 @@ def test_the_100_20_rule_uses_the_per_factor_eligible_count_not_the_post_screen_
 
 def test_the_gate_is_mandatory_and_pre_exclusions_must_belong_to_the_universe() -> None:
     histories = synthetic(100)
-    with pytest.raises(TypeError):
-        form_momentum_portfolio(histories, sorted(histories), F)  # type: ignore[call-arg]
-    for missing in (None, "none", [], 0):
+    with pytest.raises(FactorError) as neither:  # no gate and no synthetic=True
+        form_momentum_portfolio(histories, sorted(histories), F)
+    assert neither.value.code is FactorErrorCode.WP8_GATE_REQUIRED
+    for missing in (None, "none", [], 0, {}, {"S001": screened()}):  # {} is NOT a gate (M1)
         with pytest.raises(FactorError) as caught:
             form_momentum_portfolio(
                 histories,
                 sorted(histories),
                 F,
-                pre_excluded=missing,  # type: ignore[arg-type]
+                gate=missing,  # type: ignore[arg-type]
             )
         assert caught.value.code is FactorErrorCode.WP8_GATE_REQUIRED
-    with pytest.raises(FactorError) as outside:
-        form_momentum_portfolio(
-            histories, sorted(histories), F, pre_excluded={"NOT_IN_U": screened()}
-        )
+    with pytest.raises(FactorError) as outside:  # refused when the gate is built (D54)
+        gate_for(histories, {"NOT_IN_U": screened()})
     assert outside.value.code is FactorErrorCode.SCHEMA_ERROR
     assert "NOT_IN_U" in str(outside.value)
-    done = form_momentum_portfolio(histories, sorted(histories), F, pre_excluded={})
+    done = form_momentum_portfolio(histories, sorted(histories), F, gate=gate_for(histories))
     assert done.rebalance.wp8_screens_applied is True
+    assert done.wp8_screens_applied is True
+    assert done.calibration_spec_sha256 == SPEC_SHA  # the hash the gate carried
+    assert done.rebalance.wp8_decision_date == date(2024, 1, 31)
+
+
+def test_the_gate_must_be_of_the_formation_session_and_of_the_universe() -> None:
+    histories = synthetic(100)
+    ids = sorted(histories)
+    wrong_day = gate_for(histories, session=date(2024, 2, 29))
+    with pytest.raises(FactorError) as day:
+        form_momentum_portfolio(histories, ids, F, gate=wrong_day)
+    assert day.value.code is FactorErrorCode.WP8_GATE_DATE_MISMATCH
+    with pytest.raises(FactorError) as universe:
+        form_momentum_portfolio(histories, ids[:-1], F, gate=gate_for(histories))
+    assert universe.value.code is FactorErrorCode.WP8_GATE_UNIVERSE_MISMATCH
+    with pytest.raises(FactorError) as universe2:
+        form_momentum_portfolio(histories, [*ids, "S999"], F, gate=gate_for(histories))
+    assert universe2.value.code is FactorErrorCode.WP8_GATE_UNIVERSE_MISMATCH
+    with pytest.raises(FactorError) as both:
+        form_momentum_portfolio(histories, ids, F, gate=gate_for(histories), synthetic=True)
+    assert both.value.code is FactorErrorCode.WP8_GATE_REQUIRED
 
 
 def test_screened_names_are_not_read_so_their_history_cannot_break_the_formation() -> None:
     histories = synthetic(100)
     histories["S001"] = dict.fromkeys(TR_MONTHS, 100.0)  # float64: would be refused if read
     with pytest.raises(FactorError) as caught:
-        form_momentum_portfolio(histories, sorted(histories), F, pre_excluded={})
+        form_momentum_portfolio(histories, sorted(histories), F, gate=gate_for(histories))
     assert caught.value.code is FactorErrorCode.EXACT_PATH_REQUIRED
     formation = form_momentum_portfolio(
-        histories, sorted(histories), F, pre_excluded={"S001": screened()}
+        histories, sorted(histories), F, gate=gate_for(histories, {"S001": screened()})
     )
     assert formation.eligible_count == 99
     assert formation.fraction_excluded == fr(1, 100)
@@ -388,7 +426,7 @@ def test_float_histories_after_the_formation_month_are_not_read() -> None:
     """No look-ahead also for the exact-path check: only months <= f are scanned."""
     histories = synthetic(100)
     histories["S001"][F + 1] = 1.0  # a float in the future is never read
-    formation = form_momentum_portfolio(histories, sorted(histories), F, pre_excluded=GATE)
+    formation = form_momentum_portfolio(histories, sorted(histories), F, synthetic=True)
     assert formation.eligible_count == 100
 
 
@@ -398,23 +436,25 @@ def test_float_histories_after_the_formation_month_are_not_read() -> None:
 def test_freeze_uses_the_formations_own_month() -> None:
     histories = synthetic(100)
     formation: MomentumFormation = form_momentum_portfolio(
-        histories, sorted(histories), F, pre_excluded=GATE
+        histories, sorted(histories), F, synthetic=True
     )
     for label in PortfolioLabel:
-        frozen = formation.freeze(label)
-        assert frozen == freeze_targets(formation.rebalance, formation_month=F, label=label)
+        frozen = formation.freeze(label, synthetic=True)
+        assert frozen == freeze_targets(
+            formation.rebalance, formation_month=F, label=label, synthetic=True
+        )
         assert frozen.decision_date == date(2024, 1, 31)
         assert (frozen.formation_month, frozen.holding_month) == (F, F + 1)
-    assert formation.freeze("FUNDED_RESEARCH_PORTFOLIO").portfolio_label is (
+    assert formation.freeze("FUNDED_RESEARCH_PORTFOLIO", synthetic=True).portfolio_label is (
         PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO
     )
     with pytest.raises(FactorError) as unknown:
-        formation.freeze("nope")
+        formation.freeze("nope", synthetic=True)
     assert unknown.value.code is FactorErrorCode.UNKNOWN_PORTFOLIO_LABEL
     small = synthetic(50)
-    unavailable = form_momentum_portfolio(small, sorted(small), F, pre_excluded=GATE)
+    unavailable = form_momentum_portfolio(small, sorted(small), F, synthetic=True)
     with pytest.raises(FactorError) as caught:
-        unavailable.freeze(PortfolioLabel.ECONOMIC_FACTOR_SPREAD)
+        unavailable.freeze(PortfolioLabel.ECONOMIC_FACTOR_SPREAD, synthetic=True)
     assert caught.value.code is FactorErrorCode.REBALANCE_UNAVAILABLE
 
 

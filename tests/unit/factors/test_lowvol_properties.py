@@ -33,7 +33,7 @@ from aiquant.factors.lowvol import (
     form_lowvol_portfolio,
     sample_variance_exact,
 )
-from aiquant.factors.portfolios import NO_WP8_SCREENS_SYNTHETIC_ONLY, LegName
+from aiquant.factors.portfolios import LegName
 from aiquant.storage.reasons import MissingReason
 
 
@@ -392,7 +392,7 @@ def test_form_is_a_pure_function_of_its_inputs() -> None:
         FM,
         max_gap_sessions=5,
         price_basis=W.BASIS,
-        pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+        synthetic=True,
         terminal_events_by_id=world.terminal_events,
     )
     second = W.form(world)

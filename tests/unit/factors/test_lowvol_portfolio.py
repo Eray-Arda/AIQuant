@@ -7,6 +7,8 @@ deliberately unrelated to ``k``). Exact-tie names are built from rotations of on
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import importlib.util
 import math
 import random
@@ -35,15 +37,17 @@ from aiquant.factors.lowvol import (
     compute_lowvol,
     form_lowvol_portfolio,
     form_lowvol_portfolio_from_results,
+    lowvol_window,
 )
+from aiquant.factors.months import month_end_session
 from aiquant.factors.portfolios import (
-    NO_WP8_SCREENS_SYNTHETIC_ONLY,
     ExclusionRecord,
     LegName,
     PortfolioLabel,
     PreExclusionReason,
     RebalanceStatus,
     UnavailableDetail,
+    Wp8Gate,
 )
 from aiquant.factors.tr_index import PriceBasis, VendorVerification
 from aiquant.storage.reasons import MissingReason
@@ -66,6 +70,16 @@ FM: int = W.FM
 GAP = W.MAX_GAP_D37
 
 Observations = dict[date, CloseObservation]
+
+#: A stand-in for the canonical SHA-256 of the frozen calibration spec (the runner supplies it).
+SPEC_SHA = hashlib.sha256(b"calibration spec stand-in for the WP10 portfolio tests").hexdigest()
+
+
+def gate_of(
+    ids: list[str], screens: Mapping[str, ExclusionRecord] | None = None, session: date = F1
+) -> Wp8Gate:
+    """A WP8 gate for ``ids`` evaluated at ``session`` (default: the formation close F1)."""
+    return Wp8Gate(session, tuple(ids), dict(screens or {}), SPEC_SHA)
 
 
 class Forbidden(Mapping[date, CloseObservation]):
@@ -125,18 +139,25 @@ def form(
     ids: list[str] | None = None,
     *,
     month: int = FM,
-    pre_excluded: Any = NO_WP8_SCREENS_SYNTHETIC_ONLY,
+    screens: Mapping[str, ExclusionRecord] | None = None,
     events: Mapping[str, list[TerminalEventRecord]] | None = EVENTS,
     gap: int = GAP,
 ) -> LowVolFormation:
+    """Synthetic formation (``synthetic=True``) or, with ``screens``, a gated one (D54)."""
+    universe = list(observations) if ids is None else ids
+    gate_args: dict[str, Any] = (
+        {"synthetic": True}
+        if screens is None
+        else {"gate": gate_of(universe, screens, month_end_session(month))}
+    )
     return form_lowvol_portfolio(
         observations,
-        list(observations) if ids is None else ids,
+        universe,
         month,
         max_gap_sessions=gap,
         price_basis=W.BASIS,
-        pre_excluded=pre_excluded,
         terminal_events_by_id=events,
+        **gate_args,
     )
 
 
@@ -156,7 +177,9 @@ def test_formation_dates_and_counts(formation: LowVolFormation) -> None:
     assert formation.post_screen_count == 103
     assert formation.eligible_count == 100
     assert formation.fraction_excluded == Fraction(3, 103)
-    assert formation.rebalance.wp8_screens_applied is False  # the synthetic sentinel is recorded
+    assert formation.rebalance.wp8_screens_applied is False  # synthetic=True is recorded
+    assert formation.wp8_screens_applied is False
+    assert formation.calibration_spec_sha256 is None  # no gate, no hash
 
 
 def test_ranking_is_variance_ascending_so_low_risk_is_the_long_leg(
@@ -228,17 +251,17 @@ def test_results_are_ascending_by_id_and_cover_the_universe(formation: LowVolFor
 
 
 def test_freeze_uses_the_formations_own_month(formation: LowVolFormation) -> None:
-    frozen = formation.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO)
+    frozen = formation.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO, synthetic=True)
     assert frozen.decision_date == F1
     assert frozen.formation_month == FM
     assert frozen.holding_month == FM + 1
     assert frozen.path.value == "NEXT_OPEN_EXECUTION"
     assert sum(w for w in frozen.weights.values() if w > 0) == Fraction(1, 2)
-    economic = formation.freeze("ECONOMIC_FACTOR_SPREAD")
+    economic = formation.freeze("ECONOMIC_FACTOR_SPREAD", synthetic=True)
     assert sum(w for w in economic.weights.values() if w > 0) == 1
     assert economic.portfolio_label is PortfolioLabel.ECONOMIC_FACTOR_SPREAD
     with pytest.raises(FactorError) as excinfo:
-        formation.freeze("NOT_A_LABEL")
+        formation.freeze("NOT_A_LABEL", synthetic=True)
     assert excinfo.value.code is FactorErrorCode.UNKNOWN_PORTFOLIO_LABEL
 
 
@@ -278,7 +301,7 @@ def test_n_99_is_unavailable_and_the_sample_is_not_filled(world: dict[str, Obser
     assert (rebalance.winners, rebalance.losers) == (None, None)
     assert rebalance.ranking == ()
     with pytest.raises(FactorError) as excinfo:
-        outcome.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO)
+        outcome.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO, synthetic=True)
     assert excinfo.value.code is FactorErrorCode.REBALANCE_UNAVAILABLE
 
 
@@ -321,28 +344,91 @@ def test_observations_of_ids_outside_the_universe_are_ignored(
 # --------------------------------------------------------------------------- the WP8 gate
 
 
-def test_pre_excluded_is_a_mandatory_keyword(world: dict[str, Observations]) -> None:
+def test_the_gate_is_mandatory_without_synthetic_true(world: dict[str, Observations]) -> None:
     with pytest.raises(TypeError, match="pre_excluded"):
         form_lowvol_portfolio(  # type: ignore[call-arg]
-            world, list(world), FM, max_gap_sessions=GAP, price_basis=W.BASIS
+            world, list(world), FM, max_gap_sessions=GAP, price_basis=W.BASIS, pre_excluded={}
         )
-
-
-@pytest.mark.parametrize("bad", [None, [], "no", 3, {"S001"}])
-def test_pre_excluded_of_the_wrong_kind_is_the_gate_error(
-    world: dict[str, Observations], bad: Any
-) -> None:
     with pytest.raises(FactorError) as excinfo:
-        form(world, pre_excluded=bad)
+        form_lowvol_portfolio(world, list(world), FM, max_gap_sessions=GAP, price_basis=W.BASIS)
     assert excinfo.value.code is FactorErrorCode.WP8_GATE_REQUIRED
 
 
-def test_an_empty_mapping_states_that_the_screens_were_applied(
+@pytest.mark.parametrize("bad", [None, {}, [], "no", 3, {"S001"}, {"S001": "x"}])
+def test_a_gate_of_the_wrong_kind_is_the_gate_error(
+    world: dict[str, Observations], bad: Any
+) -> None:
+    """``{}`` and a plain mapping are NOT gates any more (review M1)."""
+    with pytest.raises(FactorError) as excinfo:
+        form_lowvol_portfolio(
+            world, list(world), FM, max_gap_sessions=GAP, price_basis=W.BASIS, gate=bad
+        )
+    assert excinfo.value.code is FactorErrorCode.WP8_GATE_REQUIRED
+
+
+def test_a_gate_and_synthetic_true_together_are_refused(world: dict[str, Observations]) -> None:
+    with pytest.raises(FactorError) as excinfo:
+        form_lowvol_portfolio(
+            world,
+            list(world),
+            FM,
+            max_gap_sessions=GAP,
+            price_basis=W.BASIS,
+            gate=gate_of(list(world)),
+            synthetic=True,
+        )
+    assert excinfo.value.code is FactorErrorCode.WP8_GATE_REQUIRED
+    with pytest.raises(FactorError) as excinfo2:
+        form_lowvol_portfolio(
+            world,
+            list(world),
+            FM,
+            max_gap_sessions=GAP,
+            price_basis=W.BASIS,
+            synthetic=1,  # type: ignore[arg-type]
+        )
+    assert excinfo2.value.code is FactorErrorCode.SCHEMA_ERROR
+
+
+def test_an_empty_gate_states_that_the_screens_were_applied_and_records_the_spec_hash(
     world: dict[str, Observations],
 ) -> None:
-    outcome = form(world, pre_excluded={})
+    outcome = form(world, screens={})
     assert outcome.rebalance.wp8_screens_applied is True
+    assert outcome.wp8_screens_applied is True
+    assert outcome.calibration_spec_sha256 == SPEC_SHA  # review m5: the hash passed in the gate
+    assert outcome.rebalance.wp8_decision_date == F1
     assert outcome.rebalance.ranking == form(world).rebalance.ranking
+    assert outcome.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO).calibration_spec_sha256 == (
+        SPEC_SHA
+    )
+
+
+def test_a_gate_of_another_date_is_a_typed_error(world: dict[str, Observations]) -> None:
+    other_day = gate_of(list(world), session=date(2024, 2, 29))
+    with pytest.raises(FactorError) as excinfo:
+        form_lowvol_portfolio(
+            world, list(world), FM, max_gap_sessions=GAP, price_basis=W.BASIS, gate=other_day
+        )
+    assert excinfo.value.code is FactorErrorCode.WP8_GATE_DATE_MISMATCH
+    with pytest.raises(FactorError) as excinfo2:  # the same through the results API
+        from_results([], [], gate=gate_of([], session=date(2024, 2, 29)))
+    assert excinfo2.value.code is FactorErrorCode.WP8_GATE_DATE_MISMATCH
+
+
+def test_a_gate_for_another_universe_is_a_typed_error(world: dict[str, Observations]) -> None:
+    ids = list(world)
+    smaller = gate_of(ids[:-1])
+    with pytest.raises(FactorError) as excinfo:
+        form_lowvol_portfolio(
+            world, ids, FM, max_gap_sessions=GAP, price_basis=W.BASIS, gate=smaller
+        )
+    assert excinfo.value.code is FactorErrorCode.WP8_GATE_UNIVERSE_MISMATCH
+    with pytest.raises(FactorError) as excinfo2:
+        form_lowvol_portfolio(
+            world, [*ids, "EXTRA"], FM, max_gap_sessions=GAP, price_basis=W.BASIS, gate=gate_of(ids)
+        )
+    assert excinfo2.value.code is FactorErrorCode.WP8_GATE_UNIVERSE_MISMATCH
 
 
 def test_screened_names_count_in_u_are_never_ranked_and_never_read(
@@ -351,7 +437,7 @@ def test_screened_names_count_in_u_are_never_ranked_and_never_read(
     lowest = name_of(1)  # the lowest-variance name would be the first winner
     record = ExclusionRecord(PreExclusionReason.DOLLAR_VOLUME_BELOW_MIN)
     screened = {**world, lowest: Forbidden()}
-    outcome = form(screened, pre_excluded={lowest: record})
+    outcome = form(screened, screens={lowest: record})
     assert outcome.universe_count == 103
     assert outcome.post_screen_count == 102
     assert outcome.eligible_count == 99  # the screened name is not ranked: N drops
@@ -383,14 +469,14 @@ def test_screened_name_with_a_terminal_event_list_is_ignored(
     record = ExclusionRecord(PreExclusionReason.PRICE_BELOW_MIN)
     screened = {**world, "S101": Forbidden()}
     events = {"S101": [TerminalEventRecord(date(2024, 1, 5), Fraction(3))]}  # would raise if used
-    outcome = form(screened, pre_excluded={"S101": record}, events=events)
+    outcome = form(screened, screens={"S101": record}, events=events)
     assert [s.security_id for s in outcome.screen_exclusions] == ["S101"]
 
 
 def test_pre_exclusion_outside_the_universe_is_rejected(world: dict[str, Observations]) -> None:
     record = ExclusionRecord(PreExclusionReason.PRICE_BELOW_MIN)
-    with pytest.raises(FactorError) as excinfo:
-        form(world, pre_excluded={"NOT_IN_U": record})
+    with pytest.raises(FactorError) as excinfo:  # refused when the gate is built (D54)
+        gate_of(list(world), {"NOT_IN_U": record})
     assert excinfo.value.code is FactorErrorCode.SCHEMA_ERROR
 
 
@@ -408,7 +494,7 @@ def test_universe_may_be_a_generator(world: dict[str, Observations]) -> None:
         FM,
         max_gap_sessions=GAP,
         price_basis=W.BASIS,
-        pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+        synthetic=True,
         terminal_events_by_id=EVENTS,
     )
 
@@ -431,7 +517,7 @@ def test_a_double_counted_dividend_anywhere_rejects_the_whole_run(
             FM,
             max_gap_sessions=GAP,
             price_basis=PriceBasis.VENDOR_TOTAL_RETURN,
-            pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+            synthetic=True,
             vendor_verification=VendorVerification("verified: report wp4-x"),
         )
 
@@ -587,10 +673,9 @@ def hand_result(
 
 
 def from_results(results: list[Any], ids: list[str], **kwargs: Any) -> LowVolFormation:
-    options: dict[str, Any] = {
-        "max_gap_sessions": GAP,
-        "pre_excluded": NO_WP8_SCREENS_SYNTHETIC_ONLY,
-    }
+    options: dict[str, Any] = {"max_gap_sessions": GAP}
+    if "gate" not in kwargs and "synthetic" not in kwargs:
+        options["synthetic"] = True
     options.update(kwargs)
     return form_lowvol_portfolio_from_results(results, ids, FM, **options)
 
@@ -662,10 +747,68 @@ def test_results_api_is_strict(case: str) -> None:
     elif case == "not_a_result":
         results[1] = "B"
     else:
-        kwargs["pre_excluded"] = {"B": ExclusionRecord(PreExclusionReason.PRICE_BELOW_MIN)}
+        kwargs["gate"] = gate_of(
+            ids, {"B": ExclusionRecord(PreExclusionReason.PRICE_BELOW_MIN)}
+        )  # B is screened, so a result for B is a stray
     with pytest.raises(FactorError) as excinfo:
         from_results(results, ids, **kwargs)
     assert excinfo.value.code is FactorErrorCode.SCHEMA_ERROR
+
+
+def test_results_api_rechecks_each_results_window_against_the_calendar() -> None:
+    """Review m3: anchor and first return session must equal ``lowvol_window(session)`` (D38)."""
+    good = hand_result("B")
+    window = lowvol_window(F1)
+    assert (good.anchor_session, good.first_return_session) == (
+        window.anchor_session,
+        window.return_sessions[0],
+    )
+    from_results([hand_result("A"), good], ["A", "B"])
+    wrong_anchor = dataclasses.replace(good, anchor_session=date(2023, 1, 27))  # one session early
+    wrong_first = dataclasses.replace(good, first_return_session=date(2023, 2, 1))  # one late
+    for tampered in (wrong_anchor, wrong_first):
+        with pytest.raises(FactorError) as excinfo:
+            from_results([hand_result("A"), tampered], ["A", "B"])
+        assert excinfo.value.code is FactorErrorCode.SCHEMA_ERROR
+        assert "window" in str(excinfo.value)
+    # a result of the right window for ANOTHER month passes only for that month (F2 = 2024-02-29:
+    # anchor 2023-02-28, first return session 2023-03-01, design section 3.2)
+    f2 = dataclasses.replace(
+        good,
+        formation_session=date(2024, 2, 29),
+        anchor_session=date(2023, 2, 28),
+        first_return_session=date(2023, 3, 1),
+    )
+    form_lowvol_portfolio_from_results([f2], ["B"], FM + 1, max_gap_sessions=GAP, synthetic=True)
+    with pytest.raises(FactorError):  # the January window is not the February window
+        form_lowvol_portfolio_from_results(
+            [dataclasses.replace(f2, anchor_session=date(2023, 1, 30))],
+            ["B"],
+            FM + 1,
+            max_gap_sessions=GAP,
+            synthetic=True,
+        )
+
+
+def test_results_api_rechecks_the_statistics_of_a_stored_result() -> None:
+    """Review m3: a result altered after construction (the dataclass is frozen, but not sealed)
+    is caught again where it is ranked: variance = ssd/(n-1), ssd >= 0, mean above -1."""
+    for field, value in (
+        ("variance_sample", Fraction(9, 100)),  # no longer ssd/(n-1)
+        ("sum_squared_deviations", Fraction(-1)),  # negative sum of squares
+        ("mean_return", Fraction(-1)),  # a mean of daily total returns is above -1
+        ("mean_return", None),  # an eligible result needs its mean
+        ("valid_observation_count", 251),  # counts no longer cover the 252 slots
+    ):
+        tampered = hand_result("B")
+        object.__setattr__(tampered, field, value)
+        with pytest.raises(FactorError) as excinfo:
+            tampered.validate()
+        assert excinfo.value.code is FactorErrorCode.SCHEMA_ERROR
+        with pytest.raises(FactorError) as excinfo2:
+            from_results([hand_result("A"), tampered], ["A", "B"])
+        assert excinfo2.value.code is FactorErrorCode.SCHEMA_ERROR
+    hand_result("B").validate()  # an untouched result passes
 
 
 def test_results_api_requires_the_gap_and_the_gate() -> None:
@@ -673,8 +816,11 @@ def test_results_api_requires_the_gap_and_the_gate() -> None:
         from_results([], [], max_gap_sessions=None)
     assert excinfo.value.code is FactorErrorCode.MAX_GAP_SESSIONS_NOT_SPECIFIED
     with pytest.raises(FactorError) as excinfo:
-        from_results([], [], pre_excluded=None)
+        from_results([], [], synthetic=False)
     assert excinfo.value.code is FactorErrorCode.WP8_GATE_REQUIRED
+    with pytest.raises(FactorError) as excinfo2:
+        from_results([], [], gate={})
+    assert excinfo2.value.code is FactorErrorCode.WP8_GATE_REQUIRED
 
 
 def test_bars_and_results_apis_agree(world: dict[str, Observations]) -> None:

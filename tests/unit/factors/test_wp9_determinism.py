@@ -26,7 +26,6 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from aiquant.factors.portfolios import (
-    NO_WP8_SCREENS_SYNTHETIC_ONLY,
     PortfolioLabel,
     form_rebalance,
     freeze_targets,
@@ -137,16 +136,14 @@ def test_signal_mapping_order_never_changes_the_rebalance_or_the_targets(seed: i
     names = list(signals)
     random.Random(f"signals-{seed}").shuffle(names)
     shuffled = {name: signals[name] for name in names}
-    a = form_rebalance(signals, universe_count=len(ids), pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY)
-    b = form_rebalance(
-        shuffled, universe_count=len(ids), pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    a = form_rebalance(signals, universe_count=len(ids), synthetic=True)
+    b = form_rebalance(shuffled, universe_count=len(ids), synthetic=True)
     assert a == b
     if a.available:
         for label in PortfolioLabel:
-            assert freeze_targets(a, formation_month=F, label=label) == freeze_targets(
-                b, formation_month=F, label=label
-            )
+            assert freeze_targets(
+                a, formation_month=F, label=label, synthetic=True
+            ) == freeze_targets(b, formation_month=F, label=label, synthetic=True)
 
 
 def test_all_equal_signals_are_ordered_by_id_whatever_the_input_order() -> None:
@@ -159,7 +156,7 @@ def test_all_equal_signals_are_ordered_by_id_whatever_the_input_order() -> None:
         outcome = form_rebalance(
             dict.fromkeys(order, Fraction(1, 3)),
             universe_count=120,
-            pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+            synthetic=True,
         )
         assert [r.id for r in outcome.ranking] == names
         assert outcome.winners == tuple(names[:24])

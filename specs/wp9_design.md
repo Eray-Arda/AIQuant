@@ -143,10 +143,14 @@ carry a stable code and never swallow; no `eval`, no `float` conversion of exact
 
 ## 8. Proposed defaults (marked in docstrings)
 
+> Status note (review NIT, D56, D61): the "PROPOSED" wording below is the history of the builder deliverable. P1, P2, P6, P7, P9 were APPROVED by D56 (P8 as revised by D54), so the docstrings of `tr_index.py` and `momentum.py` no longer call them proposed. Nothing in this section is open any more; the text is kept unchanged as the record.
+
 P1 (monthly return form), P2 (no carry-forward), P6 (reason of the earliest missing month, detail `MISSING_RETURN_IN_WINDOW`), P7 (unavailable encoding), P8 (excluded fraction denominator), P9 (path labels) are PROPOSED, not signed off; every test and fixture value built on them is conditional.
 P3 (D31), P4 (D32) and P5 (D33) are approved. Nothing here is frozen into `specs/calibration_spec.yaml`.
 
 ## 9. Builder decisions not fixed by the conventions (for the decision log or overruling)
+
+> Status note (D54-D56, D63, D68): B3 is covered by the approved P-conventions of the data layer; B8 (U1) is closed by D63 (academic month MISSING, account path flat, D69); B9 (U3) is replaced by D55 (terminal events) and D68 (stale marks); B14 is replaced by D54 / D59 U10 (WP8 gate). The entries are kept as the record.
 
 - **B1** Month representation: `int` ordinal. Fixture `m` maps to `month_ordinal(2023, 1) + m - 1`.
 - **B2** A month absent from a TR history is missing with reason `unknown` (a gap in the data is never skipped, never zero, never an error that would stop a universe run).
@@ -190,7 +194,7 @@ Fixer response to the adversarial review (no BLOCKING finding). Decisions: D53, 
 
 ### 12.2 The WP8 gate (D54, review M2, S2, S6; D59 U10)
 
-- `form_rebalance(signals, *, universe_count, pre_excluded)` and `form_momentum_portfolio(histories, ids, month, *, pre_excluded)`: `pre_excluded` is MANDATORY: a mapping `{id: ExclusionRecord}` (an empty mapping means "screens applied, nothing failed"), or the named `NO_WP8_SCREENS_SYNTHETIC_ONLY` (synthetic tests and fixtures only; recorded as `wp8_screens_applied = False`). Anything else raises `WP8_GATE_REQUIRED`.
+- (Superseded by section 13.1: the mapping / sentinel is replaced by a typed `Wp8Gate` or `synthetic=True`.) `form_rebalance(signals, *, universe_count, pre_excluded)` and `form_momentum_portfolio(histories, ids, month, *, pre_excluded)`: `pre_excluded` is MANDATORY: a mapping `{id: ExclusionRecord}` (an empty mapping means "screens applied, nothing failed"), or the named `NO_WP8_SCREENS_SYNTHETIC_ONLY` (synthetic tests and fixtures only; recorded as `wp8_screens_applied = False`). Anything else raises `WP8_GATE_REQUIRED`.
 - `ExclusionRecord(reason, failing_reasons, data_level_reason)` with `PreExclusionReason` = the P-W2 screen codes (`price_below_min`, `price_unsupported_raw_close`, `price_band_straddles_5usd` (D58), `dollar_volume_window_incomplete`, `dollar_volume_below_min`); `failing_reasons` follows P-W4 (price, coverage, median; one per stage; first = primary). Base-universe failures are outside U (W03) and are not injected.
 - Semantics: screened ids count in U (`universe_count`), appear in `exclusions` (`ScreenExclusion`, merged with the momentum-history exclusions, ascending id), are never ranked whatever their signal and are not even read in `form_momentum_portfolio` (no `SignalResult`); a pre-exclusion outside U is a `SCHEMA_ERROR`. `fraction_excluded = (U - N)/U` with N the ranked names; counts published: `universe_count` (U), `post_screen_count` (U minus screen failures), `eligible_count` (N, the per-factor count, D59 U10), `signal_excluded_count`; breakdowns `screen_exclusions_by_reason` (primary reason) and `signal_exclusions_by_reason` (P6 codes) sum to U - N. The 100/20 minimum and `floor(0.2 N)` use N.
 - Builder decision B16: `U >= N + len(pre_excluded)` is enforced (a screened name is in U and not in N).
@@ -207,3 +211,34 @@ Fixer response to the adversarial review (no BLOCKING finding). Decisions: D53, 
 - MINOR 3: `MomentumFormation.freeze(label)` (own formation month); `freeze_targets` stays for WP10.
 - MINOR 4 (tests): float tolerance assertions use `abs(a - b) <= 1e-10`; `test_03_gap_open_makes_the_next_open_path_differ_from_the_academic_path` (open 102 versus formation close 100: next-open return = academic x 100/102, funded 1/1020, spread 1/510, against 1/1000 and 1/500).
 - NITs: comment on the `RAW_PRICE_BASIS` use in `tr_index.py` (the WP3 guard's name for "the series does not contain the dividend"); `month_ordinal` rejects `bool` and `float` arguments; `identity_abs_tol` is validated (`None` or a finite non-negative `float`) also for `Fraction` inputs and for an empty universe; `FrozenTargets.weights` is a read-only copy (`MappingProxyType`); `compute_universe_signals` validates the formation month even for an empty universe (tester defect; the strict xfail markers were removed).
+
+## 13. Review fixes M1-M4, m3-m6 and NITs (D54, D63, D68, D70)
+
+Fixer response to the second read-only review (no BLOCKING finding). Everything below changes `src/aiquant/factors/` and its tests only; `aiquant.engine` (the D69 account path is the separate WP3 v1.3 work package) and `aiquant.equity` are untouched.
+
+### 13.1 M1: the typed WP8 gate (D54)
+
+- `portfolios.Wp8Gate(decision_date, universe_ids, pre_exclusions, calibration_spec_sha256)` (frozen). `decision_date` is the formation session the screens were evaluated at; `universe_ids` is `U` (stored as a sorted tuple, unique non-empty strings; any collection is accepted at construction); `pre_exclusions` is `{id: ExclusionRecord}` (every id must be in `U`, stored read-only in ascending id order; an empty mapping states "screens applied, nothing failed"); `calibration_spec_sha256` is 64 lower-case hex digits (the canonical SHA-256 of the FROZEN spec, D66; the factors package never loads the spec: the runner builds the gate from the WP8 output and passes the hash it computed, so there is no import of `aiquant.equity` and no cycle). Validation errors are `SCHEMA_ERROR`.
+- Production entry points `form_rebalance`, `form_momentum_portfolio`, `form_lowvol_portfolio`, `form_lowvol_portfolio_from_results` take `gate: Wp8Gate | None = None, synthetic: bool = False` instead of `pre_excluded`. Exactly one of the two: a gate, or the explicit `synthetic=True` (synthetic tests and fixtures only). Neither, both, a mapping, `{}`, `None` without `synthetic=True`, or a non-bool `synthetic` are refused (`WP8_GATE_REQUIRED`, or `SCHEMA_ERROR` for the non-bool). The sentinel `NO_WP8_SCREENS_SYNTHETIC_ONLY` and `resolve_pre_exclusions` are removed (`resolve_gate` replaces the latter).
+- Checks with a gate: `gate.decision_date == formation session` (typed `WP8_GATE_DATE_MISMATCH`; `form_rebalance` has no month, so it takes `formation_session` and refuses a gate without it); the universe of the call equals the gate's `U` as a set (`WP8_GATE_UNIVERSE_MISMATCH`; in `form_rebalance`: `universe_count == |U|` and every ranked name in `U`).
+- Records: `RebalanceOutcome` carries `wp8_screens_applied`, `calibration_spec_sha256` and `wp8_decision_date` (consistent or `SCHEMA_ERROR`); `MomentumFormation` and `LowVolFormation` expose `wp8_screens_applied` and `calibration_spec_sha256` (review m5: the hash passed in the gate; the runner reads `max_gap_sessions` from the frozen spec); `FrozenTargets` has the required keyword-only `wp8_screens_applied` (no default) and `calibration_spec_sha256`.
+- Refusals: `freeze_targets`, `MomentumFormation.freeze`, `LowVolFormation.freeze` and the three emitters of `FrozenTargets` (`wp3_target`, `wp3_target_entry`, `wp3_inputs_fragment`; the first two were added to close a bypass) raise `WP8_GATE_REQUIRED` for an unscreened outcome unless `synthetic=True` is passed (the flag is a permission, not an assertion). `freeze_targets` also checks that a gated outcome was gated at the formation session of `formation_month` (`WP8_GATE_DATE_MISMATCH`). Builder decision B18: because the gate already fixes `U`, the old "pre-exclusion outside `U`" check moved to the construction of the gate.
+
+### 13.2 M2: WP8 screen vocabulary (D65 U8, D70)
+
+`PreExclusionReason` gains `price_split_date_uncertain` at the price stage (stage 0) of the P-W4 order: it replaces pass / fail / straddles there, later stages stay listed in `failing_reasons`, a second price-stage code is refused. Drift guard: `test_pre_exclusion_vocabulary_equals_the_codes_emitted_by_the_wp8_universe` compares the string constants `PRICE_*` / `DV_*` of `aiquant.equity.universe` (imported in the TEST only) with the enum.
+
+### 13.3 M3: stale marks (D68)
+
+`holding_period_returns(outcome, returns, *, holding_month=None, terminal_events=None, stale_marks=None)`. A leg name with a missing holding return (any reason except `terminated`, or absent) and a caller-supplied `StaleMark(last_valid_session, last_valid_close, start_close, dividends_before)` is marked at its last valid close: `r = (last_valid_close + dividends_before)/start_close - 1` (the start close is part of the mark because the return needs `P_start`, like `TerminalEvent.start_close`). The result stays resolved (a headline exists) and carries `stale_marks` (`StaleExposure`: weights, the missing reason) with `stale_mark_count`, per leg counts and the affected gross weights, to be published each month. A missing return with neither event nor mark still raises `MISSING_HOLDING_RETURN`. Contradictory evidence is a `SCHEMA_ERROR` (mark next to a valid return, next to a `terminated` return, or together with a terminal event of the same name). `last_valid_session` must lie in the holding month or at the formation (calendar-month test; when the outcome carries the gate's decision date, not before that session): `STALE_MARK_OUTSIDE_WINDOW`. Open question (not decided here): a name without a valid formation close has no start close (U4); the mark is refused for it.
+
+### 13.4 M4: academic month MISSING (D63)
+
+`UnavailableMonth(formation_month, holding_month, reason_code unknown, details)` holds no number. `academic_holding_result(outcome, returns, *, formation_month, ...)` returns it for an unavailable rebalance and the ordinary `HoldingPeriodReturns` otherwise; `holding_period_returns` keeps raising `REBALANCE_UNAVAILABLE` for direct misuse. The account path (D69) is not part of this package.
+
+### 13.5 Smaller items
+
+- m3 (WP10): `form_lowvol_portfolio_from_results` re-checks every result with `lowvol_window(session)` (anchor and first return session) and `LowVolResult.validate()` (counts, `variance = ssd/(n-1)`, `ssd >= 0`, mean above -1; the mean itself is not derivable from the other numbers).
+- m4: the docstring of `momentum._check_identity` states that the exact-path identity is a tautology (both forms read one window; a shifted window still satisfies it) and that the window is guarded by the off-by-one mutation tests of fixtures 01 and 05; `test_the_exact_path_identity_is_a_tautology_and_cannot_see_an_off_by_one_window` demonstrates it.
+- m6: a `TerminalEvent` used by a leg name must have its effective date inside the holding month (`TERMINAL_EVENT_OUTSIDE_HOLDING_MONTH`); `holding_month` is therefore required whenever events or marks are supplied.
+- NITs: the diagnostics outside the required range in `compute_signal` iterate the allowed months by range (first month of the history .. formation month) and look up only months the history lists; stale "PROPOSED DEFAULT" wording of `tr_index.py` and `momentum.py` replaced by the D56 approval (history kept in sections 8-9 of this document with status notes).

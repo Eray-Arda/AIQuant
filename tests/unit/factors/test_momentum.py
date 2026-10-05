@@ -23,7 +23,6 @@ from aiquant.factors.momentum import (
     signal_window,
 )
 from aiquant.factors.months import month_ordinal
-from aiquant.factors.portfolios import NO_WP8_SCREENS_SYNTHETIC_ONLY
 from aiquant.storage.reasons import MissingReason
 
 F = month_ordinal(2024, 1)  # formation month t-1 (close 2024-01-31); t = 2024-02
@@ -119,6 +118,78 @@ def test_months_after_the_formation_month_are_never_read() -> None:
     ):
         altered: dict[int, Any] = {**base, **future}
         assert compute_signal("X", altered, F) == reference
+
+
+def test_the_exact_path_identity_is_a_tautology_and_cannot_see_an_off_by_one_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review m4: both forms read the same (possibly wrong) window, so a window shifted by one month
+    still satisfies the identity; the window is guarded by the hand fixtures' off-by-one mutation
+    tests (fixtures 01 and 05), not by this check."""
+    levels = [100, 110, 99, 99, 108, 120, 118, 130, 125, 140, 150, 160]  # t-13 .. t-2
+    history: dict[int, Any] = dict(zip(signal_window(F).tr_months, map(fr, levels), strict=True))
+    history[F] = fr(200)  # TR_(t-1), the skipped month
+    correct = compute_signal("X", history, F)
+    assert correct.signal == fr(3, 5)
+
+    def shifted_window(formation_month: int) -> momentum.SignalWindow:
+        """The classic off-by-one: the window includes t-1 (returns t-11 .. t-1, TR t-12 .. t-1)."""
+        honest = signal_window(formation_month)
+        returns = tuple(m + 1 for m in honest.return_months)
+        return momentum.SignalWindow(
+            formation_month=honest.formation_month,
+            holding_month=honest.holding_month,
+            skipped_month=honest.skipped_month,
+            return_months=returns,
+            tr_months=(returns[0] - 1, *returns),
+        )
+
+    monkeypatch.setattr(momentum, "signal_window", shifted_window)
+    wrong = compute_signal("X", history, F)  # no SignalIdentityError: the identity still holds
+    assert wrong.signal == wrong.identity_ratio == fr(200, 110) - 1  # TR_(t-1)/TR_(t-12) - 1
+    assert wrong.signal != correct.signal  # but the signal is wrong: only the fixtures see that
+
+
+class _GuardedHistory(dict[int, Any]):
+    """A history that fails the test on any VALUE access to a month after the formation month."""
+
+    def get(self, key: int, default: Any = None) -> Any:  # type: ignore[override]
+        assert key <= F, f"month {key} lies after the formation month"
+        return super().get(key, default)
+
+    def __getitem__(self, key: int) -> Any:
+        assert key <= F, f"month {key} lies after the formation month"
+        return super().__getitem__(key)
+
+
+def test_the_diagnostic_scan_runs_over_the_allowed_months_by_range() -> None:
+    """Review NIT: the diagnostics for months outside the required range are found by iterating
+    the allowed months (first month of the history .. formation month), never a later month."""
+    history = _GuardedHistory(flat(100, 125))
+    history[F - 30] = MissingMonth(MissingReason.PRE_LISTING)  # far before the window
+    history[F - 14] = MissingMonth(MissingReason.NO_TRADE)  # just before t-13
+    history[F] = MissingMonth(MissingReason.OUTAGE)  # the skipped month t-1
+    dict.__setitem__(history, F + 1, "a later month: never looked up")
+    dict.__setitem__(history, F + 5, MissingMonth(MissingReason.OUTAGE))
+    result = compute_signal("X", history, F)
+    assert result.eligible
+    assert [(e.month, e.reason) for e in result.missing_outside_window] == [
+        (F - 30, MissingReason.PRE_LISTING),
+        (F - 14, MissingReason.NO_TRADE),
+        (F, MissingReason.OUTAGE),
+    ]
+    # holes of the history (absent months) are not listed, as before; months of the required
+    # range are never listed twice
+    assert all(e.month not in signal_window(F).tr_months for e in result.missing_outside_window)
+
+
+def test_a_history_with_only_later_months_has_no_diagnostics_and_is_excluded_as_unknown() -> None:
+    history: dict[int, Any] = {F + 1: fr(100), F + 2: fr(100)}
+    result = compute_signal("X", history, F)
+    assert not result.eligible
+    assert result.reason is MissingReason.UNKNOWN  # every required month is absent (B2)
+    assert result.missing_outside_window == ()
+    assert compute_signal("X", {}, F).missing_outside_window == ()
 
 
 @pytest.mark.parametrize("position", [0, 5, 11])
@@ -338,9 +409,7 @@ def _synthetic_universe(
 
 def test_full_pipeline_100_names_available() -> None:
     histories = _synthetic_universe(100)
-    formation = form_momentum_portfolio(
-        histories, sorted(histories), F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    formation = form_momentum_portfolio(histories, sorted(histories), F, synthetic=True)
     assert formation.formation_session.isoformat() == "2024-01-31"
     assert formation.holding_month == F + 1
     assert formation.month_label() == "2024-02"
@@ -358,9 +427,7 @@ def test_full_pipeline_100_names_available() -> None:
 
 def test_full_pipeline_exclusions_reduce_eligibility_and_block_the_rebalance() -> None:
     histories = _synthetic_universe(101, {"S050": MissingReason.NO_TRADE})
-    formation = form_momentum_portfolio(
-        histories, sorted(histories), F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    formation = form_momentum_portfolio(histories, sorted(histories), F, synthetic=True)
     assert formation.universe_count == 101
     assert formation.eligible_count == 100
     assert formation.fraction_excluded == fr(1, 101)
@@ -369,16 +436,14 @@ def test_full_pipeline_exclusions_reduce_eligibility_and_block_the_rebalance() -
     histories = _synthetic_universe(
         101, {"S050": MissingReason.NO_TRADE, "S051": MissingReason.OUTAGE}
     )
-    formation = form_momentum_portfolio(
-        histories, sorted(histories), F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    formation = form_momentum_portfolio(histories, sorted(histories), F, synthetic=True)
     assert formation.eligible_count == 99
     assert not formation.rebalance.available
     assert formation.rebalance.winners is None  # the sample is not filled
 
 
 def test_empty_universe_has_undefined_fraction_not_zero() -> None:
-    formation = form_momentum_portfolio({}, [], F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY)
+    formation = form_momentum_portfolio({}, [], F, synthetic=True)
     assert formation.universe_count == 0
     assert formation.fraction_excluded is None
     assert not formation.rebalance.available
@@ -386,6 +451,4 @@ def test_empty_universe_has_undefined_fraction_not_zero() -> None:
 
 def test_pipeline_formation_outside_the_calendar_is_refused() -> None:
     with pytest.raises(CalendarBoundsError):
-        form_momentum_portfolio(
-            {}, [], month_ordinal(2027, 1), pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-        )
+        form_momentum_portfolio({}, [], month_ordinal(2027, 1), synthetic=True)

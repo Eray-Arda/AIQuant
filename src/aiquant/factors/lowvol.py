@@ -64,10 +64,10 @@ from aiquant.factors.portfolios import (
     PortfolioLabel,
     PreExclusionReason,
     RebalanceOutcome,
-    Wp8ScreensNotApplied,
+    Wp8Gate,
     form_rebalance,
     freeze_targets,
-    resolve_pre_exclusions,
+    resolve_gate,
 )
 from aiquant.factors.tr_index import PriceBasis, VendorVerification
 from aiquant.storage.reasons import MissingReason
@@ -371,6 +371,19 @@ class LowVolResult:
     variance_sample: Fraction | None
 
     def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        """Re-run every consistency check of the result (also callable on a stored result).
+
+        Counts, gap runs, status against reason and details, and for an eligible result the
+        statistics: ``variance_sample = ssd / (n - 1)`` with ``ssd >= 0`` and a mean above ``-1``
+        (every daily total return of a positive price is above ``-1``). The mean itself cannot be
+        re-derived from the other two numbers.
+
+        Raises:
+            FactorError: ``SCHEMA_ERROR`` or ``EXACT_PATH_REQUIRED``.
+        """
         self._check_counts()
         numbers = (self.mean_return, self.sum_squared_deviations, self.variance_sample)
         require_exact(
@@ -409,9 +422,13 @@ class LowVolResult:
                 f"{self.security_id}: an eligible result needs at least {MIN_VALID_OBSERVATIONS} "
                 "valid observations and a longest gap within max_gap_sessions"
             )
-        if variance < 0 or variance != ssd / (self.valid_observation_count - 1):
+        if ssd < 0 or variance != ssd / (self.valid_observation_count - 1):
             raise _schema_error(
-                f"{self.security_id}: variance_sample must be ssd/(n-1) and not negative"
+                f"{self.security_id}: variance_sample must be ssd/(n-1) with ssd not negative"
+            )
+        if mean <= -1:
+            raise _schema_error(
+                f"{self.security_id}: the mean of daily total returns of positive prices > -1"
             )
 
     def _check_excluded(self, numbers: tuple[Fraction | None, ...]) -> None:
@@ -777,6 +794,16 @@ class LowVolFormation:
         return self.rebalance.fraction_excluded
 
     @property
+    def wp8_screens_applied(self) -> bool:
+        """False only for a ``synthetic=True`` formation (D54): publish it."""
+        return self.rebalance.wp8_screens_applied
+
+    @property
+    def calibration_spec_sha256(self) -> str | None:
+        """The calibration spec SHA-256 recorded by the gate (D66, review m5); ``None`` without."""
+        return self.rebalance.calibration_spec_sha256
+
+    @property
     def signal_exclusions(self) -> tuple[LowVolResult, ...]:
         """Names that passed the screens but have no valid signal (P-L7), with their reasons."""
         return tuple(r for r in self.results if not r.eligible)
@@ -815,29 +842,62 @@ class LowVolFormation:
         """``YYYY-MM`` of the holding month."""
         return month_label(self.holding_month)
 
-    def freeze(self, label: PortfolioLabel | str) -> FrozenTargets:
+    def freeze(self, label: PortfolioLabel | str, *, synthetic: bool = False) -> FrozenTargets:
         """Freeze the targets of ``label`` at this formation's own formation month.
 
+        An unscreened formation (``synthetic=True`` at formation) is refused unless
+        ``synthetic=True`` is passed here too (D54, review M1).
+
         Raises:
-            FactorError: ``REBALANCE_UNAVAILABLE`` (P7, U1), ``UNKNOWN_PORTFOLIO_LABEL``.
+            FactorError: ``REBALANCE_UNAVAILABLE`` (P7, U1), ``UNKNOWN_PORTFOLIO_LABEL``,
+                ``WP8_GATE_REQUIRED``.
         """
-        return freeze_targets(self.rebalance, formation_month=self.formation_month, label=label)
+        return freeze_targets(
+            self.rebalance, formation_month=self.formation_month, label=label, synthetic=synthetic
+        )
 
 
 def _split_universe(
-    universe_ids: Iterable[str],
-    pre_excluded: Mapping[str, ExclusionRecord] | Wp8ScreensNotApplied,
-) -> tuple[list[str], dict[str, ExclusionRecord], list[str]]:
-    """``(U ids, screen failures by id, unscreened ids ascending)``; failures must lie inside U."""
+    universe_ids: Iterable[str], gate: Wp8Gate | None, synthetic: bool, session: date
+) -> tuple[list[str], Wp8Gate | None, dict[str, ExclusionRecord], list[str]]:
+    """``(U ids, resolved gate, screen failures by id, unscreened ids ascending)`` (D54).
+
+    A gate must have been evaluated at ``session`` and for exactly this universe.
+    """
     ids = _validated_universe_ids(universe_ids)
-    records, _applied = resolve_pre_exclusions(pre_excluded)
-    outside = sorted(set(records) - set(ids))
-    if outside:
+    resolved = resolve_gate(gate, synthetic=synthetic)
+    records: dict[str, ExclusionRecord] = {}
+    if resolved is not None:
+        resolved.require_decision_date(session)
+        resolved.require_universe(ids)
+        records = dict(resolved.pre_exclusions)
+    return ids, resolved, records, sorted(name for name in ids if name not in records)
+
+
+def _recheck_result(result: LowVolResult, window: LowVolWindow, gap: int) -> None:
+    """Re-validate a precomputed result against this formation (review m3).
+
+    The result must have been formed at this session on exactly this window (anchor and first
+    return session equal ``lowvol_window(session)``), with this ``max_gap_sessions``, and its
+    own statistics must still be consistent (:meth:`LowVolResult.validate`).
+    """
+    if result.formation_session != window.formation_session or result.max_gap_sessions != gap:
         raise _schema_error(
-            f"pre-excluded ids must belong to the universe U (D54: screen failures stay inside "
-            f"U): {outside}"
+            f"{result.security_id}: the result was formed at {result.formation_session} with "
+            f"max_gap_sessions {result.max_gap_sessions}, this formation is "
+            f"{window.formation_session} / {gap}"
         )
-    return ids, records, sorted(name for name in ids if name not in records)
+    if (
+        result.anchor_session != window.anchor_session
+        or result.first_return_session != window.return_sessions[0]
+    ):
+        raise _schema_error(
+            f"{result.security_id}: the result's window (anchor {result.anchor_session}, first "
+            f"return session {result.first_return_session}) is not the window of "
+            f"{window.formation_session} (anchor {window.anchor_session}, first return session "
+            f"{window.return_sessions[0]}), D38"
+        )
+    result.validate()
 
 
 def form_lowvol_portfolio_from_results(
@@ -846,7 +906,8 @@ def form_lowvol_portfolio_from_results(
     formation_month: int,
     *,
     max_gap_sessions: int | None,
-    pre_excluded: Mapping[str, ExclusionRecord] | Wp8ScreensNotApplied,
+    gate: Wp8Gate | None = None,
+    synthetic: bool = False,
 ) -> LowVolFormation:
     """Rebalance from precomputed :class:`LowVolResult` s (one per unscreened universe id).
 
@@ -855,16 +916,19 @@ def form_lowvol_portfolio_from_results(
     with ties by id ascending; legs of ``floor(0.2 N)``; the 100/20 minimum applies to ``N``.
     Strict (B9): every unscreened universe id needs exactly one result with the formation session
     and ``max_gap_sessions`` of this call; results for screened ids or ids outside ``U`` raise.
+    Review m3: every result is re-checked against ``lowvol_window(formation session)`` (anchor and
+    first return session) and for statistic consistency before it is ranked.
 
     Raises:
-        FactorError: ``SCHEMA_ERROR`` (months, ids, inconsistent or missing results, a
-            pre-exclusion outside ``U``), ``MAX_GAP_SESSIONS_NOT_SPECIFIED``, ``WP8_GATE_REQUIRED``;
-            see :func:`aiquant.factors.portfolios.form_rebalance`.
+        FactorError: ``SCHEMA_ERROR`` (months, ids, inconsistent or missing results, a result of
+            another window), ``MAX_GAP_SESSIONS_NOT_SPECIFIED``, ``WP8_GATE_REQUIRED``,
+            ``WP8_GATE_DATE_MISMATCH``, ``WP8_GATE_UNIVERSE_MISMATCH``; see
+            :func:`aiquant.factors.portfolios.form_rebalance`.
         CalendarBoundsError: the formation month is outside the NYSE calendar bounds.
     """
     gap = _validated_max_gap(max_gap_sessions)
     session = month_end_formation_session(formation_month)
-    ids, records, unscreened = _split_universe(universe_ids, pre_excluded)
+    ids, resolved, records, unscreened = _split_universe(universe_ids, gate, synthetic, session)
     by_id: dict[str, LowVolResult] = {}
     for result in results:
         if not isinstance(result, LowVolResult):
@@ -879,18 +943,21 @@ def form_lowvol_portfolio_from_results(
             f"results must cover exactly the unscreened universe ids; results without a place "
             f"(outside U or screened): {stray}; ids without a result: {absent}"
         )
+    window = lowvol_window(session)
     for result in by_id.values():
-        if result.formation_session != session or result.max_gap_sessions != gap:
-            raise _schema_error(
-                f"{result.security_id}: the result was formed at {result.formation_session} with "
-                f"max_gap_sessions {result.max_gap_sessions}, this formation is {session} / {gap}"
-            )
+        _recheck_result(result, window, gap)
     ordered = tuple(by_id[name] for name in unscreened)
     eligible: dict[str, Fraction] = {}
     for item in ordered:
         if item.signal is not None:
             eligible[item.security_id] = item.signal
-    rebalance = form_rebalance(eligible, universe_count=len(ids), pre_excluded=pre_excluded)
+    rebalance = form_rebalance(
+        eligible,
+        universe_count=len(ids),
+        gate=resolved,
+        synthetic=synthetic,
+        formation_session=session,
+    )
     return LowVolFormation(
         formation_month=formation_month,
         formation_session=session,
@@ -909,7 +976,8 @@ def form_lowvol_portfolio(
     *,
     max_gap_sessions: int | None,
     price_basis: PriceBasis,
-    pre_excluded: Mapping[str, ExclusionRecord] | Wp8ScreensNotApplied,
+    gate: Wp8Gate | None = None,
+    synthetic: bool = False,
     terminal_events_by_id: Mapping[str, Sequence[TerminalEventRecord]] | None = None,
     vendor_verification: VendorVerification | None = None,
 ) -> LowVolFormation:
@@ -919,14 +987,17 @@ def form_lowvol_portfolio(
 
     * D53: closes are exact ``Fraction`` (:class:`CloseObservation` refuses float64), so variance,
       eligibility, ranking and legs are exact.
-    * D54: ``universe_ids`` is ``U``, the WP8 base universe at the formation date. ``pre_excluded``
-      is the MANDATORY WP8 gate: ``{id: ExclusionRecord}`` of the names that failed a WP8 screen
-      (every id must be in ``universe_ids``), or, for synthetic tests and fixtures only, the named
-      :data:`aiquant.factors.portfolios.NO_WP8_SCREENS_SYNTHETIC_ONLY`. Screened names count in
-      ``U``, are never ranked (and never read), and raise ``fraction_excluded``.
+    * D54 (review M1): ``universe_ids`` is ``U``, the WP8 base universe at the formation date.
+      ``gate`` is the MANDATORY :class:`~aiquant.factors.portfolios.Wp8Gate`: its decision date
+      must equal the formation session and its universe must be ``universe_ids``; its screen
+      failures count in ``U``, are never ranked (and never read) and raise ``fraction_excluded``;
+      its calibration spec hash is recorded on the result (``calibration_spec_sha256``, review
+      m5). ``{}`` is not a gate. The ONLY other way is ``synthetic=True`` (synthetic tests and
+      fixtures; recorded in ``rebalance.wp8_screens_applied``).
     * The 100/20 minimum and ``floor(0.2 N)`` apply to the per-factor eligible count ``N`` (the
       names ranked, D59 U10).
-    * P-L8: ``max_gap_sessions`` is required (D37 supplies 5; no default).
+    * P-L8: ``max_gap_sessions`` is required (D37 supplies 5; no default). The runner reads it from
+      the frozen calibration spec (review m5); this function never assumes a value.
 
     The formation date is the last NYSE session of ``formation_month``; no information after it is
     read. The sample is never filled with other names ([G p.9]). An id of ``U`` without
@@ -935,7 +1006,8 @@ def form_lowvol_portfolio(
 
     Raises:
         CalendarBoundsError: the formation month is outside the NYSE calendar bounds.
-        FactorError: ``MAX_GAP_SESSIONS_NOT_SPECIFIED``, ``WP8_GATE_REQUIRED``, ``SCHEMA_ERROR``,
+        FactorError: ``MAX_GAP_SESSIONS_NOT_SPECIFIED``, ``WP8_GATE_REQUIRED``,
+            ``WP8_GATE_DATE_MISMATCH``, ``WP8_GATE_UNIVERSE_MISMATCH``, ``SCHEMA_ERROR``,
             ``UNSUPPORTED_PRICE_BASIS``, ``UNVERIFIED_VENDOR_SERIES``,
             ``UNSPECIFIED_RESOLVED_TERMINAL_EVENT``; see :func:`compute_lowvol` and
             :func:`aiquant.factors.portfolios.form_rebalance`.
@@ -944,7 +1016,7 @@ def form_lowvol_portfolio(
     gap = _validated_max_gap(max_gap_sessions)
     _require_price_basis_type(price_basis)
     session = month_end_formation_session(formation_month)
-    ids, _records, unscreened = _split_universe(universe_ids, pre_excluded)
+    ids, resolved, _records, unscreened = _split_universe(universe_ids, gate, synthetic, session)
     window = lowvol_window(session)
     no_observations: Mapping[date, CloseObservation] = {}
     no_events: Sequence[TerminalEventRecord] = ()
@@ -966,5 +1038,6 @@ def form_lowvol_portfolio(
         universe_ids=ids,
         formation_month=formation_month,
         max_gap_sessions=gap,
-        pre_excluded=pre_excluded,
+        gate=resolved,
+        synthetic=synthetic,
     )

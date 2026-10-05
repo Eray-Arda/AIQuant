@@ -31,7 +31,7 @@ from aiquant.factors.momentum import (
     form_momentum_portfolio,
 )
 from aiquant.factors.months import month_ordinal
-from aiquant.factors.portfolios import NO_WP8_SCREENS_SYNTHETIC_ONLY, PortfolioLabel, freeze_targets
+from aiquant.factors.portfolios import PortfolioLabel, freeze_targets
 from aiquant.storage.reasons import MissingReason
 
 F = month_ordinal(2024, 1)  # reference formation month (close 2024-01-31), t = 2024-02
@@ -131,7 +131,7 @@ def prefix(histories: Mapping[str, Mapping[int, Any]], month: int) -> dict[str, 
 
 def form(histories: Mapping[str, Mapping[int, Any]], ids: list[str], f: int) -> MomentumFormation:
     """The production ``form_momentum_portfolio`` (exact; synthetic world: no WP8 screens)."""
-    return form_momentum_portfolio(histories, ids, f, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY)
+    return form_momentum_portfolio(histories, ids, f, synthetic=True)
 
 
 def signal_stats(
@@ -187,7 +187,7 @@ def canonical(formation: MomentumFormation) -> dict[str, Any]:
     if rebalance.available:
         for label in PortfolioLabel:
             frozen = freeze_targets(
-                rebalance, formation_month=formation.formation_month, label=label
+                rebalance, formation_month=formation.formation_month, label=label, synthetic=True
             )
             out["targets"][label.value] = {
                 "decision_date": frozen.decision_date.isoformat(),

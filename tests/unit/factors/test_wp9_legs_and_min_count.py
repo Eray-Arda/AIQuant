@@ -19,7 +19,6 @@ from aiquant.factors.errors import FactorError, FactorErrorCode
 from aiquant.factors.momentum import MissingMonth, form_momentum_portfolio, signal_window
 from aiquant.factors.months import month_ordinal
 from aiquant.factors.portfolios import (
-    NO_WP8_SCREENS_SYNTHETIC_ONLY,
     LegName,
     PortfolioLabel,
     RebalanceStatus,
@@ -62,9 +61,7 @@ def universe(n: int, invalid: dict[str, MissingReason] | None = None) -> dict[st
 @pytest.mark.parametrize("n", [95, 96, 97, 98, 99])
 def test_below_100_total_is_unavailable_with_both_details(n: int) -> None:
     histories = universe(n)
-    formation = form_momentum_portfolio(
-        histories, sorted(histories), F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    formation = form_momentum_portfolio(histories, sorted(histories), F, synthetic=True)
     outcome = formation.rebalance
     assert outcome.status is RebalanceStatus.UNAVAILABLE
     assert outcome.reason_code is MissingReason.UNKNOWN  # P7
@@ -86,9 +83,7 @@ def test_below_100_total_is_unavailable_with_both_details(n: int) -> None:
 def test_99_eligible_names_after_exclusions_is_unavailable_and_never_back_filled() -> None:
     invalid = {f"S{i:03d}": MissingReason.NO_TRADE for i in range(100, 121)}  # 21 of 120
     histories = universe(120, invalid)
-    formation = form_momentum_portfolio(
-        histories, sorted(histories), F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    formation = form_momentum_portfolio(histories, sorted(histories), F, synthetic=True)
     outcome = formation.rebalance
     assert formation.universe_count == 120
     assert formation.eligible_count == outcome.eligible_count == 99
@@ -103,7 +98,12 @@ def test_99_eligible_names_after_exclusions_is_unavailable_and_never_back_filled
     )
     assert outcome.ranking == ()  # nobody is substituted for the 21 excluded names
     with pytest.raises(FactorError) as caught:
-        freeze_targets(outcome, formation_month=F, label=PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO)
+        freeze_targets(
+            outcome,
+            formation_month=F,
+            label=PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO,
+            synthetic=True,
+        )
     assert caught.value.code is FactorErrorCode.REBALANCE_UNAVAILABLE
     with pytest.raises(FactorError) as caught2:
         holding_period_returns(outcome, {})
@@ -113,9 +113,7 @@ def test_99_eligible_names_after_exclusions_is_unavailable_and_never_back_filled
 def test_exactly_100_eligible_names_is_available_at_the_boundary() -> None:
     invalid = {f"S{i:03d}": MissingReason.OUTAGE for i in range(101, 106)}  # 5 of 105 excluded
     histories = universe(105, invalid)
-    formation = form_momentum_portfolio(
-        histories, sorted(histories), F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    formation = form_momentum_portfolio(histories, sorted(histories), F, synthetic=True)
     outcome = formation.rebalance
     assert formation.eligible_count == 100
     assert formation.universe_count == 105
@@ -134,9 +132,7 @@ def test_exactly_100_eligible_names_is_available_at_the_boundary() -> None:
 )
 def test_the_boundary_is_exactly_100_total_names(n: int, available: bool) -> None:
     histories = universe(n)
-    outcome = form_momentum_portfolio(
-        histories, sorted(histories), F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    ).rebalance
+    outcome = form_momentum_portfolio(histories, sorted(histories), F, synthetic=True).rebalance
     assert outcome.available is available
     assert (outcome.leg_size >= 20) is available  # under floor the two tests coincide
 
@@ -148,14 +144,14 @@ def test_a_later_listed_name_is_never_substituted_it_joins_when_it_has_history()
     for series in histories.values():
         series[F] = series[F - 1]  # month t-1 of F, which is t-2 of F + 1: level held flat
     ids = sorted(histories)
-    at_f = form_momentum_portfolio(histories, ids, F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY)
+    at_f = form_momentum_portfolio(histories, ids, F, synthetic=True)
     assert at_f.eligible_count == 99
     assert at_f.rebalance.status is RebalanceStatus.UNAVAILABLE
     assert "S100" not in {r.id for r in at_f.rebalance.ranking}
     assert at_f.exclusions[0].security_id == "S100"
     assert at_f.exclusions[0].reason is MissingReason.PRE_LISTING
     at_next = form_momentum_portfolio(
-        histories, ids, F + 1, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
+        histories, ids, F + 1, synthetic=True
     )  # window F-11 .. F: all present
     assert at_next.eligible_count == 100
     assert at_next.rebalance.available
@@ -166,9 +162,7 @@ def test_a_later_listed_name_is_never_substituted_it_joins_when_it_has_history()
 @given(n=st.integers(min_value=0, max_value=99), extra=st.integers(min_value=0, max_value=30))
 def test_fewer_than_100_names_is_always_unavailable_with_total_detail(n: int, extra: int) -> None:
     signals = {f"S{i:04d}": fr(i, 7) for i in range(n)}
-    outcome = form_rebalance(
-        signals, universe_count=n + extra, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    outcome = form_rebalance(signals, universe_count=n + extra, synthetic=True)
     assert outcome.status is RebalanceStatus.UNAVAILABLE
     assert UnavailableDetail.BELOW_MIN_TOTAL_NAMES in outcome.details
     assert outcome.leg_size < 20
@@ -182,7 +176,7 @@ def test_100_or_more_names_is_always_available_with_legs_of_at_least_20(n: int) 
     outcome = form_rebalance(
         {f"S{i:04d}": fr(i, 7) for i in range(n)},
         universe_count=n,
-        pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+        synthetic=True,
     )
     assert outcome.available
     assert outcome.details == ()
@@ -206,9 +200,7 @@ def test_winners_are_the_top_signals_and_weights_sum_to_plus_one_minus_one(
     values: list[int],
 ) -> None:
     signals = _distinct_signals(values)
-    outcome = form_rebalance(
-        signals, universe_count=len(signals), pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    outcome = form_rebalance(signals, universe_count=len(signals), synthetic=True)
     k = len(signals) // 5
     by_signal = sorted(signals, key=lambda name: signals[name], reverse=True)
     assert outcome.winners == tuple(by_signal[:k])  # long = top signal
@@ -239,13 +231,11 @@ def test_winners_are_the_top_signals_and_weights_sum_to_plus_one_minus_one(
 def test_negating_all_signals_swaps_winners_and_losers(values: list[int]) -> None:
     """Winner/loser sign: with distinct signals, negation swaps the two legs exactly."""
     signals = _distinct_signals(values)
-    outcome = form_rebalance(
-        signals, universe_count=len(signals), pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    outcome = form_rebalance(signals, universe_count=len(signals), synthetic=True)
     mirrored = form_rebalance(
         {n: -s for n, s in signals.items()},
         universe_count=len(signals),
-        pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+        synthetic=True,
     )
     assert set(mirrored.winners or ()) == set(outcome.losers or ())
     assert set(mirrored.losers or ()) == set(outcome.winners or ())
@@ -254,9 +244,7 @@ def test_negating_all_signals_swaps_winners_and_losers(values: list[int]) -> Non
 
 def test_spread_return_is_the_weight_return_dot_product_and_has_the_winner_loser_sign() -> None:
     signals = {f"S{i:03d}": fr(i) for i in range(1, 121)}
-    outcome = form_rebalance(
-        signals, universe_count=120, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    outcome = form_rebalance(signals, universe_count=120, synthetic=True)
     winners, losers = outcome.winners or (), outcome.losers or ()
     returns: dict[str, Any] = {name: fr(0) for name in signals}
     for index, name in enumerate(winners):
@@ -281,21 +269,25 @@ def test_frozen_targets_keep_the_two_labels_separate() -> None:
     outcome = form_rebalance(
         {f"S{i:03d}": fr(i) for i in range(1, 101)},
         universe_count=100,
-        pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+        synthetic=True,
     )
     economic = freeze_targets(
-        outcome, formation_month=F, label=PortfolioLabel.ECONOMIC_FACTOR_SPREAD
+        outcome, formation_month=F, label=PortfolioLabel.ECONOMIC_FACTOR_SPREAD, synthetic=True
     )
     funded = freeze_targets(
-        outcome, formation_month=F, label=PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO
+        outcome, formation_month=F, label=PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO, synthetic=True
     )
     assert economic.portfolio_label is PortfolioLabel.ECONOMIC_FACTOR_SPREAD
     assert funded.portfolio_label is PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO
     assert economic.path is funded.path is ReturnPath.NEXT_OPEN_EXECUTION
     assert sum(abs(w) for w in economic.weights.values()) == 2
     assert sum(abs(w) for w in funded.weights.values()) == 1
-    assert economic.wp3_inputs_fragment()["portfolio_label"] == "ECONOMIC_FACTOR_SPREAD"
-    assert funded.wp3_inputs_fragment()["portfolio_label"] == "FUNDED_RESEARCH_PORTFOLIO"
+    assert (
+        economic.wp3_inputs_fragment(synthetic=True)["portfolio_label"] == "ECONOMIC_FACTOR_SPREAD"
+    )
+    assert (
+        funded.wp3_inputs_fragment(synthetic=True)["portfolio_label"] == "FUNDED_RESEARCH_PORTFOLIO"
+    )
     assert {n: w / 2 for n, w in economic.weights.items()} == dict(funded.weights)
     assert all(
         r.leg is LegName.WINNER for r in outcome.ranking if economic.weights.get(r.id, 0) > 0

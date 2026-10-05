@@ -36,7 +36,7 @@ from aiquant.factors.lowvol import (
     lowvol_window,
 )
 from aiquant.factors.months import month_ordinal
-from aiquant.factors.portfolios import NO_WP8_SCREENS_SYNTHETIC_ONLY, PortfolioLabel
+from aiquant.factors.portfolios import PortfolioLabel
 from aiquant.factors.tr_index import PriceBasis
 from aiquant.storage.reasons import MissingReason
 
@@ -288,7 +288,6 @@ def form(
     formation_month: int = FM,
     *,
     max_gap: int = MAX_GAP_D37,
-    pre_excluded: Any = NO_WP8_SCREENS_SYNTHETIC_ONLY,
 ) -> LowVolFormation:
     return form_lowvol_portfolio(
         world.observations,
@@ -296,7 +295,7 @@ def form(
         formation_month,
         max_gap_sessions=max_gap,
         price_basis=BASIS,
-        pre_excluded=pre_excluded,
+        synthetic=True,  # a synthetic world: no WP8 screens exist (D54)
         terminal_events_by_id=world.terminal_events,
     )
 
@@ -349,7 +348,7 @@ def canonical(formation: LowVolFormation) -> dict[str, Any]:
     }
     if rebalance.available:
         for label in PortfolioLabel:
-            frozen = formation.freeze(label)
+            frozen = formation.freeze(label, synthetic=True)
             out["targets"][label.value] = {
                 "decision_date": frozen.decision_date.isoformat(),
                 "path": frozen.path.value,

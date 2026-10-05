@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import random
 from collections.abc import Callable, Mapping
+from datetime import date
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -60,10 +61,13 @@ from aiquant.factors.months import (
     month_ordinal,
 )
 from aiquant.factors.portfolios import (
-    NO_WP8_SCREENS_SYNTHETIC_ONLY,
     LegName,
     PortfolioLabel,
     ReturnPath,
+    StaleMark,
+    UnavailableMonth,
+    Wp8Gate,
+    academic_holding_result,
     form_rebalance,
     freeze_targets,
     holding_period_returns,
@@ -488,9 +492,7 @@ def test_02_eligible_sets_and_counts(fx02: dict[str, Any]) -> None:
     histories = {sid: history(s) for sid, s in securities.items()}
     for formation in fx02["formations"]:
         f = FORMATION_MONTH[formation["id"]]
-        result = form_momentum_portfolio(
-            histories, sorted(securities), f, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-        )
+        result = form_momentum_portfolio(histories, sorted(securities), f, synthetic=True)
         assert [s.security_id for s in result.signals if s.eligible] == formation["eligible_ids"]
         assert result.eligible_count == formation["eligible_count"]
         assert result.universe_count == formation["universe_count"]
@@ -530,17 +532,13 @@ def _returns03(fx03: dict[str, Any]) -> dict[str, Fraction]:
 def test_03_allocation_and_availability(fx03: dict[str, Any]) -> None:
     allocation = fx03["allocation"]
     assert leg_size(allocation["N"]) == allocation["k_floor"]["value"] == allocation["k_used"]
-    outcome = form_rebalance(
-        _signals03(fx03), universe_count=100, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    outcome = form_rebalance(_signals03(fx03), universe_count=100, synthetic=True)
     assert outcome.status.value == fx03["availability"]["status"]
     assert outcome.leg_size == allocation["k_used"]
 
 
 def test_03_ranking_legs_ties_and_weights(fx03: dict[str, Any]) -> None:
-    outcome = form_rebalance(
-        _signals03(fx03), universe_count=100, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    outcome = form_rebalance(_signals03(fx03), universe_count=100, synthetic=True)
     expected = fx03["expected"]
     assert len(outcome.ranking) == len(expected["ranking"]) == 100
     for row, ranked in zip(expected["ranking"], outcome.ranking, strict=True):
@@ -576,9 +574,7 @@ def test_03_ranking_legs_ties_and_weights(fx03: dict[str, Any]) -> None:
 
 
 def test_03_holding_month_returns_and_labels(fx03: dict[str, Any]) -> None:
-    outcome = form_rebalance(
-        _signals03(fx03), universe_count=100, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    outcome = form_rebalance(_signals03(fx03), universe_count=100, synthetic=True)
     returns = _returns03(fx03)
     result = holding_period_returns(outcome, returns)  # type: ignore[arg-type]
     expected = fx03["expected"]["holding_month_returns"]
@@ -599,12 +595,46 @@ def test_03_holding_month_returns_and_labels(fx03: dict[str, Any]) -> None:
     assert result.funded_return * 2 == result.economic_spread
 
 
+def test_03_a_stale_mark_reproduces_the_fixture_and_a_lower_mark_moves_r_high_by_hand(
+    fx03: dict[str, Any],
+) -> None:
+    """D68 on fixture 03. The first winner's return r_w is replaced by a stale mark with start close
+    100 and no dividend: last valid close 100 (1 + r_w) gives back exactly r_w, so every fixture
+    value is reproduced (and one stale mark is counted). A last valid close 5 lower gives
+    r_w - 5/100 = r_w - 1/20, so by hand R_high falls by (1/20)/20 = 1/400, the spread by 1/400 and
+    the funded return by 1/800."""
+    outcome = form_rebalance(_signals03(fx03), universe_count=100, synthetic=True)
+    returns: dict[str, Any] = dict(_returns03(fx03))
+    plain = holding_period_returns(outcome, returns)
+    first = (outcome.winners or ())[0]
+    r_w = returns[first]
+    returns[first] = MissingMonth(MissingReason.NO_TRADE)
+    session = date(
+        2024, 2, 14
+    )  # a session inside the holding month 2024-02; fixture months are 2023-2024
+    month = FORMATION_MONTH["A"] + 1
+    same = StaleMark(session, 100 * (1 + r_w), Fraction(100), Fraction(0))
+    result = holding_period_returns(
+        outcome, returns, holding_month=month, stale_marks={first: same}
+    )
+    assert (result.r_high, result.r_low) == (plain.r_high, plain.r_low)
+    assert result.economic_spread == plain.economic_spread
+    assert result.funded_return == plain.funded_return
+    assert result.stale_mark_count == 1
+    lower = StaleMark(session, 100 * (1 + r_w) - 5, Fraction(100), Fraction(0))
+    moved = holding_period_returns(
+        outcome, returns, holding_month=month, stale_marks={first: lower}
+    )
+    assert moved.r_high == plain.r_high - Fraction(1, 400)
+    assert moved.economic_spread == plain.economic_spread - Fraction(1, 400)
+    assert moved.funded_return == plain.funded_return - Fraction(1, 800)
+    assert moved.r_low == plain.r_low
+
+
 def test_03_mutations_are_reproduced_and_not_produced(fx03: dict[str, Any]) -> None:
     signals = _signals03(fx03)
     returns = _returns03(fx03)
-    outcome = form_rebalance(
-        signals, universe_count=100, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    outcome = form_rebalance(signals, universe_count=100, synthetic=True)
     impl = holding_period_returns(outcome, returns)  # type: ignore[arg-type]
     assert outcome.winners is not None
     assert outcome.losers is not None
@@ -657,15 +687,10 @@ def test_03_mutations_are_reproduced_and_not_produced(fx03: dict[str, Any]) -> N
 @pytest.mark.parametrize("seed", [0, 1, 2, 3, 4, 5, 6, 7])
 def test_03_permutation_invariance(fx03: dict[str, Any], seed: int) -> None:
     signals = _signals03(fx03)
-    baseline = form_rebalance(
-        signals, universe_count=100, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    baseline = form_rebalance(signals, universe_count=100, synthetic=True)
     items = list(signals.items())
     random.Random(seed).shuffle(items)  # noqa: S311 - explicit seed, not cryptography
-    assert (
-        form_rebalance(dict(items), universe_count=100, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY)
-        == baseline
-    )
+    assert form_rebalance(dict(items), universe_count=100, synthetic=True) == baseline
 
 
 def _run_frozen_targets(
@@ -677,11 +702,9 @@ def _run_frozen_targets(
     name and closes at ``100 (1 + r_next)``.
     """
     returns = _returns03(fx03)
-    outcome = form_rebalance(
-        _signals03(fx03), universe_count=100, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    outcome = form_rebalance(_signals03(fx03), universe_count=100, synthetic=True)
     f = ordinal(13)  # formation close 2024-01-31; the next listed session is 2024-02-01
-    frozen = freeze_targets(outcome, formation_month=f, label=label)
+    frozen = freeze_targets(outcome, formation_month=f, label=label, synthetic=True)
     assert frozen.decision_date.isoformat() == "2024-01-31"
     assert frozen.path is ReturnPath.NEXT_OPEN_EXECUTION
     assert frozen.holding_month == ordinal(14)
@@ -715,11 +738,11 @@ def _run_frozen_targets(
         "splits": [],
         "terminal_events": [],
         "fill_overrides": [],
-        **frozen.wp3_inputs_fragment(),
+        **frozen.wp3_inputs_fragment(synthetic=True),
     }
     scenario = parse_scenario({"schema_version": 1, "scenario": "wp9_03", "inputs": inputs})
     assert scenario.targets[0].decision_date == "2024-01-31"
-    assert dict(scenario.targets[0].weights) == dict(frozen.wp3_target().weights)
+    assert dict(scenario.targets[0].weights) == dict(frozen.wp3_target(synthetic=True).weights)
     exact = simulate(scenario, precision="exact")
     vector = run_vector(scenario, tolerance=FIXTURE_TOLERANCE)
     return scenario, exact, vector
@@ -824,7 +847,7 @@ def test_04_cases(fx04: dict[str, Any]) -> None:
         outcome = form_rebalance(
             signals,
             universe_count=case["universe_count"],
-            pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+            synthetic=True,
         )
         expected = case["expected"]
         n = case["eligible_count"]
@@ -853,6 +876,7 @@ def test_04_cases(fx04: dict[str, Any]) -> None:
                     outcome,
                     formation_month=ordinal(13),
                     label=PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO,
+                    synthetic=True,
                 )
             assert caught.value.code is FactorErrorCode.REBALANCE_UNAVAILABLE
             for alternative in case.get("expected_under_alternative_rules", {}).values():
@@ -918,9 +942,7 @@ def test_04_universe_with_two_invalid_names_is_unavailable_and_never_back_filled
                 for m in window.tr_months[:3]:
                     series[m] = MissingMonth(MissingReason.PRE_LISTING)
         histories[sid] = series
-    formation = form_momentum_portfolio(
-        histories, case["universe_ids"], f, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    formation = form_momentum_portfolio(histories, case["universe_ids"], f, synthetic=True)
     assert formation.universe_count == case["universe_count"] == 101
     assert formation.eligible_count == case["eligible_count"] == 99
     assert formation.fraction_excluded == frac(case["fraction_excluded"])
@@ -941,6 +963,26 @@ def test_04_universe_with_two_invalid_names_is_unavailable_and_never_back_filled
     assert len(formation.rebalance.ranking) == 0
 
 
+def test_04_an_unavailable_rebalance_is_a_missing_month_of_the_academic_series(
+    fx04: dict[str, Any],
+) -> None:
+    """D63 on fixture 04: N = 99 is unavailable under every rule; the academic series records the
+    month as MISSING (an UnavailableMonth with reason unknown and the fixture's detail codes),
+    never as 0 and never carried; the direct call keeps raising."""
+    case = next(c for c in fx04["cases"] if c["id"] == "N99_unavailable")
+    signals = {f"S{i:04d}": Fraction(i) for i in range(1, 100)}
+    outcome = form_rebalance(signals, universe_count=99, synthetic=True)
+    month = FORMATION_MONTH["A"]
+    result = academic_holding_result(outcome, {}, formation_month=month)
+    assert isinstance(result, UnavailableMonth)
+    assert result.reason_code.value == case["expected"]["reason_code"] == "unknown"
+    assert [d.value for d in result.details] == case["expected"]["details"]
+    assert (result.formation_month, result.holding_month) == (month, month + 1)
+    with pytest.raises(FactorError) as caught:
+        holding_period_returns(outcome, {})
+    assert caught.value.code is FactorErrorCode.REBALANCE_UNAVAILABLE
+
+
 def test_04_allocation_table(fx04: dict[str, Any]) -> None:
     disagree: list[int] = []
     for row in fx04["allocation_table"]:
@@ -949,9 +991,7 @@ def test_04_allocation_table(fx04: dict[str, Any]) -> None:
         assert _round_half_even(Fraction(n, 5)) == row["round"]
         assert _ceil(Fraction(n, 5)) == row["ceil"]
         signals = {f"S{i:04d}": Fraction(i) for i in range(1, n + 1)}
-        outcome = form_rebalance(
-            signals, universe_count=n, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-        )
+        outcome = form_rebalance(signals, universe_count=n, synthetic=True)
         assert outcome.status.value == row["status_floor"]
         assert (outcome.status.value == "available") == (n >= 100 and row["floor"] >= 20)
         if len({row["floor"], row["round"], row["ceil"]}) > 1:
@@ -989,9 +1029,7 @@ def test_05_rankings_legs_and_counts(fx05: dict[str, Any], which: str) -> None:
     data = _formation05(fx05)
     (formation,) = (f for f in fx05["formations"] if f["id"] == which)
     f = FORMATION_MONTH[which]
-    result = form_momentum_portfolio(
-        data["histories"], data["ids"], f, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    result = form_momentum_portfolio(data["histories"], data["ids"], f, synthetic=True)
     assert result.formation_session.isoformat() == formation["formation_session"]
     assert result.universe_count == formation["universe_count"] == 100
     assert result.eligible_count == formation["eligible_count"] == 100
@@ -1016,14 +1054,42 @@ def test_05_rankings_legs_and_counts(fx05: dict[str, Any], which: str) -> None:
 
 
 @pytest.mark.parametrize("which", ["A", "B"])
+def test_05_a_wp8_gate_changes_nothing_but_the_record(fx05: dict[str, Any], which: str) -> None:
+    """D54 (review M1): the production gate (here an empty one: the screens were applied and
+    nothing failed) gives the legs of the fixture, records the spec hash, and a gate of another
+    date or universe is refused. The synthetic formation is the same except for the record."""
+    data = _formation05(fx05)
+    f = FORMATION_MONTH[which]
+    spec_hash = hashlib.sha256(b"calibration spec stand-in for the WP9 fixture tests").hexdigest()
+    gate = Wp8Gate(formation_session(f), tuple(data["ids"]), {}, spec_hash)
+    gated = form_momentum_portfolio(data["histories"], data["ids"], f, gate=gate)
+    synthetic = form_momentum_portfolio(data["histories"], data["ids"], f, synthetic=True)
+    assert gated.rebalance.ranking == synthetic.rebalance.ranking
+    assert gated.rebalance.winners == synthetic.rebalance.winners
+    assert gated.rebalance.losers == synthetic.rebalance.losers
+    assert (gated.wp8_screens_applied, gated.calibration_spec_sha256) == (True, spec_hash)
+    assert (synthetic.wp8_screens_applied, synthetic.calibration_spec_sha256) == (False, None)
+    frozen = gated.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO)  # no synthetic flag needed
+    assert (
+        frozen.wp3_target().weights
+        == synthetic.freeze(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO, synthetic=True)
+        .wp3_target(synthetic=True)
+        .weights
+    )
+    assert frozen.calibration_spec_sha256 == spec_hash
+    other_month = Wp8Gate(formation_session(f + 1), tuple(data["ids"]), {}, spec_hash)
+    with pytest.raises(FactorError) as caught:
+        form_momentum_portfolio(data["histories"], data["ids"], f, gate=other_month)
+    assert caught.value.code is FactorErrorCode.WP8_GATE_DATE_MISMATCH
+
+
+@pytest.mark.parametrize("which", ["A", "B"])
 def test_05_mutations_are_reproduced_and_not_produced(fx05: dict[str, Any], which: str) -> None:
     data = _formation05(fx05)
     (formation,) = (f for f in fx05["formations"] if f["id"] == which)
     f = FORMATION_MONTH[which]
     t = formation["index_map"]["t"]
-    result = form_momentum_portfolio(
-        data["histories"], data["ids"], f, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    result = form_momentum_portfolio(data["histories"], data["ids"], f, synthetic=True)
     by_id = {s.security_id: s for s in result.signals}
     tr_by_id = {s["id"]: s["tr"] for s in fx05["securities"]}
     # named signals under the wrong (unskipped, shifted) window
@@ -1082,7 +1148,7 @@ def test_05_skipped_month_probes(fx05: dict[str, Any]) -> None:
             data["histories"],
             data["ids"],
             FORMATION_MONTH["A"],
-            pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+            synthetic=True,
         ).signals
     }
     b = {
@@ -1091,7 +1157,7 @@ def test_05_skipped_month_probes(fx05: dict[str, Any]) -> None:
             data["histories"],
             data["ids"],
             FORMATION_MONTH["B"],
-            pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+            synthetic=True,
         ).signals
     }
     assert a["S002"].signal == 0
@@ -1114,15 +1180,18 @@ def test_05_frozen_targets_of_both_dates(fx05: dict[str, Any]) -> None:
             data["histories"],
             data["ids"],
             FORMATION_MONTH[which],
-            pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+            synthetic=True,
         )
         for label in PortfolioLabel:
             frozen = freeze_targets(
-                result.rebalance, formation_month=FORMATION_MONTH[which], label=label
+                result.rebalance,
+                formation_month=FORMATION_MONTH[which],
+                label=label,
+                synthetic=True,
             )
             assert frozen.decision_date.isoformat() == session
             assert frozen.holding_month == FORMATION_MONTH[which] + 1
-            entry = frozen.wp3_target_entry()
+            entry = frozen.wp3_target_entry(synthetic=True)
             assert entry["decision_date"] == session
             assert set(entry["weights"]) == set(result.rebalance.winners or ()) | set(
                 result.rebalance.losers or ()
@@ -1170,21 +1239,19 @@ def test_float_statistics_path_agrees_with_exact_signal_values(name: str) -> Non
             _float_result_matches(e, a)
         if name.startswith("05"):
             with pytest.raises(FactorError) as caught:
-                form_momentum_portfolio(float_h, ids, f, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY)  # type: ignore[arg-type]
+                form_momentum_portfolio(float_h, ids, f, synthetic=True)  # type: ignore[arg-type]
             assert caught.value.code is FactorErrorCode.EXACT_PATH_REQUIRED
 
 
 def test_float_returns_over_the_exact_legs_agree_with_exact_for_fixture_03() -> None:
     """The legs come from the exact outcome (D53); float64 only averages the return values."""
     fx = _load("03_ranking_and_legs.yaml")
-    exact = form_rebalance(
-        _signals03(fx), universe_count=100, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-    )
+    exact = form_rebalance(_signals03(fx), universe_count=100, synthetic=True)
     with pytest.raises(FactorError) as caught:
         form_rebalance(
             {k: float(v) for k, v in _signals03(fx).items()},  # type: ignore[misc]
             universe_count=100,
-            pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+            synthetic=True,
         )
     assert caught.value.code is FactorErrorCode.EXACT_PATH_REQUIRED
     returns = _returns03(fx)

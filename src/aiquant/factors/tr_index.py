@@ -11,10 +11,10 @@ neutral) and the dividends per share on that same basis. A series that is alread
 (or a vendor total-return series) together with an explicit dividend is rejected by the WP3 guard
 (:func:`aiquant.equity.returns.guard_against_double_counted_dividend`).
 
-PROPOSED DEFAULT P1 (needs sign-off, ``specs/wp9_conventions.md`` M02): within one calendar month
-the dividends are summed and not reinvested inside the month,
+Convention P1 (approved D56, ``specs/wp9_conventions.md`` M02; formerly a proposed default):
+within one calendar month the dividends are summed and not reinvested inside the month,
 ``r_k = (P_end,adj + sum D)/P_start,adj - 1``, ``TR_k = TR_(k-1) x (1 + r_k)``.
-PROPOSED DEFAULT P2 (needs sign-off, M04): a month-end TR is missing when the security has no valid
+Convention P2 (approved D56, M04): a month-end TR is missing when the security has no valid
 close on the month-end session; no older close is carried into the index.
 
 Builder decisions (``specs/wp9_design.md`` section 9): B3 a non-positive or non-finite close or

@@ -133,6 +133,8 @@ guarded by the manifest check.
 
 ## 8. Proposed defaults and their status
 
+> Status note (review NIT): there are no open proposed defaults; the "proposed" wording of earlier drafts is superseded by the approvals D37, D38 and D61. Kept as the record.
+
 All conventions are approved (D37, D38, D61); no new proposed default is introduced here. Nothing is added to `specs/calibration_spec.yaml` (it already holds the `lowvol_*` entries, owned by another agent); the code takes `max_gap_sessions` as an argument, so the frozen value 5 is supplied by the caller from the spec.
 
 ## 9. Builder decisions not fixed by the conventions (for the decision log or overruling)
@@ -164,3 +166,12 @@ layer derives the stale flag), U-L5 (tradability at the formation close), U-L6, 
 - [x] Mutation self-check (performed by hand, not part of the suite): 28 deliberately wrong variants of `lowvol.py` (window ending at t-1 or of 251 slots, divisor n, SSD with the wrong n, gap `>=`, 240 with `<=` or 239, latest instead of earliest reason, later close of the pair as reason, terminal events visible when future, strict `<`, no terminal precedence, a resolved event ignored, stale as valid,
   missing as zero, non-positive close accepted, edge runs dropped, the first slot reading the wrong anchor, details unsorted, sqrt(365), float vol without annualisation, ranking on +variance or on a float key, dividend dropped, dividend guard skipped or blind to the anchor, a read after the formation close, screened names computed) are all rejected by the suite. The first run of this check found one survivor (the guard
   ignoring the anchor session's dividend); a test was added and B7 was made explicit.
+
+## 12. Review fixes (D54 gate, m3, m5, m6)
+
+Everything below changes `src/aiquant/factors/` and its tests only (`aiquant.equity` is untouched; the runner builds the gate).
+
+- M1, the typed gate. `form_lowvol_portfolio` and `form_lowvol_portfolio_from_results` take `gate: Wp8Gate | None = None, synthetic: bool = False` instead of `pre_excluded` (section 4 steps 6 and 7 and the failure table of section 6 are superseded accordingly). `Wp8Gate` (decision date, universe `U`, screen failures, SHA-256 of the frozen calibration spec) is defined in `aiquant.factors.portfolios`, see `specs/wp9_design.md` section 13.1. The gate's decision date must equal the formation session derived from `formation_month` (`WP8_GATE_DATE_MISMATCH`) and its universe must be `universe_ids` (`WP8_GATE_UNIVERSE_MISMATCH`); `{}` is not a gate; `synthetic=True` is the only other way and is recorded (`wp8_screens_applied = False`). `LowVolFormation` exposes `wp8_screens_applied` and `calibration_spec_sha256` (m5: the hash the gate carried; the runner reads `max_gap_sessions` from the frozen spec and passes it, there is still no default). `LowVolFormation.freeze(label, *, synthetic=False)` refuses an unscreened formation unless `synthetic=True` is passed.
+- M2: the WP8 screen vocabulary gains `price_split_date_uncertain` (D65 U8, D70), see `specs/wp9_design.md` section 13.2.
+- m3: `form_lowvol_portfolio_from_results` re-checks every result: formation session and `max_gap_sessions` (as before), and now anchor and first return session against `lowvol_window(session)`, and `LowVolResult.validate()` (counts, `variance_sample = ssd/(n-1)`, `ssd >= 0`, mean above -1). `LowVolResult.__post_init__` calls the same `validate()`, so a hand-built result is checked at construction and again where it is ranked (a result altered after construction is caught). The mean cannot be re-derived from the sum of squares, so only the stated bounds are checked.
+- Holding-month evidence (`holding_period_returns`, `academic_holding_result`: terminal events must be dated in the holding month (m6), stale marks (D68), the missing month of an unavailable rebalance (D63)) is shared with WP9 and described in `specs/wp9_design.md` sections 13.3 and 13.4.

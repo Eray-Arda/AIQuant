@@ -54,8 +54,11 @@ def _targets(formation: Any) -> dict[str, Any]:
         return {}
     return {
         label.value: freeze_targets(
-            formation.rebalance, formation_month=formation.formation_month, label=label
-        ).wp3_target()
+            formation.rebalance,
+            formation_month=formation.formation_month,
+            label=label,
+            synthetic=True,
+        ).wp3_target(synthetic=True)
         for label in PortfolioLabel
     }
 

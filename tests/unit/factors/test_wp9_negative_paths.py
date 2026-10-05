@@ -38,7 +38,6 @@ from aiquant.factors.months import (
     year_month,
 )
 from aiquant.factors.portfolios import (
-    NO_WP8_SCREENS_SYNTHETIC_ONLY,
     PortfolioLabel,
     form_rebalance,
     freeze_targets,
@@ -166,8 +165,8 @@ def test_pipeline_entry_points_reject_a_non_int_formation_month(bad: Any) -> Non
     for call in (
         lambda: compute_signal("X", flat_history(), bad),
         lambda: compute_universe_signals({}, ["A"], bad),
-        lambda: form_momentum_portfolio({}, [], bad, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY),
-        lambda: form_momentum_portfolio({}, ["A"], bad, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY),
+        lambda: form_momentum_portfolio({}, [], bad, synthetic=True),
+        lambda: form_momentum_portfolio({}, ["A"], bad, synthetic=True),
     ):
         with pytest.raises(FactorError) as caught:
             call()
@@ -185,12 +184,15 @@ def test_freeze_targets_rejects_a_non_int_formation_month() -> None:
     outcome = form_rebalance(
         {f"S{i:03d}": fr(i) for i in range(100)},
         universe_count=100,
-        pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+        synthetic=True,
     )
     for bad in ("2024-01", 1.0, None, True):
         with pytest.raises(FactorError) as caught:
             freeze_targets(
-                outcome, formation_month=bad, label=PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO
+                outcome,
+                formation_month=bad,
+                label=PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO,
+                synthetic=True,
             )  # type: ignore[arg-type]
         assert caught.value.code is FactorErrorCode.SCHEMA_ERROR
 
@@ -221,7 +223,7 @@ def test_a_session_that_is_not_the_month_end_is_refused_with_its_own_code() -> N
 def test_universe_ids_must_be_unique_non_empty_strings_in_every_entry_point(ids: list[Any]) -> None:
     for call in (
         lambda: compute_universe_signals({}, ids, F),
-        lambda: form_momentum_portfolio({}, ids, F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY),
+        lambda: form_momentum_portfolio({}, ids, F, synthetic=True),
     ):
         with pytest.raises(FactorError) as caught:
             call()
@@ -235,9 +237,7 @@ def test_ids_differing_only_in_case_are_distinct_not_duplicates() -> None:
 
 def test_duplicate_ids_in_a_universe_given_as_a_generator_are_still_caught() -> None:
     with pytest.raises(FactorError):
-        form_momentum_portfolio(
-            {}, (name for name in ["A", "B", "A"]), F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-        )
+        form_momentum_portfolio({}, (name for name in ["A", "B", "A"]), F, synthetic=True)
 
 
 # ---------------------------------------------------------------------------------- non-finite
@@ -269,7 +269,7 @@ def test_non_finite_holding_return_is_rejected_not_averaged(bad: float) -> None:
     outcome = form_rebalance(
         {f"S{i:03d}": fr(i) for i in range(100)},
         universe_count=100,
-        pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+        synthetic=True,
     )
     returns: dict[str, Any] = dict.fromkeys(
         (*(outcome.winners or ()), *(outcome.losers or ())), 0.01
@@ -292,7 +292,7 @@ def test_float_signals_are_refused_by_ranking_and_rebalance_non_finite_or_not(ba
             form_rebalance(
                 variant,  # type: ignore[arg-type]
                 universe_count=100,
-                pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+                synthetic=True,
             )
         assert caught2.value.code is FactorErrorCode.EXACT_PATH_REQUIRED
 
@@ -322,9 +322,7 @@ def test_a_float_history_is_refused_by_the_production_pipeline_among_exact_ones(
     }
     histories["S050"] = dict.fromkeys(window.tr_months, 100.0)
     with pytest.raises(FactorError) as caught:
-        form_momentum_portfolio(
-            histories, sorted(histories), F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-        )
+        form_momentum_portfolio(histories, sorted(histories), F, synthetic=True)
     assert caught.value.code is FactorErrorCode.EXACT_PATH_REQUIRED
     assert "S050" in str(caught.value)
 
@@ -334,9 +332,7 @@ def test_mixed_exact_and_float_levels_in_one_history_are_rejected_everywhere() -
     history: dict[int, Any] = {m: fr(100) for m in window.tr_months}
     history[window.tr_months[2]] = 100.0
     with pytest.raises(FactorError) as caught:
-        form_momentum_portfolio(
-            {"A": history}, ["A"], F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-        )
+        form_momentum_portfolio({"A": history}, ["A"], F, synthetic=True)
     assert caught.value.code is FactorErrorCode.MIXED_NUMBER_TYPES
     with pytest.raises(FactorError) as caught2:
         compute_signal("A", history, F)
@@ -349,9 +345,7 @@ def test_float_pipeline_is_refused_by_production_and_needs_a_tolerance_on_the_st
     window = signal_window(F)
     histories = {f"S{i:03d}": dict.fromkeys(window.tr_months, 100.0) for i in range(1, 121)}
     with pytest.raises(FactorError) as caught:
-        form_momentum_portfolio(
-            histories, sorted(histories), F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
-        )
+        form_momentum_portfolio(histories, sorted(histories), F, synthetic=True)
     assert caught.value.code is FactorErrorCode.EXACT_PATH_REQUIRED
     with pytest.raises(FactorError) as caught2:
         compute_universe_signals(histories, sorted(histories), F)
@@ -362,7 +356,7 @@ def test_production_pipeline_has_no_identity_tolerance_argument() -> None:
     """MINOR 1: the float identity check is not reachable from the exact production path."""
     with pytest.raises(TypeError):
         form_momentum_portfolio(  # type: ignore[call-arg]
-            {}, [], F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY, identity_abs_tol=1e-10
+            {}, [], F, synthetic=True, identity_abs_tol=1e-10
         )
 
 
