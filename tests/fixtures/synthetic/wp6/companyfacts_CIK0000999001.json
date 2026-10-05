@@ -1,0 +1,44 @@
+{
+  "cik": 999001,
+  "entityName": "Fictional Widgets Corp",
+  "facts": {
+    "dei": {
+      "EntityCommonStockSharesOutstanding": {"label": "Entity Common Stock, Shares Outstanding", "description": "Synthetic fixture concept (fictional data).", "units": {
+        "shares": [
+          {"end": "2024-02-12", "val": 1000000, "accn": "0009990010-24-000002", "fy": 2023, "fp": "FY", "form": "10-K", "filed": "2024-02-20"}
+        ]
+      }}
+    },
+    "us-gaap": {
+      "Assets": {"label": "Assets", "description": "Synthetic fixture concept (fictional data).", "units": {
+        "USD": [
+          {"end": "2023-12-31", "val": 123456789012345678, "accn": "0009990010-24-000002", "fy": 2023, "fp": "FY", "form": "10-K", "filed": "2024-02-20"}
+        ]
+      }},
+      "EarningsPerShareBasic": {"label": "Earnings Per Share, Basic", "description": "Synthetic fixture concept (fictional data).", "units": {
+        "USD/shares": [
+          {"start": "2023-01-01", "end": "2023-12-31", "val": 1.10, "accn": "0009990010-24-000002", "fy": 2023, "fp": "FY", "form": "10-K", "filed": "2024-02-20"}
+        ]
+      }},
+      "Revenues": {"label": "Revenues", "description": "Synthetic fixture concept (fictional data).", "units": {
+        "USD": [
+          {"start": "2023-01-01", "end": "2023-12-31", "val": 500000000, "accn": "0009990010-24-000002", "fy": 2023, "fp": "FY", "form": "10-K", "filed": "2024-02-20"},
+          {"start": "2023-10-01", "end": "2023-12-31", "val": 140000000, "accn": "0009990010-24-000002", "fy": 2023, "fp": "FY", "form": "10-K", "filed": "2024-02-20"},
+          {"start": "2024-01-01", "end": "2024-03-31", "val": 130000000, "accn": "0009990010-24-000003", "fy": 2024, "fp": "Q1", "form": "10-Q", "filed": "2024-05-02"}
+        ]
+      }},
+      "StockholdersEquity": {"label": "Stockholders Equity Attributable to Parent", "description": "Synthetic fixture concept (fictional data).", "units": {
+        "USD": [
+          {"end": "1998-12-31", "val": 40000000, "accn": "0009990010-99-000001", "fy": 1998, "fp": "FY", "form": "10-K", "filed": "1999-03-30"},
+          {"end": "2018-12-31", "val": 70000000, "accn": "0009990010-19-000001", "fy": 2018, "fp": "FY", "form": "10-K", "filed": "2019-02-14"},
+          {"end": "2023-12-31", "val": 99000000, "accn": "0009990010-24-000001", "fy": 2023, "fp": "FY", "form": "8-K", "filed": "2024-02-15"},
+          {"end": "2023-12-31", "val": 100000000, "accn": "0009990010-24-000002", "fy": 2023, "fp": "FY", "form": "10-K", "filed": "2024-02-20"},
+          {"end": "2023-12-31", "val": 100000000, "accn": "0009990010-24-000003", "fy": 2024, "fp": "Q1", "form": "10-Q", "filed": "2024-05-02"},
+          {"end": "2023-12-31", "val": 80000000, "accn": "0009990010-24-000004", "fy": 2023, "fp": "FY", "form": "10-K/A", "filed": "2024-08-15"},
+          {"end": "2023-12-31", "val": 80000000, "accn": "0009990010-25-000001", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2025-02-18", "frame": "CY2023Q4I"},
+          {"end": "2024-12-31", "val": 120000000, "accn": "0009990010-25-000001", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2025-02-18", "frame": "CY2024Q4I"}
+        ]
+      }}
+    }
+  }
+}

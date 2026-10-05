@@ -56,14 +56,20 @@ Placeholder finding: old filings (for example 1994) carry `T05:00:00.000Z`, whic
 
 `companyconcept` (`https://data.sec.gov/api/xbrl/companyconcept/CIK##########/<taxonomy>/<tag>.json`) returns `{cik, taxonomy, tag, label, description, entityName, units: {unit: [fact, ...]}}`, the same fact objects for one concept. It is offered as a smaller alternative (kilobytes instead of megabytes); the default source is `companyfacts` as the task specifies. Its schema was taken from SEC's published API description, was NOT fetched live in this session, and is covered by a synthetic fixture only; the live smoke check uses `companyfacts`.
 
+### 2.4 Live findings that shaped later rules (Apple Inc., CIK 0000320193, read-only)
+
+- FY2023 `us-gaap:StockholdersEquity` (USD, period end 2023-09-30): one version (10-K `0000320193-23-000106`, accepted `2023-11-02T22:08:27Z`, filing date 2023-11-03, value 62146000000); eight later 10-Q/10-K filings re-report the same value (comparatives).
+- A real restatement exists in the same CIK: `us-gaap:Assets` (USD, period end 2009-09-26). The original 10-K `0001193125-09-214859` (accepted 2009-10-27T20:18:29Z) reports 53851000000; a 10-Q `0001193125-10-012085` (accepted 2010-01-25T21:23:57Z) first discloses 47501000000 as the restated comparative, and the 10-K/A `0001193125-10-012091` (accepted 2010-01-25T21:25:58Z) confirms it. The first design kept every amendment form as a version; with the date-only path the 10-Q and the 10-K/A share one filing date and the WP7 join (correctly, P5) rejected the pair as an unorderable tie. Rule 7 of section 4.4 (versions only at value changes) removes the spurious tie. The same-day pair with DIFFERENT values would still be rejected, by design.
+- Older filings are in shard files (`CIK0000320193-submissions-001.json`); the 2009 and 2010 accessions needed it.
+
 ## 3. Module map (all under `src/aiquant/adapters/`)
 
 | Module | Contents |
 |---|---|
-| `sec_policy.py` | `FairAccessPolicy`, `parse_fair_access_page` (pure, stdlib `html.parser`), `choose_min_interval_s` (rate strictly below the stated maximum), `ENGINEERING_DEFAULT_REQUESTS_PER_SECOND`, `FAIR_ACCESS_URL`. |
+| `sec_policy.py` | `FairAccessText`, `parse_fair_access_page` (pure, stdlib `html.parser`), `choose_min_interval_s` (rate strictly below the stated maximum), `ENGINEERING_DEFAULT_REQUESTS_PER_SECOND`, `FAIR_ACCESS_URL`. |
 | `sec_parse.py` | typed records `ReportedFact`, `FilingRecord`, `CompanyFactsDocument`, `SubmissionsIndex`; `parse_submissions`, `parse_submissions_shard`, `parse_company_facts`, `parse_company_concept`, `parse_acceptance_datetime`; errors. All JSON numbers become `Decimal` from their text. |
 | `sec_versions.py` | availability policy types (`AcceptanceTimestampAvailability`, `FilingDateAvailability`), `FiscalPeriodSpec`, `ConceptRef`, `build_statement_versions` (facts + filings -> WP7 rows + evidence), `month_end_close_schedule` (illustrative, for the CLI), errors. |
-| `sec_edgar.py` | URL builders, `acquire_fair_access_policy`, `build_sec_client`, `acquire_filing_context`, `FilingContext`, `AuditRequest`, `FilingAuditRow`, `filing_audit`, `run_filing_audit`, `filing_audit_json`, CLI `main`. |
+| `sec_edgar.py` | URL builders, `FairAccessPolicy`, `SecSession`, `acquire_fair_access_policy`, `build_sec_client`, `open_sec_session`, `acquire_filing_context`, `FilingContext`, `AuditRequest`, `VersionView`, `FilingAuditRow`, `filing_audit`, `run_filing_audit`, `filing_audit_json`, CLI `main`. |
 
 Dependency direction: `sec_edgar -> sec_versions -> sec_parse`, `sec_edgar -> sec_policy`, all -> `adapters.errors`, `adapters.http`, `adapters.provenance`, `aiquant.pit` (rows, join, availability derivation), `aiquant.storage.snapshot`, `aiquant.storage.reasons`. Nothing imports `sec_*` except the CLI/tests, nothing in `pit`, `storage`, `registry` is changed.
 
@@ -105,14 +111,14 @@ Inputs: the facts of one `(taxonomy, tag, unit)` (all periods), the `FilingRecor
 
 Steps, in order:
 
-1. Period match: facts with `end == period_end` (and `start == period_start` if given). Several distinct `start` values (or an instant mixed with durations): `PeriodAmbiguousError` listing the starts. Duration facts require an explicit `period_start` (`PeriodStartRequiredError` lists the starts found; no inference, so a quarter can never be taken for a fiscal year). No fact: `PeriodNotFoundError`. Instants get `fiscal_period.period_start = period_end` (an instant; documented, P1 only keys on `type` and `period_end`).
+1. Period match: facts with `end == period_end` (and `start == period_start` if given). Facts that end on that date but have a `start` (a duration concept, possibly several: annual and a quarter) require an explicit `period_start` (`PeriodStartRequiredError` lists the starts found; no inference, so a quarter can never be taken for a fiscal year). No fact: `PeriodNotFoundError`. Instants get `fiscal_period.period_start = period_end` (an instant; documented, P1 only keys on `type` and `period_end`).
 2. Group by accession; two identical facts in one accession collapse; different values in one accession and period: `ConflictingFactsError` (never picks).
 3. Evidence consistency per accession with a known filing: fact `form` equals submissions `form`, fact `filed` equals `filingDate`, `filed >= New York local date of acceptance` (a filing cannot be dated before it was accepted); otherwise `EvidenceInconsistentError`.
 4. Annual verification: at least one fact accession whose filing is a `10-K*` form with `report_date == period_end` (submissions `reportDate`); otherwise `FiscalPeriodNotVerifiedError` (an instant fact alone does not prove a fiscal year end).
 5. Admitted forms: only periodic reports (`10-K*`, `10-Q*`, including `/A`) become versions. 8-K and other forms are kept in the evidence marked `excluded_form` (a preliminary 8-K disclosure is not an annual-statement vintage; this is a design choice, section 9 item 4).
 6. Order admitted accessions by `(filed, acceptance_at_utc or the minimum instant, accession)` (filing dates are monotone in acceptance time, so this is publication order and is the same order the acceptance-path rows get).
-7. Versions: the first admitted accession is version 1; a later accession is a version only if its value differs from the previous kept version's value, or its form ends in `/A`; otherwise it is `republication_unchanged` evidence (a comparative, no new information). Ordinals are assigned 1, 2, ... in publication order (P1).
-8. `vintage_status`: `amendment` if the form ends in `/A` or the version number is above 1 (a later publication that changes the value); otherwise `original`. If version 1 itself is a `/A` form (the original is not in the data) it is `amendment` and `original_vintage_missing` is reported in the evidence: a decision before that amendment becomes available correctly sees nothing (no leak), and the Gate A record must say the original vintage is missing ([G p.6] path 1 failed for that sample).
+7. Versions: the first admitted accession is version 1; a later accession is a version only if its value differs from the previous kept version's value; otherwise (an unchanged comparative, an equal-valued `/A`) it is `republication_unchanged` evidence with no new information. An equal-valued amendment is not a version because a same-day pair (for example a restating 10-Q and a confirming 10-K/A filed minutes apart, seen on a real restatement during the live check) would be an unorderable tie for a date-only join (WP7 P5) without changing any value. Ordinals are assigned 1, 2, ... in publication order (P1).
+8. `vintage_status`: `amendment` if the form ends in `/A` or the version number is above 1 (a later publication that changes the value, for example a 10-Q that first discloses a restated prior year-end); otherwise `original`. If version 1 itself is a `/A` form (the original is not in the data) it is `amendment` and `original_vintage_missing` is reported in the evidence: a decision before that amendment becomes available correctly sees nothing (no leak), and the Gate A record must say the original vintage is missing ([G p.6] path 1 failed for that sample).
 9. Clocks, from the chosen availability policy (no default, the call raises `TypeError` without it):
    - `AcceptanceTimestampAvailability(operational_delay: timedelta, decision_schedule: DecisionSchedule)`: `published_at` = acceptance instant (precision `instant`); `available_at` = `derive_clocks_from_acceptance_timestamp(...)` (D12). H19 stays UNRESOLVED: both parameters are required and the module has no default. A filing without a precise timestamp raises `AcceptanceNotFoundError` (no silent fallback).
    - `FilingDateAvailability()`: `derive_clocks_from_filing_date(filed)` (D9, P2: `published_at` = New York midnight of the filing day, precision `date`).
@@ -123,13 +129,13 @@ Result: `VersionSet(rows, evidence, original_vintage_missing)`; `evidence` lists
 
 ### 4.5 `filing_audit` ([G p.5] narrow verification sample)
 
-`AuditRequest(cik, concept: ConceptRef(taxonomy, tag, unit), fiscal_period: FiscalPeriodSpec, decision_utc)`. `filing_audit(requests, *, contexts, availability, snapshot_label)` is pure and offline: per request it builds the rows, runs `aiquant.pit.as_of_join_one(rows, decision_utc, snapshot_id, entity, concept, panel=Panel.PIT, period_rule=PeriodRule(calendar_year=period_end.year, max_age_months=None))` and returns a `FilingAuditRow`:
+`AuditRequest(cik, concept: ConceptRef(taxonomy, tag, unit), fiscal_period: FiscalPeriodSpec, decision_utc)`. `filing_audit(requests, *, contexts, availability)` is pure and offline: per request it builds the rows, runs `aiquant.pit.as_of_join_one(rows, decision_utc, snapshot_id, entity, concept, panel=Panel.PIT, period_rule=PeriodRule(calendar_year=period_end.year, max_age_months=None))` and returns a `FilingAuditRow`:
 
 - the request;
-- `status` (`selected`/`missing`/`rejected` from the join; a missing or rejected join result keeps its detail and, for missing, the layer-2 `hindsight_audit` cause);
+- `status` (`selected`/`missing`/`rejected` from the join; a missing or rejected join result keeps its detail and, for missing, the layer-2 `hindsight_audit` reason code and cause; `error` for a domain failure of this one item, with the exception class in `detail` and the message, so one unauditable item does not abort the others and failed results stay visible, [G p.12]);
 - `pit`: value, version, accession, form, acceptance instant, `published_at`, `available_at` of the row the join selected (or null with the reason);
 - `latest`: value, version, accession, form, acceptance instant, `available_at` of the highest version in the data (the value a naive "latest" query would return);
-- `pit_equals_latest` and `latest_available_after_decision` (look-ahead exposure of the naive query);
+- `pit_is_latest_version`, `pit_value_equals_latest_value` and `latest_available_after_decision` (look-ahead exposure of the naive query);
 - `versions`: every version row's evidence and `available_at`;
 - `facts`: the full evidence list of section 4.4;
 - `snapshot_ids` (submissions, shards, companyfacts) and the guidance snapshot id.
@@ -149,7 +155,7 @@ The selection runs through the WP7 join, not through new selection code: the sam
 
 ## 5. Behaviour on the worked example ([G p.6])
 
-An annual period ends 31 December; the original filing is accepted 20 February and reports 100; an amendment accepted 15 August reports 80. The synthetic fixture reproduces this in SEC's real schema (fictional issuer): the audit with decision 2024-06-28 close returns 100 (accession of the original) while `latest` is 80 (accession of the 10-K/A), `pit_equals_latest = false`, `latest_available_after_decision = true`; the audit with decision 2024-09-30 close returns 80. A later 10-Q that re-reports 100 and a later 10-K that re-reports 80 appear as `republication_unchanged` evidence and do not create versions.
+An annual period ends 31 December; the original filing is accepted 20 February and reports 100; an amendment accepted 15 August reports 80. The synthetic fixture reproduces this in SEC's real schema (fictional issuer): the audit with decision 2024-06-28 close returns 100 (accession of the original) while `latest` is 80 (accession of the 10-K/A), `pit_is_latest_version = false`, `pit_value_equals_latest_value = false`, `latest_available_after_decision = true`; the audit with decision 2024-09-30 close returns 80. A later 10-Q that re-reports 100 and a later 10-K that re-reports 80 appear as `republication_unchanged` evidence and do not create versions.
 
 ## 6. Invariants
 
@@ -174,9 +180,10 @@ I9. Retries are bounded; no sleep or retry exists in tests (fake clock only).
 | 404/other 4xx; 429/5xx/transport after the last attempt; redirect to a foreign host; oversize; deadline | `HttpStatusError`; `RetryExhaustedError`; `RedirectRefusedError`; `ResponseTooLargeError`; `DeadlineExceededError` (shared client) |
 | malformed JSON, wrong top-level type, missing key, bad date/accession/value type, NaN, response for another CIK | `ParseError` (raw bytes still ingested with a failed note) |
 | unit not present for the tag; tag not present | `ConceptNotFoundError` |
-| no fact for the period; ambiguous starts; duration without `period_start` | `PeriodNotFoundError`; `PeriodAmbiguousError`; `PeriodStartRequiredError` |
+| no fact for the period; duration without `period_start` | `PeriodNotFoundError`; `PeriodStartRequiredError` |
 | no 10-K filing with `reportDate == period_end` among the fact accessions | `FiscalPeriodNotVerifiedError` |
 | conflicting values in one accession/period; form or filing-date disagreement with submissions | `ConflictingFactsError`; `EvidenceInconsistentError` |
+| any of the domain errors above, met while auditing one request | `filing_audit` returns an `error` row for that request (class name in `detail`); the other requests are still audited; `TypeError`/`ValueError` for programming errors still raise |
 | acceptance path and an accession without a precise timestamp (absent from the submissions loaded, empty or placeholder midnight) | `AcceptanceNotFoundError` |
 | calendar bounds exceeded when deriving `available_at` | `CalendarBoundsError` (from WP2, propagated) |
 | join result `rejected` (tie, ordinal contradiction) | the audit row has status `rejected` with the code and message (fail visibly, the audit does not retry another rule) |
@@ -197,7 +204,7 @@ I9. Retries are bounded; no sleep or retry exists in tests (fake clock only).
 2. `acceptanceDateTime` offset-bearing values are UTC as written (finding 2.2); only zone-less values are read as New York time. A placeholder midnight is "no precise timestamp".
 3. Fiscal-period identity is `period_end` (plus explicit `period_start` for durations), not `fy`/`fp`; instants carry `period_start = period_end`; verification of "annual" is a `10-K*` filing with `reportDate == period_end`.
 4. Only `10-K*` and `10-Q*` filings become versions; 8-K and other forms are evidence only. The `10-Q` filings only matter when they change a value or are the sole carriers.
-5. Versions are created at change points plus every amendment form; equal-valued comparatives are `republication_unchanged` evidence. Status `amendment` also covers a later, non-/A filing that changes the value (a restatement); `original` is only the first publication.
+5. Versions are created only at change points (the first admitted filing, and every later filing whose value differs from the previous version). Equal-valued comparatives and equal-valued amendments are `republication_unchanged` evidence. Status `amendment` also covers a later, non-/A filing that changes the value (a restatement, for example a 10-Q that first discloses a restated prior year-end); `original` is only the first publication. Reason: avoids unorderable same-day ties for the date-only join without changing any selectable value.
 6. `concept` is `{taxonomy}:{tag}`; `entity` is `CIK{cik10}`; `row_id` format of 4.4 item 10.
 7. `ingested_at` of every row = the companyfacts snapshot `fetched_at`.
 8. `filing_audit` selects with `Panel.PIT` and `PeriodRule(calendar_year=period_end.year, max_age_months=None)`: the audit tests the join for one explicitly named period, so no staleness rule is applied.
@@ -210,9 +217,9 @@ I9. Retries are bounded; no sleep or retry exists in tests (fake clock only).
 |---|---|---|
 | Rate limiter timing | `build_sec_client` + shared `RateLimiter`, fake clock | `test_sec_edgar.py::test_requests_are_spaced_by_the_configured_interval` (exact sleeps 0.25 s) |
 | Chosen rate below the stated maximum; never hard-assumed | `parse_fair_access_page`, `choose_min_interval_s` | `test_sec_policy.py` (stated 10 -> 0.25; a page stating 4 rejects the default; missing sentence raises; two different sentences raise; verbatim text kept; rate logged) |
-| Backoff on 429/5xx | shared `HttpClient` | `test_sec_edgar.py::test_backoff_on_429_and_5xx_schedule` (recorded delays 1, 2 and Retry-After) |
-| Refuses without User-Agent | `HttpClientConfig`, CLI | `test_sec_edgar.py::test_cli_refuses_without_user_agent`, `test_build_sec_client_requires_user_agent` |
-| User-Agent never in logs/manifests/exceptions | no formatting of the agent; shared client hygiene | `test_user_agent_never_leaks` (unique marker; caplog at DEBUG; 404, 5xx exhaustion, parse failure; manifest.json, registry file bytes and snapshot bytes searched) |
+| Backoff on 429/5xx | shared `HttpClient` | `test_sec_edgar.py::test_backoff_on_429_and_5xx_follows_the_shared_schedule` (recorded delays 7 from Retry-After, then 2; exhaustion 1, 2, 4, 8) |
+| Refuses without User-Agent | `HttpClientConfig`, CLI | `test_sec_edgar.py::test_cli_refuses_without_a_user_agent_before_any_network_access`, `test_the_session_refuses_a_blank_or_unsafe_user_agent_before_any_request`, `test_build_sec_client_requires_a_user_agent` |
+| User-Agent never in logs/manifests/exceptions | no formatting of the agent; shared client hygiene | `test_user_agent_never_appears_in_logs_exceptions_manifests_or_registry` (unique marker; caplog at DEBUG; 404, 5xx exhaustion, parse failure; manifest.json, registry file bytes and snapshot bytes searched) |
 | ET -> UTC across DST | `parse_acceptance_datetime` | `test_sec_parse.py` (EST winter, EDT summer, 2024-03-10 and 2024-11-03 transition days, nonexistent and ambiguous local times, `Z` kept, placeholder midnight) |
 | Malformed JSON -> ParseError | all parsers | `test_sec_parse.py` (truncated, wrong type, missing key, NaN, bad date, bad accession, string/bool value, other CIK) |
 | Original 10-K and later 10-K/A for the same period | `build_statement_versions` | `test_sec_versions.py` (versions 1 original / 2 amendment, comparatives collapsed, `validate_dataset`) |
@@ -220,4 +227,6 @@ I9. Retries are bounded; no sleep or retry exists in tests (fake clock only).
 | Values exact | `parse_float=Decimal` | `test_sec_parse.py` (a 19-digit integer and `0.10` keep every digit and the trailing zero) |
 | Required availability parameters | signature, no defaults | `test_sec_versions.py::test_availability_is_required`, `test_acceptance_path_requires_delay_and_schedule` |
 | Snapshot rules (new snapshot for changed bytes; source `sec`; no UA) | `ingest_file` | `test_sec_edgar.py` |
+| One unauditable item does not abort the others | `error` rows | `test_sec_edgar.py::test_an_item_that_cannot_be_audited_is_an_error_row_not_an_abort` |
+| Same-day restating 10-Q and equal-value 10-K/A do not tie | change-point versions | `test_sec_versions.py::test_a_same_day_restated_10q_and_equal_value_10ka_do_not_tie_in_the_join` |
 | Live smoke check | `make acquire-sec` run once | reported in the hand-off, not a test (network) |

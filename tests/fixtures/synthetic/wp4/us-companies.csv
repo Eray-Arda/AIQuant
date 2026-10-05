@@ -1,0 +1,31 @@
+Ticker;SimFinId;Company Name;IndustryId;ISIN;End of financial year (month);Number Employees;Business Summary;Market;CIK;Main Currency
+ZZAA;9000001;Fictional Alpha Corp;100001;FICT00000001;12;101;"Fictional Alpha Corp is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100001;USD
+ZZBB;9000002;Fictional Beta Industries;100005;FICT00000002;12;102;"Fictional Beta Industries is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100002;USD
+ZZCC;9000003;Fictional Gamma Works;100001;FICT00000003;12;103;"Fictional Gamma Works is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100003;USD
+ZZBK;9000004;Fictional Bank Holdings;100003;FICT00000004;12;104;"Fictional Bank Holdings is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100004;USD
+ZZIN;9000005;Fictional Insurance Group;100004;FICT00000005;12;105;"Fictional Insurance Group is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100005;USD
+ZZDA;9000006;Fictional Dual Class A;100001;FICT00000006;12;106;"Fictional Dual Class A is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100006;USD
+ZZDB;9000007;Fictional Dual Class B;100001;FICT00000007;12;107;"Fictional Dual Class B is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100006;USD
+ZZOLD;9000008;Fictional Old Name Inc;100005;FICT00000008;12;108;"Fictional Old Name Inc is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100008;USD
+ZZNEW;9000009;Fictional New Name Inc;100005;FICT00000009;12;109;"Fictional New Name Inc is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100008;USD
+ZZGONE;9000010;Fictional Gone Corp;100001;FICT00000010;12;110;"Fictional Gone Corp is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100010;USD
+ZZLATE;9000011;Fictional Late Listing;100005;FICT00000011;12;111;"Fictional Late Listing is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100011;USD
+ZZNOPX;9000012;Fictional No Price Ltd;100001;FICT00000012;12;112;"Fictional No Price Ltd is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100012;USD
+;9000013;Fictional Tickerless;100001;;12;113;"Fictional Tickerless is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100013;USD
+ZZNCA;9000014;Fictional Interleaved A;100001;FICT00000014;12;114;"Fictional Interleaved A is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100014;USD
+ZZNCB;9000015;Fictional Interleaved B;100001;FICT00000015;12;115;"Fictional Interleaved B is a fictional company.
+It makes nothing; it serves tests; quotes ""ok"".";us;9100014;USD

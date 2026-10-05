@@ -1,5 +1,5 @@
 # AI Quant Phase 0A. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test fixtures acquire acquire-benchmarks audit gate-a
+.PHONY: check lint format-check typecheck test fixtures acquire acquire-benchmarks acquire-sec audit gate-a
 
 check: lint format-check typecheck test
 
@@ -33,12 +33,41 @@ acquire-benchmarks:
 	@test -n "$$AIQUANT_USER_AGENT" || { echo "set AIQUANT_USER_AGENT to an identifying string"; exit 2; }
 	uv run python -m aiquant.adapters.acquire_benchmarks
 
+# WP6: bounded SEC EDGAR repair sample (one CIK, one concept, one fiscal period) into data/raw with
+# the registry at data/registry.sqlite. Reads the SEC fair-access guidance first and keeps the rate
+# below the maximum it states. The identifying User-Agent comes ONLY from the environment variable
+# SEC_USER_AGENT (or, if unset, the SEC_USER_AGENT line of the gitignored .env, read in this recipe
+# only; .env is not sourced because its value contains spaces). It is never printed or stored.
+# Availability has no default (H19 unresolved): choose --availability filing-date (D9) or
+# --availability acceptance with --operational-delay-hours and --decision-schedule. Example:
+#   make acquire-sec SEC_ARGS="--cik 0000320193 --tag StockholdersEquity --unit USD \
+#     --period-end 2023-09-30 --decision-utc 2023-10-31T20:00:00Z --availability filing-date"
+acquire-sec:
+	@ua="$${SEC_USER_AGENT:-$$(sed -n 's/^SEC_USER_AGENT=//p' .env 2>/dev/null | sed -e 's/^"\(.*\)"$$/\1/')}"; \
+	test -n "$$ua" || { echo "set SEC_USER_AGENT (environment or .env)"; exit 2; }; \
+	SEC_USER_AGENT="$$ua" uv run python -m aiquant.adapters.sec_edgar $(SEC_ARGS)
+
+# WP4: SimFin FREE-tier acquisition into data/raw (gitignored) and the registry at
+# data/registry.sqlite; writes reports/wp4/source_manifest.json and entitlement_audit.json.
+# The key is read from the environment ONLY (never a command-line argument, which would show in
+# `ps`); load it in the same shell command, e.g.
+#   set -a; . ./.env; set +a; AIQUANT_USER_AGENT="aiquant-phase0a (research)" make acquire-simfin
+# Uncommitted adapter code is refused unless ACQUIRE_ARGS=--allow-dirty (records '<sha>-dirty').
+acquire-simfin:
+	@test -n "$$SIMFIN_API_KEY" || { echo "set SIMFIN_API_KEY in the environment (not on the command line)"; exit 2; }
+	@test -n "$$AIQUANT_USER_AGENT" || { echo "set AIQUANT_USER_AGENT to an identifying string"; exit 2; }
+	uv run python -m aiquant.adapters.simfin $(ACQUIRE_ARGS)
+
+# WP4: first acquisition audit of the exact snapshots named in reports/wp4/source_manifest.json.
+# Detail goes to data/reports/wp4 (gitignored); the committed aggregates are
+# reports/wp4/acquisition_audit.{json,md}. AUDIT_ARGS=--publish-releases [--allow-dirty] also
+# publishes the normalized tables as WP1 releases. Run it twice: the report hashes must not change.
+audit:
+	uv run python -m aiquant.audit.acquisition_audit --manifest reports/wp4/source_manifest.json $(AUDIT_ARGS)
+
 # The targets below are deliberate stubs: they exit 2 and never fake success.
 acquire:
-	@echo "not implemented yet: WP4 (SimFin acquisition); public benchmarks: make acquire-benchmarks"; exit 2
-
-audit:
-	@echo "not implemented yet: WP4 (acquisition audit)"; exit 2
+	@echo "not implemented yet; SimFin: make acquire-simfin; public benchmarks: make acquire-benchmarks"; exit 2
 
 gate-a:
 	@echo "not implemented yet: WP12/WP13 (reconciliation packet and Gate A record)"; exit 2

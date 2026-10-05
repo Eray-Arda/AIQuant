@@ -31,6 +31,7 @@ __all__ = [
     "HttpError",
     "HttpResponse",
     "HttpStatusError",
+    "ProbeResult",
     "RateLimiter",
     "RedirectRefusedError",
     "ResponseTooLargeError",
@@ -223,6 +224,44 @@ class HttpResponse:
         return "; ".join(parts)
 
 
+_PROBE_EXCERPT_BYTES: Final = 512
+_HEADER_NAME_CHARS: Final = frozenset(
+    "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ProbeResult:
+    """Outcome of one un-followed request (:meth:`HttpClient.probe`).
+
+    ``location_safe`` is the redirect target reduced by :func:`safe_url` (no query string,
+    fragment or user-info). ``body_excerpt`` holds at most 512 decoded bytes of the body; it is
+    server text that the CALLER must redact against any secret it sent before storing it.
+    """
+
+    url: str
+    status_code: int
+    location_safe: str | None
+    content_type: str | None
+    body_excerpt: str
+
+
+def _validated_headers(headers: Mapping[str, str] | None) -> dict[str, str]:
+    """Check header names and values (no control characters: blocks header injection)."""
+    if headers is None:
+        return {}
+    checked: dict[str, str] = {}
+    for name, value in headers.items():
+        if not name or any(ch not in _HEADER_NAME_CHARS for ch in name):
+            raise ValueError("invalid HTTP header name")
+        if name.lower() == "user-agent":
+            raise ValueError("the User-Agent header is fixed by the client configuration")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+            raise ValueError(f"header {name!r} contains control characters")
+        checked[name] = value
+    return checked
+
+
 def _is_retryable_status(status_code: int) -> bool:
     return status_code == _TOO_MANY_REQUESTS or (
         _RETRYABLE_STATUS_MIN <= status_code <= _RETRYABLE_STATUS_MAX
@@ -313,16 +352,30 @@ class HttpClient:
             )
 
     def _fetch_once(
-        self, url: str, hosts: frozenset[str], start: float, shown: str
+        self,
+        url: str,
+        hosts: frozenset[str],
+        start: float,
+        shown: str,
+        headers: Mapping[str, str],
     ) -> tuple[httpx.Response, bytes | None, str]:
         """One attempt: follow checked redirects, read the body of a 2xx under the size cap.
+
+        ``headers`` are sent only while the request host equals the host of ``url``: a redirect
+        to any other host (for example a pre-signed object-store URL that carries its own
+        credential) never receives them.
 
         Returns ``(response, body, final_url)``; ``body`` is ``None`` for a non-2xx status.
         """
         current = url
+        origin_host = (urlsplit(url).hostname or "").lower()
         for _hop in range(self._config.max_redirects + 1):
             self._check_deadline(start, shown)
-            response = self._client.send(self._client.build_request("GET", current), stream=True)
+            same_host = (urlsplit(current).hostname or "").lower() == origin_host
+            request = self._client.build_request(
+                "GET", current, headers=dict(headers) if same_host and headers else None
+            )
+            response = self._client.send(request, stream=True)
             try:
                 status = response.status_code
                 if status in _REDIRECT_STATUSES:
@@ -357,13 +410,71 @@ class HttpClient:
                 response.close()
         raise HttpError(f"too many redirects ({self._config.max_redirects}) for {shown}")
 
-    def get(self, url: str, *, allowed_hosts: Collection[str] | None = None) -> HttpResponse:
+    def probe(
+        self,
+        url: str,
+        *,
+        allowed_hosts: Collection[str],
+        headers: Mapping[str, str] | None = None,
+    ) -> ProbeResult:
+        """One GET that is NOT followed and NOT retried; reports status, redirect and excerpt.
+
+        Used for entitlement screens: the HTTP outcome itself is the evidence. A 3xx target is
+        reported (reduced by :func:`safe_url`) but never requested. The rate limiter and the
+        https / host allow-list rules of :meth:`get` apply to the requested URL.
+
+        Raises:
+            RedirectRefusedError: plain http or a host outside ``allowed_hosts``.
+            HttpError: a transport failure (message: class name and safe URL only).
+        """
+        shown = safe_url(url)
+        initial = urlsplit(url)
+        if initial.scheme != "https":
+            raise RedirectRefusedError(f"non-https probe refused for {shown}")
+        hosts = frozenset(h.lower() for h in allowed_hosts)
+        if (initial.hostname or "").lower() not in hosts:
+            raise RedirectRefusedError(f"host {initial.hostname!r} is not in the allow-list")
+        extra = _validated_headers(headers)
+        self._limiter.wait()
+        try:
+            response = self._client.send(
+                self._client.build_request("GET", url, headers=extra or None), stream=True
+            )
+        except httpx.HTTPError as exc:
+            raise HttpError(f"probe transport failure {type(exc).__name__} for {shown}") from None
+        try:
+            location = response.headers.get("location")
+            excerpt = b""
+            if not 300 <= response.status_code < 400:
+                for chunk in response.iter_bytes():
+                    excerpt += chunk
+                    if len(excerpt) >= _PROBE_EXCERPT_BYTES:
+                        break
+            return ProbeResult(
+                url=shown,
+                status_code=response.status_code,
+                location_safe=safe_url(urljoin(url, location)) if location else None,
+                content_type=response.headers.get("content-type"),
+                body_excerpt=excerpt[:_PROBE_EXCERPT_BYTES].decode("utf-8", errors="replace"),
+            )
+        finally:
+            response.close()
+
+    def get(
+        self,
+        url: str,
+        *,
+        allowed_hosts: Collection[str] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> HttpResponse:
         """GET ``url`` (query string allowed, never logged).
 
         Args:
             url: The https URL to fetch.
             allowed_hosts: Host names the request and every redirect target may use. ``None``
                 means only the host of ``url``.
+            headers: Extra request headers (for example a vendor credential). Sent only to the
+                host of ``url``; never to a redirect target on another host; never logged.
 
         Raises:
             HttpStatusError: a non-retryable status (4xx other than 429).
@@ -385,6 +496,7 @@ class HttpClient:
         )
         if initial_host not in hosts:
             raise RedirectRefusedError(f"host {initial_host!r} is not in the allow-list")
+        extra_headers = _validated_headers(headers)
         delays = backoff_delays(self._config)
         last_reason = "no attempt made"
         for attempt in range(1, self._config.max_attempts + 1):
@@ -392,7 +504,7 @@ class HttpClient:
             self._limiter.wait()
             retry_after: float | None = None
             try:
-                response, body, final = self._fetch_once(url, hosts, start, shown)
+                response, body, final = self._fetch_once(url, hosts, start, shown, extra_headers)
             except (
                 httpx.UnsupportedProtocol,
                 httpx.TooManyRedirects,

@@ -279,17 +279,19 @@ def compute_signal(
         TypeError: a level that is neither ``Fraction`` nor ``float``.
     """
     window = signal_window(formation_month)
-    classified = {m: _classify(tr_by_month, m) for m in window.tr_months}
-    levels = [v for v in classified.values() if not isinstance(v, MissingMonth)]
-    common_kind(levels, f"TR history of {security_id}")
-
-    missing = tuple(
-        MissingMonthEnd(m, v.reason) for m, v in classified.items() if isinstance(v, MissingMonth)
-    )
+    levels: dict[int, N] = {}
+    missing_list: list[MissingMonthEnd] = []
+    for m in window.tr_months:
+        entry = _classify(tr_by_month, m)
+        if isinstance(entry, MissingMonth):
+            missing_list.append(MissingMonthEnd(m, entry.reason))
+        else:
+            levels[m] = entry
+    common_kind(levels.values(), f"TR history of {security_id}")
+    missing = tuple(missing_list)
+    missing_months = {e.month for e in missing}
     invalid_returns = tuple(
-        k
-        for k in window.return_months
-        if isinstance(classified[k], MissingMonth) or isinstance(classified[k - 1], MissingMonth)
+        k for k in window.return_months if k in missing_months or k - 1 in missing_months
     )
     required = set(window.tr_months)
     outside: list[MissingMonthEnd] = []
@@ -316,18 +318,10 @@ def compute_signal(
             missing_outside_window=tuple(outside),
         )
 
-    returns: list[N] = []
-    for k in window.return_months:
-        current, previous = classified[k], classified[k - 1]
-        if isinstance(current, MissingMonth) or isinstance(previous, MissingMonth):
-            raise FactorError(FactorErrorCode.SCHEMA_ERROR, "internal: missing level after check")
-        returns.append(current / previous - 1)
+    returns = [levels[k] / levels[k - 1] - 1 for k in window.return_months]
     product = reduce(lambda a, b: a * b, (1 + r for r in returns))
     signal = product - 1
-    last, first = classified[window.tr_months[-1]], classified[window.tr_months[0]]
-    if isinstance(last, MissingMonth) or isinstance(first, MissingMonth):
-        raise FactorError(FactorErrorCode.SCHEMA_ERROR, "internal: missing level after check")
-    ratio = last / first - 1
+    ratio = levels[window.tr_months[-1]] / levels[window.tr_months[0]] - 1
     _check_identity(security_id, formation_month, signal, ratio, identity_abs_tol)
     return SignalResult(
         security_id=security_id,

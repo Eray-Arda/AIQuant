@@ -60,7 +60,6 @@ from aiquant.factors.months import (
 from aiquant.factors.portfolios import (
     LegName,
     PortfolioLabel,
-    RebalanceOutcome,
     ReturnPath,
     form_rebalance,
     freeze_targets,
@@ -225,9 +224,11 @@ def test_01_signal_identity_every_security_both_dates(fx01: dict[str, Any]) -> N
         for exp in formation["expected"]:
             result = compute_signal(exp["security"], history(securities[exp["security"]]), f)
             assert exp["validity_rule"] == result.validity_rule.value
-            assert exp["eligible"] is True and result.eligible
+            assert exp["eligible"] is True
+            assert result.eligible
             assert result.status.value == "selected"  # fixture 01 lists eligible only
-            assert result.window_returns is not None and result.signal is not None
+            assert result.window_returns is not None
+            assert result.signal is not None
             assert len(exp["window_returns"]) == len(result.window_returns) == 11
             for row, value in zip(exp["window_returns"], result.window_returns, strict=True):
                 assert frac(row["r"]) == value
@@ -240,7 +241,8 @@ def test_01_signal_identity_every_security_both_dates(fx01: dict[str, Any]) -> N
             assert frac(exp["signal"]) == result.signal
             assert result.signal == result.identity_ratio  # the [G p.10] identity, exactly
             assert result.valid_return_count == 11
-            assert result.missing_month_ends == () and result.invalid_return_months == ()
+            assert result.missing_month_ends == ()
+            assert result.invalid_return_months == ()
 
 
 def test_01_fixture_mutations_are_reproduced_and_not_produced(fx01: dict[str, Any]) -> None:
@@ -328,7 +330,8 @@ def test_01_split_month_builder_matches_fixture_and_trap_differs(fx01: dict[str,
     # Split-adjusted closes on the post-split basis: raw 100 before the split is 50 adjusted and the
     # month-end close of month 6 is 55 (fixture inputs); every other month is TR / 4 (no dividend).
     closes = [Fraction(v, 4) for v in tr]
-    assert closes[4] == 50 and closes[5] == 55
+    assert closes[4] == 50
+    assert closes[5] == 55
     index = build_month_end_tr_index(
         "S002",
         _observations_from_prices(1, closes),
@@ -419,7 +422,8 @@ def test_02_exclusions_reasons_and_signals(fx02: dict[str, Any]) -> None:
             if exp["status"] == "selected":
                 assert result.signal == frac(exp["signal"])
                 assert result.signal == result.identity_ratio
-                assert result.reason is None and result.detail is None
+                assert result.reason is None
+                assert result.detail is None
                 # B6: the fixture also lists missing months after the formation close (month m14
                 # for formation A); those are information the formation does not have.
                 expected_outside = [
@@ -431,10 +435,14 @@ def test_02_exclusions_reasons_and_signals(fx02: dict[str, Any]) -> None:
                 assert [(e.month, e.reason) for e in result.missing_outside_window] == known
                 assert all(m > f for m, _ in later)
                 continue
-            assert exp["signal"] is None and result.signal is None  # never zero
-            assert result.window_returns is None and result.identity_ratio is None
-            assert result.reason is not None and result.reason.value == exp["reason_code"]
-            assert result.detail is not None and result.detail.value == exp["detail"]
+            assert exp["signal"] is None
+            assert result.signal is None
+            assert result.window_returns is None
+            assert result.identity_ratio is None
+            assert result.reason is not None
+            assert result.reason.value == exp["reason_code"]
+            assert result.detail is not None
+            assert result.detail.value == exp["detail"]
             assert [(e.month, e.reason.value) for e in result.missing_month_ends] == [
                 (_month_of(e), e["reason_code"])
                 for e in exp["missing_month_ends_in_required_range"]
@@ -585,7 +593,8 @@ def test_03_mutations_are_reproduced_and_not_produced(fx03: dict[str, Any]) -> N
     returns = _returns03(fx03)
     outcome = form_rebalance(signals, universe_count=100)
     impl = holding_period_returns(outcome, returns)  # type: ignore[arg-type]
-    assert outcome.winners is not None and outcome.losers is not None
+    assert outcome.winners is not None
+    assert outcome.losers is not None
     mutations = fx03["mutations"]
 
     def mean(names: list[str]) -> Fraction:
@@ -597,11 +606,14 @@ def test_03_mutations_are_reproduced_and_not_produced(fx03: dict[str, Any]) -> N
 
     order = [n for n, _ in sorted(signals.items(), key=id_descending)]
     tie = mutations["tie_break_id_descending"]
-    assert order[:20] == tie["winners"] and order[-20:] == tie["losers"]  # reproduced
+    assert order[:20] == tie["winners"]
+    assert order[-20:] == tie["losers"]
     assert mean(order[:20]) == frac(tie["R_high"]["value"])
     assert mean(order[-20:]) == frac(tie["R_low"]["value"])
-    assert list(outcome.winners) != tie["winners"] and set(outcome.winners) != set(tie["winners"])
-    assert list(outcome.losers) != tie["losers"] and set(outcome.losers) != set(tie["losers"])
+    assert list(outcome.winners) != tie["winners"]
+    assert set(outcome.winners) != set(tie["winners"])
+    assert list(outcome.losers) != tie["losers"]
+    assert set(outcome.losers) != set(tie["losers"])
     assert impl.r_high != frac(tie["R_high"]["value"])
     assert impl.r_low != frac(tie["R_low"]["value"])
     assert set(tie["winners_differ_from_expected"]) == set(outcome.winners) ^ set(tie["winners"])
@@ -634,7 +646,7 @@ def test_03_permutation_invariance(fx03: dict[str, Any], seed: int) -> None:
     signals = _signals03(fx03)
     baseline = form_rebalance(signals, universe_count=100)
     items = list(signals.items())
-    random.Random(seed).shuffle(items)
+    random.Random(seed).shuffle(items)  # noqa: S311 - explicit seed, not cryptography
     assert form_rebalance(dict(items), universe_count=100) == baseline
 
 
@@ -752,9 +764,12 @@ def test_04_cases(fx04: dict[str, Any]) -> None:
             assert outcome.reason_code.value == expected["reason_code"] == "unknown"
             assert [d.value for d in outcome.details] == expected["details"]
             assert [d.value for d in outcome.details] == sorted(expected["details"])
-            assert outcome.winners is None and expected["winners"] is None
-            assert outcome.losers is None and expected["losers"] is None
-            assert outcome.economic is None and outcome.funded is None
+            assert outcome.winners is None
+            assert expected["winners"] is None
+            assert outcome.losers is None
+            assert expected["losers"] is None
+            assert outcome.economic is None
+            assert outcome.funded is None
             assert outcome.ranking == ()
             with pytest.raises(FactorError) as caught:
                 freeze_targets(
@@ -766,7 +781,8 @@ def test_04_cases(fx04: dict[str, Any]) -> None:
             for alternative in case.get("expected_under_alternative_rules", {}).values():
                 assert alternative["status"] == "unavailable"  # unavailable under every rule
             continue
-        assert outcome.reason_code is None and outcome.details == ()
+        assert outcome.reason_code is None
+        assert outcome.details == ()
         if "winners" in expected:
             assert list(outcome.winners or ()) == expected["winners"]
             assert list(outcome.losers or ()) == expected["losers"]
@@ -832,12 +848,15 @@ def test_04_universe_with_two_invalid_names_is_unavailable_and_never_back_filled
     assert {e.security_id: e for e in formation.exclusions}.keys() == excluded.keys()
     for result in formation.exclusions:
         want = excluded[result.security_id]
-        assert result.reason is not None and result.reason.value == want["reason_code"]
-        assert result.detail is not None and result.detail.value == want["detail"]
+        assert result.reason is not None
+        assert result.reason.value == want["reason_code"]
+        assert result.detail is not None
+        assert result.detail.value == want["detail"]
     assert not formation.rebalance.available
     assert [d.value for d in formation.rebalance.details] == case["expected"]["details"]
     assert formation.rebalance.reason_code is MissingReason.UNKNOWN
-    assert formation.rebalance.winners is None and formation.rebalance.losers is None
+    assert formation.rebalance.winners is None
+    assert formation.rebalance.losers is None
     # no back-fill: neither the later-listed name nor any substitute appears anywhere
     assert "S101" not in {s.security_id for s in formation.signals if s.eligible}
     assert len(formation.rebalance.ranking) == 0
@@ -864,7 +883,8 @@ def test_04_impossibility_claim_brute_force() -> None:
     """N >= 100 with a leg below 20 is impossible under floor; the total test alone binds below."""
     for n in range(100, 20001):
         k = leg_size(n)
-        assert k >= 20 and 2 * k <= n
+        assert k >= 20
+        assert 2 * k <= n
     for n in range(0, 100):
         assert leg_size(n) < 20 or n >= 100  # floor: k >= 20 iff N >= 100
         assert (leg_size(n) >= 20) == (n >= 100)
@@ -983,9 +1003,12 @@ def test_05_skipped_month_probes(fx05: dict[str, Any]) -> None:
             data["histories"], data["ids"], FORMATION_MONTH["B"]
         ).signals
     }
-    assert a["S002"].signal == 0 and b["S002"].signal == Fraction(1, 2)
-    assert a["S005"].signal == 0 and b["S005"].signal == Fraction(-3, 5)
-    assert a["S003"].signal == Fraction(1, 2) and b["S003"].signal == 0
+    assert a["S002"].signal == 0
+    assert b["S002"].signal == Fraction(1, 2)
+    assert a["S005"].signal == 0
+    assert b["S005"].signal == Fraction(-3, 5)
+    assert a["S003"].signal == Fraction(1, 2)
+    assert b["S003"].signal == 0
     # exact ties are ordered by id (D33): S002, S005, S054 tie at 0 at A
     ranking_a = rank_signals({sid: r.signal for sid, r in a.items() if r.signal is not None}, 20)
     zero_positions = [(r.position, r.id) for r in ranking_a if r.signal == 0]
@@ -1015,14 +1038,16 @@ def test_05_frozen_targets_of_both_dates(fx05: dict[str, Any]) -> None:
 
 def _float_result_matches(exact: SignalResult[Fraction], approx: SignalResult[float]) -> None:
     assert exact.status == approx.status
-    assert exact.reason == approx.reason and exact.detail == approx.detail
+    assert exact.reason == approx.reason
+    assert exact.detail == approx.detail
     assert exact.missing_month_ends == approx.missing_month_ends
     assert exact.invalid_return_months == approx.invalid_return_months
     assert exact.valid_return_count == approx.valid_return_count
     if exact.signal is None:
         assert approx.signal is None
     else:
-        assert approx.signal is not None and approx.identity_ratio is not None
+        assert approx.signal is not None
+        assert approx.identity_ratio is not None
         assert abs(approx.signal - float(exact.signal)) <= FLOAT_TOLERANCE_ABS
         assert abs(approx.identity_ratio - float(exact.identity_ratio or 0)) <= FLOAT_TOLERANCE_ABS
 
@@ -1054,8 +1079,9 @@ def test_float_leg_returns_agree_with_exact_for_fixture_03() -> None:
     fx = _load("03_ranking_and_legs.yaml")
     exact = form_rebalance(_signals03(fx), universe_count=100)
     floats = form_rebalance({k: float(v) for k, v in _signals03(fx).items()}, universe_count=100)
-    # fixture 03 signals are decimals with exact ties; float(Fraction) maps equal fractions to equal floats
-    assert exact.winners == floats.winners and exact.losers == floats.losers
+    # fixture 03 signals are decimals with exact ties; equal fractions map to equal floats
+    assert exact.winners == floats.winners
+    assert exact.losers == floats.losers
     returns = _returns03(fx)
     e = holding_period_returns(exact, returns)  # type: ignore[arg-type]
     a = holding_period_returns(floats, {k: float(v) for k, v in returns.items()})  # type: ignore[arg-type]

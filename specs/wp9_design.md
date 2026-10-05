@@ -37,7 +37,7 @@ unavailable (U1), TR chaining variants (U2), a missing return in the holding mon
 | `factors/momentum.py` | `SignalWindow`, `signal_window`, `monthly_returns`, `compute_signal` -> `SignalResult`, `compute_universe_signals`, `form_momentum_portfolio` -> `MomentumFormation`, `ValidityRule`, `ExclusionDetail`; re-exports of the TR builder. |
 | `factors/portfolios.py` | `leg_size`, `rank_signals` -> `RankedName`, `form_rebalance` -> `RebalanceOutcome`, `PortfolioWeights`, `holding_period_returns` -> `HoldingPeriodReturns`, `freeze_targets` -> `FrozenTargets` (`wp3_target()`, `wp3_target_entry()`), `PortfolioLabel`, `ReturnPath`, constants. |
 
-Dependency direction: `momentum -> tr_index, months, _numeric, errors, aiquant.storage.reasons`; `tr_index -> months, _numeric, errors, aiquant.equity.returns`; `portfolios -> momentum (types only), _numeric, errors, aiquant.engine.scenario (the WP3 `Target` type)`; `months -> aiquant.calendar.nyse`.
+Dependency direction: `momentum -> portfolios, tr_index, months, _numeric, errors, aiquant.storage.reasons`; `portfolios -> tr_index (the `MissingMonth` marker), months, _numeric, errors, aiquant.engine.scenario (the WP3 `Target` type)`; `tr_index -> months, _numeric, errors, aiquant.equity.returns, aiquant.engine.errors (via the guard)`; `months -> aiquant.calendar.nyse, errors`. `portfolios` takes plain `{id: signal}` mappings and does not know the momentum types, so the formation pipeline lives in `momentum`.
 Nothing here imports `aiquant.engine.ref_simulator` or the vector engine; the account path is run by the caller (tests do it) from the frozen targets.
 
 ## 3. Data contracts
@@ -108,7 +108,7 @@ All raise before any partial output is returned; a failure is never converted in
 | `UNVERIFIED_VENDOR_SERIES` | TR builder | `vendor_total_return` without `vendor_methodology_verified=True` ([G p.8], plan WP4 item 2) |
 | `SCHEMA_ERROR` | observations, window, rank | non-consecutive or duplicate months, both/neither close and reason, NaN signal, duplicate ids, universe smaller than eligible set |
 | `NOT_MONTH_END_SESSION` | `MonthEndObservation` | `session` is not the last NYSE session of `month` (M01, P2) |
-| `MIXED_NUMBER_TYPES` | signal, rank, returns | `Fraction` and `float` in one call (`TypeError` subclass is not used: the error carries the code) |
+| `MIXED_NUMBER_TYPES` | signal, rank, returns, TR builder | `Fraction` and `float` in one call (a `FactorError` with the code; an `int`, `bool` or `str` level is a plain `TypeError`) |
 | `TOLERANCE_NOT_SPECIFIED` | `compute_signal` | float values and no `identity_abs_tol` |
 | `SIGNAL_IDENTITY_DISAGREEMENT` (`SignalIdentityError`) | `compute_signal` | product form and TR ratio disagree |
 | `REBALANCE_UNAVAILABLE` | `freeze_targets` | target requested from an unavailable rebalance (P7) |
@@ -167,4 +167,12 @@ P3 (D31), P4 (D32) and P5 (D33) are approved. Nothing here is frozen into `specs
 ## 10. Implementation status
 
 - [x] Read plan, conventions, decision log D18-D22 and D31-D33, SCHEMA.md and every fixture YAML, WP3 conventions and design, `calendar/nyse.py`, `equity/returns.py`, `storage/reasons.py`, guide pages 8, 9, 10, 12, 33.
-- [ ] Code, tests, ruff, mypy, coverage (results in the builder report).
+- [x] `factors/errors.py`, `months.py`, `_numeric.py`, `tr_index.py`, `momentum.py`, `portfolios.py`.
+- [x] `tests/integration/test_wp9_fixtures.py` (manifest guard, fixtures 01-05, mutation references, float path, WP3 engine run of the frozen targets) and `tests/unit/factors/` (months, TR builder, momentum, portfolios, numeric helpers, hypothesis properties with `derandomize=True`).
+- [x] ruff, ruff format, mypy --strict, pytest, branch coverage of `aiquant.factors` (numbers in the builder report).
+- [x] Mutation self-check (performed by hand, not part of the suite): a deliberately wrong implementation (window lag, id-descending ties, ceil legs, dropped dividend, swapped legs, latest-instead-of-earliest reason, future months in the diagnostics, missing return as zero, minimum leg 19, funded weight, spread sign, raw basis accepted) is rejected by the tests in every case. The reason rule P6 (earliest versus latest missing month) is NOT distinguished by any fixture, because every fixture window has one reason or one missing month; a unit test covers it.
+
+## 11. Observations on the fixtures (no fixture was edited)
+
+- Fixture 02 lists, for formation A and security S006, the missing month-end m14 (the holding month t) under `missing_month_ends_outside_window`. That month lies after the formation close, so the implementation (B6) does not report it; the test compares the fixture list restricted to months up to the formation month and asserts that the omitted entries are exactly the later ones. Not a defect of the expected signal or eligibility.
+- Fixture 05 formation B: the unskipped, shifted-window mutation (`TR_(t-1)/TR_(t-12) - 1`) does not change leg membership (empty difference lists). Its detectability at B rests on the named signal values, which the test compares and asserts different from the implementation. The lagged-window mutation at B equals formation A's legs and is detected by membership.

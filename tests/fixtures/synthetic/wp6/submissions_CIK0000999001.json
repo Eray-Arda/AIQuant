@@ -1,0 +1,22 @@
+{
+  "cik": "0000999001",
+  "entityType": "operating",
+  "sic": "3990",
+  "sicDescription": "Miscellaneous Manufacturing Industries",
+  "name": "Fictional Widgets Corp",
+  "tickers": ["FWC"],
+  "exchanges": ["NYSE"],
+  "fiscalYearEnd": "1231",
+  "filings": {
+    "recent": {
+    "accessionNumber": ["0009990010-25-000001", "0009990010-24-000004", "0009990010-24-000003", "0009990010-24-000002", "0009990010-24-000001"],
+    "filingDate": ["2025-02-18", "2024-08-15", "2024-05-02", "2024-02-20", "2024-02-15"],
+    "reportDate": ["2024-12-31", "2023-12-31", "2024-03-31", "2023-12-31", "2024-02-15"],
+    "acceptanceDateTime": ["2025-02-18T13:15:00.000Z", "2024-08-15T14:00:00.000Z", "2024-05-02T20:05:00.000Z", "2024-02-20T15:30:00.000Z", "2024-02-15T21:10:00.000Z"],
+    "form": ["10-K", "10-K/A", "10-Q", "10-K", "8-K"]
+    },
+    "files": [
+      {"name": "CIK0000999001-submissions-001.json", "filingCount": 2, "filingFrom": "1999-03-30", "filingTo": "2019-02-14"}
+    ]
+  }
+}

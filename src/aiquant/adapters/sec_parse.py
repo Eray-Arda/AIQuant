@@ -190,28 +190,30 @@ def parse_acceptance_datetime(text: str) -> datetime:
         raise ParseError("acceptance time: expected a string")
     stripped = text.strip()
     match = _ISO_INSTANT_RE.match(stripped)
-    zone_token: str | None
+    tz_text: str | None
     if match is not None:
         year, month, day, hour, minute, second = (int(match.group(i)) for i in range(1, 7))
         fraction = match.group(7) or ""
         micro = int(fraction.ljust(6, "0")) if fraction else 0
-        zone_token = match.group(8)
+        tz_text = match.group(8)
     else:
         compact = _COMPACT_INSTANT_RE.match(stripped)
         if compact is None:
             raise ParseError("acceptance time: unrecognised format")
         year, month, day, hour, minute, second = (int(compact.group(i)) for i in range(1, 7))
         micro = 0
-        zone_token = None
+        tz_text = None
     try:
         naive = datetime(year, month, day, hour, minute, second, micro)
-        if zone_token is None:
+        if tz_text is None:
             return _new_york_local_to_utc(naive)
-        if zone_token == "Z":
+        if tz_text == "Z":
             return naive.replace(tzinfo=UTC)
-        sign = 1 if zone_token[0] == "+" else -1
-        offset = timedelta(hours=int(zone_token[1:3]), minutes=int(zone_token[4:6]))
+        sign = 1 if tz_text[0] == "+" else -1
+        offset = timedelta(hours=int(tz_text[1:3]), minutes=int(tz_text[4:6]))
         return naive.replace(tzinfo=timezone(sign * offset)).astimezone(UTC)
+    except ParseError:
+        raise
     except ValueError:
         raise ParseError("acceptance time: impossible date, time or offset") from None
 
@@ -250,7 +252,7 @@ class FilingRecord:
     acceptance_note: str | None
 
     def __post_init__(self) -> None:
-        if (self.acceptance_at_utc is None) != (self.acceptance_missing_reason is None):
+        if (self.acceptance_at_utc is None) != (self.acceptance_missing_reason is not None):
             raise ValueError("acceptance_at_utc is None if and only if a reason code is given")
 
 
@@ -573,4 +575,3 @@ def parse_company_concept(
         concept_count=1,
         _units={(taxonomy, tag): by_unit},
     )
-

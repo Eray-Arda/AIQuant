@@ -247,7 +247,9 @@ def _select_period(facts: Sequence[ReportedFact], spec: FiscalPeriodSpec) -> lis
         return at_end
     matched = [f for f in at_end if f.period_start == spec.period_start]
     if not matched:
-        found = sorted({f.period_start.isoformat() if f.period_start else "instant" for f in at_end})
+        found = sorted(
+            {f.period_start.isoformat() if f.period_start else "instant" for f in at_end}
+        )
         raise PeriodNotFoundError(
             f"no fact for {spec.period_start.isoformat()}..{spec.period_end.isoformat()}; "
             f"periods ending that day start: {found}"
@@ -320,7 +322,9 @@ def _clocks(
         )
     if isinstance(availability, FilingDateAvailability):
         return derive_clocks_from_filing_date(fact.filed)
-    raise TypeError("availability must be an AcceptanceTimestampAvailability or FilingDateAvailability")
+    raise TypeError(
+        "availability must be an AcceptanceTimestampAvailability or FilingDateAvailability"
+    )
 
 
 def build_statement_versions(
@@ -350,7 +354,9 @@ def build_statement_versions(
             see the classes. Nothing is guessed.
     """
     if not isinstance(availability, AcceptanceTimestampAvailability | FilingDateAvailability):
-        raise TypeError("availability must be an AcceptanceTimestampAvailability or FilingDateAvailability")
+        raise TypeError(
+            "availability must be an AcceptanceTimestampAvailability or FilingDateAvailability"
+        )
     if not facts:
         raise PeriodNotFoundError("no facts were supplied")
     first = facts[0]
@@ -382,7 +388,9 @@ def build_statement_versions(
 
     order = sorted(by_accession, key=lambda a: _publication_order(a, by_accession[a], filings))
     period_start = (
-        fiscal_period.period_end if fiscal_period.period_start is None else fiscal_period.period_start
+        fiscal_period.period_end
+        if fiscal_period.period_start is None
+        else fiscal_period.period_start
     )
     fiscal = FiscalPeriod("FY", period_start, fiscal_period.period_end)
     period = period_key(fiscal)
@@ -397,7 +405,7 @@ def build_statement_versions(
             roles[accession] = (FactRole.EXCLUDED_FORM, None, None)
             continue
         is_first = not rows
-        if not (is_first or fact.value != previous_value or _is_amendment(fact.form)):
+        if not (is_first or fact.value != previous_value):
             roles[accession] = (FactRole.REPUBLICATION_UNCHANGED, None, None)
             continue
         version = len(rows) + 1
@@ -447,14 +455,13 @@ def _evidence(
     version: int | None,
     row_id: str | None,
 ) -> FactEvidence:
-    if filing is None:
-        accepted, reason, note = None, MissingReason.UNKNOWN, "accession_not_in_submissions_loaded"
-    else:
-        accepted, reason, note = (
-            filing.acceptance_at_utc,
-            filing.acceptance_missing_reason,
-            filing.acceptance_note,
-        )
+    accepted: datetime | None = None
+    reason: MissingReason | None = MissingReason.UNKNOWN
+    note: str | None = "accession_not_in_submissions_loaded"
+    if filing is not None:
+        accepted = filing.acceptance_at_utc
+        reason = filing.acceptance_missing_reason
+        note = filing.acceptance_note
     return FactEvidence(
         accession=fact.accession,
         form=fact.form,
