@@ -1,6 +1,6 @@
 # WP9 momentum conventions (assumed by the hand fixtures)
 
-Status: v1 — P3, P4 and P5 APPROVED by the user on 2026-10-04 (docs/decision_log.md D31-D33). Remaining PROPOSED DEFAULTs (P1, P2, P6-P9) and UNRESOLVED items still need sign-off.
+Status: APPROVED v1 — P3, P4, P5 approved 2026-10-04 (D31-D33); P1, P2, P6, P7, P9 approved 2026-10-05 (D56); P8 approved as REVISED in D54 (U = WP8 base universe; WP8 screen failures are pre-exclusions counted in U with reason codes). Terminal events in the holding month: D55 (recovery scenarios 1.0 / 0.7 / 0.0). Ranking on the exact path: D53. The `conditional_on` fields of the manifest-locked fixtures predate these approvals; their values are unchanged.
 Until the user signs them off (plan WP8 items (a) and (e), plus the extra items P5, P7 and P8 below), every expected value in
 `tests/fixtures/hand/wp9/` is CONDITIONAL on those defaults. Each fixture names the defaults it depends on in its `conditional_on` field.
 Author: `quant-fixture-author` (independent oracle role, [G p.34]). Fixtures: `tests/fixtures/hand/wp9/` (layout in `SCHEMA.md` there).
