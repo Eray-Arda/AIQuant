@@ -6,9 +6,12 @@
   reason code; blank statement cells become rows of ``simfin_statement_missing``.
 * Units: any currency other than ``USD`` (or more than one currency) raises ``UnitsError`` until
   an explicit conversion exists ([G p.5]); no conversion is applied.
-* Statements are mapped to the WP7 ``statement_version`` shape. Availability comes from the
-  Publish Date by D9 (filing date only); every row is ``restated_unknown_vintage`` (see
-  ``specs/wp4_design.md`` 3.4).
+* Statements are mapped to the WP7 ``statement_version`` shape. Availability follows D9 (filing
+  date only): the D9 availability of the Publish Date for a row never restated, and of the
+  RESTATED DATE for a restated row (``Restated Date`` later than ``Publish Date``): the value in
+  hand was published at the restated date, so it cannot be used earlier even in the exploratory
+  panel. The availability of the Publish Date is kept separately (``publish_available_at``).
+  Every row is ``restated_unknown_vintage`` (see ``specs/wp4_design.md`` 3.4).
 
 Design: ``specs/wp4_design.md`` sections 3 and 4.3.
 """
@@ -90,6 +93,8 @@ STATEMENT_VERSION_COLUMNS: Final = (
     "available_at",
     "ingested_at",
     "restated_available_at",
+    "publish_available_at",
+    "availability_basis",
     "source_family",
     "source_column",
     "simfin_id",
@@ -360,12 +365,22 @@ def annotate_statement_clocks(
 ) -> pl.DataFrame:
     """Add the clocks, vintage evidence and reject reason to a wide statement table.
 
-    Added columns: ``event_time``, ``published_at``, ``available_at``, ``restated_available_at``,
-    ``vintage_status``, ``vendor_vintage_evidence``, ``reject_reason`` (null = accepted),
-    ``ingested_at``. Clocks are derived once per distinct date. A row is rejected when its
-    Report or Publish Date is null (``no_usable_availability_timestamp``), the availability
-    cannot be derived (``availability_not_derivable``) or ``available_at`` would precede the
-    event (``publish_date_before_period_end``, D10).
+    Added columns: ``event_time``, ``published_at`` (the clock of the Publish Date, the original
+    filing), ``publish_available_at`` (D9 availability of the Publish Date),
+    ``restated_available_at`` (D9 availability of the Restated Date; null when it equals the
+    Publish Date), ``available_at``, ``availability_basis``, ``vintage_status``,
+    ``vendor_vintage_evidence``, ``reject_reason`` (null = accepted), ``ingested_at``.
+
+    ``available_at`` is the D9 availability of the Restated Date for a restated row
+    (``availability_basis = restated_date``: the value in hand was published then, so it cannot
+    be used earlier, not even in the exploratory panel) and ``publish_available_at`` otherwise
+    (``publish_date``; this includes the inconsistent ``Restated Date < Publish Date`` rows,
+    where the later of the two applies). Clocks are derived once per distinct date. A row is
+    rejected when its Report or Publish Date is null (``no_usable_availability_timestamp``), the
+    availability of its Publish or Restated Date cannot be derived
+    (``availability_not_derivable``) or the availability of the Publish Date would precede the
+    event (``publish_date_before_period_end``, D10: a vendor date anomaly, kept rejected whatever
+    the restated date says).
     """
     if table.kind is not TableKind.STATEMENT:
         raise ValueError(f"{table.logical_name} is not a statement table")
@@ -389,13 +404,18 @@ def annotate_statement_clocks(
             "clock_error": pl.Utf8,
         },
     )
-    res_rows = [(d, _clock(d)[1]) for d in restated_days]
+    res_rows = [(d, *_clock(d)) for d in restated_days]
     res = pl.DataFrame(
         {
             "Restated Date": [r[0] for r in res_rows],
-            "restated_available_at": [r[1] for r in res_rows],
+            "restated_available_at": [r[2] for r in res_rows],
+            "restated_clock_error": [r[3] for r in res_rows],
         },
-        schema={"Restated Date": pl.Date, "restated_available_at": _UTC_DT},
+        schema={
+            "Restated Date": pl.Date,
+            "restated_available_at": _UTC_DT,
+            "restated_clock_error": pl.Utf8,
+        },
     )
     ev = pl.DataFrame(
         {
@@ -420,19 +440,45 @@ def annotate_statement_clocks(
         .join(ev, on="Report Date", how="left")
         .join(vint, on=["Publish Date", "Restated Date"], how="left", nulls_equal=True)
     )
-    annotated = annotated.with_columns(
-        restated_available_at=pl.when(pl.col("Restated Date") == pl.col("Publish Date"))
-        .then(pl.lit(None, dtype=_UTC_DT))
-        .otherwise(pl.col("restated_available_at")),
-        reject_reason=pl.when(pl.col("Report Date").is_null() | pl.col("Publish Date").is_null())
-        .then(pl.lit("no_usable_availability_timestamp"))
-        .when(pl.col("clock_error").is_not_null())
-        .then(pl.lit("availability_not_derivable"))
-        .when(pl.col("available_at") < pl.col("event_time"))
-        .then(pl.lit("publish_date_before_period_end"))
-        .otherwise(pl.lit(None, dtype=pl.Utf8)),
-        ingested_at=pl.lit(ingested_at, dtype=_UTC_DT),
-    ).drop("clock_error")
+    never_restated = pl.col("Restated Date") == pl.col("Publish Date")
+    annotated = (
+        annotated.with_columns(
+            restated_available_at=pl.when(never_restated)
+            .then(pl.lit(None, dtype=_UTC_DT))
+            .otherwise(pl.col("restated_available_at")),
+            restated_clock_error=pl.when(never_restated)
+            .then(pl.lit(None, dtype=pl.Utf8))
+            .otherwise(pl.col("restated_clock_error")),
+            publish_available_at=pl.col("available_at"),
+        )
+        .with_columns(
+            use_restated=pl.col("restated_available_at").is_not_null()
+            & (pl.col("restated_available_at") > pl.col("publish_available_at")),
+        )
+        .with_columns(
+            available_at=pl.when(pl.col("use_restated"))
+            .then(pl.col("restated_available_at"))
+            .otherwise(pl.col("publish_available_at")),
+            availability_basis=pl.when(pl.col("use_restated"))
+            .then(pl.lit("restated_date"))
+            .otherwise(pl.lit("publish_date")),
+        )
+        .with_columns(
+            reject_reason=pl.when(
+                pl.col("Report Date").is_null() | pl.col("Publish Date").is_null()
+            )
+            .then(pl.lit("no_usable_availability_timestamp"))
+            .when(
+                pl.col("clock_error").is_not_null() | pl.col("restated_clock_error").is_not_null()
+            )
+            .then(pl.lit("availability_not_derivable"))
+            .when(pl.col("publish_available_at") < pl.col("event_time"))
+            .then(pl.lit("publish_date_before_period_end"))
+            .otherwise(pl.lit(None, dtype=pl.Utf8)),
+            ingested_at=pl.lit(ingested_at, dtype=_UTC_DT),
+        )
+        .drop("clock_error", "restated_clock_error", "use_restated")
+    )
     return annotated.sort(["SimFinId", "Report Date"])
 
 
@@ -465,6 +511,8 @@ def statements_to_long(
         "published_at",
         "available_at",
         "restated_available_at",
+        "publish_available_at",
+        "availability_basis",
         "vintage_status",
         "vendor_vintage_evidence",
         "ingested_at",
@@ -511,6 +559,8 @@ def statements_to_long(
         available_at=pl.col("available_at"),
         ingested_at=pl.col("ingested_at"),
         restated_available_at=pl.col("restated_available_at"),
+        publish_available_at=pl.col("publish_available_at"),
+        availability_basis=pl.col("availability_basis"),
         source_family=pl.lit(family),
         source_column=pl.col("source_column"),
         simfin_id=pl.col("SimFinId"),

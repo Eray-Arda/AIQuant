@@ -8,7 +8,7 @@ import io
 import json
 import re
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import ModuleType
 
@@ -43,6 +43,9 @@ def _config(
         report_dir=tmp_path / f"report_{tag}",
         repo_root=tmp_path,
         publish_releases=publish,
+        # the synthetic window has 20 sessions; the production default is 60 common dates
+        alias_min_common_dates=10,
+        split_verification_files=(),
     )
 
 
@@ -88,7 +91,7 @@ def test_report_changes_when_a_snapshot_changes(
 def test_report_content_on_the_synthetic_export(tmp_path: Path, ingest: IngestFn) -> None:
     outcome = run_audit(_config(tmp_path, ingest()))
     report = json.loads(outcome.json_path.read_text())
-    assert report["schema"] == "simfin_acquisition_audit_v1"
+    assert report["schema"] == "simfin_acquisition_audit_v2"
     coverage = report["coverage"]
     assert set(coverage) == {
         "shareprices_daily",
@@ -152,8 +155,12 @@ def test_audit_companies_gaps_are_recorded_never_substituted(
     ordinary = sorted(c["ticker"] for c in by_category["ordinary_operations"])
     assert ordinary == ["ZZAA", "ZZBB"]  # ZZCC has missing quotes: not clean, not substituted
     gaps = {g["category"]: g["reason"] for g in report["audit_companies"]["gaps"]}
-    assert "split" in gaps  # always: the export has no split data
-    assert "found 2 of 3" in gaps["ordinary_operations"]
+    # no split can be detected (or SEC-verified) in the 20-session synthetic export: a recorded
+    # gap, never a substitute
+    assert "found 0 of 1" in gaps["split_sec_verified"]
+    assert "nothing is substituted" in gaps["split_sec_verified"]
+    assert "split_sec_verified" not in by_category
+    assert "ordinary_operations" not in gaps  # the two clean ordinary companies are found
     assert "restatement_off_cycle_evidence" in gaps  # no company is restated on every row
     assert "restatement_mechanical_pattern" in gaps
     # the four items were evaluated on the selected securities only
@@ -375,3 +382,189 @@ def test_no_wall_clock_in_the_committed_report(tmp_path: Path, ingest: IngestFn)
     today = datetime.now(UTC).strftime("%Y-%m-%dT%H")
     assert today not in text
     assert "generated_at" not in text
+
+
+# --- D41: split detection, SEC verification and the data-derived split audit company -----------
+
+_SPLIT_RUN = 6  # the synthetic window has 25 sessions: the production default is 60
+_SPLIT_FACTOR = 5
+_SPLIT_INDEX = 12  # first post-split session (index into the 25 synthetic sessions)
+
+
+def _prices_with_a_split(syn: ModuleType) -> str:
+    """ZZAA with a 5-for-1 split: 12 vendor-adjusted volumes that are multiples of 5, then raw
+    volumes; the close path is the unchanged (continuous) synthetic one."""
+    out: list[str] = []
+    for source_line in syn.build_tables()["shareprices_daily"].split("\r\n"):
+        if source_line.startswith("ZZAA;"):
+            cells = source_line.split(";")
+            i = syn.SESSIONS.index(date.fromisoformat(cells[2]))
+            cells[8] = str(_SPLIT_FACTOR * (401 + 7 * i) if i < _SPLIT_INDEX else 301 + 13 * i)
+            out.append(";".join(cells))
+        else:
+            out.append(source_line)
+    return "\r\n".join(out)
+
+
+def _verification_file(path: Path, syn: ModuleType, *, status: str = "verified") -> Path:
+    doc = {
+        "schema": "split_sec_verification_v1",
+        "results": [
+            {
+                "simfin_id": 9000001,
+                "ticker": "ZZAA",
+                "cik": 9100001,
+                "event_kind": "forward_split",
+                "detected_factor": _SPLIT_FACTOR,
+                "detected_effective_date": syn.SESSIONS[_SPLIT_INDEX].isoformat(),
+                "status": status,
+                "method": "reported_ratio+share_count",
+                "detail": "synthetic",
+                "evidence": {
+                    "reported_ratio_matches": [{"accession": "0000000001-24-000001"}],
+                    "share_count_across_split": {
+                        "pre_accession": "0000000001-24-000002",
+                        "post_accession": "0000000001-24-000003",
+                    },
+                },
+            }
+        ],
+    }
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return path
+
+
+def _split_config(
+    tmp_path: Path, manifest: Path, verification: Path | None, tag: str
+) -> AuditConfig:
+    base = _config(tmp_path, manifest, tag=tag)
+    return AuditConfig(
+        manifest_path=base.manifest_path,
+        registry_path=base.registry_path,
+        raw_root=base.raw_root,
+        work_root=base.work_root,
+        normalized_root=base.normalized_root,
+        detail_dir=base.detail_dir,
+        report_dir=base.report_dir,
+        repo_root=base.repo_root,
+        alias_min_common_dates=10,
+        split_min_run=_SPLIT_RUN,
+        split_verification_files=() if verification is None else (verification,),
+    )
+
+
+def test_split_company_is_chosen_from_detected_and_sec_verified_events(
+    tmp_path: Path, ingest: IngestFn, syn: ModuleType
+) -> None:
+    manifest = ingest({"shareprices_daily": _prices_with_a_split(syn)})
+    verification = _verification_file(tmp_path / "verification.json", syn)
+    outcome = run_audit(_split_config(tmp_path, manifest, verification, "a"))
+    report = json.loads(outcome.json_path.read_text())
+    companies = {c["category"]: c for c in report["audit_companies"]["companies"]}
+    split = companies["split_sec_verified"]
+    assert split["ticker"] == "ZZAA"
+    assert split["evidence"]["n_split_events_verified"] == 1
+    assert "ordinary_operations" in {g["category"] for g in report["audit_companies"]["gaps"]}
+    # ZZAA moved from the ordinary category to the (earlier) split category: ZZBB stays ordinary
+    tickers = [c["ticker"] for c in report["audit_companies"]["companies"]]
+    assert tickers.count("ZZAA") == 1
+    ordinary = [
+        c["ticker"]
+        for c in report["audit_companies"]["companies"]
+        if c["category"] == "ordinary_operations"
+    ]
+    assert ordinary == ["ZZBB"]
+    section = report["audit_items"]["1_raw_vs_split_adjusted_prices"]["split_detection"]
+    detection = section["detection"]
+    assert detection["accepted_dated_forward_split_events"] == 1
+    assert detection["accepted_forward_factor_distribution"] == {"5": 1}
+    verified = section["sec_verification"]["audit_names"]
+    assert [(n["ticker"], n["detected_factor"], n["status"]) for n in verified] == [
+        ("ZZAA", 5, "verified")
+    ]
+    assert verified[0]["accessions"] == [
+        "0000000001-24-000001",
+        "0000000001-24-000002",
+        "0000000001-24-000003",
+    ]
+    assert report["inputs"]["split_sec_verification_sha256"] == {
+        "verification.json": hashlib.sha256(
+            (tmp_path / "verification.json").read_bytes()
+        ).hexdigest()
+    }
+    raw = section["raw_close_reconstruction"]
+    assert raw["rows_by_status"]["ok"] > 0
+    assert raw["rows_ok_with_factor_above_1"] > 0
+    # the verdict wording of review MAJOR-1
+    verdict = report["audit_items"]["1_raw_vs_split_adjusted_prices"]["verdict"]
+    assert verdict.startswith("exact un-adjustment impossible; approximate reconstruction")
+    # per-row outputs stay in the gitignored detail directory
+    detail = {p.name for p in (tmp_path / "detail_a").iterdir()}
+    assert {
+        "split_events.parquet",
+        "split_assessment.parquet",
+        "raw_close_reconstruction.parquet",
+        "dollar_volume_split_invariance.parquet",
+    } <= detail
+    events = pl.read_parquet(tmp_path / "detail_a" / "split_events.parquet")
+    row = events.filter(pl.col("simfin_id") == 9000001).row(0, named=True)
+    assert row["factor"] == 5
+    assert row["effective_date"] == syn.SESSIONS[_SPLIT_INDEX]
+    assert row["sec_verification_status"] == "verified"
+    rebuilt = pl.read_parquet(tmp_path / "detail_a" / "raw_close_reconstruction.parquet").filter(
+        pl.col("simfin_id") == 9000001
+    )
+    factors = dict(
+        zip(rebuilt["Date"].to_list(), rebuilt["cumulative_split_factor"].to_list(), strict=True)
+    )
+    assert [factors[d] for d in syn.SESSIONS[:_SPLIT_INDEX]] == [5] * _SPLIT_INDEX
+    assert [factors[d] for d in syn.SESSIONS[_SPLIT_INDEX:]] == [1] * (25 - _SPLIT_INDEX)
+
+
+def test_an_unverified_split_never_selects_the_split_company(
+    tmp_path: Path, ingest: IngestFn, syn: ModuleType
+) -> None:
+    manifest = ingest({"shareprices_daily": _prices_with_a_split(syn)})
+    for tag, verification in (
+        ("a", _verification_file(tmp_path / "v1.json", syn, status="not_verifiable")),
+        ("b", None),
+    ):
+        outcome = run_audit(_split_config(tmp_path, manifest, verification, tag))
+        report = json.loads(outcome.json_path.read_text())
+        categories = {c["category"] for c in report["audit_companies"]["companies"]}
+        assert "split_sec_verified" not in categories
+        gaps = {g["category"]: g["reason"] for g in report["audit_companies"]["gaps"]}
+        assert "nothing is substituted" in gaps["split_sec_verified"]
+        # the detection itself is unchanged: it is the verdict that gates the audit company
+        detection = report["audit_items"]["1_raw_vs_split_adjusted_prices"]["split_detection"]
+        assert detection["detection"]["accepted_dated_forward_split_events"] == 1
+
+
+def test_split_audit_report_is_reproducible(
+    tmp_path: Path, ingest: IngestFn, syn: ModuleType
+) -> None:
+    manifest = ingest({"shareprices_daily": _prices_with_a_split(syn)})
+    verification = _verification_file(tmp_path / "verification.json", syn)
+    first = run_audit(_split_config(tmp_path, manifest, verification, "a"))
+    second = run_audit(_split_config(tmp_path, manifest, verification, "b"))
+    assert first.json_sha256 == second.json_sha256
+    assert first.md_sha256 == second.md_sha256
+    text = first.md_path.read_text()
+    assert "Splits (D41)" in text
+    assert "raw_close_reconstruction" in text
+
+
+def test_split_report_contains_no_vendor_values(
+    tmp_path: Path, ingest: IngestFn, syn: ModuleType
+) -> None:
+    manifest = ingest({"shareprices_daily": _prices_with_a_split(syn)})
+    outcome = run_audit(
+        _split_config(tmp_path, manifest, _verification_file(tmp_path / "v.json", syn), "a")
+    )
+    raw = _raw_values(syn)
+    suspicious = {
+        v for v in raw if re.fullmatch(r"-?\d+\.\d{2}", v) or re.fullmatch(r"-?\d{6,}", v)
+    }
+    for path in (outcome.json_path, outcome.md_path):
+        tokens = {t.replace(",", "") for t in _NUMBER.findall(path.read_text())}
+        assert not suspicious & tokens, path.name

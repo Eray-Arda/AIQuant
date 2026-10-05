@@ -71,9 +71,11 @@ from aiquant.audit.invariants import (
     run_bar_invariants,
 )
 from aiquant.audit.selection import Selection, select_audit_companies
+from aiquant.audit.split_audit import SplitAudit, build_split_audit, load_verifications
 from aiquant.audit.survivorship import survivorship_report
 from aiquant.calendar import nyse
 from aiquant.equity.corporate_actions import (
+    MIN_DIVISIBLE_RUN,
     assess_split_unadjustment,
     compare_adj_close,
     max_price_decimals,
@@ -82,6 +84,7 @@ from aiquant.equity.corporate_actions import (
 )
 from aiquant.equity.identifiers import (
     IDENTIFIER_MAP_COLUMNS,
+    MIN_ALIAS_COMMON_DATES,
     alias_evidence,
     build_identifier_map,
     summarize_identifier_map,
@@ -103,21 +106,26 @@ __all__ = [
     "run_audit",
 ]
 
-REPORT_SCHEMA: Final = "simfin_acquisition_audit_v1"
+REPORT_SCHEMA: Final = "simfin_acquisition_audit_v2"
 
 #: key columns that are legitimately null (a row-level reject has no source column); null counts
 #: as a value in the duplicate check, so the key stays unique.
 _NULLABLE_KEYS: Final = frozenset({("simfin_statement_missing", "source_column")})
 
-#: Publicly reported stock splits used ONLY as continuity probes of the adjusted ``Close`` (audit
-#: item 1). They are analyst knowledge, NOT export evidence and NOT verified by any project
-#: source; WP6 should verify them against SEC filings. They never fill the "split" audit-company
-#: category (the export has no split data).
+#: Publicly reported stock splits (first post-split trading day) used ONLY as cross-checks of the
+#: detected events and as continuity probes of the adjusted ``Close`` (audit item 1). They are
+#: analyst knowledge, NOT export evidence and NOT verified by any project source on their own;
+#: the SEC verification of the DETECTED factors is a separate check
+#: (``audit.split_sec_verification``). They never select the "split" audit company: that is
+#: chosen by rule from the detected, SEC-verified events.
 EXTERNAL_SPLIT_PROBES: Final[tuple[tuple[str, date], ...]] = (
     ("AMZN", date(2022, 6, 6)),
+    ("AVGO", date(2024, 7, 15)),
+    ("CMG", date(2024, 6, 26)),
     ("GOOG", date(2022, 7, 18)),
     ("NVDA", date(2024, 6, 10)),
     ("TSLA", date(2022, 8, 25)),
+    ("WMT", date(2024, 2, 26)),
 )
 _SIBLING_CLASS_TICKERS: Final = ("GOOGL", "BRK-B", "BF-B")
 _FINANCIAL_SECTOR: Final = "Financial Services"
@@ -145,6 +153,14 @@ class AuditConfig:
     repo_root: Path = Path(".")
     publish_releases: bool = False
     allow_dirty: bool = False
+    #: minimum common dates of an alias pair (decision log D42; tests with a short synthetic
+    #: window pass a smaller value explicitly)
+    alias_min_common_dates: int = MIN_ALIAS_COMMON_DATES
+    #: minimum divisible run of the split detection (decision log D42)
+    split_min_run: int = MIN_DIVISIBLE_RUN
+    #: SEC verification files written by ``audit.split_sec_verification``; ``None`` means the two
+    #: default files of ``report_dir`` (read when present)
+    split_verification_files: tuple[Path, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -501,7 +517,10 @@ def _sign_convention(wide: dict[str, pl.DataFrame]) -> dict[str, object]:
 
 
 def _item1_raw_vs_adjusted(
-    bars: pl.DataFrame, companies: pl.DataFrame, columns: Sequence[str]
+    bars: pl.DataFrame,
+    companies: pl.DataFrame,
+    columns: Sequence[str],
+    split: SplitAudit,
 ) -> dict[str, object]:
     usable = bars.filter(pl.col("quote_status") == "ok")
     close_decimals = max_price_decimals(usable["Close"])
@@ -512,6 +531,9 @@ def _item1_raw_vs_adjusted(
         for i, t in zip(companies["SimFinId"].to_list(), companies["Ticker"].to_list(), strict=True)
         if t is not None
     }
+    accepted = split.events.filter(
+        (pl.col("status") == "accepted") & (pl.col("event_kind") == "forward_split")
+    )
     probes: list[dict[str, object]] = []
     for ticker, probe_date in EXTERNAL_SPLIT_PROBES:
         sid = ticker_to_id.get(ticker)
@@ -519,22 +541,44 @@ def _item1_raw_vs_adjusted(
             "ticker": ticker,
             "effective_date": probe_date.isoformat(),
             "source": "analyst knowledge of a publicly reported split; NOT export evidence and "
-            "NOT verified by a project source (verify in WP6 against SEC filings)",
+            "NOT verified by a project source on its own (the DETECTED factor is SEC-verified "
+            "separately, see split_detection.sec_verification)",
             "simfin_id": sid,
         }
         if sid is None:
             entry["abs_return_percentile_in_own_history"] = None
+            entry["detected_event"] = None
             entry["note"] = "ticker not present in the export"
         else:
             series = usable.filter(pl.col("SimFinId") == sid).sort("Date")
             entry["abs_return_percentile_in_own_history"] = split_probe_continuity(
                 series["Date"].to_list(), series["Close"].to_list(), probe_date
             )
+            near = [
+                rec
+                for rec in accepted.filter(pl.col("simfin_id") == sid).iter_rows(named=True)
+                if abs((rec["effective_date"] - probe_date).days) <= 31
+            ]
+            near.sort(key=lambda rec: abs((rec["effective_date"] - probe_date).days))
+            entry["detected_event"] = (
+                None
+                if not near
+                else {
+                    "effective_date": near[0]["effective_date"].isoformat(),
+                    "factor": near[0]["factor"],
+                    "days_detected_after_reported_date": (
+                        near[0]["effective_date"] - probe_date
+                    ).days,
+                    "date_uncertainty_rows": near[0]["date_uncertainty_rows"],
+                    "sec_verification_status": near[0]["sec_verification_status"],
+                }
+            )
         probes.append(entry)
     siblings = {t: (t in ticker_to_id) for t in _SIBLING_CLASS_TICKERS}
     return {
         "verdict": evidence.verdict,
         "exact_unadjustment_possible": evidence.exact_unadjustment_possible,
+        "approximate_reconstruction_possible": evidence.approximate_reconstruction_possible,
         "split_columns_found": list(evidence.split_columns_found),
         "columns_checked": list(evidence.columns_checked),
         "close_max_decimals": close_decimals,
@@ -542,11 +586,14 @@ def _item1_raw_vs_adjusted(
         "reasons": list(evidence.reasons),
         "adjustment_basis": "Close, Open, High, Low, Volume and Dividend are split-adjusted to "
         "the download date (simfin names.py; probes below); Adj. Close is also dividend-adjusted",
+        "split_detection": split.section,
         "external_split_probes": probes,
         "share_classes_present_in_export": siblings,
-        "consequence": "the $5 raw-close screen of [G p.8] cannot be applied from this export: a "
-        "documented exception for WP8 (sign-off item (f)); adjusted levels never decide "
-        "eligibility",
+        "consequence": "D41: the raw close is rebuilt as Close x cumulative split factor with a "
+        "cent-rounding band of 0.005 x factor and is used for the prior-raw-close screen ONLY "
+        "(returns use the adjusted series); the $5 screen of [G p.9] is applied to it and names "
+        "whose band straddles $5, with an unsupported (reverse or ambiguous) split pattern, or "
+        "with too short a history are flagged, never guessed (exception E2, narrowed)",
     }
 
 
@@ -844,6 +891,7 @@ def _features(
     id_map: pl.DataFrame,
     wide: dict[str, pl.DataFrame],
     patterns: dict[str, pl.DataFrame],
+    split_features: pl.DataFrame,
 ) -> pl.DataFrame:
     usable = bars.filter(pl.col("quote_status") == "ok")
     prices = usable.group_by("SimFinId").agg(
@@ -874,7 +922,15 @@ def _features(
         .join(absent_counts.rename({"SimFinId": "simfin_id"}), on="simfin_id", how="left")
         .join(id_map.select("simfin_id", "status"), on="simfin_id", how="left")
     )
-    for column in ("n_quotes", "n_missing_quotes", "n_absent_rows"):
+    feat = feat.join(split_features, on="simfin_id", how="left")
+    for column in (
+        "n_quotes",
+        "n_missing_quotes",
+        "n_absent_rows",
+        "n_split_events_accepted",
+        "n_split_events_unsupported",
+        "n_split_events_verified",
+    ):
         feat = feat.with_columns(pl.col(column).fill_null(0).cast(pl.Int64))
     family_cols = {
         "income_annual": "n_income",
@@ -1022,7 +1078,7 @@ def run_audit(config: AuditConfig, *, now_utc: datetime | None = None) -> AuditO
     with Registry(config.registry_path) as registry:
         store = SnapshotStore(registry, config.raw_root)
         loaded = _load(store, registry, manifest_doc, config.work_root)
-        report, detail, tables_for_release = _analyse(loaded, entitlement, manifest_bytes)
+        report, detail, tables_for_release = _analyse(loaded, entitlement, manifest_bytes, config)
         for filename, content in detail.items():
             path = config.detail_dir / filename
             if isinstance(content, pl.DataFrame):
@@ -1077,7 +1133,10 @@ def _write_reports(report: dict[str, object], config: AuditConfig) -> tuple[Path
 
 
 def _analyse(
-    loaded: _Loaded, entitlement: Mapping[str, object] | None, manifest_bytes: bytes
+    loaded: _Loaded,
+    entitlement: Mapping[str, object] | None,
+    manifest_bytes: bytes,
+    config: AuditConfig,
 ) -> tuple[dict[str, object], dict[str, object], dict[str, pl.DataFrame]]:
     companies = loaded.companies
     industries = loaded.industries
@@ -1142,7 +1201,7 @@ def _analyse(
     coverage["industries"] = industries_coverage(industries)
 
     # identifiers
-    evidence = alias_evidence(bars, companies)
+    evidence = alias_evidence(bars, companies, min_common_dates=config.alias_min_common_dates)
     spans = (
         pl.concat(
             [
@@ -1201,6 +1260,21 @@ def _analyse(
         bars, companies, evidence, total_company_ids=companies.height
     )
 
+    verification_files = (
+        config.split_verification_files
+        if config.split_verification_files is not None
+        else (
+            config.report_dir / "split_sec_verification.json",
+            config.report_dir / "split_sec_verification_all_accepted.json",
+        )
+    )
+    split = build_split_audit(
+        bars,
+        export_first=export_first,
+        export_last=export_last,
+        verification_paths=verification_files,
+        min_run=config.split_min_run,
+    )
     features = _features(
         companies=companies,
         industries=industries,
@@ -1209,13 +1283,14 @@ def _analyse(
         id_map=id_map,
         wide=loaded.wide,
         patterns=patterns,
+        split_features=split.features,
     )
     selection = select_audit_companies(
         features, evidence, export_first_date=export_first, export_last_date=export_last
     )
     security_ids = [(sid, tick) for c in selection.companies for sid, tick in c.securities]
 
-    item1 = _item1_raw_vs_adjusted(bars, companies, loaded.bars_raw.columns)
+    item1 = _item1_raw_vs_adjusted(bars, companies, loaded.bars_raw.columns, split)
     item2 = _item2_adj_close(bars, security_ids)
     item3 = _item3_shares(bars, loaded.wide, selection)
     probes = _share_basis_probes(loaded.wide, bars, companies)
@@ -1254,6 +1329,11 @@ def _analyse(
                 for name, snap in sorted(loaded.snapshots.items())
             },
             "entitlement_audit_present": entitlement is not None,
+            "split_sec_verification_sha256": dict(
+                sorted(load_verifications(verification_files)[1].items())
+            ),
+            "alias_min_common_dates": config.alias_min_common_dates,
+            "split_min_run": config.split_min_run,
         },
         "window": {
             "price_first_date": export_first.isoformat(),
@@ -1320,6 +1400,10 @@ def _analyse(
         "statement_missing.parquet": pl.concat([lg.missing for lg in longs.values()]),
         "balance_identity_violations.parquet": identity_detail,
         "audit_companies_detail.json": _company_detail(selection, loaded, bars),
+        "split_events.parquet": split.events,
+        "split_assessment.parquet": split.detection.assessment,
+        "raw_close_reconstruction.parquet": split.raw_close,
+        "dollar_volume_split_invariance.parquet": split.invariance_detail,
         "invariants.json": {
             "equity_bar": [r.to_dict() for r in bar_invariants],
             "statements": {n: [r.to_dict() for r in v] for n, v in statement_invariants.items()},
@@ -1513,8 +1597,7 @@ def _findings(
         "back).",
         f"{zero_rows} of {bars_cov.rows} price rows use zero OHLC for 'no quote'; they are "
         "missing observations (reason codes), never prices.",
-        "The export has no split event/factor: raw closes cannot be reconstructed exactly "
-        f"({item1['verdict']}); the $5 raw-close screen of [G p.8] is a documented exception.",
+        _split_finding(item1),
         "Adj. Close is anchored at the download date, after the last file row; maximum deviation "
         f"of the Close + Dividend reconstruction on the audit names: "
         f"{item2['max_abs_deviation_usd_over_names']} USD "
@@ -1529,6 +1612,10 @@ def _findings(
         f"Vintage: {item4['verdict']} Restated Date differs from Publish Date on "
         f"{vintage.get('restated_share_total')} of all statement rows (a mechanical "
         "latest-comparative-filing date).",
+        "Restated statement rows (Restated Date later than Publish Date) carry availability at "
+        "the D9 availability of the Restated Date, not of the Publish Date: the value in hand was "
+        "published then and cannot be used earlier even in the exploratory panel; the publish "
+        "availability is kept in publish_available_at.",
         "Statement rows without a usable availability timestamp: "
         f"{income.rows_without_usable_availability} (income) and "
         f"{balance.rows_without_usable_availability} (balance), all because Publish Date "
@@ -1542,12 +1629,18 @@ def _findings(
         f"Identifier map: {id_summary.get('included')} of {id_summary.get('securities')} ids "
         f"included; exclusions {id_summary.get('exclusion_reason_counts')}; "
         f"{id_summary.get('alias_pairs')} same-CIK alias pairs (renamed companies carry identical "
-        f"closes under two SimFinIds) and {id_summary.get('distinct_security_pairs')} "
-        "distinct-security pairs (share classes).",
+        "Open, High, Low and Close under two SimFinIds on at least the minimum number of common "
+        f"dates), {id_summary.get('distinct_security_pairs')} distinct-security pairs (share "
+        f"classes) and {id_summary.get('insufficient_common_date_pairs')} pairs with identical "
+        "series over too few common dates to prove an alias (both ids excluded when their "
+        "observation intervals overlap).",
         f"Survivors {survivors.get('survivors')}, disappeared {survivors.get('disappeared')} "
         f"(of which {survivors.get('alias_continues')} continue as an alias); unresolved terminal "
         f"observations: {survivors.get('unresolved_terminal_observation')} (no delisting evidence "
-        "in the export; never a zero return).",
+        "in the export; never a zero return); "
+        f"{survivors.get('disappeared_with_zero_ohlc_row_on_last_date')} of the disappeared have a "
+        "zero-OHLC (missing) row on the last file date: still listed by the vendor, so not "
+        "evidence of termination.",
         f"Invariants on usable price rows: {failing} failing of {len(bar_invariants)} checks.",
         f"{versions_loadable['rows_built_and_validated']} statement_version rows were built as "
         "aiquant.pit.StatementVersion and passed validate_dataset.",
@@ -1555,6 +1648,34 @@ def _findings(
         + "; ".join(g["category"] for g in selection.gaps),
     ]
     return out
+
+
+def _split_finding(item1: Mapping[str, object]) -> str:
+    section = _mapping(item1.get("split_detection"))
+    detection = _mapping(section.get("detection"))
+    raw = _mapping(section.get("raw_close_reconstruction"))
+    verification = _mapping(section.get("sec_verification"))
+    screen = _mapping(_mapping(raw.get("price_screen_at_month_end_sessions")))
+    by_screen = _mapping(screen.get("ok_rows_by_screen_status"))
+    names = [
+        f"{n.get('ticker')} {n.get('detected_factor')}x {n.get('status')}"
+        for n in (_mapping(x) for x in _seq(verification.get("audit_names")))
+    ]
+    return (
+        f"Splits (D41): {item1['verdict']}. "
+        f"{detection.get('accepted_dated_forward_split_events')} dated forward-split events on "
+        f"{detection.get('securities_with_accepted_forward_split')} securities and "
+        f"{detection.get('accepted_post_export_split_events')} post-export factors were accepted "
+        "from adjusted-volume divisibility; "
+        f"{detection.get('securities_with_unsupported_split_pattern')} securities carry an "
+        "unsupported (reverse or ambiguous) pattern, flagged and never guessed. "
+        f"SEC verification of the audit-name events: {'; '.join(names) or 'none run'}; over "
+        f"all {verification.get('events_checked_in_any_file')} checked events: "
+        f"{verification.get('status_counts_over_all_checked_events')}. The raw close is rebuilt as "
+        "Close x cumulative factor within 0.005 x factor and used for the $5 screen only; at "
+        f"month-end sessions the screen gives {dict(by_screen)} (straddles = band contains $5, "
+        "flagged)."
+    )
 
 
 def render_markdown(report: Mapping[str, object], json_sha256: str) -> str:

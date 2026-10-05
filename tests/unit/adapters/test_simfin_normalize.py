@@ -255,10 +255,16 @@ def test_availability_follows_d9_filing_date_rule(tmp_path: Path, syn: ModuleTyp
     first = annotated.filter(
         (pl.col("SimFinId") == 9000001) & (pl.col("Report Date") == date(2022, 12, 31))
     ).row(0, named=True)
-    assert first["available_at"] == datetime(2023, 2, 16, 21, 0, tzinfo=UTC)
-    # restated (later vintage) value would only have been public later
+    # a restated row carries the availability of its RESTATED date: the value in hand was
+    # published then; the availability of the original publish date is kept separately
+    assert first["publish_available_at"] == datetime(2023, 2, 16, 21, 0, tzinfo=UTC)
     assert first["restated_available_at"] == datetime(2024, 2, 15, 21, 0, tzinfo=UTC)
+    assert first["available_at"] == first["restated_available_at"]
+    assert first["availability_basis"] == "restated_date"
+    assert first["published_at"] == datetime(2023, 2, 15, 5, 0, tzinfo=UTC)  # original filing clock
     assert row["restated_available_at"] is None  # restated == publish
+    assert row["availability_basis"] == "publish_date"
+    assert row["available_at"] == row["publish_available_at"]
 
 
 def test_publish_before_period_end_is_rejected_not_a_version(
@@ -464,3 +470,93 @@ def test_csv_round_trip_values_equal_source(tmp_path: Path, syn: ModuleType) -> 
     for rec in annotated.filter(pl.col("reject_reason").is_not_null()).iter_rows(named=True):
         rejected_cells += sum(1 for c in value_columns if rec[c] is not None)
     assert long.versions.height + rejected_cells == source_cells
+
+
+# --- restated rows are available at the restated date, not the publish date (review MINOR-2) -----
+
+
+def test_restated_row_is_not_visible_before_its_restated_date_even_in_the_exploratory_panel(
+    tmp_path: Path, syn: ModuleType
+) -> None:
+    _, _, long = _long(tmp_path, syn, "income_annual")
+    rows = validate_dataset(to_statement_versions(long.versions))
+    # FY2022 of 9000001: published 2023-02-15 but its value is the one of the restatement dated
+    # 2024-02-14 (D9 availability: 2024-02-15 21:00Z)
+    kwargs = {
+        "entity": "simfin:9000001",
+        "concept": "simfin:income:Revenue",
+        "period_rule": PeriodRule(calendar_year=2022, max_age_months=18),
+    }
+    between = datetime(
+        2023, 6, 30, 20, 0, tzinfo=UTC
+    )  # after the publish date, before the restatement
+    before = as_of_join_one(
+        rows, between, "simfin-0123456789abcdef", panel=Panel.EXPLORATORY, **kwargs
+    )
+    assert before.status is JoinStatus.MISSING
+    after = as_of_join_one(
+        rows,
+        datetime(2024, 2, 16, 20, 0, tzinfo=UTC),
+        "simfin-0123456789abcdef",
+        panel=Panel.EXPLORATORY,
+        **kwargs,
+    )
+    assert after.status is JoinStatus.SELECTED
+    assert after.exclude_from_pit_claim is True
+
+
+def test_restated_before_publish_keeps_the_later_publish_availability(
+    tmp_path: Path, syn: ModuleType
+) -> None:
+    _, annotated, _ = _long(tmp_path, syn, "income_annual")
+    row = annotated.filter(
+        (pl.col("SimFinId") == 9000010) & (pl.col("Report Date") == date(2022, 12, 31))
+    ).row(0, named=True)
+    assert row["vendor_vintage_evidence"] == "restated_date_before_publish_date"
+    assert row["restated_available_at"] < row["publish_available_at"]
+    assert row["available_at"] == row["publish_available_at"]  # never earlier than the publish
+    assert row["availability_basis"] == "publish_date"
+
+
+def test_every_accepted_row_is_available_no_earlier_than_either_date(
+    tmp_path: Path, syn: ModuleType
+) -> None:
+    for table in SIMFIN_TABLES:
+        if table.kind is not TableKind.STATEMENT:
+            continue
+        _, annotated, long = _long(tmp_path, syn, table.logical_name)
+        accepted = annotated.filter(pl.col("reject_reason").is_null())
+        assert (accepted["available_at"] >= accepted["publish_available_at"]).all()
+        restated = accepted.filter(pl.col("restated_available_at").is_not_null())
+        assert (restated["available_at"] >= restated["restated_available_at"]).all()
+        assert set(accepted["availability_basis"].to_list()) <= {"publish_date", "restated_date"}
+        # the long table carries both availabilities for the exploratory-panel consumer
+        for column in ("publish_available_at", "restated_available_at", "availability_basis"):
+            assert column in long.versions.columns
+
+
+def test_restated_date_outside_the_calendar_rejects_the_row_instead_of_using_publish(
+    tmp_path: Path, syn: ModuleType
+) -> None:
+    table, wide = _wide(tmp_path, syn, "income_annual")
+    later = wide.with_columns(
+        **{
+            "Restated Date": pl.when(pl.int_range(pl.len()) == 0)
+            .then(pl.lit(date(2030, 1, 4)))
+            .otherwise(pl.col("Restated Date"))
+        }
+    )
+    annotated = annotate_statement_clocks(later, table, ingested_at=INGESTED)
+    first = annotated.row(0, named=True)
+    assert first["reject_reason"] == "availability_not_derivable"
+    assert first["restated_available_at"] is None
+
+
+def test_the_publish_before_period_end_anomaly_stays_rejected_even_if_restated_is_later(
+    tmp_path: Path, syn: ModuleType
+) -> None:
+    _, annotated, _ = _long(tmp_path, syn, "income_annual")
+    bad = annotated.filter(pl.col("reject_reason") == "publish_date_before_period_end")
+    assert bad.height == 1
+    row = bad.row(0, named=True)
+    assert row["publish_available_at"] < row["event_time"]

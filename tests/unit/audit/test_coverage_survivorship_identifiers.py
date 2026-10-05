@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import polars as pl
 import pytest
@@ -24,6 +24,8 @@ from aiquant.audit.invariants import (
 from aiquant.audit.survivorship import survivorship_report
 from aiquant.calendar import nyse
 from aiquant.equity.identifiers import (
+    MIN_ALIAS_COMMON_DATES,
+    RELATIONS,
     ExclusionReason,
     alias_evidence,
     build_identifier_map,
@@ -33,6 +35,9 @@ from aiquant.equity.identifiers import (
 FIRST = date(2024, 1, 2)
 LAST = date(2024, 2, 6)
 INGESTED = datetime(2026, 10, 4, tzinfo=UTC)
+#: the synthetic export has 20 sessions (the real default is 60), so the renamed pair of the
+#: fixture (13 common dates) needs an explicit smaller minimum
+SYNTH_MIN_COMMON = 10
 
 
 def _value_cols(name: str) -> list[str]:
@@ -137,7 +142,7 @@ def test_company_and_industry_coverage(synthetic_frames: dict[str, pl.DataFrame]
 def test_survivorship_report(synthetic_frames: dict[str, pl.DataFrame]) -> None:
     bars = synthetic_frames["bars"]
     companies = synthetic_frames["companies"]
-    evidence = alias_evidence(bars, companies)
+    evidence = alias_evidence(bars, companies, min_common_dates=SYNTH_MIN_COMMON)
     report, detail = survivorship_report(bars, companies, evidence, total_company_ids=15)
     data = report.to_dict()
     assert data["export_first_date"] == "2024-01-02"
@@ -174,7 +179,8 @@ def test_survivorship_needs_a_usable_quote() -> None:
         {"SimFinId": [1], "CIK": [None]}, schema={"SimFinId": pl.Int64, "CIK": pl.Int64}
     )
     empty = alias_evidence(
-        bars.with_columns(Close=pl.lit(1.0)), companies.with_columns(Ticker=pl.lit("A"))
+        bars.with_columns(Open=pl.lit(1.0), High=pl.lit(1.0), Low=pl.lit(1.0), Close=pl.lit(1.0)),
+        companies.with_columns(Ticker=pl.lit("A")),
     )
     with pytest.raises(ValueError, match="no usable quotes"):
         survivorship_report(bars, companies, empty, total_company_ids=1)
@@ -186,7 +192,7 @@ def test_survivorship_needs_a_usable_quote() -> None:
 def _id_map(frames: dict[str, pl.DataFrame]) -> tuple[pl.DataFrame, pl.DataFrame]:
     bars = frames["bars"]
     companies = frames["companies"]
-    evidence = alias_evidence(bars, companies)
+    evidence = alias_evidence(bars, companies, min_common_dates=SYNTH_MIN_COMMON)
     spans = (
         pl.concat(
             [
@@ -214,7 +220,9 @@ def _id_map(frames: dict[str, pl.DataFrame]) -> tuple[pl.DataFrame, pl.DataFrame
 def test_alias_evidence_classifies_same_cik_pairs(
     synthetic_frames: dict[str, pl.DataFrame],
 ) -> None:
-    evidence = alias_evidence(synthetic_frames["bars"], synthetic_frames["companies"])
+    evidence = alias_evidence(
+        synthetic_frames["bars"], synthetic_frames["companies"], min_common_dates=SYNTH_MIN_COMMON
+    )
     relation = {(r["simfin_id_a"], r["simfin_id_b"]): r for r in evidence.iter_rows(named=True)}
     assert set(relation) == {(9000006, 9000007), (9000008, 9000009), (9000014, 9000015)}
     assert relation[(9000008, 9000009)]["relation"] == "alias"  # renamed: identical closes
@@ -229,6 +237,9 @@ def test_zero_quotes_are_not_alias_evidence() -> None:
         {
             "SimFinId": [1, 2],
             "Date": [FIRST, FIRST],
+            "Open": [0.0, 0.0],
+            "High": [0.0, 0.0],
+            "Low": [0.0, 0.0],
             "Close": [0.0, 0.0],
             "quote_status": ["missing", "missing"],
         }
@@ -326,3 +337,171 @@ def test_identifier_map_is_deterministic(synthetic_frames: dict[str, pl.DataFram
     first, _ = _id_map(synthetic_frames)
     second, _ = _id_map(synthetic_frames)
     assert first.equals(second)
+
+
+# --- alias evidence: minimum common dates and identical OHLC (review MINOR-1) -------------------
+
+
+def _ohlc_bars(
+    sid: int, days: list[date], *, open_: float = 9.95, close: float = 10.0, status: str = "ok"
+) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "SimFinId": [sid] * len(days),
+            "Date": days,
+            "Open": [open_] * len(days),
+            "High": [11.0] * len(days),
+            "Low": [9.0] * len(days),
+            "Close": [close] * len(days),
+            "quote_status": [status] * len(days),
+        },
+        schema={
+            "SimFinId": pl.Int64,
+            "Date": pl.Date,
+            "Open": pl.Float64,
+            "High": pl.Float64,
+            "Low": pl.Float64,
+            "Close": pl.Float64,
+            "quote_status": pl.Utf8,
+        },
+    )
+
+
+def _pair(n_a: int, n_b: int, **b_kwargs: object) -> tuple[pl.DataFrame, pl.DataFrame]:
+    days = [date(2024, 1, 2) + timedelta(days=i) for i in range(max(n_a, n_b))]
+    bars = pl.concat([_ohlc_bars(1, days[:n_a]), _ohlc_bars(2, days[:n_b], **b_kwargs)])  # type: ignore[arg-type]
+    companies = pl.DataFrame(
+        {"SimFinId": [1, 2], "Ticker": ["A", "B"], "CIK": [7, 7]},
+        schema={"SimFinId": pl.Int64, "Ticker": pl.Utf8, "CIK": pl.Int64},
+    )
+    return bars, companies
+
+
+def test_default_minimum_common_dates_is_the_logged_engineering_default() -> None:
+    assert MIN_ALIAS_COMMON_DATES == 60
+
+
+def test_identical_series_over_enough_common_dates_is_an_alias() -> None:
+    bars, companies = _pair(60, 60)
+    row = alias_evidence(bars, companies).row(0, named=True)
+    assert row["relation"] == "alias"
+    assert (row["common_dates"], row["equal_close_dates"], row["equal_ohlc_dates"]) == (60, 60, 60)
+
+
+def test_identical_series_over_too_few_common_dates_is_not_proof_of_an_alias() -> None:
+    bars, companies = _pair(59, 59)
+    row = alias_evidence(bars, companies).row(0, named=True)
+    assert row["relation"] == "insufficient_common_dates"
+    assert (row["common_dates"], row["equal_ohlc_dates"]) == (59, 59)
+    # the same data with an explicitly smaller minimum is an alias
+    assert alias_evidence(bars, companies, min_common_dates=59)["relation"].to_list() == ["alias"]
+
+
+def test_one_common_date_is_a_coincidence_not_an_alias() -> None:
+    bars, companies = _pair(1, 1)
+    assert alias_evidence(bars, companies)["relation"].to_list() == ["insufficient_common_dates"]
+
+
+def test_equal_close_with_different_open_is_a_distinct_security() -> None:
+    bars, companies = _pair(100, 100, open_=9.5)
+    row = alias_evidence(bars, companies).row(0, named=True)
+    assert row["relation"] == "distinct_security"
+    assert row["equal_close_dates"] == 100
+    assert row["equal_ohlc_dates"] == 0
+
+
+def test_a_single_differing_date_proves_the_series_distinct_even_with_few_dates() -> None:
+    bars, companies = _pair(3, 3, close=10.01)
+    assert alias_evidence(bars, companies)["relation"].to_list() == ["distinct_security"]
+
+
+def test_a_vendor_zero_is_not_a_common_date() -> None:
+    bars, companies = _pair(60, 60, status="missing")
+    assert alias_evidence(bars, companies)["relation"].to_list() == ["no_common_dates"]
+
+
+def test_minimum_common_dates_must_be_positive() -> None:
+    bars, companies = _pair(2, 2)
+    with pytest.raises(ValueError, match="min_common_dates"):
+        alias_evidence(bars, companies, min_common_dates=0)
+
+
+def _map_for(bars: pl.DataFrame, companies: pl.DataFrame) -> pl.DataFrame:
+    companies = companies.with_columns(
+        **{"Company Name": pl.lit("X"), "ISIN": pl.lit(None, dtype=pl.Utf8)}
+    )
+    spans = pl.DataFrame(
+        schema={
+            "SimFinId": pl.Int64,
+            "first_report_date": pl.Date,
+            "last_report_date": pl.Date,
+        }
+    )
+    last = bars["Date"].max()
+    first = bars["Date"].min()
+    assert isinstance(last, date)
+    assert isinstance(first, date)
+    return build_identifier_map(
+        companies,
+        bars,
+        spans,
+        alias_evidence(bars, companies),
+        export_last_date=last,
+        export_first_date=first,
+    )
+
+
+def test_insufficient_overlap_excludes_both_ids_as_overlapping_not_as_an_alias() -> None:
+    bars, companies = _pair(30, 30)
+    id_map = _map_for(bars, companies)
+    assert id_map["status"].to_list() == ["excluded", "excluded"]
+    assert set(id_map["exclusion_reason"].to_list()) == {"overlapping_cik_mapping"}
+    assert id_map["alias_group"].null_count() == 2  # no alias was claimed
+
+
+def test_sufficient_overlap_keeps_one_primary_and_excludes_the_other_as_alias() -> None:
+    bars, companies = _pair(70, 60)
+    id_map = _map_for(bars, companies).sort("simfin_id")
+    assert id_map["status"].to_list() == ["included", "excluded"]
+    assert id_map["exclusion_reason"].to_list() == [None, "alias_of_other_simfin_id"]
+    assert id_map["alias_group"].to_list() == ["simfin:1", "simfin:1"]
+
+
+def test_summary_counts_the_insufficient_pairs() -> None:
+    bars, companies = _pair(30, 30)
+    evidence = alias_evidence(bars, companies)
+    summary = summarize_identifier_map(_map_for(bars, companies), evidence)
+    assert summary.insufficient_common_date_pairs == 1
+    assert summary.alias_pairs == 0
+    assert "insufficient_common_dates" in RELATIONS
+
+
+# --- survivorship: last-date zero-OHLC rows (review MINOR-3) -------------------------------------
+
+
+def test_zero_ohlc_row_on_the_last_date_is_disappeared_but_reported_separately() -> None:
+    days = [date(2024, 1, 2) + timedelta(days=i) for i in range(10)]
+    bars = pl.concat(
+        [
+            _ohlc_bars(1, days),  # survivor
+            _ohlc_bars(2, days[:6]),  # ends early, no row afterwards (a plain disappearance)
+            pl.concat([_ohlc_bars(3, days[:8]), _ohlc_bars(3, days[8:9], status="missing")]),
+            pl.concat([_ohlc_bars(4, days[:5]), _ohlc_bars(4, days[9:], status="missing")]),
+        ]
+    )
+    companies = pl.DataFrame(
+        {"SimFinId": [1, 2, 3, 4], "CIK": [None, None, None, None]},
+        schema={"SimFinId": pl.Int64, "CIK": pl.Int64},
+    )
+    evidence = alias_evidence(bars, companies.with_columns(Ticker=pl.lit("T")))
+    report, detail = survivorship_report(bars, companies, evidence, total_company_ids=4)
+    data = report.to_dict()
+    assert data["survivors"] == 1
+    assert data["disappeared"] == 3  # a missing quote on the last date is not a quote
+    assert data["disappeared_with_missing_row_after_last_usable"] == 2  # ids 3 and 4
+    assert data["disappeared_with_zero_ohlc_row_on_last_date"] == 1  # id 4 only
+    assert "not evidence of termination" in str(data["treatment"])
+    # still never a return: every disappeared id keeps an unresolved terminal observation
+    assert data["unresolved_terminal_observation"] == 3
+    status = {r["SimFinId"]: r["terminal_status"] for r in detail.iter_rows(named=True)}
+    assert status == {1: "survivor", 2: "no_successor", 3: "no_successor", 4: "no_successor"}

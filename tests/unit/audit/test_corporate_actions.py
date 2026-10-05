@@ -42,11 +42,22 @@ def _days(n: int) -> list[date]:
 def test_no_split_column_means_exact_unadjustment_is_not_possible() -> None:
     evidence = assess_split_unadjustment(REAL_COLUMNS, price_decimals=2)
     assert evidence.exact_unadjustment_possible is False
+    assert evidence.approximate_reconstruction_possible is True  # Volume and Close are present
     assert evidence.split_columns_found == ()
-    assert evidence.verdict.startswith("NOT POSSIBLE")
+    # review MAJOR-1 wording: exact un-adjustment is impossible, an approximate reconstruction
+    # within a cent-rounding band is possible
+    assert evidence.verdict.startswith("exact un-adjustment impossible")
+    assert "approximate reconstruction within a cent-rounding band is possible" in evidence.verdict
     assert any("half a unit" in r for r in evidence.reasons)
     assert any("no split event or split factor column" in r for r in evidence.reasons)
     assert evidence.price_decimals == 2
+
+
+def test_without_volume_or_close_nothing_can_be_reconstructed() -> None:
+    evidence = assess_split_unadjustment(["Ticker", "Date", "Open"], price_decimals=2)
+    assert evidence.exact_unadjustment_possible is False
+    assert evidence.approximate_reconstruction_possible is False
+    assert "no volume column" in evidence.verdict
 
 
 @pytest.mark.parametrize(

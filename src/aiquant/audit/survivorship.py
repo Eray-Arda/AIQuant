@@ -5,13 +5,19 @@ absence of terminal observations is an unresolved risk, not a zero return." The 
 delisting flag, no terminal price and no proceeds, so a name whose price series ends before the
 end of the file has an UNRESOLVED terminal observation: nothing in this module assigns it a
 return (zero, minus 100 percent or otherwise). Disappearance is not always termination: a renamed
-company reappears under a new SimFinId with the same CIK, and an alias (identical close on every
-common date) continues the same history under the successor id.
+company reappears under a new SimFinId with the same CIK, and an alias (identical Open, High, Low
+and Close on every common date, over enough common dates) continues the same history under the
+successor id.
 
 Definitions (all from the export, no outside evidence):
 
 * survivor: the id has a usable quote on the last date of the file;
-* disappeared: its last usable quote is earlier;
+* disappeared: its last usable quote is earlier. A zero-OHLC row on the last date (or after the
+  last usable quote) is a MISSING quote ([G p.7]), not a quote: such an id is counted as
+  disappeared by this rule, but the vendor still lists it, so it is no evidence of termination;
+  :attr:`SurvivorshipReport.disappeared_with_zero_ohlc_row_on_last_date` and
+  :attr:`SurvivorshipReport.disappeared_with_missing_row_after_last_usable` count them and their
+  terminal observation stays unresolved like every other disappearance;
 * ``alias_continues``: the id is an alias (see ``equity.identifiers``) of an id that continues,
   so its history is not lost;
 * ``same_cik_successor_not_alias``: another id with the same CIK ends later but the series are
@@ -59,6 +65,8 @@ class SurvivorshipReport:
     unresolved_terminal_observation: int
     ids_with_only_missing_quotes: int
     ids_without_any_price_row: int
+    disappeared_with_zero_ohlc_row_on_last_date: int
+    disappeared_with_missing_row_after_last_usable: int
     treatment: str
 
     def to_dict(self) -> dict[str, object]:
@@ -80,6 +88,12 @@ class SurvivorshipReport:
             "unresolved_terminal_observation": self.unresolved_terminal_observation,
             "ids_with_only_missing_quotes": self.ids_with_only_missing_quotes,
             "ids_without_any_price_row": self.ids_without_any_price_row,
+            "disappeared_with_zero_ohlc_row_on_last_date": (
+                self.disappeared_with_zero_ohlc_row_on_last_date
+            ),
+            "disappeared_with_missing_row_after_last_usable": (
+                self.disappeared_with_missing_row_after_last_usable
+            ),
             "treatment": self.treatment,
         }
 
@@ -170,6 +184,10 @@ def survivorship_report(
         },
     )
     disappeared = spans.filter(pl.col("last_date") < export_last)
+    last_rows = bars.group_by("SimFinId").agg(last_row=pl.col("Date").max())
+    with_rows = disappeared.join(last_rows, on="SimFinId", how="left")
+    after_last_usable = with_rows.filter(pl.col("last_row") > pl.col("last_date")).height
+    on_last_date = with_rows.filter(pl.col("last_row") == export_last).height
     present_first = spans.filter(pl.col("first_date") == export_first)
     by_year = {
         str(int(y)): int(n)
@@ -201,10 +219,15 @@ def survivorship_report(
         unresolved_terminal_observation=unresolved,
         ids_with_only_missing_quotes=int(bars["SimFinId"].n_unique()) - spans.height,
         ids_without_any_price_row=total_company_ids - int(bars["SimFinId"].n_unique()),
+        disappeared_with_zero_ohlc_row_on_last_date=on_last_date,
+        disappeared_with_missing_row_after_last_usable=after_last_usable,
         treatment=(
             "a missing terminal observation is an unresolved risk, never a zero return: no "
             "delisting flag, terminal price or proceeds exist in the export; post-end absences "
-            "carry reason 'terminated' (unverified) and the terminal event stays unresolved"
+            "carry reason 'terminated' (unverified) and the terminal event stays unresolved; a "
+            "zero-OHLC row on the last file date is a missing quote, not a quote: the id counts "
+            "as disappeared but its listing is still present in the vendor file, so it is "
+            "reported separately and is not evidence of termination"
         ),
     )
     return report, detail

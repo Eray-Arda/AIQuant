@@ -7,14 +7,16 @@ found in the export, record that coverage gap rather than substituting a current
 The rules (``specs/wp4_design.md`` 4.7) are applied to a per-security feature table built from the
 normalized tables; the rules, not preference, decide, and ties break by the lowest SimFinId. A
 category that finds fewer companies than its quota records the shortfall as a gap; no category
-borrows from another. The "split" category can never be satisfied from this export (it carries no
-split data), so it is always recorded as a gap and never filled.
+borrows from another. The "split" category is DATA-DERIVED (D41): a company with accepted splits
+detected from the adjusted-volume divisibility and verified against SEC filings; without one it
+is a recorded gap.
 
 Required feature columns: ``simfin_id``, ``ticker``, ``company_name``, ``cik``, ``sector``,
 ``status`` (identifier map), ``n_quotes``, ``first_price``, ``last_price``, ``n_missing_quotes``,
 ``n_absent_rows``, ``n_income``, ``n_balance``, ``n_income_banks``, ``n_balance_banks``,
 ``n_income_insurance``, ``n_balance_insurance``, ``restated_all_rows``, ``off_cycle_rows``,
-``sibling_ids``, ``has_later_sibling``.
+``sibling_ids``, ``has_later_sibling``, ``n_split_events_accepted``,
+``n_split_events_unsupported``, ``n_split_events_verified``.
 """
 
 from __future__ import annotations
@@ -33,17 +35,21 @@ __all__ = [
     "select_audit_companies",
 ]
 
-#: ordered selection sequence and quota per category (the ten of [G p.5] step 3, with the split
-#: category recorded separately as a gap).
+#: ordered selection sequence and quota per category: the ten companies of [G p.5] step 3
+#: (ordinary operations, financial-sector x2, multiple share classes, a split, restatement x2,
+#: terminated listing x2). The split company is chosen after the multiple-share-class group and
+#: before the terminated and restatement categories so that a general company with verified
+#: splits is not consumed by a later category; ordinary operations take the remaining two slots.
 CATEGORY_QUOTAS: Final[tuple[tuple[str, int], ...]] = (
     ("financial_bank", 1),
     ("financial_insurer", 1),
     ("multiple_share_classes", 1),
+    ("split_sec_verified", 1),
     ("terminated_no_successor", 1),
     ("terminated_with_same_cik_successor", 1),
     ("restatement_off_cycle_evidence", 1),
     ("restatement_mechanical_pattern", 1),
-    ("ordinary_operations", 3),
+    ("ordinary_operations", 2),
 )
 
 REQUIRED_FEATURES: Final = (
@@ -68,6 +74,9 @@ REQUIRED_FEATURES: Final = (
     "off_cycle_rows",
     "sibling_ids",
     "has_later_sibling",
+    "n_split_events_accepted",
+    "n_split_events_unsupported",
+    "n_split_events_verified",
 )
 
 
@@ -173,21 +182,12 @@ def select_audit_companies(
     )
     chosen_ids: set[int] = set()
     selected: list[SelectedCompany] = []
-    gaps: list[dict[str, str]] = [
-        {
-            "category": "split",
-            "reason": "the export carries no split event or split factor, so a company with a "
-            "split cannot be identified from it; recorded as a gap, not substituted "
-            "(externally reported splits appear only as unverified continuity probes)",
-        }
-    ]
+    gaps: list[dict[str, str]] = []
 
     def pick(frame: pl.DataFrame, n: int) -> list[dict[str, object]]:
-        rows = [
-            r
-            for r in frame.sort("simfin_id").iter_rows(named=True)
-            if r["simfin_id"] not in chosen_ids
-        ]
+        # the caller passes the frame in the order of its rule (ascending SimFinId by default,
+        # longest history or most verified events first where the rule says so): keep it
+        rows = [r for r in frame.iter_rows(named=True) if r["simfin_id"] not in chosen_ids]
         return rows[:n]
 
     def take(
@@ -275,6 +275,35 @@ def select_audit_companies(
             }
         )
 
+    # split: splits detected from the export AND verified against SEC filings, every accepted
+    # event of the security verified (an accepted but unverified factor would leave part of its
+    # raw close unverified); no unsupported pattern on the security (a reverse split or an
+    # ambiguous pattern would make the raw close unreliable); the most verified events first (a
+    # multi-split name exercises the cumulative factor), then the lowest SimFinId
+    split_base = base.filter(
+        clean_included
+        & (pl.col("n_split_events_verified") > 0)
+        & (pl.col("n_split_events_verified") == pl.col("n_split_events_accepted"))
+        & (pl.col("n_split_events_unsupported") == 0)
+    ).sort(["n_split_events_verified", "simfin_id"], descending=[True, False])
+    take(
+        "split_sec_verified",
+        1,
+        split_base,
+        (
+            *common_cols,
+            "n_split_events_accepted",
+            "n_split_events_verified",
+            "n_split_events_unsupported",
+        ),
+    )
+    if not any(c.category == "split_sec_verified" for c in selected):
+        gaps[-1]["reason"] += (
+            " (no company in the export has an accepted split verified against SEC filings "
+            "with clean full-window prices and no unsupported split pattern; nothing is "
+            "substituted)"
+        )
+
     term_base = base.filter(
         pl.col("ticker").is_not_null()
         & (pl.col("last_price") < export_last_date)
@@ -314,7 +343,7 @@ def select_audit_companies(
         common_cols,
     )
     ordinary = base.filter(clean_included & general & (pl.col("sector") != "Financial Services"))
-    take("ordinary_operations", 3, ordinary, common_cols)
+    take("ordinary_operations", 2, ordinary, common_cols)
     return Selection(companies=tuple(selected), gaps=tuple(gaps))
 
 

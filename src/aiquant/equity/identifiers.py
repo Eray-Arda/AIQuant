@@ -11,10 +11,15 @@ field and no listing or delisting dates. So:
 
 * ``valid_from`` / ``valid_to`` are the first and last dates the id is OBSERVED (left-censored at
   the file start, right-censored at the file end), never listing or delisting dates;
-* the same CIK under two SimFinIds is an ALIAS (renamed company: identical close on every common
-  date) or two distinct securities (share classes: different closes); a pair without common dates
-  is a successor candidate and is left alone;
-* aliases keep one primary id; unresolved multi-class groups are excluded.
+* the same CIK under two SimFinIds is an ALIAS (renamed company: identical Open, High, Low and
+  Close on every common date, over at least :data:`MIN_ALIAS_COMMON_DATES` common dates) or two
+  distinct securities (share classes: some common date differs); a pair without common dates, or
+  with identical series over too few common dates to prove an alias, is unresolved and left alone
+  (it is excluded only if the two observation intervals overlap);
+* aliases keep one primary id (the longest price history); unresolved multi-class groups are
+  excluded. WP8 MUST map an alias group to the id that holds the statements and the share counts
+  it needs: the primary by price history need not be that id (statements of a renamed company may
+  sit under either id).
 
 Everything is deterministic: ties break by the lowest SimFinId.
 """
@@ -32,6 +37,7 @@ from aiquant.storage.reasons import MissingReason
 
 __all__ = [
     "IDENTIFIER_MAP_COLUMNS",
+    "MIN_ALIAS_COMMON_DATES",
     "RELATIONS",
     "ExclusionReason",
     "IdentifierSummary",
@@ -40,7 +46,18 @@ __all__ = [
     "summarize_identifier_map",
 ]
 
-RELATIONS: Final = ("alias", "distinct_security", "no_common_dates")
+RELATIONS: Final = (
+    "alias",
+    "distinct_security",
+    "no_common_dates",
+    "insufficient_common_dates",
+)
+#: Minimum number of common price dates (all four of Open, High, Low, Close identical on every
+#: one) before two same-CIK ids are called aliases. ENGINEERING DEFAULT, not a research threshold
+#: (decision log D42): 60 sessions is about one quarter; the measured aliases of the export
+#: overlap on 353 to 1,237 dates, and the two pairs with 1 and 12 common dates are exactly the
+#: ones whose identity one cannot tell from a coincidence.
+MIN_ALIAS_COMMON_DATES: Final = 60
 IDENTIFIER_MAP_COLUMNS: Final = (
     "security_id",
     "simfin_id",
@@ -87,17 +104,35 @@ _PRECEDENCE: Final = (
 )
 
 
-def alias_evidence(bars: pl.DataFrame, companies: pl.DataFrame) -> pl.DataFrame:
+def alias_evidence(
+    bars: pl.DataFrame,
+    companies: pl.DataFrame,
+    *,
+    min_common_dates: int = MIN_ALIAS_COMMON_DATES,
+) -> pl.DataFrame:
     """Pairwise evidence for SimFinIds that share a CIK.
 
-    ``bars`` needs ``SimFinId``, ``Date``, ``Close`` and ``quote_status`` (only ``ok`` quotes are
-    compared: two vendor zeros are not evidence). ``companies`` needs ``SimFinId``, ``Ticker``,
-    ``CIK``. Output columns: ``cik``, ``simfin_id_a``, ``ticker_a``, ``simfin_id_b``,
-    ``ticker_b`` (a < b), ``common_dates``, ``equal_close_dates``, ``relation`` (one of
-    ``RELATIONS``). ``alias`` iff there is at least one common date and the close is equal to the
-    cent on every common date; ``distinct_security`` iff some common date differs;
-    ``no_common_dates`` otherwise. Sorted by ``(cik, simfin_id_a, simfin_id_b)``.
+    ``bars`` needs ``SimFinId``, ``Date``, ``Open``, ``High``, ``Low``, ``Close`` and
+    ``quote_status`` (only ``ok`` quotes are compared: two vendor zeros are not evidence).
+    ``companies`` needs ``SimFinId``, ``Ticker``, ``CIK``. Output columns: ``cik``,
+    ``simfin_id_a``, ``ticker_a``, ``simfin_id_b``, ``ticker_b`` (a < b), ``common_dates``,
+    ``equal_close_dates``, ``equal_ohlc_dates`` (Open, High, Low and Close all equal to the
+    cent), ``relation`` (one of ``RELATIONS``):
+
+    * ``no_common_dates``: no date on which both ids have a usable quote;
+    * ``distinct_security``: some common date differs in Open, High, Low or Close (a single
+      difference proves the series are not the same);
+    * ``alias``: identical OHLC on every common date and at least ``min_common_dates`` of them;
+    * ``insufficient_common_dates``: identical OHLC on every common date but fewer than
+      ``min_common_dates`` of them (a coincidence cannot be excluded).
+
+    Sorted by ``(cik, simfin_id_a, simfin_id_b)``.
+
+    Raises:
+        ValueError: ``min_common_dates < 1``.
     """
+    if min_common_dates < 1:
+        raise ValueError("min_common_dates must be at least 1")
     shared = (
         companies.filter(pl.col("CIK").is_not_null())
         .group_by("CIK")
@@ -120,11 +155,13 @@ def alias_evidence(bars: pl.DataFrame, companies: pl.DataFrame) -> pl.DataFrame:
     )
     quotes = (
         bars.filter(pl.col("quote_status") == "ok")
-        .select("SimFinId", "Date", "Close")
+        .select("SimFinId", "Date", "Open", "High", "Low", "Close")
         .join(members.select("SimFinId"), on="SimFinId")
     )
-    qa = quotes.rename({"SimFinId": "simfin_id_a", "Close": "close_a"})
-    qb = quotes.rename({"SimFinId": "simfin_id_b", "Close": "close_b"})
+    ohlc = ("Open", "High", "Low", "Close")
+    qa = quotes.rename({"SimFinId": "simfin_id_a", **{c: f"{c}_a" for c in ohlc}})
+    qb = quotes.rename({"SimFinId": "simfin_id_b", **{c: f"{c}_b" for c in ohlc}})
+    same_ohlc = pl.all_horizontal(*(pl.col(f"{c}_a") == pl.col(f"{c}_b") for c in ohlc))
     common = (
         pairs.select("simfin_id_a", "simfin_id_b")
         .join(qa, on="simfin_id_a")
@@ -132,7 +169,8 @@ def alias_evidence(bars: pl.DataFrame, companies: pl.DataFrame) -> pl.DataFrame:
         .group_by("simfin_id_a", "simfin_id_b")
         .agg(
             common_dates=pl.len(),
-            equal_close_dates=(pl.col("close_a") == pl.col("close_b")).sum(),
+            equal_close_dates=(pl.col("Close_a") == pl.col("Close_b")).sum(),
+            equal_ohlc_dates=same_ohlc.sum(),
         )
     )
     out = (
@@ -140,13 +178,16 @@ def alias_evidence(bars: pl.DataFrame, companies: pl.DataFrame) -> pl.DataFrame:
         .with_columns(
             common_dates=pl.col("common_dates").fill_null(0).cast(pl.Int64),
             equal_close_dates=pl.col("equal_close_dates").fill_null(0).cast(pl.Int64),
+            equal_ohlc_dates=pl.col("equal_ohlc_dates").fill_null(0).cast(pl.Int64),
         )
         .with_columns(
             relation=pl.when(pl.col("common_dates") == 0)
             .then(pl.lit("no_common_dates"))
-            .when(pl.col("equal_close_dates") == pl.col("common_dates"))
+            .when(pl.col("equal_ohlc_dates") < pl.col("common_dates"))
+            .then(pl.lit("distinct_security"))
+            .when(pl.col("common_dates") >= min_common_dates)
             .then(pl.lit("alias"))
-            .otherwise(pl.lit("distinct_security"))
+            .otherwise(pl.lit("insufficient_common_dates"))
         )
         .select(
             "cik",
@@ -156,6 +197,7 @@ def alias_evidence(bars: pl.DataFrame, companies: pl.DataFrame) -> pl.DataFrame:
             "ticker_b",
             "common_dates",
             "equal_close_dates",
+            "equal_ohlc_dates",
             "relation",
         )
         .sort(["cik", "simfin_id_a", "simfin_id_b"])
@@ -246,8 +288,9 @@ def build_identifier_map(
         in_distinct.update((int(a), int(b)))
     # an alias set that contains a member of a distinct pair is itself multi-class
     distinct_roots = {comp[n] for n in in_distinct}
-    # same CIK, no common price date, but overlapping observation intervals: the mapping is
-    # ambiguous (two ids claim the same issuer at the same time without matching series)
+    # same CIK, no common price date (or identical series over too few common dates to prove an
+    # alias), but overlapping observation intervals: the mapping is ambiguous (two ids claim the
+    # same issuer at the same time without a proven relation)
     span = {
         int(i): (a, b)
         for i, a, b in zip(
@@ -259,7 +302,7 @@ def build_identifier_map(
     }
     overlapping: set[int] = set()
     for a, b in (
-        evidence.filter(pl.col("relation") == "no_common_dates")
+        evidence.filter(pl.col("relation").is_in(["no_common_dates", "insufficient_common_dates"]))
         .select("simfin_id_a", "simfin_id_b")
         .iter_rows()
     ):
@@ -381,6 +424,7 @@ class IdentifierSummary:
     alias_pairs: int
     distinct_security_pairs: int
     no_common_date_pairs: int
+    insufficient_common_date_pairs: int
     cik_groups_with_multiple_ids: int
 
 
@@ -404,5 +448,6 @@ def summarize_identifier_map(id_map: pl.DataFrame, evidence: pl.DataFrame) -> Id
         alias_pairs=relation_counts.get("alias", 0),
         distinct_security_pairs=relation_counts.get("distinct_security", 0),
         no_common_date_pairs=relation_counts.get("no_common_dates", 0),
+        insufficient_common_date_pairs=relation_counts.get("insufficient_common_dates", 0),
         cik_groups_with_multiple_ids=int(evidence["cik"].n_unique()) if evidence.height else 0,
     )
