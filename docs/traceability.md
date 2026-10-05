@@ -127,7 +127,7 @@ Source column: a [G] page, or the exact label **proposed default - needs sign-of
 | H19 | Filing with precise accepted timestamp: operational delay | "a fixed operational delay"; value not specified in [G] | sign-off item (c): proposed default - needs sign-off | WP2 | UNRESOLVED |
 | H20 | Equity cost scenarios (commissions, spread/impact, financing, rebate) | not specified in [G] (plan WP8: no numbers given in [G] for equities) | sign-off item (d): proposed default - needs sign-off | WP3, WP8 | UNRESOLVED |
 | H21 | Short borrow cost daily rate | "the declared daily rate"; value not specified in [G] | part of sign-off item (d): proposed default - needs sign-off | WP3, WP8 | UNRESOLVED |
-| H22 | Action if raw prices cannot be reconstructed from the SimFin export | not specified in [G] | sign-off item (f): proposed default - needs sign-off | WP4, WP8 | frozen: drop $5 screen, keep $1M dollar volume (D40, E2) |
+| H22 | Action if raw prices cannot be reconstructed from the SimFin export | not specified in [G] | sign-off item (f): proposed default - needs sign-off | WP4, WP8 | frozen: rebuild raw close from detected splits, apply $5 with rounding band (D41, supersedes D40) |
 | H23 | Triage alert: correlation | below 0.7 (investigation trigger, not acceptance threshold; "such as") | [G p.12] | WP12 | planned |
 | H24 | Triage alert: volatility ratio | outside 0.5-2.0 (investigation trigger, not acceptance threshold; "such as") | [G p.12] | WP12 | planned |
 | H25 | Number of largest disagreement months in the packet | 10 | [G p.12] | WP12 | planned |
