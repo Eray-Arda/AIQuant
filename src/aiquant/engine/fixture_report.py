@@ -191,12 +191,12 @@ def run(fixture_dir: Path) -> tuple[list[str], list[str]]:
                 )
         lines.append(f"{name}  {digest}")
         hashes.append(f"{name}:{digest}:labels={','.join(result.labels)}")
-    overall = hashlib.sha256("\n".join(hashes).encode("utf-8")).hexdigest()
-    lines.append(f"OVERALL  {overall}")
     legacy = [h for h in hashes if h.split(":", 1)[0] in LEGACY_FIXTURES]
     if len(legacy) == len(LEGACY_FIXTURES):
         legacy_overall = hashlib.sha256("\n".join(legacy).encode("utf-8")).hexdigest()
         lines.append(f"OVERALL_LEGACY18  {legacy_overall}")
+    overall = hashlib.sha256("\n".join(hashes).encode("utf-8")).hexdigest()
+    lines.append(f"OVERALL  {overall}")
     return lines, problems
 
 

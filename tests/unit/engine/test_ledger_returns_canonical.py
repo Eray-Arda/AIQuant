@@ -159,7 +159,17 @@ def test_fixture_report_is_reproducible_and_flags_the_rejected_fixture(
     assert first.strip().splitlines()[-1].startswith("OVERALL  ")
     assert "14_terminated_quote_without_event  REJECTED TERMINATED_WITHOUT_EVENT" in first
     assert "14b_terminated_quote_targeted_without_event  REJECTED TERMINATED_WITHOUT_EVENT" in first
-    assert len(first.strip().splitlines()) == 19
+    for name, code in (
+        ("16a_reject_labelled_segment_net_nonzero", "PORTFOLIO_LABEL_EXPOSURE_MISMATCH"),
+        ("16b_reject_flat_segment_nonzero_target", "FLAT_SEGMENT_NONZERO_TARGET"),
+        ("16c_reject_flat_segment_carries_label", "FLAT_SEGMENT_CARRIES_LABEL"),
+    ):
+        assert f"{name}  REJECTED {code}" in first
+    # v1.3: the original 18 fixtures keep their own overall line next to the full-set one
+    lines = first.strip().splitlines()
+    assert lines[-2].startswith("OVERALL_LEGACY18  ")
+    assert lines[-2].endswith("4de5e9b0e8b8375370baf841ccb514392562f2654e532c7aeaee398d50522c71")
+    assert len(lines) == 25 + 2  # 25 fixtures, OVERALL_LEGACY18 and OVERALL
 
 
 def test_fixture_report_fails_loudly_on_a_modified_fixture(

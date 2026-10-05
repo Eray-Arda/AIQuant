@@ -276,14 +276,14 @@ I14 Engine parity event by event on every ok fixture and on random segmented sce
 
 | Acceptance | Satisfied by |
 |---|---|
-| Fixtures 15, 15b, 17, 18 match in both engines at 1e-10 and exactly in the Fraction engine; decimal34 within 1e-20 | the existing parametrised tests in `test_wp3_fixtures.py` now run over the 15/15b/17/18 files (list comparison added to `compare`), plus `test_segment_records_and_continuity_match_fixture` (reference vs `expected.segments` and `account_continuity`) and `test_vector_segments_match_fixture` |
-| 16a, 16b, 16c rejected with their codes, messages and `events: []` | `test_segment_rejection_fixtures` (code, message substrings, no scenario, no event); unit tests for every C25 code and order |
-| All 18 old fixtures unchanged | manifest guard (25 entries), `test_wp3_golden_hash.py`: the legacy pin (OVERALL `4de5e9b0...` computed over the original 18 names, per-fixture hashes unchanged) and a new full-set pin |
-| Unit test per validation code, per D74 error, per U23 error | `tests/unit/engine/test_v13_segments.py` |
-| Engine parity event by event | fixtures (`test_engines_agree_at_every_close_and_execution` incl. segment legs) and a randomised segmented parity test |
-| Unsegmented scenario equal to v1.2 (property) | `test_unsegmented_scenarios_are_unchanged_by_v13` and fixture 17 against 09 |
-| Segment-return chain equals account return (property) | hypothesis tests on random segmented scenarios, exact and vector |
-| No look-ahead | `test_wp3_prefix_invariance.py` now also covers the segmented fixtures; the hindsight reporting fields (final segment labels, the D72 key group) and the sample-end-dependent `U26_STALE_UNTIL_END_OF_SAMPLE` are excluded by design (B31, B32) and tested separately |
+| Fixtures 15, 15b, 17, 18 match in both engines at 1e-10 and exactly in the Fraction engine; decimal34 within 1e-20 | the existing parametrised tests in `test_wp3_fixtures.py` now run over the 15/15b/17/18 files (a list branch was added to `compare`, nothing was loosened), plus `test_segment_records_and_continuity_match_fixture` (exact and decimal34 vs `expected.segments` and `account_continuity`), `test_vector_segments_match_fixture` (legs, segment totals, labels, flat-exit status, 1e-10), `test_unsegmented_regression_fixture_17_reproduces_fixture_09`, `test_the_d72_key_group_appears_only_in_the_run_with_a_retry` |
+| 16a, 16b, 16c rejected with their codes, messages and `events: []` | `test_segment_rejection_fixtures_are_rejected_before_any_event`; `tests/unit/engine/test_v13_segments.py` (every C25 code, the check order, the type errors) |
+| All 18 old fixtures unchanged | manifest guard (25 entries), `test_wp3_golden_hash.py`: the legacy pin (the original 18 names, per-fixture hashes unchanged, `OVERALL_LEGACY18` = `4de5e9b0...`) and the full-set pin (`OVERALL` = `ffae7c38...`); `fixture_report` prints both |
+| Unit test per validation code, per D74 error, per U23 error | `tests/unit/engine/test_v13_segments.py` (all three engine modes must raise the same code at the same session) |
+| Engine parity event by event | the fixture tests; `tests/integration/test_wp3_segment_properties.py`: random segmented scenarios, a retry-heavy strategy that reaches the retry, the three D74 errors and U26 (d) many times, and the same typed error from every mode |
+| Unsegmented scenario with equal inputs gives identical results to v1.2 (property) | `tests/integration/test_wp3_v12_regression.py`: 120 fixed random unsegmented scenarios (flat targets, holes, overrides, dividends, splits, terminal events, labels) pinned as `events_hash` + labels (or rejection code) PRODUCED BY THE v1.2 ENGINE (commit `fdfb10c`, via `git archive`); the same file also checks the float engine against the exact one. `test_wp3_segment_properties.py::test_unsegmented_scenarios_have_no_segment_output_and_the_v12_labels` and `::test_a_tag_changes_only_validation_and_reporting` (an all-one-label segmented run equals the unsegmented scenario-level-label run) |
+| Segment-return chain equals the account return (property) | `test_wp3_segment_properties.py` (hypothesis, `derandomize=True`): exact Fraction equality of the leg chain per session, the segment chain per account, costs and borrow partitions; vector within 1e-10 |
+| No look-ahead | `test_wp3_prefix_invariance.py` now covers the segmented fixtures; `test_segmented_accounting_is_prefix_invariant` covers random segmented scenarios. The hindsight reporting fields (final segment labels, the D72 key group) are removed before comparing and `U26_STALE_UNTIL_END_OF_SAMPLE` is the one allowed difference of a truncated sample (B31, B32) |
 
 ### 11.9 Builder decisions (for the decision log or overruling; none changes a fixture number)
 
@@ -296,3 +296,12 @@ I14 Engine parity event by event on every ok fixture and on random segmented sce
 - **B33** An unresolved terminal event in a segmented run raises `U23_UNRESOLVED_TERMINAL_IN_SEGMENTED_RUN` (new ambiguity, folded into the U23 family; see the report). Dividends, splits and resolved terminal events in a LABELLED segment need no new rule: legs are equity ratios.
 - **B34** The result hash of a segmented run covers the events plus one `segment_report` mapping (segments and continuity); an unsegmented run hashes events only, so no old hash moves.
 - **B35** `conventions_version` and `regression_of` are accepted as descriptive top-level keys and never read.
+
+### 11.10 Implementation status (v1.3)
+
+- [x] Design section written before the code.
+- [x] `engine/errors.py` (codes), `engine/scenario.py` (C24, C25, plan, U23), `engine/ref_simulator.py` (retry, D74, overlay, exact and decimal34), `engine/vector_engine.py` (retry, D74, `VectorSegments`), `engine/fixture_report.py` (segment-aware hash, `OVERALL_LEGACY18`).
+- [x] Fixtures 15, 15b, 17, 18 match in the reference simulator (exact and decimal34) and in the vector engine; 16a-16c are rejected with their codes; the 18 old fixtures and their per-fixture hashes are unchanged.
+- [x] Tests: section 11.8. The two directory-dependent unit tests (`test_fixture_report_is_reproducible_and_flags_the_rejected_fixture`: line count and the new legacy line; `test_nyse_validation_accepts_contiguous_lists_...`: 13 became 17 contiguous fixtures) were updated for the 7 added fixtures; no tolerance or expected value was touched.
+- Open and reported, not decided here: B30 (when the D72 key group is emitted), B33 (unresolved terminal event in a segmented run), U21, and the four U26 cases (raise). `make fixtures` needs no Makefile change (the new files match `tests/integration/test_wp3_*.py`).
+

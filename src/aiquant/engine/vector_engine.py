@@ -356,8 +356,9 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
     Raises:
         ToleranceNotSpecifiedError: if ``tolerance`` is ``None``.
         TerminatedWithoutEventError: held asset with a terminated quote and no terminal event.
-        UnsupportedScenarioError: ``U1_*`` (negative cash, non-positive equity) or
-            ``U4_UNRESOLVED_SHORT_POSITION``.
+        UnsupportedScenarioError: ``U1_*`` (negative cash, non-positive equity),
+            ``U4_UNRESOLVED_SHORT_POSITION`` or, in a segmented run (v1.3, D74), one of the four
+            ``U26_*`` retry cases.
         LedgerIdentityError: if the float ledger identity fails beyond the tolerance.
     """
     if tolerance is None:

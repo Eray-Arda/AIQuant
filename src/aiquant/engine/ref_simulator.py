@@ -1223,8 +1223,9 @@ def simulate(scenario: Scenario, *, precision: str = "exact") -> SimulationResul
     Raises:
         ValueError: for an unknown ``precision``.
         TerminatedWithoutEventError: ``TERMINATED_WITHOUT_EVENT``, held case (C23).
-        UnsupportedScenarioError: ``U1_*`` (negative cash, non-positive equity) or
-            ``U4_UNRESOLVED_SHORT_POSITION`` at run time.
+        UnsupportedScenarioError: ``U1_*`` (negative cash, non-positive equity),
+            ``U4_UNRESOLVED_SHORT_POSITION`` or, in a segmented run (v1.3, D74), one of the four
+            ``U26_*`` retry cases, at run time.
         LedgerIdentityError: if the ledger identity fails beyond the rounding budget of the mode
             (an accounting defect).
         decimal.InvalidOperation, decimal.DivisionByZero, decimal.Overflow: ``decimal34`` traps.
