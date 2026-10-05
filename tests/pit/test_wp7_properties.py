@@ -23,18 +23,26 @@ from hypothesis import strategies as st
 
 from aiquant.pit import (
     FiscalPeriod,
+    JoinResult,
     JoinStatus,
     Panel,
     PeriodRule,
     PublishedAtPrecision,
     Query,
     StatementVersion,
+    VerifiedRelease,
     VintageStatus,
     as_of_join,
     event_time_from_period_end,
+    filing_date_availability,
+    local_date_new_york,
     period_key,
+    validate_dataset,
 )
+from aiquant.pit.statement_versions import _join_verified
 from aiquant.storage.reasons import MissingReason
+
+PIT: Any = None  # the session PitStore, bound per module by tests/pit/conftest.py
 
 ENTITIES = ("E1", "E2")
 CONCEPTS = ("Assets",)
@@ -60,7 +68,9 @@ def _row(
     event = event_time_from_period_end(end)
     # Coarse 6-hour grid so identical instants and same-day ties occur often.
     published = event + timedelta(hours=6 * draw(st.integers(0, 80)))
-    available = published + timedelta(hours=6 * draw(st.integers(0, 60)))
+    # D34/D50: never earlier than the D9 availability of the New York day of publication.
+    floor = filing_date_availability(local_date_new_york(published))
+    available = max(published + timedelta(hours=6 * draw(st.integers(0, 60))), floor)
     vintage = draw(
         st.sampled_from(
             (
@@ -143,20 +153,39 @@ _rules = st.builds(
 _panels = st.sampled_from(list(Panel))
 
 
+def _plain(res: JoinResult) -> JoinResult:
+    """Neutralise the release identity (datasets that differ are different releases)."""
+    return dataclasses.replace(res, snapshot_id="-", snapshot_digest=None)
+
+
 def _join(
     rows: list[StatementVersion], when: datetime, panel: Panel, rule: PeriodRule
 ) -> list[Any]:
-    return list(as_of_join(rows, when, "SNAP", queries=QUERIES, panel=panel, period_rule=rule))
+    """The decision core on the validated rows: thousands of joins per property run.
+
+    The same dataset through a real persistent release is covered by
+    ``test_persistent_release_gives_the_same_decisions_as_the_core`` below."""
+    release = VerifiedRelease("statement_version@core", "0" * 64, validate_dataset(rows))
+    return [_plain(r) for r in _join_verified(release, when, tuple(QUERIES), panel, rule)]
+
+
+def _join_persistent(
+    rows: list[StatementVersion], when: datetime, panel: Panel, rule: PeriodRule
+) -> list[Any]:
+    results = as_of_join(PIT.source(rows), when, queries=QUERIES, panel=panel, period_rule=rule)
+    return [_plain(r) for r in results]
 
 
 def _touched(row: StatementVersion, when: datetime) -> StatementVersion:
     """Edit every non-key field of a row that is entirely in the future of ``when``."""
+    published = row.published_at + timedelta(days=1)
+    floor = filing_date_availability(local_date_new_york(published))
     return dataclasses.replace(
         row,
         value=row.value + 1000,
         ingested_at=row.ingested_at + timedelta(days=3),
-        published_at=row.published_at + timedelta(days=1),
-        available_at=row.available_at + timedelta(days=1),
+        published_at=published,
+        available_at=max(row.available_at + timedelta(days=1), floor),
         published_at_precision=PublishedAtPrecision.INSTANT,
     )
 
@@ -204,7 +233,7 @@ def test_results_are_sound_and_order_independent(
     assert results == _join(list(reversed(rows)), when, panel, rule)
     by_id = {r.row_id: r for r in rows}
     for res in results:
-        assert res.snapshot_id == "SNAP"
+        assert res.snapshot_id == "-"
         assert res.step1_row_ids <= {r.row_id for r in rows if r.available_at <= when}
         if panel is Panel.PIT:
             assert all(by_id[i].vintage_status.is_verified for i in res.step1_row_ids)
@@ -226,3 +255,126 @@ def test_results_are_sound_and_order_independent(
             assert res.row_id is None
             if res.status is JoinStatus.MISSING:
                 assert res.reason_code is MissingReason.UNKNOWN
+
+
+@st.composite
+def _inflight_case(
+    draw: st.DrawFn,
+) -> tuple[list[StatementVersion], datetime, StatementVersion, datetime]:
+    """A dataset, a decision d, and a version published after d but before the run's ingest.
+
+    "In flight": at the real time of the run (``run_ingest``) the version already existed
+    (published after the decision instant, ingested by the run), yet a PIT replay of decision d
+    must not see it. It is the next version of an existing group, so it competes for the
+    "most recent version" slot, the most dangerous place for a leak.
+    """
+    data, when = draw(_data_and_decision())
+    rows = [r for r, _ in data]
+    if not rows:
+        rows = [draw(_row("E1", "Assets", 2023, 1, 0))]
+    template = draw(st.sampled_from(rows))
+    top = max(
+        r.version
+        for r in rows
+        if (r.entity, r.concept, r.period) == (template.entity, template.concept, template.period)
+    )
+    published = when + timedelta(hours=6 * draw(st.integers(1, 40)))
+    run_ingest = published + timedelta(hours=6 * draw(st.integers(0, 40)))
+    floor = filing_date_availability(local_date_new_york(published))
+    available = max(
+        published + timedelta(hours=6 * draw(st.integers(0, 20))), floor, template.event_time
+    )
+    vintage = draw(st.sampled_from(list(VintageStatus)))
+    unverified = not vintage.is_verified
+    inflight = dataclasses.replace(
+        template,
+        row_id="inflight",
+        version=top + 1,
+        value=Decimal(draw(st.integers(5000, 6000))),
+        vintage_status=vintage,
+        form=None if unverified else "10-K/A",
+        accession=None if unverified else "acc-inflight",
+        form_missing_reason=MissingReason.UNKNOWN if unverified else None,
+        accession_missing_reason=MissingReason.UNKNOWN if unverified else None,
+        published_at=published,
+        published_at_precision=draw(
+            st.sampled_from((PublishedAtPrecision.INSTANT, PublishedAtPrecision.DATE))
+        ),
+        available_at=available,
+        ingested_at=run_ingest,
+    )
+    return rows, when, inflight, run_ingest
+
+
+@PROFILE
+@given(case=_inflight_case(), panel=_panels, rule=_rules)
+def test_a_version_published_after_d_but_before_the_run_ingest_leaves_decisions_at_d_unchanged(
+    case: tuple[list[StatementVersion], datetime, StatementVersion, datetime],
+    panel: Panel,
+    rule: PeriodRule,
+) -> None:
+    rows, when, inflight, run_ingest = case
+    assert when < inflight.published_at <= run_ingest  # in flight: after d, known at the run
+    assert inflight.available_at > when
+    for decision in (when, when - timedelta(hours=6), when - timedelta(days=40)):
+        assert _join([*rows, inflight], decision, panel, rule) == _join(rows, decision, panel, rule)
+
+
+def test_the_in_flight_property_is_not_vacuous() -> None:
+    """Exhibit a concrete case where the in-flight version changes a LATER decision."""
+    template = _fixed_row("a", 1, 100, published=datetime(2024, 2, 20, 15, tzinfo=UTC))
+    inflight = dataclasses.replace(
+        _fixed_row("b", 2, 80, published=datetime(2024, 7, 1, 15, tzinfo=UTC)),
+        ingested_at=datetime(2024, 7, 5, tzinfo=UTC),
+    )
+    rule = PeriodRule(2023, None)
+    d = datetime(2024, 6, 28, 20, tzinfo=UTC)
+    assert _join([template, inflight], d, Panel.PIT, rule) == _join([template], d, Panel.PIT, rule)
+    after = inflight.available_at
+    assert _join([template, inflight], after, Panel.PIT, rule) != _join(
+        [template], after, Panel.PIT, rule
+    )
+
+
+def _fixed_row(row_id: str, version: int, value: int, *, published: datetime) -> StatementVersion:
+    end = date(2023, 12, 31)
+    fiscal = FiscalPeriod("FY", date(2023, 1, 1), end)
+    return StatementVersion(
+        row_id=row_id,
+        entity="E1",
+        concept="Assets",
+        period=period_key(fiscal),
+        version=version,
+        value=Decimal(value),
+        units="USD",
+        form="10-K",
+        accession=f"acc-{row_id}",
+        fiscal_period=fiscal,
+        vintage_status=VintageStatus.ORIGINAL,
+        event_time=event_time_from_period_end(end),
+        published_at=published,
+        published_at_precision=PublishedAtPrecision.INSTANT,
+        available_at=filing_date_availability(local_date_new_york(published)),
+        ingested_at=published,
+    )
+
+
+@settings(
+    derandomize=True,
+    max_examples=15,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow, HealthCheck.data_too_large],
+)
+@given(case=_data_and_decision(), panel=_panels, rule=_rules)
+def test_persistent_release_gives_the_same_decisions_as_the_core(
+    case: tuple[list[tuple[StatementVersion, bool]], datetime], panel: Panel, rule: PeriodRule
+) -> None:
+    """The full D35 path (published release, hash check, Parquet decode, validation) agrees
+    with the decision core on random datasets, including the prefix and perturbation variants."""
+    data, when = case
+    all_rows = [r for r, _ in data]
+    assert _join_persistent(all_rows, when, panel, rule) == _join(all_rows, when, panel, rule)
+    prefix = [r for r in all_rows if not r.published_at > when]
+    assert _join_persistent(prefix, when, panel, rule) == _join_persistent(
+        all_rows, when, panel, rule
+    )

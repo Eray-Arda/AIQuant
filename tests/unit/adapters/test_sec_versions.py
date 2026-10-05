@@ -6,6 +6,7 @@ import dataclasses
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -44,8 +45,8 @@ from aiquant.pit import (
     StatementVersion,
     VintageStatus,
     as_of_join_one,
-    content_digest,
     june_formation_join,
+    load_verified_release,
     validate_dataset,
 )
 from aiquant.pit.model import MissingDetail
@@ -191,7 +192,7 @@ def test_rows_load_into_the_wp7_dataset_model(
     for availability in (acceptance(0), FilingDateAvailability()):
         rows = build(facts_doc, submissions, availability).rows
         assert validate_dataset(rows) == rows
-        assert len(content_digest(rows)) == 64
+        assert len(load_verified_release(PIT.source(rows)).content_digest) == 64
         for row in rows:
             assert isinstance(row, StatementVersion)
             assert row.available_at >= row.published_at
@@ -205,6 +206,7 @@ def test_rows_load_into_the_wp7_dataset_model(
 JUNE_CLOSE = utc(2024, 6, 28, 20, 0)  # last NYSE session of June 2024, EDT close
 SEPTEMBER_CLOSE = utc(2024, 9, 30, 20, 0)
 RULE_2023 = PeriodRule(calendar_year=2023, max_age_months=None)
+PIT: Any = None  # the session persistent-release store, bound by conftest (D35)
 
 
 @pytest.mark.parametrize(
@@ -219,9 +221,8 @@ def test_june_decision_uses_the_original_and_september_uses_the_amendment(
 ) -> None:
     rows = build(facts_doc, submissions, availability_factory()).rows
     june = as_of_join_one(
-        rows,
+        PIT.source(rows),
         JUNE_CLOSE,
-        "s1",
         entity=rows[0].entity,
         concept=rows[0].concept,
         panel=Panel.PIT,
@@ -231,9 +232,8 @@ def test_june_decision_uses_the_original_and_september_uses_the_amendment(
     assert june.value == Decimal(100_000_000)  # the original, not 80
     assert june.version == 1
     september = as_of_join_one(
-        rows,
+        PIT.source(rows),
         SEPTEMBER_CLOSE,
-        "s1",
         entity=rows[0].entity,
         concept=rows[0].concept,
         panel=Panel.PIT,
@@ -249,9 +249,8 @@ def test_june_formation_join_uses_the_original_value(
 ) -> None:
     rows = build(facts_doc, submissions, acceptance(0)).rows
     (result,) = june_formation_join(
-        rows,
+        PIT.source(rows),
         JUNE_CLOSE,
-        "s1",
         offset=1,
         queries=[Query(rows[0].entity, rows[0].concept)],
         panel=Panel.PIT,
@@ -265,9 +264,8 @@ def test_before_the_original_is_available_the_pit_panel_is_missing_not_zero(
 ) -> None:
     rows = build(facts_doc, submissions, acceptance(0)).rows
     result = as_of_join_one(
-        rows,
+        PIT.source(rows),
         utc(2024, 1, 31, 21, 0),
-        "s1",
         entity=rows[0].entity,
         concept=rows[0].concept,
         panel=Panel.PIT,
@@ -285,9 +283,8 @@ def test_a_june_query_with_only_the_revised_value_must_not_return_it(
     rows = build(facts_doc, submissions, acceptance(0)).rows
     revised_only = rows[1:]
     result = as_of_join_one(
-        revised_only,
+        PIT.source(revised_only),
         JUNE_CLOSE,
-        "s2",
         entity=rows[0].entity,
         concept=rows[0].concept,
         panel=Panel.PIT,
@@ -306,9 +303,8 @@ def test_equality_of_available_at_and_decision_counts_as_available(
         (rows[1].available_at, Decimal(80_000_000)),
     ):
         result = as_of_join_one(
-            rows,
+            PIT.source(rows),
             instant,
-            "s1",
             entity=rows[0].entity,
             concept=rows[0].concept,
             panel=Panel.PIT,
@@ -413,9 +409,8 @@ def test_a_same_day_restated_10q_and_equal_value_10ka_do_not_tie_in_the_join() -
         A_10KA
     ] is FactRole.REPUBLICATION_UNCHANGED
     joined = as_of_join_one(
-        result.rows,
+        PIT.source(result.rows),
         SEPTEMBER_CLOSE,
-        "s",
         entity=result.rows[0].entity,
         concept=result.rows[0].concept,
         panel=Panel.PIT,
@@ -445,9 +440,8 @@ def test_when_the_original_is_absent_the_first_version_is_an_amendment_and_flagg
     assert result.rows[0].vintage_status is VintageStatus.AMENDMENT
     # A June decision sees nothing: the amendment value never leaks backwards.
     june = as_of_join_one(
-        result.rows,
+        PIT.source(result.rows),
         JUNE_CLOSE,
-        "s",
         entity=result.rows[0].entity,
         concept=result.rows[0].concept,
         panel=Panel.PIT,

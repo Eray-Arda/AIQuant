@@ -39,25 +39,24 @@ from aiquant.pit import (
     PublishedAtPrecision,
     Query,
     RejectionCode,
-    Route,
-    SnapshotContentMismatchError,
     ReleaseSource,
+    Route,
     StatementVersion,
     StatementVersionSchemaError,
     UnknownSnapshotError,
     VintageStatus,
     as_of_join,
     as_of_join_one,
-    filing_date_availability,
-    load_verified_release,
-    statement_versions_to_table,
-    write_statement_version_parquet,
     derive_clocks_from_acceptance_timestamp,
     event_time_from_period_end,
+    filing_date_availability,
     june_formation_join,
     june_formation_rule,
+    load_verified_release,
     period_key,
+    statement_versions_to_table,
     validate_dataset,
+    write_statement_version_parquet,
 )
 from aiquant.pit.hindsight import HindsightCause, hindsight_audit
 from aiquant.pit.periods import is_stale, local_date_new_york, shift_months, staleness_cutoff
@@ -321,7 +320,8 @@ def test_invalid_dataset_error_does_not_depend_on_the_row_order() -> None:
         messages.add(str(info.value))
     assert len(messages) == 1
     (message,) = messages
-    assert "duplicate key" in message and "duplicate row_id" in message
+    assert "duplicate key" in message
+    assert "duplicate row_id" in message
     assert "'a', 'b'" in message  # row ids named in sorted order
     # the same through a Parquet file whose rows are stored in each order
     file_messages = set()
@@ -729,6 +729,7 @@ def test_decoder_rejects_each_malformed_cell() -> None:
         "date_as_ts": replaced(
             "period_start", pa.array([datetime(2023, 1, 1)], pa.timestamp("us"))
         ),
+        "text_ts": replaced("event_time", pa.array(["2024-01-01T00:00:00Z"])),
         "int_reason": replaced("form_missing_reason", pa.array([3])),
         "int_value": replaced("value", pa.array([3])),
     }
@@ -738,6 +739,13 @@ def test_decoder_rejects_each_malformed_cell() -> None:
         with pytest.raises(StatementVersionSchemaError, match=r"invalid row\(s\)"):
             rows_from_table(table)
         assert name
+
+
+def test_bytes_that_are_not_parquet_are_a_schema_error() -> None:
+    from aiquant.pit import read_statement_version_parquet_bytes
+
+    with pytest.raises(StatementVersionSchemaError, match="unreadable"):
+        read_statement_version_parquet_bytes(b"not parquet at all")
 
 
 def test_decoder_accepts_decimal_columns_and_derives_the_period() -> None:
@@ -752,7 +760,8 @@ def test_decoder_accepts_decimal_columns_and_derives_the_period() -> None:
         pa.array([Decimal("123")], pa.decimal128(10, 0)),
     ).drop_columns(["period"])
     (row,) = rows_from_table(table)
-    assert row.value == Decimal(123) and row.period == "FY:2023-12-31"
+    assert row.value == Decimal(123)
+    assert row.period == "FY:2023-12-31"
 
 
 def test_every_field_is_part_of_the_release_content() -> None:

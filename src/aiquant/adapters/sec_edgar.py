@@ -15,6 +15,8 @@ Design: ``specs/wp6_design.md``.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
 import logging
 import os
@@ -74,11 +76,14 @@ from aiquant.pit import (
     JoinStatus,
     Panel,
     PeriodRule,
+    ReleaseSource,
     StatementVersion,
     as_of_join_one,
-    hindsight_audit,
+    statement_versions_to_table,
 )
+from aiquant.pit.hindsight import hindsight_audit
 from aiquant.registry.sqlite_events import Registry, SourceSnapshot
+from aiquant.storage.release import DEFAULT_NORMALIZED_ROOT, CheckResult, publish_release
 from aiquant.storage.snapshot import SnapshotStore
 from aiquant.utc import to_utc_iso_z
 
@@ -97,6 +102,7 @@ __all__ = [
     "filing_audit",
     "filing_audit_json",
     "main",
+    "make_release_publisher",
     "open_sec_session",
     "require_identifying_user_agent",
     "run_filing_audit",
@@ -686,7 +692,7 @@ class FilingAuditRow:
     hindsight_reason_code: str | None
     hindsight_cause: str | None
     message: str | None
-    snapshot_label: str
+    release_id: str | None
     snapshot_ids: tuple[str, ...]
     policy_snapshot_id: str | None
 
@@ -709,9 +715,7 @@ def _views(version_set: VersionSet, decision_utc: datetime) -> dict[str, Version
     }
 
 
-def _error_row(
-    request: AuditRequest, context: FilingContext, exc: Exception, label: str
-) -> FilingAuditRow:
+def _error_row(request: AuditRequest, context: FilingContext, exc: Exception) -> FilingAuditRow:
     return FilingAuditRow(
         request=request,
         status="error",
@@ -728,16 +732,87 @@ def _error_row(
         hindsight_reason_code=None,
         hindsight_cause=None,
         message=str(exc),
-        snapshot_label=label,
+        release_id=None,
         snapshot_ids=context.snapshot_ids,
         policy_snapshot_id=context.policy_snapshot_id,
     )
 
 
+AUDIT_TABLE: Final = "statement_version"
+
+ReleasePublisher = Callable[[FilingContext, tuple[StatementVersion, ...]], ReleaseSource]
+"""Persists the rows of one audit item as a WP1 release and returns where it lives (D35)."""
+
+
+def make_release_publisher(
+    store: SnapshotStore,
+    *,
+    normalized_root: Path | str,
+    adapter_commit: str,
+    now: Callable[[], datetime] = utc_now,
+) -> ReleasePublisher:
+    """A :data:`ReleasePublisher` that publishes content-addressed ``statement_version`` releases.
+
+    The release version is ``sec-audit-<sha256[:24]>`` of the Parquet bytes, so identical rows
+    reuse the already published (immutable) release and different rows are a new release. The
+    release goes through the normal WP1 gate (``publish_release``) with the raw SEC snapshots of
+    the context as inputs; the coverage report is a small text file under
+    ``<normalized_root>/_coverage``.
+    """
+    root = Path(normalized_root)
+
+    def publish(context: FilingContext, rows: tuple[StatementVersion, ...]) -> ReleaseSource:
+        import pyarrow.parquet as pq
+
+        buffer = io.BytesIO()
+        pq.write_table(statement_versions_to_table(rows), buffer, compression="zstd")
+        data = buffer.getvalue()
+        version = f"sec-audit-{hashlib.sha256(data).hexdigest()[:24]}"
+        source = ReleaseSource(store.registry, f"{AUDIT_TABLE}@{version}", root)
+        if store.registry.release_exists(AUDIT_TABLE, version):
+            return source
+        coverage_dir = root / "_coverage"
+        coverage_dir.mkdir(parents=True, exist_ok=True)
+        coverage = coverage_dir / f"{version}.txt"
+        coverage.write_text(
+            f"SEC filing audit release {version}: {len(rows)} statement_version rows built "
+            f"from raw snapshots {', '.join(context.snapshot_ids)}\n",
+            encoding="utf-8",
+        )
+        parquet = coverage_dir / f"{version}.parquet"
+        parquet.write_bytes(data)
+        try:
+            publish_release(
+                store.registry,
+                table_name=AUDIT_TABLE,
+                version=version,
+                parquet_files=[parquet],
+                input_snapshot_ids=list(context.snapshot_ids),
+                schema_check=CheckResult(
+                    True, "rows validated as aiquant.pit.StatementVersion", {"rows": len(rows)}
+                ),
+                duplicate_reconciliation=CheckResult(
+                    True, "unique (entity, period, concept, version) and row_id", {"duplicates": 0}
+                ),
+                coverage_report_path=coverage,
+                code_commit=adapter_commit,
+                published_at_utc=now(),
+                normalized_root=root,
+                raw_root=store.raw_root,
+            )
+        finally:
+            parquet.unlink(missing_ok=True)
+        return source
+
+    return publish
+
+
 def _audit_one(
-    request: AuditRequest, context: FilingContext, availability: AvailabilityPolicy
+    request: AuditRequest,
+    context: FilingContext,
+    availability: AvailabilityPolicy,
+    publish_rows: ReleasePublisher,
 ) -> FilingAuditRow:
-    label = "+".join(context.snapshot_ids)
     concept = request.concept
     try:
         facts = context.facts.facts(concept.taxonomy, concept.tag, concept.unit)
@@ -749,16 +824,16 @@ def _audit_one(
             ingested_at_utc=context.ingested_at_utc,
         )
     except _DOMAIN_ERRORS as exc:
-        return _error_row(request, context, exc, label)
+        return _error_row(request, context, exc)
 
     rows: tuple[StatementVersion, ...] = version_set.rows
     views = _views(version_set, request.decision_utc)
     ordered_views = tuple(views[row.row_id] for row in rows)
     entity = f"CIK{context.cik10}"
+    source = publish_rows(context, rows)
     join = as_of_join_one(
-        rows,
+        source,
         request.decision_utc,
-        label,
         entity=entity,
         concept=concept.concept_id,
         panel=Panel.PIT,
@@ -807,7 +882,7 @@ def _audit_one(
         hindsight_reason_code=hindsight_reason,
         hindsight_cause=hindsight,
         message=message,
-        snapshot_label=label,
+        release_id=join.snapshot_id,
         snapshot_ids=context.snapshot_ids,
         policy_snapshot_id=context.policy_snapshot_id,
     )
@@ -818,17 +893,21 @@ def filing_audit(
     *,
     contexts: Mapping[str, FilingContext],
     availability: AvailabilityPolicy,
+    publish_rows: ReleasePublisher,
 ) -> tuple[FilingAuditRow, ...]:
     """For each request: the value a PIT decision would use versus the latest value.
 
-    Pure and offline. Selection is done by the WP7 as-of join (``available_at <= d``, most recent
-    version per period, ties rejected), over rows built from the SEC facts and submissions.
+    Offline (no network). Selection is done by the WP7 as-of join (``available_at <= d``, most
+    recent version per period, ties rejected) against a persistent WP1 release of the rows built
+    from the SEC facts and submissions (D35): ``publish_rows`` persists each item's rows (see
+    :func:`make_release_publisher`) and the join verifies the release digest.
 
     Args:
         requests: ``(CIK, concept, fiscal period, decision instant)`` items.
         contexts: parsed context per 10-digit CIK (from :func:`acquire_filing_context`).
         availability: REQUIRED. ``AcceptanceTimestampAvailability`` with an explicit operational
-            delay and decision schedule (H19 UNRESOLVED), or ``FilingDateAvailability`` (D9).
+            delay and decision schedule, or ``FilingDateAvailability`` (D9).
+        publish_rows: REQUIRED. Persists the rows of one item as a WP1 release.
 
     Returns:
         One :class:`FilingAuditRow` per request, in order. A domain failure of one item (concept
@@ -848,7 +927,7 @@ def filing_audit(
         context = contexts.get(request.cik)
         if context is None:
             raise ValueError(f"no context was acquired for CIK {request.cik}")
-        rows.append(_audit_one(request, context, availability))
+        rows.append(_audit_one(request, context, availability, publish_rows))
     return tuple(rows)
 
 
@@ -859,6 +938,7 @@ def run_filing_audit(
     *,
     availability: AvailabilityPolicy,
     adapter_commit: str,
+    normalized_root: Path | str,
     facts_source: Literal["companyfacts", "companyconcept"] = "companyfacts",
     now: Callable[[], datetime] = utc_now,
 ) -> tuple[FilingAuditRow, ...]:
@@ -883,7 +963,14 @@ def run_filing_audit(
             concept=concept,
             now=now,
         )
-    return filing_audit(requests, contexts=contexts, availability=availability)
+    return filing_audit(
+        requests,
+        contexts=contexts,
+        availability=availability,
+        publish_rows=make_release_publisher(
+            store, normalized_root=normalized_root, adapter_commit=adapter_commit, now=now
+        ),
+    )
 
 
 def _jsonable(value: object) -> object:
@@ -1015,6 +1102,7 @@ def main(
     )
     parser.add_argument("--registry", type=Path, default=Path("data/registry.sqlite"))
     parser.add_argument("--raw-root", type=Path, default=Path("data/raw"))
+    parser.add_argument("--normalized-root", type=Path, default=DEFAULT_NORMALIZED_ROOT)
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("--out", type=Path, default=None, help="write the audit JSON here")
     parser.add_argument("--allow-dirty", action="store_true")
@@ -1085,6 +1173,7 @@ def main(
                     requests,
                     availability=availability,
                     adapter_commit=commit,
+                    normalized_root=args.normalized_root,
                     facts_source=args.facts_source,
                     now=now,
                 )

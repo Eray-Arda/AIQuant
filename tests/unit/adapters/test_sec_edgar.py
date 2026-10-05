@@ -30,6 +30,7 @@ from aiquant.adapters.sec_edgar import (
     companyfacts_url,
     filing_audit,
     filing_audit_json,
+    make_release_publisher,
     open_sec_session,
     run_filing_audit,
     shard_url,
@@ -536,7 +537,10 @@ def test_companyconcept_source_needs_its_concept_and_is_fetched_by_its_own_url(
     assert snapshot.schema_version == "sec-companyconcept-v1"
     assert snapshot.row_count == 8
     (row,) = filing_audit(
-        requests_for(JUNE_CLOSE), contexts={CIK: context}, availability=acceptance(0)
+        requests_for(JUNE_CLOSE),
+        contexts={CIK: context},
+        availability=acceptance(0),
+        publish_rows=publisher(sec_store),
     )
     assert row.status == "selected"
     assert row.pit is not None
@@ -561,8 +565,18 @@ def run_audit(
             requests,
             availability=availability,
             adapter_commit=COMMIT,
+            normalized_root=sec_store.raw_root.parent / "normalized",
             now=fixed_now,
         )
+
+
+def publisher(sec_store: SnapshotStore) -> sec_edgar.ReleasePublisher:
+    return make_release_publisher(
+        sec_store,
+        normalized_root=sec_store.raw_root.parent / "normalized",
+        adapter_commit=COMMIT,
+        now=fixed_now,
+    )
 
 
 @pytest.mark.parametrize(
@@ -616,7 +630,10 @@ def test_audit_returns_the_pit_value_next_to_the_latest_value_with_accession_evi
     # Evidence and snapshot ids are carried on every row.
     assert len(june.facts) == 5
     assert june.snapshot_ids == september.snapshot_ids
-    assert june.snapshot_label == "+".join(june.snapshot_ids)
+    # D35: the join ran on a persistent WP1 release; its exact id is on the row (no free label).
+    assert june.release_id is not None
+    assert june.release_id.startswith("statement_version@sec-audit-")
+    assert june.release_id == september.release_id == january.release_id
     assert june.policy_snapshot_id is not None
     assert june.original_vintage_missing is False
 
@@ -659,7 +676,7 @@ def test_an_item_that_cannot_be_audited_is_an_error_row_not_an_abort(
     assert dated.pit.value == Decimal(40_000_000)
 
 
-def test_filing_audit_is_pure_and_requires_availability_and_context(
+def test_filing_audit_requires_availability_publisher_and_context(
     sec_store: SnapshotStore, clock: FakeClock
 ) -> None:
     with open_session(sec_store, SecServer(), clock) as session:
@@ -671,19 +688,36 @@ def test_filing_audit_is_pure_and_requires_availability_and_context(
             adapter_commit=COMMIT,
             now=fixed_now,
         )
+    publish = publisher(sec_store)
     with pytest.raises(TypeError, match="availability"):
-        filing_audit(requests_for(JUNE_CLOSE), contexts={CIK: context}, availability=None)  # type: ignore[arg-type]
+        filing_audit(
+            requests_for(JUNE_CLOSE),
+            contexts={CIK: context},
+            availability=None,  # type: ignore[arg-type]
+            publish_rows=publish,
+        )
     with pytest.raises(TypeError):
-        filing_audit(requests_for(JUNE_CLOSE), contexts={CIK: context})  # type: ignore[call-arg]
+        filing_audit(requests_for(JUNE_CLOSE), contexts={CIK: context}, availability=acceptance(0))  # type: ignore[call-arg]
     with pytest.raises(ValueError, match="no context"):
-        filing_audit(requests_for(JUNE_CLOSE), contexts={}, availability=FilingDateAvailability())
+        filing_audit(
+            requests_for(JUNE_CLOSE),
+            contexts={},
+            availability=FilingDateAvailability(),
+            publish_rows=publish,
+        )
     first = filing_audit(
-        requests_for(JUNE_CLOSE), contexts={CIK: context}, availability=acceptance(0)
+        requests_for(JUNE_CLOSE),
+        contexts={CIK: context},
+        availability=acceptance(0),
+        publish_rows=publish,
     )
     second = filing_audit(
-        requests_for(JUNE_CLOSE), contexts={CIK: context}, availability=acceptance(0)
+        requests_for(JUNE_CLOSE),
+        contexts={CIK: context},
+        availability=acceptance(0),
+        publish_rows=publish,
     )
-    assert first == second
+    assert first == second  # identical rows reuse the same immutable release
 
 
 def test_audit_request_validation() -> None:
@@ -728,6 +762,7 @@ def test_run_filing_audit_companyconcept_needs_one_concept_per_cik(
             mixed,
             availability=FilingDateAvailability(),
             adapter_commit=COMMIT,
+            normalized_root=sec_store.raw_root.parent / "normalized",
             facts_source="companyconcept",
             now=fixed_now,
         )
@@ -770,6 +805,7 @@ def test_user_agent_never_appears_in_logs_exceptions_manifests_or_registry(
                 requests_for(JUNE_CLOSE),
                 availability=acceptance(0),
                 adapter_commit=COMMIT,
+                normalized_root=sec_store.raw_root.parent / "normalized",
                 now=fixed_now,
             )
         except Exception as exc:
@@ -836,6 +872,8 @@ def cli_args(tmp_path: Path, *extra: str) -> list[str]:
         str(tmp_path / "cli.sqlite"),
         "--raw-root",
         str(tmp_path / "cli_raw"),
+        "--normalized-root",
+        str(tmp_path / "cli_normalized"),
         "--repo-root",
         str(REPO_ROOT),
         "--allow-dirty",

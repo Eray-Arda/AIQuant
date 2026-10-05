@@ -21,7 +21,6 @@ import pytest
 
 from aiquant.clocks import available_from_acceptance_timestamp
 from aiquant.pit import (
-    AvailabilityRuleError,
     FiscalPeriod,
     JoinRejectedError,
     JoinResult,

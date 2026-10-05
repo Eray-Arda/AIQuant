@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
+from functools import cache
 from typing import Final
 from zoneinfo import ZoneInfo
 
@@ -194,11 +195,14 @@ def _new_york_date(instant_utc: datetime) -> date:
     return instant_utc.astimezone(_NEW_YORK).date()
 
 
+@cache
 def filing_date_availability(filing_date_local: date) -> datetime:
     """D9: close of the first NYSE session strictly after the New York filing day, in UTC.
 
     The single place where the frozen filing-date rule (``NEXT_SESSION_CLOSE``) is applied for
-    this package; :mod:`aiquant.pit.availability` and the D34 row check both use it.
+    this package; :mod:`aiquant.pit.availability` and the D34 row check both use it. Pure in
+    its argument (the calendar is a pinned snapshot), hence memoised: loading a release checks
+    every row, and many rows share a filing date.
 
     Raises:
         TypeError: ``filing_date_local`` is not a ``date``.

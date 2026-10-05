@@ -43,9 +43,10 @@ from aiquant.pit import (
     PublishedAtPrecision,
     Query,
     RejectionCode,
-    Route,
     ReleaseSource,
+    Route,
     StatementVersion,
+    VerifiedRelease,
     VintageStatus,
     as_of_join,
     derive_clocks_from_acceptance_timestamp,
@@ -61,6 +62,7 @@ from aiquant.pit import (
     validate_dataset,
     write_statement_version_parquet,
 )
+from aiquant.pit.statement_versions import _join_verified
 from aiquant.storage.reasons import MissingReason
 
 FIXTURE_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "hand" / "wp7"
@@ -244,12 +246,24 @@ JoinFn = Callable[[Sequence[StatementVersion], datetime], list[JoinResult]]
 
 
 def genuine_join(
-    panel: Panel = Panel.PIT, rule: PeriodRule = RULE_2023, queries: Sequence[Query] = QUERIES
+    panel: Panel = Panel.PIT,
+    rule: PeriodRule = RULE_2023,
+    queries: Sequence[Query] = QUERIES,
+    *,
+    persistent: bool = True,
 ) -> JoinFn:
+    """The production join. ``persistent=True`` goes through a published WP1 release (file
+    hash, Parquet decode, dataset validation: the whole D35 path). ``persistent=False`` runs the
+    same decision core on the validated rows, without the file round trip: used where hypothesis
+    needs thousands of joins (one Parquet round trip costs ~4 ms)."""
+
     def run(rows: Sequence[StatementVersion], when: datetime) -> list[JoinResult]:
-        return [
-            plain(r) for r in rows_join(rows, when, queries=queries, panel=panel, period_rule=rule)
-        ]
+        if persistent:
+            results = rows_join(rows, when, queries=queries, panel=panel, period_rule=rule)
+        else:
+            release = VerifiedRelease("statement_version@core", "0" * 64, validate_dataset(rows))
+            results = _join_verified(release, when, tuple(queries), panel, rule)
+        return [plain(r) for r in results]
 
     return run
 
@@ -952,6 +966,20 @@ def _version_chain(draw: st.DrawFn) -> list[StatementVersion]:
 @DET
 @given(rows=_version_chain(), panel=st.sampled_from(list(Panel)))
 def test_helpers_never_flag_the_genuine_join(rows: list[StatementVersion], panel: Panel) -> None:
+    join = genuine_join(panel, queries=[Query("ENT_A", EQ)], persistent=False)
+    assert_prefix_equals_full(join, rows, DECISIONS)
+    assert_future_perturbation_invariant(join, rows, DECISIONS)
+
+
+@settings(
+    derandomize=True,
+    max_examples=8,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow, HealthCheck.data_too_large],
+)
+@given(rows=_version_chain(), panel=st.sampled_from(list(Panel)))
+def test_helpers_never_flag_the_persistent_join(rows: list[StatementVersion], panel: Panel) -> None:
+    """The same property through real persistent releases (every join re-verifies the digest)."""
     join = genuine_join(panel, queries=[Query("ENT_A", EQ)])
     assert_prefix_equals_full(join, rows, DECISIONS)
     assert_future_perturbation_invariant(join, rows, DECISIONS)

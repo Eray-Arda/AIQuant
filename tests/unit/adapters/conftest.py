@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import httpx
 import pytest
@@ -94,3 +95,10 @@ def store(tmp_path: Path) -> Iterator[SnapshotStore]:
     registry = Registry(tmp_path / "registry.sqlite")
     yield SnapshotStore(registry, tmp_path / "raw")
     registry.close()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _bind_pit_store(request: pytest.FixtureRequest, pit_store: Any) -> Any:
+    """Expose the session persistent-release store (``tests/conftest.py``) as ``PIT`` (D35)."""
+    request.module.PIT = pit_store
+    return pit_store

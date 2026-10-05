@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import polars as pl
 import pytest
@@ -36,6 +37,8 @@ from aiquant.pit import (
     as_of_join_one,
     validate_dataset,
 )
+
+PIT: Any = None  # the session persistent-release store, bound by conftest (D35)
 
 _FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "synthetic" / "wp4"
 INGESTED = datetime(2026, 10, 4, 12, 0, tzinfo=UTC)
@@ -410,23 +413,19 @@ def test_loadable_into_pit_join(tmp_path: Path, syn: ModuleType) -> None:
     decision = datetime(2024, 6, 28, 20, 0, tzinfo=UTC)
     rule = PeriodRule(calendar_year=2023, max_age_months=18)
     kwargs = {"entity": "simfin:9000001", "concept": "simfin:income:Revenue", "period_rule": rule}
-    pit = as_of_join_one(rows, decision, "simfin-0123456789abcdef", panel=Panel.PIT, **kwargs)
+    pit = as_of_join_one(PIT.source(rows), decision, panel=Panel.PIT, **kwargs)
     # no SimFin row is a verified vintage: nothing reaches the PIT panel
     assert pit.status is JoinStatus.MISSING
     assert pit.detail is MissingDetail.UNVERIFIED_VINTAGE_ONLY
     assert pit.route is Route.EXPLORATORY_PANEL_ONLY
-    exploratory = as_of_join_one(
-        rows, decision, "simfin-0123456789abcdef", panel=Panel.EXPLORATORY, **kwargs
-    )
+    exploratory = as_of_join_one(PIT.source(rows), decision, panel=Panel.EXPLORATORY, **kwargs)
     assert exploratory.status is JoinStatus.SELECTED
     assert exploratory.exclude_from_pit_claim is True
     assert exploratory.period == "FY:2023-12-31"
     # the decision before the publish date sees nothing: no future row leaks
     early = datetime(2024, 2, 14, 20, 0, tzinfo=UTC)
     assert (
-        as_of_join_one(
-            rows, early, "simfin-0123456789abcdef", panel=Panel.EXPLORATORY, **kwargs
-        ).status
+        as_of_join_one(PIT.source(rows), early, panel=Panel.EXPLORATORY, **kwargs).status
         is JoinStatus.MISSING
     )
 
@@ -490,14 +489,11 @@ def test_restated_row_is_not_visible_before_its_restated_date_even_in_the_explor
     between = datetime(
         2023, 6, 30, 20, 0, tzinfo=UTC
     )  # after the publish date, before the restatement
-    before = as_of_join_one(
-        rows, between, "simfin-0123456789abcdef", panel=Panel.EXPLORATORY, **kwargs
-    )
+    before = as_of_join_one(PIT.source(rows), between, panel=Panel.EXPLORATORY, **kwargs)
     assert before.status is JoinStatus.MISSING
     after = as_of_join_one(
-        rows,
+        PIT.source(rows),
         datetime(2024, 2, 16, 20, 0, tzinfo=UTC),
-        "simfin-0123456789abcdef",
         panel=Panel.EXPLORATORY,
         **kwargs,
     )

@@ -2,6 +2,8 @@
 
 Status: builder deliverable, written before code (fullstack-guardian step 3). Frontend perspective: N/A (no UI, no network, no endpoints). Backend and Security perspectives apply.
 
+> Superseded by section 10 where they differ: D34 (availability floor), D35 (persistent release only, no in-memory registry), D36 (reconstruction label), D50 (H19 resolved) and the review MINORs. Sections 3.2, 4.2, 4.3, 5, 6 and 9 describe the first build; read section 10 first.
+
 Sources: [G] = `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf`, pages 6, 7, 11, 27, 35 read (printed page = PDF index). Plan = `docs/plan_phase0a.md` (section 1, WP7, section 6). Conventions = `specs/wp7_conventions.md` (APPROVED v1; W01-W11, P1-P11; user sign-off D28-D30). Oracle = `tests/fixtures/hand/wp7/` (never edited by this WP). Decisions used: D9, D10, D12, D13, D28, D29, D30.
 
 Where [G] and the conventions are silent this file says so, and the choice is listed in section 9. Nothing here sets a default for the operational delay (H19 UNRESOLVED) or for the decision schedule.
@@ -160,3 +162,40 @@ A group that cannot be resolved (tie or inconsistency) but is not the chosen per
 11. The illustrative `month_end_close` decision schedule lives only in the tests and is labelled illustrative; `src/` contains no schedule and no delay value.
 12. `period` / `event_time` stand-ins (P1, P2) are helper functions and are validated only where W01 requires it (period vs fiscal_period); `published_at` for date-only rows is not forced to New York midnight at the record level (W01 does not require it).
 13. `value` is `Decimal` only. Fraction is not accepted by the record; the tests compare with `Decimal` and use `Fraction` only to check the derived investment ratios of fixture 04.
+
+## 10. Review fixes (D34-D36, D50, MINORs)
+
+Status: implemented after the adversarial review. The code is the reference; this section lists what changed against sections 1 to 9.
+
+### M1 / D34 + D50: availability floor on every row
+
+* `StatementVersion` rejects a row whose `available_at` is earlier than the D9 availability (`NEXT_SESSION_CLOSE`, helper `aiquant.pit.model.filing_date_availability`, the same call `derive_clocks_from_filing_date` uses) of the New York calendar day of `published_at`: the filing date for `date` precision, the acceptance instant for `instant` precision (H19 resolved by D50: the same rule as a date-only filing; there is no numeric delay parameter, the rule is the named constant `AVAILABILITY_FLOOR_RULE`). Equality is allowed. `reconstructed` rows are exempt (the lag date is a disclosed caller input and `published_at` is already `available_at`, P2).
+* Typed error `AvailabilityRuleError(StatementVersionSchemaError)` with `row_id`, `filing_date`, `available_at`, `earliest_available_at` (`None` if the date is outside the calendar bounds, which is also an error: an unverifiable row is not accepted) and a `reason` text.
+* The check is a floor, not a derivation. `derive_clocks_from_acceptance_timestamp` (WP2 D12: first decision strictly after `accepted_at + delay`) is unchanged and can return a value below the floor (example: accepted 28 June 2024 14:00 NY, delay 0, month-end schedule gives 20:00Z the same day, floor 1 July 20:00Z); such a row now fails visibly at construction. How D50's "then the next scheduled decision" composes with D12 (strict or inclusive at the floor instant, and which of the two availability helpers is authoritative) is open: see the report to the orchestrator.
+
+### M2 / D35: persistent release only
+
+* `as_of_join(source, d, *, queries, panel, period_rule)`, `as_of_join_one`, `june_formation_join` take a `ReleaseSource(registry, release_id, normalized_root)` (module `snapshots.py`). Rows, a snapshot label and an in-memory registry are no longer accepted (`TypeError`); `SnapshotContentRegistry`, `content_digest` and `snapshot_id_from_manifest` are removed; `release_source_from_manifest` builds the source from a WP1 `RunManifest` (release entries only).
+* `load_verified_release` runs inside the join, before any decision logic: it reads each Parquet file once, compares SHA-256, byte size and row count with the WP1 registry record (the file bytes that are hashed are the bytes that are decoded), decodes (`parquet_io.py`) and runs `validate_dataset` on the whole release. A digest mismatch or a missing file is `SnapshotContentMismatchError`; the join returns `rejected` / `SNAPSHOT_CONTENT_MISMATCH` for every query (fixture 03 integration case) with the release id in the message and `raise_if_rejected()` raises. An unregistered release raises `UnknownSnapshotError`. Invalid rows or dataset (duplicate key or row_id, unreadable Parquet, missing column, a floating-point `value` column) raise `StatementVersionSchemaError`.
+* The load reads every row, including future ones, to hash and validate them. This is outside invariant I-A (which is about the decision logic) and is a property of "a snapshot id resolves to one row set": a corrected or extended dataset is a new release (immutability of releases is WP1's `ReleaseVersionExistsError`). A duplicate key among future rows therefore invalidates the release even for early decisions; this replaces the old decision-scoped "share the key" error.
+* `JoinResult.snapshot_id` is the exact release id (never empty); `snapshot_digest` is the SHA-256 of the registered per-file `(path, sha256, byte_size, row_count)` list (`None` only when no content was read: a rule rejection, or a mismatch).
+* Parquet layout (`parquet_io.py`): the `StatementVersion` field names plus `fiscal_period_type`, `period_start`, `period_end` (the WP4 `simfin_statement_version` layout; extra columns ignored); `value` as decimal text (exact, no float anywhere); instants `timestamp[us, UTC]`; rows sorted by key.
+* The decision core `statement_versions._join_verified` is the function `as_of_join` calls after verification. It is private; tests import it only for the spy test (I-A) and for the thousands-of-examples hypothesis properties, which run the core on validated rows and are paired with a persistent-release property and fixtures that exercise the whole path.
+
+### M3 / D36: reconstruction label
+
+`JoinResult.published_at_precision` (of the selected row) and `is_reconstruction` (any row of the chosen period group carries `reconstructed` precision; for a missing result any candidate row; `False` if nothing was visible). A result with `reconstructed` precision cannot exist without the flag. `is_verified_pit_evidence` is true only for a selected PIT-panel result with `is_reconstruction == False`.
+
+### MINORs
+
+1. Invalid input is order independent: `validate_dataset` collects all problems and reports them sorted; row-level decode errors are one message sorted by `row_id`; invalid queries are reported as a sorted list.
+2. Iterables are converted with `tuple()` at entry (`queries`, `all_rows`, `validate_dataset`, writers); a one-pass iterator is consumed once.
+3. Exact `Decimal` with more than 17 significant digits survives the release (test in `test_wp7_negative.py`).
+4. `JoinResult.units` carries the units of the selected value.
+5. Property `test_a_version_published_after_d_but_before_the_run_ingest_leaves_decisions_at_d_unchanged` (`derandomize=True`) with a deterministic non-vacuity test.
+6. 1 microsecond boundary test on `available_at == d` (`test_available_at_equal_to_d_is_included_one_microsecond_earlier_is_not`).
+7. The audit lives in `aiquant.pit.hindsight` (`HindsightAudit`, `HindsightCause`, `hindsight_audit`), is not re-exported from `aiquant.pit`, and is not imported by any module of the join path; `tests/pit/test_wp7_hindsight_isolation.py` checks the import graph statically (`ast`) and in a fresh interpreter.
+
+### Callers outside `pit`
+
+`aiquant.adapters.sec_edgar.filing_audit` now takes a `publish_rows` callable (`make_release_publisher`, content-addressed `statement_version@sec-audit-<sha24>` releases through the normal WP1 gate; `run_filing_audit` needs `normalized_root`, the CLI gets `--normalized-root`) and the audit row carries `release_id` instead of the free-text `snapshot_label`. Tests that need a release use the session `pit_store` fixture of `tests/conftest.py` (temporary registry, raw zone and normalized zone).
