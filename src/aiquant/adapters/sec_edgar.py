@@ -18,6 +18,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
@@ -97,6 +98,7 @@ __all__ = [
     "filing_audit_json",
     "main",
     "open_sec_session",
+    "require_identifying_user_agent",
     "run_filing_audit",
     "shard_url",
     "submissions_url",
@@ -287,6 +289,33 @@ def acquire_fair_access_policy(
     )
 
 
+_EMAIL_TOKEN_RE: Final = re.compile(r"(?:^|\s)[^\s@\"']+@[^\s@\"']+\.[^\s@\"']+(?:\s|$)")
+
+
+def require_identifying_user_agent(user_agent: str) -> str:
+    """Refuse a User-Agent that cannot identify the operator to the SEC.
+
+    The SEC guidance asks for a company or name plus a contact address, so an email-like token
+    (``local@domain.tld``) is required, and surrounding quote characters (a mis-parsed ``.env``
+    line) are refused. The value is never echoed in the error.
+
+    Raises:
+        TypeError: not a ``str``.
+        ValueError: no email-like token, or the value starts or ends with a quote character.
+    """
+    if not isinstance(user_agent, str):
+        raise TypeError("user_agent must be a str")
+    stripped = user_agent.strip()
+    if stripped[:1] in ("'", '"') or stripped[-1:] in ("'", '"'):
+        raise ValueError("user_agent has stray quote characters (check how it was loaded)")
+    if _EMAIL_TOKEN_RE.search(stripped) is None:
+        raise ValueError(
+            "user_agent must contain an email-like contact token (name@domain.tld) as the SEC "
+            "guidance asks; a truncated value is refused"
+        )
+    return user_agent
+
+
 def build_sec_client(
     user_agent: str,
     policy: FairAccessPolicy,
@@ -302,6 +331,7 @@ def build_sec_client(
         ValueError: if the User-Agent is blank (``HttpClientConfig``) or the rate reaches the
             maximum stated on the guidance page that ``policy`` was parsed from.
     """
+    require_identifying_user_agent(user_agent)
     interval = choose_min_interval_s(
         policy.text.stated_max_requests_per_second, requests_per_second
     )
@@ -346,6 +376,7 @@ def open_sec_session(
         ValueError: blank User-Agent, or a rate not strictly below the stated maximum.
         ParseError: the guidance page does not state the limit exactly once.
     """
+    require_identifying_user_agent(user_agent)
     kwargs: dict[str, Any] = {"transport": transport}
     if monotonic is not None:
         kwargs["monotonic"] = monotonic
@@ -993,6 +1024,11 @@ def main(
     user_agent = environment.get(_DEFAULT_USER_AGENT_ENV, "")
     if not user_agent.strip():
         sys.stderr.write(f"error: environment variable {_DEFAULT_USER_AGENT_ENV} is required\n")
+        return 2
+    try:
+        require_identifying_user_agent(user_agent)
+    except ValueError as exc:
+        sys.stderr.write(f"error: {_DEFAULT_USER_AGENT_ENV}: {exc}\n")
         return 2
     if args.availability == "acceptance":
         if args.operational_delay_hours is None or args.decision_schedule is None:

@@ -1004,3 +1004,52 @@ def test_cli_companyconcept_source(
     )
     assert status == 0, capsys.readouterr().err
     assert CONCEPT_URL in server.urls
+
+
+# ----------------------------------------------------------------------------------------------
+# The User-Agent must identify the operator (email-like token, no stray quotes)
+# ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "agent",
+    [
+        "Eray",
+        "Eray Arda",
+        "Name Surname",
+        "someone@localhost",
+        '"Name Surname n@d.example"',
+        "x n@d.example'",
+    ],
+)
+def test_a_user_agent_without_an_email_like_token_or_with_stray_quotes_is_refused(
+    sec_store: SnapshotStore, clock: FakeClock, agent: str
+) -> None:
+    server = SecServer()
+    with pytest.raises(ValueError, match="user_agent") as caught:
+        open_session(sec_store, server, clock, user_agent=agent)
+    assert agent not in str(caught.value)
+    assert server.calls == []
+
+
+def test_the_cli_refuses_a_truncated_user_agent_before_any_network_access(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    server = SecServer()
+    status = sec_edgar.main(
+        cli_args(tmp_path, "--availability", "filing-date"),
+        env={"SEC_USER_AGENT": "Zeta"},
+        transport=transport_for(server),
+    )
+    assert status == 2
+    assert server.calls == []
+    captured = capsys.readouterr()
+    assert "email-like" in captured.err
+    assert "Zeta" not in captured.err.replace("SEC_USER_AGENT", "")
+
+
+def test_a_real_looking_user_agent_is_accepted() -> None:
+    assert sec_edgar.require_identifying_user_agent("Name Surname name@example.org") == (
+        "Name Surname name@example.org"
+    )
+    assert sec_edgar.require_identifying_user_agent("Org admin@example.co.uk")

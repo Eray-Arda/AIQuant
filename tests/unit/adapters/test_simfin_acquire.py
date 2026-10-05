@@ -627,3 +627,29 @@ def test_cli_end_to_end_offline(
     for path in tmp_path.rglob("*"):
         if path.is_file():
             assert SECRET.encode() not in path.read_bytes(), path
+
+
+def test_committed_fixture_csvs_keep_crlf_line_endings(syn: ModuleType) -> None:
+    """The real export uses CRLF; ``.gitattributes`` marks these files ``-text`` so a checkout
+    cannot rewrite them to LF (which would change the bytes the other tests depend on)."""
+    import re
+    import shutil
+    import subprocess
+
+    for name in syn.build_tables():
+        data = (_FIXTURES / syn.MEMBERS[name]).read_bytes()
+        assert b"\r\n" in data, name
+        assert not re.search(rb"(?<!\r)\n", data), f"{name} has a bare LF"
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("git not available")
+    probe = subprocess.run(  # noqa: S603 (constant arguments, no shell)
+        [git, "check-attr", "text", "--", str(_FIXTURES / "us-companies.csv")],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=_FIXTURES,
+    )
+    if probe.returncode != 0:
+        pytest.skip("not inside a git work tree")
+    assert probe.stdout.strip().endswith("text: unset")
