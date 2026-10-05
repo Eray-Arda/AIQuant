@@ -248,3 +248,57 @@ def audit_dividend_basis(bars: pl.DataFrame, raw_close: pl.DataFrame) -> Dividen
         examples_same_basis=tuple([e for e in events if e.verdict == "same_basis"][:5]),
         examples_neither=tuple([e for e in events if e.verdict == "neither"][:5]),
     )
+
+
+def _event_json(e: EventEvidence) -> dict[str, object]:
+    return {
+        "simfin_id": e.simfin_id,
+        "session": e.session.isoformat(),
+        "dividend": f"{e.dividend.numerator}/{e.dividend.denominator}",
+        "factor": e.factor,
+        "implied_low": f"{float(e.interval_low):.6f}",
+        "implied_high": f"{float(e.interval_high):.6f}",
+        "verdict": e.verdict,
+    }
+
+
+def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover  (exercised on real data)
+    """Audit the newest WP4 price release and write ``reports/wp8/dividend_basis_audit.json``."""
+    import argparse
+    import json
+    from pathlib import Path
+
+    from aiquant.audit.universe_counts import _latest_common_version, _release_digest
+    from aiquant.equity.corporate_actions import detect_splits, reconstruct_raw_close
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--normalized-root", type=Path, default=Path("data/normalized"))
+    parser.add_argument("--out", type=Path, default=Path("reports/wp8/dividend_basis_audit.json"))
+    args = parser.parse_args(argv)
+    version = _latest_common_version(args.normalized_root)
+    path, digest = _release_digest(args.normalized_root, "simfin_equity_bar", version)
+    bars = pl.read_parquet(path)
+    report = audit_dividend_basis(bars, reconstruct_raw_close(bars, detect_splits(bars)))
+    doc = {
+        "schema": "wp8_dividend_basis_audit_v1",
+        "release": f"simfin_equity_bar@{version}",
+        "sha256_simfin_equity_bar": digest,
+        "n_securities_with_events": report.n_securities_with_events,
+        "n_events": report.n_events,
+        "counts": report.counts,
+        "verdict": report.verdict,
+        "n_securities_same_basis_only": report.n_securities_same_only,
+        "n_securities_raw_basis_only": report.n_securities_raw_only,
+        "neither_closer_to": report.neither_closer_to,
+        "examples_same_basis": [_event_json(e) for e in report.examples_same_basis],
+        "examples_neither": [_event_json(e) for e in report.examples_neither],
+        "method": "specs: audit/dividend_basis.py module docstring (implied dividend interval from "
+        "Close and Adj. Close, +-0.005 per price, exact interval arithmetic)",
+    }
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(doc, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

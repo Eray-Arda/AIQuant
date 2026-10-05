@@ -153,3 +153,12 @@ I8. The calibration spec hash changes if and only if a value, a source or a key 
 * A7. Bank/insurer flag = SimFin industry (current label) OR statement family with `publish_available_at <= close(d)` (D59 U7).
 * A8. The per-factor eligible counts (D59 U10) are not computed here; the 100/20 value published is a labelled preview on the post-screen N.
 * A9. The dividend-basis audit and the identifier look-ahead are reported with numbers in the work-package report; U8 (date-uncertain splits) is counted, not decided.
+
+## 10. Implementation notes (added after the build; nothing above was changed)
+
+* `SessionQuote.close_usd` may be `0.00`: 1,216 export rows have `quote_status ok` (Open or High positive) and a Close that rounds to 0.00 (sub-cent prices). They are usable quotes (WP4 definition); the raw close is 0, so the price screen fails them (`price_below_min`) and their dollar volume is a genuine 0. Only a negative close is rejected.
+* The bank/insurer statement-family evidence uses the `publish_date` column of `simfin_statement_version` (the v1 release has no `publish_available_at` column): a family row counts at `d` iff its Publish Date is strictly before `d` (D9 filing-date rule).
+* `price_screen` reports the canonical missing detail `unsupported_split_pattern` / `splits_not_assessable` (the fixture strings); the finer detail of `reconstruct_raw_close` stays in `PriceEvidence`.
+* `MonthUniverse.base_exclusions_by_reason` includes the listing condition (`no_quote_on_formation_session`) like fixture 01; fixture 05 publishes it separately as `outside_U_no_quote_on_formation_session` and the test compares it that way.
+* Fixture 01/05 identifier decisions are produced by the production `build_identifier_map` from the fixture pair evidence (the four-way relation of wp4 4.5 is derived from the evidence in `tests/unit/equity/wp8_world.py`; the fixtures' price-row counts are labels, not real series).
+* The dividend-basis audit is `python -m aiquant.audit.dividend_basis`; its output is `reports/wp8/dividend_basis_audit.json`.
