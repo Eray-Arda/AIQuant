@@ -33,6 +33,10 @@ class FactorErrorCode(StrEnum):
     WP8_GATE_REQUIRED = "WP8_GATE_REQUIRED"
     #: D55: a headline return was read although a terminal exposure is unresolved.
     UNRESOLVED_TERMINAL_EXPOSURE = "UNRESOLVED_TERMINAL_EXPOSURE"
+    #: WP10 P-L8: ``max_gap_sessions`` has no default; ``None`` is rejected before any signal.
+    MAX_GAP_SESSIONS_NOT_SPECIFIED = "MAX_GAP_SESSIONS_NOT_SPECIFIED"
+    #: WP10 U-L2 (undecided): a resolved terminal event on or before the formation close.
+    UNSPECIFIED_RESOLVED_TERMINAL_EVENT = "UNSPECIFIED_RESOLVED_TERMINAL_EVENT"
 
 
 class FactorError(ValueError):
