@@ -114,7 +114,7 @@ Source column: a [G] page, or the exact label **proposed default - needs sign-of
 | H06 | Valid-history requirement, low volatility | 252 sessions | [G p.9, 10] | WP8, WP10 | planned |
 | H07 | Low-vol minimum valid observations | 240 | [G p.10] | WP10 | planned |
 | H08 | Low-vol lookback and annualization | 252 sessions; multiplier sqrt(252) | [G p.10] | WP10 | planned |
-| H09 | Low-vol maximum gap | "a specified maximum gap"; value not specified in [G] | sign-off item (b): proposed default - needs sign-off | WP8, WP10 | UNRESOLVED |
+| H09 | Low-vol maximum gap | "a specified maximum gap"; value not specified in [G] | sign-off item (b): proposed default - needs sign-off | WP8, WP10 | frozen: 5 sessions (D37) |
 | H10 | Momentum formation window | returns k = t-12 through t-2 (eleven returns), skip t-1 | [G p.10] | WP9 | planned |
 | H11 | Extreme-leg size | bottom/top 20% | [G p.9] | WP8 | planned |
 | H12 | Integer allocation rule for the 20% legs | not specified in [G] ("documented integer allocation rule") | sign-off item (a): proposed default - needs sign-off | WP8 | frozen: floor(0.2*N) per leg (D32) |

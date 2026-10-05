@@ -1,6 +1,6 @@
 # WP10 low-volatility conventions (assumed by the hand fixtures)
 
-Status: v1 DRAFT, NOT SIGNED OFF. The ranking and leg rules are reused from the APPROVED decisions D31-D33 (`docs/decision_log.md`). Everything else below that is labelled PROPOSED DEFAULT, and the
+Status: v1 — user sign-off 2026-10-05 (docs/decision_log.md D37-D38): item (b) max_gap_sessions = 5 (fixtures already give outputs at 5; those are now the frozen expectations, the value-2 outputs remain illustrative) and P-L1 window = 252 daily returns ending at the formation close (253 closes). Other P-L items remain PROPOSED.
 low-vol "specified maximum gap" (plan WP8 sign-off item (b), H09), still need the user's sign-off. Until then every expected value in `tests/fixtures/hand/wp10/` is CONDITIONAL on those items. Each fixture
 names the defaults it depends on in its `conditional_on` field.
 Author: `quant-fixture-author` (independent oracle role, [G p.34]). Fixtures: `tests/fixtures/hand/wp10/` (layout in `SCHEMA.md` there).
