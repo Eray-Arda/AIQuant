@@ -195,17 +195,17 @@ event, equity = cash + market values, costs = rate x traded notional, post-trade
 identity residual 0, period return, input coverage by events, 2024 NYSE session dates, the v1.1 label rule and its order derived from the inputs and the close events, and the `rejection_trigger` of 14 and 14b against the inputs). It exits non-zero on any failure. `sha256sum -c MANIFEST.sha256` (run inside this directory)
 detects accidental edits.
 
-## 9. v1.3 segment extension (DRAFT; decision D69, conventions C24 to C27)
+## 9. v1.3 segment extension (APPROVED: decisions D69, D71, D72, D73; conventions C24 to C28)
 
 Files: `15_segment_flat_unavailable`, `15b_segment_spread_borrow_flat` (ok), `16a_reject_labelled_segment_net_nonzero`, `16b_reject_flat_segment_nonzero_target`, `16c_reject_flat_segment_carries_label` (rejected),
-`17_regression_unsegmented_reuses_09` (regression). Sections 1 to 8 apply unchanged (same event types, node form, derivations, tolerance, verifier checks). The additions below only appear in files
-that carry the top-level key `conventions_version: "1.3-DRAFT"`; the 18 earlier files have no such key and are verified exactly as before.
+`17_regression_unsegmented_reuses_09` (regression), `18_segment_flat_exit_unfilled` (ok, D72). Sections 1 to 8 apply unchanged (same event types, node form, derivations, tolerance, verifier checks). The additions below only appear in files
+that carry the top-level key `conventions_version: "1.3-DRAFT"` (the literal marker string, kept so that the frozen files and the verifier agree; the conventions are approved); the 18 earlier files have no such key and are verified exactly as before.
 
 ### 9.1 Input additions
 - `targets[].segment`: `FUNDED_RESEARCH_PORTFOLIO` | `ECONOMIC_FACTOR_SPREAD` | `FLAT_UNAVAILABLE`. A file is segmented iff some target has it (then all targets do).
 - `targets[].portfolio_label` (optional): only used by 16c to put a label on a flat target (rejection `FLAT_SEGMENT_CARRIES_LABEL`).
-- Segmented files do not set the scenario-level `inputs.portfolio_label` (U15). A flat target lists every asset with weight 0.
-- Top-level `labels` of a segmented `ok` file is the ACCOUNT-level label list (U20): `cost_scenario` iff some close holds a short and no `borrow_data_provenance` is declared, never a portfolio label.
+- Segmented files do not set the scenario-level `inputs.portfolio_label` (forbidden, D73). A flat target lists every asset with weight 0.
+- Top-level `labels` of a segmented `ok` file is the ACCOUNT-level label list (D73): `cost_scenario` iff some close holds a short and no `borrow_data_provenance` is declared, never a portfolio label.
 
 ### 9.2 `ok` segmented files (15, 15b): extra keys
 - `execution` event: `segment_tag_of_target` and `target_exposure_check` `{tag, required_gross (null for flat), required_net, target_gross, target_net}` (the D52 check per target, recomputed by the verifier from the weights); `exposure` is given for every execution, flat ones included (0 and 0).
@@ -234,3 +234,13 @@ Inputs and `expected` are identical to those of `09_funded_long_short` (the veri
 | `16b_reject_flat_segment_nonzero_target` | FLAT_UNAVAILABLE target with SEC_A 0.1: `FLAT_SEGMENT_NONZERO_TARGET` | C25 rule 4 |
 | `16c_reject_flat_segment_carries_label` | FLAT_UNAVAILABLE target carrying `portfolio_label`: `FLAT_SEGMENT_CARRIES_LABEL` | C25 rule 3 |
 | `17_regression_unsegmented_reuses_09` | no segment tags: v1.x output reproduced exactly (inputs and expected of fixture 09) | C24 |
+| `18_segment_flat_exit_unfilled` | D72: flat exit blocked by a missing SEC_B quote -> stale short carried inside the flat period (`not_fully_flat`, residual exposure, borrow on the stale notional), retried at the next open; flat segment labelled `cost_scenario` | C28, C10, C13 |
+
+### 9.6 `18_segment_flat_exit_unfilled` (D72): extra keys
+Verified by new verifier functions (`_retry_view`, `verify_segments_d72`, `verify_unfilled_exit_doc`); the file is routed there because its execution events carry `execution_kind`.
+- `execution` events of this file carry `execution_kind` (`"decision"` or `"retry"`). A `retry` has no decision date of its own: its `decision_date` / `decision_info_cutoff` are those of the flat decision being retried, and it adds `retry_of_execution_session` (the attempt that did not complete). The verifier shows the unchanged v1 checks a view in which the retry hangs on a synthetic decision at the previous listed session.
+- `execution` events of a FLAT target carry `flat_exit: {complete, blocked_assets (sorted), retry_at_next_session_open}`; `complete` is false iff some order is `blocked` or `unfilled`, and then the very next listed session must be a `retry` of the same decision.
+- Blocked order rows are as in fixture 06 (`fill_status: "blocked"`, `reason_code` = the quote's `missing_reason`, `target_shares`, `intended_shares_delta`, `fill_price` null; pre-trade `price_source: "last_valid_close_stale"`, `stale: true`); close rows carry `missing_reason`, `last_valid_session` and `stale: true`.
+- `close` events inside a flat segment carry `flat_period_status: {not_fully_flat, residual_exposure}`; `residual_exposure` is `null` at a fully flat close, otherwise `{positions: {asset: {shares, price_used, stale, market_value}}, gross, net, gross_over_equity, net_over_equity}` (nodes; the ratios divide by the close equity).
+- Flat segment records add `not_fully_flat` (true iff some close of the segment holds a position) and `residual_exposure_closes` (list of sessions). Labelled segment records have neither key. The flat segment's `labels` follow C27 rule 7, so a stale short at a flat close with no provenance gives `["cost_scenario"]`.
+- Verifier rules specific to this file: the next listed session after an incomplete flat exit is a retry of the same decision; blocked rows keep shares and have no price; the stale flag and carry price are right; `not_fully_flat` and the residual numbers are recomputed from the close holdings; a close-to-close observation with no position at both ends is exactly 0; legs chain to the session return; costs of the retry belong to the flat segment; continuity.

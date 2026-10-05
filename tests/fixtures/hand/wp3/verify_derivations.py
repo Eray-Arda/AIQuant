@@ -1247,6 +1247,363 @@ def verify_file(path):  # deliberate re-binding: v1.3 files get extra checks
     return n
 
 
+# ======================================================= v1.3 D72 additions (unfilled flat exit)
+# New code only. A flat exit that does not fill is retried at the next session open: that retry
+# execution has no decision date of its own, so for the unchanged v1 structural checks it is shown a
+# VIEW of the document in which the retry is attached to a synthetic decision (same flat weights) at
+# the previous listed session. The D72-specific rules are then checked on the real document.
+
+
+def _retry_view(doc):
+    import copy
+
+    view = copy.deepcopy(doc)
+    sdates = [s["date"] for s in view["inputs"]["sessions"]]
+    real = {t["decision_date"] for t in view["inputs"]["targets"]}
+    for ev in view["expected"]["events"]:
+        if ev["type"] != "execution" or ev.get("execution_kind") != "retry":
+            continue
+        prev = sdates[sdates.index(ev["session"]) - 1]
+        check(
+            prev not in real,
+            f"retry at {ev['session']}: a decision at {prev} would execute here (U26)",
+        )
+        orig = next(
+            t for t in view["inputs"]["targets"] if t["decision_date"] == ev["decision_date"]
+        )
+        check(orig["segment"] == FLAT_TAG, "only a FLAT_UNAVAILABLE exit is retried")
+        view["inputs"]["targets"].append(
+            {"decision_date": prev, "segment": FLAT_TAG, "weights": dict(orig["weights"])}
+        )
+        ev["decision_date"], ev["decision_info_cutoff"] = prev, f"close of {prev}"
+    view["inputs"]["targets"].sort(key=lambda t: t["decision_date"])
+    return view
+
+
+def verify_segments_d72(view, doc):
+    """Segment reporting (C27) when a flat segment may hold a residual stale position (C28)."""
+    ins, exp = view["inputs"], view["expected"]
+    check(segment_violations(ins) == [], f"segment rule violated: {segment_violations(ins)}")
+    check("portfolio_label" not in ins, "no scenario-level label in a segmented scenario")
+    prov = ins.get("borrow_data_provenance")
+    sdates = [s["date"] for s in ins["sessions"]]
+    targets = ins["targets"]
+    exec_ti = {sdates[sdates.index(t["decision_date"]) + 1]: i for i, t in enumerate(targets)}
+    seg_id, tags = [], []
+    for t in targets:
+        if not tags or tags[-1] != t["segment"]:
+            tags.append(t["segment"])
+        seg_id.append(len(tags))
+    events = exp["events"]
+    closes = {e["session"]: e for e in events if e["type"] == "close"}
+    execs = {e["session"]: e for e in events if e["type"] == "execution"}
+    prev_eq = val(events[0]["equity"])
+    first_equity = prev_eq
+    cur, seg, order, exp_obs, held = None, {}, [], {}, {}
+    prev_held = {a["id"]: ZERO for a in ins["assets"]}
+    for s in sdates:
+        c = closes[s]
+        path = f"segment_series[{s}]"
+        e_close, borrow = val(c["equity"]), val(c["borrow_accrual"])
+        shares = {a: val(p["shares"]) for a, p in c["positions"].items()}
+        owner_before, e_pre, costs = cur, None, ZERO
+        if s in exec_ti:
+            ti, ex = exec_ti[s], execs[s]
+            tag, w = targets[ti]["segment"], targets[ti]["weights"]
+            gross, net = sum(abs(x) for x in w.values()), sum(w.values())
+            chk = ex["target_exposure_check"]
+            check(ex["segment_tag_of_target"] == tag and chk["tag"] == tag, f"{path}: tag echo")
+            check(
+                val(chk["target_gross"]) == gross and val(chk["target_net"]) == net,
+                f"{path}: gross/net",
+            )
+            if tag != FLAT_TAG:
+                rg, rn = LABEL_EXPOSURE[tag]
+                check(gross == rg and net == rn, f"{path}: D52 strict check at every target")
+            e_pre, costs = val(ex["pre_trade"]["equity"]), val(ex["costs"])
+            sid = seg_id[ti]
+            if sid not in seg:
+                seg[sid] = {
+                    "tag": tag,
+                    "by": targets[ti]["decision_date"],
+                    "at": s,
+                    "start": e_pre,
+                    "closes": [],
+                    "costs": [],
+                    "borrow": [],
+                    "short": False,
+                    "resid": [],
+                }
+                order.append(sid)
+            seg[sid]["costs"].append(costs)
+            cur = sid
+        if cur is None:
+            check(c["segment_series"] is None, f"{path}: before the first execution")
+            check(e_close == prev_eq, f"{path}: cash-only account must not change equity")
+            exp_obs[s] = None
+            prev_eq, prev_held = e_close, shares
+            continue
+        sg = seg[cur]
+        shorts = any(v < 0 for v in shares.values())
+        sg["closes"].append(s)
+        sg["borrow"].append(borrow)
+        sg["short"] = sg["short"] or shorts
+        if sg["tag"] == FLAT_TAG and any(v != 0 for v in shares.values()):
+            sg["resid"].append(s)
+        held[s] = shares
+        obs, factor = [], Fraction(1)
+        if e_pre is not None:
+            if owner_before is None:
+                check(
+                    e_pre == prev_eq and val(c["unowned_pre_open_leg"]["return"]) == 0,
+                    f"{path}: unowned leg",
+                )
+            else:
+                obs.append(
+                    {"sid": owner_before, "leg": "prior_close_to_open", "a": prev_eq, "b": e_pre}
+                )
+            obs.append(
+                {
+                    "sid": cur,
+                    "leg": "open_to_close",
+                    "a": e_pre,
+                    "b": e_close,
+                    "costs": costs,
+                    "borrow": borrow,
+                }
+            )
+        else:
+            obs.append(
+                {
+                    "sid": cur,
+                    "leg": "prior_close_to_close",
+                    "a": prev_eq,
+                    "b": e_close,
+                    "costs": ZERO,
+                    "borrow": borrow,
+                    "was_flat": all(v == 0 for v in prev_held.values())
+                    and all(v == 0 for v in shares.values()),
+                }
+            )
+        for o_ in obs:
+            factor *= o_["b"] / o_["a"]
+        check(
+            factor == 1 + val(c["period_return"]), f"{path}: legs must chain to the session return"
+        )
+        exp_obs[s] = obs
+        prev_eq, prev_held = e_close, shares
+    final_equity = prev_eq
+    for k, sid in enumerate(order):
+        sg = seg[sid]
+        sg["end"] = seg[order[k + 1]]["start"] if k + 1 < len(order) else final_equity
+        sg["closed_at"] = seg[order[k + 1]]["at"] if k + 1 < len(order) else None
+        lab = ([] if sg["tag"] == FLAT_TAG else [sg["tag"]]) + (
+            ["cost_scenario"] if sg["short"] and prov is None else []
+        )
+        sg["labels"] = sorted(lab)
+    for s in sdates:  # flat-period status at every close of a flat segment (D72)
+        c = closes[s]
+        sid = next((i for i in order if s in seg[i]["closes"]), None)
+        if sid is None or seg[sid]["tag"] != FLAT_TAG:
+            check(
+                "flat_period_status" not in c, f"{s}: flat_period_status only inside a flat segment"
+            )
+            continue
+        st = c["flat_period_status"]
+        nz = {a: v for a, v in held[s].items() if v != 0}
+        check(st["not_fully_flat"] == bool(nz), f"{s}: not_fully_flat marker")
+        if not nz:
+            check(st["residual_exposure"] is None, f"{s}: no residual exposure when fully flat")
+            continue
+        re_ = st["residual_exposure"]
+        mvs = {a: val(c["positions"][a]["market_value"]) for a in nz}
+        check(set(re_["positions"]) == set(nz), f"{s}: residual positions")
+        for a in nz:
+            pr, cp = re_["positions"][a], c["positions"][a]
+            check(
+                val(pr["shares"]) == nz[a] and pr["price_used"] == cp["price_used"],
+                f"{s}: residual {a}",
+            )
+            check(
+                pr["stale"] is cp["stale"] and val(pr["market_value"]) == mvs[a],
+                f"{s}: residual {a} flags",
+            )
+        eq = val(c["equity"])
+        check(val(re_["gross"]) == sum(abs(x) for x in mvs.values()), f"{s}: residual gross")
+        check(val(re_["net"]) == sum(mvs.values()), f"{s}: residual net")
+        check(
+            val(re_["gross_over_equity"]) == val(re_["gross"]) / eq, f"{s}: residual gross / equity"
+        )
+        check(val(re_["net_over_equity"]) == val(re_["net"]) / eq, f"{s}: residual net / equity")
+    for s in sdates:
+        if exp_obs[s] is None:
+            continue
+        got, want = closes[s]["segment_series"]["observations"], exp_obs[s]
+        check(len(got) == len(want), f"segment_series[{s}]: observation count")
+        for g_, w_ in zip(got, want, strict=True):
+            sg = seg[w_["sid"]]
+            pth = f"segment_series[{s}].{w_['leg']}"
+            check(
+                g_["segment_id"] == w_["sid"] and g_["tag"] == sg["tag"] and g_["leg"] == w_["leg"],
+                f"{pth}: owner/leg",
+            )
+            check(g_["labels"] == sg["labels"], f"{pth}: labels {g_['labels']} != {sg['labels']}")
+            check(
+                val(g_["start_equity"]) == w_["a"] and val(g_["end_equity"]) == w_["b"],
+                f"{pth}: equities",
+            )
+            check(val(g_["return"]) == w_["b"] / w_["a"] - 1, f"{pth}: return")
+            check(
+                val(g_["cumulative_return_in_segment"]) == w_["b"] / sg["start"] - 1,
+                f"{pth}: cumulative",
+            )
+            if "costs" in w_:
+                check(
+                    val(g_["costs_charged_at_open"]) == w_["costs"]
+                    and val(g_["borrow_accrued_at_close"]) == w_["borrow"],
+                    f"{pth}: costs/borrow",
+                )
+            if w_.get("was_flat"):
+                check(
+                    val(g_["return"]) == 0,
+                    f"{pth}: a fully flat close-to-close observation is exactly 0",
+                )
+    recs = exp["segments"]
+    check(len(recs) == len(order), "segments: count")
+    for r_, sid in zip(recs, order, strict=True):
+        sg = seg[sid]
+        p = f"segments[{sid}]"
+        check(
+            r_["segment_id"] == sid and r_["tag"] == sg["tag"] and r_["labels"] == sg["labels"],
+            f"{p}: id/tag/labels",
+        )
+        check(
+            r_["opened_by_decision_date"] == sg["by"]
+            and r_["opened_at_session_open"] == sg["at"]
+            and r_["closed_at_open_of_session"] == sg["closed_at"]
+            and r_["close_sessions"] == sg["closes"],
+            f"{p}: boundaries",
+        )
+        check(
+            val(r_["start_equity"]) == sg["start"] and val(r_["end_equity"]) == sg["end"],
+            f"{p}: equity",
+        )
+        check(val(r_["return"]) == sg["end"] / sg["start"] - 1, f"{p}: return")
+        check(val(r_["costs_total"]) == sum(sg["costs"], ZERO), f"{p}: costs_total")
+        check(val(r_["borrow_total"]) == sum(sg["borrow"], ZERO), f"{p}: borrow_total")
+        check(r_["short_held_at_a_close"] == sg["short"], f"{p}: short_held_at_a_close")
+        if sg["tag"] == FLAT_TAG:
+            check(r_["not_fully_flat"] == bool(sg["resid"]), f"{p}: not_fully_flat")
+            check(r_["residual_exposure_closes"] == sg["resid"], f"{p}: residual_exposure_closes")
+        else:
+            check("not_fully_flat" not in r_, f"{p}: not_fully_flat only on flat segments")
+    chain = Fraction(1)
+    for sid in order:
+        chain *= seg[sid]["end"] / seg[sid]["start"]
+    cont = exp["account_continuity"]
+    check(
+        val(cont["account_return_from_segment_chain"]) == chain - 1
+        and chain == final_equity / first_equity
+        and val(cont["account_return_from_equities"]) == final_equity / first_equity - 1,
+        "continuity",
+    )
+    return seg, order
+
+
+def verify_unfilled_exit_doc(doc, path):
+    """D72: blocked flat exit -> stale carry inside the flat period, not_fully_flat marker with the
+    residual exposure, automatic retry at the next listed session open."""
+    check(doc["schema_version"] == 1 and doc["conventions_version"] == "1.3-DRAFT", "header")
+    check(doc["scenario"] == os.path.basename(path)[:-5], "scenario must equal the file name")
+    check_dates(doc)
+    counter = [0]
+    walk_pairs(doc["expected"], "expected", counter)
+    view = _retry_view(doc)
+    verify_ok_doc(view, counter)  # all unchanged v1.x structural checks, incl. stale/blocked rows
+    seg, order = verify_segments_d72(view, doc)
+    ins, events = doc["inputs"], doc["expected"]["events"]
+    sdates = [s["date"] for s in ins["sessions"]]
+    execs = [e for e in events if e["type"] == "execution"]
+    check(any(e["execution_kind"] == "retry" for e in execs), "fixture must contain a retry")
+    for i, e in enumerate(execs):
+        check(e["execution_kind"] in ("decision", "retry"), "execution_kind")
+        nxt_session = (
+            sdates[sdates.index(e["session"]) + 1]
+            if sdates.index(e["session"]) + 1 < len(sdates)
+            else None
+        )
+        blocked = sorted(
+            a for a, o_ in e["orders"].items() if o_["fill_status"] in ("blocked", "unfilled")
+        )
+        if e["segment_tag_of_target"] == FLAT_TAG:
+            fe = e["flat_exit"]
+            check(
+                fe["blocked_assets"] == blocked and fe["complete"] == (not blocked),
+                f"{e['session']}: flat_exit",
+            )
+            check(fe["retry_at_next_session_open"] == bool(blocked), f"{e['session']}: retry flag")
+            later = list(execs[i + 1 :])
+            if blocked:
+                check(
+                    later
+                    and later[0]["session"] == nxt_session
+                    and later[0]["execution_kind"] == "retry",
+                    f"{e['session']}: the exit must be retried at the NEXT listed session open",
+                )
+                r_ = later[0]
+                check(
+                    r_["retry_of_execution_session"] == e["session"]
+                    and r_["decision_date"] == e["decision_date"],
+                    "retry must carry the same flat decision (no new information)",
+                )
+                for a in blocked:
+                    check(
+                        e["orders"][a]["reason_code"] is not None
+                        and e["orders"][a]["target_shares"] is None,
+                        f"{e['session']}: blocked order {a} keeps its reason code and has no price",
+                    )
+                    check(
+                        val(e["post_trade"]["positions"][a]["shares"])
+                        == val(e["pre_trade"]["positions"][a]["shares"])
+                        and val(e["orders"][a]["filled_shares_delta"]) == 0,
+                        f"{e['session']}: blocked shares unchanged",
+                    )
+                    check(
+                        e["pre_trade"]["positions"][a]["stale"] is True
+                        and e["pre_trade"]["positions"][a]["price_source"]
+                        == "last_valid_close_stale",
+                        f"{e['session']}: carried at the last valid close, flagged stale",
+                    )
+                    check(e["orders"][a]["target_weight"] == 0, "flat target")
+            elif i + 1 < len(execs):
+                check(
+                    execs[i + 1]["execution_kind"] == "decision", "no retry after a complete exit"
+                )
+        else:
+            check(
+                "flat_exit" not in e and e["execution_kind"] == "decision",
+                "only flat targets are retried",
+            )
+    flat = [seg[i] for i in order if seg[i]["tag"] == FLAT_TAG]
+    check(any(f["resid"] for f in flat), "the flat period must be not_fully_flat in this fixture")
+    return counter[0]
+
+
+_verify_file_v13 = verify_file
+
+
+def verify_file(path):  # re-bound again: D72 documents (execution_kind) get the retry checks
+    with open(path) as f:
+        doc = yaml.load(f, Loader=Loader)  # noqa: S506 - Loader subclasses SafeLoader
+    if (
+        doc.get("conventions_version") == "1.3-DRAFT"
+        and doc["expected"]["outcome"] == "ok"
+        and any(e.get("execution_kind") for e in doc["expected"]["events"])
+    ):
+        return verify_unfilled_exit_doc(doc, path)
+    return _verify_file_v13(path)
+
+
 def write(text):
     sys.stdout.write(text + "\n")
 
