@@ -1,0 +1,549 @@
+# AI Quant Phase 0A calibration_spec v1 ([G p.9]: "Deliver a calibration_spec before evaluating
+# performance. It must include all signal signs, dates, breakpoints, weights, holding periods,
+# return definitions, exclusions, cost scenarios and missing-data actions. Any subsequent change
+# receives a new version and an explanation; it is not a way to improve a disappointing
+# correlation.").
+#
+# Format (checked by aiquant.equity.calibration): every parameter is a mapping {value, source[, note]}.
+# `value` is an int, a bool, a string (non-integers are quoted decimal strings: YAML floats are
+# rejected so that values stay exact) or a list of those. `source` names a [G] page or a decision
+# ID. Items that are NOT frozen are {unresolved: true, source, note} and carry no value: nothing
+# below is decided silently. The SHA-256 of the canonical JSON of this tree is stored in every run.
+#
+# STATUS: v1 candidate. The plan requires user sign-off on this file before any performance is
+# computed; until then no number below is a result.
+
+metadata:
+  spec_version:
+    value: 1
+    source: "docs/plan_phase0a.md WP8 (calibration_spec.yaml v1); [G p.9]"
+  status:
+    value: "v1_candidate_pending_user_signoff"
+    source: "docs/plan_phase0a.md WP8 (user sign-off required before any performance is computed); [G p.9]"
+  guide_edition:
+    value: "AI Quant Phase 0A to Phase 1 Implementation Guide v1.0, 4 October 2026"
+    source: "[G p.9]"
+  changes_need_new_version:
+    value: true
+    source: "[G p.9]"
+
+universe:
+  security_type_rule:
+    value: "us_ordinary_common: incorporated in a US state and filed a 10-K before the decision date"
+    source: "[G p.9]; D57"
+  security_type_source:
+    value: "sec_submissions_json_per_cik: SIC and state of incorporation are current SEC values, annual forms dated"
+    source: "D57"
+  excluded_type_codes:
+    value:
+      - "security_type_etf"
+      - "security_type_preferred"
+      - "security_type_fund"
+      - "security_type_reit"
+      - "security_type_foreign"
+      - "security_type_unresolved"
+    source: "[G p.9]; D57; D59"
+    note: "security_type_reit and security_type_foreign are codes added by WP8 (D57 names the exclusions, not the codes)."
+  fund_sic_codes:
+    value: ["6722", "6726"]
+    source: "D57"
+  reit_sic_codes:
+    value: ["6798"]
+    source: "D57"
+  foreign_annual_forms:
+    value: ["20-F", "40-F"]
+    source: "D57"
+  domestic_annual_forms:
+    value: ["10-K", "10-K405", "10-KT"]
+    source: "D57"
+    note: "Form family list is a WP8 reading of 'file 10-K' (specs/wp8_design.md section 9, A2)."
+  annual_filing_availability:
+    value: "filing_date_strictly_before_decision_session"
+    source: "D9"
+  index_membership_required:
+    value: false
+    source: "[G p.9]"
+  statement_currency:
+    value: "USD"
+    source: "[G p.5]; [G p.9]"
+  identifier_min_alias_common_dates:
+    value: 60
+    source: "D42"
+  identifier_exclusion_codes:
+    value:
+      - "alias_of_other_simfin_id"
+      - "multi_class_unresolved"
+      - "overlapping_cik_mapping"
+      - "shared_isin"
+      - "no_ticker"
+      - "no_price_history"
+    source: "[G p.5]; D44; D59"
+  base_universe_conditions:
+    value: ["security_type_ordinary_common", "identifier_unambiguous", "usable_quote_on_decision_session"]
+    source: "D54; D59"
+  base_exclusion_attribution_order:
+    value: ["type", "identifier", "listing"]
+    source: "D59"
+  base_exclusions_counted_in_fraction_excluded:
+    value: false
+    source: "D59"
+  no_back_fill_of_later_listed_names:
+    value: true
+    source: "[G p.9]"
+  financial_firms_in_price_only_diagnostics:
+    value: true
+    source: "[G p.9]"
+  accounting_recipe_excluded_classes:
+    value: ["bank", "insurer"]
+    source: "[G p.9]; D59"
+  simfin_bank_industry_ids:
+    value: [104002]
+    source: "D59"
+  simfin_insurer_industry_ids:
+    value: [104004, 104005, 104006, 104013]
+    source: "D59"
+  financial_flag_also_from_statement_family:
+    value: ["income-banks", "balance-banks", "income-insurance", "balance-insurance"]
+    source: "D59"
+
+screen:
+  completed_sessions_only:
+    value: true
+    source: "[G p.9]"
+  price_minimum_usd:
+    value: "5"
+    source: "[G p.9]"
+  price_basis:
+    value: "prior_raw_close_rebuilt_as_close_times_cumulative_split_factor"
+    source: "[G p.8]; D41; D45"
+  prior_raw_close_is_close_of_decision_session:
+    value: true
+    source: "D59"
+  adjusted_levels_decide_eligibility:
+    value: false
+    source: "[G p.8]"
+  band_half_width_usd_per_unit_factor:
+    value: "0.005"
+    source: "D41; D45"
+  band_low_exactly_at_minimum_passes:
+    value: true
+    source: "D59"
+  straddling_band_is_excluded:
+    value: true
+    source: "D58"
+  straddling_band_code:
+    value: "price_band_straddles_5usd"
+    source: "D58"
+  unsupported_raw_close_is_excluded:
+    value: true
+    source: "D47"
+  unsupported_raw_close_code:
+    value: "price_unsupported_raw_close"
+    source: "D47; D59"
+  dollar_volume_minimum_usd:
+    value: 1000000
+    source: "[G p.9]"
+  dollar_volume_window_sessions:
+    value: 60
+    source: "[G p.9]"
+  dollar_volume_required_usable_sessions:
+    value: 60
+    source: "D48"
+  dollar_volume_basis:
+    value: "split_adjusted_close_times_adjusted_volume_of_usable_quotes"
+    source: "[G p.8]; D41; D45"
+  median_rule:
+    value: "mean_of_30th_and_31st_ordered_values"
+    source: "[G p.9]; D59"
+    note: "[G p.9] says 'median' without defining an even count; specs/wp8_conventions.md W12 (approved in D59)."
+  zero_volume_usable_quote_counts_as_zero:
+    value: true
+    source: "D45"
+  screen_order:
+    value: ["price", "coverage", "median"]
+    source: "D59"
+  failure_attribution:
+    value: "all_failures_listed_first_is_primary"
+    source: "D59"
+  exact_decisions:
+    value: "fractions_not_floats"
+    source: "D53"
+  codes:
+    value: ["price_below_min", "price_unsupported_raw_close", "price_band_straddles_5usd", "dollar_volume_window_incomplete", "dollar_volume_below_min"]
+    source: "D59"
+
+history:
+  momentum_valid_monthly_returns:
+    value: 11
+    source: "[G p.10]; D31"
+  momentum_return_months:
+    value: "t-12..t-2"
+    source: "[G p.10]"
+  momentum_skipped_month:
+    value: "t-1"
+    source: "[G p.10]"
+  momentum_missing_month_action:
+    value: "exclude_security_for_that_formation"
+    source: "D31"
+  lowvol_window_return_slots:
+    value: 252
+    source: "[G p.10]; D38"
+  lowvol_required_closes:
+    value: 253
+    source: "D38"
+  lowvol_min_valid_observations:
+    value: 240
+    source: "[G p.10]"
+  lowvol_max_gap_sessions:
+    value: 5
+    source: "D37"
+  lowvol_annualization_sessions:
+    value: 252
+    source: "[G p.10]"
+  lowvol_annualization_factor:
+    value: "sqrt(252)"
+    source: "[G p.10]"
+  lowvol_volatility:
+    value: "sample_standard_deviation_of_valid_daily_total_returns"
+    source: "[G p.10]"
+  lowvol_no_unresolved_terminal_event:
+    value: true
+    source: "[G p.10]"
+
+dates:
+  calendar:
+    value: "XNYS"
+    source: "[G p.6]; D11"
+  decision_date:
+    value: "last_nyse_session_of_calendar_month"
+    source: "[G p.8]"
+  information_cutoff:
+    value: "close_of_decision_session"
+    source: "[G p.8]; D9"
+  execution_session:
+    value: "next_session_open"
+    source: "[G p.8]"
+  filing_date_availability:
+    value: "close_of_first_nyse_session_strictly_after_filing_day"
+    source: "[G p.6]; D9"
+  acceptance_timestamp_availability:
+    value: "same_rule_as_filing_date_on_new_york_day_of_acceptance"
+    source: "D50"
+  accounting_formation_month:
+    value: 6
+    source: "[G p.11]"
+  accounting_holding_months:
+    value: "july_to_june"
+    source: "[G p.11]"
+  accounting_fiscal_period:
+    value: "latest_eligible_annual_period_ending_in_year_y_minus_1"
+    source: "[G p.11]"
+  accounting_max_age_months:
+    value: 18
+    source: "[G p.11]"
+
+signals:
+  momentum_signal:
+    value: "prod(1+r_k) for k=t-12..t-2, minus 1"
+    source: "[G p.10]"
+  momentum_sign:
+    value: "winners_are_highest_signal_long_losers_short"
+    source: "[G p.10]; D33"
+  lowvol_signal:
+    value: "negative_of_annualized_volatility"
+    source: "[G p.10]"
+  lowvol_sign:
+    value: "lowest_volatility_is_long_leg"
+    source: "[G p.10]"
+  value_signal:
+    value: "positive_common_book_equity / december_market_equity"
+    source: "[G p.11]"
+  value_sign:
+    value: "high_minus_low"
+    source: "[G p.11]"
+  profitability_signal:
+    value: "(revenue - cogs - sga - interest_expense) / positive_book_equity (OP proxy)"
+    source: "[G p.11]"
+  profitability_sign:
+    value: "robust_minus_weak"
+    source: "[G p.11]"
+  investment_signal:
+    value: "assets_y-1 / assets_y-2 - 1"
+    source: "[G p.11]"
+  investment_sign:
+    value: "long_low_growth_short_high_growth"
+    source: "[G p.11]"
+  accounting_evidence_label:
+    value: "fundamental-panel evidence LIMITED"
+    source: "[G p.11]; D39"
+  accounting_missing_input_action:
+    value: "exclude_never_substitute_zero"
+    source: "[G p.11]"
+
+ranking_and_legs:
+  leg_fraction:
+    value: "0.2"
+    source: "[G p.9]"
+  leg_size_rule:
+    value: "floor(0.2 * N)"
+    source: "D32"
+  min_total_names:
+    value: 100
+    source: "[G p.9]"
+  min_names_per_leg:
+    value: 20
+    source: "[G p.9]"
+  minimum_applies_to:
+    value: "per_factor_eligible_count"
+    source: "D59"
+  tie_break:
+    value: "signal_descending_then_security_id_ascending_codepoint"
+    source: "[G p.9]; D33"
+  ranking_arithmetic:
+    value: "exact_fractions"
+    source: "D53"
+  unavailable_rebalance_status:
+    value: "unavailable"
+    source: "[G p.9]; D56"
+  unavailable_rebalance_reason_code:
+    value: "unknown"
+    source: "D56"
+  unavailable_rebalance_detail_codes:
+    value: ["BELOW_MIN_LEG_NAMES", "BELOW_MIN_TOTAL_NAMES"]
+    source: "D56"
+  publish_each_month:
+    value: ["eligible_count", "fraction_excluded"]
+    source: "[G p.9]; D54; D59"
+  fraction_excluded_definition:
+    value: "(U - N) / U"
+    source: "D54"
+  never_fill_with_later_listed_names:
+    value: true
+    source: "[G p.9]"
+
+portfolios:
+  weights_within_leg:
+    value: "equal"
+    source: "[G p.9]"
+  value_weights:
+    value: "only_where_historical_market_capitalization_passes_audit"
+    source: "[G p.9]; E3"
+    note: "E3 is open: equal weights only; size/value-weight comparisons are labelled incomplete."
+  clip_individual_weights_in_academic_reconstruction:
+    value: false
+    source: "[G p.9]"
+  economic_factor_spread_label:
+    value: "ECONOMIC_FACTOR_SPREAD"
+    source: "[G p.9]; D52"
+  economic_factor_spread_gross_exposure:
+    value: 2
+    source: "[G p.9]; D52"
+  economic_factor_spread_net_exposure:
+    value: 0
+    source: "D52"
+  funded_research_portfolio_label:
+    value: "FUNDED_RESEARCH_PORTFOLIO"
+    source: "[G p.9]; D52"
+  funded_long_weight:
+    value: "0.5"
+    source: "[G p.9]"
+  funded_short_weight:
+    value: "-0.5"
+    source: "[G p.9]"
+  funded_gross_exposure:
+    value: 1
+    source: "[G p.9]; D52"
+  funded_net_exposure:
+    value: 0
+    source: "D52"
+  labels_never_merged:
+    value: true
+    source: "[G p.9]; D52"
+  stale_or_excluded_position_action:
+    value: "exit_under_ordinary_execution_convention"
+    source: "[G p.9]"
+  unfilled_trade_cash_treatment:
+    value: "stays_cash_no_renormalization"
+    source: "[G p.9]"
+
+holding_and_returns:
+  holding_period:
+    value: "calendar_month_following_the_formation_close"
+    source: "[G p.10]; D56"
+  academic_path_label:
+    value: "ACADEMIC_CLOSE_TO_CLOSE_GROSS"
+    source: "[G p.8]; D56"
+  execution_path_label:
+    value: "NEXT_OPEN_EXECUTION"
+    source: "[G p.8]; D56"
+  total_return_formula:
+    value: "(P_end + D)/P_start - 1"
+    source: "[G p.8]"
+  monthly_dividends:
+    value: "summed_on_post_split_basis_no_intra_month_reinvestment"
+    source: "D56"
+  daily_return_dividend_recognition:
+    value: "ex_date_session"
+    source: "[G p.8]; D56"
+  dividend_adjusted_series_plus_dividend:
+    value: "rejected"
+    source: "[G p.8]"
+  returns_price_basis:
+    value: "split_adjusted_close_plus_dividends"
+    source: "[G p.8]; D45"
+  raw_close_use:
+    value: "prior_raw_close_screen_only_never_returns"
+    source: "[G p.8]; D45"
+  percent_to_decimal_conversions:
+    value: 1
+    source: "[G p.12]"
+  rf_subtracted_from_published_long_short_factor:
+    value: false
+    source: "[G p.12]"
+
+costs:
+  execution_cost_bp_per_side:
+    value: 10
+    source: "D49"
+  cost_scenario_multipliers:
+    value: [1, 2, 3]
+    source: "D49"
+  cost_charged_on:
+    value: "traded_notional_at_next_session_open"
+    source: "[G p.8]; D49"
+  borrow_rate_per_year:
+    value: "0.0025"
+    source: "D49"
+  borrow_rate_per_session:
+    value: "0.0025/252"
+    source: "D49"
+  borrow_sessions_per_year:
+    value: 252
+    source: "[G p.10]; D49"
+  borrow_accrual_base:
+    value: "actual_short_notional"
+    source: "[G p.8]; D49"
+  rebate:
+    value: "none"
+    source: "D49"
+  net_result_label:
+    value: "cost scenario"
+    source: "[G p.8]; D49"
+  gross_reported_separately:
+    value: true
+    source: "D49"
+
+tolerance:
+  fixture_return_abs:
+    value: "0.0000000001"
+    source: "[G p.12]; D51"
+  production_return_abs:
+    value: "0.0000000001"
+    source: "[G p.12]; D51"
+  production_cash_abs_per_unit_starting_equity:
+    value: "0.0000000001"
+    source: "[G p.12]; D51"
+  breach_action:
+    value: "raise_and_stop"
+    source: "D51"
+
+availability:
+  operational_delay_rule:
+    value: "none_beyond_next_session_close_of_new_york_acceptance_day"
+    source: "D50"
+  reconstructed_availability_label:
+    value: "classify_result_as_reconstruction"
+    source: "[G p.6]; D36"
+
+terminal_events:
+  recovery_scenarios_fraction_of_last_valid_close:
+    value: ["1.0", "0.7", "0.0"]
+    source: "D55"
+  scenarios_reported:
+    value: "side_by_side_with_affected_portfolio_weights"
+    source: "[G p.8]; D55"
+  headline_selects_a_scenario:
+    value: false
+    source: "D55"
+  material_unresolved_terminal_exposure:
+    value: "blocks_investment_grade_performance_claim"
+    source: "[G p.8]; D55"
+
+labels:
+  strict_portfolio_label_exposure:
+    value: true
+    source: "D52"
+  end_of_sample_liquidation:
+    value: "reported_separately_never_relabelled"
+    source: "D52"
+  fundamental_data_status:
+    value: "LIMITED"
+    source: "[G p.11]; D39"
+
+missing_data:
+  reason_codes:
+    value: ["pre_listing", "no_trade", "outage", "late_publication", "schema_error", "terminated", "unknown"]
+    source: "[G p.7]"
+  missing_is_zero:
+    value: false
+    source: "[G p.7]"
+  zero_ohlc_row:
+    value: "missing_quote_never_a_price"
+    source: "[G p.7]; D45"
+  absent_row_in_window_reason:
+    value: "unknown_interior_pre_listing_leading_unknown_before_export_start"
+    source: "D59; specs/wp8_design.md section 9 (A4)"
+  unsupported_raw_close_action:
+    value: "exclude_with_reason_no_dollar_volume_only_fallback"
+    source: "D47"
+  incomplete_dollar_volume_window_action:
+    value: "unavailable_exclude_with_reason_no_median"
+    source: "D48"
+  unavailable_rebalance_action:
+    value: "mark_unavailable_no_legs_no_weights"
+    source: "[G p.9]; D56"
+  month_end_total_return_carry_forward:
+    value: "never_carry_an_older_close_into_a_month_end"
+    source: "D56"
+  earliest_missing_month_gives_reason:
+    value: true
+    source: "D56"
+  missing_tradability_policy:
+    value: "carry_last_valid_close_flagged_stale_no_trade_possible"
+    source: "[G p.9]; D8"
+  terminated_quote_without_event:
+    value: "reject"
+    source: "D18"
+  missing_required_accounting_input:
+    value: "exclude_never_substitute_zero"
+    source: "[G p.11]"
+
+unresolved:
+  carried_positions_when_rebalance_unavailable:
+    unresolved: true
+    source: "D56"
+    note: "specs/wp9_conventions.md U1: carry, exit or stale policy is not decided."
+  split_date_uncertainty_window_at_decision:
+    unresolved: true
+    source: "D42"
+    note: "specs/wp8_conventions.md U8: treatment of a decision session inside the date-uncertainty window of an accepted split; counted and flagged, not decided."
+  reverse_split_raw_close_recovery:
+    unresolved: true
+    source: "D47"
+    note: "Exception E2 stays open: unsupported raw closes are excluded, not reconstructed."
+  historical_market_equity:
+    unresolved: true
+    source: "[G p.8]"
+    note: "Exception E3: value factor, value weights and the French 2x3 layout are not built."
+  lowvol_stale_flag_derivation:
+    unresolved: true
+    source: "[G p.10]"
+    note: "specs/wp10_conventions.md U-L3: how the production data layer derives the stale flag."
+  per_factor_eligible_counts:
+    unresolved: true
+    source: "D59"
+    note: "Computed with the WP9/WP10 signals, not by WP8; WP8 publishes the post-screen N."
+  nyse_special_closures_after_scheduled_holidays:
+    unresolved: true
+    source: "D11"
+    note: "specs/wp8_conventions.md U13(a)."

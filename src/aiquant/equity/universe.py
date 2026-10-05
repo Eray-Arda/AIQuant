@@ -163,8 +163,10 @@ class SessionQuote:
             return
         if self.missing_reason is not None:
             raise UniverseInputError("a usable quote has no missing_reason")
-        if self.close_usd <= 0:
-            raise UniverseInputError("a usable close must be positive")
+        if self.close_usd < 0:
+            # a usable close may be 0.00: a sub-cent price rounded by the vendor (Open or High is
+            # positive; WP4 ``quote_status`` ok); its dollar volume is a genuine 0
+            raise UniverseInputError("a usable close must not be negative")
         if self.volume_shares is not None and (
             isinstance(self.volume_shares, bool) or self.volume_shares < 0
         ):
@@ -197,8 +199,8 @@ class PriceEvidence:
         if self.raw_close_status not in _RAW_STATUSES:
             raise UniverseInputError(f"unknown raw_close_status {self.raw_close_status!r}")
         if self.raw_close_status == _RAW_OK:
-            if self.close_usd is None or self.close_usd <= 0:
-                raise UniverseInputError("an ok raw close needs the positive adjusted close")
+            if self.close_usd is None or self.close_usd < 0:
+                raise UniverseInputError("an ok raw close needs the non-negative adjusted close")
             if (
                 self.cumulative_factor is None
                 or isinstance(self.cumulative_factor, bool)
@@ -295,10 +297,9 @@ def price_screen(evidence: PriceEvidence) -> PriceScreen:
             band_high=None,
             status="missing",
             exclusion_code=PRICE_UNSUPPORTED,
-            raw_close_missing=DataReason(
-                evidence.missing_reason or MissingReason.UNKNOWN.value,
-                evidence.missing_detail or status,
-            ),
+            # canonical detail = the status name (wp4 4.8: reason unknown); the evidence keeps the
+            # finer reconstruction detail
+            raw_close_missing=DataReason(MissingReason.UNKNOWN.value, status),
         )
     if evidence.close_usd is None or evidence.cumulative_factor is None:
         raise UniverseInputError("an ok raw close needs the adjusted close and the factor")
