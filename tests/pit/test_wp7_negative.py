@@ -29,7 +29,6 @@ import pytest
 from aiquant.clocks import ClockError
 from aiquant.pit import (
     FiscalPeriod,
-    HindsightCause,
     JoinRejectedError,
     JoinResult,
     JoinStatus,
@@ -42,28 +41,33 @@ from aiquant.pit import (
     RejectionCode,
     Route,
     SnapshotContentMismatchError,
-    SnapshotContentRegistry,
+    ReleaseSource,
     StatementVersion,
     StatementVersionSchemaError,
     UnknownSnapshotError,
     VintageStatus,
     as_of_join,
     as_of_join_one,
-    content_digest,
+    filing_date_availability,
+    load_verified_release,
+    statement_versions_to_table,
+    write_statement_version_parquet,
     derive_clocks_from_acceptance_timestamp,
     event_time_from_period_end,
-    hindsight_audit,
     june_formation_join,
     june_formation_rule,
     period_key,
     validate_dataset,
 )
+from aiquant.pit.hindsight import HindsightCause, hindsight_audit
 from aiquant.pit.periods import is_stale, local_date_new_york, shift_months, staleness_cutoff
+from aiquant.storage.errors import ReleaseVersionExistsError
 from aiquant.storage.reasons import MissingReason
 
 CONCEPT = "Equity"
 JUNE_28 = datetime(2024, 6, 28, 20, 0, tzinfo=UTC)
 RULE_2023 = PeriodRule(calendar_year=2023, max_age_months=None)
+PIT: Any = None  # the session PitStore, bound per module by tests/pit/conftest.py
 PUBLISHED = datetime(2024, 2, 20, 21, 15, tzinfo=UTC)
 
 
@@ -88,6 +92,9 @@ def mk(
     """A valid row; ``overrides`` replace any field (used to make invalid rows)."""
     fiscal = FiscalPeriod(fp_type, date(end.year - 1, end.month, 1), end)
     unverified = not vintage.is_verified
+    if available is None and precision is not PublishedAtPrecision.RECONSTRUCTED:
+        # D34/D50: no earlier than the D9 availability of the New York day of publication.
+        available = filing_date_availability(local_date_new_york(published))
     fields: dict[str, Any] = {
         "row_id": row_id,
         "entity": entity,
@@ -114,11 +121,16 @@ def mk(
     return StatementVersion(**fields)
 
 
+def plain(res: JoinResult) -> JoinResult:
+    """Neutralise the release identity: different datasets are different releases."""
+    return dataclasses.replace(res, snapshot_id="-", snapshot_digest=None)
+
+
 def one(rows: list[StatementVersion], when: datetime = JUNE_28, **kw: Any) -> JoinResult:
     kw.setdefault("panel", Panel.PIT)
     kw.setdefault("period_rule", RULE_2023)
     kw.setdefault("entity", "E")
-    return as_of_join_one(rows, when, "SNAP", concept=CONCEPT, **kw)
+    return as_of_join_one(PIT.source(rows), when, concept=CONCEPT, **kw)
 
 
 # =============================================================================================
@@ -197,8 +209,13 @@ def test_available_before_published_or_event_is_a_schema_error() -> None:
         mk(published=utc(2024, 2, 20), available=utc(2024, 2, 19, 23, 59))
     with pytest.raises(StatementVersionSchemaError, match="invalid clocks"):
         mk(published=utc(2023, 11, 1), available=utc(2023, 12, 31, 23, 59))
-    # equality is allowed on both sides
-    row = mk(published=utc(2024, 2, 20), available=utc(2024, 2, 20))
+    # equality is allowed on both sides (reconstructed precision: published_at is available_at,
+    # P2; instant/date rows additionally need the D9 floor of D34/D50, tested separately)
+    row = mk(
+        published=utc(2024, 2, 20),
+        available=utc(2024, 2, 20),
+        precision=PublishedAtPrecision.RECONSTRUCTED,
+    )
     assert row.available_at == row.published_at
 
 
@@ -257,25 +274,63 @@ def test_validate_dataset_accepts_empty_and_iterators() -> None:
     assert validate_dataset(iter(rows)) == tuple(rows)
 
 
-def test_content_digest_rejects_duplicate_keys() -> None:
-    with pytest.raises(StatementVersionSchemaError):
-        content_digest([mk("a"), mk("b")])
+def test_writing_a_release_rejects_duplicate_keys() -> None:
+    with pytest.raises(StatementVersionSchemaError, match="duplicate key"):
+        statement_versions_to_table([mk("a"), mk("b")])
+    with pytest.raises(StatementVersionSchemaError, match="duplicate key"):
+        PIT.source([mk("a"), mk("b")])
 
 
-def test_two_eligible_rows_with_one_key_raise_a_schema_error_not_a_decision() -> None:
-    with pytest.raises(StatementVersionSchemaError, match="share the key"):
-        one([mk("a"), mk("b")])
+def _release_with_raw_rows(version: str, *row_sets: list[StatementVersion]) -> ReleaseSource:
+    """A release whose file concatenates row sets WITHOUT dataset validation (a bad publisher)."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    table = pa.concat_tables([statement_versions_to_table(rows) for rows in row_sets])
+    path = PIT.root / f"{version}.parquet"
+    pq.write_table(table, path)
+    return PIT.publish_files([path], version)
 
 
-def test_a_duplicate_key_that_is_not_yet_available_does_not_affect_the_decision() -> None:
-    """Decision scope: only rows with available_at <= d are examined by the join."""
-    keeper = mk("a")
-    future_dup = mk("b", published=utc(2024, 8, 1), available=utc(2024, 8, 2))
-    res = one([keeper, future_dup])
-    assert res.status is JoinStatus.SELECTED
-    assert res.row_id == "a"
-    with pytest.raises(StatementVersionSchemaError):
-        one([keeper, future_dup], when=utc(2024, 9, 30, 20))
+def test_duplicate_keys_in_a_release_fail_at_join_time_as_a_data_defect() -> None:
+    """Dataset rules are checked when the release is loaded, for the whole release (D35)."""
+    source = _release_with_raw_rows("NEG_DUP_KEY", [mk("a")], [mk("b")])
+    for when in (JUNE_28, utc(2024, 3, 1)):  # also when the duplicate is not yet available
+        with pytest.raises(StatementVersionSchemaError, match="duplicate key"):
+            as_of_join(
+                source, when, queries=[Query("E", CONCEPT)], panel=Panel.PIT, period_rule=RULE_2023
+            )
+
+
+def test_duplicate_row_id_in_a_release_fails_at_join_time() -> None:
+    source = _release_with_raw_rows("NEG_DUP_ID", [mk("a")], [mk("a", version=2)])
+    with pytest.raises(StatementVersionSchemaError, match="duplicate row_id"):
+        load_verified_release(source)
+
+
+def test_invalid_dataset_error_does_not_depend_on_the_row_order() -> None:
+    """MINOR 1: the same invalid set yields the same error for every input order."""
+    import itertools
+
+    bad = [mk("a"), mk("b"), mk("c", version=2), mk("c", version=3, value=1)]
+    # duplicate key (a, b), duplicate row_id (c)
+    messages = set()
+    for perm in itertools.permutations(bad):
+        with pytest.raises(StatementVersionSchemaError) as info:
+            validate_dataset(perm)
+        messages.add(str(info.value))
+    assert len(messages) == 1
+    (message,) = messages
+    assert "duplicate key" in message and "duplicate row_id" in message
+    assert "'a', 'b'" in message  # row ids named in sorted order
+    # the same through a Parquet file whose rows are stored in each order
+    file_messages = set()
+    for idx, perm in enumerate(itertools.permutations([[bad[0]], [bad[1]], [bad[2]], [bad[3]]])):
+        src = _release_with_raw_rows(f"NEG_ORDER_{idx}", *perm)
+        with pytest.raises(StatementVersionSchemaError) as info:
+            load_verified_release(src)
+        file_messages.add(str(info.value))
+    assert len(file_messages) == 1
 
 
 # =============================================================================================
@@ -365,7 +420,7 @@ def test_ny_local_day_boundary_decides_the_date_tie_not_the_utc_day() -> None:
     _assert_rejected(one([a, b]), RejectionCode.AMBIGUOUS_VERSION_ORDER, (1, 2))
     # One minute later it is NY Feb 21 (00:00 EST = 05:00Z): different day, v2 wins.
     c = mk("c", version=2, published=utc(2024, 2, 21, 5), precision=PublishedAtPrecision.DATE,
-           available=utc(2024, 2, 21, 21))  # fmt: skip
+           available=utc(2024, 2, 22, 21))  # fmt: skip
     res = one([a, c])
     assert (res.status, res.version) == (JoinStatus.SELECTED, 2)
 
@@ -437,12 +492,12 @@ def test_a_future_tie_or_contradiction_never_changes_an_earlier_decision() -> No
     v3 = mk("c", version=3, value=70, published=t, available=utc(2024, 8, 30, 20))
     early = one([v1, v2, v3])
     assert (early.status, early.version, early.value) == (JoinStatus.SELECTED, 1, Decimal(100))
-    assert early == one([v1])  # identical to the prefix
+    assert plain(early) == plain(one([v1]))  # identical to the prefix
     late = one([v1, v2, v3], when=utc(2024, 9, 30, 20))
     _assert_rejected(late, RejectionCode.AMBIGUOUS_VERSION_ORDER, (2, 3))
     # the same with a contradiction instead of a tie
     v2c = mk("b", version=2, value=80, published=utc(2024, 1, 5), available=utc(2024, 8, 30, 20))
-    assert one([v1, v2c]) == one([v1])
+    assert plain(one([v1, v2c])) == plain(one([v1]))
     _assert_rejected(
         one([v1, v2c], when=utc(2024, 9, 30, 20)), RejectionCode.VERSION_ORDER_INCONSISTENT, (1, 2)
     )
@@ -480,9 +535,8 @@ def test_rejection_is_per_query() -> None:
         mk("c", entity="F", value=9),
     ]
     results = as_of_join(
-        rows,
+        PIT.source(rows),
         JUNE_28,
-        "SNAP",
         queries=[Query("E", CONCEPT), Query("F", CONCEPT), Query("G", CONCEPT)],
         panel=Panel.PIT,
         period_rule=RULE_2023,
@@ -513,11 +567,18 @@ def test_unverified_rows_cannot_make_the_pit_panel_reject_but_can_the_explorator
 # =============================================================================================
 
 
-def _registered() -> tuple[SnapshotContentRegistry, list[StatementVersion]]:
-    rows = [mk("a", version=1), mk("b", version=2, value=80, published=utc(2024, 8, 15, 14))]
-    registry = SnapshotContentRegistry()
-    registry.register("SNAP", rows)
-    return registry, rows
+_BASE_ROWS = [mk("a", version=1), mk("b", version=2, value=80, published=utc(2024, 8, 15, 14))]
+
+
+def _published(version: str, rows: list[StatementVersion] | None = None) -> ReleaseSource:
+    return PIT.source(_BASE_ROWS if rows is None else rows, version=version)
+
+
+def _overwrite(source: ReleaseSource, rows: list[StatementVersion]) -> None:
+    """Replace the bytes behind a published release (what an immutable release must detect)."""
+    (target,) = sorted(PIT.release_dir(source).glob("*.parquet"))
+    target.chmod(0o644)
+    write_statement_version_parquet(rows, target)
 
 
 @pytest.mark.parametrize(
@@ -531,97 +592,201 @@ def _registered() -> tuple[SnapshotContentRegistry, list[StatementVersion]]:
     ],
     ids=["changed_value", "removed_row", "appended_row", "changed_ingested_at", "emptied"],
 )
-def test_changed_content_under_the_same_snapshot_id_rejects_every_query(mutate: Any) -> None:
-    registry, rows = _registered()
+def test_changed_content_under_the_same_release_id_rejects_every_query(
+    mutate: Any, request: pytest.FixtureRequest
+) -> None:
+    name = "NEG_P11_" + request.node.callspec.id.upper()
+    source = _published(name)
     queries = [Query("E", CONCEPT), Query("F", CONCEPT)]
-    results = as_of_join(
-        mutate(rows),
-        JUNE_28,
-        "SNAP",
-        queries=queries,
-        panel=Panel.PIT,
-        period_rule=RULE_2023,
-        registry=registry,
-    )
+    _overwrite(source, mutate(_BASE_ROWS))
+    results = as_of_join(source, JUNE_28, queries=queries, panel=Panel.PIT, period_rule=RULE_2023)
     assert len(results) == 2
     for res in results:
         assert res.status is JoinStatus.REJECTED
         assert res.error_code is RejectionCode.SNAPSHOT_CONTENT_MISMATCH
-        assert res.snapshot_id == "SNAP"
-        assert "SNAP" in (res.message or "")
+        assert res.snapshot_id == source.release_id
+        assert name in (res.message or "")
         assert res.value is None
         assert res.step2 is None
         with pytest.raises(JoinRejectedError, match="SNAPSHOT_CONTENT_MISMATCH"):
             res.raise_if_rejected()
 
 
-def test_unchanged_content_passes_even_when_order_differs() -> None:
-    registry, rows = _registered()
+def test_unchanged_content_passes_even_when_input_order_differs() -> None:
+    """A release is content-addressed in the tests: any row order yields the same bytes."""
+    forward = PIT.source(_BASE_ROWS)
+    backward = PIT.source(list(reversed(_BASE_ROWS)))
+    assert forward.release_id == backward.release_id
     res = as_of_join_one(
-        list(reversed(rows)),
-        JUNE_28,
-        "SNAP",
-        entity="E",
-        concept=CONCEPT,
-        panel=Panel.PIT,
-        period_rule=RULE_2023,
-        registry=registry,
+        backward, JUNE_28, entity="E", concept=CONCEPT, panel=Panel.PIT, period_rule=RULE_2023
     )
     assert res.status is JoinStatus.SELECTED
-    assert res.snapshot_id == "SNAP"
+    assert res.snapshot_id == forward.release_id
+    assert res.snapshot_digest == load_verified_release(forward).content_digest
 
 
-def test_registry_refuses_to_rebind_an_id_and_keeps_the_old_content() -> None:
-    registry, rows = _registered()
-    old = registry.digest("SNAP")
-    with pytest.raises(SnapshotContentMismatchError, match="SNAPSHOT_CONTENT_MISMATCH") as info:
-        registry.register("SNAP", [*rows, mk("c", version=3, published=utc(2024, 9, 1, 15))])
-    assert info.value.code is RejectionCode.SNAPSHOT_CONTENT_MISMATCH
-    assert info.value.snapshot_id == "SNAP"
-    assert registry.digest("SNAP") == old
-    assert registry.register("SNAP", rows) == old  # idempotent for identical content
-    registry.verify("SNAP", rows)
+def test_a_published_release_cannot_be_republished_with_other_content() -> None:
+    source = _published("NEG_REBIND")
+    before = load_verified_release(source)
+    other = PIT.root / "NEG_REBIND_other.parquet"
+    write_statement_version_parquet([mk("c", version=3)], other)
+    with pytest.raises(ReleaseVersionExistsError):
+        PIT.publish_files([other], "NEG_REBIND")  # WP1: a correction needs a new version
+    after = load_verified_release(source)
+    assert after.content_digest == before.content_digest
+    assert after.rows == before.rows
 
 
-def test_unknown_snapshot_ids() -> None:
-    registry, rows = _registered()
+def test_unknown_release_ids() -> None:
+    ghost = ReleaseSource(PIT.registry, "statement_version@OTHER_NEVER", PIT.normalized_root)
     with pytest.raises(UnknownSnapshotError):
-        registry.verify("OTHER", rows)
-    with pytest.raises(UnknownSnapshotError):
-        registry.digest("OTHER")
+        load_verified_release(ghost)
     with pytest.raises(UnknownSnapshotError):
         as_of_join(
-            rows,
-            JUNE_28,
-            "OTHER",
-            queries=[Query("E", CONCEPT)],
-            panel=Panel.PIT,
-            period_rule=RULE_2023,
-            registry=registry,
+            ghost, JUNE_28, queries=[Query("E", CONCEPT)], panel=Panel.PIT, period_rule=RULE_2023
         )
 
 
-@pytest.mark.parametrize("bad_id", ["", "   ", None, 5])
-def test_blank_or_non_string_snapshot_ids_are_rejected(bad_id: Any) -> None:
-    registry = SnapshotContentRegistry()
-    with pytest.raises(ValueError, match="snapshot_id"):
-        registry.register(bad_id, [mk("a")])
-    with pytest.raises(ValueError, match="snapshot_id"):
-        registry.verify(bad_id, [mk("a")])
+@pytest.mark.parametrize("bad_id", ["", "   ", None, 5, "no_at_sign", "@v", "t@", "a@b@c"])
+def test_blank_or_malformed_release_ids_are_rejected(bad_id: Any) -> None:
+    with pytest.raises(ValueError, match="release_id"):
+        ReleaseSource(PIT.registry, bad_id, PIT.normalized_root)
 
 
-def test_registry_given_without_a_snapshot_id_is_a_usage_error() -> None:
-    registry, rows = _registered()
-    with pytest.raises(ValueError, match="snapshot_id is None"):
-        as_of_join(
-            rows,
-            JUNE_28,
-            None,
-            queries=[Query("E", CONCEPT)],
-            panel=Panel.PIT,
-            period_rule=RULE_2023,
-            registry=registry,
-        )
+def test_unreadable_or_foreign_parquet_is_a_schema_error_not_a_decision() -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    # Bytes that are Parquet but not a statement_version table (a column is missing).
+    path = PIT.root / "NEG_FOREIGN.parquet"
+    pq.write_table(pa.table({"x": [1]}), path)
+    with pytest.raises(StatementVersionSchemaError, match="columns missing"):
+        load_verified_release(PIT.publish_files([path], "NEG_FOREIGN"))
+    # A float value column is rejected, never converted.
+    good = statement_versions_to_table([mk("a")])
+    floaty = good.set_column(
+        good.schema.get_field_index("value"), "value", pa.array([100.0], type=pa.float64())
+    )
+    path2 = PIT.root / "NEG_FLOAT.parquet"
+    pq.write_table(floaty, path2)
+    with pytest.raises(StatementVersionSchemaError, match="binary floating point"):
+        load_verified_release(PIT.publish_files([path2], "NEG_FLOAT"))
+    # Registered bytes that are not Parquet at all: WP1 refuses to publish them, and a release
+    # whose registered file was swapped for garbage is a content mismatch (hash differs).
+    source = _published("NEG_GARBAGE")
+    (target,) = sorted(PIT.release_dir(source).glob("*.parquet"))
+    target.chmod(0o644)
+    target.write_bytes(b"not parquet")
+    res = as_of_join_one(
+        source, JUNE_28, entity="E", concept=CONCEPT, panel=Panel.PIT, period_rule=RULE_2023
+    )
+    assert res.error_code is RejectionCode.SNAPSHOT_CONTENT_MISMATCH
+
+
+def test_one_invalid_row_names_every_invalid_row_in_sorted_order() -> None:
+    """Row-level failures found while loading are reported together, order independent."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    good = statement_versions_to_table([mk("zz"), mk("aa", version=2)])
+    bad_vintage = good.set_column(
+        good.schema.get_field_index("vintage_status"),
+        "vintage_status",
+        pa.array(["original", "bogus"]),
+    )
+    bad_precision = bad_vintage.set_column(
+        bad_vintage.schema.get_field_index("published_at_precision"),
+        "published_at_precision",
+        pa.array(["nope", "instant"]),
+    )
+    messages = set()
+    for idx, table in enumerate((bad_precision, bad_precision.take([1, 0]))):
+        path = PIT.root / f"NEG_BADROWS_{idx}.parquet"
+        pq.write_table(table, path)
+        with pytest.raises(StatementVersionSchemaError) as info:
+            load_verified_release(PIT.publish_files([path], f"NEG_BADROWS_{idx}"))
+        messages.add(str(info.value))
+    assert len(messages) == 1
+    (message,) = messages
+    assert message.startswith("2 invalid row(s)")
+    assert message.index("'aa'") < message.index("'zz'")
+
+
+def test_decoder_rejects_each_malformed_cell() -> None:
+    """Every cell-level decode failure is a schema error naming the row (never a crash)."""
+    import pyarrow as pa
+
+    good = statement_versions_to_table([mk("a")])
+
+    def replaced(name: str, array: Any) -> Any:
+        return good.set_column(good.schema.get_field_index(name), name, array)
+
+    cases = {
+        "value_text": replaced("value", pa.array(["1,0"])),
+        "reason": replaced("form_missing_reason", pa.array(["bogus"])),
+        "reason_with_value": replaced("form_missing_reason", pa.array(["unknown"])),
+        "naive_ts": replaced("event_time", pa.array([datetime(2024, 1, 1)], pa.timestamp("us"))),
+        "date_as_ts": replaced(
+            "period_start", pa.array([datetime(2023, 1, 1)], pa.timestamp("us"))
+        ),
+        "int_reason": replaced("form_missing_reason", pa.array([3])),
+        "int_value": replaced("value", pa.array([3])),
+    }
+    from aiquant.pit import rows_from_table
+
+    for name, table in cases.items():
+        with pytest.raises(StatementVersionSchemaError, match=r"invalid row\(s\)"):
+            rows_from_table(table)
+        assert name
+
+
+def test_decoder_accepts_decimal_columns_and_derives_the_period() -> None:
+    import pyarrow as pa
+
+    from aiquant.pit import rows_from_table
+
+    table = statement_versions_to_table([mk("a", value=123)])
+    table = table.set_column(
+        table.schema.get_field_index("value"),
+        "value",
+        pa.array([Decimal("123")], pa.decimal128(10, 0)),
+    ).drop_columns(["period"])
+    (row,) = rows_from_table(table)
+    assert row.value == Decimal(123) and row.period == "FY:2023-12-31"
+
+
+def test_every_field_is_part_of_the_release_content() -> None:
+    base_release = load_verified_release(PIT.source([mk("a")]))
+    for name in sorted(_DIGEST_VARIANTS):
+        variant = _DIGEST_VARIANTS[name](mk("a"))
+        changed = load_verified_release(PIT.source([variant]))
+        assert changed.content_digest != base_release.content_digest, name
+        assert changed.rows == (variant,), name  # and the round trip is exact
+
+
+def test_missing_reason_is_part_of_the_release_content() -> None:
+    a = mk("a", vintage=VintageStatus.RESTATED_UNKNOWN_VINTAGE)
+    b = dataclasses.replace(a, form_missing_reason=MissingReason.OUTAGE)
+    c = dataclasses.replace(a, accession_missing_reason=MissingReason.OUTAGE)
+    digests = {load_verified_release(PIT.source([r])).content_digest for r in (a, b, c)}
+    assert len(digests) == 3
+
+
+def test_decimal_values_with_more_than_17_significant_digits_survive_the_release_exactly() -> None:
+    """MINOR 3: no float round trip anywhere between the record, Parquet and the join result."""
+    exact = Decimal("12345678901234567890.123456789012345678")
+    assert len(exact.as_tuple().digits) > 17
+    assert Decimal(float(exact)) != exact  # a float round trip would lose digits
+    rows = [mk("a", version=1, value="1234567890123456789"), mk("b", version=2, value=str(exact))]
+    rows[1] = dataclasses.replace(
+        rows[1], published_at=utc(2024, 3, 1, 15), available_at=None or utc(2024, 3, 4, 21)
+    )
+    res = one(rows)
+    assert res.value == exact
+    assert str(res.value) == str(exact)
+    assert res.units == "USD"
+    # the loaded row is identical to the one written
+    assert load_verified_release(PIT.source(rows)).rows == tuple(sorted(rows, key=lambda r: r.key))
 
 
 _DIGEST_VARIANTS: dict[str, Any] = {
@@ -634,7 +799,9 @@ _DIGEST_VARIANTS: dict[str, Any] = {
     "accession": lambda r: dataclasses.replace(r, accession="acc-other"),
     "vintage": lambda r: dataclasses.replace(r, vintage_status=VintageStatus.AMENDMENT),
     "event_time": lambda r: dataclasses.replace(r, event_time=r.event_time + timedelta(days=1)),
-    "published_at": lambda r: dataclasses.replace(r, published_at=r.published_at + timedelta(1)),
+    "published_at": lambda r: dataclasses.replace(
+        r, published_at=r.published_at - timedelta(hours=1)
+    ),
     "precision": lambda r: dataclasses.replace(r, published_at_precision=PublishedAtPrecision.DATE),
     "available_at": lambda r: dataclasses.replace(r, available_at=r.available_at + timedelta(1)),
     "ingested_at": lambda r: dataclasses.replace(r, ingested_at=r.ingested_at + timedelta(1)),
@@ -643,19 +810,6 @@ _DIGEST_VARIANTS: dict[str, Any] = {
         r, fiscal_period=FiscalPeriod("FY", date(2023, 1, 2), date(2023, 12, 31))
     ),
 }
-
-
-@pytest.mark.parametrize("name", sorted(_DIGEST_VARIANTS))
-def test_every_field_is_part_of_the_snapshot_digest(name: str) -> None:
-    base = mk("a")
-    assert content_digest([_DIGEST_VARIANTS[name](base)]) != content_digest([base])
-
-
-def test_missing_reason_is_part_of_the_snapshot_digest() -> None:
-    a = mk("a", vintage=VintageStatus.RESTATED_UNKNOWN_VINTAGE)
-    b = dataclasses.replace(a, form_missing_reason=MissingReason.OUTAGE)
-    c = dataclasses.replace(a, accession_missing_reason=MissingReason.OUTAGE)
-    assert len({content_digest([a]), content_digest([b]), content_digest([c])}) == 3
 
 
 # =============================================================================================
@@ -750,10 +904,10 @@ class _ExplodingRows:
 def test_june_formation_join_returns_rejected_records_without_reading_rows(
     when: datetime, offset: int, code: RejectionCode
 ) -> None:
+    ghost = ReleaseSource(PIT.registry, "statement_version@NEVER_PUBLISHED", PIT.normalized_root)
     results = june_formation_join(
-        _ExplodingRows(),  # type: ignore[arg-type]
+        ghost,  # not registered: reading it would raise UnknownSnapshotError
         when,
-        "SNAP",
         offset=offset,
         queries=[Query("E", CONCEPT), Query("F", "Assets")],
         panel=Panel.PIT,
@@ -763,7 +917,7 @@ def test_june_formation_join_returns_rejected_records_without_reading_rows(
         assert res.status is JoinStatus.REJECTED
         assert res.error_code is code
         assert res.period_rule is None
-        assert res.snapshot_id == "SNAP"
+        assert res.snapshot_id == ghost.release_id
         assert res.value is None
         assert res.step2 is None
         assert res.message
@@ -773,36 +927,30 @@ def test_june_formation_join_returns_rejected_records_without_reading_rows(
 
 
 def test_june_formation_join_requires_a_utc_decision() -> None:
+    source = PIT.source([mk("a")])
     for bad in (
         datetime(2024, 6, 28, 16),
         datetime(2024, 6, 28, 16, tzinfo=timezone(timedelta(hours=2))),
     ):
         with pytest.raises(ValueError, match="UTC"):
             june_formation_join(
-                [mk("a")], bad, "SNAP", offset=1, queries=[Query("E", CONCEPT)], panel=Panel.PIT
+                source, bad, offset=1, queries=[Query("E", CONCEPT)], panel=Panel.PIT
             )
     with pytest.raises(TypeError):
         june_formation_join(
-            [mk("a")],
+            source,
             "2024-06-28",  # type: ignore[arg-type]
-            "SNAP",
             offset=1,
             queries=[Query("E", CONCEPT)],
             panel=Panel.PIT,
         )
 
 
-def test_june_formation_join_with_a_registry_still_checks_content() -> None:
-    registry, rows = _registered()
-    changed = [dataclasses.replace(rows[0], value=Decimal(1)), rows[1]]
+def test_june_formation_join_still_checks_release_content() -> None:
+    source = _published("NEG_JUNE_TAMPER")
+    _overwrite(source, [dataclasses.replace(_BASE_ROWS[0], value=Decimal(1)), _BASE_ROWS[1]])
     (res,) = june_formation_join(
-        changed,
-        JUNE_28,
-        "SNAP",
-        offset=1,
-        queries=[Query("E", CONCEPT)],
-        panel=Panel.PIT,
-        registry=registry,
+        source, JUNE_28, offset=1, queries=[Query("E", CONCEPT)], panel=Panel.PIT
     )
     assert res.error_code is RejectionCode.SNAPSHOT_CONTENT_MISMATCH
 
@@ -845,9 +993,8 @@ def test_bad_panel_rule_and_queries_are_type_errors() -> None:
         one(rows, period_rule={"calendar_year": 2023})  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="Query"):
         as_of_join(
-            rows,
+            PIT.source(rows),
             JUNE_28,
-            "SNAP",
             queries=[("E", CONCEPT)],  # type: ignore[list-item]
             panel=Panel.PIT,
             period_rule=RULE_2023,
@@ -855,10 +1002,8 @@ def test_bad_panel_rule_and_queries_are_type_errors() -> None:
 
 
 def test_empty_query_list_returns_no_records() -> None:
-    assert (
-        as_of_join([mk("a")], JUNE_28, "SNAP", queries=[], panel=Panel.PIT, period_rule=RULE_2023)
-        == ()
-    )
+    source = PIT.source([mk("a")])
+    assert as_of_join(source, JUNE_28, queries=[], panel=Panel.PIT, period_rule=RULE_2023) == ()
 
 
 @pytest.mark.parametrize("entity", ["", "  ", None, 3])
@@ -1090,7 +1235,7 @@ def test_missing_results_never_carry_a_value_and_always_a_reason() -> None:
 
 def _base_result_kwargs(**over: Any) -> dict[str, Any]:
     kwargs: dict[str, Any] = {
-        "snapshot_id": "S",
+        "snapshot_id": "statement_version@S",
         "decision_utc": JUNE_28,
         "entity": "E",
         "concept": CONCEPT,
@@ -1148,6 +1293,8 @@ def test_selected_record_field_combinations(over: dict[str, Any]) -> None:
         period="FY:2023-12-31",
         version=1,
         value=Decimal(1),
+        units="USD",
+        published_at_precision=PublishedAtPrecision.INSTANT,
         row_id="a",
     )
     JoinResult(**kwargs)  # the base record is valid

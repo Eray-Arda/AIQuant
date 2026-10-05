@@ -44,7 +44,7 @@ from aiquant.pit import (
     Query,
     RejectionCode,
     Route,
-    SnapshotContentRegistry,
+    ReleaseSource,
     StatementVersion,
     VintageStatus,
     as_of_join,
@@ -52,16 +52,21 @@ from aiquant.pit import (
     derive_clocks_from_filing_date,
     derive_clocks_reconstructed,
     event_time_from_period_end,
+    filing_date_availability,
     june_formation_join,
     june_formation_rule,
+    load_verified_release,
+    local_date_new_york,
     period_key,
     validate_dataset,
+    write_statement_version_parquet,
 )
 from aiquant.storage.reasons import MissingReason
 
 FIXTURE_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "hand" / "wp7"
 EQ = "StockholdersEquity"
 RULE_2023 = PeriodRule(calendar_year=2023, max_age_months=None)
+PIT: Any = None  # the session PitStore, bound per module by tests/pit/conftest.py
 QUERIES = (Query("ENT_A", EQ), Query("ENT_B", EQ), Query("ENT_C", EQ))
 # derandomize=True everywhere: the example sequence is a pure function of the test source.
 DET = settings(
@@ -70,6 +75,34 @@ DET = settings(
     deadline=None,
     suppress_health_check=[HealthCheck.too_slow, HealthCheck.data_too_large],
 )
+
+
+def rows_join(
+    rows: Sequence[StatementVersion],
+    when: datetime,
+    *,
+    queries: Sequence[Query],
+    panel: Panel,
+    period_rule: PeriodRule,
+) -> tuple[JoinResult, ...]:
+    """The join against a persistent release holding exactly ``rows`` (D35)."""
+    return as_of_join(PIT.source(rows), when, queries=queries, panel=panel, period_rule=period_rule)
+
+
+def rows_june(
+    rows: Sequence[StatementVersion],
+    when: datetime,
+    *,
+    offset: int,
+    queries: Sequence[Query],
+    panel: Panel,
+) -> tuple[JoinResult, ...]:
+    return june_formation_join(PIT.source(rows), when, offset=offset, queries=queries, panel=panel)
+
+
+def plain(res: JoinResult) -> JoinResult:
+    """Neutralise the release identity: datasets that differ are necessarily different releases."""
+    return dataclasses.replace(res, snapshot_id="-", snapshot_digest=None)
 
 
 def utc(y: int, m: int, d: int, h: int = 0, mi: int = 0, s: int = 0) -> datetime:
@@ -214,14 +247,16 @@ def genuine_join(
     panel: Panel = Panel.PIT, rule: PeriodRule = RULE_2023, queries: Sequence[Query] = QUERIES
 ) -> JoinFn:
     def run(rows: Sequence[StatementVersion], when: datetime) -> list[JoinResult]:
-        return list(as_of_join(rows, when, "SNAP", queries=queries, panel=panel, period_rule=rule))
+        return [
+            plain(r) for r in rows_join(rows, when, queries=queries, panel=panel, period_rule=rule)
+        ]
 
     return run
 
 
 def value_at(rows: Sequence[StatementVersion], when: datetime, entity: str = "ENT_A") -> Any:
-    (res,) = as_of_join(
-        rows, when, "SNAP", queries=[Query(entity, EQ)], panel=Panel.PIT, period_rule=RULE_2023
+    (res,) = rows_join(
+        rows, when, queries=[Query(entity, EQ)], panel=Panel.PIT, period_rule=RULE_2023
     )
     return res.value
 
@@ -282,9 +317,7 @@ def _expected_equity_at(month: int) -> int | None:
 )
 def test_worked_example_june_gets_100_september_gets_80(build: Callable[[], Any]) -> None:
     rows = build()
-    june = june_formation_join(
-        rows, JUNE_CLOSE, "SNAP", offset=1, queries=[Query("ENT_A", EQ)], panel=Panel.PIT
-    )[0]
+    june = rows_june(rows, JUNE_CLOSE, offset=1, queries=[Query("ENT_A", EQ)], panel=Panel.PIT)[0]
     assert june.status is JoinStatus.SELECTED
     assert june.value == Decimal(100)
     assert june.version == 1
@@ -316,10 +349,9 @@ def test_revised_only_dataset_never_returns_80_to_the_pit_panel(panel: Panel) ->
         )
     ]
     for close in (*MONTH_END_2024, SEPT_CLOSE):
-        (res,) = as_of_join(
+        (res,) = rows_join(
             revised_only,
             close,
-            "SNAP",
             queries=[Query("ENT_A", EQ)],
             panel=panel,
             period_rule=RULE_2023,
@@ -331,9 +363,9 @@ def test_revised_only_dataset_never_returns_80_to_the_pit_panel(panel: Panel) ->
         elif res.status is JoinStatus.SELECTED:
             assert res.value == Decimal(80)
             assert res.exclude_from_pit_claim is True  # exploratory only, never certifies PIT
-    june = june_formation_join(
-        revised_only, JUNE_CLOSE, "SNAP", offset=1, queries=[Query("ENT_A", EQ)], panel=panel
-    )[0]
+    june = rows_june(revised_only, JUNE_CLOSE, offset=1, queries=[Query("ENT_A", EQ)], panel=panel)[
+        0
+    ]
     if panel is Panel.PIT:
         assert june.status is JoinStatus.MISSING
         assert june.detail is MissingDetail.UNVERIFIED_VINTAGE_ONLY
@@ -356,8 +388,7 @@ def test_a_six_month_lag_does_not_make_a_revised_only_value_pit_usable() -> None
     )  # fmt: skip
     assert value_at([lagged], JUNE_CLOSE) is None
     assert value_at([lagged], SEPT_CLOSE) is None
-    (res,) = as_of_join(
-        [lagged], SEPT_CLOSE, "SNAP", queries=[Query("ENT_A", EQ)],
+    (res,) = rows_join([lagged], SEPT_CLOSE, queries=[Query("ENT_A", EQ)],
         panel=Panel.PIT, period_rule=RULE_2023,
     )  # fmt: skip
     assert res.detail is MissingDetail.UNVERIFIED_VINTAGE_ONLY
@@ -382,8 +413,8 @@ def test_latest_period_is_not_chosen_globally_then_lagged() -> None:
     """[G p.6]: FY2023 is not yet available in January 2024; the FY2022 row must not be
     returned for the FY2023 question, and no fiscal year is fabricated."""
     rows = worked_example_rows()
-    (res,) = as_of_join(
-        rows, utc(2024, 1, 31, 21), "SNAP", queries=[Query("ENT_B", EQ)],
+    (res,) = rows_join(
+        rows, utc(2024, 1, 31, 21), queries=[Query("ENT_B", EQ)],
         panel=Panel.PIT, period_rule=RULE_2023,
     )  # fmt: skip
     assert res.status is JoinStatus.MISSING
@@ -451,13 +482,15 @@ def _extra_future_row(rows: Sequence[StatementVersion], when: datetime) -> State
     """A brand new version published and available after ``when`` (unused key)."""
     top = max(r.version for r in rows)
     template = rows[0]
+    published = when + timedelta(days=3)
+    floor = filing_date_availability(local_date_new_york(published))  # D34/D50 record rule
     return dataclasses.replace(
         template,
         row_id=f"extra-{when.isoformat()}",
         version=top + 1,
         value=Decimal(-999),
-        published_at=when + timedelta(days=3),
-        available_at=when + timedelta(days=4),
+        published_at=published,
+        available_at=max(when + timedelta(days=4), floor),
         published_at_precision=PublishedAtPrecision.INSTANT,
         vintage_status=VintageStatus.AMENDMENT,
         form="10-K/A",
@@ -544,11 +577,10 @@ def test_invariant_1_holds_for_june_formation_both_offsets() -> None:
         def join(
             data: Sequence[StatementVersion], when: datetime, offset: int = offset
         ) -> list[JoinResult]:
-            return list(
-                june_formation_join(
-                    data, when, "SNAP", offset=offset, queries=QUERIES, panel=Panel.PIT
-                )
-            )
+            return [
+                plain(r)
+                for r in rows_june(data, when, offset=offset, queries=QUERIES, panel=Panel.PIT)
+            ]
 
         decisions = [utc(2024, 6, 3, 20), utc(2024, 6, 14, 20), JUNE_CLOSE]
         # decisions in June see rows filed in the second half of the year as the future
@@ -565,44 +597,35 @@ def test_invariant_2_appending_later_versions_does_not_alter_an_earlier_replay()
     assert join([*base, *later], utc(2024, 12, 31, 21)) != join(base, utc(2024, 12, 31, 21))
 
 
-def test_invariant_2_with_snapshot_ids_old_id_replays_identically() -> None:
+def test_invariant_2_with_release_ids_old_id_replays_identically() -> None:
     s1 = worked_example_rows()
     s2 = [*s1, filed_row("a3", "ENT_A", 3, 60, date(2024, 11, 12), vintage=VintageStatus.AMENDMENT)]
-    registry = SnapshotContentRegistry()
-    registry.register("S1", s1)
+    old = PIT.source(s1, version="COV_INV2_S1")
 
-    def replay(rows: list[StatementVersion], sid: str) -> list[JoinResult]:
+    def replay(source: ReleaseSource) -> list[JoinResult]:
         out: list[JoinResult] = []
         for when in DECISIONS:
             out.extend(
-                as_of_join(
-                    rows,
-                    when,
-                    sid,
-                    queries=QUERIES,
-                    panel=Panel.PIT,
-                    period_rule=RULE_2023,
-                    registry=registry,
-                )
+                as_of_join(source, when, queries=QUERIES, panel=Panel.PIT, period_rule=RULE_2023)
             )
         return out
 
-    before = replay(s1, "S1")
-    registry.register("S2", s2)  # the append creates a NEW id
-    assert registry.digest("S1") != registry.digest("S2")
-    assert replay(s1, "S1") == before  # (a) the old id replays identically
-    after = replay(s2, "S2")
-    assert {r.snapshot_id for r in after} == {"S2"}
-    plain = [dataclasses.replace(r, snapshot_id=None) for r in before]
-    plain_after = [dataclasses.replace(r, snapshot_id=None) for r in after]
-    differing = {r.decision_utc for r, q in zip(plain, plain_after, strict=True) if r != q}
+    before = replay(old)
+    new = PIT.source(s2, version="COV_INV2_S2")  # the append is a NEW release id
+    assert load_verified_release(old).content_digest != load_verified_release(new).content_digest
+    assert replay(old) == before  # (a) the old id replays identically
+    after = replay(new)
+    assert {r.snapshot_id for r in after} == {new.release_id}
+    plain_before = [plain(r) for r in before]
+    plain_after = [plain(r) for r in after]
+    differing = {r.decision_utc for r, q in zip(plain_before, plain_after, strict=True) if r != q}
     assert differing, "the appended version must change some later decision"
     assert min(differing) >= utc(2024, 11, 13)  # (b) nothing before it is available changes
-    # presenting S2 content under S1 fails visibly
-    for res in as_of_join(
-        s2, JUNE_CLOSE, "S1", queries=QUERIES, panel=Panel.PIT,
-        period_rule=RULE_2023, registry=registry,
-    ):  # fmt: skip
+    # presenting S2 content under the S1 id fails visibly
+    (target,) = sorted(PIT.release_dir(old).glob("*.parquet"))
+    target.chmod(0o644)
+    write_statement_version_parquet(s2, target)
+    for res in as_of_join(old, JUNE_CLOSE, queries=QUERIES, panel=Panel.PIT, period_rule=RULE_2023):
         assert res.status is JoinStatus.REJECTED
         assert res.error_code is RejectionCode.SNAPSHOT_CONTENT_MISMATCH
 
@@ -724,8 +747,7 @@ def test_archived_fixtures_replay_to_their_hand_derived_records(name: str) -> No
             dec = decisions[exp["decision"]]
             when = _instant(dec["time_utc"])
             rule = _rule_for(dec, case["period_rule_default"], when)
-            (res,) = as_of_join(
-                rows, when, None, queries=[Query(exp["entity"], exp["concept"])],
+            (res,) = rows_join(rows, when, queries=[Query(exp["entity"], exp["concept"])],
                 panel=Panel(exp["panel"]), period_rule=rule,
             )  # fmt: skip
             where = (case["case_id"], exp["decision"], exp["panel"])
@@ -772,8 +794,25 @@ def leaky_uses_published_instead_of_available(
     rows: Sequence[StatementVersion], when: datetime
 ) -> list[JoinResult]:
     """The classic filing-day leak: eligibility by ``published_at`` instead of ``available_at``."""
-    shifted = [dataclasses.replace(r, available_at=r.published_at) for r in rows]
-    return genuine_join()(shifted, when)
+    # A row with available_at < D9 floor cannot exist any more (D34/D50): the leak is simulated
+    # with reconstructed precision (published_at == available_at is the only valid shape) and the
+    # original precision is restored in the output so only the leak itself differs.
+    shifted = [
+        dataclasses.replace(
+            r,
+            available_at=r.published_at,
+            published_at_precision=PublishedAtPrecision.RECONSTRUCTED,
+        )
+        for r in rows
+    ]
+    precision = {r.row_id: r.published_at_precision for r in rows}
+    out: list[JoinResult] = []
+    for res in genuine_join()(shifted, when):
+        restored = precision.get(res.row_id) if res.row_id is not None else None
+        out.append(
+            dataclasses.replace(res, published_at_precision=restored, is_reconstruction=False)
+        )
+    return out
 
 
 def leaky_value_from_latest_version(
@@ -868,7 +907,7 @@ def test_the_published_gate_leak_is_visible_only_between_filing_and_availability
 
 def test_vacuous_scenarios_fail_instead_of_passing() -> None:
     rows = worked_example_rows()
-    after_everything = [utc(2030, 1, 1)]
+    after_everything = [utc(2026, 6, 1)]  # after every row, inside the calendar bounds
     with pytest.raises(AssertionError, match="vacuous prefix"):
         assert_prefix_equals_full(genuine_join(), rows, after_everything)
     with pytest.raises(AssertionError, match="vacuous perturbation"):
