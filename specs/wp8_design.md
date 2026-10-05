@@ -51,7 +51,7 @@ Nothing imports `src/aiquant/pit/`, `src/aiquant/factors/` (except the three rea
 
 ### 3.3 Reason-code vocabulary (P-W2, `specs/wp8_conventions.md`)
 
-Type: `security_type_etf` (also the code of an id WITHOUT a CIK, detail `no_cik_etf_or_trust`: the plan name `security_type_etf_or_trust_no_cik` is not used, the P-W2 vocabulary is), `security_type_preferred` (never produced by the SEC classifier, spec note A6), `security_type_fund`, `security_type_unresolved`. ADDED by this work package (not in P-W2; D57 requires the exclusion and gives no code; to be recorded): `security_type_reit` (SIC 6798) and `security_type_foreign` (20-F/40-F filer, or incorporation outside a US state), each with a `detail` string. Identifier: the WP4 names verbatim. Base: `no_quote_on_formation_session` with the data-level reason (`pre_listing`, `terminated`, `no_trade`, `unknown`). Screens: `price_below_min`, `price_unsupported_raw_close`, `price_band_straddles_5usd` (D58: now an EXCLUSION code, not only a flag), `dollar_volume_window_incomplete`, `dollar_volume_below_min`. Accounting flags `financial_statement_meaning_bank|insurer`.
+Type: `security_type_etf` (also the code of an id WITHOUT a CIK, detail `no_cik_etf_or_trust`: the plan name `security_type_etf_or_trust_no_cik` is not used, the P-W2 vocabulary is), `security_type_preferred` (never produced by the SEC classifier, spec note A6), `security_type_fund`, `security_type_unresolved`. ADDED by this work package (not in P-W2; D57 requires the exclusion and gives no code; to be recorded): `security_type_reit` (SIC 6798) and `security_type_foreign` (20-F/40-F filer, or incorporation outside a US state), each with a `detail` string. Identifier: the WP4 names verbatim. Base: `no_quote_on_formation_session` with the data-level reason (`pre_listing`, `terminated`, `no_trade`, `unknown`). Screens: `price_below_min`, `price_unsupported_raw_close`, `price_band_straddles_5usd` (D58: now an EXCLUSION code, not only a flag), `price_split_date_uncertain` (D65, U8: added at the price stage of the P-W4 order, section 11), `dollar_volume_window_incomplete`, `dollar_volume_below_min`. Accounting flags `financial_statement_meaning_bank|insurer`.
 
 ### 3.4 SEC submissions (D57)
 
@@ -64,7 +64,7 @@ Raw: one `sec` snapshot per fetched JSON (`CIK##########.json` and every shard `
 2. `profile is None` (fetch failed, 404, unparsable) -> `security_type_unresolved` (detail `sec_record_unavailable`).
 3. SIC in {6722, 6726} -> `security_type_fund`; SIC 6798 -> `security_type_reit`.
 4. Annual filings strictly BEFORE `d` (D9 NEXT_SESSION_CLOSE: a filing of local day D is usable at the close of the first session strictly after D, so `filing_date < d` for a session `d`): none -> `security_type_unresolved` (detail `no_annual_report_filed_before_decision_date`); the latest annual filing by date is `foreign` -> `security_type_foreign` (detail `files_20f_40f`); latest is `10-K` but another annual family on the same date -> `security_type_unresolved` (detail `annual_form_conflict`).
-5. `state_of_incorporation` missing or blank -> `security_type_unresolved`; in the 50 US state codes -> keep; any other value -> if it is `DC` or a US territory code (`PR`, `GU`, `VI`, `AS`, `MP`) `security_type_unresolved` (detail `us_district_or_territory_incorporation`, spec note A1); else `security_type_foreign` (detail `incorporated_outside_us_state`).
+5. (CHANGED by D62, section 11.) `state_of_incorporation` non-blank: in the 50 state codes, DC or a US territory code (`PR`, `GU`, `VI`, `AS`, `MP`) -> keep (basis `state_of_incorporation`); any other value -> `security_type_foreign` (detail `incorporated_outside_us_state`). Blank: the business-address fallback of section 11 (basis `business_address_fallback`). Before D62, DC and the territories were `security_type_unresolved` (detail `us_district_or_territory_incorporation`, note A1).
 6. Otherwise ordinary common (no exclusion).
 
 An SIC that is missing or non-numeric gives `security_type_unresolved` (detail `sic_missing`) AFTER the filing tests (so a clear foreign filer keeps its code).
@@ -144,7 +144,7 @@ I8. The calibration spec hash changes if and only if a value, a source or a key 
 
 ## 9. Spec notes and ambiguities (nothing silently chosen; for the decision log)
 
-* A1. US-state test: `stateOfIncorporation` in the 50 state codes keeps; `DC` and the territories are `security_type_unresolved` (neither decided as kept nor as foreign); non-US values are `security_type_foreign`. D57 says "incorporated in a US state". The real-run counts of DC/territory ids are reported so the user can decide.
+* A1. US-state test: `stateOfIncorporation` in the 50 state codes keeps; non-US values are `security_type_foreign`. D57 says "incorporated in a US state". SUPERSEDED by D62: `DC` and the territories now count as US (they were `security_type_unresolved`), and a record without a state of incorporation is classified by its business address (section 11).
 * A2. `security_type_reit` and `security_type_foreign` are new codes beyond P-W2; the plan name `security_type_etf_or_trust_no_cik` is replaced by `security_type_etf` + detail. 10-K family = {10-K, 10-K405, 10-KT}; foreign family = {20-F, 40-F}; the latest annual filing strictly before `d` decides; same-day conflict is unresolved.
 * A3. Filing availability uses `filing_date < d` (D9); acceptance timestamps are not used.
 * A4. Sessions before the first date of the export are left-censored: data-level reason `unknown`, detail `before_export_start`. The first months of the run therefore have `N = 0` for a data reason, not a market reason (flagged `window_starts_before_export`).
@@ -152,7 +152,7 @@ I8. The calibration spec hash changes if and only if a value, a source or a key 
 * A6. A preferred share cannot be identified from SEC company records; `security_type_preferred` is unreachable in production (a same-CIK preferred is caught by the identifier map as `multi_class_unresolved`).
 * A7. Bank/insurer flag = SimFin industry (current label) OR statement family with `publish_available_at <= close(d)` (D59 U7).
 * A8. The per-factor eligible counts (D59 U10) are not computed here; the 100/20 value published is a labelled preview on the post-screen N.
-* A9. The dividend-basis audit and the identifier look-ahead are reported with numbers in the work-package report; U8 (date-uncertain splits) is counted, not decided.
+* A9. The dividend-basis audit and the identifier look-ahead are reported with numbers in the work-package report; U8 (date-uncertain splits) was counted here and is DECIDED by D65 (section 11).
 
 ## 10. Implementation notes (added after the build; nothing above was changed)
 
@@ -162,3 +162,41 @@ I8. The calibration spec hash changes if and only if a value, a source or a key 
 * `MonthUniverse.base_exclusions_by_reason` includes the listing condition (`no_quote_on_formation_session`) like fixture 01; fixture 05 publishes it separately as `outside_U_no_quote_on_formation_session` and the test compares it that way.
 * Fixture 01/05 identifier decisions are produced by the production `build_identifier_map` from the fixture pair evidence (the four-way relation of wp4 4.5 is derived from the evidence in `tests/unit/equity/wp8_world.py`; the fixtures' price-row counts are labels, not real series).
 * The dividend-basis audit is `python -m aiquant.audit.dividend_basis`; its output is `reports/wp8/dividend_basis_audit.json`.
+
+## 11. Decisions D62-D66 applied (calibration spec v1 frozen)
+
+Added after the user decisions D62-D66; sections 1-10 above are unchanged except for the pointers that say so. Source: `docs/decision_log.md` D62-D66.
+
+### 11.1 D62: security-type fallback and DC / territories
+
+* DC and the US territories `DC`, `PR`, `GU`, `VI`, `AS`, `MP` count as US for the incorporation test (`US_JURISDICTION_CODES` = 50 states + 6 = 56 codes). The code `us_district_or_territory_incorporation` no longer exists.
+* Fallback, step 5 of 3.5, only when the SEC record has NO state of incorporation (blank after trimming). It is reached only after the annual-form test: the issuer must have a 10-K-family annual report whose filing date is strictly before `d` (as for every other id) and its latest annual form before `d` must not be 20-F/40-F (20-F precedence: such an issuer is `security_type_foreign`, detail `files_20f_40f`, before the address is read; a same-day conflict stays `security_type_unresolved`).
+* The address is `addresses.business.stateOrCountry` of the SAME stored submissions JSON (`SecProfile.business_state_or_country`, parsed by `adapters.sec_submissions.parse_company_profile`; the mailing address is never used). No new network fetch. A missing `addresses` or `business` block, or a null / blank `stateOrCountry`, is "no address"; a block of the wrong type is a `ParseError` (layout deviation).
+* Outcome: address code in the 56 US codes -> ordinary common (the SIC test still applies: a missing SIC gives `security_type_unresolved`, detail `sic_missing`; funds and REITs were already excluded by SIC before this step); any other non-blank code (EDGAR country / province codes such as `D0` Bermuda, `E9` Cayman Islands, `A1` Alberta) -> `security_type_foreign`, detail `business_address_outside_us`; no address -> `security_type_unresolved`, detail `state_of_incorporation_and_business_address_missing`.
+* Basis: `SecurityTypeDecision.basis` is `state_of_incorporation` or `business_address_fallback` for every decision that reached the state / address test, else `None` (decided earlier by CIK, SIC, filing history or form conflict). It is carried on `SecurityMonthInput.type_basis` and `SecurityRecord.type_basis`; the report counts members of `U` by basis per month (`security_type_basis_in_U`), the outcomes of all ids by basis (`security_type_basis_outcomes_all_ids`), and the detail parquet has a `type_basis` column.
+* Disclosed limitation (as D57): the business address is the CURRENT SEC value, not point in time.
+
+### 11.2 D63: unavailable rebalance (recorded in the spec, not built here)
+
+Academic path: the factor return of that month is MISSING (never zero, never carried) and comparisons skip it. Account path: positions are closed at the next session open with costs and held as cash; this is reported as a separate "flat (unavailable)" period outside the labelled portfolio (D52). WP9 owns the implementation; `calibration_spec.yaml` `missing_data.unavailable_rebalance_*` holds the rule.
+
+### 11.3 D64: stale flag and the dollar-volume screen
+
+* `aiquant.equity.close_observations` (`close_observations_from_bars`, `close_observations_from_rows`; `factors/` is not touched) converts normalized `simfin_equity_bar` rows to the WP10 `CloseObservation` inputs: exact closes (`exact_close_observation`, i.e. `exact_from_vendor_float`, D53), the vendor `Dividend` unchanged (WP8 dividend-basis verdict `same_basis_verified`), a zero-OHLC row (`quote_status missing`) is a missing close with the WP4 reason (`no_trade` / `unknown`), an absent session carries `pre_listing` (before the first row), `unknown` before the export start (D65) or `unknown` otherwise ([G p.7]).
+* A usable bar with reported `Volume == 0` is `stale` (reason `no_trade`); a null volume gives no flag; staleness is never inferred from equal prices (P-L4). P-L3 then invalidates that return slot and the next (verified end to end against `compute_lowvol` in `tests/unit/equity/test_close_observations.py`).
+* WP8 dollar volume: a usable zero-volume session keeps a genuine 0 dollar volume (`close x 0`), counts as 0 in the median and is not a missing session (`dollar_volume_screen`; tests in `test_universe.py`).
+
+### 11.4 D65: readings recorded with the freeze
+
+* U8: a decision session inside the date-uncertainty window of an accepted split (`split_date_uncertain` of `reconstruct_raw_close`; the applied factor is an upper bound) is EXCLUDED with `price_split_date_uncertain` (the raw close cannot be shown to be at least $5; D58 logic). The code is the price-stage code of the P-W4 attribution order (type -> identifier -> listing -> price -> coverage -> median): it replaces the pass / fail / straddles code of that security-month (the later screens are still listed in `failing_reasons`); the name stays in `U`. `PriceScreen.status` is `uncertain`; raw close and band are still reported (upper-bound factor). Unsupported raw closes keep `price_unsupported_raw_close` (the uncertainty flag exists only for `ok` raw closes).
+* Vocabulary: `security_type_reit` (SIC 6798) and `security_type_foreign` (20-F/40-F filer, or incorporation / business address outside the US); `security_type_etf` with detail `no_cik_etf_or_trust`.
+* Form families: 10-K family = {10-K, 10-K405, 10-KT}, foreign family = {20-F, 40-F}; the latest annual form before `d` decides; a same-day conflict is `security_type_unresolved` (detail `annual_form_conflict`).
+* Sessions before the export start have reason `unknown`, detail `before_export_start` (not `pre_listing`).
+* A usable `Close` of 0.00 is a quote (raw close 0): it fails the $5 screen (`price_below_min`) and has a genuine 0 dollar volume.
+* NYSE special closures are resolved for production: the project calendar has 2001-09-11, 2012-10-29, 2012-10-30, 2018-12-05 and 2025-01-09 as non-sessions (removed from `unresolved`; U13(a) closed).
+* Disclosed current-value limitations: SEC SIC, state of incorporation and business address; the SimFin industry label; the whole-export identifier map.
+* U-L2 (proceeds of resolved terminal events) stays UNRESOLVED and raises (unreachable on FREE data); it is listed in the spec `unresolved` section.
+
+### 11.5 D66: freeze
+
+`specs/calibration_spec.yaml` `metadata.status` is `FROZEN_v1` (source D66). The `unresolved` section now holds only E2 (reverse-split recovery), E3 (historical market equity), the per-factor eligible counts (WP9/WP10) and U-L2; the items settled by D63-D65 (carried positions, split-date window, stale-flag derivation, special closures) were removed. `aiquant.equity.calibration.load_frozen_calibration_spec` / `require_frozen` raise `CalibrationSpecNotFrozenError` for any other status; `audit.universe_counts.main` loads the spec through it BEFORE touching any data, so a real-data run cannot start on a draft. The canonical SHA-256 is stored in `reports/wp8/universe_counts.json` (`inputs.calibration_spec_sha256`) and pinned in `tests/unit/equity/test_calibration.py` (any change needs a new spec version and a written reason, D66).

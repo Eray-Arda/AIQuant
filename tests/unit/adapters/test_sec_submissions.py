@@ -54,6 +54,7 @@ def main_json(
     state: str | None = "DE",
     forms: tuple[tuple[str, str], ...] = (("10-K", "2023-02-20"), ("8-K", "2023-03-01")),
     shards: tuple[str, ...] = (),
+    business: str | None = None,
 ) -> bytes:
     cik10 = f"{cik:010d}"
     recent = {
@@ -81,6 +82,11 @@ def main_json(
             ],
         },
     }
+    if business is not None:
+        doc["addresses"] = {
+            "mailing": {"stateOrCountry": "ZZ"},  # the mailing address is never used (D62)
+            "business": {"street1": "1 Fictional Way", "stateOrCountry": business},
+        }
     return json.dumps(doc).encode()
 
 
@@ -168,6 +174,43 @@ def test_parse_profile_blank_fields_are_none() -> None:
     profile = parse_company_profile(main_json(7, sic="  ", state=None), [], cik=7)
     assert profile.sic is None
     assert profile.state_of_incorporation is None
+
+
+def test_parse_profile_reads_the_business_address_not_the_mailing_one_d62() -> None:
+    profile = parse_company_profile(main_json(7, state=None, business="D0"), [], cik=7)
+    assert profile.business_state_or_country == "D0"
+    decision = classify_security_type(7, profile, date(2024, 2, 29))
+    assert (decision.code, decision.basis) == (
+        "security_type_foreign",
+        "business_address_fallback",
+    )
+    us = parse_company_profile(main_json(7, state=None, business="PR"), [], cik=7)
+    assert classify_security_type(7, us, date(2024, 2, 29)).code is None
+
+
+def test_parse_profile_missing_address_is_none_never_a_default() -> None:
+    plain = parse_company_profile(main_json(7, state=None), [], cik=7)  # no addresses block
+    assert plain.business_state_or_country is None
+    assert classify_security_type(7, plain, date(2024, 2, 29)).code == "security_type_unresolved"
+    for addresses in (
+        None,
+        {},
+        {"business": None},
+        {"business": {"stateOrCountry": None}},
+        {"business": {"stateOrCountry": "  "}},
+    ):
+        doc = json.loads(main_json(7))
+        doc["addresses"] = addresses
+        profile = parse_company_profile(json.dumps(doc).encode(), [], cik=7)
+        assert profile.business_state_or_country is None, addresses
+
+
+def test_parse_profile_rejects_malformed_address_blocks() -> None:
+    for addresses in ("CA", ["CA"], {"business": "CA"}, {"business": {"stateOrCountry": 5}}):
+        doc = json.loads(main_json(7))
+        doc["addresses"] = addresses
+        with pytest.raises(ParseError):
+            parse_company_profile(json.dumps(doc).encode(), [], cik=7)
 
 
 def test_parse_profile_rejects_other_cik_bad_json_and_bad_field_types() -> None:

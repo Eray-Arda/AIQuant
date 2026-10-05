@@ -8,13 +8,18 @@ from pathlib import Path
 
 import pytest
 
+from aiquant.audit import universe_counts
 from aiquant.equity.calibration import (
     DEFAULT_SPEC_PATH,
+    FROZEN_STATUS,
     CalibrationSpecError,
+    CalibrationSpecNotFrozenError,
     canonical_json,
     iter_parameters,
     load_calibration_spec,
+    load_frozen_calibration_spec,
     parse_calibration_spec,
+    require_frozen,
     spec_hash,
 )
 from aiquant.equity.universe import (
@@ -117,7 +122,7 @@ def test_frozen_values_match_the_guide_and_the_code_constants() -> None:
 def test_unresolved_items_have_no_value() -> None:
     spec = load_calibration_spec(SPEC)
     with pytest.raises(KeyError):
-        spec.value("unresolved.carried_positions_when_rebalance_unavailable")
+        spec.value("unresolved.reverse_split_raw_close_recovery")
     with pytest.raises(KeyError):
         spec.value("screen.no_such_parameter")
     with pytest.raises(KeyError):
@@ -236,3 +241,152 @@ def test_format_violations_are_rejected(edit, message: str) -> None:  # type: ig
 
 def test_minimal_document_is_valid() -> None:
     assert parse_calibration_spec(MINIMAL).value("terminal_events.a") == ["1.0", "0.7"]
+
+
+# ------------------------------------------------------------------------------ D66 freeze
+#: Canonical SHA-256 of the frozen v1 spec. Any change to the spec changes it: that needs a NEW
+#: spec version and a written reason (D66), never an edit of this constant to make a test pass.
+FROZEN_V1_SHA256 = "3b5a3385b921e9b6159b880700d57f0a5b7dc477774dfdb74771a788484176a5"
+
+
+def test_the_real_spec_is_frozen_v1_and_its_hash_is_pinned() -> None:
+    spec = load_calibration_spec(SPEC)
+    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v1"
+    status_node = spec.tree["metadata"]["status"]
+    assert "D66" in status_node["source"]
+    assert spec.value("metadata.spec_version") == 1
+    assert spec.sha256 == FROZEN_V1_SHA256
+
+
+def test_load_frozen_accepts_the_real_spec() -> None:
+    spec = load_frozen_calibration_spec(SPEC)
+    assert spec.sha256 == load_calibration_spec(SPEC).sha256
+    assert require_frozen(spec) is spec
+
+
+def draft_spec(tmp_path: Path, status: str | None) -> Path:
+    text = SPEC.read_text(encoding="utf-8")
+    if status is None:
+        edited = text.replace("  status:\n", "  status_renamed:\n")
+    else:
+        edited = text.replace('value: "FROZEN_v1"', f"value: {status}")
+    assert edited != text
+    path = tmp_path / "draft.yaml"
+    path.write_text(edited, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        '"v1_candidate_pending_user_signoff"',
+        '"FROZEN_v2"',
+        '"frozen_v1"',
+        '"FROZEN_v1 "',
+        "1",
+        "true",
+    ],
+)
+def test_a_spec_that_is_not_frozen_v1_is_refused_for_real_data(tmp_path: Path, status: str) -> None:
+    path = draft_spec(tmp_path, status)
+    assert load_calibration_spec(path).sha256  # a draft still loads (tests, drafting)
+    with pytest.raises(CalibrationSpecNotFrozenError, match="FROZEN_v1"):
+        load_frozen_calibration_spec(path)
+    with pytest.raises(CalibrationSpecNotFrozenError):
+        require_frozen(load_calibration_spec(path))
+
+
+def test_a_spec_without_a_status_is_refused(tmp_path: Path) -> None:
+    path = draft_spec(tmp_path, None)
+    with pytest.raises(CalibrationSpecNotFrozenError, match="missing"):
+        load_frozen_calibration_spec(path)
+
+
+def test_not_frozen_error_is_a_calibration_spec_error() -> None:
+    assert issubclass(CalibrationSpecNotFrozenError, CalibrationSpecError)
+
+
+def test_the_universe_pipeline_refuses_a_draft_spec_before_touching_data(tmp_path: Path) -> None:
+    path = draft_spec(tmp_path, '"v1_candidate_pending_user_signoff"')
+    argv = [
+        "--spec",
+        str(path),
+        "--normalized-root",
+        str(tmp_path / "does_not_exist"),
+        "--out-dir",
+        str(tmp_path / "out"),
+        "--detail-dir",
+        str(tmp_path / "detail"),
+    ]
+    with pytest.raises(CalibrationSpecNotFrozenError):
+        universe_counts.main(argv)
+    assert not (tmp_path / "out").exists()  # nothing was written
+
+
+def test_decisions_d62_to_d65_are_recorded_with_sources() -> None:
+    spec = load_calibration_spec(SPEC)
+
+    def source(path: str) -> str:
+        node: object = spec.tree
+        for part in path.split("."):
+            assert isinstance(node, dict)
+            node = node[part]
+        assert isinstance(node, dict)
+        return str(node["source"])
+
+    # D62 security-type fallback
+    assert spec.value("universe.security_type_us_district_and_territory_codes") == [
+        "DC",
+        "PR",
+        "GU",
+        "VI",
+        "AS",
+        "MP",
+    ]
+    assert source("universe.security_type_us_district_and_territory_codes") == "D62"
+    assert "business_address" in spec.value(
+        "universe.security_type_fallback_when_state_of_incorporation_missing"
+    )
+    assert source("universe.security_type_fallback_when_state_of_incorporation_missing") == "D62"
+    assert spec.value("universe.security_type_classification_basis_values") == [
+        "state_of_incorporation",
+        "business_address_fallback",
+    ]
+    # D63 unavailable rebalance
+    assert source("missing_data.unavailable_rebalance_academic_path") == "D63"
+    assert "never_zero_never_carried" in spec.value(
+        "missing_data.unavailable_rebalance_academic_path"
+    )
+    assert "next_session_open" in spec.value("missing_data.unavailable_rebalance_account_path")
+    assert spec.value("missing_data.unavailable_rebalance_account_period_label") == (
+        "flat (unavailable)"
+    )
+    # D64 stale rule
+    assert source("missing_data.stale_bar_rule") == "D64"
+    assert spec.value("missing_data.stale_bar_reason") == "no_trade"
+    assert spec.value("missing_data.stale_bar_evidence") == "vendor_volume_not_price_equality"
+    assert "D64" in source("screen.zero_volume_usable_quote_counts_as_zero")
+    # D65 U8 and special closures
+    assert spec.value("screen.split_date_uncertain_code") == "price_split_date_uncertain"
+    assert "price_split_date_uncertain" in spec.value("screen.codes")
+    assert source("screen.split_date_uncertain_decision_session_is_excluded") == "D65"
+    assert "2025-01-09" in spec.value("dates.nyse_special_closures_in_calendar")
+
+
+def test_resolved_items_left_the_unresolved_list() -> None:
+    spec = load_calibration_spec(SPEC)
+    unresolved = {p for p, node in iter_parameters(spec.tree) if "unresolved" in node}
+    assert unresolved == {
+        "unresolved.reverse_split_raw_close_recovery",  # E2
+        "unresolved.historical_market_equity",  # E3
+        "unresolved.per_factor_eligible_counts",  # WP9/WP10
+        "unresolved.resolved_terminal_event_proceeds_inside_window",  # U-L2 (D65)
+    }
+    # D63, D64 and D65 resolved these
+    for gone in (
+        "carried_positions_when_rebalance_unavailable",
+        "split_date_uncertainty_window_at_decision",
+        "lowvol_stale_flag_derivation",
+        "nyse_special_closures_after_scheduled_holidays",
+    ):
+        assert f"unresolved.{gone}" not in unresolved

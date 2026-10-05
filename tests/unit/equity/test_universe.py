@@ -19,12 +19,14 @@ from aiquant.equity.universe import (
     PRICE_BAND_HALF_WIDTH_USD,
     PRICE_BELOW_MIN,
     PRICE_MINIMUM_USD,
+    PRICE_SPLIT_UNCERTAIN,
     PRICE_STRADDLES,
     PRICE_UNSUPPORTED,
     PriceEvidence,
     SecurityMonthInput,
     SessionQuote,
     UniverseInputError,
+    absent_session_reason,
     build_month,
     decision_window,
     dollar_volume_screen,
@@ -157,6 +159,106 @@ def test_unsupported_raw_close_is_excluded_not_guessed(status: str) -> None:
 def test_price_screen_rejects_a_missing_quote() -> None:
     with pytest.raises(UniverseInputError):
         price_screen(PriceEvidence(None, None, "quote_missing", "no_trade", "x"))
+
+
+# --------------------------------------------------------------------------- D65 U8
+def test_split_date_uncertain_is_excluded_with_its_own_code() -> None:
+    for close, factor in (("50.00", 2), ("2.00", 2), ("2.50", 2), ("100.00", 1)):
+        evidence = PriceEvidence(Fraction(close), factor, "ok", split_date_uncertain=True)
+        result = price_screen(evidence)
+        assert (result.status, result.exclusion_code) == ("uncertain", PRICE_SPLIT_UNCERTAIN)
+        # the raw close and band are still reported (computed with the upper-bound factor)
+        assert result.raw_close == Fraction(close) * factor
+        assert result.band == Fraction(factor, 200)
+    certain = price_screen(PriceEvidence(Fraction("50.00"), 2, "ok", split_date_uncertain=False))
+    assert (certain.status, certain.exclusion_code) == ("pass", None)
+
+
+def test_split_date_uncertain_needs_an_ok_raw_close() -> None:
+    with pytest.raises(UniverseInputError, match="uncertainty"):
+        PriceEvidence(None, None, "unsupported_split_pattern", split_date_uncertain=True)
+
+
+def test_split_date_uncertain_price_stage_precedence_and_month_counts() -> None:
+    uncertain = PriceEvidence(Fraction("50.00"), 2, "ok", split_date_uncertain=True)
+    only_price = member("A", price=uncertain)
+    price_and_volume = member("B", window=good_window(usable("20.00", 1_000)), price=uncertain)
+    plain = member("C")
+    month = run(only_price, price_and_volume, plain)
+    got = {i: (p, f) for i, p, f in month.excluded}
+    assert got["A"] == (PRICE_SPLIT_UNCERTAIN, (PRICE_SPLIT_UNCERTAIN,))
+    # P-W4: the price stage comes first, the later screens are still listed
+    assert got["B"] == (PRICE_SPLIT_UNCERTAIN, (PRICE_SPLIT_UNCERTAIN, DV_BELOW_MIN))
+    assert month.eligible_ids == ("C",)
+    assert dict(month.primary_reason_breakdown) == {PRICE_SPLIT_UNCERTAIN: 2}
+    assert month.universe_count == 3  # stays in U, counted in the excluded fraction
+    assert month.fraction_excluded == Fraction(2, 3)
+    # a base-condition failure outranks the price stage (type, identifier, listing, then price)
+    typed = member("D", type_exclusion="security_type_fund", price=uncertain)
+    out = run(typed).records[0]
+    assert (out.in_universe, out.base_exclusion_reason) == (False, "security_type_fund")
+
+
+# --------------------------------------------------------------------------- D64 dollar volume
+def test_zero_volume_usable_session_keeps_a_genuine_zero_dollar_volume() -> None:
+    quotes = [usable("20.00", 0)] + [usable("20.00", 100_000)] * 59
+    screen = dollar_volume_screen(tuple(quotes), SESSIONS, first_row_session=START)
+    assert screen.status == "available"
+    assert (screen.n_usable, screen.n_missing) == (60, 0)
+    assert screen.dollar_volume_by_session[0] == 0  # a genuine 0, not missing
+    assert screen.missing_sessions == ()
+    assert screen.median == 2_000_000
+
+
+def test_zero_volume_sessions_count_as_zero_in_the_median_and_can_fail_the_screen() -> None:
+    # 31 zero-volume sessions: the 30th and 31st ordered values are both 0 -> median 0 -> fails
+    quotes = [usable("20.00", 0)] * 31 + [usable("20.00", 1_000_000)] * 29
+    screen = dollar_volume_screen(tuple(quotes), SESSIONS, first_row_session=START)
+    assert (screen.x30, screen.x31, screen.median) == (0, 0, 0)
+    assert screen.exclusion_code == DV_BELOW_MIN
+    # 30 zeros: x30 = 0, x31 = 20,000,000: median 10,000,000 (the zeros are values, not gaps)
+    thirty = [usable("20.00", 0)] * 30 + [usable("20.00", 1_000_000)] * 30
+    screen = dollar_volume_screen(tuple(thirty), SESSIONS, first_row_session=START)
+    assert (screen.x30, screen.x31, screen.median) == (0, 20_000_000, 10_000_000)
+
+
+def test_zero_volume_does_not_make_a_quote_missing_in_the_month() -> None:
+    window = (usable("20.00", 0), *good_window()[1:])
+    month = run(member("A", window=window))
+    (rec,) = month.records
+    assert rec.in_universe
+    assert rec.eligible
+    assert rec.dollar_volume is not None
+    assert rec.dollar_volume.n_missing == 0
+
+
+def test_absent_session_reason_is_public_and_matches_the_screen() -> None:
+    first = SESSIONS[10]
+    assert absent_session_reason(SESSIONS[3], first, None).reason_code == "pre_listing"
+    assert absent_session_reason(SESSIONS[3], None, None).reason_code == "pre_listing"
+    left = absent_session_reason(SESSIONS[3], first, SESSIONS[5])
+    assert (left.reason_code, left.detail) == ("unknown", "before_export_start")
+    interior = absent_session_reason(SESSIONS[20], first, None)
+    assert (interior.reason_code, interior.detail) == ("unknown", "row_absent_interior")
+
+
+# --------------------------------------------------------------------------- D62 basis counts
+def test_type_basis_is_recorded_and_counted_for_members_of_u() -> None:
+    month = run(
+        member("A", type_basis="state_of_incorporation"),
+        member("B", type_basis="business_address_fallback"),
+        member("C", type_basis="business_address_fallback"),
+        member("D"),
+        member("E", type_exclusion="security_type_fund", type_basis="state_of_incorporation"),
+    )
+    assert dict(month.type_basis_in_universe) == {
+        "business_address_fallback": 2,
+        "none": 1,
+        "state_of_incorporation": 1,
+    }
+    recs = {r.security_id: r.type_basis for r in month.records}
+    assert recs["B"] == "business_address_fallback"
+    assert recs["E"] == "state_of_incorporation"  # recorded for an excluded id too
 
 
 # --------------------------------------------------------------------------- dollar volume

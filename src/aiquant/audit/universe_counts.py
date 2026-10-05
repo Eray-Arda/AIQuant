@@ -41,7 +41,7 @@ import polars as pl
 
 from aiquant.adapters.sec_submissions import FetchIndex, load_profiles
 from aiquant.calendar import nyse
-from aiquant.equity.calibration import DEFAULT_SPEC_PATH, load_calibration_spec
+from aiquant.equity.calibration import DEFAULT_SPEC_PATH, load_frozen_calibration_spec
 from aiquant.equity.corporate_actions import detect_splits, reconstruct_raw_close
 from aiquant.equity.liquidity import TRAILING_SESSIONS, trailing_median_dollar_volume
 from aiquant.equity.security_types import SecProfile, classify_security_type
@@ -85,9 +85,15 @@ _TABLES: Final = (
 )
 _FLOAT_MEDIAN_RELATIVE_TOLERANCE: Final = 1e-9
 LIMITATIONS: Final = (
-    "SIC and state of incorporation are the CURRENT SEC values, not point in time (D57); the 10-K "
-    "versus 20-F test uses the dated filing history, annual reports filed strictly before the "
-    "decision session (D9).",
+    "SIC, state of incorporation and the business address are the CURRENT SEC values, not point in "
+    "time (D57); the 10-K versus 20-F test uses the dated filing history, annual reports filed "
+    "strictly before the decision session (D9). DC and the US territories (PR, GU, VI, AS, MP) "
+    "count as US (D62).",
+    "D62 fallback rule: where the SEC record has no state of incorporation, a 10-K-family filer "
+    "(dated history before the decision session) is classified by its SEC business address (a US "
+    "state, DC or a US territory: ordinary common; a foreign address: security_type_foreign; no "
+    "address: security_type_unresolved); a 20-F/40-F filer is foreign first. The stored SEC "
+    "snapshots are used, nothing is refetched. The basis of each decision is counted below.",
     "The identifier map (WP4) was built over the whole export (alias and overlap evidence use "
     "later dates); the month functions read no market data after the decision session.",
     "The bank/insurer flag uses the current SimFin industry label OR statement-family rows with a "
@@ -97,7 +103,10 @@ LIMITATIONS: Final = (
     "before_export_start), not a market reason; N is 0 there.",
     "Rebuilt raw closes (D41/D45): fractional forward splits are not detected and reverse splits "
     "are unsupported (excluded, D47); a decision session inside the date-uncertainty window of an "
-    "accepted split is counted (split_date_uncertain), its treatment is UNRESOLVED (U8).",
+    "accepted split is excluded price_split_date_uncertain (D65, U8: the applied factor is only an "
+    "upper bound, so the raw close cannot be shown to be at least $5).",
+    "A usable zero-volume session keeps a genuine 0 dollar volume in the median (D45, D64); a "
+    "usable Close of 0.00 is a quote that fails the $5 screen (D65).",
     "preview_100_20_rule is the 100-names / 20-per-leg rule evaluated on the post-screen N for "
     "information only; D59 U10 applies it to the per-factor eligible count (WP9/WP10), which is "
     "not computed here.",
@@ -176,6 +185,7 @@ def compute_month(
     empty: tuple[SessionQuote | None, ...] = (None,) * TRAILING_SESSIONS
     inputs: list[SecurityMonthInput] = []
     uncertain_ids: set[str] = set()
+    basis_outcomes: dict[str, dict[str, int]] = {}
     for rec in world.companies.iter_rows(named=True):
         sid = int(rec["SimFinId"])
         key = f"simfin:{sid}"
@@ -185,6 +195,10 @@ def compute_month(
             world.profiles.get(int(cik)) if cik else None,
             decision_date,
         )
+        if decision.basis is not None:
+            outcomes = basis_outcomes.setdefault(decision.basis, {})
+            outcome = decision.code or "ordinary_common"
+            outcomes[outcome] = outcomes.get(outcome, 0) + 1
         window = tuple(windows[sid]) if sid in windows else empty
         last = window[-1]
         price: PriceEvidence | None = None
@@ -200,6 +214,7 @@ def compute_month(
                 raw_close_status=status,
                 missing_reason=raw["raw_close_missing_reason"],
                 missing_detail=raw["raw_close_missing_detail"],
+                split_date_uncertain=bool(raw["split_date_uncertain"]),
             )
             if raw["split_date_uncertain"]:
                 uncertain_ids.add(key)
@@ -212,6 +227,7 @@ def compute_month(
                 window=window,
                 first_row_session=first_rows.get(sid),
                 price=price,
+                type_basis=decision.basis,
             )
         )
     month = build_month(
@@ -227,6 +243,9 @@ def compute_month(
         "split_date_uncertain_in_U": len(uncertain_ids & members),
         "split_date_uncertain_in_N": len(uncertain_ids & eligible),
         "window_starts_before_export": sessions[0] < world.export_first_date,
+        "type_basis_outcomes": {
+            basis: dict(sorted(counts.items())) for basis, counts in sorted(basis_outcomes.items())
+        },
     }
     return month, extra
 
@@ -325,6 +344,8 @@ def month_json(month: MonthUniverse, extra: Mapping[str, Any]) -> dict[str, Any]
         },
         "split_date_uncertain_in_U": extra["split_date_uncertain_in_U"],
         "split_date_uncertain_in_N": extra["split_date_uncertain_in_N"],
+        "security_type_basis_in_U": dict(sorted(month.type_basis_in_universe.items())),
+        "security_type_basis_outcomes_all_ids": extra["type_basis_outcomes"],
         "preview_100_20_rule": {
             "status": preview.status,
             "details": list(preview.details),
@@ -371,6 +392,13 @@ def build_report(
             "totals_base_exclusions_by_reason": _sum_dicts(
                 [m["base_exclusions_by_reason"] for m in months]
             ),
+            "totals_security_type_basis_in_U": _sum_dicts(
+                [m["security_type_basis_in_U"] for m in months]
+            ),
+            "last_month_security_type_basis_in_U": last["security_type_basis_in_U"],
+            "last_month_security_type_basis_outcomes_all_ids": last[
+                "security_type_basis_outcomes_all_ids"
+            ],
             "months_with_window_starting_before_export": sum(
                 1 for m in months if m["window_starts_before_export"]
             ),
@@ -400,6 +428,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         "price_below_min",
         "price_unsupported_raw_close",
         "price_band_straddles_5usd",
+        "price_split_date_uncertain",
         "dollar_volume_window_incomplete",
         "dollar_volume_below_min",
     ]
@@ -412,8 +441,9 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         "",
         "| decision date | U | N | fraction excluded | "
         + " | ".join(reasons)
-        + " | base_excl | banks in U | insurers in U | window before export |",
-        "|---|---|---|---|" + "---|" * (len(reasons) + 4),
+        + " | base_excl | U via address fallback (D62) | banks in U | insurers in U"
+        " | window before export |",
+        "|---|---|---|---|" + "---|" * (len(reasons) + 5),
     ]
     for m in report["months"]:
         frac = m["fraction_excluded"]["fraction"] if m["fraction_excluded"] else "n/a"
@@ -424,6 +454,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             frac,
             *(str(m["primary_reason_breakdown"].get(r, 0)) for r in reasons),
             str(m["base_exclusions_total"]),
+            str(m["security_type_basis_in_U"].get("business_address_fallback", 0)),
             str(m["financial_flags_in_U"].get("bank", 0)),
             str(m["financial_flags_in_U"].get("insurer", 0)),
             "yes" if m["window_starts_before_export"] else "no",
@@ -435,6 +466,13 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         "totals_primary_reason_breakdown",
         "totals_incidence_by_reason",
         "totals_base_exclusions_by_reason",
+        "totals_security_type_basis_in_U",
+    ):
+        lines.append(f"- {key}: `{json.dumps(summary[key], sort_keys=True)}`")
+    lines += ["", "## Security-type classification basis in the last month (D62)", ""]
+    for key in (
+        "last_month_security_type_basis_in_U",
+        "last_month_security_type_basis_outcomes_all_ids",
     ):
         lines.append(f"- {key}: `{json.dumps(summary[key], sort_keys=True)}`")
     return "\n".join(lines) + "\n"
@@ -492,12 +530,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--detail-dir", type=Path, default=Path("data/reports/wp8"))
     args = parser.parse_args(argv)
 
+    # D66: a real-data run is refused before any data is touched unless the spec is FROZEN_v1
+    spec = load_frozen_calibration_spec(args.spec)
     version = args.version or _latest_common_version(args.normalized_root)
     paths: dict[str, Path] = {}
     digests: dict[str, str] = {}
     for table in _TABLES:
         paths[table], digests[table] = _release_digest(args.normalized_root, table, version)
-    spec = load_calibration_spec(args.spec)
 
     bars_full = pl.read_parquet(paths["simfin_equity_bar"])
     if bars_full.select(pl.struct("SimFinId", "Date").is_duplicated().any()).item():
@@ -574,6 +613,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     month_docs = [month_json(m, e) for m, e in results]
     inputs = {
+        "calibration_spec_status": spec.value("metadata.status"),
         **{f"release_{t}": f"{t}@{version}" for t in _TABLES},
         **{f"sha256_{t}": digests[t] for t in _TABLES},
         "calibration_spec_sha256": spec.sha256,
@@ -615,6 +655,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "failing_reasons": ",".join(rec.failing_reasons),
             "eligible": rec.eligible,
             "financial_class": rec.financial_class,
+            "type_basis": rec.type_basis,
         }
         for month in months_universe
         for rec in month.records

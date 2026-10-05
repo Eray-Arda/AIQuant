@@ -110,7 +110,10 @@ def test_compute_month_applies_every_condition() -> None:
         "split_date_uncertain_in_U": 0,
         "split_date_uncertain_in_N": 0,
         "window_starts_before_export": False,
+        # the fund (SIC) and the no-CIK id are decided before the state test: no basis
+        "type_basis_outcomes": {"state_of_incorporation": {"ordinary_common": 5}},
     }
+    assert dict(month.type_basis_in_universe) == {"state_of_incorporation": 5}
     doc = uc.month_json(month, extra)
     assert doc["fraction_excluded"] == {"fraction": "3/5", "decimal": "0.6"}
     assert doc["preview_100_20_rule"]["status"] == "unavailable"
@@ -418,7 +421,7 @@ def test_missing_raw_close_row_is_an_invariant_violation() -> None:
         uc.compute_month(broken, DECISION, first_rows(b))
 
 
-def test_split_date_uncertain_members_are_counted_not_decided() -> None:
+def test_split_date_uncertain_members_are_excluded_d65() -> None:
     b = bars()
     world = world_from(b)
     flagged = world.raw_close.with_columns(
@@ -431,8 +434,61 @@ def test_split_date_uncertain_members_are_counted_not_decided() -> None:
         uc.WorldInputs(**{**world.__dict__, "raw_close": flagged}), DECISION, first_rows(b)
     )
     assert extra["split_date_uncertain_in_U"] == 1
-    assert extra["split_date_uncertain_in_N"] == 1
-    assert "simfin:1" in month.eligible_ids  # flagged only: U8 is unresolved, nothing is decided
+    assert extra["split_date_uncertain_in_N"] == 0  # D65 (U8): excluded, never ranked
+    assert "simfin:1" not in month.eligible_ids
+    rec = {r.security_id: r for r in month.records}["simfin:1"]
+    assert rec.in_universe  # stays in U and counts in the excluded fraction
+    assert (rec.primary_reason, rec.failing_reasons) == (
+        "price_split_date_uncertain",
+        ("price_split_date_uncertain",),
+    )
+    assert month.primary_reason_breakdown["price_split_date_uncertain"] == 1
+    doc = uc.month_json(month, extra)
+    assert doc["primary_reason_breakdown"]["price_split_date_uncertain"] == 1
+    assert sum(doc["primary_reason_breakdown"].values()) == doc["excluded_count"]
+
+
+def test_d62_fallback_basis_is_counted_per_month() -> None:
+    b = bars()
+    world = world_from(b)
+    no_state = {
+        101: SecProfile(101, "3990", None, (MAIN_FILING,), business_state_or_country="PR"),
+        102: SecProfile(102, "3990", None, (MAIN_FILING,), business_state_or_country="D0"),
+        103: SecProfile(103, "3990", None, (MAIN_FILING,), business_state_or_country=None),
+        107: SecProfile(107, "3990", "DC", (MAIN_FILING,)),
+    }
+    profs = {**profiles(), **no_state}
+    month, extra = uc.compute_month(
+        uc.WorldInputs(**{**world.__dict__, "profiles": profs}), DECISION, first_rows(b)
+    )
+    by_id = {r.security_id: r for r in month.records}
+    assert by_id["simfin:1"].type_basis == "business_address_fallback"
+    assert by_id["simfin:1"].in_universe  # PR business address, 10-K filer: ordinary common
+    assert by_id["simfin:2"].base_exclusion_reason == "security_type_foreign"  # Bermuda D0
+    assert by_id["simfin:3"].base_exclusion_reason == "security_type_unresolved"  # no address
+    assert by_id["simfin:7"].in_universe  # DC incorporation counts as US (state basis)
+    assert by_id["simfin:7"].type_basis == "state_of_incorporation"
+    assert extra["type_basis_outcomes"] == {
+        "business_address_fallback": {
+            "ordinary_common": 1,
+            "security_type_foreign": 1,
+            "security_type_unresolved": 1,
+        },
+        "state_of_incorporation": {"ordinary_common": 2},
+    }
+    doc = uc.month_json(month, extra)
+    assert doc["security_type_basis_in_U"] == {
+        "business_address_fallback": 1,
+        "state_of_incorporation": 2,
+    }
+    assert doc["security_type_basis_outcomes_all_ids"] == extra["type_basis_outcomes"]
+    report = uc.build_report(
+        [doc], {"calibration_spec_sha256": "x"}, {"decision_dates": "last session of each month"}
+    )
+    assert report["summary"]["totals_security_type_basis_in_U"] == doc["security_type_basis_in_U"]
+    text = uc.render_markdown(report)
+    assert "U via address fallback (D62)" in text
+    assert "price_split_date_uncertain" in text
 
 
 def test_cross_check_detects_usable_count_difference(tmp_path: Path) -> None:

@@ -100,10 +100,30 @@ def _text_or_none(value: object) -> str | None:
     return stripped or None
 
 
+def _business_state_or_country(top: Mapping[str, object]) -> str | None:
+    """``addresses.business.stateOrCountry`` (D62 fallback); ``None`` when the record has none.
+
+    An absent or null ``addresses`` / ``business`` block is "no address"; a block of the wrong
+    type is a layout deviation.
+    """
+    addresses = top.get("addresses")
+    if addresses is None:
+        return None
+    if not isinstance(addresses, dict):
+        raise ParseError("submissions: addresses must be an object or null")
+    business = addresses.get("business")
+    if business is None:
+        return None
+    if not isinstance(business, dict):
+        raise ParseError("submissions: addresses.business must be an object or null")
+    return _text_or_none(business.get("stateOrCountry"))
+
+
 def parse_company_profile(
     main_json: bytes, shard_jsons: Sequence[bytes], *, cik: int
 ) -> SecProfile:
-    """The classifier input of one CIK: SIC, state of incorporation and the dated annual forms.
+    """The classifier input of one CIK: SIC, state of incorporation, the SEC business address
+    (``addresses.business.stateOrCountry``, the D62 fallback) and the dated annual forms.
 
     Args:
         main_json: bytes of ``CIK##########.json``.
@@ -124,6 +144,7 @@ def parse_company_profile(
         raise ParseError("submissions: expected a JSON object")
     sic = _text_or_none(top.get("sic"))
     state = _text_or_none(top.get("stateOfIncorporation"))
+    business = _business_state_or_country(top)
     records: dict[str, FilingRecord] = dict(index.filings)
     for shard in shard_jsons:
         for accession, record in parse_submissions_shard(shard).items():
@@ -142,6 +163,7 @@ def parse_company_profile(
         sic=sic,
         state_of_incorporation=state,
         annual_filings=tuple(annual),
+        business_state_or_country=business,
     )
 
 

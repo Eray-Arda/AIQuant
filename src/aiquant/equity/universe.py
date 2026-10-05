@@ -19,7 +19,11 @@ Definitions (``specs/wp8_conventions.md`` APPROVED v1, decisions D41, D45, D47, 
     ``Close x F`` with band ``0.005 x F`` (D41, D45); ``pass`` iff the band low is at or above $5
     (equality passes), ``fail`` iff the band high is below $5, else ``straddles`` -> EXCLUDED with
     ``price_band_straddles_5usd`` (D58); an unsupported raw close is EXCLUDED with
-    ``price_unsupported_raw_close`` (D47, no adjusted-level fallback, [G p.8]);
+    ``price_unsupported_raw_close`` (D47, no adjusted-level fallback, [G p.8]); a decision
+    session inside the date-uncertainty window of an accepted split (U8, D65) is EXCLUDED with
+    ``price_split_date_uncertain`` (the applied factor is only an upper bound, so the raw close
+    cannot be shown to be at or above $5; the same logic as D58); this code replaces the
+    pass / fail / straddles code at the price stage of the P-W4 attribution order;
   - coverage: all 60 NYSE sessions ending at ``d`` carry a usable quote, else the screen is
     unavailable (``dollar_volume_window_incomplete``, D48) and the median is not evaluated;
   - median: ``(x_(30) + x_(31)) / 2`` of the ascending 60 dollar volumes, ``>= 1,000,000``
@@ -42,7 +46,7 @@ a reason code; a usable quote with volume 0 is the only genuine zero dollar volu
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 from fractions import Fraction
@@ -70,6 +74,7 @@ __all__ = [
     "PRICE_BAND_HALF_WIDTH_USD",
     "PRICE_BELOW_MIN",
     "PRICE_MINIMUM_USD",
+    "PRICE_SPLIT_UNCERTAIN",
     "PRICE_STRADDLES",
     "PRICE_UNSUPPORTED",
     "DataReason",
@@ -83,6 +88,7 @@ __all__ = [
     "SecurityRecord",
     "SessionQuote",
     "UniverseInputError",
+    "absent_session_reason",
     "build_month",
     "decision_window",
     "dollar_volume_screen",
@@ -97,6 +103,8 @@ __all__ = [
 PRICE_BELOW_MIN: Final = "price_below_min"
 PRICE_UNSUPPORTED: Final = "price_unsupported_raw_close"
 PRICE_STRADDLES: Final = "price_band_straddles_5usd"
+#: D65 (U8): the decision session lies inside the date-uncertainty window of an accepted split.
+PRICE_SPLIT_UNCERTAIN: Final = "price_split_date_uncertain"
 DV_INCOMPLETE: Final = "dollar_volume_window_incomplete"
 DV_BELOW_MIN: Final = "dollar_volume_below_min"
 BASE_NO_QUOTE: Final = "no_quote_on_formation_session"
@@ -186,7 +194,9 @@ class PriceEvidence:
     Close``); ``cumulative_factor`` is the integer factor ``F`` of the accepted splits dated
     strictly after ``d`` times any undated post-export factor (``None`` unless ``raw_close_status``
     is ``ok``); ``raw_close_status`` is one of ``ok``, ``unsupported_split_pattern``,
-    ``splits_not_assessable``, ``quote_missing``.
+    ``splits_not_assessable``, ``quote_missing``. ``split_date_uncertain`` (D65, U8) is the
+    ``split_date_uncertain`` flag of ``reconstruct_raw_close``: the session lies in the
+    date-uncertainty window before an accepted split, so ``cumulative_factor`` is an upper bound.
     """
 
     close_usd: Fraction | None
@@ -194,6 +204,7 @@ class PriceEvidence:
     raw_close_status: str
     missing_reason: str | None = None
     missing_detail: str | None = None
+    split_date_uncertain: bool = False
 
     def __post_init__(self) -> None:
         if self.raw_close_status not in _RAW_STATUSES:
@@ -209,6 +220,8 @@ class PriceEvidence:
                 raise UniverseInputError("an ok raw close needs an integer factor >= 1")
         elif self.cumulative_factor is not None:
             raise UniverseInputError("a factor exists only for an ok raw close")
+        if self.split_date_uncertain and self.raw_close_status != _RAW_OK:
+            raise UniverseInputError("a split-date uncertainty needs an ok raw close")
 
 
 @dataclass(frozen=True)
@@ -228,6 +241,7 @@ class SecurityMonthInput:
     window: tuple[SessionQuote | None, ...]
     first_row_session: date | None
     price: PriceEvidence | None
+    type_basis: str | None = None  # D62: state_of_incorporation | business_address_fallback
 
 
 # --- screens ------------------------------------------------------------------------------------
@@ -249,7 +263,7 @@ class PriceScreen:
     band: Fraction | None
     band_low: Fraction | None
     band_high: Fraction | None
-    status: str  # pass | fail | straddles | missing
+    status: str  # pass | fail | straddles | missing | uncertain (D65: split date uncertain)
     exclusion_code: str | None
     raw_close_missing: DataReason | None
 
@@ -280,9 +294,11 @@ class DollarVolumeScreen:
 
 
 def price_screen(evidence: PriceEvidence) -> PriceScreen:
-    """The $5 prior-raw-close screen on the rebuilt raw close (D41, D45, D47, D58, [G p.9]).
+    """The $5 prior-raw-close screen on the rebuilt raw close (D41, D45, D47, D58, D65, [G p.9]).
 
-    A ``quote_missing`` status is a base-universe matter (B3) and is rejected here.
+    A ``quote_missing`` status is a base-universe matter (B3) and is rejected here. A raw close
+    inside a split date-uncertainty window (D65, U8) is excluded ``price_split_date_uncertain``;
+    its raw close and band are still reported (computed with the upper-bound factor).
     """
     status = evidence.raw_close_status
     if status == "quote_missing":
@@ -307,7 +323,9 @@ def price_screen(evidence: PriceEvidence) -> PriceScreen:
     raw = evidence.close_usd * factor
     band = PRICE_BAND_HALF_WIDTH_USD * factor
     low, high = raw - band, raw + band
-    if low >= PRICE_MINIMUM_USD:
+    if evidence.split_date_uncertain:
+        outcome, code = "uncertain", PRICE_SPLIT_UNCERTAIN
+    elif low >= PRICE_MINIMUM_USD:
         outcome, code = "pass", None
     elif high < PRICE_MINIMUM_USD:
         outcome, code = "fail", PRICE_BELOW_MIN
@@ -326,10 +344,15 @@ def price_screen(evidence: PriceEvidence) -> PriceScreen:
     )
 
 
-def _absent_session_reason(
+def absent_session_reason(
     session: date, first_row_session: date | None, history_start_session: date | None
 ) -> DataReason:
-    """Reason code of a window session without any row (P-W7, spec note A4)."""
+    """Reason code of a session without any row (P-W7, spec note A4, D65).
+
+    Before the first row: ``pre_listing`` (``before_first_row``), or ``unknown`` with detail
+    ``before_export_start`` when the session precedes the export (left-censored; D65); an interior
+    absent row is ``unknown`` (``row_absent_interior``).
+    """
     if first_row_session is None or first_row_session >= session:
         if history_start_session is not None and session < history_start_session:
             return DataReason(MissingReason.UNKNOWN.value, "before_export_start")
@@ -361,7 +384,7 @@ def dollar_volume_screen(
     missing: list[MissingSession] = []
     for session, quote in zip(sessions, window, strict=True):
         if quote is None:
-            reason = _absent_session_reason(session, first_row_session, history_start_session)
+            reason = absent_session_reason(session, first_row_session, history_start_session)
             missing.append(MissingSession(session, reason.reason_code, reason.detail))
             series.append(None)
         elif quote.close_usd is None:
@@ -434,6 +457,7 @@ class SecurityRecord:
     financial_class: str | None
     accounting_recipes_status: str | None
     accounting_recipes_reason: str | None
+    type_basis: str | None = None  # D62
 
 
 @dataclass(frozen=True)
@@ -456,6 +480,9 @@ class MonthUniverse:
     eligible_ids: tuple[str, ...]
     excluded: tuple[tuple[str, str, tuple[str, ...]], ...]
     records: tuple[SecurityRecord, ...]
+    #: D62: members of ``U`` by classification basis (``state_of_incorporation`` or
+    #: ``business_address_fallback``); a member with no recorded basis is counted under ``none``.
+    type_basis_in_universe: Mapping[str, int] = field(default_factory=dict)
 
 
 def _validate_input(item: SecurityMonthInput) -> None:
@@ -522,6 +549,7 @@ def _evaluate(
             financial_class=item.financial_class,
             accounting_recipes_status=None,
             accounting_recipes_reason=None,
+            type_basis=item.type_basis,
         )
     if item.price is None:
         raise UniverseInputError(f"{item.security_id}: a member of U needs price evidence")
@@ -553,6 +581,7 @@ def _evaluate(
         financial_class=item.financial_class,
         accounting_recipes_status="excluded" if flag else "not_flagged",
         accounting_recipes_reason=flag,
+        type_basis=item.type_basis,
     )
 
 
@@ -603,6 +632,10 @@ def build_month(
             base_ids.setdefault(r.base_exclusion_reason, []).append(r.security_id)
             if r.base_exclusion_data_reason is not None:
                 outside.append((r.security_id, r.base_exclusion_data_reason))
+    basis_counts: dict[str, int] = {}
+    for r in members:
+        key = r.type_basis if r.type_basis is not None else "none"
+        basis_counts[key] = basis_counts.get(key, 0) + 1
     u_count, n_count = len(members), len(eligible)
     excluded_count = u_count - n_count
     if sum(breakdown.values()) != excluded_count:
@@ -635,6 +668,7 @@ def build_month(
             if not r.eligible
         ),
         records=tuple(records),
+        type_basis_in_universe=dict(sorted(basis_counts.items())),
     )
 
 

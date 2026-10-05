@@ -10,16 +10,18 @@
 # ID. Items that are NOT frozen are {unresolved: true, source, note} and carry no value: nothing
 # below is decided silently. The SHA-256 of the canonical JSON of this tree is stored in every run.
 #
-# STATUS: v1 candidate. The plan requires user sign-off on this file before any performance is
-# computed; until then no number below is a result.
+# STATUS: FROZEN_v1 (D66, after D62-D65 were applied). The canonical SHA-256 of this tree is stored in
+# every run; the real-data pipelines refuse to run on a spec whose metadata.status is not FROZEN_v1.
+# Any change needs a new version and a written reason, never an attempt to improve a correlation.
 
 metadata:
   spec_version:
     value: 1
     source: "docs/plan_phase0a.md WP8 (calibration_spec.yaml v1); [G p.9]"
   status:
-    value: "v1_candidate_pending_user_signoff"
-    source: "docs/plan_phase0a.md WP8 (user sign-off required before any performance is computed); [G p.9]"
+    value: "FROZEN_v1"
+    source: "D66; [G p.9]"
+    note: "Frozen by user sign-off (D66) after D62-D65 were applied; real-data runs require this exact status."
   guide_edition:
     value: "AI Quant Phase 0A to Phase 1 Implementation Guide v1.0, 4 October 2026"
     source: "[G p.9]"
@@ -29,8 +31,27 @@ metadata:
 
 universe:
   security_type_rule:
-    value: "us_ordinary_common: incorporated in a US state and filed a 10-K before the decision date"
-    source: "[G p.9]; D57"
+    value: "us_ordinary_common: incorporated in a US state, DC or a US territory and filed a 10-K before the decision date"
+    source: "[G p.9]; D57; D62"
+  security_type_us_district_and_territory_codes:
+    value: ["DC", "PR", "GU", "VI", "AS", "MP"]
+    source: "D62"
+    note: "DC and the US territories count as US for the state-of-incorporation test and for the business-address fallback (before D62 they were unresolved)."
+  security_type_fallback_when_state_of_incorporation_missing:
+    value: "10k_family_filer_before_decision_date: business_address_in_us_state_dc_or_territory_is_ordinary_common; foreign_business_address_is_security_type_foreign; missing_business_address_is_security_type_unresolved"
+    source: "D62"
+    note: "A 20-F/40-F filer is security_type_foreign before the address is read (annual-form test first). A record without a 10-K-family filing dated strictly before d stays security_type_unresolved."
+  security_type_fallback_address_field:
+    value: "addresses.business.stateOrCountry of the stored SEC submissions JSON (no new fetch)"
+    source: "D62"
+  security_type_classification_basis_values:
+    value: ["state_of_incorporation", "business_address_fallback"]
+    source: "D62"
+    note: "The basis is recorded per id and counted in the WP8 report."
+  annual_form_latest_before_decision_decides:
+    value: true
+    source: "D65"
+    note: "A same-day 10-K-family and 20-F/40-F conflict is security_type_unresolved; an id without a CIK is security_type_etf with detail no_cik_etf_or_trust."
   security_type_source:
     value: "sec_submissions_json_per_cik: SIC and state of incorporation are current SEC values, annual forms dated"
     source: "D57"
@@ -55,8 +76,8 @@ universe:
     source: "D57"
   domestic_annual_forms:
     value: ["10-K", "10-K405", "10-KT"]
-    source: "D57"
-    note: "Form family list is a WP8 reading of 'file 10-K' (specs/wp8_design.md section 9, A2)."
+    source: "D57; D65"
+    note: "Form family list is a WP8 reading of 'file 10-K' (specs/wp8_design.md section 9, A2), recorded in D65."
   annual_filing_availability:
     value: "filing_date_strictly_before_decision_session"
     source: "D9"
@@ -134,6 +155,18 @@ screen:
   straddling_band_code:
     value: "price_band_straddles_5usd"
     source: "D58"
+  split_date_uncertain_decision_session_is_excluded:
+    value: true
+    source: "D65"
+    note: "U8: a decision session inside the date-uncertainty window of an accepted split (the applied factor is an upper bound) cannot show a raw close of at least $5 (D58 logic)."
+  split_date_uncertain_code:
+    value: "price_split_date_uncertain"
+    source: "D65"
+    note: "Price stage of the P-W4 attribution order (replaces the pass/fail/straddles code of that security-month)."
+  usable_close_of_zero_cents_fails_price_screen:
+    value: true
+    source: "D65"
+    note: "A usable bar whose Close rounds to 0.00 is a quote (raw close 0): it fails the $5 screen (price_below_min) and has a genuine 0 dollar volume."
   unsupported_raw_close_is_excluded:
     value: true
     source: "D47"
@@ -158,7 +191,8 @@ screen:
     note: "[G p.9] says 'median' without defining an even count; specs/wp8_conventions.md W12 (approved in D59)."
   zero_volume_usable_quote_counts_as_zero:
     value: true
-    source: "D45"
+    source: "D45; D64"
+    note: "D64: a usable bar with Volume 0 is stale (no_trade) for the low-volatility signal but keeps a genuine 0 dollar volume here."
   screen_order:
     value: ["price", "coverage", "median"]
     source: "D59"
@@ -169,8 +203,8 @@ screen:
     value: "fractions_not_floats"
     source: "D53"
   codes:
-    value: ["price_below_min", "price_unsupported_raw_close", "price_band_straddles_5usd", "dollar_volume_window_incomplete", "dollar_volume_below_min"]
-    source: "D59"
+    value: ["price_below_min", "price_unsupported_raw_close", "price_band_straddles_5usd", "price_split_date_uncertain", "dollar_volume_window_incomplete", "dollar_volume_below_min"]
+    source: "D59; D65"
 
 history:
   momentum_valid_monthly_returns:
@@ -223,6 +257,10 @@ dates:
   execution_session:
     value: "next_session_open"
     source: "[G p.8]"
+  nyse_special_closures_in_calendar:
+    value: ["2001-09-11", "2012-10-29", "2012-10-30", "2018-12-05", "2025-01-09"]
+    source: "D65; D11"
+    note: "Resolved for production: these dates are non-sessions in the project calendar (U13(a))."
   filing_date_availability:
     value: "close_of_first_nyse_session_strictly_after_filing_day"
     source: "[G p.6]; D9"
@@ -502,6 +540,34 @@ missing_data:
   unavailable_rebalance_action:
     value: "mark_unavailable_no_legs_no_weights"
     source: "[G p.9]; D56"
+  unavailable_rebalance_academic_path:
+    value: "that_month_factor_return_is_missing_never_zero_never_carried_comparisons_skip_it"
+    source: "D63"
+  unavailable_rebalance_account_path:
+    value: "close_positions_at_next_session_open_with_costs_and_hold_cash"
+    source: "D63"
+  unavailable_rebalance_account_period_label:
+    value: "flat (unavailable)"
+    source: "D63"
+    note: "Reported as a separate period outside the labelled portfolio (consistent with D52)."
+  stale_bar_rule:
+    value: "usable_bar_with_reported_volume_zero_is_stale"
+    source: "D64"
+    note: "Data-layer flag for the low-volatility signal (WP10 U-L3); a volume that is null gives no stale flag."
+  stale_bar_reason:
+    value: "no_trade"
+    source: "D64"
+  stale_bar_evidence:
+    value: "vendor_volume_not_price_equality"
+    source: "D64"
+    note: "P-L4 holds: staleness is never inferred from equal prices; a genuine unchanged price with trades is a valid zero return."
+  stale_bar_return_slots_invalidated:
+    value: "the_slot_of_the_stale_session_and_the_next"
+    source: "D64"
+    note: "P-L3 (D61)."
+  before_export_start_absent_row_reason:
+    value: "unknown_detail_before_export_start"
+    source: "D65"
   month_end_total_return_carry_forward:
     value: "never_carry_an_older_close_into_a_month_end"
     source: "D56"
@@ -519,14 +585,6 @@ missing_data:
     source: "[G p.11]"
 
 unresolved:
-  carried_positions_when_rebalance_unavailable:
-    unresolved: true
-    source: "D56"
-    note: "specs/wp9_conventions.md U1: carry, exit or stale policy is not decided."
-  split_date_uncertainty_window_at_decision:
-    unresolved: true
-    source: "D42"
-    note: "specs/wp8_conventions.md U8: treatment of a decision session inside the date-uncertainty window of an accepted split; counted and flagged, not decided."
   reverse_split_raw_close_recovery:
     unresolved: true
     source: "D47"
@@ -535,15 +593,11 @@ unresolved:
     unresolved: true
     source: "[G p.8]"
     note: "Exception E3: value factor, value weights and the French 2x3 layout are not built."
-  lowvol_stale_flag_derivation:
-    unresolved: true
-    source: "[G p.10]"
-    note: "specs/wp10_conventions.md U-L3: how the production data layer derives the stale flag."
   per_factor_eligible_counts:
     unresolved: true
     source: "D59"
     note: "Computed with the WP9/WP10 signals, not by WP8; WP8 publishes the post-screen N."
-  nyse_special_closures_after_scheduled_holidays:
+  resolved_terminal_event_proceeds_inside_window:
     unresolved: true
-    source: "D11"
-    note: "specs/wp8_conventions.md U13(a)."
+    source: "D65"
+    note: "specs/wp10_conventions.md U-L2 stays unresolved: a resolved terminal event raises; unreachable on the FREE data (no delisting returns)."
