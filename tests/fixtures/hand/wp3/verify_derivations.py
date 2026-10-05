@@ -869,6 +869,384 @@ def verify_file(path):
     return counter[0]
 
 
+# ============================================================ v1.3 additions (D69 segment tags)
+# Everything below is new code. The functions above are unchanged; `verify_file` is re-bound at the
+# end of this block so that the v1/v1.1/v1.2 fixtures still go through exactly the original checks
+# and
+# the files marked `conventions_version: "1.3-DRAFT"` get the additional segment checks.
+FLAT_TAG = "FLAT_UNAVAILABLE"
+LABEL_EXPOSURE = {  # D52: label -> (required gross, required net), checked at EVERY labelled target
+    "FUNDED_RESEARCH_PORTFOLIO": (Fraction(1), Fraction(0)),
+    "ECONOMIC_FACTOR_SPREAD": (Fraction(2), Fraction(0)),
+}
+
+
+def segment_violations(ins):
+    """Independent oracle of the C25 validation rules. Returns [(error_code, decision_date), ...] in
+    target order (within a target in the order tag, flat+label, flat+nonzero, exposure)."""
+    out = []
+    targets = ins["targets"]
+    if not any("segment" in t for t in targets):
+        return out  # unsegmented scenario: v1.2 rules apply, not this function's concern
+    for t in targets:
+        d = t["decision_date"]
+        if "segment" not in t:
+            out.append(("SEGMENT_TAG_MISSING", d))
+            continue
+        tag, w = t["segment"], list(t["weights"].values())
+        gross, net = sum(abs(x) for x in w), sum(w)
+        if tag == FLAT_TAG:
+            if t.get("portfolio_label") is not None:
+                out.append(("FLAT_SEGMENT_CARRIES_LABEL", d))
+            elif any(x != 0 for x in w):
+                out.append(("FLAT_SEGMENT_NONZERO_TARGET", d))
+        elif tag in LABEL_EXPOSURE:
+            if t.get("portfolio_label") not in (None, tag):
+                out.append(("SEGMENT_LABEL_CONFLICT", d))
+                continue
+            rg, rn = LABEL_EXPOSURE[tag]
+            if gross != rg or net != rn:
+                out.append(("PORTFOLIO_LABEL_EXPOSURE_MISMATCH", d))
+        else:
+            out.append(("SEGMENT_TAG_UNKNOWN", d))
+    if len({t["segment"] for t in targets if t.get("segment") in LABEL_EXPOSURE}) > 1:
+        out.append(("SEGMENT_LABEL_MIXED", None))
+    return out
+
+
+def _verify_header_v13(doc, path):
+    check(doc["schema_version"] == 1, "schema_version")
+    for k in ("scenario", "description", "guide_refs", "conventions_used", "inputs", "expected"):
+        check(k in doc, f"missing top-level key {k}")
+    check(doc["scenario"] == os.path.basename(path)[:-5], "scenario must equal the file name")
+    check(doc["conventions_version"] == "1.3-DRAFT", "conventions_version")
+    check_dates(doc)
+    counter = [0]
+    walk_pairs(doc["expected"], "expected", counter)
+    return counter[0]
+
+
+def verify_segments_doc(doc):
+    """Segment reporting (C24-C27): recompute the segment plan from the inputs and compare every
+    close event's segment_series, the segment records and the continuity identity."""
+    ins, exp = doc["inputs"], doc["expected"]
+    check(segment_violations(ins) == [], f"segment rule violated: {segment_violations(ins)}")
+    check(all("segment" in t for t in ins["targets"]), "segmented scenario: every target is tagged")
+    check("portfolio_label" not in ins, "fixtures do not use the scenario-level label (U15)")
+    prov = ins.get("borrow_data_provenance")
+    sdates = [s["date"] for s in ins["sessions"]]
+    targets = ins["targets"]
+    exec_ti = {sdates[sdates.index(t["decision_date"]) + 1]: i for i, t in enumerate(targets)}
+    seg_id, tags = [], []
+    for t in targets:
+        if not tags or tags[-1] != t["segment"]:
+            tags.append(t["segment"])  # maximal runs of equal tags are ONE segment (C27)
+        seg_id.append(len(tags))
+    events = exp["events"]
+    closes = {e["session"]: e for e in events if e["type"] == "close"}
+    execs = {e["session"]: e for e in events if e["type"] == "execution"}
+    prev_eq = val(events[0]["equity"])
+    first_equity = prev_eq
+    cur, seg, order, exp_obs, shares_at = None, {}, [], {}, {}
+    for s in sdates:
+        c = closes[s]
+        path = f"segment_series[{s}]"
+        e_close, borrow = val(c["equity"]), val(c["borrow_accrual"])
+        shorts = any(val(p["shares"]) < 0 for p in c["positions"].values())
+        owner_before, e_pre, costs = cur, None, ZERO
+        if s in exec_ti:
+            ti, ex = exec_ti[s], execs[s]
+            tag, w = targets[ti]["segment"], targets[ti]["weights"]
+            gross, net = sum(abs(x) for x in w.values()), sum(w.values())
+            chk = ex["target_exposure_check"]
+            check(ex["segment_tag_of_target"] == tag and chk["tag"] == tag, f"{path}: tag echo")
+            check(
+                val(chk["target_gross"]) == gross and val(chk["target_net"]) == net,
+                f"{path}: target gross/net must be recomputed from the weights",
+            )
+            if tag == FLAT_TAG:
+                check(chk["required_gross"] is None and gross == 0 and net == 0, f"{path}: flat")
+            else:
+                rg, rn = LABEL_EXPOSURE[tag]
+                check(
+                    chk["required_gross"] == rg and chk["required_net"] == rn,
+                    f"{path}: D52 requirement echo",
+                )
+                check(gross == rg and net == rn, f"{path}: D52 strict check at every target")
+            e_pre, costs = val(ex["pre_trade"]["equity"]), val(ex["costs"])
+            sid = seg_id[ti]
+            if sid not in seg:
+                seg[sid] = {
+                    "tag": tag,
+                    "by": targets[ti]["decision_date"],
+                    "at": s,
+                    "start": e_pre,
+                    "closes": [],
+                    "costs": [],
+                    "borrow": [],
+                    "short": False,
+                }
+                order.append(sid)
+            seg[sid]["costs"].append(costs)
+            cur = sid
+        if cur is None:
+            check(
+                c["segment_series"] is None and c["segment_series_reason"] == "pre_first_execution",
+                f"{path}: before the first execution there is no segment",
+            )
+            check(e_close == prev_eq, f"{path}: cash-only account must not change equity")
+            exp_obs[s] = None
+            prev_eq = e_close
+            continue
+        seg[cur]["closes"].append(s)
+        seg[cur]["borrow"].append(borrow)
+        seg[cur]["short"] = seg[cur]["short"] or shorts
+        shares_at[s] = {a: val(p["shares"]) for a, p in c["positions"].items()}
+        obs, factor = [], Fraction(1)
+        if e_pre is not None:
+            if owner_before is None:
+                u = c["unowned_pre_open_leg"]
+                check(
+                    u["reason"] == "pre_first_execution" and e_pre == prev_eq,
+                    f"{path}: unowned leg",
+                )
+                check(val(u["return"]) == 0, f"{path}: unowned pre-open leg is a cash-only zero")
+            else:
+                obs.append(
+                    {"sid": owner_before, "leg": "prior_close_to_open", "a": prev_eq, "b": e_pre}
+                )
+            obs.append(
+                {
+                    "sid": cur,
+                    "leg": "open_to_close",
+                    "a": e_pre,
+                    "b": e_close,
+                    "costs": costs,
+                    "borrow": borrow,
+                }
+            )
+        else:
+            check(
+                "unowned_pre_open_leg" not in c, f"{path}: unowned leg only at the first execution"
+            )
+            obs.append(
+                {
+                    "sid": cur,
+                    "leg": "prior_close_to_close",
+                    "a": prev_eq,
+                    "b": e_close,
+                    "costs": ZERO,
+                    "borrow": borrow,
+                }
+            )
+        for o_ in obs:
+            factor *= o_["b"] / o_["a"]
+        check(
+            factor == 1 + val(c["period_return"]),
+            f"{path}: the legs must chain to the session return of the continuous account",
+        )
+        exp_obs[s] = obs
+        prev_eq = e_close
+    # finalise segments
+    final_equity = prev_eq
+    for k, sid in enumerate(order):
+        sg = seg[sid]
+        sg["end"] = seg[order[k + 1]]["start"] if k + 1 < len(order) else final_equity
+        sg["closed_at"] = seg[order[k + 1]]["at"] if k + 1 < len(order) else None
+        lab = ([] if sg["tag"] == FLAT_TAG else [sg["tag"]]) + (
+            ["cost_scenario"] if sg["short"] and prov is None else []
+        )
+        sg["labels"] = sorted(lab)
+    # flat segments: cash only, no borrow, never labelled, exit costs only
+    for sid in order:
+        sg = seg[sid]
+        if sg["tag"] != FLAT_TAG:
+            continue
+        check(not sg["short"] and sg["labels"] == [], f"flat segment {sid}: no short, no label")
+        check(all(x == 0 for x in sg["borrow"]), f"flat segment {sid}: borrow must stop")
+        for s in sg["closes"]:
+            check(all(v == 0 for v in shares_at[s].values()), f"flat segment {sid}: holds {s}")
+    # observations against the events
+    for s in sdates:
+        if exp_obs[s] is None:
+            continue
+        got = closes[s]["segment_series"]["observations"]
+        want = exp_obs[s]
+        check(len(got) == len(want), f"segment_series[{s}]: observation count")
+        for g, w in zip(got, want, strict=True):
+            sg = seg[w["sid"]]
+            pth = f"segment_series[{s}].{w['leg']}"
+            check(
+                g["segment_id"] == w["sid"] and g["tag"] == sg["tag"] and g["leg"] == w["leg"],
+                f"{pth}: owner/leg",
+            )
+            check(g["labels"] == sg["labels"], f"{pth}: labels {g['labels']} != {sg['labels']}")
+            check(
+                val(g["start_equity"]) == w["a"] and val(g["end_equity"]) == w["b"],
+                f"{pth}: equities",
+            )
+            check(val(g["return"]) == w["b"] / w["a"] - 1, f"{pth}: return")
+            check(
+                val(g["cumulative_return_in_segment"]) == w["b"] / sg["start"] - 1,
+                f"{pth}: cumulative return in segment",
+            )
+            if "costs" in w:
+                check(
+                    val(g["costs_charged_at_open"]) == w["costs"]
+                    and val(g["borrow_accrued_at_close"]) == w["borrow"],
+                    f"{pth}: costs/borrow of the leg",
+                )
+            if sg["tag"] == FLAT_TAG:
+                if w["leg"] == "open_to_close" and sg["at"] == s:
+                    check(
+                        val(g["return"]) == -w["costs"] / w["a"],
+                        f"{pth}: first flat observation = minus exit costs / pre-trade equity",
+                    )
+                else:
+                    check(val(g["return"]) == 0, f"{pth}: later flat observations are zero")
+    # segment records
+    recs = exp["segments"]
+    check(len(recs) == len(order), "segments: count")
+    for r_, sid in zip(recs, order, strict=True):
+        sg = seg[sid]
+        p = f"segments[{sid}]"
+        check(r_["segment_id"] == sid and r_["tag"] == sg["tag"], f"{p}: id/tag")
+        check(r_["labels"] == sg["labels"], f"{p}: labels {r_['labels']} != {sg['labels']}")
+        check(
+            r_["opened_by_decision_date"] == sg["by"]
+            and r_["opened_at_session_open"] == sg["at"]
+            and r_["closed_at_open_of_session"] == sg["closed_at"]
+            and r_["close_sessions"] == sg["closes"],
+            f"{p}: boundaries (open of own execution session to open of the next one)",
+        )
+        check(
+            val(r_["start_equity"]) == sg["start"] and val(r_["end_equity"]) == sg["end"],
+            f"{p}: equity",
+        )
+        check(val(r_["return"]) == sg["end"] / sg["start"] - 1, f"{p}: return")
+        check(val(r_["costs_total"]) == sum(sg["costs"], ZERO), f"{p}: costs_total")
+        check(val(r_["borrow_total"]) == sum(sg["borrow"], ZERO), f"{p}: borrow_total")
+        check(r_["short_held_at_a_close"] == sg["short"], f"{p}: short_held_at_a_close")
+    chain = Fraction(1)
+    for sid in order:
+        chain *= seg[sid]["end"] / seg[sid]["start"]
+    cont = exp["account_continuity"]
+    check(
+        val(cont["first_segment_start_equity"]) == first_equity
+        and val(cont["final_equity"]) == final_equity
+        and val(cont["account_return_from_equities"]) == final_equity / first_equity - 1
+        and val(cont["account_return_from_segment_chain"]) == chain - 1
+        and chain == final_equity / first_equity,
+        "continuity: the chain of segment returns must equal the account return",
+    )
+    check(
+        sum((c_ for sid in order for c_ in seg[sid]["costs"]), ZERO)
+        == sum((val(e["costs"]) for e in events if e["type"] == "execution"), ZERO),
+        "every execution cost belongs to exactly one segment",
+    )
+
+
+def verify_regression_doc(doc, path):
+    """A scenario WITHOUT segment tags must reproduce the existing outputs exactly.
+
+    Same inputs and expected values as the fixture it reuses, no segment machinery in the output."""
+    base_path = os.path.join(os.path.dirname(os.path.abspath(path)), doc["regression_of"] + ".yaml")
+    with open(base_path) as f:
+        base = yaml.load(f, Loader=Loader)  # noqa: S506 - Loader subclasses SafeLoader
+    check(
+        doc["inputs"] == base["inputs"],
+        "regression: inputs must be identical to the reused fixture",
+    )
+    check(
+        doc["expected"] == base["expected"], "regression: expected must be identical (v1.x output)"
+    )
+    check(doc.get("labels", []) == base.get("labels", []), "regression: labels must be identical")
+    check(
+        not any("segment" in t or "portfolio_label" in t for t in doc["inputs"]["targets"]),
+        "regression: no target may carry a segment tag",
+    )
+    check(segment_violations(doc["inputs"]) == [], "regression: v1.3 validation is not engaged")
+    text = json_like(doc["expected"])
+    check("segment" not in text, "regression: no segment keys in the v1.x output")
+
+
+def json_like(obj):
+    if isinstance(obj, dict):
+        return " ".join(str(k) + " " + json_like(v) for k, v in obj.items())
+    if isinstance(obj, list):
+        return " ".join(json_like(v) for v in obj)
+    return str(obj)
+
+
+def verify_rejected_v13(doc, path):
+    exp, ins = doc["expected"], doc["inputs"]
+    check(exp["outcome"] == "rejected" and exp["events"] == [], "rejected run emits no event")
+    check(exp.get("rejected_before_any_event") is True, "rejected_before_any_event")
+    check(doc.get("labels", []) == [], "a rejected run carries no labels")
+    code, trig = exp["error_code"], exp["rejection_trigger"]
+    viol = segment_violations(ins)
+    check(
+        viol == [(code, trig["decision_date"])],
+        f"exactly the stated violation must occur (found {viol}, stated {code})",
+    )
+    sdates = [s["date"] for s in ins["sessions"]]
+    for t in ins["targets"]:
+        check(
+            sdates.index(t["decision_date"]) + 1 < len(sdates),
+            "every decision date has a later session (the rejection is about the tags)",
+        )
+    t = next(x for x in ins["targets"] if x["decision_date"] == trig["decision_date"])
+    check(trig["segment"] == t["segment"], "trigger segment echo")
+    check(trig["decision_date"] in exp["error_message_must_contain"], "message must name the date")
+    w = list(t["weights"].values())
+    if code == "PORTFOLIO_LABEL_EXPOSURE_MISMATCH":
+        rg, rn = LABEL_EXPOSURE[t["segment"]]
+        check(val(trig["target_gross"]) == sum(abs(x) for x in w), "trigger gross")
+        check(val(trig["target_net"]) == sum(w), "trigger net")
+        check(trig["required_gross"] == rg and trig["required_net"] == rn, "trigger requirement")
+        check(sum(w) != rn, "this fixture isolates the net != 0 violation")
+        check(sum(abs(x) for x in w) == rg, "gross is correct, only net is wrong")
+        earlier = [x for x in ins["targets"] if x["decision_date"] < trig["decision_date"]]
+        check(
+            any(x["segment"] == t["segment"] for x in earlier),
+            "the violating target is a re-entry: an earlier target of the same label was valid",
+        )
+        check(
+            any(x["segment"] == FLAT_TAG for x in earlier), "a flat segment precedes the violation"
+        )
+    elif code == "FLAT_SEGMENT_NONZERO_TARGET":
+        check(t["segment"] == FLAT_TAG, "flat trigger")
+        nz = sorted(a for a, x in t["weights"].items() if x != 0)
+        check(trig["nonzero_assets"] == nz and nz != [], "trigger non-zero assets")
+    elif code == "FLAT_SEGMENT_CARRIES_LABEL":
+        check(t["segment"] == FLAT_TAG and all(x == 0 for x in w), "flat all-zero target")
+        check(
+            trig["carried_label"] == t["portfolio_label"] and t["portfolio_label"], "carried label"
+        )
+    else:
+        raise FixtureError(f"unknown v1.3 error_code {code}")
+
+
+_verify_file_v1 = verify_file
+
+
+def verify_file(path):  # deliberate re-binding: v1.3 files get extra checks
+    with open(path) as f:
+        doc = yaml.load(f, Loader=Loader)  # noqa: S506 - Loader subclasses SafeLoader
+    if doc.get("conventions_version") != "1.3-DRAFT":
+        return _verify_file_v1(path)
+    if doc["expected"]["outcome"] == "rejected":
+        n = _verify_header_v13(doc, path)
+        verify_rejected_v13(doc, path)
+        return n
+    n = _verify_file_v1(path)  # all v1.x structural checks, unchanged
+    if "regression_of" in doc:
+        verify_regression_doc(doc, path)
+    else:
+        verify_segments_doc(doc)
+    return n
+
+
 def write(text):
     sys.stdout.write(text + "\n")
 

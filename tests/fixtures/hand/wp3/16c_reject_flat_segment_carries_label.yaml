@@ -1,0 +1,73 @@
+# WP3 v1.3 hand-calculated fixture (D69 segment tags). Generated once by the fixture author; do not edit values by hand.
+# Fictional securities and fictional prices. Dates are real 2024 NYSE sessions.
+# Schema: tests/fixtures/hand/wp3/SCHEMA.md (section 9)   Conventions: specs/wp3_conventions.md (v1.3 amendment, DRAFT)
+# Each computed quantity is {value, derivation}; the derivation is '<arithmetic> = <value>' with
+# [bracketed] labels naming the earlier quantity each number came from.
+schema_version: 1
+scenario: "16c_reject_flat_segment_carries_label"
+conventions_version: "1.3-DRAFT"
+description: "A flat segment carrying a portfolio label: decision 2024-02-02 is tagged FLAT_UNAVAILABLE with an all-zero target, but the target also declares portfolio_label FUNDED_RESEARCH_PORTFOLIO. D69: a flat period is never relabelled. Rejection code FLAT_SEGMENT_CARRIES_LABEL (proposed name), whole-run rejection before any event."
+guide_refs: ["G p.8", "G p.9", "G p.12"]
+conventions_used: ["C24", "C25"]
+inputs:
+  currency: "USD"
+  starting_cash: 1000
+  cost_rate: {fee: 0.0005, half_spread: 0.0002, slippage: 0.0003, total: 0.001}
+  borrow_rate_daily: 0.0002
+  borrow_data_provenance: "FIXTURE_DECLARED_HISTORICAL_BORROW_FEED_V1"
+  cash_rate_daily: 0
+  assets:
+    - {id: "SEC_A", price_basis: "raw"}
+    - {id: "SEC_B", price_basis: "raw"}
+  sessions:
+    - date: "2024-01-31"
+      quotes:
+        SEC_A: {open: 100, close: 100}
+        SEC_B: {open: 50, close: 50}
+    - date: "2024-02-01"
+      quotes:
+        SEC_A: {open: 100, close: 110}
+        SEC_B: {open: 50, close: 45}
+    - date: "2024-02-02"
+      quotes:
+        SEC_A: {open: 112, close: 121}
+        SEC_B: {open: 44, close: 49}
+    - date: "2024-02-05"
+      quotes:
+        SEC_A: {open: 125, close: 130}
+        SEC_B: {open: 40, close: 42}
+    - date: "2024-02-06"
+      quotes:
+        SEC_A: {open: 128, close: 120}
+        SEC_B: {open: 44, close: 50}
+    - date: "2024-02-07"
+      quotes:
+        SEC_A: {open: 140, close: 145}
+        SEC_B: {open: 46, close: 47}
+  dividends: []
+  splits: []
+  terminal_events: []
+  targets:
+    - decision_date: "2024-01-31"
+      segment: "FUNDED_RESEARCH_PORTFOLIO"
+      weights: {SEC_A: 0.5, SEC_B: -0.5}
+    - decision_date: "2024-02-02"
+      segment: "FLAT_UNAVAILABLE"
+      portfolio_label: "FUNDED_RESEARCH_PORTFOLIO"
+      weights: {SEC_A: 0, SEC_B: 0}
+    - decision_date: "2024-02-05"
+      segment: "FUNDED_RESEARCH_PORTFOLIO"
+      weights: {SEC_A: 0.5, SEC_B: -0.5}
+  fill_overrides: []
+expected:
+  tolerance_abs: 0.0000000001
+  outcome: "rejected"
+  error_code: "FLAT_SEGMENT_CARRIES_LABEL"
+  error_message_must_contain: ["2024-02-02", "FLAT_UNAVAILABLE", "label"]
+  rejected_before_any_event: true
+  rejection_trigger:
+    decision_date: "2024-02-02"
+    segment: "FLAT_UNAVAILABLE"
+    carried_label: "FUNDED_RESEARCH_PORTFOLIO"
+    note: "The flat target is all-zero and tagged FLAT_UNAVAILABLE, but also carries portfolio_label FUNDED_RESEARCH_PORTFOLIO. A flat period is never relabelled (D63, D69), so the whole run is rejected (events: [])."
+  events: []

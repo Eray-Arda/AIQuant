@@ -194,3 +194,43 @@ The `diagnostic_only` number of fixture 14 (shares that would have been held) is
 event, equity = cash + market values, costs = rate x traded notional, post-trade equity = pre-trade equity - costs, split leaves equity unchanged, dividend = entitled shares x amount, ledger
 identity residual 0, period return, input coverage by events, 2024 NYSE session dates, the v1.1 label rule and its order derived from the inputs and the close events, and the `rejection_trigger` of 14 and 14b against the inputs). It exits non-zero on any failure. `sha256sum -c MANIFEST.sha256` (run inside this directory)
 detects accidental edits.
+
+## 9. v1.3 segment extension (DRAFT; decision D69, conventions C24 to C27)
+
+Files: `15_segment_flat_unavailable`, `15b_segment_spread_borrow_flat` (ok), `16a_reject_labelled_segment_net_nonzero`, `16b_reject_flat_segment_nonzero_target`, `16c_reject_flat_segment_carries_label` (rejected),
+`17_regression_unsegmented_reuses_09` (regression). Sections 1 to 8 apply unchanged (same event types, node form, derivations, tolerance, verifier checks). The additions below only appear in files
+that carry the top-level key `conventions_version: "1.3-DRAFT"`; the 18 earlier files have no such key and are verified exactly as before.
+
+### 9.1 Input additions
+- `targets[].segment`: `FUNDED_RESEARCH_PORTFOLIO` | `ECONOMIC_FACTOR_SPREAD` | `FLAT_UNAVAILABLE`. A file is segmented iff some target has it (then all targets do).
+- `targets[].portfolio_label` (optional): only used by 16c to put a label on a flat target (rejection `FLAT_SEGMENT_CARRIES_LABEL`).
+- Segmented files do not set the scenario-level `inputs.portfolio_label` (U15). A flat target lists every asset with weight 0.
+- Top-level `labels` of a segmented `ok` file is the ACCOUNT-level label list (U20): `cost_scenario` iff some close holds a short and no `borrow_data_provenance` is declared, never a portfolio label.
+
+### 9.2 `ok` segmented files (15, 15b): extra keys
+- `execution` event: `segment_tag_of_target` and `target_exposure_check` `{tag, required_gross (null for flat), required_net, target_gross, target_net}` (the D52 check per target, recomputed by the verifier from the weights); `exposure` is given for every execution, flat ones included (0 and 0).
+- `close` event: `segment_series` is `null` with `segment_series_reason: "pre_first_execution"` before the first execution; otherwise `{observations: [...]}` with one or two observations in time order, each
+  `{segment_id, tag, labels, leg, start_equity, end_equity, return, cumulative_return_in_segment}` (nodes), and on the `open_to_close` / `prior_close_to_close` leg also `costs_charged_at_open`, `borrow_accrued_at_close`.
+  `leg` is `prior_close_to_open` (belongs to the segment in force before the execution), `open_to_close` (the segment whose target is executed; base is the pre-trade equity `E_pre` before costs) or `prior_close_to_close`.
+  The close of the first execution session also has `unowned_pre_open_leg` (`reason`, `start_equity`, `end_equity`, `return` = 0). `labels` of an observation is the final label list of its segment.
+- `expected.segments`: list in segment order, each `{segment_id, tag, labels, opened_by_decision_date, opened_at_session_open, closed_at_open_of_session (null for the last), close_sessions, start_equity, end_equity, return, costs_total, borrow_total, short_held_at_a_close}`.
+- `expected.account_continuity`: `{first_segment_start_equity, final_equity, account_return_from_equities, account_return_from_segment_chain}`; the last two must be equal.
+- Verifier checks (new, in `verify_derivations.py`): `segment_violations(inputs) == []`; the plan (maximal runs of equal tags; boundary at the opening execution) is recomputed from the inputs; every leg's equities come from the close and execution events; legs chain to `1 + period_return`;
+  cumulative returns; labels per segment (C27 rule 7); flat segments hold zero shares at every close, have borrow 0, labels `[]`, first observation `= -costs / E_pre` and later observations exactly 0; segment records; continuity.
+
+### 9.3 `rejected` segmented files (16a, 16b, 16c)
+Same form as section 5 (`events: []`, `rejected_before_any_event: true`) with `rejection_trigger: {decision_date, segment, ...}` plus the rule-specific fields (16a `required_gross`, `required_net`, `target_gross`, `target_net`; 16b `nonzero_assets`; 16c `carried_label`).
+The verifier requires that `segment_violations(inputs)` returns exactly the stated `(error_code, decision_date)` and nothing else, and for 16a that gross is correct while only net is wrong and that the violating target is a re-entry after a flat segment.
+
+### 9.4 `17_regression_unsegmented_reuses_09`
+Inputs and `expected` are identical to those of `09_funded_long_short` (the verifier loads 09 and asserts equality of `inputs`, `expected` and `labels`); the file adds only `conventions_version` and `regression_of`. No target has `segment`, and the output has no segment keys.
+
+### 9.5 Index
+| file | shows | main conventions |
+|---|---|---|
+| `15_segment_flat_unavailable` | funded +0.5/-0.5 (two consecutive targets = one segment) -> FLAT_UNAVAILABLE (exit at next open with 10 bp, borrow rate with declared provenance) -> labelled re-entry; account labels `[]` | C24-C27, C14 |
+| `15b_segment_spread_borrow_flat` | economic spread +1/-1 with short borrow at 0.0004 per session, no provenance (`cost_scenario`) -> flat (borrow stops) -> re-entry | C24-C27, C15, C17 |
+| `16a_reject_labelled_segment_net_nonzero` | re-entry target FUNDED with gross 1, net 0.2: `PORTFOLIO_LABEL_EXPOSURE_MISMATCH` | C25 rule 6, D52 |
+| `16b_reject_flat_segment_nonzero_target` | FLAT_UNAVAILABLE target with SEC_A 0.1: `FLAT_SEGMENT_NONZERO_TARGET` | C25 rule 4 |
+| `16c_reject_flat_segment_carries_label` | FLAT_UNAVAILABLE target carrying `portfolio_label`: `FLAT_SEGMENT_CARRIES_LABEL` | C25 rule 3 |
+| `17_regression_unsegmented_reuses_09` | no segment tags: v1.x output reproduced exactly (inputs and expected of fixture 09) | C24 |

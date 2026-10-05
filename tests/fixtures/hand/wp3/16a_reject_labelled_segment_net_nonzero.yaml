@@ -1,0 +1,75 @@
+# WP3 v1.3 hand-calculated fixture (D69 segment tags). Generated once by the fixture author; do not edit values by hand.
+# Fictional securities and fictional prices. Dates are real 2024 NYSE sessions.
+# Schema: tests/fixtures/hand/wp3/SCHEMA.md (section 9)   Conventions: specs/wp3_conventions.md (v1.3 amendment, DRAFT)
+# Each computed quantity is {value, derivation}; the derivation is '<arithmetic> = <value>' with
+# [bracketed] labels naming the earlier quantity each number came from.
+schema_version: 1
+scenario: "16a_reject_labelled_segment_net_nonzero"
+conventions_version: "1.3-DRAFT"
+description: "A labelled segment target violating D52: the third target (decision 2024-02-05, tag FUNDED_RESEARCH_PORTFOLIO, SEC_A +0.6, SEC_B -0.4) has gross exposure 1 but net exposure 0.2 instead of 0. Rejection code PORTFOLIO_LABEL_EXPOSURE_MISMATCH (the existing D52 code), whole-run rejection before any event, no partial run and no relabelling of the target."
+guide_refs: ["G p.8", "G p.9", "G p.12"]
+conventions_used: ["C14", "C24", "C25"]
+inputs:
+  currency: "USD"
+  starting_cash: 1000
+  cost_rate: {fee: 0.0005, half_spread: 0.0002, slippage: 0.0003, total: 0.001}
+  borrow_rate_daily: 0.0002
+  borrow_data_provenance: "FIXTURE_DECLARED_HISTORICAL_BORROW_FEED_V1"
+  cash_rate_daily: 0
+  assets:
+    - {id: "SEC_A", price_basis: "raw"}
+    - {id: "SEC_B", price_basis: "raw"}
+  sessions:
+    - date: "2024-01-31"
+      quotes:
+        SEC_A: {open: 100, close: 100}
+        SEC_B: {open: 50, close: 50}
+    - date: "2024-02-01"
+      quotes:
+        SEC_A: {open: 100, close: 110}
+        SEC_B: {open: 50, close: 45}
+    - date: "2024-02-02"
+      quotes:
+        SEC_A: {open: 112, close: 121}
+        SEC_B: {open: 44, close: 49}
+    - date: "2024-02-05"
+      quotes:
+        SEC_A: {open: 125, close: 130}
+        SEC_B: {open: 40, close: 42}
+    - date: "2024-02-06"
+      quotes:
+        SEC_A: {open: 128, close: 120}
+        SEC_B: {open: 44, close: 50}
+    - date: "2024-02-07"
+      quotes:
+        SEC_A: {open: 140, close: 145}
+        SEC_B: {open: 46, close: 47}
+  dividends: []
+  splits: []
+  terminal_events: []
+  targets:
+    - decision_date: "2024-01-31"
+      segment: "FUNDED_RESEARCH_PORTFOLIO"
+      weights: {SEC_A: 0.5, SEC_B: -0.5}
+    - decision_date: "2024-02-02"
+      segment: "FLAT_UNAVAILABLE"
+      weights: {SEC_A: 0, SEC_B: 0}
+    - decision_date: "2024-02-05"
+      segment: "FUNDED_RESEARCH_PORTFOLIO"
+      weights: {SEC_A: 0.6, SEC_B: -0.4}
+  fill_overrides: []
+expected:
+  tolerance_abs: 0.0000000001
+  outcome: "rejected"
+  error_code: "PORTFOLIO_LABEL_EXPOSURE_MISMATCH"
+  error_message_must_contain: ["2024-02-05", "net"]
+  rejected_before_any_event: true
+  rejection_trigger:
+    decision_date: "2024-02-05"
+    segment: "FUNDED_RESEARCH_PORTFOLIO"
+    required_gross: 1
+    required_net: 0
+    target_gross: {value: 1, derivation: "abs(0.6 [wt_SEC_A]) + abs((-0.4) [wt_SEC_B]) = 1"}
+    target_net: {value: 0.2, derivation: "0.6 [wt_SEC_A] + (-0.4) [wt_SEC_B] = 0.2"}
+    note: "The re-entry target after the flat segment is tagged FUNDED_RESEARCH_PORTFOLIO but has gross 1 and net 0.2. The strict D52 check applies to EVERY labelled target, not only the first, so the whole run is rejected (events: []). The first labelled target (+0.5/-0.5) and the flat target (all zero) are valid."
+  events: []
