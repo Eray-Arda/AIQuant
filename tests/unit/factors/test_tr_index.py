@@ -15,6 +15,8 @@ from aiquant.factors.months import month_end_session, month_ordinal
 from aiquant.factors.tr_index import (
     MissingMonth,
     MonthEndObservation,
+    PriceBasis,
+    VendorVerification,
     build_month_end_tr_index,
 )
 from aiquant.storage.reasons import MissingReason
@@ -37,7 +39,7 @@ def obs(
 
 
 def build(observations: list[Any], **kwargs: Any) -> dict[int, Any]:
-    kwargs.setdefault("price_basis", "split_adjusted")
+    kwargs.setdefault("price_basis", PriceBasis.SPLIT_ADJUSTED)
     kwargs.setdefault("base_level", Fraction(100))
     return build_month_end_tr_index("T", observations, **kwargs)
 
@@ -74,14 +76,17 @@ def test_unadjusted_series_across_a_split_gives_the_trap_return() -> None:
     assert index[BASE + 1] / index[BASE] - 1 == F(-9, 20)
 
 
-@pytest.mark.parametrize("basis", ["dividend_adjusted", "vendor_total_return", "total_return"])
-def test_dividend_with_non_split_adjusted_series_is_rejected(basis: str) -> None:
+VERIFIED = VendorVerification("WP4-report-vendor-tr-methodology-check")
+
+
+@pytest.mark.parametrize("basis", [PriceBasis.DIVIDEND_ADJUSTED, PriceBasis.VENDOR_TOTAL_RETURN])
+def test_dividend_with_non_split_adjusted_series_is_rejected(basis: PriceBasis) -> None:
     """A series that already contains the dividend must not get it again ([G p.8], WP3 guard)."""
     with pytest.raises(DoubleCountedDividendError) as caught:
         build(
             [obs(0, F(50)), obs(1, F(51), dividends=(F(1),))],
             price_basis=basis,
-            vendor_methodology_verified=True,
+            vendor_verification=VERIFIED,
         )
     assert caught.value.code == "DOUBLE_COUNTED_DIVIDEND"
     assert "dividend" in str(caught.value)
@@ -91,7 +96,7 @@ def test_dividend_with_non_split_adjusted_series_is_rejected(basis: str) -> None
 def test_raw_series_with_a_dividend_is_unsupported_not_double_counted() -> None:
     """B13: a raw series is not split-neutral across a split, so it is not a builder input."""
     with pytest.raises(FactorError) as caught:
-        build([obs(0, F(50)), obs(1, F(51), dividends=(F(1),))], price_basis="raw")
+        build([obs(0, F(50)), obs(1, F(51), dividends=(F(1),))], price_basis=PriceBasis.RAW)
     assert caught.value.code is FactorErrorCode.UNSUPPORTED_PRICE_BASIS
 
 
@@ -99,30 +104,67 @@ def test_dividend_on_a_missing_close_month_still_triggers_the_guard() -> None:
     with pytest.raises(DoubleCountedDividendError):
         build(
             [obs(0, F(50)), obs(1, reason=MissingReason.NO_TRADE, dividends=(F(1),))],
-            price_basis="dividend_adjusted",
+            price_basis=PriceBasis.DIVIDEND_ADJUSTED,
         )
 
 
 def test_verified_vendor_total_return_series_is_used_alone() -> None:
     index = build(
         [obs(0, F(100)), obs(1, F(104))],
-        price_basis="vendor_total_return",
-        vendor_methodology_verified=True,
+        price_basis=PriceBasis.VENDOR_TOTAL_RETURN,
+        vendor_verification=VERIFIED,
     )
     assert index[BASE + 1] / index[BASE] - 1 == F(1, 25)
 
 
 def test_unverified_vendor_series_is_refused() -> None:
     with pytest.raises(FactorError) as caught:
-        build([obs(0, F(100)), obs(1, F(104))], price_basis="vendor_total_return")
+        build([obs(0, F(100)), obs(1, F(104))], price_basis=PriceBasis.VENDOR_TOTAL_RETURN)
     assert caught.value.code is FactorErrorCode.UNVERIFIED_VENDOR_SERIES
 
 
-@pytest.mark.parametrize("basis", ["raw", "dividend_adjusted", "mystery"])
-def test_other_bases_are_unsupported_without_dividends(basis: str) -> None:
+@pytest.mark.parametrize("basis", [PriceBasis.RAW, PriceBasis.DIVIDEND_ADJUSTED])
+def test_other_bases_are_unsupported_without_dividends(basis: PriceBasis) -> None:
     with pytest.raises(FactorError) as caught:
         build([obs(0, F(100)), obs(1, F(104))], price_basis=basis)
     assert caught.value.code is FactorErrorCode.UNSUPPORTED_PRICE_BASIS
+
+
+@pytest.mark.parametrize(
+    "basis", ["split_adjusted", "vendor_total_return", "raw", "dividend_adjusted", "mystery", None]
+)
+def test_a_free_string_is_never_a_price_basis(basis: Any) -> None:
+    """Review MINOR 2: the basis is typed; even a string that spells a member is refused."""
+    with pytest.raises(FactorError) as caught:
+        build([obs(0, F(100)), obs(1, F(104))], price_basis=basis)
+    assert caught.value.code is FactorErrorCode.UNSUPPORTED_PRICE_BASIS
+
+
+def test_price_basis_members_keep_the_accepted_spellings() -> None:
+    assert [m.value for m in PriceBasis] == [
+        "split_adjusted",
+        "vendor_total_return",
+        "raw",
+        "dividend_adjusted",
+    ]
+
+
+@pytest.mark.parametrize("evidence", ["", "   ", None, 7])
+def test_vendor_verification_needs_a_non_blank_evidence_reference(evidence: Any) -> None:
+    with pytest.raises(FactorError) as caught:
+        VendorVerification(evidence)
+    assert caught.value.code is FactorErrorCode.SCHEMA_ERROR
+
+
+@pytest.mark.parametrize("flag", [True, False, "verified", 1])
+def test_a_bare_flag_is_not_vendor_verification_evidence(flag: Any) -> None:
+    with pytest.raises(FactorError) as caught:
+        build(
+            [obs(0, F(100)), obs(1, F(104))],
+            price_basis=PriceBasis.VENDOR_TOTAL_RETURN,
+            vendor_verification=flag,
+        )
+    assert caught.value.code is FactorErrorCode.UNVERIFIED_VENDOR_SERIES
 
 
 def test_missing_month_is_kept_with_its_reason_and_the_chain_restarts() -> None:

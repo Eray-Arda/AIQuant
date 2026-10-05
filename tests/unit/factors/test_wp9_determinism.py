@@ -25,7 +25,12 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from aiquant.factors.portfolios import PortfolioLabel, form_rebalance, freeze_targets
+from aiquant.factors.portfolios import (
+    NO_WP8_SCREENS_SYNTHETIC_ONLY,
+    PortfolioLabel,
+    form_rebalance,
+    freeze_targets,
+)
 
 
 def _load_world() -> ModuleType:
@@ -112,13 +117,15 @@ def test_input_permutation_gives_the_identical_ranking_and_hash(seed: int, offse
 
 @settings(derandomize=True, deadline=None, max_examples=12)
 @given(seed=SEEDS)
-def test_input_permutation_invariance_on_the_float64_path(seed: int) -> None:
+def test_input_permutation_invariance_on_the_float64_statistics_path(seed: int) -> None:
+    """The float64 path (statistics only, D53) is also order independent: same signals."""
     ids, returns = W.make_returns(seed)
     histories = W.to_float(W.make_histories(seed, returns))
-    reference = W.form(histories, ids, F, floats=True)
+    reference = W.signal_stats(histories, ids, F)
     reordered_ids = list(reversed(ids))
-    permuted = W.form(_shuffled(histories, seed), reordered_ids, F, floats=True)
-    assert W.canonical_hash(permuted) == W.canonical_hash(reference)
+    permuted = W.signal_stats(_shuffled(histories, seed), reordered_ids, F)
+    assert permuted == reference
+    assert W.canonical_signals(permuted) == W.canonical_signals(reference)
 
 
 @PROPERTY
@@ -130,8 +137,10 @@ def test_signal_mapping_order_never_changes_the_rebalance_or_the_targets(seed: i
     names = list(signals)
     random.Random(f"signals-{seed}").shuffle(names)
     shuffled = {name: signals[name] for name in names}
-    a = form_rebalance(signals, universe_count=len(ids))
-    b = form_rebalance(shuffled, universe_count=len(ids))
+    a = form_rebalance(signals, universe_count=len(ids), pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY)
+    b = form_rebalance(
+        shuffled, universe_count=len(ids), pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
+    )
     assert a == b
     if a.available:
         for label in PortfolioLabel:
@@ -147,7 +156,11 @@ def test_all_equal_signals_are_ordered_by_id_whatever_the_input_order() -> None:
     for seed in range(5):
         order = list(names)
         random.Random(seed).shuffle(order)
-        outcome = form_rebalance(dict.fromkeys(order, Fraction(1, 3)), universe_count=120)
+        outcome = form_rebalance(
+            dict.fromkeys(order, Fraction(1, 3)),
+            universe_count=120,
+            pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+        )
         assert [r.id for r in outcome.ranking] == names
         assert outcome.winners == tuple(names[:24])
         assert outcome.losers == tuple(names[-24:])

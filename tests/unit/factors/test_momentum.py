@@ -23,6 +23,7 @@ from aiquant.factors.momentum import (
     signal_window,
 )
 from aiquant.factors.months import month_ordinal
+from aiquant.factors.portfolios import NO_WP8_SCREENS_SYNTHETIC_ONLY
 from aiquant.storage.reasons import MissingReason
 
 F = month_ordinal(2024, 1)  # formation month t-1 (close 2024-01-31); t = 2024-02
@@ -337,7 +338,9 @@ def _synthetic_universe(
 
 def test_full_pipeline_100_names_available() -> None:
     histories = _synthetic_universe(100)
-    formation = form_momentum_portfolio(histories, sorted(histories), F)
+    formation = form_momentum_portfolio(
+        histories, sorted(histories), F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
+    )
     assert formation.formation_session.isoformat() == "2024-01-31"
     assert formation.holding_month == F + 1
     assert formation.month_label() == "2024-02"
@@ -355,7 +358,9 @@ def test_full_pipeline_100_names_available() -> None:
 
 def test_full_pipeline_exclusions_reduce_eligibility_and_block_the_rebalance() -> None:
     histories = _synthetic_universe(101, {"S050": MissingReason.NO_TRADE})
-    formation = form_momentum_portfolio(histories, sorted(histories), F)
+    formation = form_momentum_portfolio(
+        histories, sorted(histories), F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
+    )
     assert formation.universe_count == 101
     assert formation.eligible_count == 100
     assert formation.fraction_excluded == fr(1, 101)
@@ -364,14 +369,16 @@ def test_full_pipeline_exclusions_reduce_eligibility_and_block_the_rebalance() -
     histories = _synthetic_universe(
         101, {"S050": MissingReason.NO_TRADE, "S051": MissingReason.OUTAGE}
     )
-    formation = form_momentum_portfolio(histories, sorted(histories), F)
+    formation = form_momentum_portfolio(
+        histories, sorted(histories), F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
+    )
     assert formation.eligible_count == 99
     assert not formation.rebalance.available
     assert formation.rebalance.winners is None  # the sample is not filled
 
 
 def test_empty_universe_has_undefined_fraction_not_zero() -> None:
-    formation = form_momentum_portfolio({}, [], F)
+    formation = form_momentum_portfolio({}, [], F, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY)
     assert formation.universe_count == 0
     assert formation.fraction_excluded is None
     assert not formation.rebalance.available
@@ -379,4 +386,6 @@ def test_empty_universe_has_undefined_fraction_not_zero() -> None:
 
 def test_pipeline_formation_outside_the_calendar_is_refused() -> None:
     with pytest.raises(CalendarBoundsError):
-        form_momentum_portfolio({}, [], month_ordinal(2027, 1))
+        form_momentum_portfolio(
+            {}, [], month_ordinal(2027, 1), pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
+        )

@@ -2,11 +2,12 @@
 
 Signals, eligibility, ranking and legs are computed on exact ``Fraction`` numbers (D53, D33): a tie
 between two names is a tie of exact numbers, never of float products that differ in the last bits.
-Vendor prices are stored as float64 (the vendor published a decimal string such as ``"10.2"``); the
-shortest decimal string that round-trips the float64 is that string, so ``Fraction(Decimal(repr(x)))``
-recovers the vendor's decimal exactly (``Fraction(10.2)`` would be the binary approximation, not
-``51/5``). Convert the vendor prices BEFORE any arithmetic (the TR builder, the signal): converting a
-float TR level that this code computed would only freeze its rounding error.
+Vendor prices are stored as float64 (the vendor published a decimal string such as ``"10.2"``);
+the shortest decimal string that round-trips the float64 is that string, so
+``Fraction(Decimal(repr(x)))`` recovers the vendor's decimal exactly (``Fraction(10.2)`` would be
+the binary approximation, not ``51/5``). Convert the vendor prices BEFORE any arithmetic (the TR
+builder, the signal): converting a float TR level that this code computed would only freeze its
+rounding error.
 
 The float64 path remains for statistics only (distributions, plots); it never chooses leg members:
 the production entry points (:func:`aiquant.factors.portfolios.rank_signals`,
@@ -48,7 +49,8 @@ def exact_from_vendor_float(value: float) -> Fraction:
     if not math.isfinite(plain):
         raise FactorError(
             FactorErrorCode.SCHEMA_ERROR,
-            f"vendor value {plain!r} is not finite; a missing value carries a reason code ([G p.7])",
+            f"vendor value {plain!r} is not finite; a missing value carries a reason code "
+            "([G p.7])",
         )
     return Fraction(Decimal(repr(plain)))
 

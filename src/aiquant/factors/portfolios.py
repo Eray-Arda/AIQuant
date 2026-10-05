@@ -24,9 +24,10 @@ Review fixes (``specs/wp9_design.md`` "Review fixes (D53-D55)"):
   float path cannot choose a leg member by construction. Convert vendor float64 prices with
   :func:`aiquant.factors.exact.exact_from_vendor_float` first.
 * D54, the WP8 gate is mandatory. :func:`form_rebalance` needs ``pre_excluded``: either the mapping
-  of WP8 screen failures ``{id: ExclusionRecord}`` (an empty mapping states "the screens were applied
-  and nothing failed") or the explicit, named :data:`NO_WP8_SCREENS_SYNTHETIC_ONLY`, which exists
-  only for synthetic tests and fixtures and is recorded in the outcome (``wp8_screens_applied``).
+  of WP8 screen failures ``{id: ExclusionRecord}`` (an empty mapping states "the screens were
+  applied and nothing failed") or the explicit, named :data:`NO_WP8_SCREENS_SYNTHETIC_ONLY`,
+  which exists only for synthetic tests and fixtures and is recorded in the outcome
+  (``wp8_screens_applied``).
   Screen failures count in ``U``, are never ranked and raise ``fraction_excluded``; the 100/20
   minimum applies to the per-factor eligible count (the ranked names, D59 U10).
 * D55, terminal events in the holding month. See :func:`holding_period_returns`.
@@ -43,6 +44,7 @@ from datetime import date
 from decimal import Decimal
 from enum import Enum, StrEnum
 from fractions import Fraction
+from itertools import pairwise
 from types import MappingProxyType
 from typing import Final, Generic
 
@@ -197,7 +199,7 @@ class ExclusionRecord:
                 f"reason {self.reason.value!r} (P-W4), got {failing!r}",
             )
         stages = [_ATTRIBUTION_STAGE[r] for r in failing]
-        if any(later <= earlier for earlier, later in zip(stages, stages[1:], strict=False)):
+        if any(later <= earlier for earlier, later in pairwise(stages)):
             raise FactorError(
                 FactorErrorCode.SCHEMA_ERROR,
                 "failing_reasons must follow the P-W4 order price, coverage, median with at most "
@@ -208,7 +210,8 @@ class ExclusionRecord:
         ):
             raise FactorError(
                 FactorErrorCode.SCHEMA_ERROR,
-                f"data_level_reason must be a [G p.7] MissingReason, got {self.data_level_reason!r}",
+                "data_level_reason must be a [G p.7] MissingReason, got "
+                f"{self.data_level_reason!r}",
             )
         object.__setattr__(self, "failing_reasons", tuple(failing))
 
@@ -536,7 +539,7 @@ def form_rebalance(
 
 
 def _like(like: N, value: Fraction) -> N:
-    """``value`` in the number kind of ``like`` (exact stays exact; float for the statistics path)."""
+    """``value`` in the number kind of ``like`` (exact stays exact; float for statistics)."""
     if isinstance(like, float):
         return float(value)
     return value
@@ -607,7 +610,7 @@ class LegReturns(Generic[N]):
     r_low: N
     #: ``R_high - R_low``: a spread (gross 2, ``ECONOMIC_FACTOR_SPREAD``), not an account return.
     economic_spread: N
-    #: ``0.5 (R_high - R_low)``: funded research portfolio before costs (``FUNDED_RESEARCH_PORTFOLIO``).
+    #: ``0.5 (R_high - R_low)``: funded research portfolio return before costs.
     funded_return: N
 
 
@@ -721,8 +724,9 @@ def holding_period_returns(
 
     ``returns`` holds ``r_(i,t) = TR_(i,t)/TR_(i,t-1) - 1``, close of month t-1 to close of month t,
     with no costs, no execution lag and no borrow ([G p.8]). ``R_high`` and ``R_low`` are the means
-    over the ``k`` winners and ``k`` losers ([G p.9]: equal weights, no clipping). The legs come from
-    the exact ``outcome`` (D53); the return values themselves may be exact or float64 (statistics).
+    over the ``k`` winners and ``k`` losers ([G p.9]: equal weights, no clipping). The legs come
+    from the exact ``outcome`` (D53); the return values themselves may be exact or float64
+    (statistics).
 
     Terminal events (D55). A leg name whose return is missing with the reason ``terminated`` (or
     absent) AND that has a caller-supplied :class:`TerminalEvent` is not dropped and not set to
@@ -784,7 +788,7 @@ def holding_period_returns(
                 FactorErrorCode.SCHEMA_ERROR,
                 f"a holding return is not finite ({value!r}); it is never averaged",
             )
-    used_events = {name: events[name] for name in terminal_names}
+    used_events: dict[str, TerminalEvent[N]] = {name: events[name] for name in terminal_names}
     common_kind(
         [*values.values(), *(e.start_close for e in used_events.values())], "holding returns"
     )
@@ -794,8 +798,8 @@ def holding_period_returns(
             path=ReturnPath.ACADEMIC_CLOSE_TO_CLOSE_GROSS,
             resolved=_leg_returns(values, win_ids, lose_ids, k),
         )
-    assert outcome.economic is not None
-    assert outcome.funded is not None
+    economic = outcome.weights_for(PortfolioLabel.ECONOMIC_FACTOR_SPREAD)
+    funded = outcome.weights_for(PortfolioLabel.FUNDED_RESEARCH_PORTFOLIO)
     scenarios: list[TerminalScenario[N]] = []
     for fraction in TERMINAL_RECOVERY_FRACTIONS:
         assumed = {name: used_events[name].holding_return(fraction) for name in terminal_names}
@@ -810,8 +814,8 @@ def holding_period_returns(
         TerminalExposure(
             security_id=name,
             leg=LegName.WINNER if name in win_ids else LegName.LOSER,
-            economic_weight=outcome.economic.weights[name],
-            funded_weight=outcome.funded.weights[name],
+            economic_weight=economic.weights[name],
+            funded_weight=funded.weights[name],
             event=used_events[name],
         )
         for name in sorted(terminal_names)

@@ -100,12 +100,15 @@ def test_prefix_equals_full_for_the_whole_pipeline_exact(seed: int, offset: int)
 
 @settings(derandomize=True, deadline=None, max_examples=15)
 @given(seed=SEEDS, offset=OFFSETS)
-def test_prefix_equals_full_for_the_whole_pipeline_float64(seed: int, offset: int) -> None:
+def test_prefix_equals_full_for_the_signals_on_the_float64_statistics_path(
+    seed: int, offset: int
+) -> None:
+    """Float64 is statistics only (D53: it cannot form a portfolio) but must not look ahead."""
     f = F + offset
     ids, returns = W.make_returns(seed)
     full = W.to_float(W.make_histories(seed, returns))
-    from_full = W.form(full, ids, f, floats=True)
-    from_prefix = W.form(W.prefix(full, f), ids, f, floats=True)
+    from_full = W.signal_stats(full, ids, f)
+    from_prefix = W.signal_stats(W.prefix(full, f), ids, f)
     future = {
         name: {
             **history,
@@ -113,10 +116,9 @@ def test_prefix_equals_full_for_the_whole_pipeline_float64(seed: int, offset: in
         }
         for name, history in W.prefix(full, f).items()
     }
-    from_extreme = W.form(future, ids, f, floats=True)
+    from_extreme = W.signal_stats(future, ids, f)
     assert from_full == from_prefix == from_extreme
-    assert W.canonical_hash(from_full) == W.canonical_hash(from_extreme)
-    assert _targets(from_full) == _targets(from_prefix) == _targets(from_extreme)
+    assert W.canonical_signals(from_full) == W.canonical_signals(from_extreme)
 
 
 @PROPERTY

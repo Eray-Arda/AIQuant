@@ -51,8 +51,8 @@ acquire-benchmarks:
 # below the maximum it states. The identifying User-Agent comes ONLY from the environment variable
 # SEC_USER_AGENT (or, if unset, the SEC_USER_AGENT line of the gitignored .env, read in this recipe
 # only; .env is not sourced because its value contains spaces). It is never printed or stored.
-# Availability has no default (H19 unresolved): choose --availability filing-date (D9) or
-# --availability acceptance with --operational-delay-hours and --decision-schedule. Example:
+# Availability has no default: choose --availability filing-date (D9) or --availability acceptance
+# (D50/D60: the D9 availability of the New York acceptance date; takes no further argument). Example:
 #   make acquire-sec SEC_ARGS="--cik 0000320193 --tag StockholdersEquity --unit USD \
 #     --period-end 2023-09-30 --decision-utc 2023-10-31T20:00:00Z --availability filing-date"
 acquire-sec:

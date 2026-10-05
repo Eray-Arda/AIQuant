@@ -26,6 +26,7 @@ from aiquant.factors.momentum import (
 )
 from aiquant.factors.months import month_ordinal
 from aiquant.factors.portfolios import (
+    NO_WP8_SCREENS_SYNTHETIC_ONLY,
     LegName,
     PortfolioLabel,
     form_rebalance,
@@ -63,15 +64,21 @@ def test_rebalance_is_permutation_invariant(
 ) -> None:
     shuffled = dict(data.draw(st.permutations(list(signals.items()))))
     extra = data.draw(st.integers(min_value=0, max_value=10))
-    a = form_rebalance(signals, universe_count=len(signals) + extra)
-    b = form_rebalance(shuffled, universe_count=len(signals) + extra)
+    a = form_rebalance(
+        signals, universe_count=len(signals) + extra, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
+    )
+    b = form_rebalance(
+        shuffled, universe_count=len(signals) + extra, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
+    )
     assert a == b
 
 
 @PROPERTY
 @given(signals=universes(100, 130))
 def test_rebalance_structure(signals: dict[str, Fraction]) -> None:
-    outcome = form_rebalance(signals, universe_count=len(signals))
+    outcome = form_rebalance(
+        signals, universe_count=len(signals), pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
+    )
     n, k = len(signals), len(signals) // 5
     assert outcome.available
     assert outcome.leg_size == k >= 20
@@ -106,7 +113,9 @@ def test_rank_stability_under_id_ties_all_equal_signals(names: set[str], value: 
     signals = dict.fromkeys(names, value)
     ordered = sorted(names)
     k = len(names) // 5
-    outcome = form_rebalance(signals, universe_count=len(names))
+    outcome = form_rebalance(
+        signals, universe_count=len(names), pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
+    )
     assert [r.id for r in outcome.ranking] == ordered
     assert outcome.winners == tuple(ordered[:k])
     assert outcome.losers == tuple(ordered[-k:])
@@ -117,8 +126,14 @@ def test_rank_stability_under_id_ties_all_equal_signals(names: set[str], value: 
 def test_adding_a_clearly_dominated_name_never_promotes_it(signals: dict[str, Fraction]) -> None:
     """A name below every other signal is never a winner and moves nobody above it."""
     low = "S000"  # sorts before every generated id
-    base = form_rebalance(signals, universe_count=len(signals) + 1)
-    bigger = form_rebalance({**signals, low: Fraction(-99)}, universe_count=len(signals) + 1)
+    base = form_rebalance(
+        signals, universe_count=len(signals) + 1, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
+    )
+    bigger = form_rebalance(
+        {**signals, low: Fraction(-99)},
+        universe_count=len(signals) + 1,
+        pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY,
+    )
     assert low not in (bigger.winners or ())
     assert [r.id for r in bigger.ranking][-1] == low
     assert [r.id for r in bigger.ranking][:-1] == [r.id for r in base.ranking]
@@ -197,7 +212,7 @@ def test_missing_is_never_zero_and_identity_holds(history: dict[int, Any]) -> No
 
 @PROPERTY
 @given(levels=st.lists(st.integers(min_value=1, max_value=1000), min_size=12, max_size=12))
-def test_float_path_agrees_with_exact_path(levels: list[int]) -> None:
+def test_float_statistics_path_agrees_with_exact_path_values(levels: list[int]) -> None:
     window = signal_window(F)
     exact_history = dict(zip(window.tr_months, map(Fraction, levels), strict=True))
     float_history = dict(zip(window.tr_months, map(float, levels), strict=True))
@@ -242,7 +257,9 @@ def test_funded_return_is_half_the_economic_spread(
     returns: list[Fraction], data: st.DataObject
 ) -> None:
     signals = {f"S{i:03d}": Fraction(i) for i in range(1, 101)}
-    outcome = form_rebalance(signals, universe_count=100)
+    outcome = form_rebalance(
+        signals, universe_count=100, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY
+    )
     by_name = {f"S{i:03d}": r for i, r in enumerate(returns, start=1)}
     result = holding_period_returns(outcome, by_name)  # type: ignore[arg-type]
     assert result.funded_return * 2 == result.economic_spread == result.r_high - result.r_low

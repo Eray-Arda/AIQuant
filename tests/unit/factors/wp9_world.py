@@ -23,9 +23,15 @@ from collections.abc import Mapping
 from fractions import Fraction
 from typing import Any
 
-from aiquant.factors.momentum import MissingMonth, MomentumFormation, form_momentum_portfolio
+from aiquant.factors.momentum import (
+    MissingMonth,
+    MomentumFormation,
+    SignalResult,
+    compute_universe_signals,
+    form_momentum_portfolio,
+)
 from aiquant.factors.months import month_ordinal
-from aiquant.factors.portfolios import PortfolioLabel, freeze_targets
+from aiquant.factors.portfolios import NO_WP8_SCREENS_SYNTHETIC_ONLY, PortfolioLabel, freeze_targets
 from aiquant.storage.reasons import MissingReason
 
 F = month_ordinal(2024, 1)  # reference formation month (close 2024-01-31), t = 2024-02
@@ -123,40 +129,55 @@ def prefix(histories: Mapping[str, Mapping[int, Any]], month: int) -> dict[str, 
     }
 
 
-def form(
-    histories: Mapping[str, Mapping[int, Any]], ids: list[str], f: int, *, floats: bool = False
-) -> MomentumFormation[Any]:
-    """``form_momentum_portfolio``; the float path passes the [G p.12] tolerance 1e-10."""
-    return form_momentum_portfolio(histories, ids, f, identity_abs_tol=1e-10 if floats else None)
+def form(histories: Mapping[str, Mapping[int, Any]], ids: list[str], f: int) -> MomentumFormation:
+    """The production ``form_momentum_portfolio`` (exact; synthetic world: no WP8 screens)."""
+    return form_momentum_portfolio(histories, ids, f, pre_excluded=NO_WP8_SCREENS_SYNTHETIC_ONLY)
 
 
-def canonical(formation: MomentumFormation[Any]) -> dict[str, Any]:
+def signal_stats(
+    histories: Mapping[str, Mapping[int, Any]], ids: list[str], f: int
+) -> tuple[SignalResult[Any], ...]:
+    """The float64 STATISTICS path (D53): signals with the [G p.12] identity tolerance 1e-10.
+
+    It cannot form a portfolio: the production entry points refuse float64.
+    """
+    return compute_universe_signals(histories, ids, f, identity_abs_tol=1e-10)
+
+
+def canonical_signals(signals: tuple[SignalResult[Any], ...]) -> list[list[Any]]:
+    """A JSON-serialisable canonical rendering of signal results (statistics path)."""
+    return [
+        [
+            s.security_id,
+            s.status.value,
+            repr(s.signal),
+            repr(s.identity_ratio),
+            None if s.reason is None else s.reason.value,
+            [(e.month, e.reason.value) for e in s.missing_month_ends],
+            list(s.invalid_return_months),
+            s.valid_return_count,
+            [(e.month, e.reason.value) for e in s.missing_outside_window],
+        ]
+        for s in signals
+    ]
+
+
+def canonical(formation: MomentumFormation) -> dict[str, Any]:
     """A JSON-serialisable canonical rendering of every output of one formation."""
     rebalance = formation.rebalance
     out: dict[str, Any] = {
         "formation_month": formation.formation_month,
         "formation_session": formation.formation_session.isoformat(),
         "holding_month": formation.holding_month,
-        "signals": [
-            [
-                s.security_id,
-                s.status.value,
-                repr(s.signal),
-                repr(s.identity_ratio),
-                None if s.reason is None else s.reason.value,
-                [(e.month, e.reason.value) for e in s.missing_month_ends],
-                list(s.invalid_return_months),
-                s.valid_return_count,
-                [(e.month, e.reason.value) for e in s.missing_outside_window],
-            ]
-            for s in formation.signals
-        ],
+        "signals": canonical_signals(formation.signals),
         "status": rebalance.status.value,
         "reason_code": None if rebalance.reason_code is None else rebalance.reason_code.value,
         "details": [d.value for d in rebalance.details],
         "universe_count": rebalance.universe_count,
         "eligible_count": rebalance.eligible_count,
         "fraction_excluded": str(rebalance.fraction_excluded),
+        "post_screen_count": rebalance.post_screen_count,
+        "wp8_screens_applied": rebalance.wp8_screens_applied,
         "leg_size": rebalance.leg_size,
         "ranking": [[r.position, r.id, repr(r.signal), r.leg.value] for r in rebalance.ranking],
         "winners": rebalance.winners,
@@ -176,21 +197,28 @@ def canonical(formation: MomentumFormation[Any]) -> dict[str, Any]:
     return out
 
 
-def canonical_hash(formation: MomentumFormation[Any]) -> str:
+def canonical_hash(formation: MomentumFormation) -> str:
     """SHA-256 of the canonical JSON (sorted keys, no whitespace) of one formation."""
     text = json.dumps(canonical(formation), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def world_hash(seed: int, *, floats: bool = False) -> str:
-    """Hash of the formation of the seeded world at each formation month F-2 .. F+2."""
+    """Hash of the seeded world at each formation month F-2 .. F+2.
+
+    Exact: the whole production formation. Float64: the statistics path only (signals).
+    """
     ids, returns = make_returns(seed)
     histories = make_histories(seed, returns)
     if floats:
         histories = to_float(histories)
     digest = hashlib.sha256()
     for f in range(F - 2, F + 3):
-        digest.update(canonical_hash(form(histories, ids, f, floats=floats)).encode("ascii"))
+        if floats:
+            text = json.dumps(canonical_signals(signal_stats(histories, ids, f)), sort_keys=True)
+            digest.update(hashlib.sha256(text.encode("utf-8")).hexdigest().encode("ascii"))
+        else:
+            digest.update(canonical_hash(form(histories, ids, f)).encode("ascii"))
     return digest.hexdigest()
 
 

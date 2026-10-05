@@ -20,6 +20,7 @@ import pytest
 from aiquant.factors.momentum import (
     MissingMonth,
     MonthEndObservation,
+    PriceBasis,
     build_month_end_tr_index,
     compute_signal,
     signal_window,
@@ -169,7 +170,7 @@ def _build(closes: list[Fraction], dividends: dict[int, Fraction] | None = None)
         paid = (dividends[month],) if dividends and month in dividends else ()
         observations.append(_obs(month, close, paid))
     return build_month_end_tr_index(
-        "X", observations, price_basis="split_adjusted", base_level=fr(100)
+        "X", observations, price_basis=PriceBasis.SPLIT_ADJUSTED, base_level=fr(100)
     )
 
 

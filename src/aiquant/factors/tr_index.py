@@ -191,8 +191,8 @@ def build_month_end_tr_index(
         DoubleCountedDividendError: a basis other than split-adjusted together with an explicit
             dividend (code ``DOUBLE_COUNTED_DIVIDEND``, WP3 guard, [G p.8]).
         FactorError: ``UNSUPPORTED_PRICE_BASIS`` (also a plain string),
-            ``UNVERIFIED_VENDOR_SERIES``, ``MIXED_NUMBER_TYPES``, or ``SCHEMA_ERROR`` (months not strictly consecutive, bad
-            ``base_level``).
+            ``UNVERIFIED_VENDOR_SERIES``, ``MIXED_NUMBER_TYPES``, or ``SCHEMA_ERROR`` (months not
+            strictly consecutive, bad ``base_level``).
         TypeError: a value that is neither ``Fraction`` nor ``float``.
     """
     if not isinstance(price_basis, PriceBasis):
