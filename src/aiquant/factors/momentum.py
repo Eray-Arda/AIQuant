@@ -14,17 +14,24 @@ Approved by the user (``docs/decision_log.md``): D31 "12 months of valid history
 monthly total returns k = t-12..t-2 are valid; any missing month excludes the security for that
 formation (missing is never zero, no bridging). D32 and D33 are implemented in ``portfolios``.
 
-PROPOSED DEFAULTS marked here (``specs/wp9_conventions.md``, not signed off): P6 the exclusion
-reason is the [G p.7] code of the earliest missing required month-end and the detail is
-``MISSING_RETURN_IN_WINDOW``; P2 and P1 live in :mod:`aiquant.factors.tr_index`; P8 and P9 in
-:mod:`aiquant.factors.portfolios`.
+Approved too (D56): P6 the exclusion reason is the [G p.7] code of the earliest missing required
+month-end and the detail is ``MISSING_RETURN_IN_WINDOW``; P1 and P2 live in
+:mod:`aiquant.factors.tr_index`; P8 (as revised by D54) and P9 in :mod:`aiquant.factors.portfolios`.
+
+Review fixes (``specs/wp9_design.md`` "Review fixes (D53-D55)"): D53 the production entry point
+:func:`form_momentum_portfolio` works on exact ``Fraction`` histories only (float64 is refused
+with ``EXACT_PATH_REQUIRED``; convert vendor prices with :mod:`aiquant.factors.exact`), so the
+identity check there is exact equality and the float identity tolerance is not reachable from it;
+D54 the WP8 gate (``pre_excluded``) is a mandatory argument. The float64 path
+(:func:`compute_signal`, :func:`compute_universe_signals` with ``identity_abs_tol``) remains for
+statistics (signal distributions) and never chooses leg members.
 
 Builder decisions (``specs/wp9_design.md`` section 9): B2 a month absent from a history is missing
 with reason ``unknown``; B3 a non-positive or non-finite level is missing with reason
 ``schema_error``; B5 the returned signal is the product form and must agree with the TR ratio
-(exactly for ``Fraction``, within a caller-supplied absolute tolerance for ``float``; on
-disagreement :class:`SignalIdentityError` is raised and neither value is picked); B6 diagnostics
-never include a month after the formation month.
+(exactly for ``Fraction``; within a caller-supplied absolute tolerance for ``float``, statistics
+path only; on disagreement :class:`SignalIdentityError` is raised and neither value is picked); B6
+diagnostics never include a month after the formation month.
 """
 
 from __future__ import annotations
@@ -36,17 +43,36 @@ from datetime import date
 from enum import StrEnum
 from fractions import Fraction
 from functools import reduce
+from types import MappingProxyType
 from typing import Final, Generic
 
-from aiquant.factors._numeric import N, common_kind, is_positive_finite, number_kind
+from aiquant.factors._numeric import (
+    N,
+    common_kind,
+    is_positive_finite,
+    number_kind,
+    require_exact,
+)
 from aiquant.factors.errors import FactorError, FactorErrorCode, SignalIdentityError
 from aiquant.factors.months import formation_session, month_label
-from aiquant.factors.portfolios import RebalanceOutcome, form_rebalance
+from aiquant.factors.portfolios import (
+    ExclusionRecord,
+    FrozenTargets,
+    PortfolioLabel,
+    PreExclusionReason,
+    RebalanceOutcome,
+    Wp8ScreensNotApplied,
+    form_rebalance,
+    freeze_targets,
+    resolve_pre_exclusions,
+)
 from aiquant.factors.tr_index import (
     SPLIT_ADJUSTED_BASIS,
     VENDOR_TOTAL_RETURN_BASIS,
     MissingMonth,
     MonthEndObservation,
+    PriceBasis,
+    VendorVerification,
     build_month_end_tr_index,
 )
 from aiquant.storage.reasons import MissingReason
@@ -60,10 +86,13 @@ __all__ = [
     "MissingMonthEnd",
     "MomentumFormation",
     "MonthEndObservation",
+    "PriceBasis",
+    "ScreenExclusion",
     "SignalResult",
     "SignalStatus",
     "SignalWindow",
     "ValidityRule",
+    "VendorVerification",
     "build_month_end_tr_index",
     "compute_signal",
     "compute_universe_signals",
@@ -223,6 +252,27 @@ def monthly_returns(
     return result
 
 
+def _validated_tolerance(identity_abs_tol: float | None) -> float | None:
+    """The identity tolerance must be ``None`` or a finite, non-negative ``float``.
+
+    Validated on every call, also for ``Fraction`` inputs (which ignore it), so that a bad value is
+    never silently accepted on one number type and rejected on the other.
+    """
+    if identity_abs_tol is None:
+        return None
+    if (
+        isinstance(identity_abs_tol, bool)
+        or not isinstance(identity_abs_tol, float)
+        or not (math.isfinite(identity_abs_tol) and identity_abs_tol >= 0)
+    ):
+        raise FactorError(
+            FactorErrorCode.SCHEMA_ERROR,
+            f"identity_abs_tol must be None or a finite, non-negative float, got "
+            f"{identity_abs_tol!r}",
+        )
+    return identity_abs_tol
+
+
 def _check_identity(
     security_id: str,
     formation_month: int,
@@ -230,7 +280,12 @@ def _check_identity(
     ratio: N,
     identity_abs_tol: float | None,
 ) -> None:
-    """The product form and the TR ratio must agree; raise, never pick one ([G p.10])."""
+    """The product form and the TR ratio must agree; raise, never pick one ([G p.10]).
+
+    ``Fraction`` (the exact production path, D53): exact equality, ``identity_abs_tol`` is not
+    used. ``float`` (statistics path only): within the caller's absolute tolerance; a failure there
+    is unreachable from :func:`form_momentum_portfolio`, which refuses float64.
+    """
     if number_kind(signal) == "exact":
         if signal != ratio:
             raise SignalIdentityError(security_id, formation_month, signal, ratio)
@@ -240,11 +295,6 @@ def _check_identity(
             FactorErrorCode.TOLERANCE_NOT_SPECIFIED,
             "float signals need an explicit identity_abs_tol (no default; [G p.12] gives 1e-10 "
             "for small Float64 fixtures only)",
-        )
-    if not (math.isfinite(identity_abs_tol) and identity_abs_tol >= 0):
-        raise FactorError(
-            FactorErrorCode.SCHEMA_ERROR,
-            f"identity_abs_tol must be finite and non-negative, got {identity_abs_tol!r}",
         )
     # ``not (<= tol)`` is also true for NaN, so a degenerate float result raises too.
     if not abs(signal - ratio) <= identity_abs_tol:
@@ -270,15 +320,17 @@ def compute_signal(
         tr_by_month: Month ordinal -> TR level or :class:`MissingMonth` (see B2, B3).
         formation_month: Ordinal of month t-1.
         identity_abs_tol: Absolute tolerance of the product-versus-ratio identity for float
-            inputs ([G p.12]: 1e-10 for small Float64 fixtures); required for float, ignored for
-            ``Fraction`` (compared exactly).
+            inputs ([G p.12]: 1e-10 for small Float64 fixtures); required for float (statistics
+            path), not used for ``Fraction`` (compared exactly, D53), but validated either way.
 
     Raises:
         SignalIdentityError: the product form and ``TR_(t-2)/TR_(t-13) - 1`` disagree.
-        FactorError: ``TOLERANCE_NOT_SPECIFIED``, ``MIXED_NUMBER_TYPES`` or ``SCHEMA_ERROR``.
+        FactorError: ``TOLERANCE_NOT_SPECIFIED``, ``MIXED_NUMBER_TYPES`` or ``SCHEMA_ERROR``
+            (also a bad ``identity_abs_tol``).
         TypeError: a level that is neither ``Fraction`` nor ``float``.
     """
     window = signal_window(formation_month)
+    tolerance = _validated_tolerance(identity_abs_tol)
     levels: dict[int, N] = {}
     missing_list: list[MissingMonthEnd] = []
     for m in window.tr_months:
@@ -322,7 +374,7 @@ def compute_signal(
     product = reduce(lambda a, b: a * b, (1 + r for r in returns))
     signal = product - 1
     ratio = levels[window.tr_months[-1]] / levels[window.tr_months[0]] - 1
-    _check_identity(security_id, formation_month, signal, ratio, identity_abs_tol)
+    _check_identity(security_id, formation_month, signal, ratio, tolerance)
     return SignalResult(
         security_id=security_id,
         formation_month=formation_month,
@@ -341,6 +393,16 @@ def compute_signal(
     )
 
 
+def _validated_universe_ids(universe_ids: Iterable[str]) -> list[str]:
+    """The universe ids as a list: unique, non-empty strings (a generator is consumed once)."""
+    ids = list(universe_ids)
+    if any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != len(ids):
+        raise FactorError(
+            FactorErrorCode.SCHEMA_ERROR, "universe ids must be unique non-empty strings"
+        )
+    return ids
+
+
 def compute_universe_signals(
     histories: Mapping[str, Mapping[int, N | MissingMonth]],
     universe_ids: Iterable[str],
@@ -350,18 +412,19 @@ def compute_universe_signals(
 ) -> tuple[SignalResult[N], ...]:
     """Signal or exclusion for every security of the master at the formation date (sorted by id).
 
-    Ids of the master without a history are excluded with reason ``unknown`` (B15); histories of
-    ids outside the master are ignored. The result does not depend on the iteration order of
-    ``universe_ids`` or ``histories``.
+    Float64 histories are allowed here (statistics: signal distributions, with ``identity_abs_tol``)
+    but their signals can never form a portfolio: :func:`form_momentum_portfolio` and the ranking
+    refuse float64 (D53). Ids of the master without a history are excluded with reason ``unknown``
+    (B15); histories of ids outside the master are ignored. The result does not depend on the
+    iteration order of ``universe_ids`` or ``histories``.
 
     Raises:
-        FactorError: ``SCHEMA_ERROR`` for duplicate or empty ids; see :func:`compute_signal`.
+        FactorError: ``SCHEMA_ERROR`` for duplicate or empty ids, a non-int formation month (also
+            for an empty universe) or a bad tolerance; see :func:`compute_signal`.
     """
-    ids = list(universe_ids)
-    if any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != len(ids):
-        raise FactorError(
-            FactorErrorCode.SCHEMA_ERROR, "universe ids must be unique non-empty strings"
-        )
+    signal_window(formation_month)  # validates the month even for an empty universe
+    _validated_tolerance(identity_abs_tol)
+    ids = _validated_universe_ids(universe_ids)
     empty: Mapping[int, N | MissingMonth] = {}
     return tuple(
         compute_signal(
@@ -375,74 +438,187 @@ def compute_universe_signals(
 
 
 @dataclass(frozen=True)
-class MomentumFormation(Generic[N]):
-    """One formation: signals, exclusions, counts and the rebalance (legs and weights)."""
+class ScreenExclusion:
+    """A name removed by the WP8 gate before ranking (D54), with its reason codes."""
+
+    security_id: str
+    record: ExclusionRecord
+
+    @property
+    def reason(self) -> PreExclusionReason:
+        """The primary WP8 screen reason (P-W2, P-W4)."""
+        return self.record.reason
+
+
+@dataclass(frozen=True)
+class MomentumFormation:
+    """One exact formation: signals, exclusions, counts and the rebalance (legs and weights).
+
+    Counts (D54, D59 U10): ``universe_count`` = U (the WP8 base universe), ``post_screen_count``
+    = U minus the WP8 screen failures, ``eligible_count`` = N (valid signal and survived the
+    screens: the names ranked), ``fraction_excluded = (U - N)/U``.
+    """
 
     formation_month: int
     #: The formation date: close of the last NYSE session of month t-1 ([G p.8], M01).
     formation_session: date
     holding_month: int
     validity_rule: ValidityRule
-    signals: tuple[SignalResult[N], ...]
-    rebalance: RebalanceOutcome[N]
+    #: Signal results of the names that passed the WP8 gate (screened names have none).
+    signals: tuple[SignalResult[Fraction], ...]
+    #: WP8 screen failures injected before ranking, ascending by id (D54).
+    screen_exclusions: tuple[ScreenExclusion, ...]
+    rebalance: RebalanceOutcome
 
     @property
     def eligible_count(self) -> int:
-        """Names with a valid signal ([G p.9]: published every month; B14)."""
+        """N: names with a valid signal that passed the WP8 screens ([G p.9]: published monthly)."""
         return self.rebalance.eligible_count
 
     @property
+    def post_screen_count(self) -> int:
+        """U minus the WP8 screen failures (the first count of D59 U10)."""
+        return self.rebalance.post_screen_count
+
+    @property
     def universe_count(self) -> int:
-        """Names in the security master at the formation date (P8 denominator)."""
+        """U: the WP8 base universe at the formation date (P8 denominator as revised by D54)."""
         return self.rebalance.universe_count
 
     @property
     def fraction_excluded(self) -> Fraction | None:
-        """``(U - N)/U`` ([G p.9], PROPOSED DEFAULT P8)."""
+        """``(U - N)/U`` ([G p.9], P8 as revised by D54): screen and momentum-history exclusions."""
         return self.rebalance.fraction_excluded
 
     @property
-    def exclusions(self) -> tuple[SignalResult[N], ...]:
-        """Excluded names with their reason codes, ascending by id."""
+    def signal_exclusions(self) -> tuple[SignalResult[Fraction], ...]:
+        """Names that passed the screens but have no valid signal (D31), with their reasons."""
         return tuple(s for s in self.signals if not s.eligible)
+
+    @property
+    def exclusions(self) -> tuple[SignalResult[Fraction] | ScreenExclusion, ...]:
+        """Every excluded name with its reason code, ascending by id: WP8 screen failures
+        (:class:`ScreenExclusion`) and momentum-history exclusions (:class:`SignalResult`)."""
+        merged: list[SignalResult[Fraction] | ScreenExclusion] = [
+            *self.screen_exclusions,
+            *self.signal_exclusions,
+        ]
+        return tuple(sorted(merged, key=_exclusion_id))
+
+    @property
+    def signal_exclusions_by_reason(self) -> Mapping[MissingReason, int]:
+        """Per-reason breakdown of the momentum-history exclusions ([G p.7] codes, P6)."""
+        counts: dict[MissingReason, int] = {}
+        for result in self.signal_exclusions:
+            if result.reason is not None:
+                counts[result.reason] = counts.get(result.reason, 0) + 1
+        return MappingProxyType({r: counts[r] for r in MissingReason if r in counts})
+
+    @property
+    def screen_exclusions_by_reason(self) -> Mapping[PreExclusionReason, int]:
+        """Per-reason breakdown of the WP8 screen failures (primary reason, P-W4)."""
+        return self.rebalance.screen_exclusions_by_reason
 
     def month_label(self) -> str:
         """``YYYY-MM`` of the holding month."""
         return month_label(self.holding_month)
 
+    def freeze(self, label: PortfolioLabel | str) -> FrozenTargets:
+        """Freeze the targets of ``label`` at this formation's own formation month (review MINOR 3).
+
+        Equivalent to :func:`aiquant.factors.portfolios.freeze_targets` with
+        ``formation_month=self.formation_month``; the low-level function stays for callers that
+        hold only an outcome (WP10).
+
+        Raises:
+            FactorError: ``REBALANCE_UNAVAILABLE`` (P7, U1), ``UNKNOWN_PORTFOLIO_LABEL``.
+        """
+        return freeze_targets(self.rebalance, formation_month=self.formation_month, label=label)
+
+
+def _exclusion_id(item: SignalResult[Fraction] | ScreenExclusion) -> str:
+    return item.security_id
+
+
+def _require_exact_histories(
+    histories: Mapping[str, Mapping[int, Fraction | MissingMonth]],
+    ids: Iterable[str],
+    formation_month: int,
+) -> None:
+    """Refuse float64 where signals are decided (D53); only information up to the formation month.
+
+    Months after the formation month are never read (no look-ahead), so they are not scanned.
+    """
+    for security_id in sorted(ids):
+        levels = [
+            value
+            for month, value in histories.get(security_id, {}).items()
+            if month <= formation_month
+            and value is not None
+            and not isinstance(value, MissingMonth)
+        ]
+        require_exact(levels, f"TR history of {security_id}")
+
 
 def form_momentum_portfolio(
-    histories: Mapping[str, Mapping[int, N | MissingMonth]],
+    histories: Mapping[str, Mapping[int, Fraction | MissingMonth]],
     universe_ids: Iterable[str],
     formation_month: int,
     *,
-    identity_abs_tol: float | None = None,
-) -> MomentumFormation[N]:
+    pre_excluded: Mapping[str, ExclusionRecord] | Wp8ScreensNotApplied,
+) -> MomentumFormation:
     """Signals, ranking, legs and weights for the portfolio held in ``formation_month + 1``.
 
-    The formation date is the last NYSE session of ``formation_month``; no information after it
-    is read. Eligible names are those with a valid signal (D31); ``U`` is the size of the master.
-    The sample is never filled with other names ([G p.9]).
+    The production entry point. It is exact and gated:
+
+    * D53: ``histories`` hold exact ``Fraction`` TR levels (float64 raises ``EXACT_PATH_REQUIRED``;
+      convert vendor prices with :func:`aiquant.factors.exact.exact_from_vendor_float` before
+      building the TR index). Signals, eligibility, ranking and legs are exact, so the identity
+      check is exact equality and there is no identity tolerance on this path.
+    * D54: ``universe_ids`` is ``U``, the WP8 base universe at the formation date. ``pre_excluded``
+      is the MANDATORY WP8 gate: ``{id: ExclusionRecord}`` of the names that failed a WP8 screen
+      (every id must be in ``universe_ids``), or, for synthetic tests and fixtures only, the named
+      :data:`aiquant.factors.portfolios.NO_WP8_SCREENS_SYNTHETIC_ONLY` (recorded in
+      ``rebalance.wp8_screens_applied``). Screened names count in ``U``, appear in ``exclusions``
+      with their reason, are never ranked (whatever their history) and raise ``fraction_excluded``.
+    * The 100/20 minimum applies to the per-factor eligible count N (the names ranked, D59 U10).
+
+    The formation date is the last NYSE session of ``formation_month``; no information after it is
+    read. The sample is never filled with other names ([G p.9]).
 
     Raises:
         CalendarBoundsError: the formation month is outside the NYSE calendar bounds.
-        FactorError, SignalIdentityError, TypeError: see :func:`compute_universe_signals` and
+        FactorError: ``EXACT_PATH_REQUIRED``, ``WP8_GATE_REQUIRED``, ``SCHEMA_ERROR`` (months, ids,
+            a pre-exclusion outside the universe), ``MIXED_NUMBER_TYPES``; see
+            :func:`compute_universe_signals` and
             :func:`aiquant.factors.portfolios.form_rebalance`.
+        SignalIdentityError: the product form and the TR ratio disagree.
+        TypeError: a level that is neither ``Fraction`` nor ``float``.
     """
-    ids = list(universe_ids)
-    signals = compute_universe_signals(
-        histories, ids, formation_month, identity_abs_tol=identity_abs_tol
-    )
-    eligible: dict[str, N] = {}
+    session = formation_session(formation_month)
+    ids = _validated_universe_ids(universe_ids)
+    records, _applied = resolve_pre_exclusions(pre_excluded)
+    outside = sorted(set(records) - set(ids))
+    if outside:
+        raise FactorError(
+            FactorErrorCode.SCHEMA_ERROR,
+            f"pre-excluded ids must belong to the universe U (D54: screen failures stay inside "
+            f"U): {outside}",
+        )
+    unscreened = [name for name in ids if name not in records]
+    _require_exact_histories(histories, unscreened, formation_month)
+    signals = compute_universe_signals(histories, unscreened, formation_month)
+    eligible: dict[str, Fraction] = {}
     for result in signals:
         if result.signal is not None:
             eligible[result.security_id] = result.signal
-    rebalance = form_rebalance(eligible, universe_count=len(ids))
+    rebalance = form_rebalance(eligible, universe_count=len(ids), pre_excluded=pre_excluded)
     return MomentumFormation(
         formation_month=formation_month,
-        formation_session=formation_session(formation_month),
+        formation_session=session,
         holding_month=formation_month + 1,
         validity_rule=ValidityRule.ALL_11_RETURNS_VALID,
         signals=signals,
+        screen_exclusions=tuple(ScreenExclusion(name, records[name]) for name in sorted(records)),
         rebalance=rebalance,
     )

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -38,6 +39,7 @@ from aiquant.adapters.sec_versions import (
     month_end_close_schedule,
 )
 from aiquant.pit import (
+    AvailabilityRuleError,
     JoinStatus,
     Panel,
     PeriodRule,
@@ -45,6 +47,7 @@ from aiquant.pit import (
     StatementVersion,
     VintageStatus,
     as_of_join_one,
+    filing_date_availability,
     june_formation_join,
     load_verified_release,
     validate_dataset,
@@ -74,11 +77,9 @@ def utc(*args: int) -> datetime:
     return datetime(*args, tzinfo=UTC)
 
 
-def acceptance(hours: float = 0) -> AcceptanceTimestampAvailability:
-    """Illustrative inputs only (H19 is UNRESOLVED): the tests vary them on purpose."""
-    return AcceptanceTimestampAvailability(
-        operational_delay=timedelta(hours=hours), decision_schedule=month_end_close_schedule
-    )
+def acceptance() -> AcceptanceTimestampAvailability:
+    """The D60 policy: it has no parameters (no operational delay, no schedule)."""
+    return AcceptanceTimestampAvailability()
 
 
 @pytest.fixture(scope="module")
@@ -122,7 +123,7 @@ def build(
 def test_original_and_amendment_become_two_versions_on_the_acceptance_path(
     facts_doc: CompanyFactsDocument, submissions: SubmissionsIndex
 ) -> None:
-    result = build(facts_doc, submissions, acceptance(0))
+    result = build(facts_doc, submissions, acceptance())
     v1, v2 = result.rows
     assert (v1.version, v1.form, v1.accession) == (1, "10-K", A_10K)
     assert (v2.version, v2.form, v2.accession) == (2, "10-K/A", A_10KA)
@@ -144,9 +145,9 @@ def test_original_and_amendment_become_two_versions_on_the_acceptance_path(
     # published_at is the acceptance instant (UTC as written in the submissions record)
     assert v1.published_at == utc(2024, 2, 20, 15, 30)
     assert v2.published_at == utc(2024, 8, 15, 14, 0)
-    # available_at: first month-end close strictly after acceptance (D12), delay 0
-    assert v1.available_at == utc(2024, 2, 29, 21, 0)  # Thu 2024-02-29, EST close
-    assert v2.available_at == utc(2024, 8, 30, 20, 0)  # Fri 2024-08-30, EDT close
+    # available_at (D60): D9 of the New York date of acceptance, no delay
+    assert v1.available_at == utc(2024, 2, 21, 21, 0)  # accepted Tue 02-20 -> Wed 02-21 EST close
+    assert v2.available_at == utc(2024, 8, 16, 20, 0)  # accepted Thu 08-15 -> Fri 08-16 EDT close
     assert not result.original_vintage_missing
 
 
@@ -164,7 +165,7 @@ def test_original_and_amendment_on_the_filing_date_path(
 def test_every_reported_fact_of_the_period_is_kept_as_evidence_with_its_role(
     facts_doc: CompanyFactsDocument, submissions: SubmissionsIndex
 ) -> None:
-    result = build(facts_doc, submissions, acceptance(0))
+    result = build(facts_doc, submissions, acceptance())
     summary = [(e.accession, e.form, e.role, e.version) for e in result.evidence]
     assert summary == [
         (A_8K, "8-K", FactRole.EXCLUDED_FORM, None),
@@ -189,7 +190,7 @@ def test_forms_admitted_as_versions_are_the_periodic_reports() -> None:
 def test_rows_load_into_the_wp7_dataset_model(
     facts_doc: CompanyFactsDocument, submissions: SubmissionsIndex
 ) -> None:
-    for availability in (acceptance(0), FilingDateAvailability()):
+    for availability in (acceptance(), FilingDateAvailability()):
         rows = build(facts_doc, submissions, availability).rows
         assert validate_dataset(rows) == rows
         assert len(load_verified_release(PIT.source(rows)).content_digest) == 64
@@ -211,8 +212,8 @@ PIT: Any = None  # the session persistent-release store, bound by conftest (D35)
 
 @pytest.mark.parametrize(
     "availability_factory",
-    [lambda: acceptance(0), lambda: acceptance(720), FilingDateAvailability],
-    ids=["acceptance-0h", "acceptance-720h", "filing-date"],
+    [acceptance, FilingDateAvailability],
+    ids=["acceptance", "filing-date"],
 )
 def test_june_decision_uses_the_original_and_september_uses_the_amendment(
     facts_doc: CompanyFactsDocument,
@@ -247,7 +248,7 @@ def test_june_decision_uses_the_original_and_september_uses_the_amendment(
 def test_june_formation_join_uses_the_original_value(
     facts_doc: CompanyFactsDocument, submissions: SubmissionsIndex
 ) -> None:
-    rows = build(facts_doc, submissions, acceptance(0)).rows
+    rows = build(facts_doc, submissions, acceptance()).rows
     (result,) = june_formation_join(
         PIT.source(rows),
         JUNE_CLOSE,
@@ -262,7 +263,7 @@ def test_june_formation_join_uses_the_original_value(
 def test_before_the_original_is_available_the_pit_panel_is_missing_not_zero(
     facts_doc: CompanyFactsDocument, submissions: SubmissionsIndex
 ) -> None:
-    rows = build(facts_doc, submissions, acceptance(0)).rows
+    rows = build(facts_doc, submissions, acceptance()).rows
     result = as_of_join_one(
         PIT.source(rows),
         utc(2024, 1, 31, 21, 0),
@@ -280,7 +281,7 @@ def test_before_the_original_is_available_the_pit_panel_is_missing_not_zero(
 def test_a_june_query_with_only_the_revised_value_must_not_return_it(
     facts_doc: CompanyFactsDocument, submissions: SubmissionsIndex
 ) -> None:
-    rows = build(facts_doc, submissions, acceptance(0)).rows
+    rows = build(facts_doc, submissions, acceptance()).rows
     revised_only = rows[1:]
     result = as_of_join_one(
         PIT.source(revised_only),
@@ -297,7 +298,7 @@ def test_a_june_query_with_only_the_revised_value_must_not_return_it(
 def test_equality_of_available_at_and_decision_counts_as_available(
     facts_doc: CompanyFactsDocument, submissions: SubmissionsIndex
 ) -> None:
-    rows = build(facts_doc, submissions, acceptance(0)).rows
+    rows = build(facts_doc, submissions, acceptance()).rows
     for instant, expected in (
         (rows[1].available_at - timedelta(seconds=1), Decimal(100_000_000)),
         (rows[1].available_at, Decimal(80_000_000)),
@@ -313,16 +314,16 @@ def test_equality_of_available_at_and_decision_counts_as_available(
         assert result.value == expected
 
 
-def test_the_operational_delay_changes_availability_and_is_not_defaulted(
+def test_acceptance_path_equals_filing_date_path_when_filed_on_the_acceptance_day(
     facts_doc: CompanyFactsDocument, submissions: SubmissionsIndex
 ) -> None:
-    zero = build(facts_doc, submissions, acceptance(0)).rows[0]
-    long = build(facts_doc, submissions, acceptance(720)).rows[0]
-    assert zero.published_at == long.published_at
-    assert zero.available_at == utc(2024, 2, 29, 21, 0)
-    # 2024-02-20T15:30Z + 720 h = 2024-03-21T15:30Z -> March month-end close
-    # (Fri 2024-03-29 is Good Friday, so the last session is Thu 03-28)
-    assert long.available_at == utc(2024, 3, 28, 20, 0)
+    # D60: "same as the date-only rule". Both filings were dated on their New York acceptance day,
+    # so the two policies give the same availability; they differ only in the published_at clock.
+    by_acceptance = build(facts_doc, submissions, acceptance()).rows
+    by_filing_date = build(facts_doc, submissions, FilingDateAvailability()).rows
+    assert [r.available_at for r in by_acceptance] == [r.available_at for r in by_filing_date]
+    assert [r.published_at_precision for r in by_acceptance] == [PublishedAtPrecision.INSTANT] * 2
+    assert [r.published_at_precision for r in by_filing_date] == [PublishedAtPrecision.DATE] * 2
 
 
 # ----------------------------------------------------------------------------------------------
@@ -432,7 +433,7 @@ def test_when_the_original_is_absent_the_first_version_is_an_amendment_and_flagg
         facts=facts,
         filings=submissions.filings,
         fiscal_period=FY2023,
-        availability=acceptance(0),
+        availability=acceptance(),
         ingested_at_utc=INGESTED,
     )
     assert result.original_vintage_missing
@@ -466,16 +467,17 @@ def test_accession_absent_from_the_loaded_submissions_cannot_be_used_on_either_p
     with pytest.raises(FiscalPeriodNotVerifiedError, match="0 found"):
         build(facts_doc, submissions, FilingDateAvailability(), period=FY2018)
     with pytest.raises(FiscalPeriodNotVerifiedError):
-        build(facts_doc, submissions, acceptance(0), period=FY2018)
+        build(facts_doc, submissions, acceptance(), period=FY2018)
 
 
 def test_with_the_shard_loaded_the_older_period_is_built(
     facts_doc: CompanyFactsDocument, full_submissions: SubmissionsIndex
 ) -> None:
-    (row,) = build(facts_doc, full_submissions, acceptance(0), period=FY2018).rows
+    (row,) = build(facts_doc, full_submissions, acceptance(), period=FY2018).rows
     assert row.accession == A_10K_2019
     assert row.published_at == utc(2019, 2, 14, 20, 45, 11)
-    assert row.available_at == utc(2019, 2, 28, 21, 0)  # Thu 2019-02-28, EST close
+    # accepted Thu 2019-02-14 20:45:11Z (15:45 EST) -> Fri 2019-02-15 EST close
+    assert row.available_at == utc(2019, 2, 15, 21, 0)
     assert row.value == Decimal(70_000_000)
 
 
@@ -483,7 +485,7 @@ def test_placeholder_midnight_acceptance_is_refused_on_the_acceptance_path_only(
     facts_doc: CompanyFactsDocument, full_submissions: SubmissionsIndex
 ) -> None:
     with pytest.raises(AcceptanceNotFoundError, match="placeholder_midnight_et"):
-        build(facts_doc, full_submissions, acceptance(0), period=FY1998)
+        build(facts_doc, full_submissions, acceptance(), period=FY1998)
     (row,) = build(facts_doc, full_submissions, FilingDateAvailability(), period=FY1998).rows
     assert row.accession == A_10K_1999
     assert row.published_at == utc(1999, 3, 30, 5, 0)  # New York midnight, EST
@@ -502,7 +504,7 @@ def test_acceptance_path_needs_a_timestamp_even_when_the_accession_is_unknown(
             facts=facts_doc.facts("us-gaap", "StockholdersEquity", "USD"),
             filings=fixture_filings,
             fiscal_period=FY2023,
-            availability=acceptance(0),
+            availability=acceptance(),
             ingested_at_utc=INGESTED,
         )
     # On the filing-date path the facts' own filed date is enough, and the evidence records the
@@ -734,7 +736,7 @@ def test_facts_of_several_concepts_are_refused() -> None:
 
 
 # ----------------------------------------------------------------------------------------------
-# The availability policy is required (H19 UNRESOLVED: no defaults)
+# The availability policy is required (no default; D60: no numeric parameter)
 # ----------------------------------------------------------------------------------------------
 
 
@@ -756,23 +758,19 @@ def test_availability_is_required() -> None:
         )
 
 
-def test_acceptance_path_requires_delay_and_schedule() -> None:
+def test_acceptance_policy_takes_no_number_and_no_schedule() -> None:
+    """D60: no operational delay (or schedule) can be supplied to the production policy."""
+    assert AcceptanceTimestampAvailability() == AcceptanceTimestampAvailability()
+    assert dataclasses.fields(AcceptanceTimestampAvailability) == ()
+    for kwargs in (
+        {"operational_delay": timedelta(0)},
+        {"operational_delay": timedelta(hours=720)},
+        {"decision_schedule": month_end_close_schedule},
+    ):
+        with pytest.raises(TypeError):
+            AcceptanceTimestampAvailability(**kwargs)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        AcceptanceTimestampAvailability()  # type: ignore[call-arg]
-    with pytest.raises(TypeError):
-        AcceptanceTimestampAvailability(operational_delay=timedelta(0))  # type: ignore[call-arg]
-    with pytest.raises(TypeError):
-        AcceptanceTimestampAvailability(decision_schedule=month_end_close_schedule)  # type: ignore[call-arg]
-    with pytest.raises(TypeError, match="timedelta"):
-        AcceptanceTimestampAvailability(
-            operational_delay=0, decision_schedule=month_end_close_schedule
-        )  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match=">= 0"):
-        AcceptanceTimestampAvailability(
-            operational_delay=timedelta(hours=-1), decision_schedule=month_end_close_schedule
-        )
-    with pytest.raises(TypeError, match="callable"):
-        AcceptanceTimestampAvailability(operational_delay=timedelta(0), decision_schedule=None)  # type: ignore[arg-type]
+        AcceptanceTimestampAvailability(timedelta(0))  # type: ignore[call-arg]
 
 
 # ----------------------------------------------------------------------------------------------
@@ -821,3 +819,112 @@ def test_month_end_close_schedule_is_illustrative_and_strictly_calendar_based() 
         2024, 2, 29, 21, 0
     )  # at or after
     assert month_end_close_schedule(utc(2024, 12, 31, 21, 0, 1)) == utc(2025, 1, 31, 21, 0)
+
+
+# ----------------------------------------------------------------------------------------------
+# D60: D9 availability of the New York calendar date of acceptance
+# ----------------------------------------------------------------------------------------------
+
+
+def _accepted_row(accepted_at_utc: datetime) -> StatementVersion:
+    ny_date = accepted_at_utc.astimezone(ZoneInfo("America/New_York")).date()
+    result = build_statement_versions(
+        facts=[_fact(filed=ny_date)],
+        filings={A_10K: _filing(filing_date=ny_date, acceptance_at_utc=accepted_at_utc)},
+        fiscal_period=FY2023,
+        availability=acceptance(),
+        ingested_at_utc=INGESTED,
+    )
+    (row,) = result.rows
+    return row
+
+
+@pytest.mark.parametrize(
+    ("accepted_utc", "expected_ny_date", "expected_available"),
+    [
+        # Spring forward 2024-03-10 (EST -> EDT at 02:00 local). Sun 23:59:59 EDT is still
+        # Sunday in New York although it is already Monday in UTC.
+        (utc(2024, 3, 11, 3, 59, 59), date(2024, 3, 10), utc(2024, 3, 11, 20, 0)),
+        # 00:00:00 EDT Monday: New York Monday, first session after is Tuesday.
+        (utc(2024, 3, 11, 4, 0, 0), date(2024, 3, 11), utc(2024, 3, 12, 20, 0)),
+        # Fall back 2024-11-03 (EDT -> EST at 02:00 local).
+        (utc(2024, 11, 4, 4, 59, 59), date(2024, 11, 3), utc(2024, 11, 4, 21, 0)),
+        (utc(2024, 11, 4, 5, 0, 0), date(2024, 11, 4), utc(2024, 11, 5, 21, 0)),
+        # Fri 2024-05-24 before Memorial Day (Mon 05-27): next session Tue 05-28 (EDT close).
+        (utc(2024, 5, 24, 19, 0, 0), date(2024, 5, 24), utc(2024, 5, 28, 20, 0)),
+        # Fri 2025-01-17 before Martin Luther King Jr. Day (Mon 01-20): Tue 01-21 (EST close).
+        (utc(2025, 1, 17, 15, 0, 0), date(2025, 1, 17), utc(2025, 1, 21, 21, 0)),
+        # After the close (16:30 EST Tue 2024-02-20): same as an early-morning acceptance.
+        (utc(2024, 2, 20, 21, 30, 0), date(2024, 2, 20), utc(2024, 2, 21, 21, 0)),
+        (utc(2024, 2, 20, 14, 0, 0), date(2024, 2, 20), utc(2024, 2, 21, 21, 0)),
+        # Acceptance on a non-session day (Saturday 2024-02-24): Monday close.
+        (utc(2024, 2, 24, 17, 0, 0), date(2024, 2, 24), utc(2024, 2, 26, 21, 0)),
+    ],
+    ids=[
+        "dst-spring-23:59:59-sunday",
+        "dst-spring-00:00:00-monday",
+        "dst-fall-23:59:59-sunday",
+        "dst-fall-00:00:00-monday",
+        "friday-before-memorial-day",
+        "friday-before-mlk-day",
+        "after-the-close",
+        "before-the-open",
+        "saturday",
+    ],
+)
+def test_acceptance_availability_is_d9_of_the_new_york_acceptance_date(
+    accepted_utc: datetime, expected_ny_date: date, expected_available: datetime
+) -> None:
+    row = _accepted_row(accepted_utc)
+    assert row.published_at == accepted_utc
+    assert row.published_at_precision is PublishedAtPrecision.INSTANT
+    assert row.available_at == expected_available
+    # the single D9 helper, applied to the New York date of acceptance
+    assert row.available_at == filing_date_availability(expected_ny_date)
+    assert accepted_utc.astimezone(ZoneInfo("America/New_York")).date() == expected_ny_date
+
+
+def test_the_midnight_boundary_moves_availability_by_one_session() -> None:
+    before = _accepted_row(utc(2024, 3, 11, 3, 59, 59))  # 23:59:59 EDT, Sunday
+    after = _accepted_row(utc(2024, 3, 11, 4, 0, 0))  # 00:00:00 EDT, Monday
+    assert before.available_at == utc(2024, 3, 11, 20, 0)
+    assert after.available_at == utc(2024, 3, 12, 20, 0)
+    assert after.available_at - before.available_at == timedelta(days=1)
+
+
+@pytest.mark.parametrize(
+    "accepted_utc",
+    [
+        utc(2024, 2, 20, 15, 30),
+        utc(2024, 3, 11, 3, 59, 59),
+        utc(2024, 3, 11, 4, 0, 0),
+        utc(2024, 11, 4, 4, 59, 59),
+        utc(2024, 5, 24, 19, 0, 0),
+        utc(2024, 2, 20, 21, 30, 0),
+    ],
+)
+def test_adapter_rows_meet_the_d34_floor_with_equality(accepted_utc: datetime) -> None:
+    row = _accepted_row(accepted_utc)
+    floor = filing_date_availability(
+        row.published_at.astimezone(ZoneInfo("America/New_York")).date()
+    )
+    assert row.available_at == floor  # equality: the production rule is exactly the floor
+    assert validate_dataset([row]) == (row,)
+    with pytest.raises(AvailabilityRuleError, match="D9 availability"):
+        dataclasses.replace(row, available_at=floor - timedelta(microseconds=1))
+
+
+def test_adapter_rows_of_the_fixture_filings_meet_the_floor_with_equality(
+    facts_doc: CompanyFactsDocument, full_submissions: SubmissionsIndex
+) -> None:
+    for period in (FY2023, FY2018):
+        for row in build(facts_doc, full_submissions, acceptance(), period=period).rows:
+            ny_date = row.published_at.astimezone(ZoneInfo("America/New_York")).date()
+            assert row.available_at == filing_date_availability(ny_date)
+
+
+def test_no_delay_is_applied_a_filing_is_never_pushed_by_its_clock_time() -> None:
+    # Two filings of the same New York day, 20 hours apart, share one availability.
+    first = _accepted_row(utc(2024, 2, 20, 5, 0, 0))  # 00:00:00 EST
+    last = _accepted_row(utc(2024, 2, 21, 4, 59, 59))  # 23:59:59 EST
+    assert first.available_at == last.available_at == utc(2024, 2, 21, 21, 0)

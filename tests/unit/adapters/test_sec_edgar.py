@@ -9,7 +9,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Iterator
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -42,7 +42,6 @@ from aiquant.adapters.sec_versions import (
     ConceptRef,
     FilingDateAvailability,
     FiscalPeriodSpec,
-    month_end_close_schedule,
 )
 from aiquant.registry.sqlite_events import Registry
 from aiquant.storage.snapshot import SnapshotStore
@@ -102,10 +101,8 @@ def open_session(
     )
 
 
-def acceptance(hours: float = 0) -> AcceptanceTimestampAvailability:
-    return AcceptanceTimestampAvailability(
-        operational_delay=timedelta(hours=hours), decision_schedule=month_end_close_schedule
-    )
+def acceptance() -> AcceptanceTimestampAvailability:
+    return AcceptanceTimestampAvailability()  # D60: no operational delay, no schedule
 
 
 def requests_for(*decisions: datetime, concept: ConceptRef = SE) -> list[AuditRequest]:
@@ -539,7 +536,7 @@ def test_companyconcept_source_needs_its_concept_and_is_fetched_by_its_own_url(
     (row,) = filing_audit(
         requests_for(JUNE_CLOSE),
         contexts={CIK: context},
-        availability=acceptance(0),
+        availability=acceptance(),
         publish_rows=publisher(sec_store),
     )
     assert row.status == "selected"
@@ -581,8 +578,8 @@ def publisher(sec_store: SnapshotStore) -> sec_edgar.ReleasePublisher:
 
 @pytest.mark.parametrize(
     "availability",
-    [acceptance(0), acceptance(720), FilingDateAvailability()],
-    ids=["acceptance-0h", "acceptance-720h", "filing-date"],
+    [acceptance(), FilingDateAvailability()],
+    ids=["acceptance", "filing-date"],
 )
 def test_audit_returns_the_pit_value_next_to_the_latest_value_with_accession_evidence(
     sec_store: SnapshotStore,
@@ -643,10 +640,21 @@ def test_the_audit_runs_the_same_wp7_join_rows_it_returns(
 ) -> None:
     # Both availability paths: June 28 close is before the amendment is available and after the
     # original is available.
-    for availability in (acceptance(0), FilingDateAvailability()):
+    for availability in (acceptance(), FilingDateAvailability()):
         (row,) = run_audit(sec_store, clock, requests_for(JUNE_CLOSE), availability)
         v1, v2 = row.versions
         assert v1.available_at <= JUNE_CLOSE < v2.available_at
+
+
+def test_the_acceptance_path_audit_uses_the_d9_availability_of_the_acceptance_date(
+    sec_store: SnapshotStore, clock: FakeClock
+) -> None:
+    # D60: no operational delay; accepted Tue 2024-02-20 15:30Z and Thu 2024-08-15 14:00Z.
+    (row,) = run_audit(sec_store, clock, requests_for(JUNE_CLOSE), acceptance())
+    assert [v.available_at for v in row.versions] == [
+        datetime(2024, 2, 21, 21, 0, tzinfo=UTC),
+        datetime(2024, 8, 16, 20, 0, tzinfo=UTC),
+    ]
 
 
 def test_an_item_that_cannot_be_audited_is_an_error_row_not_an_abort(
@@ -658,7 +666,7 @@ def test_an_item_that_cannot_be_audited_is_an_error_row_not_an_abort(
         AuditRequest(CIK, SE, FiscalPeriodSpec(date(2022, 12, 31)), JUNE_CLOSE),
         AuditRequest(CIK, SE, FiscalPeriodSpec(date(1998, 12, 31)), JUNE_CLOSE),
     ]
-    ok, bad_tag, bad_period, placeholder = run_audit(sec_store, clock, requests, acceptance(0))
+    ok, bad_tag, bad_period, placeholder = run_audit(sec_store, clock, requests, acceptance())
     assert ok.status == "selected"
     assert bad_tag.status == "error"
     assert bad_tag.detail == "ConceptNotFoundError"
@@ -697,7 +705,7 @@ def test_filing_audit_requires_availability_publisher_and_context(
             publish_rows=publish,
         )
     with pytest.raises(TypeError):
-        filing_audit(requests_for(JUNE_CLOSE), contexts={CIK: context}, availability=acceptance(0))  # type: ignore[call-arg]
+        filing_audit(requests_for(JUNE_CLOSE), contexts={CIK: context}, availability=acceptance())  # type: ignore[call-arg]
     with pytest.raises(ValueError, match="no context"):
         filing_audit(
             requests_for(JUNE_CLOSE),
@@ -708,13 +716,13 @@ def test_filing_audit_requires_availability_publisher_and_context(
     first = filing_audit(
         requests_for(JUNE_CLOSE),
         contexts={CIK: context},
-        availability=acceptance(0),
+        availability=acceptance(),
         publish_rows=publish,
     )
     second = filing_audit(
         requests_for(JUNE_CLOSE),
         contexts={CIK: context},
-        availability=acceptance(0),
+        availability=acceptance(),
         publish_rows=publish,
     )
     assert first == second  # identical rows reuse the same immutable release
@@ -731,7 +739,7 @@ def test_audit_request_validation() -> None:
 def test_audit_json_is_canonical_exact_and_free_of_the_user_agent(
     sec_store: SnapshotStore, clock: FakeClock
 ) -> None:
-    rows = run_audit(sec_store, clock, requests_for(JUNE_CLOSE, SEPTEMBER_CLOSE), acceptance(0))
+    rows = run_audit(sec_store, clock, requests_for(JUNE_CLOSE, SEPTEMBER_CLOSE), acceptance())
     text = filing_audit_json(rows)
     assert text == filing_audit_json(rows)
     parsed = json.loads(text)
@@ -803,7 +811,7 @@ def test_user_agent_never_appears_in_logs_exceptions_manifests_or_registry(
                 sec_store,
                 session,
                 requests_for(JUNE_CLOSE),
-                availability=acceptance(0),
+                availability=acceptance(),
                 adapter_commit=COMMIT,
                 normalized_root=sec_store.raw_root.parent / "normalized",
                 now=fixed_now,
@@ -897,23 +905,55 @@ def test_cli_refuses_without_a_user_agent_before_any_network_access(
     assert not (tmp_path / "cli.sqlite").exists()
 
 
-def test_cli_acceptance_path_requires_explicit_delay_and_schedule(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    server = SecServer()
-    for extra in (
-        ("--availability", "acceptance"),
+@pytest.mark.parametrize(
+    "extra",
+    [
         ("--availability", "acceptance", "--operational-delay-hours", "0"),
+        ("--availability", "acceptance", "--operational-delay-hours", "720"),
+        ("--availability", "filing-date", "--operational-delay-hours", "24"),
+        ("--availability", "acceptance", "--operational-delay-hours=0"),
         ("--availability", "acceptance", "--decision-schedule", "month_end_close"),
-    ):
-        status = sec_edgar.main(
+    ],
+)
+def test_cli_rejects_the_removed_operational_delay_and_schedule_options(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], extra: tuple[str, ...]
+) -> None:
+    """D60: no number (operational delay) can be supplied on any production path."""
+    server = SecServer()
+    with pytest.raises(SystemExit) as excinfo:
+        sec_edgar.main(
             cli_args(tmp_path, *extra),
             env={"SEC_USER_AGENT": UA_MARKER},
             transport=transport_for(server),
         )
-        assert status == 2
+    assert excinfo.value.code == 2
     assert server.calls == []
-    assert "no defaults" in capsys.readouterr().err
+    assert "unrecognized arguments" in capsys.readouterr().err
+
+
+def test_cli_help_does_not_offer_an_operational_delay(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        sec_edgar.main(["--help"])
+    assert excinfo.value.code == 0
+    out = capsys.readouterr().out
+    assert "--availability" in out
+    assert "operational-delay" not in out
+    assert "--decision-schedule" not in out
+
+
+def test_cli_acceptance_path_needs_no_further_arguments(tmp_path: Path, clock: FakeClock) -> None:
+    server = SecServer()
+    status = sec_edgar.main(
+        cli_args(tmp_path, "--availability", "acceptance"),
+        env={"SEC_USER_AGENT": UA_MARKER},
+        transport=transport_for(server),
+        monotonic=clock.monotonic,
+        sleep=clock.sleep,
+        now=fixed_now,
+    )
+    assert status == 0
 
 
 def test_cli_rejects_bad_arguments_without_network_access(tmp_path: Path) -> None:
@@ -965,14 +1005,7 @@ def test_cli_rejects_bad_arguments_without_network_access(tmp_path: Path) -> Non
     "extra",
     [
         ("--availability", "filing-date"),
-        (
-            "--availability",
-            "acceptance",
-            "--operational-delay-hours",
-            "0",
-            "--decision-schedule",
-            "month_end_close",
-        ),
+        ("--availability", "acceptance"),
     ],
     ids=["filing-date", "acceptance"],
 )

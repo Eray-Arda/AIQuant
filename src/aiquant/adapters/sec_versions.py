@@ -5,8 +5,12 @@ and the filing records of the submissions API (accession, form, filing date, pre
 timestamp) and produces the version rows the PIT join consumes (``aiquant.pit``). It adds no
 selection logic: which value a decision uses is decided by ``aiquant.pit.as_of_join_one``.
 
-Availability has no default. The acceptance-timestamp path needs an explicit operational delay
-and decision schedule (H19 UNRESOLVED, D12); the filing-date path is D9. Design:
+Availability has no default and no numeric parameter. Both policies use the one D9 rule
+(``NEXT_SESSION_CLOSE``, [G p.6]); they differ only in the date it is applied to and in the
+``published_at`` clock: the filing-path uses the filing date (precision ``date``), the
+acceptance-path the New York calendar date of the precise acceptance timestamp (precision
+``instant``). D50/D60: there is no operational delay (H19 resolved); "the next scheduled
+decision" is applied by the as-of join (``available_at <= decision``). Design:
 ``specs/wp6_design.md`` section 4.4.
 """
 
@@ -15,7 +19,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Final
@@ -27,15 +31,15 @@ from aiquant.adapters.sec_parse import (
     ReportedFact,
 )
 from aiquant.calendar import nyse
-from aiquant.clocks import DecisionSchedule
 from aiquant.pit import (
     DerivedClocks,
     FiscalPeriod,
+    PublishedAtPrecision,
     StatementVersion,
     VintageStatus,
-    derive_clocks_from_acceptance_timestamp,
     derive_clocks_from_filing_date,
     event_time_from_period_end,
+    filing_date_availability,
     period_key,
     validate_dataset,
 )
@@ -144,22 +148,16 @@ class FiscalPeriodSpec:
 
 @dataclass(frozen=True)
 class AcceptanceTimestampAvailability:
-    """``available_at`` from the precise acceptance timestamp ([G p.6], D12).
+    """``available_at`` from the precise acceptance timestamp ([G p.6], D50, D60).
 
-    Both fields are required: the operational delay is UNRESOLVED (H19, sign-off item (c)) and
-    the decision schedule is a calibration choice (WP8). There are no defaults.
+    The policy has no parameters on purpose: ``available_at`` is the D9 availability
+    (``NEXT_SESSION_CLOSE``) of the New York calendar date of the acceptance instant, exactly as
+    for a date-only filing, so a filing accepted late on a day waits for the same session as one
+    accepted early that day. ``published_at`` is the acceptance instant itself (precision
+    ``instant``). There is no operational delay and no decision schedule here: "the next
+    scheduled decision" is applied by the as-of join. A filing without a precise acceptance
+    timestamp raises ``AcceptanceNotFoundError``.
     """
-
-    operational_delay: timedelta
-    decision_schedule: DecisionSchedule
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.operational_delay, timedelta):
-            raise TypeError("operational_delay must be a timedelta")
-        if self.operational_delay < timedelta(0):
-            raise ValueError("operational_delay must be >= 0")
-        if not callable(self.decision_schedule):
-            raise TypeError("decision_schedule must be callable")
 
 
 @dataclass(frozen=True)
@@ -212,7 +210,8 @@ def month_end_close_schedule(instant_utc: datetime) -> datetime:
     """The first month-end NYSE close at or after the instant. ILLUSTRATIVE only.
 
     [G p.8] makes the month-end close the decision point, but the project's real decision
-    schedule is a calibration choice (WP8). This helper exists for the CLI and the tests.
+    schedule is a calibration choice (WP8). This helper is NOT part of any availability rule
+    (D60): it is kept only as an example schedule for tests.
     """
     year, month = instant_utc.year, instant_utc.month
     while True:
@@ -299,6 +298,19 @@ def _publication_order(
     return (fact.filed, accepted or _MIN_INSTANT, accession)
 
 
+def _acceptance_clocks(accepted_at_utc: datetime) -> DerivedClocks:
+    """D60: the D9 availability of the New York date of acceptance; no delay, no schedule.
+
+    Deliberately not ``derive_clocks_from_acceptance_timestamp`` (D12), which takes a free
+    numeric delay and is only the illustrative mechanism of the WP7 fixtures.
+    """
+    return DerivedClocks(
+        published_at=accepted_at_utc,
+        published_at_precision=PublishedAtPrecision.INSTANT,
+        available_at=filing_date_availability(accepted_at_utc.astimezone(EDGAR_LOCAL_ZONE).date()),
+    )
+
+
 def _clocks(
     fact: ReportedFact, filing: FilingRecord | None, availability: AvailabilityPolicy
 ) -> DerivedClocks:
@@ -315,11 +327,7 @@ def _clocks(
                 f"acceptance time but the {note}; use the filing-date path or load more of "
                 "the submissions history"
             )
-        return derive_clocks_from_acceptance_timestamp(
-            accepted,
-            operational_delay=availability.operational_delay,
-            decision_schedule=availability.decision_schedule,
-        )
+        return _acceptance_clocks(accepted)
     if isinstance(availability, FilingDateAvailability):
         return derive_clocks_from_filing_date(fact.filed)
     raise TypeError(
@@ -341,8 +349,8 @@ def build_statement_versions(
         facts: every fact of one ``(taxonomy, tag, unit)`` of one CIK (all periods).
         filings: the submissions records by accession.
         fiscal_period: the annual period to build (end, and start for durations).
-        availability: REQUIRED. ``AcceptanceTimestampAvailability`` (explicit delay and
-            decision schedule, H19 UNRESOLVED) or ``FilingDateAvailability`` (D9).
+        availability: REQUIRED. ``AcceptanceTimestampAvailability`` (D60: the D9 availability of
+            the New York date of acceptance) or ``FilingDateAvailability`` (D9, filing date).
         ingested_at_utc: when the project downloaded the facts (provenance only).
 
     Returns:

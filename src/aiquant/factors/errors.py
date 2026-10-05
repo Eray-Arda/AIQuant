@@ -27,6 +27,12 @@ class FactorErrorCode(StrEnum):
     MISSING_HOLDING_RETURN = "MISSING_HOLDING_RETURN"
     UNKNOWN_PORTFOLIO_LABEL = "UNKNOWN_PORTFOLIO_LABEL"
     NON_TERMINATING_WEIGHT = "NON_TERMINATING_WEIGHT"
+    #: D53: signals, eligibility, ranking and legs are exact; float64 input is refused there.
+    EXACT_PATH_REQUIRED = "EXACT_PATH_REQUIRED"
+    #: D54: the WP8 gate (pre-exclusions, or the explicit synthetic-only sentinel) is mandatory.
+    WP8_GATE_REQUIRED = "WP8_GATE_REQUIRED"
+    #: D55: a headline return was read although a terminal exposure is unresolved.
+    UNRESOLVED_TERMINAL_EXPOSURE = "UNRESOLVED_TERMINAL_EXPOSURE"
 
 
 class FactorError(ValueError):

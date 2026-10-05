@@ -70,7 +70,6 @@ from aiquant.adapters.sec_versions import (
     PeriodStartRequiredError,
     VersionSet,
     build_statement_versions,
-    month_end_close_schedule,
 )
 from aiquant.pit import (
     JoinStatus,
@@ -905,8 +904,9 @@ def filing_audit(
     Args:
         requests: ``(CIK, concept, fiscal period, decision instant)`` items.
         contexts: parsed context per 10-digit CIK (from :func:`acquire_filing_context`).
-        availability: REQUIRED. ``AcceptanceTimestampAvailability`` with an explicit operational
-            delay and decision schedule, or ``FilingDateAvailability`` (D9).
+        availability: REQUIRED. ``AcceptanceTimestampAvailability`` (D60: the D9 availability of
+            the New York date of acceptance) or ``FilingDateAvailability`` (D9, filing date).
+            Neither takes a number: there is no operational delay.
         publish_rows: REQUIRED. Persists the rows of one item as a WP1 release.
 
     Returns:
@@ -1091,9 +1091,13 @@ def main(
     parser.add_argument("--period-end", required=True, type=_parse_date)
     parser.add_argument("--period-start", type=_parse_date, default=None)
     parser.add_argument("--decision-utc", action="append", required=True, type=_parse_decision)
-    parser.add_argument("--availability", choices=("filing-date", "acceptance"), required=True)
-    parser.add_argument("--operational-delay-hours", type=float, default=None)
-    parser.add_argument("--decision-schedule", choices=("month_end_close",), default=None)
+    parser.add_argument(
+        "--availability",
+        choices=("filing-date", "acceptance"),
+        required=True,
+        help="filing-date: D9 on the filing date; acceptance: D9 on the New York date of the "
+        "acceptance timestamp (D60, no operational delay)",
+    )
     parser.add_argument(
         "--facts-source", choices=("companyfacts", "companyconcept"), default="companyfacts"
     )
@@ -1118,19 +1122,13 @@ def main(
     except ValueError as exc:
         sys.stderr.write(f"error: {_DEFAULT_USER_AGENT_ENV}: {exc}\n")
         return 2
-    if args.availability == "acceptance":
-        if args.operational_delay_hours is None or args.decision_schedule is None:
-            sys.stderr.write(
-                "error: --availability acceptance requires --operational-delay-hours and "
-                "--decision-schedule (H19 is unresolved: no defaults)\n"
-            )
-            return 2
-        availability: AvailabilityPolicy = AcceptanceTimestampAvailability(
-            operational_delay=timedelta(hours=args.operational_delay_hours),
-            decision_schedule=month_end_close_schedule,
-        )
-    else:
-        availability = FilingDateAvailability()
+    # D60: both policies are the D9 rule; "acceptance" applies it to the New York date of the
+    # precise acceptance timestamp. No number (operational delay) can be supplied.
+    availability: AvailabilityPolicy = (
+        AcceptanceTimestampAvailability()
+        if args.availability == "acceptance"
+        else FilingDateAvailability()
+    )
     try:
         concept = ConceptRef(args.taxonomy, args.tag, args.unit)
         requests = [

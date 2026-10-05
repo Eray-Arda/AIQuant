@@ -48,6 +48,25 @@ def common_kind(values: Iterable[object], what: str) -> NumberKind | None:
     return next(iter(kinds), None)
 
 
+def require_exact(values: Iterable[object], what: str) -> None:
+    """Refuse float64 values where a decision is taken (D53, D33).
+
+    Signals, eligibility, ranking and legs are decided on exact ``Fraction`` numbers; the float64
+    path is for statistics only and must never choose leg members.
+
+    Raises:
+        TypeError: for a value that is neither ``Fraction`` nor ``float``.
+        FactorError: ``MIXED_NUMBER_TYPES`` if both kinds occur; ``EXACT_PATH_REQUIRED`` for floats.
+    """
+    if common_kind(values, what) == "float":
+        raise FactorError(
+            FactorErrorCode.EXACT_PATH_REQUIRED,
+            f"{what} is float64; ranking, eligibility and legs are decided on exact Fraction "
+            "numbers (D53, D33). Convert vendor prices with "
+            "aiquant.factors.exact.exact_from_vendor_float; float64 is for statistics only",
+        )
+
+
 def is_positive_finite(value: Fraction | float) -> bool:
     """True if ``value`` is strictly positive and (for floats) finite."""
     if isinstance(value, Fraction):

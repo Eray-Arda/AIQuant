@@ -18,15 +18,19 @@ __all__ = ["formation_session", "month_end_session", "month_label", "month_ordin
 
 def _require_ordinal(value: int, name: str) -> None:
     if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{name} must be an int month ordinal, got {value!r}")
+        raise TypeError(f"{name} must be an int, got {value!r}")
 
 
 def month_ordinal(year: int, month: int) -> int:
     """Return the ordinal of calendar month ``year``-``month`` (``12 * year + month - 1``).
 
     Raises:
+        TypeError: if ``year`` or ``month`` is not an ``int`` (``bool`` and ``float`` are
+            rejected; ``2024.0`` would otherwise produce a float ordinal).
         ValueError: if ``month`` is not in 1..12.
     """
+    _require_ordinal(year, "year")
+    _require_ordinal(month, "month")
     if not 1 <= month <= 12:
         raise ValueError(f"month must be in 1..12, got {month}")
     return 12 * year + month - 1

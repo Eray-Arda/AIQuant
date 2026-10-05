@@ -192,6 +192,13 @@ def available_from_acceptance_timestamp(
 ) -> datetime:
     """Return ``available_at`` for a filing with a precise acceptance timestamp ([G p.6]).
 
+    ILLUSTRATIVE mechanism (WP2, D12). Production rows do NOT use it: per D60 a row with a
+    precise acceptance timestamp gets the D9 availability of the New York date of acceptance
+    (``aiquant.pit.filing_date_availability``) with no numeric delay, and the next scheduled
+    decision is applied by the as-of join. Production code must not call this function or
+    ``aiquant.pit.derive_clocks_from_acceptance_timestamp``; they remain only for the
+    manifest-locked WP7 fixtures.
+
     "add a fixed operational delay and use the next scheduled decision." The delay value is
     UNRESOLVED (traceability H19, sign-off item (c)), so it is a required argument. "The next
     scheduled decision" is read as the first decision strictly after ``accepted_at_utc +

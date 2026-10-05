@@ -1,5 +1,5 @@
 # AI Quant Phase 0A. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec audit gate-a
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe
 
 check: lint format-check typecheck oracles test
 
@@ -59,6 +59,23 @@ acquire-sec:
 	@ua="$${SEC_USER_AGENT:-$$(sed -n 's/^SEC_USER_AGENT=//p' .env 2>/dev/null | sed -e 's/^"\(.*\)"$$/\1/')}"; \
 	test -n "$$ua" || { echo "set SEC_USER_AGENT (environment or .env)"; exit 2; }; \
 	SEC_USER_AGENT="$$ua" uv run python -m aiquant.adapters.sec_edgar $(SEC_ARGS)
+
+# WP8 (D57): SEC submissions record (+ older-filings shards) of every CIK of a normalized company
+# table, once, as immutable raw snapshots (resumable: CIKs already ok are never refetched). The
+# User-Agent is extracted exactly as in `acquire-sec` (environment first, else the SEC_USER_AGENT line
+# of the gitignored .env; never sourced, never printed or stored). Example:
+#   make acquire-sec-submissions COMPANY_PARQUET=data/normalized/simfin_company/<version>/simfin_company.parquet \
+#     SEC_SUBMISSIONS_ARGS=--allow-dirty
+acquire-sec-submissions:
+	@test -n "$(COMPANY_PARQUET)" || { echo "set COMPANY_PARQUET to a normalized simfin_company.parquet"; exit 2; }
+	@ua="$${SEC_USER_AGENT:-$$(sed -n 's/^SEC_USER_AGENT=//p' .env 2>/dev/null | sed -e 's/^"\(.*\)"$$/\1/')}"; \
+	test -n "$$ua" || { echo "set SEC_USER_AGENT (environment or .env)"; exit 2; }; \
+	SEC_USER_AGENT="$$ua" uv run python -m aiquant.adapters.sec_submissions --company-parquet "$(COMPANY_PARQUET)" $(SEC_SUBMISSIONS_ARGS)
+
+# WP8: month-end universe counts (counts only; no returns, no performance) into reports/wp8 (committed
+# aggregates) and data/reports/wp8 (gitignored detail). Run it twice: the report hashes must not change.
+wp8-universe:
+	uv run python -m aiquant.audit.universe_counts $(WP8_ARGS)
 
 # WP4: SimFin FREE-tier acquisition into data/raw (gitignored) and the registry at
 # data/registry.sqlite; writes reports/wp4/source_manifest.json and entitlement_audit.json.
