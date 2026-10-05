@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# ruff: noqa
+# fmt: off
 """Generator of the RUNNER hand fixtures (stdlib + PyYAML; imports no project code).
 
 Writes bars.csv, 00_inputs.yaml, 01_counts_and_distributions.yaml, 02_wp8_gate.yaml, 03_momentum.yaml, 04_lowvol.yaml,
@@ -345,7 +347,7 @@ def missing_info(bars, sid, j):
     if j < js[0]:
         return "pre_listing", "before_first_row"
     if j > js[-1]:
-        return "terminated", "after_last_row"
+        return "terminated", None  # no detail string is specified for this reason (wp8_design 4.3: terminated, unverified)
     return "unknown", "row_absent_interior"
 
 
@@ -566,7 +568,7 @@ def legs_from(order, n):
 # ----------------------------------------------------------------------------------------------------------------
 # holding-month returns
 # ----------------------------------------------------------------------------------------------------------------
-RECOVERY = [F(1), F(7, 10), F(0)]
+RECOVERY = [("1.0", F(1)), ("0.7", F(7, 10)), ("0.0", F(0))]
 
 
 def holding_return(bars, sid, d):
@@ -589,7 +591,7 @@ def holding_return(bars, sid, d):
     if later:
         out.update(kind="stale_mark", r=(p_last + dsum) / p_start - 1)
     else:
-        out.update(kind="terminal", scenarios={str(f): (f * p_last + dsum) / p_start - 1 for f in RECOVERY})
+        out.update(kind="terminal", scenarios={lab: (rho * p_last + dsum) / p_start - 1 for lab, rho in RECOVERY})
     return out
 
 
@@ -613,7 +615,7 @@ def dec_of(x: F, sig=15):
     d = Decimal(n) / Decimal(dn)
     if exact:
         s = format(d.normalize(), "f")
-        return (s if "." in s or True else s), True
+        return s, True
     q = d.quantize(Decimal(1).scaleb(d.adjusted() - sig + 1))
     return format(q, "f"), False
 
@@ -845,7 +847,8 @@ def wp8_derivation(sp, w, d, jd):
         if w["base_reason"] == "security_type_etf":
             return "declared security_type etf: fails B1 (security_type_etf); outside U; not counted in fraction_excluded (D59)"
         r = w["base_data_reason"]
-        return (f"no usable quote on the decision session {d} ({r['detail']}): fails B3 -> no_quote_on_formation_session with data-level reason {r['reason_code']}; outside U; "
+        why = r["detail"] if r["detail"] else "no row on the decision session after the security's last row"
+        return (f"no usable quote on the decision session {d} ({why}): fails B3 -> no_quote_on_formation_session with data-level reason {r['reason_code']}; outside U; "
                 f"not counted in fraction_excluded (D59)")
     p, v = w["price"], w["dv"]
     parts = [f"close_d = {money_s(p['close'])}; "]
@@ -1097,14 +1100,14 @@ def member_record(h, d, leg):
     elif h["kind"] == "stale_mark":
         base.update(last_valid_session=h["last_valid_session"], last_valid_close=money_s(h["last_valid_close"]), dividends_before=money_s(h["dividends"]),
                     missing_reason_at_month_end=h["missing_reason_at_month_end"], stale=True, r=num(h["r"]),
-                    derivation=(f"no usable close on the holding month-end {h['month_end_session']} ({h['missing_detail']}, reason {h['missing_reason_at_month_end']}); a later usable quote exists, so this is a halt / vendor gap, "
+                    derivation=(f"no usable close on the holding month-end {h['month_end_session']} ({h['missing_detail'] or 'no row'}, reason {h['missing_reason_at_month_end']}); a later usable quote exists, so this is a halt / vendor gap, "
                                 f"not a terminal event (D68): marked at the last valid close {money_s(h['last_valid_close'])} on {h['last_valid_session']}, flagged stale; dividends ex-dated in ({d}, {h['last_valid_session']}] = "
                                 f"{money_s(h['dividends'])}; r = (P_last + D)/P_start - 1 = ({money_s(h['last_valid_close'])} + {money_s(h['dividends'])})/{money_s(h['start_close'])} - 1 = {fstr(h['r'])}"))
     else:
-        sc = [Flow(recovery_fraction=k, r=num(v)) for k, v in h["scenarios"].items()]
+        sc = [Flow(recovery_fraction=k, recovery_fraction_exact=fstr(dict(RECOVERY)[k]), r=num(v)) for k, v in h["scenarios"].items()]
         base.update(last_valid_session=h["last_valid_session"], last_valid_close=money_s(h["last_valid_close"]), dividends_before_termination=money_s(h["dividends"]),
                     missing_reason_at_month_end=h["missing_reason_at_month_end"], scenarios=sc,
-                    derivation=(f"no usable close on the holding month-end {h['month_end_session']} ({h['missing_detail']}) and NO later quote: terminal event (D55); proceeds cannot be reconstructed: three recovery "
+                    derivation=(f"no usable close on the holding month-end {h['month_end_session']} ({h['missing_detail'] or 'no row after the last row'}, reason {h['missing_reason_at_month_end']}) and NO later quote: terminal event (D55); proceeds cannot be reconstructed: three recovery "
                                 f"scenarios as fractions of the last valid close {money_s(h['last_valid_close'])} ({h['last_valid_session']}); dividends before termination {money_s(h['dividends'])}; "
                                 f"r(rho) = (rho x {money_s(h['last_valid_close'])} + {money_s(h['dividends'])})/{money_s(h['start_close'])} - 1 for rho = 1.0, 0.7, 0.0: "
                                 f"{', '.join(fstr(v) for v in h['scenarios'].values())}"))
@@ -1152,12 +1155,12 @@ def emit_academic(specs, bars, R):
                 ent["headline_available"] = False
                 ent["headline_note"] = "unresolved terminal exposure in a leg: no headline value selects a scenario (D55); the three scenarios are reported side by side; a material unresolved terminal exposure blocks any investment-grade performance claim"
                 scen = []
-                for rho in RECOVERY:
-                    def rfun(i, rho=rho):
+                for lab, rho in RECOVERY:
+                    def rfun(i, lab=lab):
                         h = hold[i]
-                        return h["scenarios"][str(rho)] if h["kind"] == "terminal" else h["r"]
+                        return h["scenarios"][lab] if h["kind"] == "terminal" else h["r"]
                     rh, rl, ec, fu = agg(rfun)
-                    scen.append(Flow(recovery_fraction=str(rho), R_high=num(rh), R_low=num(rl), economic_factor_spread=num(ec), funded_research_portfolio=num(fu)))
+                    scen.append(Flow(recovery_fraction=lab, recovery_fraction_exact=fstr(rho), R_high=num(rh), R_low=num(rl), economic_factor_spread=num(ec), funded_research_portfolio=num(fu)))
                 ent["scenarios"] = scen
                 ent["affected_weights"] = [Flow(id=i, leg=("winner" if i in blk["winners"] else "loser"),
                                                 economic_weight=num(F(1, k) if i in blk["winners"] else F(-1, k)),
@@ -1198,6 +1201,11 @@ def dist_lowvol(blk, l):
         d["signal_median_middle_values"] = [sqrt_num(a, -1), sqrt_num(b, -1)]
         d["signal_median_decimal"] = "-" + format(q, "f") if mean != 0 else "0"
         d["median_rule"] = "even count: the mean of the two middle ordered signals (the two exact squares are given; the mean of two square roots is irrational in general, so the median is a 25-significant-digit decimal, not an exact fraction)"
+    med_v, mid_v = median_exact(sq)
+    d["annualised_variance_distribution"] = Flow(
+        count=n, min=num(sq[0]), max=num(sq[-1]), median=num(med_v),
+        median_rule=("odd count: the middle value" if mid_v is None else "even count: the mean of the two middle ordered values (exact)"),
+        derivation=f"{n} exact annualised variances 252 x variance_i (the exact ranking statistic); vol is the square root and orders identically; min/max/median of the exact values")
     d["derivation"] = f"{n} eligible names; vol_i = sqrt(252 x variance_i); signal = -vol; min signal = -sqrt(largest annualised variance), max signal = -sqrt(smallest)"
     return Flow(d)
 
@@ -1268,6 +1276,7 @@ def emit_counts(specs, bars, R):
                 signal_exclusions=Flow(count=len(sig_ex), by_reason_code=Flow(sorted(by_code.items())), by_detail=Flow(sorted(by_detail.items())), ids=ids_of(sorted(sig_ex))),
                 exclusion_sum_check=f"U - N = {len(U)} - {nn} = {len(U) - nn} = screen failures {len(screen_fail)} + signal exclusions {len(sig_ex)}",
                 holding_month_events=events,
+                open_cases_no_valid_formation_close=Flow(count=0, derivation="every member of U has a usable quote on the formation session (B3), hence a valid formation close and a start close: the WP9 U4 open case (D75) cannot arise in this fixture and is counted as 0"),
                 signal_distribution=(dist_momentum(blk) if fac == "momentum" else dist_lowvol(blk, l)),
                 derivation=(f"{fac}: N = {len(N8)} post-screen names - {len(sig_ex)} signal exclusions = {nn}; fraction_excluded = (U - N)/U = ({len(U)} - {nn})/{len(U)}"),
             )
@@ -1300,6 +1309,9 @@ def emit_prefix(specs):
             "prefix_variant_b_detection_on_truncated_bars": ("if detection is re-run on the truncated bars the result is detector-dependent (UNRESOLVED, SCHEMA.md U-R1): the adjusted volumes of SPL1 and SPL2 stay even to the "
                                                                "end of the truncated file (a level above 1 at the end of the file reads as an UNDATED post-export factor of 2 under D41), so SPL1 would again be raw 8.00 "
                                                                "but SPL2 would be raw 12.00 and pass, NOT price_split_date_uncertain. The test must then assert equality for every name except SPL1 and SPL2 at D1 and must not assert the SPL2 outcome"),
+            "prefix_variant_c_no_split_evidence": ("if the truncated run simply has no split evidence (factor 1), SPL1 is raw 4.00 (price_below_min, differs from the full run) and SPL2 is raw 6.00 "
+                                                   "(pass, differs from price_split_date_uncertain); in this reading, and in variant b, every OTHER name and every other output is still identical "
+                                                   "(verify_oracle.py checks exactly that: only SPL1 and SPL2 differ at D1)"),
             "other_dates": "at D2, D3, D4 both splits are effective on or before d: the factor is 1 in the full run and in the prefix run (fewer than 60 post-split rows are visible in the prefix: insufficient window, supported on the post-event basis), so equality holds for all names",
         },
         "extra_trap_each_date": "a later-listed name is absent from the prefix at d and from the universe at d in the full run (LTA1, LTA2 at D1: outside U with pre_listing; no back-fill); deleting later rows must not change any rank",
