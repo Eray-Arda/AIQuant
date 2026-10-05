@@ -1,0 +1,503 @@
+# WP8 hand-calculated fixture (equity universe and liquid diagnostic screen).
+# Independent oracle: written by the fixture author from [G] and specs/wp8_conventions.md only. Fictional securities and synthetic numbers. Do not edit values by hand: a fixture changes only through a documented re-derivation.
+# Schema: tests/fixtures/hand/wp8/SCHEMA.md   Conventions: specs/wp8_conventions.md (DRAFT, PROPOSED, NOT SIGNED OFF)
+# Every computed number is {fraction, decimal, decimal_is_exact}: the EXACT value is the fraction; the decimal is a display (exact when decimal_is_exact, otherwise rounded to 15 significant digits). Compare on the fraction.
+# Input prices are decimal STRINGS with two decimals (cents); volumes are integers. Never load them as floats for an eligibility decision.
+# Fixture 02: prior raw close >= $5 on the rebuilt raw close, band 0.005 x factor, unsupported raw closes. Decision date 2024-01-31 (Wednesday, last session of January 2024).
+schema_version: 1
+fixture: wp8/02_price_screen
+guide_refs: [G p.7, G p.8, G p.9]
+conventions_used: [W03, W07, W08, W09]
+conditional_on: [P-W2 codes, P-W3 (prior raw close = raw close of the decision session), P-W5 band-edge readings (cases P07), 'P-W6 supported after an unsupported event (P18, P20)', 'U3 straddle eligibility UNRESOLVED (P04, P07, P09, P10 are `undecided`,
+    both outcomes given)']
+description: 'The $5 screen on the prior RAW close (D41/D45): raw close = split-adjusted Close x cumulative factor of the accepted splits dated STRICTLY AFTER the decision date (plus undated post-export factors); band 0.005 x factor; pass iff band low
+  >= 5, fail iff band high < 5, else straddles (flagged, not decided). Back-adjusted levels never determine eligibility ([G p.8]): a split after the decision date, a split before it, a split on it, unsupported (reverse-split) raw closes excluded (D47),
+  the straddle edge cases.'
+parameters: {decision_date: '2024-01-31', price_minimum_usd: '5', band_half_width_per_unit_factor: '0.005'}
+cases:
+- id: P01
+  description: 'Clearly above: no split, adjusted close 25.00.'
+  security: Z001
+  decision_date: '2024-01-31'
+  adjusted_close: '25.00'
+  splits: []
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '1', decimal: '1', decimal_is_exact: true}
+    raw_close: {fraction: '25', decimal: '25', decimal_is_exact: true}
+    band: {fraction: 1/200, decimal: '0.005', decimal_is_exact: true}
+    band_low: {fraction: 4999/200, decimal: '24.995', decimal_is_exact: true}
+    band_high: {fraction: 5001/200, decimal: '25.005', decimal_is_exact: true}
+    price_screen_status: pass
+    screen_outcome: eligible
+    exclusion_reason: null
+    flags: []
+    derivation: 'F = 1 (no accepted split dated after the decision date) = 1. raw close = 25.00 x 1 = 25. band = 0.005 x 1 = 0.005. interval = [25 - 0.005, 25 + 0.005] = [24.995, 25.005]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here
+      low >= 5 and high >= 5 -> pass. Raw equals the adjusted close; the whole band is far above $5.'
+- id: P02
+  description: 'Clearly below: no split, adjusted close 3.20.'
+  security: Z002
+  decision_date: '2024-01-31'
+  adjusted_close: '3.20'
+  splits: []
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '1', decimal: '1', decimal_is_exact: true}
+    raw_close: {fraction: 16/5, decimal: '3.2', decimal_is_exact: true}
+    band: {fraction: 1/200, decimal: '0.005', decimal_is_exact: true}
+    band_low: {fraction: 639/200, decimal: '3.195', decimal_is_exact: true}
+    band_high: {fraction: 641/200, decimal: '3.205', decimal_is_exact: true}
+    price_screen_status: fail
+    screen_outcome: excluded
+    exclusion_reason: price_below_min
+    flags: []
+    derivation: 'F = 1 (no accepted split dated after the decision date) = 1. raw close = 3.20 x 1 = 3.2. band = 0.005 x 1 = 0.005. interval = [3.2 - 0.005, 3.2 + 0.005] = [3.195, 3.205]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here
+      low < 5 and high < 5 -> fail. The whole band is far below $5.'
+- id: P03
+  description: 'Cent below the line, F = 1: adjusted close 4.99.'
+  security: Z003
+  decision_date: '2024-01-31'
+  adjusted_close: '4.99'
+  splits: []
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '1', decimal: '1', decimal_is_exact: true}
+    raw_close: {fraction: 499/100, decimal: '4.99', decimal_is_exact: true}
+    band: {fraction: 1/200, decimal: '0.005', decimal_is_exact: true}
+    band_low: {fraction: 997/200, decimal: '4.985', decimal_is_exact: true}
+    band_high: {fraction: 999/200, decimal: '4.995', decimal_is_exact: true}
+    price_screen_status: fail
+    screen_outcome: excluded
+    exclusion_reason: price_below_min
+    flags: []
+    derivation: 'F = 1 (no accepted split dated after the decision date) = 1. raw close = 4.99 x 1 = 4.99. band = 0.005 x 1 = 0.005. interval = [4.99 - 0.005, 4.99 + 0.005] = [4.985, 4.995]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here
+      low < 5 and high < 5 -> fail. High 4.995 < 5 so the whole band is below $5.'
+- id: P04
+  description: 'On the line, F = 1: adjusted close 5.00 (the point estimate is exactly 5; the band is [4.995, 5.005]).'
+  security: Z004
+  decision_date: '2024-01-31'
+  adjusted_close: '5.00'
+  splits: []
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '1', decimal: '1', decimal_is_exact: true}
+    raw_close: {fraction: '5', decimal: '5', decimal_is_exact: true}
+    band: {fraction: 1/200, decimal: '0.005', decimal_is_exact: true}
+    band_low: {fraction: 999/200, decimal: '4.995', decimal_is_exact: true}
+    band_high: {fraction: 1001/200, decimal: '5.005', decimal_is_exact: true}
+    price_screen_status: straddles
+    screen_outcome: undecided
+    exclusion_reason: null
+    flags: [price_band_straddles_5usd]
+    outcome_if_straddle_excluded: {screen_outcome: excluded, exclusion_reason: price_band_straddles_5usd}
+    outcome_if_straddle_included: {screen_outcome: eligible, exclusion_reason: null}
+    derivation: 'F = 1 (no accepted split dated after the decision date) = 1. raw close = 5.00 x 1 = 5. band = 0.005 x 1 = 0.005. interval = [5 - 0.005, 5 + 0.005] = [4.995, 5.005]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here low <
+      5 and high >= 5 -> straddles. Raw 5.00 is inside the band: flagged, not decided (D45).'
+- id: P05
+  description: 'Cent above the line, F = 1: adjusted close 5.01.'
+  security: Z005
+  decision_date: '2024-01-31'
+  adjusted_close: '5.01'
+  splits: []
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '1', decimal: '1', decimal_is_exact: true}
+    raw_close: {fraction: 501/100, decimal: '5.01', decimal_is_exact: true}
+    band: {fraction: 1/200, decimal: '0.005', decimal_is_exact: true}
+    band_low: {fraction: 1001/200, decimal: '5.005', decimal_is_exact: true}
+    band_high: {fraction: 1003/200, decimal: '5.015', decimal_is_exact: true}
+    price_screen_status: pass
+    screen_outcome: eligible
+    exclusion_reason: null
+    flags: []
+    derivation: 'F = 1 (no accepted split dated after the decision date) = 1. raw close = 5.01 x 1 = 5.01. band = 0.005 x 1 = 0.005. interval = [5.01 - 0.005, 5.01 + 0.005] = [5.005, 5.015]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here
+      low >= 5 and high >= 5 -> pass. Low 5.005 >= 5: the whole band is at or above $5.'
+- id: P06
+  description: 'Band low EXACTLY 5, chain of two later splits 2-for-1 and 4-for-1 (F = 8): adjusted close 0.63.'
+  security: Z006
+  decision_date: '2024-01-31'
+  adjusted_close: '0.63'
+  splits:
+  - {effective_date: '2024-03-11', factor: 2, status: accepted, kind: forward_split}
+  - {effective_date: '2024-06-10', factor: 4, status: accepted, kind: forward_split}
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '8', decimal: '8', decimal_is_exact: true}
+    raw_close: {fraction: 126/25, decimal: '5.04', decimal_is_exact: true}
+    band: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+    band_low: {fraction: '5', decimal: '5', decimal_is_exact: true}
+    band_high: {fraction: 127/25, decimal: '5.08', decimal_is_exact: true}
+    price_screen_status: pass
+    screen_outcome: eligible
+    exclusion_reason: null
+    flags: []
+    derivation: 'F = 2 x 4 = 8. raw close = 0.63 x 8 = 5.04. band = 0.005 x 8 = 0.04. interval = [5.04 - 0.04, 5.04 + 0.04] = [5, 5.08]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here low >= 5 and high >= 5 -> pass. Band low = 5.00 exactly
+      and ''at or above'' passes (D45 (a), equality passes).'
+- id: P07
+  description: 'Band high EXACTLY 5, F = 8: adjusted close 0.62. Whether a band high of exactly 5 is ''wholly below $5'' is a reading (P-W5, U6): the proposed reading is no, so straddles.'
+  security: Z007
+  decision_date: '2024-01-31'
+  adjusted_close: '0.62'
+  splits:
+  - {effective_date: '2024-03-11', factor: 2, status: accepted, kind: forward_split}
+  - {effective_date: '2024-06-10', factor: 4, status: accepted, kind: forward_split}
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '8', decimal: '8', decimal_is_exact: true}
+    raw_close: {fraction: 124/25, decimal: '4.96', decimal_is_exact: true}
+    band: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+    band_low: {fraction: 123/25, decimal: '4.92', decimal_is_exact: true}
+    band_high: {fraction: '5', decimal: '5', decimal_is_exact: true}
+    price_screen_status: straddles
+    screen_outcome: undecided
+    exclusion_reason: null
+    flags: [price_band_straddles_5usd]
+    outcome_if_straddle_excluded: {screen_outcome: excluded, exclusion_reason: price_band_straddles_5usd}
+    outcome_if_straddle_included: {screen_outcome: eligible, exclusion_reason: null}
+    derivation: 'F = 2 x 4 = 8. raw close = 0.62 x 8 = 4.96. band = 0.005 x 8 = 0.04. interval = [4.96 - 0.04, 4.96 + 0.04] = [4.92, 5]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here low < 5 and high >= 5 -> straddles. High = 5.00 exactly:
+      the band contains 5.00 at its edge, so it is not wholly below (PROPOSED reading P-W5).'
+    reading_dependent: P-W5 (U6)
+- id: P08
+  description: 'One cent below P07, F = 8: adjusted close 0.61.'
+  security: Z008
+  decision_date: '2024-01-31'
+  adjusted_close: '0.61'
+  splits:
+  - {effective_date: '2024-03-11', factor: 2, status: accepted, kind: forward_split}
+  - {effective_date: '2024-06-10', factor: 4, status: accepted, kind: forward_split}
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '8', decimal: '8', decimal_is_exact: true}
+    raw_close: {fraction: 122/25, decimal: '4.88', decimal_is_exact: true}
+    band: {fraction: 1/25, decimal: '0.04', decimal_is_exact: true}
+    band_low: {fraction: 121/25, decimal: '4.84', decimal_is_exact: true}
+    band_high: {fraction: 123/25, decimal: '4.92', decimal_is_exact: true}
+    price_screen_status: fail
+    screen_outcome: excluded
+    exclusion_reason: price_below_min
+    flags: []
+    derivation: 'F = 2 x 4 = 8. raw close = 0.61 x 8 = 4.88. band = 0.005 x 8 = 0.04. interval = [4.88 - 0.04, 4.88 + 0.04] = [4.84, 4.92]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here low < 5 and high < 5 -> fail. High 4.92 < 5: fail.'
+- id: P09
+  description: 'Point estimate above 5 but band straddles: 3-for-1 later, adjusted close 1.67 (raw 5.01).'
+  security: Z009
+  decision_date: '2024-01-31'
+  adjusted_close: '1.67'
+  splits:
+  - {effective_date: '2024-03-04', factor: 3, status: accepted, kind: forward_split}
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '3', decimal: '3', decimal_is_exact: true}
+    raw_close: {fraction: 501/100, decimal: '5.01', decimal_is_exact: true}
+    band: {fraction: 3/200, decimal: '0.015', decimal_is_exact: true}
+    band_low: {fraction: 999/200, decimal: '4.995', decimal_is_exact: true}
+    band_high: {fraction: 201/40, decimal: '5.025', decimal_is_exact: true}
+    price_screen_status: straddles
+    screen_outcome: undecided
+    exclusion_reason: null
+    flags: [price_band_straddles_5usd]
+    outcome_if_straddle_excluded: {screen_outcome: excluded, exclusion_reason: price_band_straddles_5usd}
+    outcome_if_straddle_included: {screen_outcome: eligible, exclusion_reason: null}
+    derivation: 'F = 3 = 3. raw close = 1.67 x 3 = 5.01. band = 0.005 x 3 = 0.015. interval = [5.01 - 0.015, 5.01 + 0.015] = [4.995, 5.025]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here low < 5 and high >= 5 -> straddles. The point
+      estimate 5.01 would pass but the cent-rounding band reaches below 5 (low 4.995): flagged, not decided.'
+- id: P10
+  description: 'Wide band: 50-for-1 later, adjusted close 0.10 (raw 5.00, band 0.25).'
+  security: Z010
+  decision_date: '2024-01-31'
+  adjusted_close: '0.10'
+  splits:
+  - {effective_date: '2024-04-01', factor: 50, status: accepted, kind: forward_split}
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '50', decimal: '50', decimal_is_exact: true}
+    raw_close: {fraction: '5', decimal: '5', decimal_is_exact: true}
+    band: {fraction: 1/4, decimal: '0.25', decimal_is_exact: true}
+    band_low: {fraction: 19/4, decimal: '4.75', decimal_is_exact: true}
+    band_high: {fraction: 21/4, decimal: '5.25', decimal_is_exact: true}
+    price_screen_status: straddles
+    screen_outcome: undecided
+    exclusion_reason: null
+    flags: [price_band_straddles_5usd]
+    outcome_if_straddle_excluded: {screen_outcome: excluded, exclusion_reason: price_band_straddles_5usd}
+    outcome_if_straddle_included: {screen_outcome: eligible, exclusion_reason: null}
+    derivation: 'F = 50 = 50. raw close = 0.10 x 50 = 5. band = 0.005 x 50 = 0.25. interval = [5 - 0.25, 5 + 0.25] = [4.75, 5.25]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here low < 5 and high >= 5 -> straddles. The band is 0.25 wide
+      on each side of 5.00.'
+- id: P11
+  description: 'A split AFTER the decision date: adjusted close 4.00 (below $5) but raw 8.00 (2-for-1 on 2024-03-04): ELIGIBLE. Back-adjusted levels never determine eligibility [G p.8].'
+  security: Z011
+  decision_date: '2024-01-31'
+  adjusted_close: '4.00'
+  splits:
+  - {effective_date: '2024-03-04', factor: 2, status: accepted, kind: forward_split}
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '2', decimal: '2', decimal_is_exact: true}
+    raw_close: {fraction: '8', decimal: '8', decimal_is_exact: true}
+    band: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+    band_low: {fraction: 799/100, decimal: '7.99', decimal_is_exact: true}
+    band_high: {fraction: 801/100, decimal: '8.01', decimal_is_exact: true}
+    price_screen_status: pass
+    screen_outcome: eligible
+    exclusion_reason: null
+    flags: []
+    derivation: 'F = 2 = 2. raw close = 4.00 x 2 = 8. band = 0.005 x 2 = 0.01. interval = [8 - 0.01, 8 + 0.01] = [7.99, 8.01]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here low >= 5 and high >= 5 -> pass. Applying the later split gives
+      8.00.'
+  mutation_references:
+    adjusted_level_only:
+      value: {fraction: '4', decimal: '4', decimal_is_exact: true}
+      status_if_applied: fail
+      wrong_screen_outcome: excluded
+      derivation: 'Mutation: the adjusted close 4.00 is compared with 5 as if it were the raw close (F = 1): raw = 4.00 x 1 = 4, band [3.995, 4.005] -> fail; the correct outcome is eligible.'
+- id: P12
+  description: 'A split BEFORE the decision date: 4-for-1 effective 2023-11-15; adjusted close 1.50 is already the post-split level, so raw = 1.50.'
+  security: Z012
+  decision_date: '2024-01-31'
+  adjusted_close: '1.50'
+  splits:
+  - {effective_date: '2023-11-15', factor: 4, status: accepted, kind: forward_split}
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '1', decimal: '1', decimal_is_exact: true}
+    raw_close: {fraction: 3/2, decimal: '1.5', decimal_is_exact: true}
+    band: {fraction: 1/200, decimal: '0.005', decimal_is_exact: true}
+    band_low: {fraction: 299/200, decimal: '1.495', decimal_is_exact: true}
+    band_high: {fraction: 301/200, decimal: '1.505', decimal_is_exact: true}
+    price_screen_status: fail
+    screen_outcome: excluded
+    exclusion_reason: price_below_min
+    flags: []
+    derivation: 'F = 1 (no accepted split dated after the decision date) = 1. raw close = 1.50 x 1 = 1.5. band = 0.005 x 1 = 0.005. interval = [1.5 - 0.005, 1.5 + 0.005] = [1.495, 1.505]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here
+      low < 5 and high < 5 -> fail. The split is not dated after the decision date, so it is not applied.'
+    splits_not_applied: ['2023-11-15']
+  mutation_references:
+    all_splits_applied:
+      raw_close: {fraction: '6', decimal: '6', decimal_is_exact: true}
+      status_if_applied: pass
+      wrong_screen_outcome: eligible
+      derivation: 'Mutation: every accepted split is applied whatever its date: F = 4: raw = 1.50 x 4 = 6, band [5.98, 6.02] -> pass; the correct outcome is excluded.'
+- id: P13
+  description: 'Splits before AND after: 5-for-1 effective 2023-10-02 (before) and 3-for-1 effective 2024-03-04 (after); adjusted close 3.00.'
+  security: Z013
+  decision_date: '2024-01-31'
+  adjusted_close: '3.00'
+  splits:
+  - {effective_date: '2023-10-02', factor: 5, status: accepted, kind: forward_split}
+  - {effective_date: '2024-03-04', factor: 3, status: accepted, kind: forward_split}
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '3', decimal: '3', decimal_is_exact: true}
+    raw_close: {fraction: '9', decimal: '9', decimal_is_exact: true}
+    band: {fraction: 3/200, decimal: '0.015', decimal_is_exact: true}
+    band_low: {fraction: 1797/200, decimal: '8.985', decimal_is_exact: true}
+    band_high: {fraction: 1803/200, decimal: '9.015', decimal_is_exact: true}
+    price_screen_status: pass
+    screen_outcome: eligible
+    exclusion_reason: null
+    flags: []
+    derivation: 'F = 3 = 3. raw close = 3.00 x 3 = 9. band = 0.005 x 3 = 0.015. interval = [9 - 0.015, 9 + 0.015] = [8.985, 9.015]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here low >= 5 and high >= 5 -> pass. Only the later split is
+      applied: F = 3.'
+    splits_not_applied: ['2023-10-02']
+  mutation_references:
+    all_splits_applied:
+      raw_close: {fraction: '45', decimal: '45', decimal_is_exact: true}
+      status_if_applied: pass
+      derivation: 'Mutation: every accepted split is applied whatever its date: F = 15: raw = 3.00 x 15 = 45, band [44.925, 45.075] -> pass; the correct outcome is eligible. (the outcome happens to agree, the raw close 45.00 is still wrong)'
+      outcome_unchanged: true
+    later_splits_ignored:
+      raw_close: {fraction: '3', decimal: '3', decimal_is_exact: true}
+      status_if_applied: fail
+      wrong_screen_outcome: excluded
+      derivation: 'Mutation: later splits are ignored: F = 1: raw = 3.00 x 1 = 3, band [2.995, 3.005] -> fail; the correct outcome is eligible.'
+- id: P14
+  description: 'Split effective ON the decision date (2024-01-31): the close of that session is already post-split, so the split is NOT applied; adjusted close 3.00.'
+  security: Z014
+  decision_date: '2024-01-31'
+  adjusted_close: '3.00'
+  splits:
+  - {effective_date: '2024-01-31', factor: 2, status: accepted, kind: forward_split}
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '1', decimal: '1', decimal_is_exact: true}
+    raw_close: {fraction: '3', decimal: '3', decimal_is_exact: true}
+    band: {fraction: 1/200, decimal: '0.005', decimal_is_exact: true}
+    band_low: {fraction: 599/200, decimal: '2.995', decimal_is_exact: true}
+    band_high: {fraction: 601/200, decimal: '3.005', decimal_is_exact: true}
+    price_screen_status: fail
+    screen_outcome: excluded
+    exclusion_reason: price_below_min
+    flags: []
+    derivation: 'F = 1 (no accepted split dated after the decision date) = 1. raw close = 3.00 x 1 = 3. band = 0.005 x 1 = 0.005. interval = [3 - 0.005, 3 + 0.005] = [2.995, 3.005]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here low <
+      5 and high < 5 -> fail. Strictly-after rule: effective date 2024-01-31 is not after 2024-01-31.'
+    splits_not_applied: ['2024-01-31']
+  mutation_references:
+    split_on_decision_date_applied:
+      raw_close: {fraction: '6', decimal: '6', decimal_is_exact: true}
+      status_if_applied: pass
+      wrong_screen_outcome: eligible
+      derivation: 'Mutation: a split effective on the decision date is applied: F = 2: raw = 3.00 x 2 = 6, band [5.99, 6.01] -> pass; the correct outcome is excluded.'
+- id: P15
+  description: 'Undated post-export factor 2 (applies to every row, D45 (b)): adjusted close 3.00.'
+  security: Z015
+  decision_date: '2024-01-31'
+  adjusted_close: '3.00'
+  splits:
+  - {effective_date: null, factor: 2, status: accepted, kind: post_export_split}
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '2', decimal: '2', decimal_is_exact: true}
+    raw_close: {fraction: '6', decimal: '6', decimal_is_exact: true}
+    band: {fraction: 1/100, decimal: '0.01', decimal_is_exact: true}
+    band_low: {fraction: 599/100, decimal: '5.99', decimal_is_exact: true}
+    band_high: {fraction: 601/100, decimal: '6.01', decimal_is_exact: true}
+    price_screen_status: pass
+    screen_outcome: eligible
+    exclusion_reason: null
+    flags: []
+    derivation: 'F = 2 = 2. raw close = 3.00 x 2 = 6. band = 0.005 x 2 = 0.01. interval = [6 - 0.01, 6 + 0.01] = [5.99, 6.01]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here low >= 5 and high >= 5 -> pass. An undated accepted post-export
+      factor is applied to every row: F = 2.'
+- id: P16
+  description: 'Unsupported reverse-split signature dated after the decision date: adjusted close 12.00 (>= $5) but the raw close before the event is not recoverable: EXCLUDED (D47).'
+  security: Z016
+  decision_date: '2024-01-31'
+  adjusted_close: '12.00'
+  splits:
+  - {effective_date: '2024-04-15', factor: 10, status: unsupported_split_pattern, kind: reverse_split_signature, reason: reverse_split_price_parity}
+  splits_not_assessable: false
+  expected:
+    raw_close_status: unsupported
+    cumulative_factor: null
+    raw_close: null
+    band: null
+    band_low: null
+    band_high: null
+    raw_close_missing: {reason_code: unknown, detail: unsupported_split_pattern}
+    price_screen_status: missing
+    screen_outcome: excluded
+    exclusion_reason: price_unsupported_raw_close
+    flags: []
+    derivation: 'Unsupported raw close (reverse_split_signature): D41/D45 (b), D47. The raw close is not reconstructed and not guessed, so the status is `missing` (D45); the security stays in U and is excluded with reason price_unsupported_raw_close even
+      though its adjusted close 12.00 may be at least $5 (no adjusted-level fallback, [G p.8]). Rows before the unsupported event have no supportable raw close.'
+  mutation_references:
+    adjusted_level_fallback:
+      value: {fraction: '12', decimal: '12', decimal_is_exact: true}
+      status_if_applied: pass
+      wrong_screen_outcome: eligible
+      derivation: 'Mutation: the unsupported event is ignored and the adjusted close 12.00 is used as the raw close (F = 1): raw = 12.00 x 1 = 12, band [11.995, 12.005] -> pass; the correct outcome is excluded.'
+- id: P17
+  description: 'Unsupported pattern with no date (level increase): every row is unsupported; adjusted close 9.00.'
+  security: Z017
+  decision_date: '2024-01-31'
+  adjusted_close: '9.00'
+  splits:
+  - {effective_date: null, factor: 1, status: unsupported_split_pattern, kind: level_increase, reason: level_increase}
+  splits_not_assessable: false
+  expected:
+    raw_close_status: unsupported
+    cumulative_factor: null
+    raw_close: null
+    band: null
+    band_low: null
+    band_high: null
+    raw_close_missing: {reason_code: unknown, detail: unsupported_split_pattern}
+    price_screen_status: missing
+    screen_outcome: excluded
+    exclusion_reason: price_unsupported_raw_close
+    flags: []
+    derivation: 'Unsupported raw close (level_increase_undated): D41/D45 (b), D47. The raw close is not reconstructed and not guessed, so the status is `missing` (D45); the security stays in U and is excluded with reason price_unsupported_raw_close even
+      though its adjusted close 9.00 may be at least $5 (no adjusted-level fallback, [G p.8]). An undated unsupported event makes every row unsupported (wp4 4.8).'
+- id: P18
+  description: 'Unsupported reverse-split signature dated BEFORE the decision date (2023-12-04): the decision session is on the post-event basis and is supported; adjusted close 7.00.'
+  security: Z018
+  decision_date: '2024-01-31'
+  adjusted_close: '7.00'
+  splits:
+  - {effective_date: '2023-12-04', factor: 10, status: unsupported_split_pattern, kind: reverse_split_signature, reason: reverse_split_price_parity}
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '1', decimal: '1', decimal_is_exact: true}
+    raw_close: {fraction: '7', decimal: '7', decimal_is_exact: true}
+    band: {fraction: 1/200, decimal: '0.005', decimal_is_exact: true}
+    band_low: {fraction: 1399/200, decimal: '6.995', decimal_is_exact: true}
+    band_high: {fraction: 1401/200, decimal: '7.005', decimal_is_exact: true}
+    price_screen_status: pass
+    screen_outcome: eligible
+    exclusion_reason: null
+    flags: []
+    derivation: 'F = 1 (no accepted split dated after the decision date) = 1. raw close = 7.00 x 1 = 7. band = 0.005 x 1 = 0.005. interval = [7 - 0.005, 7 + 0.005] = [6.995, 7.005]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here low >=
+      5 and high >= 5 -> pass. Only rows before the event are unsupported; no accepted split is dated after the decision date, so F = 1 (PROPOSED reading P-W6).'
+    reading_dependent: P-W6
+- id: P19
+  description: 'Security with fewer than 60 positive-volume rows (splits_not_assessable): adjusted close 9.00.'
+  security: Z019
+  decision_date: '2024-01-31'
+  adjusted_close: '9.00'
+  splits: []
+  splits_not_assessable: true
+  expected:
+    raw_close_status: unsupported
+    cumulative_factor: null
+    raw_close: null
+    band: null
+    band_low: null
+    band_high: null
+    raw_close_missing: {reason_code: unknown, detail: splits_not_assessable}
+    price_screen_status: missing
+    screen_outcome: excluded
+    exclusion_reason: price_unsupported_raw_close
+    flags: []
+    derivation: 'Unsupported raw close (splits_not_assessable): D41/D45 (b), D47. The raw close is not reconstructed and not guessed, so the status is `missing` (D45); the security stays in U and is excluded with reason price_unsupported_raw_close even
+      though its adjusted close 9.00 may be at least $5 (no adjusted-level fallback, [G p.8]). The split detector cannot assess the security: raw close missing, reason unknown.'
+- id: P20
+  description: 'Unsupported event before the decision date AND an accepted 3-for-1 after it: adjusted close 2.00.'
+  security: Z020
+  decision_date: '2024-01-31'
+  adjusted_close: '2.00'
+  splits:
+  - {effective_date: '2023-12-04', factor: 10, status: unsupported_split_pattern, kind: reverse_split_signature, reason: reverse_split_price_parity}
+  - {effective_date: '2024-03-04', factor: 3, status: accepted, kind: forward_split}
+  splits_not_assessable: false
+  expected:
+    raw_close_status: ok
+    cumulative_factor: {fraction: '3', decimal: '3', decimal_is_exact: true}
+    raw_close: {fraction: '6', decimal: '6', decimal_is_exact: true}
+    band: {fraction: 3/200, decimal: '0.015', decimal_is_exact: true}
+    band_low: {fraction: 1197/200, decimal: '5.985', decimal_is_exact: true}
+    band_high: {fraction: 1203/200, decimal: '6.015', decimal_is_exact: true}
+    price_screen_status: pass
+    screen_outcome: eligible
+    exclusion_reason: null
+    flags: []
+    derivation: 'F = 3 = 3. raw close = 2.00 x 3 = 6. band = 0.005 x 3 = 0.015. interval = [6 - 0.015, 6 + 0.015] = [5.985, 6.015]. Rule: pass iff low >= 5; fail iff high < 5; else straddles. Here low >= 5 and high >= 5 -> pass. The old unsupported event
+      does not matter; the accepted later split gives F = 3.'
+    reading_dependent: P-W6
+- id: P21
+  description: 'No usable quote at the decision session (zero-OHLC row, zero volume): the price screen status is `missing` (D45) but the cause is no quote, so the security is NOT in U (W03 B3, D54); it is recorded as a base exclusion, not counted in the
+    excluded fraction.'
+  security: Z021
+  decision_date: '2024-01-31'
+  adjusted_close: null
+  quote_at_decision_session: {status: missing, ohlc: 0.00/0.00/0.00/0.00, volume: 0}
+  splits: []
+  splits_not_assessable: false
+  expected:
+    in_base_universe: false
+    price_screen_status: missing
+    base_exclusion_reason: no_quote_on_formation_session
+    base_exclusion_data_reason: {reason_code: no_trade, detail: zero_ohlc_zero_volume}
+    screen_outcome: null
+    derivation: Open = High = Low = Close = 0 on 2024-01-31 is a missing quote, never a price (wp4 3.3, [G p.7]); volume 0 gives reason no_trade. B3 (usable quote on d) fails, so the security is outside U and no screen is evaluated.

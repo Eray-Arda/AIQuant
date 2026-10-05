@@ -1,0 +1,776 @@
+# WP8 hand-calculated fixture (equity universe and liquid diagnostic screen).
+# Independent oracle: written by the fixture author from [G] and specs/wp8_conventions.md only. Fictional securities and synthetic numbers. Do not edit values by hand: a fixture changes only through a documented re-derivation.
+# Schema: tests/fixtures/hand/wp8/SCHEMA.md   Conventions: specs/wp8_conventions.md (DRAFT, PROPOSED, NOT SIGNED OFF)
+# Every computed number is {fraction, decimal, decimal_is_exact}: the EXACT value is the fraction; the decimal is a display (exact when decimal_is_exact, otherwise rounded to 15 significant digits). Compare on the fraction.
+# Input prices are decimal STRINGS with two decimals (cents); volumes are integers. Never load them as floats for an eligibility decision.
+# Fixture 05: monthly eligible count, fraction excluded with per-reason breakdown, 100/20 rule. Months 2024-02-29 (A) and 2024-03-28 (B).
+schema_version: 1
+fixture: wp8/05_monthly_counts
+guide_refs: [G p.5, G p.8, G p.9]
+conventions_used: [W01, W03, W06, W07-W15]
+conditional_on: [P-W1..P-W7, U3 straddle eligibility (main counts contain no straddling name), U9 U excludes base exclusions, U10 N is the post-WP8 count (the 100/20 rule applied to it)]
+description: 'Two formation dates, 2024-02-29 and the Good-Friday month-end 2024-03-28: one universe of fictional securities in groups; per month the base universe U, the screen survivors N, the fraction excluded (U - N)/U with the per-reason breakdown
+  (D54: screen failures counted in U, base exclusions outside U and published separately), financial flags, and the 100-total / 20-per-leg rule (A: N = 100 available; B: N = 99 unavailable). Names listed after A never enter A; a name terminated after A
+  is eligible at A; windows overlap by 40 sessions and several names change state with consistent two-regime series.'
+parameters:
+  months: {A: '2024-02-29', B: '2024-03-28'}
+  min_total_names: 100
+  min_leg_names: 20
+  leg_rule: floor(0.2 N)
+windows:
+  A: {first_session: '2023-12-04', last_session: '2024-02-29', derivation: '60 sessions ending 2024-02-29: February 2024 has 20 sessions (21 weekdays minus 2024-02-19), January 21, December 2023 20 -> 61; so the first window session is the second December
+      session 2023-12-04 (19 December sessions 2023-12-04..2023-12-29 + 21 + 20 = 60).'}
+  B: {first_session: '2024-01-03', last_session: '2024-03-28', derivation: '60 sessions ending 2024-03-28 (month-end, Good Friday 2024-03-29 closed): March 1..28 has 20 sessions, February 20, January 2024 21 -> 61; first window session is 2024-01-03 (Jan
+      3..31 = 20 sessions). The windows of A and B share 40 sessions (2024-01-03..2024-02-29).'}
+universe_rule_note: 'Every id not listed in identifier_attributes has a unique CIK and a unique ISIN and no sibling; the listed ids carry the pair evidence below. Quote series: a group''s close/volume regimes apply from the `from` session (null = from
+  the start) until the next regime; before first_quote and after last_quote there is no row; zero_ohlc_rows are rows with Open=High=Low=Close=0.00 and the given volume.'
+identifier_attributes:
+  Z010: {cik: 9200010, isin: ZZ2000000010, price_rows: 1250, first: '2020-11-05', last: '2025-10-09'}
+  Z205: {cik: 9200010, isin: ZZ2000000205, price_rows: 800, first: '2020-11-05', last: '2025-10-09'}
+  Z206: {cik: 9200206, isin: ZZ2000000206, price_rows: 1000, first: '2020-11-05', last: '2025-10-09'}
+  Z207: {cik: 9200206, isin: ZZ2000000207, price_rows: 1000, first: '2020-11-05', last: '2025-10-09'}
+  Z208: {cik: 9200208, isin: ZZ2000000208, price_rows: 500, first: '2023-01-03', last: '2025-10-09'}
+  Z209: {cik: 9200208, isin: ZZ2000000209, price_rows: 300, first: '2023-06-01', last: '2025-10-09'}
+  Z210: {cik: 9200210, isin: ZZ2000000210, price_rows: 900, first: '2020-11-05', last: '2025-10-09'}
+  Z211: {cik: 9200211, isin: ZZ2000000210, price_rows: 900, first: '2020-11-05', last: '2025-10-09'}
+same_cik_pair_evidence:
+- {cik: 9200010, a: Z010, b: Z205, common_usable_dates: 600, ohlc_identical_on_all_common_dates: true}
+- {cik: 9200206, a: Z206, b: Z207, common_usable_dates: 800, ohlc_identical_on_all_common_dates: false}
+- {cik: 9200208, a: Z208, b: Z209, common_usable_dates: 12, ohlc_identical_on_all_common_dates: true}
+groups:
+- name: G1_PASS_STABLE
+  description: 'Ordinary common shares passing every screen in both months: close = 10 + (n mod 7) dollars, volume = 150,000 + 1,000 n for the n-th member (n = 1..91): dollar volume 1,570,000 or more. Z003, Z017, Z052 are banks and Z024, Z077 insurers
+    (flagged, still counted). Z010 also appears in the alias evidence (primary of an alias pair).'
+  members: &id001 [Z001, Z002, Z003, Z004, Z005, Z006, Z007, Z008, Z009, Z010, Z011, Z012, Z013, Z014, Z015, Z016, Z017, Z018, Z019, Z020, Z021, Z022, Z023, Z024, Z025, Z026, Z027, Z028, Z029, Z030, Z031, Z032, Z033, Z034, Z035, Z036, Z037, Z038, Z039,
+    Z040, Z041, Z042, Z043, Z044, Z045, Z046, Z047, Z048, Z049, Z050, Z051, Z052, Z053, Z054, Z055, Z056, Z057, Z058, Z059, Z060, Z061, Z062, Z063, Z064, Z065, Z066, Z067, Z068, Z069, Z070, Z071, Z072, Z073, Z074, Z075, Z076, Z077, Z078, Z079, Z080, Z081,
+    Z082, Z083, Z084, Z085, Z086, Z087, Z088, Z089, Z090, Z091]
+  per_id_rule: {close_base_usd: 10, close_mod: 7, volume_base: 150000, volume_step: 1000}
+  financial_class_by_id: {Z003: bank, Z017: bank, Z052: bank, Z024: insurer, Z077: insurer}
+- name: G2_FLIP_DOWN_DV
+  description: 'Close 20.00; volume 100,000 up to 2024-02-13 and 20,000 from 2024-02-14: passes the median at A, fails at B.'
+  members: &id002 [Z092, Z093, Z094]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+  - {from: '2024-02-14', volume: 20000}
+- name: G3_FLIP_UP_DV
+  description: 'Close 20.00; volume 20,000 up to 2024-02-13 and 100,000 from 2024-02-14: fails the median at A, passes at B.'
+  members: &id003 [Z095, Z096]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 20000}
+  - {from: '2024-02-14', volume: 100000}
+- name: G4_PRICE_LOW
+  description: Close 3.00 every session (raw 3.00 < 5), volume 1,000,000 (dollar volume 3,000,000 passes). Z097 is a bank.
+  members: &id004 [Z097, Z098, Z099, Z100]
+  close_regimes:
+  - {from: null, close: '3.00'}
+  volume_regimes:
+  - {from: null, volume: 1000000}
+  financial_class_by_id: {Z097: bank}
+- name: G4b_PRICE_LOW_AND_DV_LOW
+  description: 'Close 3.00, volume 100,000 (dollar volume 300,000): fails the price AND the median screen; primary reason is the price screen (P-W4).'
+  members: &id005 [Z101, Z102]
+  close_regimes:
+  - {from: null, close: '3.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+- name: G5_PRICE_DROP_MARCH
+  description: 'Adjusted close 6.00 up to 2024-03-08 and 4.00 from 2024-03-11, volume 300,000: raw 6.00 passes at A, raw 4.00 fails at B (dollar volume stays >= 1,200,000).'
+  members: &id006 [Z103, Z104]
+  close_regimes:
+  - {from: null, close: '6.00'}
+  - {from: '2024-03-11', close: '4.00'}
+  volume_regimes:
+  - {from: null, volume: 300000}
+- name: G6_UNSUPPORTED_REVERSE_LATER
+  description: 'Adjusted close 12.00 (>= 5), volume 200,000; unsupported reverse-split signature effective 2024-06-10 (after both decision dates): raw close unsupported in both months (D47).'
+  members: &id007 [Z105, Z106, Z107]
+  close_regimes:
+  - {from: null, close: '12.00'}
+  volume_regimes:
+  - {from: null, volume: 200000}
+  events:
+  - {effective_date: '2024-06-10', factor: 10, status: unsupported_split_pattern, kind: reverse_split_signature, reason: reverse_split_price_parity}
+- name: G6b_UNSUPPORTED_THEN_SUPPORTED
+  description: 'Adjusted close 15.00, volume 150,000; unsupported reverse-split signature effective 2024-03-11 (between A and B): unsupported at A (decision date before the event), supported at B (on the post-event basis, PROPOSED P-W6).'
+  members: &id008 [Z108]
+  close_regimes:
+  - {from: null, close: '15.00'}
+  volume_regimes:
+  - {from: null, volume: 150000}
+  events:
+  - {effective_date: '2024-03-11', factor: 10, status: unsupported_split_pattern, kind: reverse_split_signature, reason: reverse_split_price_parity}
+- name: G7_SPLIT_AFTER_A
+  description: 'Adjusted close 4.00, volume 400,000, accepted 2-for-1 split effective 2024-03-20: at A (before the split) raw = 4.00 x 2 = 8.00 passes although the adjusted level is below 5; at B (after the split) raw = 4.00 x 1 fails.'
+  members: &id009 [Z109, Z110]
+  close_regimes:
+  - {from: null, close: '4.00'}
+  volume_regimes:
+  - {from: null, volume: 400000}
+  events:
+  - {effective_date: '2024-03-20', factor: 2, status: accepted, kind: forward_split}
+- name: G8_LISTED_2024_01_03
+  description: 'Close 20.00, volume 100,000, first quote 2024-01-03: only 40 sessions in the window of A (incomplete), exactly 60 in the window of B (2024-01-03..2024-03-28): eligible at B.'
+  members: &id010 [Z111, Z112, Z113, Z114]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+  first_quote: '2024-01-03'
+- name: G8c_LISTED_2024_01_04
+  description: 'As G8 but first quote 2024-01-04: 59 usable sessions in the window of B: still incomplete at B.'
+  members: &id011 [Z115, Z116]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+  first_quote: '2024-01-04'
+- name: G9a_LISTED_2024_03_04
+  description: 'Close 20.00, volume 100,000, first quote 2024-03-04: no quote at A (outside U, pre_listing: never enters at A); 19 usable sessions at B (incomplete).'
+  members: &id012 [Z117]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+  first_quote: '2024-03-04'
+- name: G9b_LISTED_2024_03_15
+  description: 'As G9a with first quote 2024-03-15: 10 usable sessions at B.'
+  members: &id013 [Z118]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+  first_quote: '2024-03-15'
+- name: G10_ZERO_OHLC_2024_01_10
+  description: 'Close 20.00, volume 100,000; a zero-OHLC row (zero volume, reason no_trade) on 2024-01-10, inside both windows: window incomplete in both months.'
+  members: &id014 [Z119, Z120]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+  zero_ohlc_rows:
+  - {session: '2024-01-10', volume: 0}
+- name: G10b_ZERO_OHLC_2023_12_06
+  description: 'Close 20.00, volume 100,000; a zero-OHLC row with volume 250,000 (reason unknown) on 2023-12-06: inside the window of A, outside the window of B: incomplete at A, eligible at B.'
+  members: &id015 [Z121]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+  zero_ohlc_rows:
+  - {session: '2023-12-06', volume: 250000}
+- name: G11_TERMINATED_AFTER_A
+  description: 'Close 20.00, volume 100,000, last quote 2024-03-06: in U at A and eligible (no hindsight exclusion); no quote at B, outside U (reason terminated, unverified).'
+  members: &id016 [Z122, Z123]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+  last_quote: '2024-03-06'
+- name: G12_DV_LOW_STABLE
+  description: 'Close 20.00, volume 20,000 (dollar volume 400,000): fails the median screen in both months; price passes.'
+  members: &id017 [Z124, Z125, Z126]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 20000}
+- name: GX_ETF
+  description: 'Base exclusion: ETF with otherwise passing data (close 20.00, volume 100,000).'
+  members: &id018 [Z201]
+  security_type: etf
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+- name: GX_PREFERRED
+  description: 'Base exclusion: preferred share.'
+  members: &id019 [Z202]
+  security_type: preferred
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+- name: GX_FUND
+  description: 'Base exclusion: fund.'
+  members: &id020 [Z203]
+  security_type: fund
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+- name: GX_UNKNOWN_TYPE
+  description: 'Base exclusion: security type unknown.'
+  members: &id021 [Z204]
+  security_type: unknown
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+- name: GX_ALIAS
+  description: 'Base exclusion: alias of Z010 (same CIK, identical OHLC on 600 common dates, 800 rows < 1,250).'
+  members: &id022 [Z205]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+- name: GX_MULTI_CLASS
+  description: 'Base exclusion: two share classes of one issuer, series differ: multi_class_unresolved.'
+  members: &id023 [Z206, Z207]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+- name: GX_OVERLAP
+  description: 'Base exclusion: same CIK, identical on 12 common dates only, intervals overlap: overlapping_cik_mapping.'
+  members: &id024 [Z208, Z209]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+- name: GX_SHARED_ISIN
+  description: 'Base exclusion: different issuers sharing an ISIN: shared_isin.'
+  members: &id025 [Z210, Z211]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+expected:
+  A:
+    decision_date: '2024-02-29'
+    window_first_session: '2023-12-04'
+    U_base_universe_count: 124
+    N_eligible_count: 100
+    excluded_count: 24
+    fraction_excluded: {fraction: 6/31, decimal: '0.193548387096774', decimal_is_exact: false}
+    primary_reason_breakdown: {dollar_volume_below_min: 5, dollar_volume_window_incomplete: 9, price_below_min: 6, price_unsupported_raw_close: 4}
+    incidence_by_reason: {dollar_volume_below_min: 7, dollar_volume_window_incomplete: 9, price_below_min: 6, price_unsupported_raw_close: 4}
+    base_exclusions_by_reason: {alias_of_other_simfin_id: 1, multi_class_unresolved: 2, overlapping_cik_mapping: 2, security_type_etf: 1, security_type_fund: 1, security_type_preferred: 1, security_type_unresolved: 1, shared_isin: 2}
+    base_exclusion_ids:
+      alias_of_other_simfin_id: [Z205]
+      multi_class_unresolved: [Z206, Z207]
+      overlapping_cik_mapping: [Z208, Z209]
+      security_type_etf: [Z201]
+      security_type_fund: [Z203]
+      security_type_preferred: [Z202]
+      security_type_unresolved: [Z204]
+      shared_isin: [Z210, Z211]
+    outside_U_no_quote_on_formation_session:
+    - {id: Z117, data_reason: pre_listing}
+    - {id: Z118, data_reason: pre_listing}
+    financial_flags_in_U:
+      bank: [Z003, Z017, Z052, Z097]
+      insurer: [Z024, Z077]
+    financial_flags_in_N:
+      bank: [Z003, Z017, Z052]
+      insurer: [Z024, Z077]
+    rebalance_availability:
+      status: available
+      reason_code: null
+      details: []
+      k_floor_0_2_N: 20
+    eligible_ids: [Z001, Z002, Z003, Z004, Z005, Z006, Z007, Z008, Z009, Z010, Z011, Z012, Z013, Z014, Z015, Z016, Z017, Z018, Z019, Z020, Z021, Z022, Z023, Z024, Z025, Z026, Z027, Z028, Z029, Z030, Z031, Z032, Z033, Z034, Z035, Z036, Z037, Z038, Z039,
+      Z040, Z041, Z042, Z043, Z044, Z045, Z046, Z047, Z048, Z049, Z050, Z051, Z052, Z053, Z054, Z055, Z056, Z057, Z058, Z059, Z060, Z061, Z062, Z063, Z064, Z065, Z066, Z067, Z068, Z069, Z070, Z071, Z072, Z073, Z074, Z075, Z076, Z077, Z078, Z079, Z080,
+      Z081, Z082, Z083, Z084, Z085, Z086, Z087, Z088, Z089, Z090, Z091, Z092, Z093, Z094, Z103, Z104, Z109, Z110, Z122, Z123]
+    excluded:
+    - id: Z095
+      primary_reason: dollar_volume_below_min
+      failing_reasons: [dollar_volume_below_min]
+    - id: Z096
+      primary_reason: dollar_volume_below_min
+      failing_reasons: [dollar_volume_below_min]
+    - id: Z097
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min]
+    - id: Z098
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min]
+    - id: Z099
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min]
+    - id: Z100
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min]
+    - id: Z101
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min, dollar_volume_below_min]
+    - id: Z102
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min, dollar_volume_below_min]
+    - id: Z105
+      primary_reason: price_unsupported_raw_close
+      failing_reasons: [price_unsupported_raw_close]
+    - id: Z106
+      primary_reason: price_unsupported_raw_close
+      failing_reasons: [price_unsupported_raw_close]
+    - id: Z107
+      primary_reason: price_unsupported_raw_close
+      failing_reasons: [price_unsupported_raw_close]
+    - id: Z108
+      primary_reason: price_unsupported_raw_close
+      failing_reasons: [price_unsupported_raw_close]
+    - id: Z111
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z112
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z113
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z114
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z115
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z116
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z119
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z120
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z121
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z124
+      primary_reason: dollar_volume_below_min
+      failing_reasons: [dollar_volume_below_min]
+    - id: Z125
+      primary_reason: dollar_volume_below_min
+      failing_reasons: [dollar_volume_below_min]
+    - id: Z126
+      primary_reason: dollar_volume_below_min
+      failing_reasons: [dollar_volume_below_min]
+    derivation: 'U = base-universe members at 2024-02-29 = 124. N = names passing the price screen, the 60-session coverage and the median screen = 100. excluded = U - N = 124 - 100 = 24; fraction_excluded = 24/124 = 6/31. Primary-reason breakdown (first
+      failing screen in the order price, coverage, median): dollar_volume_below_min 5; dollar_volume_window_incomplete 9; price_below_min 6; price_unsupported_raw_close 4; it sums to 24 = U - N. k = floor(0.2 x 100) = floor(20) = 20. Rule: available iff
+      N >= 100 and k >= 20 -> available.'
+  B:
+    decision_date: '2024-03-28'
+    window_first_session: '2024-01-03'
+    U_base_universe_count: 124
+    N_eligible_count: 99
+    excluded_count: 25
+    fraction_excluded: {fraction: 25/124, decimal: '0.201612903225806', decimal_is_exact: false}
+    primary_reason_breakdown: {dollar_volume_below_min: 6, dollar_volume_window_incomplete: 6, price_below_min: 10, price_unsupported_raw_close: 3}
+    incidence_by_reason: {dollar_volume_below_min: 8, dollar_volume_window_incomplete: 6, price_below_min: 10, price_unsupported_raw_close: 3}
+    base_exclusions_by_reason: {alias_of_other_simfin_id: 1, multi_class_unresolved: 2, overlapping_cik_mapping: 2, security_type_etf: 1, security_type_fund: 1, security_type_preferred: 1, security_type_unresolved: 1, shared_isin: 2}
+    base_exclusion_ids:
+      alias_of_other_simfin_id: [Z205]
+      multi_class_unresolved: [Z206, Z207]
+      overlapping_cik_mapping: [Z208, Z209]
+      security_type_etf: [Z201]
+      security_type_fund: [Z203]
+      security_type_preferred: [Z202]
+      security_type_unresolved: [Z204]
+      shared_isin: [Z210, Z211]
+    outside_U_no_quote_on_formation_session:
+    - {id: Z122, data_reason: terminated}
+    - {id: Z123, data_reason: terminated}
+    financial_flags_in_U:
+      bank: [Z003, Z017, Z052, Z097]
+      insurer: [Z024, Z077]
+    financial_flags_in_N:
+      bank: [Z003, Z017, Z052]
+      insurer: [Z024, Z077]
+    rebalance_availability:
+      status: unavailable
+      reason_code: unknown
+      details: [BELOW_MIN_LEG_NAMES, BELOW_MIN_TOTAL_NAMES]
+      k_floor_0_2_N: 19
+    eligible_ids: [Z001, Z002, Z003, Z004, Z005, Z006, Z007, Z008, Z009, Z010, Z011, Z012, Z013, Z014, Z015, Z016, Z017, Z018, Z019, Z020, Z021, Z022, Z023, Z024, Z025, Z026, Z027, Z028, Z029, Z030, Z031, Z032, Z033, Z034, Z035, Z036, Z037, Z038, Z039,
+      Z040, Z041, Z042, Z043, Z044, Z045, Z046, Z047, Z048, Z049, Z050, Z051, Z052, Z053, Z054, Z055, Z056, Z057, Z058, Z059, Z060, Z061, Z062, Z063, Z064, Z065, Z066, Z067, Z068, Z069, Z070, Z071, Z072, Z073, Z074, Z075, Z076, Z077, Z078, Z079, Z080,
+      Z081, Z082, Z083, Z084, Z085, Z086, Z087, Z088, Z089, Z090, Z091, Z095, Z096, Z108, Z111, Z112, Z113, Z114, Z121]
+    excluded:
+    - id: Z092
+      primary_reason: dollar_volume_below_min
+      failing_reasons: [dollar_volume_below_min]
+    - id: Z093
+      primary_reason: dollar_volume_below_min
+      failing_reasons: [dollar_volume_below_min]
+    - id: Z094
+      primary_reason: dollar_volume_below_min
+      failing_reasons: [dollar_volume_below_min]
+    - id: Z097
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min]
+    - id: Z098
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min]
+    - id: Z099
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min]
+    - id: Z100
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min]
+    - id: Z101
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min, dollar_volume_below_min]
+    - id: Z102
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min, dollar_volume_below_min]
+    - id: Z103
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min]
+    - id: Z104
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min]
+    - id: Z105
+      primary_reason: price_unsupported_raw_close
+      failing_reasons: [price_unsupported_raw_close]
+    - id: Z106
+      primary_reason: price_unsupported_raw_close
+      failing_reasons: [price_unsupported_raw_close]
+    - id: Z107
+      primary_reason: price_unsupported_raw_close
+      failing_reasons: [price_unsupported_raw_close]
+    - id: Z109
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min]
+    - id: Z110
+      primary_reason: price_below_min
+      failing_reasons: [price_below_min]
+    - id: Z115
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z116
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z117
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z118
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z119
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z120
+      primary_reason: dollar_volume_window_incomplete
+      failing_reasons: [dollar_volume_window_incomplete]
+    - id: Z124
+      primary_reason: dollar_volume_below_min
+      failing_reasons: [dollar_volume_below_min]
+    - id: Z125
+      primary_reason: dollar_volume_below_min
+      failing_reasons: [dollar_volume_below_min]
+    - id: Z126
+      primary_reason: dollar_volume_below_min
+      failing_reasons: [dollar_volume_below_min]
+    derivation: 'U = base-universe members at 2024-03-28 = 124. N = names passing the price screen, the 60-session coverage and the median screen = 99. excluded = U - N = 124 - 99 = 25; fraction_excluded = 25/124 = 25/124. Primary-reason breakdown (first
+      failing screen in the order price, coverage, median): dollar_volume_below_min 6; dollar_volume_window_incomplete 6; price_below_min 10; price_unsupported_raw_close 3; it sums to 25 = U - N. k = floor(0.2 x 99) = floor(19.8) = 19. Rule: available
+      iff N >= 100 and k >= 20 -> unavailable (BELOW_MIN_LEG_NAMES, BELOW_MIN_TOTAL_NAMES; reason_code unknown).'
+group_expectations:
+- group: G1_PASS_STABLE
+  ids: *id001
+  A: eligible
+  B: eligible
+  derivation: 'Member Z001: 2024-02-29: raw = 11 x 1 = 11, band [10.995, 11.005] -> pass; x(30) = 1,661,000, x(31) = 1,661,000, median 1,661,000 >= 1,000,000 -> eligible. 2024-03-28: raw = 11 x 1 = 11, band [10.995, 11.005] -> pass; x(30) = 1,661,000,
+    x(31) = 1,661,000, median 1,661,000 >= 1,000,000 -> eligible. Every member n has dollar volume (10 + n mod 7) x (150,000 + 1,000 n) >= 10 x 151,000 = 1,510,000 (the smallest is checked by the verifier for all 91 members).'
+- group: G2_FLIP_DOWN_DV
+  ids: *id002
+  A: eligible
+  B: excluded:dollar_volume_below_min
+  derivation: 'Member Z092: 2024-02-29: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; x(30) = 2,000,000, x(31) = 2,000,000, median 2,000,000 >= 1,000,000 -> eligible. 2024-03-28: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; x(30) = 400,000, x(31)
+    = 400,000, median 400,000 < 1,000,000 -> excluded:dollar_volume_below_min. Session counts: 2024-02 sessions from 02-14 are 02-14, 15, 16, 20, 21, 22, 23, 26, 27, 28, 29 = 11 (02-19 closed). Window A: 11 low + 49 high -> x(30) and x(31) high. Window
+    B: 11 + 20 (March 1..28) = 31 low + 29 high -> x(30) and x(31) low (exactly 31 low sessions are needed).'
+- group: G3_FLIP_UP_DV
+  ids: *id003
+  A: excluded:dollar_volume_below_min
+  B: eligible
+  derivation: 'Member Z095: 2024-02-29: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; x(30) = 400,000, x(31) = 400,000, median 400,000 < 1,000,000 -> excluded:dollar_volume_below_min. 2024-03-28: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; x(30)
+    = 2,000,000, x(31) = 2,000,000, median 2,000,000 >= 1,000,000 -> eligible. Window A: 11 high (02-14..02-29) + 49 low -> x(30), x(31) low. Window B: 11 + 20 = 31 high + 29 low -> x(30), x(31) high.'
+- group: G4_PRICE_LOW
+  ids: *id004
+  A: excluded:price_below_min
+  B: excluded:price_below_min
+  derivation: 'Member Z097: 2024-02-29: raw = 3 x 1 = 3, band [2.995, 3.005] -> fail; x(30) = 3,000,000, x(31) = 3,000,000, median 3,000,000 >= 1,000,000 -> excluded:price_below_min. 2024-03-28: raw = 3 x 1 = 3, band [2.995, 3.005] -> fail; x(30) = 3,000,000,
+    x(31) = 3,000,000, median 3,000,000 >= 1,000,000 -> excluded:price_below_min.'
+- group: G4b_PRICE_LOW_AND_DV_LOW
+  ids: *id005
+  A: excluded:price_below_min+dollar_volume_below_min
+  B: excluded:price_below_min+dollar_volume_below_min
+  derivation: 'Member Z101: 2024-02-29: raw = 3 x 1 = 3, band [2.995, 3.005] -> fail; x(30) = 300,000, x(31) = 300,000, median 300,000 < 1,000,000 -> excluded:price_below_min+dollar_volume_below_min. 2024-03-28: raw = 3 x 1 = 3, band [2.995, 3.005] ->
+    fail; x(30) = 300,000, x(31) = 300,000, median 300,000 < 1,000,000 -> excluded:price_below_min+dollar_volume_below_min.'
+- group: G5_PRICE_DROP_MARCH
+  ids: *id006
+  A: eligible
+  B: excluded:price_below_min
+  derivation: 'Member Z103: 2024-02-29: raw = 6 x 1 = 6, band [5.995, 6.005] -> pass; x(30) = 1,800,000, x(31) = 1,800,000, median 1,800,000 >= 1,000,000 -> eligible. 2024-03-28: raw = 4 x 1 = 4, band [3.995, 4.005] -> fail; x(30) = 1,800,000, x(31) =
+    1,800,000, median 1,800,000 >= 1,000,000 -> excluded:price_below_min.'
+- group: G6_UNSUPPORTED_REVERSE_LATER
+  ids: *id007
+  A: excluded:price_unsupported_raw_close
+  B: excluded:price_unsupported_raw_close
+  derivation: 'Member Z105: 2024-02-29: raw close unsupported (missing); x(30) = 2,400,000, x(31) = 2,400,000, median 2,400,000 >= 1,000,000 -> excluded:price_unsupported_raw_close. 2024-03-28: raw close unsupported (missing); x(30) = 2,400,000, x(31)
+    = 2,400,000, median 2,400,000 >= 1,000,000 -> excluded:price_unsupported_raw_close.'
+- group: G6b_UNSUPPORTED_THEN_SUPPORTED
+  ids: *id008
+  A: excluded:price_unsupported_raw_close
+  B: eligible
+  derivation: 'Member Z108: 2024-02-29: raw close unsupported (missing); x(30) = 2,250,000, x(31) = 2,250,000, median 2,250,000 >= 1,000,000 -> excluded:price_unsupported_raw_close. 2024-03-28: raw = 15 x 1 = 15, band [14.995, 15.005] -> pass; x(30) =
+    2,250,000, x(31) = 2,250,000, median 2,250,000 >= 1,000,000 -> eligible.'
+- group: G7_SPLIT_AFTER_A
+  ids: *id009
+  A: eligible
+  B: excluded:price_below_min
+  derivation: 'Member Z109: 2024-02-29: raw = 4 x 2 = 8, band [7.99, 8.01] -> pass; x(30) = 1,600,000, x(31) = 1,600,000, median 1,600,000 >= 1,000,000 -> eligible. 2024-03-28: raw = 4 x 1 = 4, band [3.995, 4.005] -> fail; x(30) = 1,600,000, x(31) = 1,600,000,
+    median 1,600,000 >= 1,000,000 -> excluded:price_below_min.'
+- group: G8_LISTED_2024_01_03
+  ids: *id010
+  A: excluded:dollar_volume_window_incomplete
+  B: eligible
+  derivation: 'Member Z111: 2024-02-29: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; 40 usable sessions of 60: unavailable -> excluded:dollar_volume_window_incomplete. 2024-03-28: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; x(30) = 2,000,000,
+    x(31) = 2,000,000, median 2,000,000 >= 1,000,000 -> eligible. Window A 2023-12-04..2024-02-29 holds 20 sessions before 2024-01-03 (19 in December + 2024-01-02): 60 - 20 = 40 usable. Window B starts 2024-01-03: all 60 usable.'
+- group: G8c_LISTED_2024_01_04
+  ids: *id011
+  A: excluded:dollar_volume_window_incomplete
+  B: excluded:dollar_volume_window_incomplete
+  derivation: 'Member Z115: 2024-02-29: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; 39 usable sessions of 60: unavailable -> excluded:dollar_volume_window_incomplete. 2024-03-28: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; 59 usable sessions
+    of 60: unavailable -> excluded:dollar_volume_window_incomplete. Window B starts 2024-01-03, first quote 2024-01-04: 59 usable (2024-01-03 is pre_listing).'
+- group: G9a_LISTED_2024_03_04
+  ids: *id012
+  A: not_in_U:no_quote_on_formation_session(pre_listing)
+  B: excluded:dollar_volume_window_incomplete
+  derivation: 'Member Z117: 2024-02-29: outside U (not_in_U:no_quote_on_formation_session(pre_listing)). 2024-03-28: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; 19 usable sessions of 60: unavailable -> excluded:dollar_volume_window_incomplete.'
+- group: G9b_LISTED_2024_03_15
+  ids: *id013
+  A: not_in_U:no_quote_on_formation_session(pre_listing)
+  B: excluded:dollar_volume_window_incomplete
+  derivation: 'Member Z118: 2024-02-29: outside U (not_in_U:no_quote_on_formation_session(pre_listing)). 2024-03-28: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; 10 usable sessions of 60: unavailable -> excluded:dollar_volume_window_incomplete.'
+- group: G10_ZERO_OHLC_2024_01_10
+  ids: *id014
+  A: excluded:dollar_volume_window_incomplete
+  B: excluded:dollar_volume_window_incomplete
+  derivation: 'Member Z119: 2024-02-29: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; 59 usable sessions of 60: unavailable -> excluded:dollar_volume_window_incomplete. 2024-03-28: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; 59 usable sessions
+    of 60: unavailable -> excluded:dollar_volume_window_incomplete.'
+- group: G10b_ZERO_OHLC_2023_12_06
+  ids: *id015
+  A: excluded:dollar_volume_window_incomplete
+  B: eligible
+  derivation: 'Member Z121: 2024-02-29: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; 59 usable sessions of 60: unavailable -> excluded:dollar_volume_window_incomplete. 2024-03-28: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; x(30) = 2,000,000,
+    x(31) = 2,000,000, median 2,000,000 >= 1,000,000 -> eligible.'
+- group: G11_TERMINATED_AFTER_A
+  ids: *id016
+  A: eligible
+  B: not_in_U:no_quote_on_formation_session(terminated)
+  derivation: 'Member Z122: 2024-02-29: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; x(30) = 2,000,000, x(31) = 2,000,000, median 2,000,000 >= 1,000,000 -> eligible. 2024-03-28: outside U (not_in_U:no_quote_on_formation_session(terminated)).'
+- group: G12_DV_LOW_STABLE
+  ids: *id017
+  A: excluded:dollar_volume_below_min
+  B: excluded:dollar_volume_below_min
+  derivation: 'Member Z124: 2024-02-29: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; x(30) = 400,000, x(31) = 400,000, median 400,000 < 1,000,000 -> excluded:dollar_volume_below_min. 2024-03-28: raw = 20 x 1 = 20, band [19.995, 20.005] -> pass; x(30)
+    = 400,000, x(31) = 400,000, median 400,000 < 1,000,000 -> excluded:dollar_volume_below_min.'
+- group: GX_ETF
+  ids: *id018
+  A: base_excluded:security_type_etf
+  B: base_excluded:security_type_etf
+  derivation: 'Member Z201: 2024-02-29: outside U (base_excluded:security_type_etf). 2024-03-28: outside U (base_excluded:security_type_etf).'
+- group: GX_PREFERRED
+  ids: *id019
+  A: base_excluded:security_type_preferred
+  B: base_excluded:security_type_preferred
+  derivation: 'Member Z202: 2024-02-29: outside U (base_excluded:security_type_preferred). 2024-03-28: outside U (base_excluded:security_type_preferred).'
+- group: GX_FUND
+  ids: *id020
+  A: base_excluded:security_type_fund
+  B: base_excluded:security_type_fund
+  derivation: 'Member Z203: 2024-02-29: outside U (base_excluded:security_type_fund). 2024-03-28: outside U (base_excluded:security_type_fund).'
+- group: GX_UNKNOWN_TYPE
+  ids: *id021
+  A: base_excluded:security_type_unresolved
+  B: base_excluded:security_type_unresolved
+  derivation: 'Member Z204: 2024-02-29: outside U (base_excluded:security_type_unresolved). 2024-03-28: outside U (base_excluded:security_type_unresolved).'
+- group: GX_ALIAS
+  ids: *id022
+  A: base_excluded:alias_of_other_simfin_id
+  B: base_excluded:alias_of_other_simfin_id
+  derivation: 'Member Z205: 2024-02-29: outside U (base_excluded:alias_of_other_simfin_id). 2024-03-28: outside U (base_excluded:alias_of_other_simfin_id).'
+- group: GX_MULTI_CLASS
+  ids: *id023
+  A: base_excluded:multi_class_unresolved
+  B: base_excluded:multi_class_unresolved
+  derivation: 'Member Z206: 2024-02-29: outside U (base_excluded:multi_class_unresolved). 2024-03-28: outside U (base_excluded:multi_class_unresolved).'
+- group: GX_OVERLAP
+  ids: *id024
+  A: base_excluded:overlapping_cik_mapping
+  B: base_excluded:overlapping_cik_mapping
+  derivation: 'Member Z208: 2024-02-29: outside U (base_excluded:overlapping_cik_mapping). 2024-03-28: outside U (base_excluded:overlapping_cik_mapping).'
+- group: GX_SHARED_ISIN
+  ids: *id025
+  A: base_excluded:shared_isin
+  B: base_excluded:shared_isin
+  derivation: 'Member Z210: 2024-02-29: outside U (base_excluded:shared_isin). 2024-03-28: outside U (base_excluded:shared_isin).'
+security_rows:
+- {id: Z001, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z002, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z003, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z004, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z005, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z006, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z007, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z008, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z009, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z010, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z011, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z012, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z013, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z014, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z015, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z016, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z017, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z018, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z019, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z020, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z021, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z022, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z023, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z024, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z025, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z026, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z027, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z028, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z029, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z030, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z031, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z032, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z033, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z034, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z035, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z036, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z037, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z038, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z039, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z040, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z041, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z042, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z043, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z044, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z045, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z046, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z047, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z048, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z049, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z050, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z051, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z052, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z053, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z054, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z055, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z056, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z057, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z058, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z059, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z060, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z061, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z062, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z063, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z064, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z065, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z066, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z067, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z068, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z069, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z070, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z071, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z072, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z073, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z074, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z075, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z076, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z077, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z078, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z079, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z080, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z081, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z082, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z083, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z084, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z085, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z086, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z087, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z088, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z089, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z090, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z091, group: G1_PASS_STABLE, A: eligible, B: eligible}
+- {id: Z092, group: G2_FLIP_DOWN_DV, A: eligible, B: 'excluded:dollar_volume_below_min'}
+- {id: Z093, group: G2_FLIP_DOWN_DV, A: eligible, B: 'excluded:dollar_volume_below_min'}
+- {id: Z094, group: G2_FLIP_DOWN_DV, A: eligible, B: 'excluded:dollar_volume_below_min'}
+- {id: Z095, group: G3_FLIP_UP_DV, A: 'excluded:dollar_volume_below_min', B: eligible}
+- {id: Z096, group: G3_FLIP_UP_DV, A: 'excluded:dollar_volume_below_min', B: eligible}
+- {id: Z097, group: G4_PRICE_LOW, A: 'excluded:price_below_min', B: 'excluded:price_below_min'}
+- {id: Z098, group: G4_PRICE_LOW, A: 'excluded:price_below_min', B: 'excluded:price_below_min'}
+- {id: Z099, group: G4_PRICE_LOW, A: 'excluded:price_below_min', B: 'excluded:price_below_min'}
+- {id: Z100, group: G4_PRICE_LOW, A: 'excluded:price_below_min', B: 'excluded:price_below_min'}
+- {id: Z101, group: G4b_PRICE_LOW_AND_DV_LOW, A: 'excluded:price_below_min+dollar_volume_below_min', B: 'excluded:price_below_min+dollar_volume_below_min'}
+- {id: Z102, group: G4b_PRICE_LOW_AND_DV_LOW, A: 'excluded:price_below_min+dollar_volume_below_min', B: 'excluded:price_below_min+dollar_volume_below_min'}
+- {id: Z103, group: G5_PRICE_DROP_MARCH, A: eligible, B: 'excluded:price_below_min'}
+- {id: Z104, group: G5_PRICE_DROP_MARCH, A: eligible, B: 'excluded:price_below_min'}
+- {id: Z105, group: G6_UNSUPPORTED_REVERSE_LATER, A: 'excluded:price_unsupported_raw_close', B: 'excluded:price_unsupported_raw_close'}
+- {id: Z106, group: G6_UNSUPPORTED_REVERSE_LATER, A: 'excluded:price_unsupported_raw_close', B: 'excluded:price_unsupported_raw_close'}
+- {id: Z107, group: G6_UNSUPPORTED_REVERSE_LATER, A: 'excluded:price_unsupported_raw_close', B: 'excluded:price_unsupported_raw_close'}
+- {id: Z108, group: G6b_UNSUPPORTED_THEN_SUPPORTED, A: 'excluded:price_unsupported_raw_close', B: eligible}
+- {id: Z109, group: G7_SPLIT_AFTER_A, A: eligible, B: 'excluded:price_below_min'}
+- {id: Z110, group: G7_SPLIT_AFTER_A, A: eligible, B: 'excluded:price_below_min'}
+- {id: Z111, group: G8_LISTED_2024_01_03, A: 'excluded:dollar_volume_window_incomplete', B: eligible}
+- {id: Z112, group: G8_LISTED_2024_01_03, A: 'excluded:dollar_volume_window_incomplete', B: eligible}
+- {id: Z113, group: G8_LISTED_2024_01_03, A: 'excluded:dollar_volume_window_incomplete', B: eligible}
+- {id: Z114, group: G8_LISTED_2024_01_03, A: 'excluded:dollar_volume_window_incomplete', B: eligible}
+- {id: Z115, group: G8c_LISTED_2024_01_04, A: 'excluded:dollar_volume_window_incomplete', B: 'excluded:dollar_volume_window_incomplete'}
+- {id: Z116, group: G8c_LISTED_2024_01_04, A: 'excluded:dollar_volume_window_incomplete', B: 'excluded:dollar_volume_window_incomplete'}
+- {id: Z117, group: G9a_LISTED_2024_03_04, A: 'not_in_U:no_quote_on_formation_session(pre_listing)', B: 'excluded:dollar_volume_window_incomplete'}
+- {id: Z118, group: G9b_LISTED_2024_03_15, A: 'not_in_U:no_quote_on_formation_session(pre_listing)', B: 'excluded:dollar_volume_window_incomplete'}
+- {id: Z119, group: G10_ZERO_OHLC_2024_01_10, A: 'excluded:dollar_volume_window_incomplete', B: 'excluded:dollar_volume_window_incomplete'}
+- {id: Z120, group: G10_ZERO_OHLC_2024_01_10, A: 'excluded:dollar_volume_window_incomplete', B: 'excluded:dollar_volume_window_incomplete'}
+- {id: Z121, group: G10b_ZERO_OHLC_2023_12_06, A: 'excluded:dollar_volume_window_incomplete', B: eligible}
+- {id: Z122, group: G11_TERMINATED_AFTER_A, A: eligible, B: 'not_in_U:no_quote_on_formation_session(terminated)'}
+- {id: Z123, group: G11_TERMINATED_AFTER_A, A: eligible, B: 'not_in_U:no_quote_on_formation_session(terminated)'}
+- {id: Z124, group: G12_DV_LOW_STABLE, A: 'excluded:dollar_volume_below_min', B: 'excluded:dollar_volume_below_min'}
+- {id: Z125, group: G12_DV_LOW_STABLE, A: 'excluded:dollar_volume_below_min', B: 'excluded:dollar_volume_below_min'}
+- {id: Z126, group: G12_DV_LOW_STABLE, A: 'excluded:dollar_volume_below_min', B: 'excluded:dollar_volume_below_min'}
+- {id: Z201, group: GX_ETF, A: 'base_excluded:security_type_etf', B: 'base_excluded:security_type_etf'}
+- {id: Z202, group: GX_PREFERRED, A: 'base_excluded:security_type_preferred', B: 'base_excluded:security_type_preferred'}
+- {id: Z203, group: GX_FUND, A: 'base_excluded:security_type_fund', B: 'base_excluded:security_type_fund'}
+- {id: Z204, group: GX_UNKNOWN_TYPE, A: 'base_excluded:security_type_unresolved', B: 'base_excluded:security_type_unresolved'}
+- {id: Z205, group: GX_ALIAS, A: 'base_excluded:alias_of_other_simfin_id', B: 'base_excluded:alias_of_other_simfin_id'}
+- {id: Z206, group: GX_MULTI_CLASS, A: 'base_excluded:multi_class_unresolved', B: 'base_excluded:multi_class_unresolved'}
+- {id: Z207, group: GX_MULTI_CLASS, A: 'base_excluded:multi_class_unresolved', B: 'base_excluded:multi_class_unresolved'}
+- {id: Z208, group: GX_OVERLAP, A: 'base_excluded:overlapping_cik_mapping', B: 'base_excluded:overlapping_cik_mapping'}
+- {id: Z209, group: GX_OVERLAP, A: 'base_excluded:overlapping_cik_mapping', B: 'base_excluded:overlapping_cik_mapping'}
+- {id: Z210, group: GX_SHARED_ISIN, A: 'base_excluded:shared_isin', B: 'base_excluded:shared_isin'}
+- {id: Z211, group: GX_SHARED_ISIN, A: 'base_excluded:shared_isin', B: 'base_excluded:shared_isin'}
+straddle_sensitivity:
+  description: 'U3 is UNRESOLVED: D41/D45 flag a name whose band straddles $5 but do not decide it. Month A with two straddling names added, both treatments. No main count depends on this.'
+  added_group:
+    name: GS_STRADDLE
+    description: 'Sensitivity only (not in the main months): adjusted close 5.00 (band [4.995, 5.005] straddles $5), volume 300,000 (dollar volume 1,500,000 passes).'
+    members: [Z301, Z302]
+    close_regimes:
+    - {from: null, close: '5.00'}
+    volume_regimes:
+    - {from: null, volume: 300000}
+  STRADDLE_EXCLUDED:
+    U_base_universe_count: 126
+    N_eligible_count: 100
+    fraction_excluded: {fraction: 13/63, decimal: '0.206349206349206', decimal_is_exact: false}
+    primary_reason_breakdown: {dollar_volume_below_min: 5, dollar_volume_window_incomplete: 9, price_band_straddles_5usd: 2, price_below_min: 6, price_unsupported_raw_close: 4}
+    rebalance_availability:
+      status: available
+      details: []
+      k_floor_0_2_N: 20
+    derivation: 'Add Z301, Z302 (raw close 5.00, band [4.995, 5.005]: straddles) to month A: U = 124 + 2 = 126. Straddlers excluded: N = 100, excluded = 26, fraction = 26/126 = 13/63; breakdown adds price_band_straddles_5usd 2. k = floor(20) = 20, available.'
+  STRADDLE_INCLUDED:
+    U_base_universe_count: 126
+    N_eligible_count: 102
+    fraction_excluded: {fraction: 4/21, decimal: '0.190476190476190', decimal_is_exact: false}
+    primary_reason_breakdown: {dollar_volume_below_min: 5, dollar_volume_window_incomplete: 9, price_below_min: 6, price_unsupported_raw_close: 4}
+    rebalance_availability:
+      status: available
+      details: []
+      k_floor_0_2_N: 20
+    derivation: 'Add Z301, Z302 (raw close 5.00, band [4.995, 5.005]: straddles) to month A: U = 124 + 2 = 126. Straddlers included: N = 100 + 2 = 102, excluded = 24, fraction = 24/126 = 4/21; k = floor(0.2 x 102) = floor(20.4) = 20, available.'

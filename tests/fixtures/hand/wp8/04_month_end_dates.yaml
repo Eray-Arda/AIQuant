@@ -1,0 +1,305 @@
+# WP8 hand-calculated fixture (equity universe and liquid diagnostic screen).
+# Independent oracle: written by the fixture author from [G] and specs/wp8_conventions.md only. Fictional securities and synthetic numbers. Do not edit values by hand: a fixture changes only through a documented re-derivation.
+# Schema: tests/fixtures/hand/wp8/SCHEMA.md   Conventions: specs/wp8_conventions.md (DRAFT, PROPOSED, NOT SIGNED OFF)
+# Every computed number is {fraction, decimal, decimal_is_exact}: the EXACT value is the fraction; the decimal is a display (exact when decimal_is_exact, otherwise rounded to 15 significant digits). Compare on the fraction.
+# Input prices are decimal STRINGS with two decimals (cents); volumes are integers. Never load them as floats for an eligibility decision.
+# Fixture 04: month-end decision dates and the 60-session windows ending at them.
+schema_version: 1
+fixture: wp8/04_month_end_dates
+guide_refs: [G p.8, G p.9]
+conventions_used: [W01, W02]
+conditional_on: []
+description: Month-end decision dates (last NYSE session of each calendar month, 2023-01 to 2024-12) from the published NYSE closures, including the holiday month-end 2024-03 (Good Friday 2024-03-29 -> 2024-03-28), weekend month-ends and an early-close
+  month-end; plus probes in 2021 and 2022. For each month-end the first session of the 60-session window ending at it (the window of the dollar-volume screen) with the weekday/closure arithmetic.
+calendar:
+  holidays_excluded:
+    '2021': ['2021-01-01', '2021-01-18', '2021-02-15', '2021-04-02', '2021-05-31', '2021-07-05', '2021-09-06', '2021-11-25', '2021-12-24']
+    '2022': ['2022-01-17', '2022-02-21', '2022-04-15', '2022-05-30', '2022-06-20', '2022-07-04', '2022-09-05', '2022-11-24', '2022-12-26']
+    '2023': ['2023-01-02', '2023-01-16', '2023-02-20', '2023-04-07', '2023-05-29', '2023-06-19', '2023-07-04', '2023-09-04', '2023-11-23', '2023-12-25']
+    '2024': ['2024-01-01', '2024-01-15', '2024-02-19', '2024-03-29', '2024-05-27', '2024-06-19', '2024-07-04', '2024-09-02', '2024-11-28', '2024-12-25']
+  early_close_sessions: ['2022-11-25', '2023-07-03', '2023-11-24', '2024-07-03', '2024-11-29', '2024-12-24']
+  note: Published NYSE full-day closures 2021-2024; the verifier regenerates them from rules AND asserts equality with these lists. 2022-06-20 is Juneteenth observed; Juneteenth is not a closure before 2022. 2021-12-31 is a session.
+month_ends:
+- calendar_month: 2023-01
+  month_end_session: '2023-01-31'
+  derivation: 2023-01-31 is Tuesday and a regular session -> month-end decision session 2023-01-31
+  next_session_for_reference: '2023-02-01'
+  next_session_derivation: 'first session after 2023-01-31 in the same calendar: 2023-02-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2022-11-03'
+    weekdays_in_range: 64
+    closures_in_range: ['2022-11-24', '2022-12-26', '2023-01-02', '2023-01-16']
+    sessions: 60
+    derivation: '60 sessions ending at 2023-01-31 inclusive: from 2022-11-03 the weekdays through 2023-01-31 number 64; minus the 4 full-day closures [''2022-11-24'', ''2022-12-26'', ''2023-01-02'', ''2023-01-16''] = 64 - 4 = 60 sessions; the 60th-from-last
+      session is 2022-11-03'
+- calendar_month: 2023-02
+  month_end_session: '2023-02-28'
+  derivation: 2023-02-28 is Tuesday and a regular session -> month-end decision session 2023-02-28
+  next_session_for_reference: '2023-03-01'
+  next_session_derivation: 'first session after 2023-02-28 in the same calendar: 2023-03-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2022-12-01'
+    weekdays_in_range: 64
+    closures_in_range: ['2022-12-26', '2023-01-02', '2023-01-16', '2023-02-20']
+    sessions: 60
+    derivation: '60 sessions ending at 2023-02-28 inclusive: from 2022-12-01 the weekdays through 2023-02-28 number 64; minus the 4 full-day closures [''2022-12-26'', ''2023-01-02'', ''2023-01-16'', ''2023-02-20''] = 64 - 4 = 60 sessions; the 60th-from-last
+      session is 2022-12-01'
+- calendar_month: 2023-03
+  month_end_session: '2023-03-31'
+  derivation: 2023-03-31 is Friday and a regular session -> month-end decision session 2023-03-31
+  next_session_for_reference: '2023-04-03'
+  next_session_derivation: 'first session after 2023-03-31 in the same calendar: 2023-04-03 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2023-01-05'
+    weekdays_in_range: 62
+    closures_in_range: ['2023-01-16', '2023-02-20']
+    sessions: 60
+    derivation: '60 sessions ending at 2023-03-31 inclusive: from 2023-01-05 the weekdays through 2023-03-31 number 62; minus the 2 full-day closures [''2023-01-16'', ''2023-02-20''] = 62 - 2 = 60 sessions; the 60th-from-last session is 2023-01-05'
+- calendar_month: 2023-04
+  month_end_session: '2023-04-28'
+  derivation: 2023-04-30 is Sunday (weekend); 2023-04-29 is Saturday (weekend); 2023-04-28 is Friday and a regular session -> month-end decision session 2023-04-28
+  next_session_for_reference: '2023-05-01'
+  next_session_derivation: 'first session after 2023-04-28 in the same calendar: 2023-05-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2023-02-02'
+    weekdays_in_range: 62
+    closures_in_range: ['2023-02-20', '2023-04-07']
+    sessions: 60
+    derivation: '60 sessions ending at 2023-04-28 inclusive: from 2023-02-02 the weekdays through 2023-04-28 number 62; minus the 2 full-day closures [''2023-02-20'', ''2023-04-07''] = 62 - 2 = 60 sessions; the 60th-from-last session is 2023-02-02'
+- calendar_month: 2023-05
+  month_end_session: '2023-05-31'
+  derivation: 2023-05-31 is Wednesday and a regular session -> month-end decision session 2023-05-31
+  next_session_for_reference: '2023-06-01'
+  next_session_derivation: 'first session after 2023-05-31 in the same calendar: 2023-06-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2023-03-07'
+    weekdays_in_range: 62
+    closures_in_range: ['2023-04-07', '2023-05-29']
+    sessions: 60
+    derivation: '60 sessions ending at 2023-05-31 inclusive: from 2023-03-07 the weekdays through 2023-05-31 number 62; minus the 2 full-day closures [''2023-04-07'', ''2023-05-29''] = 62 - 2 = 60 sessions; the 60th-from-last session is 2023-03-07'
+- calendar_month: 2023-06
+  month_end_session: '2023-06-30'
+  derivation: 2023-06-30 is Friday and a regular session -> month-end decision session 2023-06-30
+  next_session_for_reference: '2023-07-03'
+  next_session_derivation: 'first session after 2023-06-30 in the same calendar: 2023-07-03 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2023-04-05'
+    weekdays_in_range: 63
+    closures_in_range: ['2023-04-07', '2023-05-29', '2023-06-19']
+    sessions: 60
+    derivation: '60 sessions ending at 2023-06-30 inclusive: from 2023-04-05 the weekdays through 2023-06-30 number 63; minus the 3 full-day closures [''2023-04-07'', ''2023-05-29'', ''2023-06-19''] = 63 - 3 = 60 sessions; the 60th-from-last session is
+      2023-04-05'
+- calendar_month: 2023-07
+  month_end_session: '2023-07-31'
+  derivation: 2023-07-31 is Monday and a regular session -> month-end decision session 2023-07-31
+  next_session_for_reference: '2023-08-01'
+  next_session_derivation: 'first session after 2023-07-31 in the same calendar: 2023-08-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2023-05-04'
+    weekdays_in_range: 63
+    closures_in_range: ['2023-05-29', '2023-06-19', '2023-07-04']
+    sessions: 60
+    derivation: '60 sessions ending at 2023-07-31 inclusive: from 2023-05-04 the weekdays through 2023-07-31 number 63; minus the 3 full-day closures [''2023-05-29'', ''2023-06-19'', ''2023-07-04''] = 63 - 3 = 60 sessions; the 60th-from-last session is
+      2023-05-04'
+- calendar_month: 2023-08
+  month_end_session: '2023-08-31'
+  derivation: 2023-08-31 is Thursday and a regular session -> month-end decision session 2023-08-31
+  next_session_for_reference: '2023-09-01'
+  next_session_derivation: 'first session after 2023-08-31 in the same calendar: 2023-09-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2023-06-07'
+    weekdays_in_range: 62
+    closures_in_range: ['2023-06-19', '2023-07-04']
+    sessions: 60
+    derivation: '60 sessions ending at 2023-08-31 inclusive: from 2023-06-07 the weekdays through 2023-08-31 number 62; minus the 2 full-day closures [''2023-06-19'', ''2023-07-04''] = 62 - 2 = 60 sessions; the 60th-from-last session is 2023-06-07'
+- calendar_month: 2023-09
+  month_end_session: '2023-09-29'
+  derivation: 2023-09-30 is Saturday (weekend); 2023-09-29 is Friday and a regular session -> month-end decision session 2023-09-29
+  next_session_for_reference: '2023-10-02'
+  next_session_derivation: 'first session after 2023-09-29 in the same calendar: 2023-10-02 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2023-07-07'
+    weekdays_in_range: 61
+    closures_in_range: ['2023-09-04']
+    sessions: 60
+    derivation: '60 sessions ending at 2023-09-29 inclusive: from 2023-07-07 the weekdays through 2023-09-29 number 61; minus the 1 full-day closures [''2023-09-04''] = 61 - 1 = 60 sessions; the 60th-from-last session is 2023-07-07'
+- calendar_month: 2023-10
+  month_end_session: '2023-10-31'
+  derivation: 2023-10-31 is Tuesday and a regular session -> month-end decision session 2023-10-31
+  next_session_for_reference: '2023-11-01'
+  next_session_derivation: 'first session after 2023-10-31 in the same calendar: 2023-11-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2023-08-08'
+    weekdays_in_range: 61
+    closures_in_range: ['2023-09-04']
+    sessions: 60
+    derivation: '60 sessions ending at 2023-10-31 inclusive: from 2023-08-08 the weekdays through 2023-10-31 number 61; minus the 1 full-day closures [''2023-09-04''] = 61 - 1 = 60 sessions; the 60th-from-last session is 2023-08-08'
+- calendar_month: 2023-11
+  month_end_session: '2023-11-30'
+  derivation: 2023-11-30 is Thursday and a regular session -> month-end decision session 2023-11-30
+  next_session_for_reference: '2023-12-01'
+  next_session_derivation: 'first session after 2023-11-30 in the same calendar: 2023-12-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2023-09-07'
+    weekdays_in_range: 61
+    closures_in_range: ['2023-11-23']
+    sessions: 60
+    derivation: '60 sessions ending at 2023-11-30 inclusive: from 2023-09-07 the weekdays through 2023-11-30 number 61; minus the 1 full-day closures [''2023-11-23''] = 61 - 1 = 60 sessions; the 60th-from-last session is 2023-09-07'
+- calendar_month: 2023-12
+  month_end_session: '2023-12-29'
+  derivation: 2023-12-31 is Sunday (weekend); 2023-12-30 is Saturday (weekend); 2023-12-29 is Friday and a regular session -> month-end decision session 2023-12-29
+  next_session_for_reference: '2024-01-02'
+  next_session_derivation: 'first session after 2023-12-29 in the same calendar: 2024-01-02 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2023-10-05'
+    weekdays_in_range: 62
+    closures_in_range: ['2023-11-23', '2023-12-25']
+    sessions: 60
+    derivation: '60 sessions ending at 2023-12-29 inclusive: from 2023-10-05 the weekdays through 2023-12-29 number 62; minus the 2 full-day closures [''2023-11-23'', ''2023-12-25''] = 62 - 2 = 60 sessions; the 60th-from-last session is 2023-10-05'
+- calendar_month: 2024-01
+  month_end_session: '2024-01-31'
+  derivation: 2024-01-31 is Wednesday and a regular session -> month-end decision session 2024-01-31
+  next_session_for_reference: '2024-02-01'
+  next_session_derivation: 'first session after 2024-01-31 in the same calendar: 2024-02-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2023-11-03'
+    weekdays_in_range: 64
+    closures_in_range: ['2023-11-23', '2023-12-25', '2024-01-01', '2024-01-15']
+    sessions: 60
+    derivation: '60 sessions ending at 2024-01-31 inclusive: from 2023-11-03 the weekdays through 2024-01-31 number 64; minus the 4 full-day closures [''2023-11-23'', ''2023-12-25'', ''2024-01-01'', ''2024-01-15''] = 64 - 4 = 60 sessions; the 60th-from-last
+      session is 2023-11-03'
+- calendar_month: 2024-02
+  month_end_session: '2024-02-29'
+  derivation: 2024-02-29 is Thursday and a regular session -> month-end decision session 2024-02-29
+  next_session_for_reference: '2024-03-01'
+  next_session_derivation: 'first session after 2024-02-29 in the same calendar: 2024-03-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2023-12-04'
+    weekdays_in_range: 64
+    closures_in_range: ['2023-12-25', '2024-01-01', '2024-01-15', '2024-02-19']
+    sessions: 60
+    derivation: '60 sessions ending at 2024-02-29 inclusive: from 2023-12-04 the weekdays through 2024-02-29 number 64; minus the 4 full-day closures [''2023-12-25'', ''2024-01-01'', ''2024-01-15'', ''2024-02-19''] = 64 - 4 = 60 sessions; the 60th-from-last
+      session is 2023-12-04'
+- calendar_month: 2024-03
+  month_end_session: '2024-03-28'
+  derivation: '2024-03-31 is Sunday (weekend); 2024-03-30 is Saturday (weekend); 2024-03-29 is Friday and an NYSE full-day closure: Good Friday (Easter 2024-03-31 minus 2 days); 2024-03-28 is Thursday and a regular session -> month-end decision session
+    2024-03-28'
+  next_session_for_reference: '2024-04-01'
+  next_session_derivation: 'first session after 2024-03-28 in the same calendar: 2024-04-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2024-01-03'
+    weekdays_in_range: 62
+    closures_in_range: ['2024-01-15', '2024-02-19']
+    sessions: 60
+    derivation: '60 sessions ending at 2024-03-28 inclusive: from 2024-01-03 the weekdays through 2024-03-28 number 62; minus the 2 full-day closures [''2024-01-15'', ''2024-02-19''] = 62 - 2 = 60 sessions; the 60th-from-last session is 2024-01-03'
+- calendar_month: 2024-04
+  month_end_session: '2024-04-30'
+  derivation: 2024-04-30 is Tuesday and a regular session -> month-end decision session 2024-04-30
+  next_session_for_reference: '2024-05-01'
+  next_session_derivation: 'first session after 2024-04-30 in the same calendar: 2024-05-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2024-02-05'
+    weekdays_in_range: 62
+    closures_in_range: ['2024-02-19', '2024-03-29']
+    sessions: 60
+    derivation: '60 sessions ending at 2024-04-30 inclusive: from 2024-02-05 the weekdays through 2024-04-30 number 62; minus the 2 full-day closures [''2024-02-19'', ''2024-03-29''] = 62 - 2 = 60 sessions; the 60th-from-last session is 2024-02-05'
+- calendar_month: 2024-05
+  month_end_session: '2024-05-31'
+  derivation: 2024-05-31 is Friday and a regular session -> month-end decision session 2024-05-31
+  next_session_for_reference: '2024-06-03'
+  next_session_derivation: 'first session after 2024-05-31 in the same calendar: 2024-06-03 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2024-03-07'
+    weekdays_in_range: 62
+    closures_in_range: ['2024-03-29', '2024-05-27']
+    sessions: 60
+    derivation: '60 sessions ending at 2024-05-31 inclusive: from 2024-03-07 the weekdays through 2024-05-31 number 62; minus the 2 full-day closures [''2024-03-29'', ''2024-05-27''] = 62 - 2 = 60 sessions; the 60th-from-last session is 2024-03-07'
+- calendar_month: 2024-06
+  month_end_session: '2024-06-28'
+  derivation: 2024-06-30 is Sunday (weekend); 2024-06-29 is Saturday (weekend); 2024-06-28 is Friday and a regular session -> month-end decision session 2024-06-28
+  next_session_for_reference: '2024-07-01'
+  next_session_derivation: 'first session after 2024-06-28 in the same calendar: 2024-07-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2024-04-04'
+    weekdays_in_range: 62
+    closures_in_range: ['2024-05-27', '2024-06-19']
+    sessions: 60
+    derivation: '60 sessions ending at 2024-06-28 inclusive: from 2024-04-04 the weekdays through 2024-06-28 number 62; minus the 2 full-day closures [''2024-05-27'', ''2024-06-19''] = 62 - 2 = 60 sessions; the 60th-from-last session is 2024-04-04'
+- calendar_month: 2024-07
+  month_end_session: '2024-07-31'
+  derivation: 2024-07-31 is Wednesday and a regular session -> month-end decision session 2024-07-31
+  next_session_for_reference: '2024-08-01'
+  next_session_derivation: 'first session after 2024-07-31 in the same calendar: 2024-08-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2024-05-06'
+    weekdays_in_range: 63
+    closures_in_range: ['2024-05-27', '2024-06-19', '2024-07-04']
+    sessions: 60
+    derivation: '60 sessions ending at 2024-07-31 inclusive: from 2024-05-06 the weekdays through 2024-07-31 number 63; minus the 3 full-day closures [''2024-05-27'', ''2024-06-19'', ''2024-07-04''] = 63 - 3 = 60 sessions; the 60th-from-last session is
+      2024-05-06'
+- calendar_month: 2024-08
+  month_end_session: '2024-08-30'
+  derivation: 2024-08-31 is Saturday (weekend); 2024-08-30 is Friday and a regular session -> month-end decision session 2024-08-30
+  next_session_for_reference: '2024-09-03'
+  next_session_derivation: 'first session after 2024-08-30 in the same calendar: 2024-09-03 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2024-06-06'
+    weekdays_in_range: 62
+    closures_in_range: ['2024-06-19', '2024-07-04']
+    sessions: 60
+    derivation: '60 sessions ending at 2024-08-30 inclusive: from 2024-06-06 the weekdays through 2024-08-30 number 62; minus the 2 full-day closures [''2024-06-19'', ''2024-07-04''] = 62 - 2 = 60 sessions; the 60th-from-last session is 2024-06-06'
+- calendar_month: 2024-09
+  month_end_session: '2024-09-30'
+  derivation: 2024-09-30 is Monday and a regular session -> month-end decision session 2024-09-30
+  next_session_for_reference: '2024-10-01'
+  next_session_derivation: 'first session after 2024-09-30 in the same calendar: 2024-10-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2024-07-08'
+    weekdays_in_range: 61
+    closures_in_range: ['2024-09-02']
+    sessions: 60
+    derivation: '60 sessions ending at 2024-09-30 inclusive: from 2024-07-08 the weekdays through 2024-09-30 number 61; minus the 1 full-day closures [''2024-09-02''] = 61 - 1 = 60 sessions; the 60th-from-last session is 2024-07-08'
+- calendar_month: 2024-10
+  month_end_session: '2024-10-31'
+  derivation: 2024-10-31 is Thursday and a regular session -> month-end decision session 2024-10-31
+  next_session_for_reference: '2024-11-01'
+  next_session_derivation: 'first session after 2024-10-31 in the same calendar: 2024-11-01 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2024-08-08'
+    weekdays_in_range: 61
+    closures_in_range: ['2024-09-02']
+    sessions: 60
+    derivation: '60 sessions ending at 2024-10-31 inclusive: from 2024-08-08 the weekdays through 2024-10-31 number 61; minus the 1 full-day closures [''2024-09-02''] = 61 - 1 = 60 sessions; the 60th-from-last session is 2024-08-08'
+- calendar_month: 2024-11
+  month_end_session: '2024-11-29'
+  derivation: 2024-11-30 is Saturday (weekend); 2024-11-29 is Friday and a regular session (early close, still a completed session) -> month-end decision session 2024-11-29
+  next_session_for_reference: '2024-12-02'
+  next_session_derivation: 'first session after 2024-11-29 in the same calendar: 2024-12-02 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2024-09-06'
+    weekdays_in_range: 61
+    closures_in_range: ['2024-11-28']
+    sessions: 60
+    derivation: '60 sessions ending at 2024-11-29 inclusive: from 2024-09-06 the weekdays through 2024-11-29 number 61; minus the 1 full-day closures [''2024-11-28''] = 61 - 1 = 60 sessions; the 60th-from-last session is 2024-09-06'
+- calendar_month: 2024-12
+  month_end_session: '2024-12-31'
+  derivation: 2024-12-31 is Tuesday and a regular session -> month-end decision session 2024-12-31
+  next_session_for_reference: '2025-01-02'
+  next_session_derivation: 'first session after 2024-12-31 in the same calendar: 2025-01-02 (execution session of [G p.8]; never read by a screen)'
+  window_60:
+    first_session: '2024-10-07'
+    weekdays_in_range: 62
+    closures_in_range: ['2024-11-28', '2024-12-25']
+    sessions: 60
+    derivation: '60 sessions ending at 2024-12-31 inclusive: from 2024-10-07 the weekdays through 2024-12-31 number 62; minus the 2 full-day closures [''2024-11-28'', ''2024-12-25''] = 62 - 2 = 60 sessions; the 60th-from-last session is 2024-10-07'
+probes:
+- {calendar_month: 2021-05, month_end_session: '2021-05-28', note: Memorial Day falls on the last calendar day, derivation: '2021-05-31 is Monday and an NYSE full-day closure: Memorial Day; 2021-05-30 is Sunday (weekend); 2021-05-29 is Saturday (weekend);
+    2021-05-28 is Friday and a regular session -> month-end decision session 2021-05-28'}
+- {calendar_month: 2021-12, month_end_session: '2021-12-31', note: '1 January 2022 is a Saturday: NYSE does not close on the Friday before, so 2021-12-31 is a session', derivation: 2021-12-31 is Friday and a regular session -> month-end decision session
+    2021-12-31}
+- {calendar_month: 2022-12, month_end_session: '2022-12-30', note: 31 December 2022 is a Saturday; the closure of 2022-12-26 (Christmas observed) is not at month end, derivation: 2022-12-31 is Saturday (weekend); 2022-12-30 is Friday and a regular session
+    -> month-end decision session 2022-12-30}
+- {calendar_month: 2024-03, month_end_session: '2024-03-28', note: 'Good Friday 2024-03-29 is the last weekday of March: the month-end session is the day before', derivation: '2024-03-31 is Sunday (weekend); 2024-03-30 is Saturday (weekend); 2024-03-29
+    is Friday and an NYSE full-day closure: Good Friday (Easter 2024-03-31 minus 2 days); 2024-03-28 is Thursday and a regular session -> month-end decision session 2024-03-28'}
+- {calendar_month: 2024-11, month_end_session: '2024-11-29', note: '2024-11-29 is the day after Thanksgiving, an early-close session, and the last session of November 2024', derivation: '2024-11-30 is Saturday (weekend); 2024-11-29 is Friday and a regular
+    session (early close, still a completed session) -> month-end decision session 2024-11-29'}

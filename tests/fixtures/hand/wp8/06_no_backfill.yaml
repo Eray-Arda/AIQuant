@@ -1,0 +1,141 @@
+# WP8 hand-calculated fixture (equity universe and liquid diagnostic screen).
+# Independent oracle: written by the fixture author from [G] and specs/wp8_conventions.md only. Fictional securities and synthetic numbers. Do not edit values by hand: a fixture changes only through a documented re-derivation.
+# Schema: tests/fixtures/hand/wp8/SCHEMA.md   Conventions: specs/wp8_conventions.md (DRAFT, PROPOSED, NOT SIGNED OFF)
+# Every computed number is {fraction, decimal, decimal_is_exact}: the EXACT value is the fraction; the decimal is a display (exact when decimal_is_exact, otherwise rounded to 15 significant digits). Compare on the fraction.
+# Input prices are decimal STRINGS with two decimals (cents); volumes are integers. Never load them as floats for an eligibility decision.
+# Fixture 06: no back-fill of later-listed names, no hindsight exclusion of later-terminated names.
+schema_version: 1
+fixture: wp8/06_no_backfill
+guide_refs: [G p.5, G p.8, G p.9]
+conventions_used: [W03, W11, W14, W15, W16]
+conditional_on: [P-W2 codes, U9 U excludes names with no quote on the formation session]
+description: 'No back-fill and no hindsight: a name listed after the formation date never enters the sample at that date and does not rescue an N below 100; a name that stops trading after the date is still a member and eligible at the date; at a later
+  date a recently listed name enters U but fails the 60-session coverage (D48). Counts, fraction excluded and availability recomputed.'
+groups:
+- name: REGULARS
+  description: Ordinary common shares with close 20.00 and volume 100,000 every session (dollar volume 2,000,000), listed before every window.
+  members: [Z001, Z002, Z003, Z004, Z005, Z006, Z007, Z008, Z009, Z010, Z011, Z012, Z013, Z014, Z015, Z016, Z017, Z018, Z019, Z020, Z021, Z022, Z023, Z024, Z025, Z026, Z027, Z028, Z029, Z030, Z031, Z032, Z033, Z034, Z035, Z036, Z037, Z038, Z039, Z040,
+    Z041, Z042, Z043, Z044, Z045, Z046, Z047, Z048, Z049, Z050, Z051, Z052, Z053, Z054, Z055, Z056, Z057, Z058, Z059, Z060, Z061, Z062, Z063, Z064, Z065, Z066, Z067, Z068, Z069, Z070, Z071, Z072, Z073, Z074, Z075, Z076, Z077, Z078, Z079, Z080, Z081, Z082,
+    Z083, Z084, Z085, Z086, Z087, Z088, Z089, Z090, Z091, Z092, Z093, Z094, Z095, Z096, Z097, Z098, Z099]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+- name: T_TERMINATES_LATER
+  description: 'Same data until its last quote on 2024-03-06 (after A, before B): known at A only as a trading name.'
+  members: [Z100]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 100000}
+  last_quote: '2024-03-06'
+- name: L1_LISTED_2024_03_01
+  description: Excellent liquidity, first quote 2024-03-01, the session after A.
+  members: [Z101]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 500000}
+  first_quote: '2024-03-01'
+- name: L2_LISTED_2024_03_04
+  description: First quote 2024-03-04.
+  members: [Z102]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 500000}
+  first_quote: '2024-03-04'
+- name: L3_LISTED_2024_03_15
+  description: First quote 2024-03-15.
+  members: [Z103]
+  close_regimes:
+  - {from: null, close: '20.00'}
+  volume_regimes:
+  - {from: null, volume: 500000}
+  first_quote: '2024-03-15'
+scenarios:
+- id: SC1
+  description: 'Formation 2024-02-29: 99 regulars Z001..Z099 plus Z100 (terminates after the date) and three names listed after the date (Z101..Z103). U = 100 (Z001..Z100); the later-listed names have no quote on the formation session and never enter;
+    the terminating name is a member and eligible at the date (no hindsight). N = 100: available.'
+  decision_date: '2024-02-29'
+  security_ids: Z001..Z103
+  security_ids_explicit: [Z001, Z002, Z003, Z004, Z005, Z006, Z007, Z008, Z009, Z010, Z011, Z012, Z013, Z014, Z015, Z016, Z017, Z018, Z019, Z020, Z021, Z022, Z023, Z024, Z025, Z026, Z027, Z028, Z029, Z030, Z031, Z032, Z033, Z034, Z035, Z036, Z037, Z038,
+    Z039, Z040, Z041, Z042, Z043, Z044, Z045, Z046, Z047, Z048, Z049, Z050, Z051, Z052, Z053, Z054, Z055, Z056, Z057, Z058, Z059, Z060, Z061, Z062, Z063, Z064, Z065, Z066, Z067, Z068, Z069, Z070, Z071, Z072, Z073, Z074, Z075, Z076, Z077, Z078, Z079, Z080,
+    Z081, Z082, Z083, Z084, Z085, Z086, Z087, Z088, Z089, Z090, Z091, Z092, Z093, Z094, Z095, Z096, Z097, Z098, Z099, Z100, Z101, Z102, Z103]
+  expected:
+    U_base_universe_count: 100
+    N_eligible_count: 100
+    fraction_excluded: {fraction: '0', decimal: '0', decimal_is_exact: true}
+    primary_reason_breakdown: {}
+    outside_U_no_quote_on_formation_session:
+    - {id: Z101, data_reason: pre_listing}
+    - {id: Z102, data_reason: pre_listing}
+    - {id: Z103, data_reason: pre_listing}
+    rebalance_availability:
+      status: available
+      reason_code: null
+      details: []
+      k_floor_0_2_N: 20
+    later_listed_names_in_eligible_set: []
+    terminated_later_name_status: eligible
+    eligible_count_check: 100
+    derivation: 'Z001..Z099 pass (raw 20.00, dollar volume 2,000,000 in all 60 sessions); Z100 has quotes through 2024-03-06, so at 2024-02-29 it has all 60 sessions and passes; Z101..Z103 first quote 2024-03-01/04/15: no quote on 2024-02-29 -> not in
+      U (pre_listing). U = 99 + 1 = 100 = N; fraction (100 - 100)/100 = 0; k = floor(20) = 20, N >= 100 -> available.'
+  mutation_references:
+    drop_names_that_terminate_later: {N: 99, status_if_applied: unavailable, wrong_status: unavailable}
+- id: SC2
+  description: 'Formation 2024-02-29: as SC1 without Z099: U = 99 although three later-listed, fully liquid names exist: N = 99, unavailable. The sample is never filled with later-listed stocks.'
+  decision_date: '2024-02-29'
+  security_ids: Z001..Z103 except ['Z099']
+  security_ids_explicit: [Z001, Z002, Z003, Z004, Z005, Z006, Z007, Z008, Z009, Z010, Z011, Z012, Z013, Z014, Z015, Z016, Z017, Z018, Z019, Z020, Z021, Z022, Z023, Z024, Z025, Z026, Z027, Z028, Z029, Z030, Z031, Z032, Z033, Z034, Z035, Z036, Z037, Z038,
+    Z039, Z040, Z041, Z042, Z043, Z044, Z045, Z046, Z047, Z048, Z049, Z050, Z051, Z052, Z053, Z054, Z055, Z056, Z057, Z058, Z059, Z060, Z061, Z062, Z063, Z064, Z065, Z066, Z067, Z068, Z069, Z070, Z071, Z072, Z073, Z074, Z075, Z076, Z077, Z078, Z079, Z080,
+    Z081, Z082, Z083, Z084, Z085, Z086, Z087, Z088, Z089, Z090, Z091, Z092, Z093, Z094, Z095, Z096, Z097, Z098, Z100, Z101, Z102, Z103]
+  expected:
+    U_base_universe_count: 99
+    N_eligible_count: 99
+    fraction_excluded: {fraction: '0', decimal: '0', decimal_is_exact: true}
+    primary_reason_breakdown: {}
+    outside_U_no_quote_on_formation_session:
+    - {id: Z101, data_reason: pre_listing}
+    - {id: Z102, data_reason: pre_listing}
+    - {id: Z103, data_reason: pre_listing}
+    rebalance_availability:
+      status: unavailable
+      reason_code: unknown
+      details: [BELOW_MIN_LEG_NAMES, BELOW_MIN_TOTAL_NAMES]
+      k_floor_0_2_N: 19
+    later_listed_names_in_eligible_set: []
+    terminated_later_name_status: eligible
+    eligible_count_check: 99
+    derivation: 'U = Z001..Z098 (98) + Z100 = 99; Z101..Z103 not in U (pre_listing). N = 99, k = floor(19.8) = 19: unavailable (BELOW_MIN_LEG_NAMES, BELOW_MIN_TOTAL_NAMES). Adding the three later-listed names would give 102 and make it available: forbidden
+      by [G p.9].'
+  mutation_references:
+    backfill_with_later_listed_names: {N: 102, status_if_applied: available, k: 20, wrong_status: available}
+- id: SC3
+  description: 'Formation 2024-03-28 (month-end, Good Friday 2024-03-29): the SC1 names. Z100 has stopped (no quote: outside U, reason terminated). Z101, Z102, Z103 now have a quote on the formation session (in U) but only 20, 19 and 10 usable sessions
+    of the 60: dollar_volume_window_incomplete; they still do not enter N. N = 99: unavailable.'
+  decision_date: '2024-03-28'
+  security_ids: Z001..Z103
+  security_ids_explicit: [Z001, Z002, Z003, Z004, Z005, Z006, Z007, Z008, Z009, Z010, Z011, Z012, Z013, Z014, Z015, Z016, Z017, Z018, Z019, Z020, Z021, Z022, Z023, Z024, Z025, Z026, Z027, Z028, Z029, Z030, Z031, Z032, Z033, Z034, Z035, Z036, Z037, Z038,
+    Z039, Z040, Z041, Z042, Z043, Z044, Z045, Z046, Z047, Z048, Z049, Z050, Z051, Z052, Z053, Z054, Z055, Z056, Z057, Z058, Z059, Z060, Z061, Z062, Z063, Z064, Z065, Z066, Z067, Z068, Z069, Z070, Z071, Z072, Z073, Z074, Z075, Z076, Z077, Z078, Z079, Z080,
+    Z081, Z082, Z083, Z084, Z085, Z086, Z087, Z088, Z089, Z090, Z091, Z092, Z093, Z094, Z095, Z096, Z097, Z098, Z099, Z100, Z101, Z102, Z103]
+  expected:
+    U_base_universe_count: 102
+    N_eligible_count: 99
+    fraction_excluded: {fraction: 1/34, decimal: '0.0294117647058824', decimal_is_exact: false}
+    primary_reason_breakdown: {dollar_volume_window_incomplete: 3}
+    outside_U_no_quote_on_formation_session:
+    - {id: Z100, data_reason: terminated}
+    rebalance_availability:
+      status: unavailable
+      reason_code: unknown
+      details: [BELOW_MIN_LEG_NAMES, BELOW_MIN_TOTAL_NAMES]
+      k_floor_0_2_N: 19
+    later_listed_names_in_eligible_set: []
+    terminated_later_name_status: outside_U
+    eligible_count_check: 99
+    incomplete_sessions: {Z101: 20, Z102: 19, Z103: 10}
+    derivation: 'Window 2024-01-03..2024-03-28. Z001..Z099 pass. Z100 last quote 2024-03-06 < 2024-03-28: no quote on the formation session, outside U (reason terminated). Z101: sessions 2024-03-01..2024-03-28 = 20 usable; Z102: 2024-03-04..28 = 19 (Mar
+      4-8, 11-15, 18-22, 25-28); Z103: 2024-03-15..28 = 10 (Mar 15, 18-22, 25-28): all incomplete (D48). U = 99 + 3 = 102, N = 99, excluded 3, fraction 3/102 = 1/34, k = 19: unavailable.'
+  mutation_references:
+    backfill_with_later_listed_names: {N: 102, status_if_applied: available, k: 20, wrong_status: available}

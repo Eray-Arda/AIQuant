@@ -1,0 +1,65 @@
+# WP8 hand-fixture schema (`schema_version: 1`; conventions `specs/wp8_conventions.md`, DRAFT v1, PROPOSED, NOT SIGNED OFF)
+
+Purpose: a builder or tester can write a loader and a comparison harness for the files in this directory without guessing.
+Source of truth: [G] = `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf` pages 5, 7, 8, 9; decisions D9, D31-D33, D41, D42, D44, D45, D47, D48, D54 and exceptions E2, E3 (`docs/`); `specs/wp4_design.md` (quote status, identifiers 4.5, split detection and raw close 4.8, dollar volume); `specs/wp9_conventions.md` (M01 month-end, P7 unavailable-rebalance encoding).
+All securities are fictional (`Y01`.., `Z001`..), all prices are synthetic round numbers, all dates are real NYSE sessions. No vendor data.
+
+**Conditionality.** Every file has a `conditional_on` list naming the PROPOSED DEFAULTS (`P-W1`..`P-W7`) and UNRESOLVED items (`U1`..`U14`) of the conventions that its expected values depend on. Until the user signs them off, a test built on these fixtures proves conformance to the
+PROPOSED rules only. In particular the eligibility of a name whose raw-close band straddles $5 is UNRESOLVED (U3): fixture 02 marks such cases `undecided` with both outcomes, fixture 05 contains no straddling name in its main months and gives both treatments in `straddle_sensitivity`.
+Do not freeze any of it into `specs/calibration_spec.yaml` before the sign-off.
+
+Files: `01` to `06` (`NN_name.yaml`), `verify_oracle.py` (independent re-derivation: stdlib + PyYAML + fractions + decimal, imports no project code), `MANIFEST.sha256` (SHA-256 of every file here except the manifest itself).
+Fixtures are generated once and never edited by hand to make a test pass. A fixture changes only through a documented re-derivation by `quant-fixture-author` (a note in `docs/decision_log.md`).
+Run `python3 tests/fixtures/hand/wp8/verify_oracle.py` (exit code 0 = all agree) and, inside this directory, `sha256sum -c MANIFEST.sha256`.
+
+## 1. Encoding rules
+
+- UTF-8 YAML, safe subset. Dates are quoted strings `"YYYY-MM-DD"`; calendar months are strings `YYYY-MM`. Never let a loader build date objects.
+- **Inputs.** Prices (`adjusted_close`, `close` lists, `close_regimes[].close`) are decimal STRINGS with two decimals (cents): load with `Fraction(text)` or `Decimal(text)`, never a float. Volumes, counts and factors are plain YAML integers. Missing input values are `null`.
+- **Numbers.** Every computed value that is not a count is a mapping `{fraction, decimal, decimal_is_exact}`: `fraction` is the EXACT value as a reduced fraction string (`"2000000"`, `"6/31"`); load with `Fraction(text)` and **compare on this** (exact equality: a median of exactly
+  1,000,000 or a band low of exactly 5 must pass). `decimal` is a display string, exact when `decimal_is_exact` is true, otherwise rounded to 15 significant digits. A Float64 engine compares `float(decimal)` within 1e-10 [G p.12] but must DECIDE eligibility on the exact path.
+  Plain YAML integers (`U`, `N`, `n_usable`, `k`, factors) are exact.
+- **Derivations.** Every record that carries a number mapping also carries (itself or in an enclosing record) a `derivation:` string with the arithmetic step by step. `verify_oracle.py` re-derives every number and checks that each number mapping sits under a record with a derivation.
+- **Missing** is `null` plus a reason code. Data-level reason codes are the [G p.7] set (`pre_listing`, `no_trade`, `outage`, `late_publication`, `schema_error`, `terminated`, `unknown`); a zero-OHLC row is a MISSING quote (reason `no_trade` when its volume is 0, `unknown` with detail `zero_ohlc_with_positive_volume` otherwise), never a price and never a dollar volume of 0.
+- **Exclusion codes** (PROPOSED, U2): type `security_type_etf|preferred|fund|unresolved`; identifier (WP4 names): `alias_of_other_simfin_id`, `multi_class_unresolved`, `overlapping_cik_mapping`, `shared_isin`; base-universe `no_quote_on_formation_session`; screens `price_below_min`, `price_unsupported_raw_close`, `dollar_volume_window_incomplete`, `dollar_volume_below_min`; flag `price_band_straddles_5usd`; accounting flags `financial_statement_meaning_bank|insurer`.
+- Key order inside mappings is not significant. List order is significant where stated (`series` lists and `window.sessions` are in session order; `eligible_ids` follow input order).
+
+## 2. Common blocks
+
+- `parameters.decision_date`: a month-end session (last NYSE session of the calendar month). Closures used by the verifier: 2021-2024 published lists (stated in fixture 04, `calendar.holidays_excluded`).
+- **Window**: the 60 NYSE sessions ending at and including the decision session. Fixture 03 lists the 60 dates (2023-11-03..2024-01-31); fixture 04 gives the first session of the window of every month-end 2023-01..2024-12 with the weekday and closure arithmetic.
+- **Series** (fixture 03 `series`): `close`, `volume`, `flags` are 60 entries in window order. `flags` characters: `.` usable quote; `Z` zero-OHLC row (close `"0.00"`, volume as given: missing); `A` no row (close and volume `null`). `first_row_session` (optional) says where the security's first row is, so that absent sessions before it are `pre_listing`.
+  `extra_rows_outside_window` are rows for the session before the window or the session after the decision date: they MUST NOT be read.
+- **Group inputs** (fixtures 05 and 06 `groups[]`): `name`, `members` (ids), then either `per_id_rule` (`close_base_usd + (n mod close_mod)` dollars and `volume_base + volume_step * n` for the n-th member, n from 1) or `close_regimes` / `volume_regimes` (`[{from, close|volume}]`: the value applies from the session `from`, null = from the start, until the next regime), and optional `security_type`
+  (default `ordinary_common`), `financial_class_by_id`, `first_quote` / `last_quote` (no row before / after), `zero_ohlc_rows` (`[{session, volume}]`), `events` (split events, see below), `splits_not_assessable`. Dollar volume of a usable session = close x volume (split-adjusted basis).
+- **Split events** (`splits` / `events`): `{effective_date (first post-split session; null = undated post-export factor), factor, status (accepted | unsupported_split_pattern), kind (forward_split | post_export_split | reverse_split_signature | level_increase), reason?}`.
+- **Identifier evidence** (fixtures 01 and 05): per id `cik`, `isin`, `price_rows`, observation interval; per same-CIK pair `{cik, a, b, common_usable_dates, ohlc_identical_on_all_common_dates}`. Ids without a listed sibling have a unique CIK and ISIN.
+
+## 3. Fixture index
+
+| file | shows | conventions |
+|---|---|---|
+| `01_security_types` | 27 fictional securities at 2024-01-31: ordinary common kept; ETF, preferred, fund, unknown type excluded with codes; identifier exclusions re-derived from pair evidence (alias with the 60-common-date minimum, primary = more rows or lowest id on a tie; multi_class_unresolved; overlapping_cik_mapping; rename successor with non-overlapping intervals kept; shared_isin and its precedence); a bank and two insurers kept and flagged `excluded` from the accounting recipes; no quote on the formation session (pre_listing, terminated, no_trade) = outside U. Per-id expected record, summary counts per reason | W03-W06 |
+| `02_price_screen` | 21 cases, decision date 2024-01-31. Raw close = adjusted close x cumulative factor of accepted splits dated strictly after the decision date; band 0.005 x factor; clearly above / below; 4.99 / 5.00 / 5.01 at F = 1; band low exactly 5 (pass) and band high exactly 5 (straddles, PROPOSED reading); point estimate above 5 but band straddles; wide band; split after the decision date (adjusted 4.00, raw 8.00: eligible); split before it; split on it; chain before + after; undated post-export factor; unsupported (reverse split later, undated, not assessable) excluded although adjusted >= 5; unsupported event before the decision date (supported); no quote at the decision session. Mutation references | W07-W09 |
+| `03_dollar_volume` | 19 cases on the window 2023-11-03..2024-01-31: median of 60 = (x(30) + x(31))/2 exact; clearly above / below; all values exactly 1,000,000; mean exactly 1,000,000 with neither middle value equal; 999,995 fail; 1,000,005 pass; lower / upper middle flips; zero-volume usable sessions counted as 0; 59 usable (pre_listing); zero-OHLC rows with and without volume; two missing; interior absent row; next-session leak trap; decision-session-included trap; split inside the window (adjusted vs raw basis). Mutation references | W10-W12 |
+| `04_month_end_dates` | month-end decision sessions 2023-01..2024-12 incl. the Good-Friday month-end 2024-03-28, weekend month-ends, the early-close month-end 2024-11-29, next session, and the first session of the 60-session window with closure arithmetic; probes 2021-05, 2021-12, 2022-12; the published closure lists | W01, W02 |
+| `05_monthly_counts` | 137 securities in 25 groups x 2 months (2024-02-29 and 2024-03-28): U, N, excluded, `fraction_excluded` (A: 24/124 = 6/31; B: 25/124), per-reason breakdown (primary) and incidence, base exclusions, outside-U names, financial flags in U and N, the 100/20 outcome (A: N = 100 available, k = 20; B: N = 99 unavailable, k = 19), full eligible and excluded lists, group and per-security rows, `straddle_sensitivity` (U3) | W03-W15 |
+| `06_no_backfill` | 3 scenarios: later-listed liquid names never enter at 2024-02-29 and do not lift N = 99 to 100+; a name that stops trading after the date is eligible at the date; at 2024-03-28 the same later-listed names are in U but fail the 60-session coverage; mutation references (back-fill, hindsight exclusion) | W03, W11, W15, W16 |
+
+## 4. Result record fields
+
+- Price case (02) `expected`: `raw_close_status` (`ok` | `unsupported`), `cumulative_factor`, `raw_close`, `band`, `band_low`, `band_high` (numbers; null when unsupported), `price_screen_status` (`pass` | `fail` | `straddles` | `missing`), `screen_outcome` (`eligible` | `excluded` | `undecided`), `exclusion_reason`, `flags`, `splits_not_applied`; unsupported adds `raw_close_missing {reason_code, detail}`; straddle adds `outcome_if_straddle_excluded`, `outcome_if_straddle_included`. P21 has `in_base_universe: false`.
+- Dollar-volume case (03) `expected`: `n_usable`, `n_missing`, `dollar_volume_by_session` (60 fraction strings or null), `status` (`available` | `unavailable`); available adds `x30`, `x31`, `median`, `passes`, `alternative_middle_values`; unavailable adds `missing_sessions [{session, reason_code, detail}]`. Both: `screen_outcome`, `exclusion_reason`.
+- Security record (01) `expected[]`: `type_exclusion_reason`, `identifier_status`, `identifier_exclusion_reason`, `in_base_universe`, `base_exclusion_reason` (first failing of B1 type, B2 identifier, B3 quote), `base_exclusion_data_reason`, `all_failing_base_conditions` (in that order), `accounting_recipes`.
+- Month block (05) `expected.A|B`: `U_base_universe_count`, `N_eligible_count`, `excluded_count` (= U - N), `fraction_excluded`, `primary_reason_breakdown` (sums to U - N), `incidence_by_reason`, `base_exclusions_by_reason`, `base_exclusion_ids`, `outside_U_no_quote_on_formation_session [{id, data_reason}]`, `financial_flags_in_U|N`,
+  `rebalance_availability {status, reason_code, details, k_floor_0_2_N}` (WP9 P7 encoding: `unavailable`, `unknown`, sorted details), `eligible_ids`, `excluded [{id, primary_reason, failing_reasons}]` (failing reasons in the order price, coverage, median; the first is primary).
+- Row strings (05 `security_rows`, `group_expectations`): `eligible`; `excluded:<code>[+<code>...]`; `not_in_U:no_quote_on_formation_session(<data reason>)`; `base_excluded:<code>`.
+- `mutation_references`: named wrong behaviours with the value and `status_if_applied` they would produce; a correct implementation must NOT produce them. The verifier asserts each differs from the correct outcome except where `outcome_unchanged: true` (02 P13 `all_splits_applied`: the outcome agrees, the raw close is wrong).
+
+## 5. Comparison rules for tests
+
+Strings, integers, booleans and `null` exactly; numbers on the exact fraction (or 1e-10 absolute for Float64, never for a threshold decision); lists of ids exactly in the stated order. Every screen test must also pass when the input securities are permuted. Never loosen a comparison, skip or delete a fixture to get green; a suspected fixture defect goes to `quant-fixture-author` for re-derivation.
+
+## 6. Not in scope of these fixtures
+
+Momentum and low-volatility history requirements and signals (WP9, WP10), weights, execution and costs, value weights and market equity (E3), accounting recipes beyond the bank/insurer flag, the action on carried positions when a rebalance is unavailable, terminal events in the holding month (D55), per-security currency screens, the alias-group to statement-holding-id mapping (D44 (2)), decision sessions inside a split date-uncertainty window (U8), special market closures after 2024 (U13). See `specs/wp8_conventions.md` W16 and the UNRESOLVED list.

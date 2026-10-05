@@ -1,0 +1,575 @@
+# WP8 hand-calculated fixture (equity universe and liquid diagnostic screen).
+# Independent oracle: written by the fixture author from [G] and specs/wp8_conventions.md only. Fictional securities and synthetic numbers. Do not edit values by hand: a fixture changes only through a documented re-derivation.
+# Schema: tests/fixtures/hand/wp8/SCHEMA.md   Conventions: specs/wp8_conventions.md (DRAFT, PROPOSED, NOT SIGNED OFF)
+# Every computed number is {fraction, decimal, decimal_is_exact}: the EXACT value is the fraction; the decimal is a display (exact when decimal_is_exact, otherwise rounded to 15 significant digits). Compare on the fraction.
+# Input prices are decimal STRINGS with two decimals (cents); volumes are integers. Never load them as floats for an eligibility decision.
+# Fixture 01: security-type filters, identifier exclusions, financial flags, quote on the formation session. Decision date 2024-01-31.
+schema_version: 1
+fixture: wp8/01_security_types
+guide_refs: [G p.5, G p.7, G p.9]
+conventions_used: [W03, W04, W05, W06]
+conditional_on: ['P-W1 declared security_type input and codes (U1, U2)', 'P-W4 attribution order B1, B2, B3', U7 financial_class is a declared input, U9 reading of U]
+description: 'Base universe (type and identifier filters) at the decision date 2024-01-31: ordinary common shares kept; ETF, preferred, fund and unknown-type securities excluded with codes; identifier exclusions re-derived from pair evidence by the WP4
+  rules (alias with the 60-common-date minimum and the primary choice, multi_class_unresolved, overlapping_cik_mapping, shared_isin with its precedence); a rename successor with non-overlapping intervals kept; banks and insurers kept for price-only diagnostics
+  but flagged excluded from accounting recipes; no quote on the formation session = outside U. No price screen is applied in this fixture.'
+parameters: {decision_date: '2024-01-31', min_alias_common_dates: 60}
+securities:
+- id: Y01
+  description: Ordinary common share, clean identifiers.
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100001
+  isin: ZZ1000000011
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y02
+  description: Exchange-traded fund.
+  security_type: etf
+  financial_class: null
+  cik: 9100002
+  isin: ZZ1000000029
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y03
+  description: Preferred share.
+  security_type: preferred
+  financial_class: null
+  cik: 9100003
+  isin: ZZ1000000037
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y04
+  description: Fund (closed-end or mutual-type vehicle).
+  security_type: fund
+  financial_class: null
+  cik: 9100004
+  isin: ZZ1000000045
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y05
+  description: Security type not established from the data (unknown).
+  security_type: unknown
+  financial_class: null
+  cik: 9100005
+  isin: ZZ1000000052
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y06
+  description: 'Bank, ordinary common share (statement family: banks).'
+  security_type: ordinary_common
+  financial_class: bank
+  cik: 9100006
+  isin: ZZ1000000060
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y07
+  description: 'Insurer, ordinary common share (statement family: insurance).'
+  security_type: ordinary_common
+  financial_class: insurer
+  cik: 9100007
+  isin: ZZ1000000078
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y08
+  description: 'Alias pair, primary candidate: renamed company, 1,200 price rows.'
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100008
+  isin: ZZ1000000086
+  price_rows: 1200
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y09
+  description: 'Alias pair, secondary: same CIK, identical OHLC on all 600 common dates, 700 price rows.'
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100008
+  isin: ZZ1000000094
+  price_rows: 700
+  first_quote: '2022-06-01'
+  last_quote: '2024-01-31'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y10
+  description: Two share classes of one issuer, class A (same CIK, series differ).
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100010
+  isin: ZZ1000000102
+  price_rows: 1000
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y11
+  description: Two share classes of one issuer, class B (same CIK, series differ).
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100010
+  isin: ZZ1000000110
+  price_rows: 1000
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y12
+  description: 'Overlapping CIK mapping, first id: identical to the other id on only 12 common dates.'
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100012
+  isin: ZZ1000000128
+  price_rows: 500
+  first_quote: '2023-01-03'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y13
+  description: Overlapping CIK mapping, second id (observation intervals overlap).
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100012
+  isin: ZZ1000000136
+  price_rows: 300
+  first_quote: '2023-06-01'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y14
+  description: 'Rename predecessor: same CIK as Y15, observed until 2023-05-31, no common date.'
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100014
+  isin: ZZ1000000144
+  price_rows: 600
+  first_quote: '2020-11-05'
+  last_quote: '2023-05-31'
+  quote_at_decision: {status: missing, reason_code: terminated}
+- id: Y15
+  description: 'Rename successor: first quote 2023-06-01, no common date with Y14 and non-overlapping intervals: not excluded.'
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100014
+  isin: ZZ1000000151
+  price_rows: 700
+  first_quote: '2023-06-01'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y16
+  description: Shares an ISIN with Y17 (different CIKs).
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100016
+  isin: ZZ1000000169
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y17
+  description: Shares an ISIN with Y16 (different CIKs).
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100017
+  isin: ZZ1000000169
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y18
+  description: 'Multi-class pair member that also shares an ISIN with Y19 (series differ): keeps multi_class_unresolved.'
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100018
+  isin: ZZ1000000185
+  price_rows: 800
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y19
+  description: Multi-class pair partner of Y18 with the same ISIN.
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100018
+  isin: ZZ1000000185
+  price_rows: 800
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y20
+  description: Ordinary common share with no CIK (a null CIK never groups).
+  security_type: ordinary_common
+  financial_class: null
+  cik: null
+  isin: ZZ1000000201
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y21
+  description: Ordinary common share first quoted 2024-02-01, after the decision date.
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100021
+  isin: ZZ1000000219
+  price_rows: 1
+  first_quote: '2024-02-01'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: missing, reason_code: pre_listing}
+- id: Y22
+  description: 'Alias pair with EQUAL row counts (900 each), lower id: primary.'
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100022
+  isin: ZZ1000000227
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y23
+  description: 'Alias pair with EQUAL row counts, higher id: excluded alias (tie goes to the lowest id).'
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100022
+  isin: ZZ1000000235
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y24
+  description: ETF that shares an ISIN with Y25.
+  security_type: etf
+  financial_class: null
+  cik: 9100024
+  isin: ZZ1000000243
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y25
+  description: Ordinary share sharing an ISIN with the ETF Y24.
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100025
+  isin: ZZ1000000243
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y26
+  description: Insurer, ordinary common share.
+  security_type: ordinary_common
+  financial_class: insurer
+  cik: 9100026
+  isin: ZZ1000000268
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: ok, reason_code: null}
+- id: Y27
+  description: Ordinary common share with a zero-OHLC row (zero volume) on the decision session.
+  security_type: ordinary_common
+  financial_class: null
+  cik: 9100027
+  isin: ZZ1000000276
+  price_rows: 900
+  first_quote: '2020-11-05'
+  last_quote: '2025-10-09'
+  quote_at_decision: {status: missing, reason_code: no_trade}
+same_cik_pair_evidence:
+- {cik: 9100008, a: Y08, b: Y09, common_usable_dates: 600, ohlc_identical_on_all_common_dates: true}
+- {cik: 9100010, a: Y10, b: Y11, common_usable_dates: 800, ohlc_identical_on_all_common_dates: false}
+- {cik: 9100012, a: Y12, b: Y13, common_usable_dates: 12, ohlc_identical_on_all_common_dates: true}
+- {cik: 9100014, a: Y14, b: Y15, common_usable_dates: 0, ohlc_identical_on_all_common_dates: true}
+- {cik: 9100018, a: Y18, b: Y19, common_usable_dates: 700, ohlc_identical_on_all_common_dates: false}
+- {cik: 9100022, a: Y22, b: Y23, common_usable_dates: 400, ohlc_identical_on_all_common_dates: true}
+expected:
+- id: Y01
+  type_exclusion_reason: null
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: true
+  base_exclusion_reason: null
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: []
+  accounting_recipes: &id001 {status: not_flagged, reason: null}
+  derivation: B1 ordinary_common ok; B2 no CIK sibling and unique ISIN ok; B3 quote on 2024-01-31 ok -> in U; not a bank or insurer.
+- id: Y02
+  type_exclusion_reason: security_type_etf
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: false
+  base_exclusion_reason: security_type_etf
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [security_type_etf]
+  accounting_recipes: null
+  derivation: 'B1 fails: etf -> security_type_etf (first failing condition); outside U.'
+- id: Y03
+  type_exclusion_reason: security_type_preferred
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: false
+  base_exclusion_reason: security_type_preferred
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [security_type_preferred]
+  accounting_recipes: null
+  derivation: 'B1 fails: preferred.'
+- id: Y04
+  type_exclusion_reason: security_type_fund
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: false
+  base_exclusion_reason: security_type_fund
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [security_type_fund]
+  accounting_recipes: null
+  derivation: 'B1 fails: fund.'
+- id: Y05
+  type_exclusion_reason: security_type_unresolved
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: false
+  base_exclusion_reason: security_type_unresolved
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [security_type_unresolved]
+  accounting_recipes: null
+  derivation: 'B1 fails: the type is unknown; an unproven type is never assumed ordinary (PROPOSED P-W1, U1).'
+- id: Y06
+  type_exclusion_reason: null
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: true
+  base_exclusion_reason: null
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: []
+  accounting_recipes: {status: excluded, reason: financial_statement_meaning_bank}
+  derivation: 'B1, B2, B3 pass -> in U and in price-only diagnostics; declared bank: flagged excluded from the general-industrial accounting recipes ([G p.9]); the flag does not change membership.'
+- id: Y07
+  type_exclusion_reason: null
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: true
+  base_exclusion_reason: null
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: []
+  accounting_recipes: &id002 {status: excluded, reason: financial_statement_meaning_insurer}
+  derivation: As Y06 for an insurer.
+- id: Y08
+  type_exclusion_reason: null
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: true
+  base_exclusion_reason: null
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: []
+  accounting_recipes: *id001
+  derivation: 'CIK 9100008 pair with Y09: identical OHLC on all 600 common dates, 600 >= 60 -> alias. Primary = more price rows: 1,200 > 700 -> Y08 kept, identifier included.'
+- id: Y09
+  type_exclusion_reason: null
+  identifier_status: excluded
+  identifier_exclusion_reason: alias_of_other_simfin_id
+  in_base_universe: false
+  base_exclusion_reason: alias_of_other_simfin_id
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [alias_of_other_simfin_id]
+  accounting_recipes: null
+  derivation: 'Alias of Y08 (see Y08): 700 rows < 1,200 -> excluded alias_of_other_simfin_id.'
+- id: Y10
+  type_exclusion_reason: null
+  identifier_status: excluded
+  identifier_exclusion_reason: multi_class_unresolved
+  in_base_universe: false
+  base_exclusion_reason: multi_class_unresolved
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [multi_class_unresolved]
+  accounting_recipes: null
+  derivation: 'Same CIK 9100010, some common date differs in OHLC (not identical on all 800): distinct securities, class not derivable: both excluded multi_class_unresolved.'
+- id: Y11
+  type_exclusion_reason: null
+  identifier_status: excluded
+  identifier_exclusion_reason: multi_class_unresolved
+  in_base_universe: false
+  base_exclusion_reason: multi_class_unresolved
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [multi_class_unresolved]
+  accounting_recipes: null
+  derivation: Partner of Y10.
+- id: Y12
+  type_exclusion_reason: null
+  identifier_status: excluded
+  identifier_exclusion_reason: overlapping_cik_mapping
+  in_base_universe: false
+  base_exclusion_reason: overlapping_cik_mapping
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [overlapping_cik_mapping]
+  accounting_recipes: null
+  derivation: 'Same CIK 9100012, OHLC identical on all 12 common dates but 12 < 60: not provably an alias; observation intervals 2023-01-03..2025-10-09 and 2023-06-01..2025-10-09 overlap -> both overlapping_cik_mapping.'
+- id: Y13
+  type_exclusion_reason: null
+  identifier_status: excluded
+  identifier_exclusion_reason: overlapping_cik_mapping
+  in_base_universe: false
+  base_exclusion_reason: overlapping_cik_mapping
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [overlapping_cik_mapping]
+  accounting_recipes: null
+  derivation: Partner of Y12.
+- id: Y14
+  type_exclusion_reason: null
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: false
+  base_exclusion_reason: no_quote_on_formation_session
+  base_exclusion_data_reason: {reason_code: terminated, detail: last_quote_2023-05-31_before_decision_date}
+  all_failing_base_conditions: [no_quote_on_formation_session]
+  accounting_recipes: null
+  derivation: 'Same CIK 9100014 as Y15 but no common date and intervals (..2023-05-31) and (2023-06-01..) do not overlap: a rename successor pair, no identifier exclusion. Y14 has no quote on 2024-01-31 (last quote 2023-05-31): B3 fails, data reason terminated
+    (unverified).'
+- id: Y15
+  type_exclusion_reason: null
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: true
+  base_exclusion_reason: null
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: []
+  accounting_recipes: *id001
+  derivation: 'Successor of Y14: identifier included (non-overlapping intervals, no common date); quote on 2024-01-31 ok -> in U.'
+- id: Y16
+  type_exclusion_reason: null
+  identifier_status: excluded
+  identifier_exclusion_reason: shared_isin
+  in_base_universe: false
+  base_exclusion_reason: shared_isin
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [shared_isin]
+  accounting_recipes: null
+  derivation: 'Different ids (CIK 9100016, 9100017) share ISIN ZZ1000000169, neither excluded by another reason: both shared_isin.'
+- id: Y17
+  type_exclusion_reason: null
+  identifier_status: excluded
+  identifier_exclusion_reason: shared_isin
+  in_base_universe: false
+  base_exclusion_reason: shared_isin
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [shared_isin]
+  accounting_recipes: null
+  derivation: Partner of Y16.
+- id: Y18
+  type_exclusion_reason: null
+  identifier_status: excluded
+  identifier_exclusion_reason: multi_class_unresolved
+  in_base_universe: false
+  base_exclusion_reason: multi_class_unresolved
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [multi_class_unresolved]
+  accounting_recipes: null
+  derivation: 'Same CIK 9100018, series differ -> multi_class_unresolved. It also shares ISIN ZZ1000000185 with Y19 but is already excluded, so the reason stays multi_class_unresolved (wp4 4.5: shared ISIN applies ''unless already excluded'').'
+- id: Y19
+  type_exclusion_reason: null
+  identifier_status: excluded
+  identifier_exclusion_reason: multi_class_unresolved
+  in_base_universe: false
+  base_exclusion_reason: multi_class_unresolved
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [multi_class_unresolved]
+  accounting_recipes: null
+  derivation: Partner of Y18.
+- id: Y20
+  type_exclusion_reason: null
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: true
+  base_exclusion_reason: null
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: []
+  accounting_recipes: *id001
+  derivation: 'CIK null: never grouped; unique ISIN; quote ok -> in U.'
+- id: Y21
+  type_exclusion_reason: null
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: false
+  base_exclusion_reason: no_quote_on_formation_session
+  base_exclusion_data_reason: {reason_code: pre_listing, detail: first_quote_2024-02-01_after_decision_date}
+  all_failing_base_conditions: [no_quote_on_formation_session]
+  accounting_recipes: null
+  derivation: 'First quote 2024-02-01 is after the decision date 2024-01-31: no quote on the formation session, B3 fails with data reason pre_listing. A later-listed name never enters ([G p.9]).'
+- id: Y22
+  type_exclusion_reason: null
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: true
+  base_exclusion_reason: null
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: []
+  accounting_recipes: *id001
+  derivation: 'CIK 9100022 pair with Y23: identical on all 400 common dates (>= 60): alias. Row counts tie at 900: the lowest id Y22 is primary and kept.'
+- id: Y23
+  type_exclusion_reason: null
+  identifier_status: excluded
+  identifier_exclusion_reason: alias_of_other_simfin_id
+  in_base_universe: false
+  base_exclusion_reason: alias_of_other_simfin_id
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [alias_of_other_simfin_id]
+  accounting_recipes: null
+  derivation: 'Alias of Y22 (tie on rows resolved to the lowest id): excluded.'
+- id: Y24
+  type_exclusion_reason: security_type_etf
+  identifier_status: excluded
+  identifier_exclusion_reason: shared_isin
+  in_base_universe: false
+  base_exclusion_reason: security_type_etf
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [security_type_etf, shared_isin]
+  accounting_recipes: null
+  derivation: B1 fails (etf) and the identifier map also excludes it (ISIN ZZ1000000243 shared with Y25). First failing condition in the order B1, B2, B3 is security_type_etf (PROPOSED P-W4); both are listed.
+- id: Y25
+  type_exclusion_reason: null
+  identifier_status: excluded
+  identifier_exclusion_reason: shared_isin
+  in_base_universe: false
+  base_exclusion_reason: shared_isin
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: [shared_isin]
+  accounting_recipes: null
+  derivation: 'Shares ISIN ZZ1000000243 with Y24: the identifier map excludes both ids (shared_isin) independent of security type.'
+- id: Y26
+  type_exclusion_reason: null
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: true
+  base_exclusion_reason: null
+  base_exclusion_data_reason: null
+  all_failing_base_conditions: []
+  accounting_recipes: *id002
+  derivation: 'As Y07: insurer, ordinary common share, in U, flagged excluded from the accounting recipes.'
+- id: Y27
+  type_exclusion_reason: null
+  identifier_status: included
+  identifier_exclusion_reason: null
+  in_base_universe: false
+  base_exclusion_reason: no_quote_on_formation_session
+  base_exclusion_data_reason: {reason_code: no_trade, detail: zero_ohlc_zero_volume}
+  all_failing_base_conditions: [no_quote_on_formation_session]
+  accounting_recipes: null
+  derivation: 'Zero-OHLC row with zero volume on 2024-01-31 is a missing quote (reason no_trade), never a price: B3 fails.'
+summary:
+  in_base_universe_ids: [Y01, Y06, Y07, Y08, Y15, Y20, Y22, Y26]
+  n_in_base_universe: 8
+  n_base_exclusions: 19
+  base_exclusions_by_reason: {alias_of_other_simfin_id: 2, multi_class_unresolved: 4, no_quote_on_formation_session: 3, overlapping_cik_mapping: 2, security_type_etf: 2, security_type_fund: 1, security_type_preferred: 1, security_type_unresolved: 1, shared_isin: 3}
+  financial_flags_among_members:
+    bank: [Y06]
+    insurer: [Y07, Y26]
+  derivation: 'Members: Y01, Y06, Y07, Y08, Y15, Y20, Y22, Y26 = 8. Base exclusions 27 - 8 = 19; per reason: alias_of_other_simfin_id 2; multi_class_unresolved 4; no_quote_on_formation_session 3; overlapping_cik_mapping 2; security_type_etf 2; security_type_fund
+    1; security_type_preferred 1; security_type_unresolved 1; shared_isin 3 (sum 19).'
