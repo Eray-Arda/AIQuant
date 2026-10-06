@@ -393,3 +393,9 @@ Each WP ends with a commit on `claude/gallant-dirac-ntxixz`. No PR unless you as
 
 ## 9. Explicitly out of scope
 Phase 0B/0C/1 and any crypto acquisition. No LLM or agentic search, DSL, null campaigns, quarterly fundamentals, paper or live trading, or [O]'s Turkey legal/tax items (not refreshed per [G p.13]).
+
+## Status at the first merge to main (2026-10-06)
+
+Done and verified (see docs/verification_log.md): WP0-WP10, WP3 v1.3 (continuous account with segment tags), calibration_spec.yaml v1 FROZEN (D66, sha 3b5a3385...), runner end-to-end hand oracle. Decisions D1-D78 in docs/decision_log.md.
+
+Open: runner phase 1 (real-data counts and signal distributions before any performance, [G p.10]) and phase 2 (academic and account performance); WP11 (value / profitability / investment, LIMITED under E1-E3); WP12 reconciliation packet (incl. U21 segment aggregation, U-R8 terminal-exposure months in comparisons); WP13 Gate A record. Unresolved items carried: U23, U-L2, E1-E3.
