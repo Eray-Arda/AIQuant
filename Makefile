@@ -1,5 +1,5 @@
 # AI Quant Phase 0A. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts
 
 check: lint format-check typecheck oracles test
 
@@ -78,6 +78,16 @@ acquire-sec-submissions:
 # aggregates) and data/reports/wp8 (gitignored detail). Run it twice: the report hashes must not change.
 wp8-universe:
 	uv run python -m aiquant.audit.universe_counts $(WP8_ARGS)
+
+# Runner phase 1 (real data): per-month counts and signal distributions of the newest common normalized
+# release, NO return and NO performance ([G p.10]). Loads the FROZEN calibration spec (D66), resolves
+# the exact release ids (D35), writes reports/runner/counts_and_distributions.{json,md} (committed
+# aggregates; the header holds the release ids, the code commit, the spec SHA-256 and the open-case
+# counts) and data/reports/runner/security_months.parquet (gitignored). Run it twice: the printed
+# SHA-256 must not change. RUNNER_ARGS=--allow-dirty records '<sha>-dirty' for uncommitted code;
+# RUNNER_ARGS="--version v1-..." pins a release.
+runner-counts:
+	uv run python -m aiquant.runs.counts_cli $(RUNNER_ARGS)
 
 # WP4: SimFin FREE-tier acquisition into data/raw (gitignored) and the registry at
 # data/registry.sqlite; writes reports/wp4/source_manifest.json and entitlement_audit.json.
