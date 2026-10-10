@@ -124,8 +124,16 @@ audit:
 crypto-acquire:
 	@echo "not implemented yet: PB1 (Binance USD-M acquisition: BTC/ETH slice first, archive enumeration, checksum-verified download, source-by-instrument matrix)"; exit 2
 
+# PB2: the crypto instrument master and the frozen starter eligibility ledger (Gate B1). Reads the
+# PB1 per-feed manifests (data/reports/pb1/<feed>/archive_manifest.json), the raw kline zips, the
+# exchangeInfo payload and the FROZEN crypto spec; writes the committed aggregates
+# reports/pb2/universe.{json,md} (+ the measured reports/pb2/universe_runtime.json) and the
+# gitignored detail data/reports/pb2/membership_log.jsonl.gz. The exchangeInfo payload is required
+# (metadata cannot be proven without it): pass CRYPTO_AUDIT_ARGS="--exchange-info <json>" or
+# "... --exchange-info-snapshot <snapshot-id> --registry data/registry.sqlite". Run it twice: the
+# printed SHA-256 of universe.json and universe.md must not change.
 crypto-audit:
-	@echo "not implemented yet: PB2 (instrument master, symbol-family classification, frozen starter eligibility ledger, universe audit)"; exit 2
+	uv run python -m aiquant.crypto.universe_audit $(CRYPTO_AUDIT_ARGS)
 
 crypto-baselines:
 	@echo "not implemented yet: PB5 (three fixed crypto baselines, venue benchmark, baseline report)"; exit 2

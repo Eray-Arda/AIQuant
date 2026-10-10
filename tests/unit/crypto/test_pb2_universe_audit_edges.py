@@ -1,0 +1,364 @@
+"""Additional PB2 coverage tests: manifest parsing corners, report edge cases, CLI error paths."""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from datetime import UTC, date, datetime, timedelta
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from aiquant.crypto.eligibility import (
+    CoverageFlags,
+    CryptoBar,
+    EligibilityParameters,
+    InstrumentSpec,
+    run_decisions,
+)
+from aiquant.crypto.instruments import InstrumentError, SymbolMetadata, build_instrument
+from aiquant.crypto.spec import load_crypto_spec
+from aiquant.crypto.universe_audit import (
+    ArchiveFeedFacts,
+    UniverseRun,
+    build_report,
+    coverage_summaries,
+    feed_facts_from_manifest,
+    main,
+    metadata_map_from_exchange_info,
+    render_markdown,
+)
+
+from . import test_pb2_universe_audit as base  # type: ignore[import-not-found]
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SPEC_PATH = REPO_ROOT / "specs" / "crypto_spec.yaml"
+
+
+# --- manifest corners ---------------------------------------------------------------------------
+def test_feed_facts_rejects_a_negative_file_count() -> None:
+    with pytest.raises(InstrumentError, match="non-negative"):
+        ArchiveFeedFacts("klines", "AAUSDT", -1, None, None, None, None, None, ())
+
+
+def test_int_or_zero_accepts_numeric_strings_and_rejects_bools() -> None:
+    payload = {"symbols": [{"symbol": "AAUSDT", "files": "3", "row_count": "10"}]}
+    facts = feed_facts_from_manifest("klines", payload)
+    assert facts["AAUSDT"].files == 3
+    assert facts["AAUSDT"].row_count == 10
+    with pytest.raises(InstrumentError, match="not a bool"):
+        feed_facts_from_manifest("klines", {"symbols": [{"symbol": "AA", "files": True}]})
+    with pytest.raises(InstrumentError, match="not an integer"):
+        feed_facts_from_manifest("klines", {"symbols": [{"symbol": "AA", "files": "many"}]})
+
+
+def test_metadata_map_rejects_non_mapping_entries() -> None:
+    with pytest.raises(InstrumentError, match="symbol entry must be a mapping"):
+        metadata_map_from_exchange_info({"symbols": ["AAUSDT"]})
+
+
+# --- report edge cases --------------------------------------------------------------------------
+def _two_instrument_run(params: EligibilityParameters) -> UniverseRun:
+    symbols = ("AAAUSDT", "BBBUSDT")
+    specs = []
+    for symbol in symbols:
+        metadata = SymbolMetadata(
+            symbol=symbol,
+            base_asset=symbol[:-4],
+            quote_asset="USDT",
+            settlement_currency="USDT",
+            contract_type="PERPETUAL",
+            tick_size=Fraction("0.01"),
+            lot_step=Fraction(1),
+            onboard_date_utc=datetime(2023, 9, 1, tzinfo=UTC),
+            status="TRADING",
+            margin_type="linear",
+        )
+        record = build_instrument(
+            symbol,
+            metadata,
+            stablecoin_list=params.stablecoin_list,
+            leveraged_pattern_list=params.leveraged_pattern_list,
+            evidence_pointer="unit",
+        )
+        specs.append(
+            InstrumentSpec(
+                record=record,
+                metadata=metadata,
+                coverage=CoverageFlags(klines=True, marks=True, funding=True),
+            )
+        )
+    start = date(2023, 10, 1)
+
+    def stream(end: date) -> tuple[CryptoBar, ...]:
+        return tuple(
+            CryptoBar(
+                day=start + timedelta(days=offset),
+                close=Fraction(100),
+                quote_volume=Fraction(20_000_000),
+                hours=24,
+            )
+            for offset in range((end - start).days + 1)
+        )
+
+    result = run_decisions(
+        params,
+        tuple(specs),
+        {
+            "binance_usdm:AAAUSDT": stream(date(2024, 1, 31)),
+            "binance_usdm:BBBUSDT": stream(date(2024, 1, 30)),
+        },
+        (date(2024, 1, 31), date(2024, 2, 1)),
+        in_scope_quote_assets=params.stablecoin_list,
+    )
+    return UniverseRun(
+        ledgers=result.decisions,
+        instruments=tuple(specs),
+        coverage=coverage_summaries(tuple(specs), {}),
+        parameters=params,
+        spec_text={"path": "x", "status": "DRAFT_v1", "sha256": "0"},
+        inputs={},
+        survivor_status={"AAAUSDT": "TRADING", "BBBUSDT": "TRADING"},
+        survivor_basis="status",
+        detail_sha256=None,
+    )
+
+
+def test_report_with_a_fractional_turnover_and_no_detail_hash() -> None:
+    spec = load_crypto_spec(SPEC_PATH)
+    params = EligibilityParameters.from_spec(spec)
+    report = build_report(_two_instrument_run(params))
+    assert report["header"]["dataset"]["membership_log_sha256"] is None
+    assert [entry["eligible"] for entry in report["series"]["eligible_counts"]] == [2, 1]
+    turnover = report["series"]["rank_turnover"]
+    assert len(turnover) == 1
+    assert turnover[0]["rank_turnover"] == "1/2"
+    assert turnover[0]["left_ids"] == ["binance_usdm:BBBUSDT"]
+    assert report["series"]["excluded_notional_usd"][1]["value"] == "0"
+    markdown = render_markdown(report)
+    assert "| 2024-02-01 |" in markdown
+    assert "membership log sha256" not in markdown
+
+
+# --- CLI error paths ----------------------------------------------------------------------------
+def _cli_world(tmp_path: Path) -> tuple[Path, Path, Path]:
+    root = tmp_path / "world"
+    root.mkdir()
+    exchange_info = base._build_mini_archive(root)
+    spec = base._frozen_spec_copy(root)
+    return root, exchange_info, spec
+
+
+def _run_cli(root: Path, exchange_info: Path, spec: Path, extra: list[str]) -> int:
+    return main(
+        [
+            "--spec",
+            str(spec),
+            "--archive-root",
+            str(root / "reports" / "pb1"),
+            "--raw-root",
+            str(root / "raw"),
+            "--exchange-info",
+            str(exchange_info),
+            "--out-dir",
+            str(root / "out"),
+            "--detail-dir",
+            str(root / "detail"),
+            *extra,
+        ]
+    )
+
+
+def test_cli_rejects_an_empty_symbol_set(tmp_path: Path) -> None:
+    root, exchange_info, spec = _cli_world(tmp_path)
+    with pytest.raises(InstrumentError, match="no measured kline symbols"):
+        _run_cli(root, exchange_info, spec, ["--max-symbols", "0"])
+
+
+def test_cli_rejects_a_non_mapping_payload(tmp_path: Path) -> None:
+    root, exchange_info, spec = _cli_world(tmp_path)
+    exchange_info.write_text("[]", encoding="utf-8")
+    with pytest.raises(InstrumentError, match="payload must be a mapping"):
+        _run_cli(root, exchange_info, spec, [])
+
+
+def test_cli_rejects_a_manifest_without_entries(tmp_path: Path) -> None:
+    root, exchange_info, spec = _cli_world(tmp_path)
+    manifest_path = root / "reports" / "pb1" / "klines" / "archive_manifest.json"
+    payload: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload.pop("entries")
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(InstrumentError, match="no entries list"):
+        _run_cli(root, exchange_info, spec, [])
+
+
+def test_cli_rejects_a_non_mapping_entry(tmp_path: Path) -> None:
+    root, exchange_info, spec = _cli_world(tmp_path)
+    manifest_path = root / "reports" / "pb1" / "klines" / "archive_manifest.json"
+    payload: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload["entries"].append("nope")
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(InstrumentError, match="entry must be a mapping"):
+        _run_cli(root, exchange_info, spec, [])
+
+
+def test_cli_screens_a_symbol_without_files(tmp_path: Path) -> None:
+    """A listed symbol with no kline file is screened (PD26 coverage false), not skipped."""
+    root, exchange_info, spec = _cli_world(tmp_path)
+    manifest_path = root / "reports" / "pb1" / "klines" / "archive_manifest.json"
+    payload: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload["symbols"].append({"symbol": "CCUSDT", "files": 0})
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    assert _run_cli(root, exchange_info, spec, []) == 0
+    report = json.loads((root / "out" / "universe.json").read_text(encoding="utf-8"))
+    first = report["per_decision"][0]
+    assert first["counts"]["instruments_screened"] == 3
+    record = (
+        next(row for row in first["membership"] if row["instrument_id"] == "binance_usdm:CCUSDT")
+        if any(row["instrument_id"] == "binance_usdm:CCUSDT" for row in first["membership"])
+        else None
+    )
+    assert record is None  # not eligible
+    coverage = {row["instrument_id"]: row for row in report["coverage"]}
+    assert coverage["binance_usdm:CCUSDT"]["klines"] is False
+    assert coverage["binance_usdm:CCUSDT"]["klines_files"] == 0
+
+
+def test_cli_rejects_missing_bar_timestamps(tmp_path: Path) -> None:
+    root, exchange_info, spec = _cli_world(tmp_path)
+    manifest_path = root / "reports" / "pb1" / "klines" / "archive_manifest.json"
+    payload: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for row in payload["symbols"]:
+        row["first_open_time_utc"] = None
+        row["last_close_time_utc"] = None
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(InstrumentError, match="no usable first/last bar timestamps"):
+        _run_cli(root, exchange_info, spec, [])
+
+
+def test_cli_rejects_an_empty_decision_span(tmp_path: Path) -> None:
+    root, exchange_info, spec = _cli_world(tmp_path)
+    with pytest.raises(InstrumentError, match="decision span is empty"):
+        _run_cli(
+            root,
+            exchange_info,
+            spec,
+            ["--start-day", "2024-02-05", "--end-day", "2024-02-04"],
+        )
+
+
+def test_cli_rejects_an_entry_without_a_snapshot(tmp_path: Path) -> None:
+    root, exchange_info, spec = _cli_world(tmp_path)
+    manifest_path = root / "reports" / "pb1" / "klines" / "archive_manifest.json"
+    payload: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload["entries"][0].pop("snapshot_id")
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(InstrumentError, match="no snapshot_id"):
+        _run_cli(root, exchange_info, spec, [])
+
+
+def test_cli_rejects_a_non_zip_raw_file(tmp_path: Path) -> None:
+    root, exchange_info, spec = _cli_world(tmp_path)
+    manifest_path = root / "reports" / "pb1" / "klines" / "archive_manifest.json"
+    payload: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
+    snapshot_id = payload["entries"][0]["snapshot_id"]
+    member = next((root / "raw" / snapshot_id).glob("*.zip"))
+    member.rename(member.with_suffix(".csv"))
+    with pytest.raises(InstrumentError, match="expected the archive zip member"):
+        _run_cli(root, exchange_info, spec, [])
+
+
+def test_cli_rejects_a_multi_member_zip(tmp_path: Path) -> None:
+    root, exchange_info, spec = _cli_world(tmp_path)
+    manifest_path = root / "reports" / "pb1" / "klines" / "archive_manifest.json"
+    payload: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
+    snapshot_id = payload["entries"][0]["snapshot_id"]
+    member = next((root / "raw" / snapshot_id).glob("*.zip"))
+    with zipfile.ZipFile(member, "a") as archive:
+        archive.writestr("extra.csv", "1")
+    with pytest.raises(InstrumentError, match="expected exactly one zip member"):
+        _run_cli(root, exchange_info, spec, [])
+
+
+def test_cli_derives_the_base_asset_when_exchange_info_lacks_it(tmp_path: Path) -> None:
+    root, exchange_info, spec = _cli_world(tmp_path)
+    payload = json.loads(exchange_info.read_text(encoding="utf-8"))
+    for row in payload["symbols"]:
+        row.pop("baseAsset")
+    exchange_info.write_text(json.dumps(payload), encoding="utf-8")
+    assert _run_cli(root, exchange_info, spec, []) == 0
+    report = json.loads((root / "out" / "universe.json").read_text(encoding="utf-8"))
+    instruments = {row["symbol"]: row for row in report["instruments"]}
+    assert instruments["AAUSDT"]["base_asset"] == "AA"
+    assert report["per_decision"][0]["counts"]["eligible"] == 1
+
+
+def test_cli_accepts_a_registry_snapshot(tmp_path: Path) -> None:
+    from aiquant.registry.sqlite_events import Registry
+    from aiquant.storage.snapshot import SnapshotStore
+
+    root, exchange_info, spec = _cli_world(tmp_path)
+    registry_path = root / "registry.sqlite"
+    raw_root = root / "raw"
+    with Registry(registry_path) as registry:
+        store = SnapshotStore(registry, raw_root)
+        record = store.ingest_file(
+            "binance",
+            exchange_info.read_bytes(),
+            url="https://fapi.binance.com/fapi/v1/exchangeInfo",
+            fetched_at_utc=datetime(2024, 2, 1, tzinfo=UTC),
+            schema_version="binance-um-exchangeinfo-json-current_only-v1",
+            license_note="test",
+            adapter_commit="0" * 40,
+            coverage_note="current_only test",
+            original_filename="exchange_info.json",
+            row_count=1,
+        )
+    assert (
+        main(
+            [
+                "--spec",
+                str(spec),
+                "--archive-root",
+                str(root / "reports" / "pb1"),
+                "--raw-root",
+                str(raw_root),
+                "--exchange-info-snapshot",
+                record.snapshot_id,
+                "--registry",
+                str(registry_path),
+                "--out-dir",
+                str(root / "out"),
+                "--detail-dir",
+                str(root / "detail"),
+            ]
+        )
+        == 0
+    )
+    report = json.loads((root / "out" / "universe.json").read_text(encoding="utf-8"))
+    assert "snapshot binance-" in report["header"]["inputs"]["exchange_info_note"]
+
+
+def test_cli_classifies_a_missing_archive_month_as_outage(tmp_path: Path) -> None:
+    """[G p.14]: a gap is classified from source evidence (a missing month is a broken archive)."""
+    root, exchange_info, spec = _cli_world(tmp_path)
+    manifest_path = root / "reports" / "pb1" / "klines" / "archive_manifest.json"
+    payload: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload["entries"] = [
+        entry
+        for entry in payload["entries"]
+        if not (
+            (entry["symbol"] == "BBUSDT" and entry["period"] == "2023-12")
+            or (entry["symbol"] == "AAUSDT" and entry["period"] == "2024-01")
+        )
+    ]
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    assert _run_cli(root, exchange_info, spec, ["--max-symbols", "2"]) == 0
+    report = json.loads((root / "out" / "universe.json").read_text(encoding="utf-8"))
+    coverage = {row["instrument_id"]: row for row in report["coverage"]}
+    # a missing month INSIDE the observed range is a broken archive (outage)
+    assert coverage["binance_usdm:BBUSDT"]["absent_days_by_reason"] == {"outage": 31}
+    # days after the last archived bar are the observed end, unverified (terminated)
+    assert coverage["binance_usdm:AAUSDT"]["absent_days_by_reason"] == {"terminated": 31}
