@@ -37,6 +37,7 @@ from aiquant.equity.universe import (
     decision_window,
     exact_decimal_from_float,
 )
+from aiquant.factors.discontinuity import AcceptedSplit
 from aiquant.runs.errors import InvariantViolationError, RunnerError
 from aiquant.storage.reasons import MissingReason
 
@@ -46,6 +47,7 @@ __all__ = [
     "FinancialClassFn",
     "RunnerWorld",
     "TypeDecisionFn",
+    "accepted_split_events_by_name",
     "accepted_splits_by_name",
     "declared_split_detection",
     "first_row_dates",
@@ -103,6 +105,10 @@ class RunnerWorld:
     export_last_date: date
     first_row_date: Mapping[int, date]
     accepted_splits: Mapping[str, tuple[date, ...]]
+    #: Accepted dated split events by name (effective date, factor, D42 uncertainty window start,
+    #: kind): the events that may EXPLAIN a D79 flagged pair. ``accepted_splits`` keeps the dates
+    #: only (the U23 precount reads them); this mapping is the rule's input (D79 (a), D81).
+    accepted_split_events: Mapping[str, tuple[AcceptedSplit, ...]]
 
     def __post_init__(self) -> None:
         missing = [c for c in BAR_COLUMNS if c not in self.bars.columns]
@@ -334,3 +340,32 @@ def accepted_splits_by_name(
             if name is not None:
                 out.setdefault(name, []).append(event.effective_date)
     return {name: tuple(sorted(days)) for name, days in sorted(out.items())}
+
+
+def accepted_split_events_by_name(
+    detection: SplitDetection, name_of: Mapping[int, str]
+) -> dict[str, tuple[AcceptedSplit, ...]]:
+    """Accepted dated split events by name (sorted), with factor and D42 uncertainty window.
+
+    The D79 (a) explanation reads these events; an accepted event without an effective date is
+    dropped (an undated post-export factor explains nothing, D45).
+    """
+    out: dict[str, list[AcceptedSplit]] = {}
+    for event in detection.event_objects:
+        if event.status != "accepted" or event.effective_date is None or event.factor is None:
+            continue
+        name = name_of.get(event.simfin_id)
+        if name is None:
+            continue
+        out.setdefault(name, []).append(
+            AcceptedSplit(
+                effective_date=event.effective_date,
+                factor=event.factor,
+                uncertain_from_date=event.uncertain_from_date,
+                kind=event.event_kind,
+            )
+        )
+    return {
+        name: tuple(sorted(events, key=lambda s: (s.effective_date, s.factor)))
+        for name, events in sorted(out.items())
+    }

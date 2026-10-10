@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import StrEnum
 from fractions import Fraction
@@ -53,6 +53,7 @@ from aiquant.calendar.nyse import is_session, previous_session
 from aiquant.equity.returns import RAW_PRICE_BASIS, guard_against_double_counted_dividend
 from aiquant.equity.returns import total_return as one_period_total_return
 from aiquant.factors._numeric import require_exact
+from aiquant.factors.discontinuity import DiscontinuityOutcome, validated_exclusions
 from aiquant.factors.errors import FactorError, FactorErrorCode
 from aiquant.factors.exact import exact_from_vendor_float
 from aiquant.factors.momentum import ScreenExclusion
@@ -88,6 +89,7 @@ __all__ = [
     "TerminalEventRecord",
     "compute_lowvol",
     "daily_total_return",
+    "discontinuity_result",
     "exact_close_observation",
     "form_lowvol_portfolio",
     "form_lowvol_portfolio_from_results",
@@ -116,10 +118,15 @@ class LowVolStatus(StrEnum):
 
 
 class LowVolDetail(StrEnum):
-    """Detail codes of an exclusion (P-L7); the member order is the code-point order."""
+    """Detail codes of an exclusion (P-L7); the member order is the code-point order.
+
+    ``PRICE_DISCONTINUITY_UNVERIFIED`` is the D79 (a) signal-stage exclusion (D81): the name was
+    evaluated before the history tests and excluded for an unexplained flagged pair in its window.
+    """
 
     BELOW_MIN_VALID_OBSERVATIONS = "BELOW_MIN_VALID_OBSERVATIONS"
     MAX_GAP_EXCEEDED = "MAX_GAP_EXCEEDED"
+    PRICE_DISCONTINUITY_UNVERIFIED = "PRICE_DISCONTINUITY_UNVERIFIED"
     UNRESOLVED_TERMINAL_EVENT = "UNRESOLVED_TERMINAL_EVENT"
 
 
@@ -369,6 +376,14 @@ class LowVolResult:
     mean_return: Fraction | None
     sum_squared_deviations: Fraction | None
     variance_sample: Fraction | None
+    #: D79 (a) / D81: the discontinuity evaluation that excluded this name at the signal stage
+    #: (``None`` for every other result). The history counts above still describe the window, and
+    #: ``details`` still lists every violated history test (all failures stay listed, P-W4).
+    discontinuity: DiscontinuityOutcome | None = None
+    #: P-L7 data-level reason of the history test when it failed although another signal-stage test
+    #: (D79) is the primary exclusion; ``None`` otherwise. The primary ``reason_code`` of a
+    #: discontinuity exclusion is ``unknown`` (D81), so the history reason is kept here.
+    history_reason_code: MissingReason | None = None
 
     def __post_init__(self) -> None:
         self.validate()
@@ -376,15 +391,16 @@ class LowVolResult:
     def validate(self) -> None:
         """Re-run every consistency check of the result (also callable on a stored result).
 
-        Counts, gap runs, status against reason and details, and for an eligible result the
-        statistics: ``variance_sample = ssd / (n - 1)`` with ``ssd >= 0`` and a mean above ``-1``
-        (every daily total return of a positive price is above ``-1``). The mean itself cannot be
-        re-derived from the other two numbers.
+        Counts, gap runs, status against reason and details, the D79 (a) discontinuity fields, and
+        for an eligible result the statistics: ``variance_sample = ssd / (n - 1)`` with ``ssd >= 0``
+        and a mean above ``-1`` (every daily total return of a positive price is above ``-1``). The
+        mean itself cannot be re-derived from the other two numbers.
 
         Raises:
             FactorError: ``SCHEMA_ERROR`` or ``EXACT_PATH_REQUIRED``.
         """
         self._check_counts()
+        self._check_discontinuity()
         numbers = (self.mean_return, self.sum_squared_deviations, self.variance_sample)
         require_exact(
             [v for v in numbers if v is not None], f"low-vol result of {self.security_id}"
@@ -393,6 +409,42 @@ class LowVolResult:
             self._check_eligible(numbers)
         else:
             self._check_excluded(numbers)
+
+    def _check_discontinuity(self) -> None:
+        """D79 (a) fields: an exclusion by the discontinuity rule and nothing else claims them."""
+        outcome = self.discontinuity
+        reason = self.history_reason_code
+        if reason is not None and not isinstance(reason, MissingReason):
+            raise _schema_error(f"{self.security_id}: history_reason_code must be a MissingReason")
+        if outcome is None:
+            if reason is not None:
+                raise _schema_error(
+                    f"{self.security_id}: history_reason_code is only set with a discontinuity "
+                    "exclusion (D79 (a))"
+                )
+            return
+        if not isinstance(outcome, DiscontinuityOutcome):
+            raise _schema_error(f"{self.security_id}: discontinuity must be a DiscontinuityOutcome")
+        if self.status is not LowVolStatus.EXCLUDED:
+            raise _schema_error(f"{self.security_id}: a discontinuity outcome excludes the name")
+        if self.reason_code is not MissingReason.UNKNOWN:
+            raise _schema_error(
+                f"{self.security_id}: the reason code of a D79 (a) exclusion is unknown (D81), got "
+                f"{self.reason_code!r}"
+            )
+        if LowVolDetail.PRICE_DISCONTINUITY_UNVERIFIED not in self.details:
+            raise _schema_error(
+                f"{self.security_id}: a D79 (a) exclusion lists PRICE_DISCONTINUITY_UNVERIFIED"
+            )
+        if outcome.security_id != self.security_id:
+            raise _schema_error(
+                f"the discontinuity outcome of {outcome.security_id!r} is stored on "
+                f"{self.security_id!r}"
+            )
+        if not outcome.flagged:
+            raise _schema_error(
+                f"{self.security_id}: a name without a decisive unexplained pair is never excluded"
+            )
 
     def _check_counts(self) -> None:
         if not isinstance(self.status, LowVolStatus):
@@ -900,6 +952,40 @@ def _recheck_result(result: LowVolResult, window: LowVolWindow, gap: int) -> Non
     result.validate()
 
 
+def discontinuity_result(result: LowVolResult, outcome: DiscontinuityOutcome) -> LowVolResult:
+    """The D79 (a) exclusion form of one computed history result (D81).
+
+    The primary code is the discontinuity (evaluated before the history tests): status excluded,
+    reason ``unknown``, ``PRICE_DISCONTINUITY_UNVERIFIED`` added to the violated-test codes (the
+    history tests stay listed, P-W4), no statistics (missing is never zero) and the history's
+    data-level reason kept in ``history_reason_code``.
+
+    Raises:
+        FactorError: ``SCHEMA_ERROR`` for a result that already carries a discontinuity outcome.
+    """
+    if result.discontinuity is not None:
+        raise _schema_error(
+            f"{result.security_id}: the result already carries a discontinuity exclusion"
+        )
+    details = tuple(
+        sorted(
+            {*result.details, LowVolDetail.PRICE_DISCONTINUITY_UNVERIFIED},
+            key=lambda detail: detail.value,
+        )
+    )
+    return replace(
+        result,
+        status=LowVolStatus.EXCLUDED,
+        reason_code=MissingReason.UNKNOWN,
+        details=details,
+        history_reason_code=result.reason_code,
+        discontinuity=outcome,
+        mean_return=None,
+        sum_squared_deviations=None,
+        variance_sample=None,
+    )
+
+
 def form_lowvol_portfolio_from_results(
     results: Iterable[LowVolResult],
     universe_ids: Iterable[str],
@@ -908,6 +994,7 @@ def form_lowvol_portfolio_from_results(
     max_gap_sessions: int | None,
     gate: Wp8Gate | None = None,
     synthetic: bool = False,
+    discontinuity: Mapping[str, DiscontinuityOutcome] | None = None,
 ) -> LowVolFormation:
     """Rebalance from precomputed :class:`LowVolResult` s (one per unscreened universe id).
 
@@ -918,17 +1005,23 @@ def form_lowvol_portfolio_from_results(
     and ``max_gap_sessions`` of this call; results for screened ids or ids outside ``U`` raise.
     Review m3: every result is re-checked against ``lowvol_window(formation session)`` (anchor and
     first return session) and for statistic consistency before it is ranked.
+    D79 (a) / D81: ``discontinuity`` holds the :class:`DiscontinuityOutcome` of every unscreened
+    name the price-discontinuity rule flagged. The result of such a name is replaced by
+    :func:`discontinuity_result` (excluded at the signal stage before the history tests, reason
+    ``unknown``, detail ``PRICE_DISCONTINUITY_UNVERIFIED``, history tests still listed); a
+    pre-excluded (WP8) name is never evaluated.
 
     Raises:
         FactorError: ``SCHEMA_ERROR`` (months, ids, inconsistent or missing results, a result of
-            another window), ``MAX_GAP_SESSIONS_NOT_SPECIFIED``, ``WP8_GATE_REQUIRED``,
-            ``WP8_GATE_DATE_MISMATCH``, ``WP8_GATE_UNIVERSE_MISMATCH``; see
+            another window, discontinuity exclusions), ``MAX_GAP_SESSIONS_NOT_SPECIFIED``,
+            ``WP8_GATE_REQUIRED``, ``WP8_GATE_DATE_MISMATCH``, ``WP8_GATE_UNIVERSE_MISMATCH``; see
             :func:`aiquant.factors.portfolios.form_rebalance`.
         CalendarBoundsError: the formation month is outside the NYSE calendar bounds.
     """
     gap = _validated_max_gap(max_gap_sessions)
     session = month_end_formation_session(formation_month)
     ids, resolved, records, unscreened = _split_universe(universe_ids, gate, synthetic, session)
+    excluded = validated_exclusions(discontinuity, unscreened)
     by_id: dict[str, LowVolResult] = {}
     for result in results:
         if not isinstance(result, LowVolResult):
@@ -946,7 +1039,10 @@ def form_lowvol_portfolio_from_results(
     window = lowvol_window(session)
     for result in by_id.values():
         _recheck_result(result, window, gap)
-    ordered = tuple(by_id[name] for name in unscreened)
+    ordered = tuple(
+        discontinuity_result(by_id[name], excluded[name]) if name in excluded else by_id[name]
+        for name in unscreened
+    )
     eligible: dict[str, Fraction] = {}
     for item in ordered:
         if item.signal is not None:

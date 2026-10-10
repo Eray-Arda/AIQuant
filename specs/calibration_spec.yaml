@@ -10,18 +10,22 @@
 # ID. Items that are NOT frozen are {unresolved: true, source, note} and carry no value: nothing
 # below is decided silently. The SHA-256 of the canonical JSON of this tree is stored in every run.
 #
-# STATUS: FROZEN_v1 (D66, after D62-D65 were applied). The canonical SHA-256 of this tree is stored in
-# every run; the real-data pipelines refuse to run on a spec whose metadata.status is not FROZEN_v1.
-# Any change needs a new version and a written reason, never an attempt to improve a correlation.
+# STATUS: FROZEN_v2 (D79/D81, after v1 was frozen by D66 with D62-D65 applied). v2 adds the D79
+# price-discontinuity ratio 10 and the D81 readings; the reason is DATA INTEGRITY (a single-session
+# split-adjusted close ratio of at least 10 or at most 1/10 that no accepted split explains is a
+# re-listing, an unadjusted reverse split or a bad print, not a return), never an attempt to improve
+# a correlation. The canonical SHA-256 of this tree is stored in every run; the real-data pipelines
+# refuse to run on a spec whose metadata.status is not FROZEN_v2.
 
 metadata:
   spec_version:
-    value: 1
-    source: "docs/plan_phase0a.md WP8 (calibration_spec.yaml v1); [G p.9]"
+    value: 2
+    source: "docs/plan_phase0a.md WP8 (calibration_spec.yaml v1); [G p.9]; D79; D81"
+    note: "v1 was frozen by D66; v2 (D79/D81) adds the price-discontinuity ratio 10 and its readings. The reason is data integrity, not tuning."
   status:
-    value: "FROZEN_v1"
-    source: "D66; [G p.9]"
-    note: "Frozen by user sign-off (D66) after D62-D65 were applied; real-data runs require this exact status."
+    value: "FROZEN_v2"
+    source: "D66; D79; D81; [G p.9]"
+    note: "Frozen v1 by user sign-off (D66) after D62-D65 were applied; v2 by D79/D81 (price discontinuities, data integrity). Real-data runs require this exact status."
   guide_edition:
     value: "AI Quant Phase 0A to Phase 1 Implementation Guide v1.0, 4 October 2026"
     source: "[G p.9]"
@@ -243,6 +247,55 @@ history:
   lowvol_no_unresolved_terminal_event:
     value: true
     source: "[G p.10]"
+  price_discontinuity:
+    ratio:
+      value: "10"
+      source: "D79; D81"
+      note: "D79 (a), new FROZEN value of v2: a pair of consecutive usable split-adjusted closes is flagged when c >= 10 x c_prev or 10 x c <= c_prev; both bounds include equality and the 1/10 bound is the reciprocal, not a second number. Exact Fractions, never a float64 quotient (D53: 200.10/20.01 is exactly 10 but 9.999999999999998 in float64)."
+    momentum_window:
+      value: "B"
+      source: "D79; D81"
+      note: "Window B: the daily closes from the month-end M(t-13) through the formation close d = M(t-1) inclusive (the skipped month t-1 included, so a re-listing between the signal and the trade is caught); only data up to d are read (no look-ahead). Window A would stop at M(t-2)."
+    pairs:
+      value: "U"
+      source: "D79; D81"
+      note: "A pair is two consecutive USABLE closes (Close > 0; a zero-OHLC row is a missing quote, never a price); a pair may span a missing quote or an absent session. The probe reading Ad would count adjacent sessions only."
+    pair_window_membership:
+      value: "both"
+      source: "D79; D81"
+      note: "A pair is inside a factor's signal window iff BOTH of its closes are inside; the low-vol window is the 253 closes s_(d-252)..s_d and the momentum window is the session range of momentum_window."
+    split_explanation:
+      value: "step_in_d42_uncertainty_window_within_d45_cent_band"
+      source: "D79; D81; D42; D45"
+      note: "A flagged pair is explained by an accepted FORWARD split when the step session lies in the D42 date-uncertainty window [uncertain_from_date, effective_date] and |c x F - c_prev| is within the D45 cent band 0.005 x F dollars (band reference: screen.band_half_width_usd_per_unit_factor x F), equality allowed. The accepted split table never transforms the closes (D45); D42 rejects a split whose window shows an N-fold step, so this branch is rarely reachable (R6f)."
+    exclusion_reason_code:
+      value: "unknown"
+      source: "D79; D81"
+      note: "[G p.7] reason code of a formation exclusion by the discontinuity test; the test code itself is carried as the detail (the code is not in the [G p.7] vocabulary, D81)."
+    exclusion_detail:
+      value: "PRICE_DISCONTINUITY_UNVERIFIED"
+      source: "D79; D81"
+      note: "Detail code of the signal-stage exclusion (the P6 / P-L7 pattern), carried by the momentum and low-volatility signal results."
+    exclusion_code:
+      value: "price_discontinuity_unverified"
+      source: "D79; D81"
+      note: "The test code listed among the failed tests of the name (last, after the history tests); it is not a [G p.7] reason code and not a PreExclusionReason."
+    stage:
+      value: "per_factor_signal_stage_before_history_tests"
+      source: "D79; D81"
+      note: "The exclusion is a per-factor SIGNAL-stage test: evaluated after the WP8 gate and before the history tests; a pre-excluded (WP8) name is never evaluated, every failed test stays listed and the discontinuity is the primary code of a name that also fails a history test."
+    holding_flag:
+      value: "price_discontinuity_in_holding"
+      source: "D79; D81"
+      note: "D79 (b): the flag of a factor-month and of a LEG name with an unexplained pair in its holding month; the computed return is KEPT (the return itself is phase 2)."
+    holding_window:
+      value: "later_session_after_d_both_closes_inside_holding_month"
+      source: "D79; D81"
+      note: "The D79 (b) window: pairs with the later session in (d, M(t)] and BOTH closes in [d, M(t)]; consecutive usable closes; unexplained only; a ranked middle name is listed and never flagged."
+    report_lists_flagged_cases:
+      value: true
+      source: "D79; D81"
+      note: "D79 (c): the run report lists every flagged case (formation exclusions and holding flags)."
 
 dates:
   calendar:

@@ -15,6 +15,7 @@ from aiquant.equity.calibration import (
     CalibrationSpecNotFrozenError,
     parse_calibration_spec,
 )
+from aiquant.factors.discontinuity import DiscontinuityReadings
 from aiquant.runs.errors import RunnerError
 from aiquant.runs.phase1 import PHASE1_STAGES, Phase1Parameters, run_phase1
 from aiquant.runs.report import build_report, canonical_json, detail_rows, sha256_bytes
@@ -38,17 +39,55 @@ def test_parameters_come_from_the_frozen_spec(spec: CalibrationSpec) -> None:
     assert (
         params.spec_sha256
         == spec.sha256
-        == "3b5a3385b921e9b6159b880700d57f0a5b7dc477774dfdb74771a788484176a5"
+        == "edd299110667d446383824bbe3f6aa76f94522e9d549cc14f583ccfbab43cfba"
     )
-    assert params.spec_status == "FROZEN_v1"
+    assert params.spec_status == "FROZEN_v2"
     assert params.checked["history.lowvol_max_gap_sessions"] == "5"
     assert params.checked["ranking_and_legs.min_total_names"] == "100"
     assert params.checked["screen.price_minimum_usd"] == "5"
     assert list(params.checked) == sorted(params.checked)
 
 
+def test_the_d79_readings_come_from_the_frozen_spec(spec: CalibrationSpec) -> None:
+    """D79/D81: the frozen readings are read from the spec and recorded in ``checked``."""
+    params = Phase1Parameters.from_spec(spec)
+    assert params.discontinuity == DiscontinuityReadings()
+    assert params.discontinuity.momentum_window is not None
+    assert params.checked["history.price_discontinuity.ratio"] == "10"
+    assert params.checked["history.price_discontinuity.momentum_window"] == "B"
+    assert params.checked["history.price_discontinuity.pairs"] == "U"
+    assert params.checked["history.price_discontinuity.pair_window_membership"] == "both"
+    assert params.checked["history.price_discontinuity.holding_window"] == (
+        "later_session_after_d_both_closes_inside_holding_month"
+    )
+    assert params.checked["history.price_discontinuity.report_lists_flagged_cases"] == "True"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        (
+            '    momentum_window:\n      value: "B"',
+            '    momentum_window:\n      value: "A"',
+            "momentum_window",
+        ),
+        ('    ratio:\n      value: "10"', '    ratio:\n      value: "12"', "ratio"),
+        ('    pairs:\n      value: "U"', '    pairs:\n      value: "Ad"', "pairs"),
+        (
+            "    report_lists_flagged_cases:\n      value: true",
+            "    report_lists_flagged_cases:\n      value: false",
+            "report_lists_flagged_cases",
+        ),
+    ],
+)
+def test_a_spec_with_another_d79_reading_is_refused(old: str, new: str, message: str) -> None:
+    """D81: the readings are frozen; a spec that disagrees with the code is refused."""
+    with pytest.raises(RunnerError, match=message):
+        Phase1Parameters.from_spec(_changed(old, new))
+
+
 def test_a_spec_that_is_not_frozen_is_refused() -> None:
-    draft = _changed('value: "FROZEN_v1"', 'value: "DRAFT"')
+    draft = _changed('value: "FROZEN_v2"', 'value: "DRAFT"')
     with pytest.raises(CalibrationSpecNotFrozenError):
         Phase1Parameters.from_spec(draft)
 

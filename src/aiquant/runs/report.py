@@ -27,11 +27,12 @@ from typing import Any, Final
 
 import polars as pl
 
+from aiquant.factors.discontinuity import EXCLUSION_CODE, HOLDING_FLAG_CODE, RATIO_FACTOR
 from aiquant.factors.lowvol import LowVolFormation, LowVolResult, lowvol_window
 from aiquant.factors.momentum import MomentumFormation, SignalResult
 from aiquant.factors.months import month_end_session, month_label
 from aiquant.factors.portfolios import RebalanceOutcome
-from aiquant.runs.holding import HoldingMonthEvents
+from aiquant.runs.holding import HoldingMonthEvents, HoldingPairRecord
 from aiquant.runs.numbers import (
     ExactSummary,
     decimal_text,
@@ -46,6 +47,7 @@ from aiquant.runs.open_cases import FlatPeriodPrecount
 from aiquant.runs.results import (
     FACTOR_LOWVOL,
     FACTOR_MOMENTUM,
+    DiscontinuityPairRecord,
     FactorMonth,
     MonthResult,
     Phase1Result,
@@ -60,6 +62,7 @@ __all__ = [
     "canonical_json",
     "detail_frame",
     "detail_rows",
+    "flagged_cases",
     "month_json",
     "no_performance_keys",
     "open_case_totals",
@@ -68,7 +71,7 @@ __all__ = [
     "write_atomic",
 ]
 
-REPORT_SCHEMA: Final = "runner_phase1_counts_v1"
+REPORT_SCHEMA: Final = "runner_phase1_counts_v2"
 SCOPE: Final = (
     "counts and signal distributions only: no return, spread or performance number is computed or "
     "published (phase 1, [G p.10])"
@@ -95,6 +98,15 @@ LIMITATIONS: Final = (
     "The export starts on 2020-11-05: low-volatility windows (253 closes) and momentum windows "
     "(12 month-ends) that start before it are incomplete for a data reason and exclude every name "
     "(reason unknown), so early months have N = 0 and an unavailable rebalance.",
+    "D79 (a) price discontinuities (D81): a security whose signal window contains a pair of "
+    "consecutive usable split-adjusted closes with an exact ratio of at least 10 or at most 1/10 "
+    "that no accepted split explains is EXCLUDED at the signal stage (reason unknown, detail "
+    "PRICE_DISCONTINUITY_UNVERIFIED) reading only data up to the decision session. D79 (b): the "
+    "same test flags a holding month in which a LEG name has such a pair; the computed return is "
+    "KEPT (the return itself is phase 2 and the WP12 comparison is WP12's). Every flagged case is "
+    "listed under flagged_cases (D79 (c)); the fixed reading is momentum window B, pairs = "
+    "consecutive usable closes, both closes inside the window, D42 uncertainty window and D45 "
+    "cent band for the split explanation.",
 )
 #: The momentum validity detail code (P6, D31) names a missing monthly return in the signal window
 #: as the REASON of an exclusion; as a key it counts exclusions, it holds no return.
@@ -126,10 +138,123 @@ def _rebalance_json(rebalance: RebalanceOutcome) -> dict[str, Any]:
 
 
 def _holding_json(holding: HoldingMonthEvents) -> dict[str, Any]:
+    """The stale-mark and terminal-event counts of the holding month (D68, D55).
+
+    The D79 (b) holding flag reads the holding month too and is published in the top-level
+    ``flagged_cases`` block instead: every holding-month field is excluded from the
+    prefix-versus-full comparison (runner design invariant I3), which filters this block and the
+    ``*_holding_event`` detail columns.
+    """
     return {
         "status": holding.status,
         "stale_mark_count": holding.stale_mark_count,
         "terminal_event_count": holding.terminal_event_count,
+    }
+
+
+def _pair_json(pair: DiscontinuityPairRecord) -> dict[str, Any]:
+    """One D79 pair: sessions, exact ratio and verdicts (no price level)."""
+    return {
+        "prev_session": pair.prev_session.isoformat(),
+        "session": pair.session.isoformat(),
+        "ratio": exact_number_json(pair.ratio),
+        "adjacent_sessions": pair.adjacent_sessions,
+        "explained": pair.explained,
+        "decisive": pair.decisive,
+    }
+
+
+def _holding_pair_json(pair: HoldingPairRecord) -> dict[str, Any]:
+    """One D79 (b) holding pair: sessions and the exact ratio (no price level)."""
+    return {
+        "prev_session": pair.prev_session.isoformat(),
+        "session": pair.session.isoformat(),
+        "ratio": exact_number_json(pair.ratio),
+        "adjacent_sessions": pair.adjacent_sessions,
+    }
+
+
+def _discontinuity_json(month: FactorMonth) -> dict[str, Any]:
+    """The D79 (a) block of one factor-month (formation-time only; all pairs in detail rows)."""
+    block = month.discontinuity
+    exclusions = block.exclusions
+    return {
+        "window_first_session": block.window_first_session.isoformat(),
+        "window_last_session": block.window_last_session.isoformat(),
+        "exclusion_count": len(exclusions),
+        "exclusion_ids": [record.security_id for record in exclusions],
+        "exclusion_failed_tests": {
+            record.security_id: list(record.failed_tests) for record in exclusions
+        },
+    }
+
+
+def flagged_cases(result: Phase1Result) -> dict[str, Any]:
+    """D79 (c): every flagged case of the run, listed for review (formation exclusions, holding).
+
+    Sorted by (decision date, factor in the fixed momentum/lowvol order, id); the holding flags
+    keep the ranking order of the flagged names. One entry per flagged name: a formation exclusion
+    carries its first pair and pair count, a holding flag its first pair. ``holding_status``
+    records the D79 (b) outcome of every factor-month (counted / unavailable_rebalance /
+    holding_month_beyond_data), so an uncomputable holding month is never a silent absence.
+    """
+    formation: list[dict[str, Any]] = []
+    holding: list[dict[str, Any]] = []
+    holding_status: list[dict[str, Any]] = []
+    for month in result.months:
+        date_text = month.decision_date.isoformat()
+        for factor in (FACTOR_MOMENTUM, FACTOR_LOWVOL):
+            fm = month.factor_month(factor)
+            for record in fm.discontinuity.names:
+                first = record.first_unexplained
+                if first is None:
+                    continue
+                formation.append(
+                    {
+                        "kind": "formation_exclusion",
+                        "decision_date": date_text,
+                        "factor": factor,
+                        "id": record.security_id,
+                        "code": EXCLUSION_CODE,
+                        "first_pair": {
+                            "prev_session": first.prev_session.isoformat(),
+                            "session": first.session.isoformat(),
+                            "ratio": exact_number_json(first.ratio),
+                        },
+                        "pair_count": len(record.unexplained_pairs),
+                    }
+                )
+            holding_status.append(
+                {
+                    "decision_date": date_text,
+                    "factor": factor,
+                    "status": fm.holding_discontinuity.status,
+                    "month_flag": fm.holding_discontinuity.month_flag,
+                }
+            )
+            for flag in fm.holding_discontinuity.flags or ():
+                pair = flag.pairs[0]
+                holding.append(
+                    {
+                        "kind": "holding_flag",
+                        "decision_date": date_text,
+                        "factor": factor,
+                        "id": flag.security_id,
+                        "leg": flag.leg,
+                        "code": HOLDING_FLAG_CODE,
+                        "prev_session": pair.prev_session.isoformat(),
+                        "session": pair.session.isoformat(),
+                        "ratio": exact_number_json(pair.ratio),
+                    }
+                )
+    return {
+        "holding_flags": holding,
+        "holding_status": holding_status,
+        "formation_exclusions": formation,
+        "counts": {
+            "holding_flags": len(holding),
+            "formation_exclusions": len(formation),
+        },
     }
 
 
@@ -229,6 +354,7 @@ def _factor_json(month: FactorMonth, limit: int | None) -> dict[str, Any]:
             "by_detail": dict(sorted(month.signal_exclusions.by_detail.items())),
         },
         "holding_month_events": _holding_json(month.holding),
+        "discontinuity": _discontinuity_json(month),
         "open_cases": {
             "u_r12_no_valid_formation_close": len(month.no_valid_formation_close),
             "flat_month_precounts": _precount_json(month.flat_period),
@@ -405,13 +531,23 @@ def build_report(
             "count": len(result.months),
         },
         "stages": list(result.stages),
+        "discontinuity_readings": {
+            "momentum_window": result.readings.momentum_window.value,
+            "pairs": result.readings.pairs.value,
+            "pair_window_membership": result.readings.edge.value,
+            "split_date": result.readings.split_date.value,
+            "split_band": result.readings.split_band.value,
+            "ratio": exact_number_json(RATIO_FACTOR),
+        },
         "open_cases": totals,
     }
+    cases = flagged_cases(result)
     return {
         "schema": REPORT_SCHEMA,
         "scope": SCOPE,
         "header": full_header,
         "limitations": list(LIMITATIONS),
+        "flagged_cases": cases,
         "months": months,
         "summary": {
             "n_months": len(months),
@@ -530,6 +666,30 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     lines += ["", "## Summary", ""]
     for key in (FACTOR_MOMENTUM, FACTOR_LOWVOL, "open_cases"):
         lines.append(f"- {key}: `{json.dumps(summary[key], sort_keys=True)}`")
+    cases = report["flagged_cases"]
+    lines += [
+        "",
+        "## Flagged cases (D79 (c), D81)",
+        "",
+        f"- holding flags: {cases['counts']['holding_flags']}",
+        f"- formation exclusions (`{EXCLUSION_CODE}`): {cases['counts']['formation_exclusions']}",
+        "",
+        "| kind | decision date | factor | id | leg | code | first pair | pairs |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for case in cases["formation_exclusions"]:
+        pair = case["first_pair"]
+        lines.append(
+            f"| formation_exclusion | {case['decision_date']} | {case['factor']} | {case['id']} | "
+            f"| {case['code']} | {pair['prev_session']} -> {pair['session']} ratio "
+            f"{pair['ratio']['decimal']} | {case['pair_count']} |"
+        )
+    for case in cases["holding_flags"]:
+        lines.append(
+            f"| holding_flag | {case['decision_date']} | {case['factor']} | {case['id']} | "
+            f"{case['leg']} | {case['code']} | {case['prev_session']} -> {case['session']} ratio "
+            f"{case['ratio']['decimal']} | 1 |"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -632,6 +792,20 @@ def detail_rows(result: Phase1Result) -> list[dict[str, Any]]:
         lowvol = {
             r.security_id: _lowvol_row(r, lv_positions, lv_events) for r in lowvol_formation.results
         }
+        discontinuity: dict[str, dict[str, Any]] = {}
+        for factor, column in (
+            (FACTOR_MOMENTUM, "momentum"),
+            (FACTOR_LOWVOL, "lowvol"),
+        ):
+            fm = month.factor_month(factor)
+            flagged = {flag.security_id for flag in fm.holding_discontinuity.flags or ()}
+            for item in fm.discontinuity.names:
+                columns = discontinuity.setdefault(item.security_id, {})
+                columns[f"{column}_discontinuity_failed_tests"] = ",".join(item.failed_tests)
+                columns[f"{column}_discontinuity_excluded"] = item.flagged
+                columns[f"{column}_price_discontinuity_holding_event"] = (
+                    HOLDING_FLAG_CODE if item.security_id in flagged else None
+                )
         records = {r.security_id: r for r in month.universe.records if r.in_universe}
         for name in sorted(records):
             record = records[name]
@@ -645,6 +819,7 @@ def detail_rows(result: Phase1Result) -> list[dict[str, Any]]:
             }
             row.update(momentum.get(name, _empty_momentum()))
             row.update(lowvol.get(name, _empty_lowvol()))
+            row.update(discontinuity.get(name, _empty_discontinuity()))
             rows.append(row)
     return rows
 
@@ -676,6 +851,12 @@ DETAIL_SCHEMA: Final[dict[str, pl.DataType | type[pl.DataType]]] = {
     "lowvol_position": pl.Int64,
     "lowvol_leg": pl.Utf8,
     "lowvol_holding_event": pl.Utf8,
+    "momentum_discontinuity_failed_tests": pl.Utf8,
+    "momentum_discontinuity_excluded": pl.Boolean,
+    "momentum_holding_discontinuity": pl.Utf8,
+    "lowvol_discontinuity_failed_tests": pl.Utf8,
+    "lowvol_discontinuity_excluded": pl.Boolean,
+    "lowvol_holding_discontinuity": pl.Utf8,
 }
 
 
@@ -695,6 +876,17 @@ def _empty_momentum() -> dict[str, Any]:
         "momentum_position": None,
         "momentum_leg": None,
         "momentum_holding_event": None,
+    }
+
+
+def _empty_discontinuity() -> dict[str, Any]:
+    return {
+        "momentum_discontinuity_failed_tests": "",
+        "momentum_discontinuity_excluded": False,
+        "momentum_price_discontinuity_holding_event": None,
+        "lowvol_discontinuity_failed_tests": "",
+        "lowvol_discontinuity_excluded": False,
+        "lowvol_price_discontinuity_holding_event": None,
     }
 
 

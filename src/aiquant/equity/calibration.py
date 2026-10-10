@@ -20,10 +20,11 @@ File format (every rule is enforced here, nothing is guessed):
 validated tree: it does not depend on key order, comments, quoting style or line endings of the
 YAML file, and it changes if and only if a key, a value, a source or a note changes.
 
-Freeze (D66): ``metadata.status`` is ``FROZEN_v1`` once the spec is signed off. A real-data
-pipeline must load the spec with :func:`load_frozen_calibration_spec` (or call
-:func:`require_frozen`), which raises :class:`CalibrationSpecNotFrozenError` for any other status;
-the plain :func:`load_calibration_spec` still reads a draft (tests, drafting).
+Freeze (D66, D79/D81): ``metadata.status`` is ``FROZEN_v2`` since the price-discontinuity ratio
+of D79 was added (v1 was frozen by D66; D81 added the readings). A real-data pipeline must load the
+spec with :func:`load_frozen_calibration_spec` (or call :func:`require_frozen`), which raises
+:class:`CalibrationSpecNotFrozenError` for any other status; the plain
+:func:`load_calibration_spec` still reads a draft (tests, drafting).
 """
 
 from __future__ import annotations
@@ -54,8 +55,8 @@ __all__ = [
 ]
 
 DEFAULT_SPEC_PATH: Final = Path("specs/calibration_spec.yaml")
-#: D66: the only ``metadata.status`` on which a real-data pipeline may run.
-FROZEN_STATUS: Final = "FROZEN_v1"
+#: D66, D79/D81: the only ``metadata.status`` on which a real-data pipeline may run.
+FROZEN_STATUS: Final = "FROZEN_v2"
 _SOURCE_RE: Final = re.compile(r"(\[G p\.\d+[^\]]*\]|\bD\d+\b|\bE\d+\b)")
 _PARAMETER_KEYS: Final = frozenset({"value", "source", "note"})
 _UNRESOLVED_KEYS: Final = frozenset({"unresolved", "source", "note"})
@@ -84,7 +85,7 @@ class CalibrationSpecError(ValueError):
 
 
 class CalibrationSpecNotFrozenError(CalibrationSpecError):
-    """A real-data pipeline was asked to run on a spec that is not ``FROZEN_v1`` (D66)."""
+    """A real-data pipeline was asked to run on a spec that is not ``FROZEN_v2`` (D66, D79/D81)."""
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -243,7 +244,7 @@ def require_frozen(spec: CalibrationSpec) -> CalibrationSpec:
     """Return ``spec`` if its ``metadata.status`` is :data:`FROZEN_STATUS`, else refuse (D66).
 
     Raises:
-        CalibrationSpecNotFrozenError: the status is missing, not a string, or not ``FROZEN_v1``.
+        CalibrationSpecNotFrozenError: the status is missing, not a string, or not ``FROZEN_v2``.
     """
     try:
         status = spec.value("metadata.status")
@@ -260,5 +261,5 @@ def require_frozen(spec: CalibrationSpec) -> CalibrationSpec:
 
 
 def load_frozen_calibration_spec(path: Path | str = DEFAULT_SPEC_PATH) -> CalibrationSpec:
-    """Read, validate and hash the spec, and require ``FROZEN_v1`` (entry of real-data runs)."""
+    """Read, validate and hash the spec, and require ``FROZEN_v2`` (entry of real-data runs)."""
     return require_frozen(load_calibration_spec(path))

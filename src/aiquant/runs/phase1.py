@@ -40,34 +40,79 @@ from aiquant.equity.universe import (
     PRICE_MINIMUM_USD,
     MonthUniverse,
 )
+from aiquant.factors.discontinuity import (
+    EXCLUSION_CODE,
+    EXCLUSION_DETAIL,
+    EXCLUSION_REASON_CODE,
+    HOLDING_FLAG_CODE,
+    HOLDING_WINDOW_SPEC,
+    LOWVOL_WINDOW_CLOSES,
+    MOMENTUM_WINDOW_SPEC,
+    PAIR_MEMBERSHIP_SPEC,
+    PAIRS_SPEC,
+    RATIO_FACTOR,
+    REPORT_LISTS_FLAGGED_CASES,
+    SPLIT_EXPLANATION_SPEC,
+    STAGE_SPEC,
+    DiscontinuityOutcome,
+    DiscontinuityReadings,
+    FlaggedSeries,
+    MomentumWindow,
+    PairConvention,
+    UsableClose,
+    WindowEdge,
+    evaluate_window,
+    flagged_series,
+    lowvol_window_sessions,
+    momentum_window,
+)
 from aiquant.factors.lowvol import (
     ANNUALISATION_SESSIONS,
     MIN_VALID_OBSERVATIONS,
     REQUIRED_CLOSES,
     WINDOW_RETURN_SLOTS,
+    CloseObservation,
+    LowVolDetail,
     LowVolFormation,
     LowVolResult,
     compute_lowvol,
     form_lowvol_portfolio_from_results,
 )
-from aiquant.factors.momentum import RETURN_COUNT, MomentumFormation, form_momentum_portfolio
+from aiquant.factors.momentum import (
+    RETURN_COUNT,
+    ExclusionDetail,
+    MomentumFormation,
+    SignalResult,
+    form_momentum_portfolio,
+)
 from aiquant.factors.months import month_end_session, month_ordinal
 from aiquant.factors.portfolios import (
     LEG_FRACTION_DENOMINATOR,
     MIN_NAMES_PER_LEG,
     MIN_TOTAL_NAMES,
+    LegName,
+    RebalanceOutcome,
     Wp8Gate,
 )
 from aiquant.factors.tr_index import MissingMonth, PriceBasis
 from aiquant.runs.errors import InvariantViolationError, RunnerError
 from aiquant.runs.gate import build_wp8_gate
 from aiquant.runs.histories import daily_observations, iter_security_rows, month_end_history
-from aiquant.runs.holding import BarIndex, classify_holding_month, no_valid_formation_close
+from aiquant.runs.holding import (
+    BarIndex,
+    HoldingDiscontinuity,
+    classify_holding_discontinuity,
+    classify_holding_month,
+    no_valid_formation_close,
+)
 from aiquant.runs.numbers import summarize_exact
 from aiquant.runs.open_cases import FlatPeriodPrecount, flat_period_precounts
 from aiquant.runs.results import (
     FACTOR_LOWVOL,
     FACTOR_MOMENTUM,
+    DiscontinuityMonth,
+    DiscontinuityNameRecord,
+    DiscontinuityPairRecord,
     FactorMonth,
     MonthResult,
     Phase1Result,
@@ -106,14 +151,16 @@ class Phase1Parameters:
     spec_sha256: str
     spec_status: str
     checked: Mapping[str, str]
+    #: The FROZEN D81 readings of the price-discontinuity rule (D79), read from the spec.
+    discontinuity: DiscontinuityReadings
 
     @classmethod
     def from_spec(cls, spec: CalibrationSpec) -> Phase1Parameters:
         """Read the parameters from a FROZEN spec and cross-check the code constants.
 
         Raises:
-            CalibrationSpecNotFrozenError: the spec is not ``FROZEN_v1`` (D66).
-            RunnerError: a value of the spec differs from the constant the factor code uses.
+            CalibrationSpecNotFrozenError: the spec is not ``FROZEN_v2`` (D66, D81).
+            RunnerError: a value of the spec differs from the constant the code uses.
         """
         require_frozen(spec)
         max_gap = spec.value("history.lowvol_max_gap_sessions")
@@ -127,6 +174,7 @@ class Phase1Parameters:
             "history.lowvol_required_closes": Fraction(REQUIRED_CLOSES),
             "history.lowvol_annualization_sessions": Fraction(ANNUALISATION_SESSIONS),
             "history.momentum_valid_monthly_returns": Fraction(RETURN_COUNT),
+            "history.price_discontinuity.ratio": RATIO_FACTOR,
             "ranking_and_legs.min_total_names": Fraction(MIN_TOTAL_NAMES),
             "ranking_and_legs.min_names_per_leg": Fraction(MIN_NAMES_PER_LEG),
             "ranking_and_legs.leg_fraction": Fraction(1, LEG_FRACTION_DENOMINATOR),
@@ -145,11 +193,52 @@ class Phase1Parameters:
                     "factor code does not read this value from the spec, so they must agree"
                 )
             checked[path] = str(found)
+        expected_text: dict[str, str] = {
+            "history.price_discontinuity.momentum_window": MOMENTUM_WINDOW_SPEC,
+            "history.price_discontinuity.pairs": PAIRS_SPEC,
+            "history.price_discontinuity.pair_window_membership": PAIR_MEMBERSHIP_SPEC,
+            "history.price_discontinuity.split_explanation": SPLIT_EXPLANATION_SPEC,
+            "history.price_discontinuity.exclusion_reason_code": EXCLUSION_REASON_CODE,
+            "history.price_discontinuity.exclusion_detail": EXCLUSION_DETAIL,
+            "history.price_discontinuity.exclusion_code": EXCLUSION_CODE,
+            "history.price_discontinuity.stage": STAGE_SPEC,
+            "history.price_discontinuity.holding_flag": HOLDING_FLAG_CODE,
+            "history.price_discontinuity.holding_window": HOLDING_WINDOW_SPEC,
+        }
+        for path_text, constant_text in expected_text.items():
+            found_text = spec.value(path_text)
+            if str(found_text) != constant_text:
+                raise RunnerError(
+                    f"the frozen spec says {path_text} = {found_text!r} but the code uses "
+                    f"{constant_text!r}: the D79 readings are frozen (D81), so they must agree"
+                )
+            checked[path_text] = str(found_text)
+        reporting = spec.value("history.price_discontinuity.report_lists_flagged_cases")
+        if reporting is not REPORT_LISTS_FLAGGED_CASES:
+            raise RunnerError(
+                "history.price_discontinuity.report_lists_flagged_cases must be "
+                f"{REPORT_LISTS_FLAGGED_CASES!r} (D79 (c), D81), got {reporting!r}"
+            )
+        checked["history.price_discontinuity.report_lists_flagged_cases"] = str(reporting)
+        if LOWVOL_WINDOW_CLOSES != REQUIRED_CLOSES:
+            raise RunnerError(
+                f"the discontinuity low-vol window uses {LOWVOL_WINDOW_CLOSES} closes but the "
+                f"low-vol signal uses {REQUIRED_CLOSES}"
+            )
         return cls(
             max_gap_sessions=max_gap,
             spec_sha256=spec.sha256,
             spec_status=str(spec.value("metadata.status")),
             checked=dict(sorted(checked.items())),
+            discontinuity=DiscontinuityReadings(
+                momentum_window=MomentumWindow(
+                    str(spec.value("history.price_discontinuity.momentum_window"))
+                ),
+                pairs=PairConvention(str(spec.value("history.price_discontinuity.pairs"))),
+                edge=WindowEdge(
+                    str(spec.value("history.price_discontinuity.pair_window_membership"))
+                ),
+            ),
         )
 
 
@@ -216,6 +305,121 @@ def _legs(formation: MomentumFormation | LowVolFormation) -> tuple[str, ...] | N
     return (*rebalance.winners, *rebalance.losers)
 
 
+def _positions(rebalance: RebalanceOutcome) -> dict[str, LegName] | None:
+    """The ranking legs by name of an available rebalance (``None`` when unavailable)."""
+    if not rebalance.available:
+        return None
+    return {ranked.id: ranked.leg for ranked in rebalance.ranking}
+
+
+def _usable_closes(observations: Mapping[date, CloseObservation]) -> tuple[UsableClose, ...]:
+    """The usable closes of one security (R3a): a positive exact close, ascending by session.
+
+    A stale bar (Volume 0, D64) is still a usable close; a missing quote or a non-positive close is
+    never a price and is skipped (a pair may span it under the consecutive-usable reading).
+    """
+    out: list[UsableClose] = []
+    for session, observation in observations.items():
+        close = observation.close_split_adjusted
+        if close is not None and close > 0:
+            out.append(UsableClose(session, close))
+    return tuple(out)
+
+
+def _pair_records(
+    outcome: DiscontinuityOutcome, *, unexplained_only: bool = False
+) -> tuple[DiscontinuityPairRecord, ...]:
+    """The published pairs of one evaluation (the decisive ones only when asked)."""
+    return tuple(
+        DiscontinuityPairRecord(
+            prev_session=evaluation.pair.prev_session,
+            session=evaluation.pair.session,
+            ratio=evaluation.pair.ratio,
+            adjacent_sessions=evaluation.pair.adjacent_sessions,
+            explained=evaluation.pair.explained,
+            decisive=evaluation.decisive,
+        )
+        for evaluation in outcome.evaluations
+        if not unexplained_only or evaluation.decisive
+    )
+
+
+def _momentum_record(
+    outcome: DiscontinuityOutcome, result: SignalResult[Fraction]
+) -> DiscontinuityNameRecord:
+    """The per-name D79 (a) record of the momentum factor (all failures listed, D81)."""
+    history = result.missing_month_ends
+    failed: tuple[str, ...] = (ExclusionDetail.MISSING_RETURN_IN_WINDOW.value,) if history else ()
+    if result.discontinuity is not None:
+        failed = (*failed, EXCLUSION_CODE)
+    return DiscontinuityNameRecord(
+        security_id=result.security_id,
+        window_first_session=outcome.window_first_session,
+        window_last_session=outcome.window_last_session,
+        pairs=_pair_records(outcome),
+        unexplained_pairs=_pair_records(outcome, unexplained_only=True),
+        failed_tests=failed,
+        history_reason_code=history[0].reason if history else None,
+    )
+
+
+def _lowvol_record(outcome: DiscontinuityOutcome, result: LowVolResult) -> DiscontinuityNameRecord:
+    """The per-name D79 (a) record of the low-volatility factor (all failures listed, D81)."""
+    history = tuple(
+        detail.value
+        for detail in result.details
+        if detail is not LowVolDetail.PRICE_DISCONTINUITY_UNVERIFIED
+    )
+    failed: tuple[str, ...] = history
+    if result.discontinuity is not None:
+        failed = (*failed, EXCLUSION_CODE)
+    if result.discontinuity is not None:
+        history_reason = result.history_reason_code
+    elif not result.eligible:
+        history_reason = result.reason_code
+    else:
+        history_reason = None
+    return DiscontinuityNameRecord(
+        security_id=result.security_id,
+        window_first_session=outcome.window_first_session,
+        window_last_session=outcome.window_last_session,
+        pairs=_pair_records(outcome),
+        unexplained_pairs=_pair_records(outcome, unexplained_only=True),
+        failed_tests=failed,
+        history_reason_code=history_reason,
+    )
+
+
+def _discontinuity_records(
+    factor: str,
+    formation: MomentumFormation | LowVolFormation,
+    outcomes: Mapping[str, DiscontinuityOutcome],
+) -> tuple[DiscontinuityNameRecord, ...]:
+    """The per-name D79 (a) records of one factor-date, ascending by id (D81: all failures)."""
+    if factor == FACTOR_MOMENTUM:
+        if not isinstance(formation, MomentumFormation):
+            raise InvariantViolationError("the momentum factor must hold a MomentumFormation")
+        by_id = {r.security_id: r for r in formation.signals}
+        return tuple(_momentum_record(outcomes[name], by_id[name]) for name in sorted(outcomes))
+    if not isinstance(formation, LowVolFormation):
+        raise InvariantViolationError("the low-volatility factor must hold a LowVolFormation")
+    lowvol_by_id = {r.security_id: r for r in formation.results}
+    return tuple(_lowvol_record(outcomes[name], lowvol_by_id[name]) for name in sorted(outcomes))
+
+
+def _discontinuity_month(
+    window_first_session: date,
+    window_last_session: date,
+    records: tuple[DiscontinuityNameRecord, ...],
+) -> DiscontinuityMonth:
+    """The published D79 (a) block of one factor-date, ascending by id."""
+    return DiscontinuityMonth(
+        window_first_session=window_first_session,
+        window_last_session=window_last_session,
+        names=tuple(sorted(records, key=lambda record: record.security_id)),
+    )
+
+
 def run_phase1(
     world: RunnerWorld,
     decision_dates: Sequence[date],
@@ -260,9 +464,12 @@ def run_phase1(
             months_of.setdefault(name, []).append(i)
     first_month = month_ordinal(world.export_first_date.year, world.export_first_date.month)
     history_months = range(first_month, formation_months[-1] + 1)
-    sessions = nyse.sessions(world.export_first_date, dates[-1])
+    sessions = nyse.sessions(world.export_first_date, world.export_last_date)
     histories: dict[str, dict[int, Fraction | MissingMonth]] = {}
     lowvol_results: list[dict[str, LowVolResult]] = [{} for _ in dates]
+    #: The flagged pairs of every member's whole series, built once per name (the window lookup of
+    #: one decision never reads a pair after that window, so this is not a look-ahead).
+    close_series: dict[str, FlaggedSeries] = {}
     for key, rows in iter_security_rows(world.bars, [key_of[n] for n in member_names]):
         name = world.name_of[key]
         histories[name] = month_end_history(
@@ -270,6 +477,7 @@ def run_phase1(
         )
         if name in months_of:
             observations = daily_observations(rows, sessions, history_start=world.export_first_date)
+            close_series[name] = flagged_series(_usable_closes(observations))
             for i in months_of[name]:
                 lowvol_results[i][name] = compute_lowvol(
                     name,
@@ -286,9 +494,58 @@ def run_phase1(
     stages.append(PHASE1_STAGES[2])
     log(f"histories and low-vol results: {time.monotonic() - started:.1f}s")
 
+    # D79 (a): the price-discontinuity windows of every post-screen name, per factor and date.
+    momentum_windows = [
+        momentum_window(f, parameters.discontinuity.momentum_window) for f in formation_months
+    ]
+    lowvol_windows = [lowvol_window_sessions(day) for day in dates]
+    windows: dict[str, list[tuple[date, date]]] = {
+        FACTOR_MOMENTUM: momentum_windows,
+        FACTOR_LOWVOL: lowvol_windows,
+    }
+    outcomes: dict[str, list[dict[str, DiscontinuityOutcome]]] = {
+        FACTOR_MOMENTUM: [],
+        FACTOR_LOWVOL: [],
+    }
+    for i, day in enumerate(dates):
+        per_factor_outcomes: dict[str, dict[str, DiscontinuityOutcome]] = {
+            FACTOR_MOMENTUM: {},
+            FACTOR_LOWVOL: {},
+        }
+        for name in sorted(unscreened[i]):
+            series = close_series.get(name)
+            if series is None:
+                raise InvariantViolationError(
+                    f"{name} passed the WP8 screens at {day} but has no close series: nothing is "
+                    "defaulted"
+                )
+            splits = world.accepted_split_events.get(name, ())
+            for factor in (FACTOR_MOMENTUM, FACTOR_LOWVOL):
+                first, last = windows[factor][i]
+                per_factor_outcomes[factor][name] = evaluate_window(
+                    name,
+                    series,
+                    window_first_session=first,
+                    window_last_session=last,
+                    as_of=day,
+                    readings=parameters.discontinuity,
+                    splits=splits,
+                )
+        for factor in (FACTOR_MOMENTUM, FACTOR_LOWVOL):
+            outcomes[factor].append(per_factor_outcomes[factor])
+
+    def _flagged(factor: str, i: int) -> dict[str, DiscontinuityOutcome]:
+        return {name: outcome for name, outcome in outcomes[factor][i].items() if outcome.flagged}
+
     momentum_formations = [
-        form_momentum_portfolio(histories, gate.universe_ids, f, gate=gate)
-        for gate, f in zip(gates, formation_months, strict=True)
+        form_momentum_portfolio(
+            histories,
+            gate.universe_ids,
+            f,
+            gate=gate,
+            discontinuity=_flagged(FACTOR_MOMENTUM, i),
+        )
+        for i, (gate, f) in enumerate(zip(gates, formation_months, strict=True))
     ]
     lowvol_formations = [
         form_lowvol_portfolio_from_results(
@@ -297,6 +554,7 @@ def run_phase1(
             formation_months[i],
             max_gap_sessions=parameters.max_gap_sessions,
             gate=gates[i],
+            discontinuity=_flagged(FACTOR_LOWVOL, i),
         )
         for i in range(len(dates))
     ]
@@ -320,6 +578,22 @@ def run_phase1(
                 _legs(formation), formation.holding_month, world.export_last_date, index
             )
             for formation in per_factor
+        ]
+        for factor, per_factor in formations.items()
+    }
+    # D79 (b): the holding-month flag of every factor-month (no return is computed here).
+    holding_discontinuity: dict[str, list[HoldingDiscontinuity]] = {
+        factor: [
+            classify_holding_discontinuity(
+                _positions(formation.rebalance),
+                dates[i],
+                formation.holding_month,
+                world.export_last_date,
+                close_series,
+                world.accepted_split_events,
+                parameters.discontinuity,
+            )
+            for i, formation in enumerate(per_factor)
         ]
         for factor, per_factor in formations.items()
     }
@@ -349,6 +623,8 @@ def run_phase1(
                     f"{factor} {day}: ranked names {len(ranked)} != eligible count "
                     f"{formation.eligible_count}"
                 )
+            first, last = windows[factor][i]
+            records = _discontinuity_records(factor, formation, outcomes[factor][i])
             built[factor] = FactorMonth(
                 factor=factor,
                 formation=formation,
@@ -361,6 +637,8 @@ def run_phase1(
                 holding=holding[factor][i],
                 no_valid_formation_close=no_valid_formation_close(ranked, day, index),
                 flat_period=precounts[factor].get(day),
+                discontinuity=_discontinuity_month(first, last, records),
+                holding_discontinuity=holding_discontinuity[factor][i],
             )
         months.append(
             MonthResult(
@@ -381,4 +659,5 @@ def run_phase1(
         export_last_date=world.export_last_date,
         months=tuple(months),
         stages=tuple(stages),
+        readings=parameters.discontinuity,
     )

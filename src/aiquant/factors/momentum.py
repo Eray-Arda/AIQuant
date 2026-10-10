@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from enum import StrEnum
 from fractions import Fraction
@@ -56,6 +56,7 @@ from aiquant.factors._numeric import (
     number_kind,
     require_exact,
 )
+from aiquant.factors.discontinuity import DiscontinuityOutcome, validated_exclusions
 from aiquant.factors.errors import FactorError, FactorErrorCode, SignalIdentityError
 from aiquant.factors.months import formation_session, month_label
 from aiquant.factors.portfolios import (
@@ -126,9 +127,16 @@ class SignalStatus(StrEnum):
 
 
 class ExclusionDetail(StrEnum):
-    """Detail code of an exclusion (P6, approved D56; formerly a proposed default)."""
+    """Detail code of an exclusion (P6, approved D56; formerly a proposed default).
+
+    ``PRICE_DISCONTINUITY_UNVERIFIED`` is the D79 (a) signal-stage exclusion (D81): the name was
+    evaluated before the history tests and excluded for an unexplained flagged pair in its window;
+    the reason code is ``unknown`` (the code is not in the [G p.7] vocabulary, so it is carried as
+    the detail, D81).
+    """
 
     MISSING_RETURN_IN_WINDOW = "MISSING_RETURN_IN_WINDOW"
+    PRICE_DISCONTINUITY_UNVERIFIED = "PRICE_DISCONTINUITY_UNVERIFIED"
 
 
 @dataclass(frozen=True)
@@ -207,6 +215,11 @@ class SignalResult(Generic[N]):
     valid_return_count: int
     #: Missing entries of the history outside the required range, up to and including month t-1.
     missing_outside_window: tuple[MissingMonthEnd, ...]
+    #: D79 (a) / D81: the discontinuity evaluation that excluded this name at the signal stage
+    #: (``None`` for every other result). The history fields above still describe the history test
+    #: (all failures stay listed, P-W4), while ``reason`` / ``detail`` carry the signal-stage
+    #: exclusion that D81 evaluates first.
+    discontinuity: DiscontinuityOutcome | None = None
 
     @property
     def eligible(self) -> bool:
@@ -593,6 +606,31 @@ def _require_exact_histories(
         require_exact(levels, f"TR history of {security_id}")
 
 
+def _discontinuity_signal(
+    security_id: str,
+    history: Mapping[int, N | MissingMonth],
+    formation_month: int,
+    outcome: DiscontinuityOutcome,
+) -> SignalResult[N]:
+    """The D79 (a) exclusion result: the history test is still run and fully kept (P-W4).
+
+    The primary code is the discontinuity (D81: evaluated before the history tests): reason
+    ``unknown`` with detail ``PRICE_DISCONTINUITY_UNVERIFIED``; the history failure, if any, stays
+    published through ``missing_month_ends`` / ``invalid_return_months`` / ``valid_return_count``.
+    """
+    history_result = compute_signal(security_id, history, formation_month)
+    return replace(
+        history_result,
+        status=SignalStatus.EXCLUDED,
+        signal=None,
+        identity_ratio=None,
+        window_returns=None,
+        reason=MissingReason.UNKNOWN,
+        detail=ExclusionDetail.PRICE_DISCONTINUITY_UNVERIFIED,
+        discontinuity=outcome,
+    )
+
+
 def form_momentum_portfolio(
     histories: Mapping[str, Mapping[int, Fraction | MissingMonth]],
     universe_ids: Iterable[str],
@@ -600,6 +638,7 @@ def form_momentum_portfolio(
     *,
     gate: Wp8Gate | None = None,
     synthetic: bool = False,
+    discontinuity: Mapping[str, DiscontinuityOutcome] | None = None,
 ) -> MomentumFormation:
     """Signals, ranking, legs and weights for the portfolio held in ``formation_month + 1``.
 
@@ -617,6 +656,12 @@ def form_momentum_portfolio(
       and their histories are not read) and raise ``fraction_excluded``; its calibration spec hash
       is recorded. ``{}`` is not a gate. The ONLY other way is ``synthetic=True`` (synthetic tests
       and fixtures; recorded in ``rebalance.wp8_screens_applied``).
+    * D79 (a) / D81: ``discontinuity`` holds the :class:`DiscontinuityOutcome` of every unscreened
+      name the price-discontinuity rule flagged (built with
+      :mod:`aiquant.factors.discontinuity`). Such a name is excluded at the signal stage BEFORE the
+      history tests: no signal, reason ``unknown``, detail ``PRICE_DISCONTINUITY_UNVERIFIED``, the
+      history test still run so every failure stays listed. A pre-excluded (WP8) name is never
+      evaluated.
     * The 100/20 minimum applies to the per-factor eligible count N (the names ranked, D59 U10).
 
     The formation date is the last NYSE session of ``formation_month``; no information after it is
@@ -625,8 +670,8 @@ def form_momentum_portfolio(
     Raises:
         CalendarBoundsError: the formation month is outside the NYSE calendar bounds.
         FactorError: ``EXACT_PATH_REQUIRED``, ``WP8_GATE_REQUIRED``, ``WP8_GATE_DATE_MISMATCH``,
-            ``WP8_GATE_UNIVERSE_MISMATCH``, ``SCHEMA_ERROR`` (months, ids),
-            ``MIXED_NUMBER_TYPES``; see :func:`compute_universe_signals` and
+            ``WP8_GATE_UNIVERSE_MISMATCH``, ``SCHEMA_ERROR`` (months, ids, discontinuity
+            exclusions), ``MIXED_NUMBER_TYPES``; see :func:`compute_universe_signals` and
             :func:`aiquant.factors.portfolios.form_rebalance`.
         SignalIdentityError: the product form and the TR ratio disagree.
         TypeError: a level that is neither ``Fraction`` nor ``float``.
@@ -640,10 +685,19 @@ def form_momentum_portfolio(
         resolved.require_universe(ids)
         records = resolved.pre_exclusions
     unscreened = [name for name in ids if name not in records]
+    excluded = validated_exclusions(discontinuity, unscreened)
+    tested = [name for name in unscreened if name not in excluded]
     _require_exact_histories(histories, unscreened, formation_month)
-    signals = compute_universe_signals(histories, unscreened, formation_month)
+    signals = [
+        *compute_universe_signals(histories, tested, formation_month),
+        *(
+            _discontinuity_signal(name, histories.get(name, {}), formation_month, excluded[name])
+            for name in sorted(excluded)
+        ),
+    ]
+    ordered = tuple(sorted(signals, key=lambda result: result.security_id))
     eligible: dict[str, Fraction] = {}
-    for result in signals:
+    for result in ordered:
         if result.signal is not None:
             eligible[result.security_id] = result.signal
     rebalance = form_rebalance(
@@ -658,7 +712,7 @@ def form_momentum_portfolio(
         formation_session=session,
         holding_month=formation_month + 1,
         validity_rule=ValidityRule.ALL_11_RETURNS_VALID,
-        signals=signals,
+        signals=ordered,
         screen_exclusions=tuple(ScreenExclusion(name, records[name]) for name in sorted(records)),
         rebalance=rebalance,
     )
