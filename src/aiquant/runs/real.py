@@ -34,7 +34,12 @@ from aiquant.equity.security_types import SecProfile, classify_security_type
 from aiquant.registry.sqlite_events import Registry
 from aiquant.runs.errors import InvariantViolationError, RunnerError
 from aiquant.runs.results import Phase1Result
-from aiquant.runs.world import RunnerWorld, accepted_splits_by_name, first_row_dates
+from aiquant.runs.world import (
+    RunnerWorld,
+    accepted_split_events_by_name,
+    accepted_splits_by_name,
+    first_row_dates,
+)
 from aiquant.storage.catalog import resolve_run
 from aiquant.storage.snapshot import SnapshotStore, sha256_file
 
@@ -269,6 +274,7 @@ def build_real_world(
         export_last_date=last_date,
         first_row_date=first_row_dates(bars),
         accepted_splits=accepted_splits_by_name(detection, name_of),
+        accepted_split_events=accepted_split_events_by_name(detection, name_of),
     )
     return world, facts
 

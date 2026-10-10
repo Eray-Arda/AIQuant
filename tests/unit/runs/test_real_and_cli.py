@@ -445,7 +445,7 @@ def test_cli_writes_reports_twice_with_identical_hashes(
     header = report_one["header"]
     assert header["run_kind"] == "real_data"
     assert header["release_ids"] == {t: f"{t}@v1-aaaa" for t in TABLES}
-    assert header["calibration_spec"]["status"] == "FROZEN_v1"
+    assert header["calibration_spec"]["status"] == "FROZEN_v2"
     assert header["calibration_spec"]["sha256"] == header["calibration_spec_sha256"]
     head = subprocess.run(  # noqa: S603  (constant argument vector, no shell)
         ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],  # noqa: S607
@@ -471,10 +471,10 @@ def test_cli_writes_reports_twice_with_identical_hashes(
 def test_cli_refuses_a_spec_that_is_not_frozen(tiny: dict[str, Path], tmp_path: Path) -> None:
     draft = tmp_path / "draft.yaml"
     draft.write_text(
-        SPEC_PATH.read_text("utf-8").replace('value: "FROZEN_v1"', 'value: "DRAFT"'), "utf-8"
+        SPEC_PATH.read_text("utf-8").replace('value: "FROZEN_v2"', 'value: "DRAFT"'), "utf-8"
     )
     args = _args(tiny, tmp_path)
     args[args.index("--spec") + 1] = str(draft)
-    with pytest.raises(Exception, match=r"not frozen|FROZEN_v1"):
+    with pytest.raises(Exception, match=r"not frozen|FROZEN_v2"):
         counts_cli.main(args)
     assert not (tmp_path / "out").exists()  # a refused run writes nothing

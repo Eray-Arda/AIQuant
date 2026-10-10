@@ -530,7 +530,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--detail-dir", type=Path, default=Path("data/reports/wp8"))
     args = parser.parse_args(argv)
 
-    # D66: a real-data run is refused before any data is touched unless the spec is FROZEN_v1
+    # D66, D79/D81: a real-data run is refused before any data is touched unless the spec is
+    # FROZEN_v2
     spec = load_frozen_calibration_spec(args.spec)
     version = args.version or _latest_common_version(args.normalized_root)
     paths: dict[str, Path] = {}

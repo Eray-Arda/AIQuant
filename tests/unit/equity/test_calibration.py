@@ -1,4 +1,4 @@
-"""calibration_spec v1: format rules, every numeric leaf has a source, the hash is stable."""
+"""calibration_spec v2: format rules, every numeric leaf has a source, the hash is stable."""
 
 from __future__ import annotations
 
@@ -243,19 +243,20 @@ def test_minimal_document_is_valid() -> None:
     assert parse_calibration_spec(MINIMAL).value("terminal_events.a") == ["1.0", "0.7"]
 
 
-# ------------------------------------------------------------------------------ D66 freeze
-#: Canonical SHA-256 of the frozen v1 spec. Any change to the spec changes it: that needs a NEW
+# ------------------------------------------------------------------------------ D66/D79 freeze
+#: Canonical SHA-256 of the frozen v2 spec. Any change to the spec changes it: that needs a NEW
 #: spec version and a written reason (D66), never an edit of this constant to make a test pass.
-FROZEN_V1_SHA256 = "3b5a3385b921e9b6159b880700d57f0a5b7dc477774dfdb74771a788484176a5"
+#: v1 was frozen by D66; D79/D81 added the price-discontinuity ratio 10 and its readings (v2).
+FROZEN_V2_SHA256 = "edd299110667d446383824bbe3f6aa76f94522e9d549cc14f583ccfbab43cfba"
 
 
-def test_the_real_spec_is_frozen_v1_and_its_hash_is_pinned() -> None:
+def test_the_real_spec_is_frozen_v2_and_its_hash_is_pinned() -> None:
     spec = load_calibration_spec(SPEC)
-    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v1"
+    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v2"
     status_node = spec.tree["metadata"]["status"]
     assert "D66" in status_node["source"]
-    assert spec.value("metadata.spec_version") == 1
-    assert spec.sha256 == FROZEN_V1_SHA256
+    assert spec.value("metadata.spec_version") == 2
+    assert spec.sha256 == FROZEN_V2_SHA256
 
 
 def test_load_frozen_accepts_the_real_spec() -> None:
@@ -269,7 +270,7 @@ def draft_spec(tmp_path: Path, status: str | None) -> Path:
     if status is None:
         edited = text.replace("  status:\n", "  status_renamed:\n")
     else:
-        edited = text.replace('value: "FROZEN_v1"', f"value: {status}")
+        edited = text.replace('value: "FROZEN_v2"', f"value: {status}")
     assert edited != text
     path = tmp_path / "draft.yaml"
     path.write_text(edited, encoding="utf-8")
@@ -280,17 +281,17 @@ def draft_spec(tmp_path: Path, status: str | None) -> Path:
     "status",
     [
         '"v1_candidate_pending_user_signoff"',
-        '"FROZEN_v2"',
-        '"frozen_v1"',
-        '"FROZEN_v1 "',
-        "1",
+        '"FROZEN_v1"',
+        '"frozen_v2"',
+        '"FROZEN_v2 "',
+        "2",
         "true",
     ],
 )
-def test_a_spec_that_is_not_frozen_v1_is_refused_for_real_data(tmp_path: Path, status: str) -> None:
+def test_a_spec_that_is_not_frozen_v2_is_refused_for_real_data(tmp_path: Path, status: str) -> None:
     path = draft_spec(tmp_path, status)
     assert load_calibration_spec(path).sha256  # a draft still loads (tests, drafting)
-    with pytest.raises(CalibrationSpecNotFrozenError, match="FROZEN_v1"):
+    with pytest.raises(CalibrationSpecNotFrozenError, match="FROZEN_v2"):
         load_frozen_calibration_spec(path)
     with pytest.raises(CalibrationSpecNotFrozenError):
         require_frozen(load_calibration_spec(path))

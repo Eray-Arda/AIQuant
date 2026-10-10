@@ -41,6 +41,7 @@ from aiquant.runs.errors import RunnerError
 from aiquant.runs.world import (
     DeclaredSplit,
     RunnerWorld,
+    accepted_split_events_by_name,
     accepted_splits_by_name,
     declared_split_detection,
     first_row_dates,
@@ -103,21 +104,37 @@ def _date(text: object) -> date:
 def load_fixture_inputs(directory: Path) -> FixtureInputs:
     """Parse ``00_inputs.yaml`` and ``bars.csv`` of a runner fixture directory.
 
+    The runner fixture declares a security type and a financial class per security and its split
+    events under ``split_events_expected``; the D79 fixture declares ``ordinary_common`` for all
+    securities once (``security_type.all`` / ``financial_class``) and its events under
+    ``split_events_accepted``, with the decision dates at the top level. Both schemas load here:
+    a missing ``security_type`` means ``ordinary_common`` and a missing financial class means none.
+
     Raises:
-        RunnerError: an unknown security type or financial class, a split that is not accepted.
+        RunnerError: an unknown security type or financial class, a split that is not accepted, no
+            split event list or no decision dates.
     """
     loaded: Any = yaml.safe_load((directory / "00_inputs.yaml").read_text(encoding="utf-8"))
     securities: list[FixtureSecurity] = []
+    # the D79 fixture writes its one declared type as "ordinary_common (declared; ...)": the
+    # type code is the first token
+    declared_type = str(loaded.get("security_type", {}).get("all", "ordinary_common")).split()[0]
+    declared_class = loaded.get("security_type", {}).get("financial_class")
+    if declared_class == "none":
+        declared_class = None
     for entry in loaded["securities"]:
-        security_type = str(entry["security_type"])
-        financial = entry["financial_class"]
+        security_type = str(entry.get("security_type", declared_type))
+        financial = entry.get("financial_class", declared_class)
         if security_type not in _TYPE_CODES:
             raise RunnerError(f"{entry['id']}: unknown declared security type {security_type!r}")
         if financial not in _FINANCIAL:
             raise RunnerError(f"{entry['id']}: unknown declared financial class {financial!r}")
         securities.append(FixtureSecurity(str(entry["id"]), security_type, financial))
+    events = loaded.get("split_events_expected", loaded.get("split_events_accepted"))
+    if events is None:
+        raise RunnerError(f"{directory}: no declared split event list (00_inputs.yaml)")
     splits: list[DeclaredSplit] = []
-    for event in loaded["split_events_expected"]:
+    for event in events:
         if event["status"] != "accepted":
             raise RunnerError(f"{event['id']}: only accepted declared splits are injected")
         splits.append(
@@ -134,7 +151,12 @@ def load_fixture_inputs(directory: Path) -> FixtureInputs:
                 kind=str(event["kind"]),
             )
         )
-    dates = tuple(_date(item["decision_date"]) for item in loaded["calendar"]["decision_dates"])
+    decision_entries = loaded.get("calendar", {}).get("decision_dates")
+    if decision_entries is None:
+        decision_entries = loaded.get("decision_dates")
+    if decision_entries is None:
+        raise RunnerError(f"{directory}: no decision dates in 00_inputs.yaml")
+    dates = tuple(_date(item["decision_date"]) for item in decision_entries)
     bars: list[BarRecord] = []
     with (directory / "bars.csv").open(encoding="utf-8", newline="") as handle:
         for row in csv.DictReader(handle):
@@ -245,4 +267,5 @@ def synthetic_world(inputs: FixtureInputs, bars: Sequence[BarRecord] | None = No
         export_last_date=max(b.session for b in rows),
         first_row_date=first_row_dates(frame),
         accepted_splits=accepted_splits_by_name(detection, name_of),
+        accepted_split_events=accepted_split_events_by_name(detection, name_of),
     )

@@ -3,16 +3,29 @@
 from __future__ import annotations
 
 from datetime import date
+from fractions import Fraction
 
 import polars as pl
+import pytest
 
+from aiquant.factors.discontinuity import (
+    HOLDING_FLAG_CODE,
+    DiscontinuityReadings,
+    FlaggedSeries,
+    UsableClose,
+    flagged_series,
+)
 from aiquant.factors.months import month_ordinal
+from aiquant.factors.portfolios import LegName
+from aiquant.runs.errors import InvariantViolationError
 from aiquant.runs.holding import (
     STATUS_BEYOND_DATA,
     STATUS_COUNTED,
     STATUS_UNAVAILABLE_REBALANCE,
     BarIndex,
+    HoldingDiscontinuity,
     HoldingMonthEvents,
+    classify_holding_discontinuity,
     classify_holding_month,
     no_valid_formation_close,
 )
@@ -140,3 +153,120 @@ def test_no_valid_formation_close_counts_unusable_and_non_positive_closes() -> N
         "ZERO",
     )
     assert no_valid_formation_close([], d, index) == ()
+
+
+# ------------------------------------------------------------------ D79 (b) holding flag
+def d79_series(rows: list[tuple[str, str]]) -> dict[str, FlaggedSeries]:
+    """A flagged-pair cache from ``(session, dollars)`` rows of one security (D79 (b))."""
+    return {
+        "HELD": flagged_series(
+            tuple(UsableClose(date.fromisoformat(s), Fraction(v)) for s, v in rows)
+        )
+    }
+
+
+def test_a_leg_name_with_a_holding_pair_is_flagged_and_keeps_all_counts() -> None:
+    """D1 HLD_WIN: the x10 pair on 2024-02-13 flags the winner and the month (D79 (b))."""
+    closes = d79_series(
+        [
+            ("2024-01-31", "176.00"),
+            ("2024-02-12", "181.00"),
+            ("2024-02-13", "1810.00"),
+            ("2024-02-29", "1810.00"),
+        ]
+    )
+    result = classify_holding_discontinuity(
+        {"HELD": LegName.WINNER},
+        date(2024, 1, 31),
+        FEB,
+        FEB_END,
+        closes,
+        {},
+        DiscontinuityReadings(),
+    )
+    assert result.status == STATUS_COUNTED
+    assert result.month_flag == HOLDING_FLAG_CODE
+    assert result.flagged is True
+    assert result.flags is not None
+    assert [record.security_id for record in result.flags] == ["HELD"]
+    assert result.flags[0].leg == "winner"
+    assert result.flags[0].first_pair.session == date(2024, 2, 13)
+    assert result.flags[0].first_pair.ratio == 10
+    assert result.non_leg_flags == ()
+
+
+def test_a_middle_name_is_listed_and_never_flagged() -> None:
+    closes = d79_series(
+        [
+            ("2024-01-31", "195.00"),
+            ("2024-02-13", "195.00"),
+            ("2024-02-14", "19.50"),
+            ("2024-02-29", "19.50"),
+        ]
+    )
+    result = classify_holding_discontinuity(
+        {"HELD": LegName.MIDDLE},
+        date(2024, 1, 31),
+        FEB,
+        FEB_END,
+        closes,
+        {},
+        DiscontinuityReadings(),
+    )
+    assert result.month_flag is None
+    assert result.flags == ()
+    assert result.non_leg_flags is not None
+    assert [record.security_id for record in result.non_leg_flags] == ["HELD"]
+
+
+def test_a_pair_ending_on_the_formation_session_or_after_the_month_end_never_flags() -> None:
+    """The window is (d, M(t)] with both closes inside [d, M(t)] (R9)."""
+    on_d = d79_series([("2024-01-30", "20.00"), ("2024-01-31", "200.00"), ("2024-02-29", "200.00")])
+    after = d79_series([("2024-01-31", "20.00"), ("2024-02-29", "20.00"), ("2024-03-01", "200.00")])
+    for closes in (on_d, after):
+        result = classify_holding_discontinuity(
+            {"HELD": LegName.WINNER},
+            date(2024, 1, 31),
+            FEB,
+            date(2024, 3, 15),
+            closes,
+            {},
+            DiscontinuityReadings(),
+        )
+        assert result.month_flag is None
+        assert result.flags == ()
+        assert result.non_leg_flags == ()
+
+
+def test_a_holding_month_beyond_the_data_is_not_computable_never_false() -> None:
+    result = classify_holding_discontinuity(
+        {"HELD": LegName.WINNER},
+        date(2024, 1, 31),
+        FEB,
+        date(2024, 2, 28),
+        {},
+        {},
+        DiscontinuityReadings(),
+    )
+    assert result == HoldingDiscontinuity(STATUS_BEYOND_DATA, None, None, None)
+    assert result.flagged is False
+
+
+def test_a_position_mapping_of_another_type_is_refused() -> None:
+    with pytest.raises(InvariantViolationError, match="must be a LegName"):
+        classify_holding_discontinuity(
+            {"HELD": "winner"},  # type: ignore[dict-item]
+            date(2024, 1, 31),
+            FEB,
+            FEB_END,
+            d79_series([("2024-01-31", "20.00"), ("2024-02-29", "20.00")]),
+            {},
+            DiscontinuityReadings(),
+        )
+
+
+def test_an_unavailable_rebalance_has_no_holding_flags() -> None:
+    result = classify_holding_discontinuity(
+        None, date(2024, 1, 31), FEB, FEB_END, {}, {}, DiscontinuityReadings()
+    )
+    assert result == HoldingDiscontinuity(STATUS_UNAVAILABLE_REBALANCE, None, (), ())

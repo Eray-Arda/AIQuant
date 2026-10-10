@@ -12,25 +12,46 @@
   (status ``unavailable_rebalance``, counts 0 are a fact there).
 * :func:`no_valid_formation_close` (D75 (2), WP9 U4, oracle U-R12): ranked names whose formation
   close is not a usable positive close; the runner must count it.
+* :func:`classify_holding_discontinuity` (D79 (b), D81): of the LEG names of an AVAILABLE
+  rebalance, the names with an unexplained flagged pair whose later session lies in
+  ``(d, M(t)]`` (both closes inside ``[d, M(t)]``) are flagged ``price_discontinuity_in_holding``
+  and the month carries the flag. The computed return is untouched (D79 (b): it is KEPT; the
+  return itself is phase 2). A ranked middle name with such a pair is listed and never flagged; a
+  name the factor excluded at formation is not held and is not re-listed.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import date
+from fractions import Fraction
 
 import polars as pl
 
 from aiquant.calendar.nyse import CalendarBoundsError
+from aiquant.factors.discontinuity import (
+    HOLDING_FLAG_CODE,
+    AcceptedSplit,
+    DiscontinuityReadings,
+    FlaggedSeries,
+    WindowEdge,
+    evaluate_window,
+)
 from aiquant.factors.months import month_end_session
+from aiquant.factors.portfolios import LegName
+from aiquant.runs.errors import InvariantViolationError
 
 __all__ = [
     "STATUS_BEYOND_DATA",
     "STATUS_COUNTED",
     "STATUS_UNAVAILABLE_REBALANCE",
     "BarIndex",
+    "HoldingDiscontinuity",
+    "HoldingFlagRecord",
     "HoldingMonthEvents",
+    "HoldingPairRecord",
+    "classify_holding_discontinuity",
     "classify_holding_month",
     "no_valid_formation_close",
 ]
@@ -188,3 +209,148 @@ def no_valid_formation_close(
     """Ranked names without a usable positive close on the formation session (U-R12, D75 (2))."""
     positive = index.positive_close_names_on(decision_date)
     return tuple(sorted(name for name in set(ranked_names) if name not in positive))
+
+
+# ---------------------------------------------------------------------------------------------
+# D79 (b): the holding-month flag (no return is computed or kept here)
+# ---------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class HoldingPairRecord:
+    """One published holding-month pair of the D79 (b) rule (exact ratio, no price level)."""
+
+    prev_session: date
+    session: date
+    ratio: Fraction
+    adjacent_sessions: bool
+
+
+@dataclass(frozen=True)
+class HoldingFlagRecord:
+    """The flagged pairs of ONE name of a factor-month (a leg name, or a non-leg listing)."""
+
+    security_id: str
+    #: The ranking leg of the name at this decision (``winner``/``loser`` for a leg name,
+    #: ``middle`` for a listed non-leg name; the caller supplies the ranking's own label).
+    leg: str
+    #: The unexplained pairs of the holding window, ascending (never empty).
+    pairs: tuple[HoldingPairRecord, ...]
+
+    @property
+    def first_pair(self) -> HoldingPairRecord:
+        """The first (earliest) unexplained pair."""
+        return self.pairs[0]
+
+
+@dataclass(frozen=True)
+class HoldingDiscontinuity:
+    """The D79 (b) flag of one factor-month and its name-level detail.
+
+    ``status`` is ``counted`` (the holding month is complete in the data), ``unavailable_rebalance``
+    (no legs exist: the empty lists are a fact) or ``holding_month_beyond_data`` (not computable:
+    ``flags`` and ``non_leg_flags`` are ``None``, never an empty list, and ``month_flag`` is
+    ``None`` for an unknown outcome, not for "no flag"). Never 0 or False for a missing value.
+    """
+
+    status: str
+    #: ``price_discontinuity_in_holding`` when at least one leg name is flagged (the month flag);
+    #: ``None`` otherwise (and for an unknown outcome).
+    month_flag: str | None
+    #: The flagged LEG names in ranking order; ``None`` when the outcome is not computable.
+    flags: tuple[HoldingFlagRecord, ...] | None
+    #: Ranked non-leg (middle) names with unexplained pairs, in ranking order; never flagged.
+    non_leg_flags: tuple[HoldingFlagRecord, ...] | None
+
+    @property
+    def flagged(self) -> bool:
+        """True iff the month carries the flag."""
+        return self.month_flag is not None
+
+
+def _holding_window_readings(readings: DiscontinuityReadings) -> DiscontinuityReadings:
+    """The D79 (b) window always requires BOTH closes inside ``[d, M(t)]`` (D81; R9)."""
+    return replace(readings, edge=WindowEdge.BOTH_CLOSES)
+
+
+def classify_holding_discontinuity(
+    positions: Mapping[str, LegName] | None,
+    decision_date: date,
+    holding_month: int,
+    export_last_date: date,
+    closes: Mapping[str, FlaggedSeries],
+    splits: Mapping[str, Sequence[AcceptedSplit]],
+    readings: DiscontinuityReadings,
+) -> HoldingDiscontinuity:
+    """Flag the leg names with an unexplained pair in the holding window (D79 (b), D81).
+
+    Args:
+        positions: the ranking of the rebalance (name -> leg, in ranking order) for an AVAILABLE
+            rebalance, or ``None`` for an unavailable one (no legs exist). Every name is
+            evaluated; the leg names (winner/loser, long/short) are the only ones that can be
+            flagged, the middle names are listed with their pairs, both in ranking order.
+        decision_date: the formation session ``d``; the holding window is ``[d, M(t)]`` and a pair
+            counts only when its later session is strictly after ``d`` (a pair ending on ``d`` has
+            its earlier close before ``d`` and is outside a both-closes window).
+        holding_month: the ordinal of month ``t`` (``formation month + 1``).
+        export_last_date: the last date of the data.
+        closes: the flagged-pair series by name, built once over the data (the evaluation
+            looks up only its own window, so a later pair is never read).
+        splits: accepted split events by name (the explanation, D81).
+        readings: the run's readings; the pairs (GP) and the split readings apply, the window edge
+            is always ``both`` (R9).
+
+    Raises:
+        FactorError: ``SCHEMA_ERROR`` for a bad series or reading (propagated from the rule).
+    """
+    if positions is None:
+        return HoldingDiscontinuity(STATUS_UNAVAILABLE_REBALANCE, None, (), ())
+    try:
+        holding_end = month_end_session(holding_month)
+    except CalendarBoundsError:
+        return HoldingDiscontinuity(STATUS_BEYOND_DATA, None, None, None)
+    if holding_end > export_last_date:
+        return HoldingDiscontinuity(STATUS_BEYOND_DATA, None, None, None)
+    window_readings = _holding_window_readings(readings)
+    empty = FlaggedSeries(pairs=())
+    flags: list[HoldingFlagRecord] = []
+    non_leg: list[HoldingFlagRecord] = []
+    # the caller supplies the positions in ranking order (the published order of the lists)
+    for name in positions:
+        leg = positions[name]
+        if not isinstance(leg, LegName):
+            raise InvariantViolationError(
+                f"{name}: the position leg must be a LegName, got {leg!r}"
+            )
+        outcome = evaluate_window(
+            name,
+            closes.get(name, empty),
+            window_first_session=decision_date,
+            window_last_session=holding_end,
+            as_of=holding_end,
+            readings=window_readings,
+            splits=splits.get(name, ()),
+        )
+        if not outcome.flagged:
+            continue
+        record = HoldingFlagRecord(
+            security_id=name,
+            leg=leg.value,
+            pairs=tuple(
+                HoldingPairRecord(
+                    prev_session=pair.prev_session,
+                    session=pair.session,
+                    ratio=pair.ratio,
+                    adjacent_sessions=pair.adjacent_sessions,
+                )
+                for pair in outcome.unexplained_pairs
+            ),
+        )
+        if leg is LegName.MIDDLE:
+            non_leg.append(record)
+        else:
+            flags.append(record)
+    return HoldingDiscontinuity(
+        status=STATUS_COUNTED,
+        month_flag=HOLDING_FLAG_CODE if flags else None,
+        flags=tuple(flags),
+        non_leg_flags=tuple(non_leg),
+    )
