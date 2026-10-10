@@ -1,5 +1,5 @@
-# AI Quant Phase 0A. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts
+# AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts crypto-acquire crypto-audit crypto-baselines gate-b
 
 check: lint format-check typecheck oracles test
 
@@ -108,6 +108,20 @@ acquire-simfin:
 # publishes the normalized tables as WP1 releases. Run it twice: the report hashes must not change.
 audit:
 	uv run python -m aiquant.audit.acquisition_audit --manifest reports/wp4/source_manifest.json $(AUDIT_ARGS)
+
+# Phase 0B stubs (plan_phase0b section 8): each becomes real in its work package, with a recipe
+# documenting the exact command like `runner-counts`. They exit 2 and never fake success.
+crypto-acquire:
+	@echo "not implemented yet: PB1 (Binance USD-M acquisition: BTC/ETH slice first, archive enumeration, checksum-verified download, source-by-instrument matrix)"; exit 2
+
+crypto-audit:
+	@echo "not implemented yet: PB2 (instrument master, symbol-family classification, frozen starter eligibility ledger, universe audit)"; exit 2
+
+crypto-baselines:
+	@echo "not implemented yet: PB5 (three fixed crypto baselines, venue benchmark, baseline report)"; exit 2
+
+gate-b:
+	@echo "not implemented yet: PB6 (signed Gate B record and the LTW limitation note)"; exit 2
 
 # The targets below are deliberate stubs: they exit 2 and never fake success.
 acquire:
