@@ -1,8 +1,8 @@
 # WP11 stage-1 conventions: value, profitability and investment (mapping and June formation)
 
-Status: **PROPOSED (stage 1)** — written before any factor code, fixture or test exists. Every policy value
-proposed here is marked **"PROPOSED — controller freeze required"**. Nothing in this file is decided policy:
-fixed items cite [G] or an existing frozen decision; proposals wait for the controller. Companion artifacts:
+Status: **FROZEN (stage 1, D97, 2026-10-11)** — the PROPOSED register P11-1..14 and the escalations
+U11-1..10 were resolved by the controller in decision row D97; where a "PROPOSED" marker below and D97
+disagree, **D97 governs**. Fixed items cite [G] or an existing frozen decision. Companion artifacts:
 `specs/factor_mapping_sheet.csv` (the machine-readable sheet, [G p.11] "Create a mapping sheet containing the
 economic concept, vendor field, units, consolidation basis, fiscal period, publication rule, preferred-equity
 treatment and missing-value policy") and `specs/wp11_design.md` (the stage-2/3 implementation plan).
