@@ -216,8 +216,8 @@ decision:
     value: "only_completed_and_available_observations_enter_the_feature_graph"
     source: "[G p.17]"
   funding_settlement_mark_bar:
-    value: "close_of_the_23_00_24_00_hourly_mark_bar"
-    source: "D86; [G p.17]"
+    value: "open_of_the_hourly_mark_bar_whose_open_time_equals_the_funding_settlement_time_floored_to_the_hour"
+    source: "D98 (supersedes the D86 close-of-previous-bar reading: 14/93 exact matches against the venue vs 75/93 and 77/93 for this convention); PB1 slice evidence (commit 216ab00); [G p.17]"
 
 eligibility:
   min_observed_days:
@@ -332,8 +332,8 @@ accounting:
     value: "positive_f_means_longs_pay"
     source: "[G p.17]"
   settlement_mark_definition:
-    value: "mark_price_of_the_settlement_instant"
-    source: "[G p.17]"
+    value: "venue_published_mark_at_settlement; from_markPriceKlines_that_is_the_OPEN_of_the_hourly_bar_starting_at_the_settlement_instant"
+    source: "D98 (venue-verified convention); [G p.17]"
   funding_rate_unit_conversion:
     value: "percent_funding_rates_converted_to_decimals_exactly_once"
     source: "docs/plan_phase0b.md rule 6; [G p.33]"
