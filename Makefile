@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts crypto-acquire crypto-audit crypto-baselines gate-b
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance crypto-acquire crypto-audit crypto-baselines gate-b
 
 check: lint format-check typecheck oracles test
 
@@ -100,6 +100,19 @@ wp8-universe:
 # RUNNER_ARGS="--version v1-..." pins a release.
 runner-counts:
 	uv run python -m aiquant.runs.counts_cli $(RUNNER_ARGS)
+
+# Runner phase 2a (real data): the ACADEMIC gross close-to-close path of the same two fixed factors
+# ([G p.8, 9]: r = (P_end + D)/P_start - 1, R_high - R_low, funded = half the spread) on the newest
+# common normalized release. It runs phase 1 first (counts and distributions before any performance,
+# [G p.10]) and then writes reports/runner/performance.{json,md} (committed aggregates: per-name
+# holding returns, the three D55 recovery scenarios of a terminal exposure side by side with no
+# headline value, the cumulative series, and the D79 (b) holding flags with the return kept; the
+# header holds the release ids, the file digests, the code commit, the spec SHA-256/status, the
+# decision dates and the counts). NO cost, borrow or account number is computed here (phase 2b).
+# Run it twice: the printed SHA-256 must not change. RUNNER_ARGS=--allow-dirty records '<sha>-dirty';
+# RUNNER_ARGS="--version v1-..." pins a release.
+runner-performance:
+	uv run python -m aiquant.runs.performance_cli $(RUNNER_ARGS)
 
 # WP4: SimFin FREE-tier acquisition into data/raw (gitignored) and the registry at
 # data/registry.sqlite; writes reports/wp4/source_manifest.json and entitlement_audit.json.
