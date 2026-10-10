@@ -117,7 +117,9 @@ def test_the_pd_defaults_carry_their_frozen_label() -> None:
 def test_unresolved_items_have_no_value() -> None:
     spec = load_crypto_spec(SPEC)
     unresolved = {p for p, node in iter_parameters(spec.tree) if "unresolved" in node}
-    assert "dates.sample_start_utc" in unresolved  # [G p.35]: filled from the acquisition audit
+    assert "dates.sample_start_utc" not in unresolved  # [G p.35]: FILLED by the D105 freeze
+    assert spec.value("dates.sample_start_utc") == "2020-01-01T00:00:00.000Z"
+    assert spec.value("dates.sample_end_utc") == "2026-09-30T23:59:59.999Z"
     assert "unresolved.exact_ltw_replication" in unresolved  # E4
     assert "unresolved.fine_grained_execution_replay" in unresolved  # E5
     for path in unresolved:
@@ -215,39 +217,43 @@ def test_minimal_document_is_valid() -> None:
     assert parse_crypto_spec(MINIMAL).value("metadata.a") == 1
 
 
-# --------------------------------------------------------------- the DRAFT freeze discipline
-def test_the_real_spec_is_draft_v1_so_real_data_runs_refuse_it() -> None:
-    spec = load_crypto_spec(SPEC)
-    assert spec.value("metadata.status") == "DRAFT_v1"
+# --------------------------------------------------------------- the freeze discipline
+# The real spec was frozen FROZEN_v1 by the controller on 2026-10-11 (D105) after PB1's coverage
+# audit; the refusal paths are exercised on edited COPIES so the real file's frozen state is not
+# the thing under test here.
+def test_the_real_spec_is_frozen_v1_and_loads_for_real_data_runs() -> None:
+    spec = load_frozen_crypto_spec(SPEC)
+    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v1"
     assert spec.value("metadata.spec_version") == 1
     assert spec.value("metadata.changes_need_new_version") is True
     assert "frozen after PB1's coverage audit" in spec.value("metadata.freeze_rule")
-    assert load_crypto_spec(SPEC).sha256  # a draft still loads (tests, drafting)
-    with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v1"):
-        load_frozen_crypto_spec(SPEC)
-    with pytest.raises(CryptoSpecNotFrozenError):
-        require_frozen(spec)
+    assert require_frozen(spec) is spec
+    assert spec.sha256  # the frozen tree hashes
 
 
 def frozen_spec(tmp_path: Path, status: str | None) -> Path:
+    """A COPY of the real spec with its status replaced (None renames the key away)."""
     text = SPEC.read_text(encoding="utf-8")
     if status is None:
         edited = text.replace("  status:\n", "  status_renamed:\n")
     else:
-        edited = text.replace('value: "DRAFT_v1"', f"value: {status}")
+        edited = text.replace('value: "FROZEN_v1"', f"value: {status}")
     assert edited != text
     path = tmp_path / "frozen.yaml"
     path.write_text(edited, encoding="utf-8")
     return path
 
 
-def test_a_frozen_spec_loads_and_keeps_the_draft_hash(tmp_path: Path) -> None:
-    path = frozen_spec(tmp_path, f'"{FROZEN_STATUS}"')
-    spec = load_frozen_crypto_spec(path)
-    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v1"
-    assert require_frozen(spec) is spec
+def test_a_draft_copy_refuses_to_run(tmp_path: Path) -> None:
+    path = frozen_spec(tmp_path, '"DRAFT_v1"')
+    draft = load_crypto_spec(path)
+    assert draft.value("metadata.status") == "DRAFT_v1"
+    with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v1"):
+        load_frozen_crypto_spec(path)
+    with pytest.raises(CryptoSpecNotFrozenError):
+        require_frozen(draft)
     # flipping only the status changes the hash: the freeze is a recorded change
-    assert spec.sha256 != load_crypto_spec(SPEC).sha256
+    assert draft.sha256 != load_frozen_crypto_spec(SPEC).sha256
 
 
 @pytest.mark.parametrize(

@@ -315,7 +315,7 @@ def test_build_report_structure_and_rendering(tmp_path: Path) -> None:
     run = _fixture_run(spec, params, tmp_path)
     report = build_report(run)
     assert report["schema"] == REPORT_SCHEMA
-    assert report["header"]["spec"]["status"] == "DRAFT_v1"
+    assert report["header"]["spec"]["status"] == "FROZEN_v1"  # the controller freeze D105 (2026-10-11)
     assert report["header"]["dataset"]["decisions"] == 2
     assert report["header"]["dataset"]["membership_log_sha256"] == "cafe"
     assert report["header"]["parameters"]["eligibility.attribution_order"][0] == "archive_family"
@@ -585,11 +585,11 @@ def _build_mini_archive(root: Path) -> Path:
 
 
 def _frozen_spec_copy(root: Path) -> Path:
+    # The real spec was frozen FROZEN_v1 on 2026-10-11 (D105); the CLI tests copy it as-is.
     text = SPEC_PATH.read_text(encoding="utf-8")
-    assert text.count('value: "DRAFT_v1"') == 1
-    frozen = text.replace('value: "DRAFT_v1"', 'value: "FROZEN_v1"', 1)
+    assert text.count('value: "FROZEN_v1"') == 1
     path = root / "crypto_spec_frozen.yaml"
-    path.write_text(frozen, encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
     return path
 
 
@@ -681,11 +681,16 @@ def test_cli_requires_a_frozen_spec(tmp_path: Path) -> None:
     root = tmp_path / "world"
     root.mkdir()
     exchange_info = _build_mini_archive(root)
+    draft = tmp_path / "crypto_spec_draft.yaml"
+    draft.write_text(
+        SPEC_PATH.read_text(encoding="utf-8").replace('value: "FROZEN_v1"', 'value: "DRAFT_v1"', 1),
+        encoding="utf-8",
+    )
     with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v1"):
         main(
             [
                 "--spec",
-                str(SPEC_PATH),  # the real DRAFT spec
+                str(draft),  # a DRAFT copy is refused (the real spec is frozen, D105)
                 "--archive-root",
                 str(root / "reports" / "pb1"),
                 "--raw-root",

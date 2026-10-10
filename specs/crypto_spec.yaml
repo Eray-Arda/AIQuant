@@ -11,9 +11,10 @@
 # that are NOT frozen are {unresolved: true, source, note} and carry no value. The SHA-256 of the
 # canonical JSON of this tree is stored in every run, together with the spec path and status.
 #
-# STATUS: DRAFT_v1. Real-data pipelines must call load_frozen_crypto_spec and will refuse until the
-# status becomes FROZEN_v1, which happens after PB1's coverage audit and BEFORE any baseline number
-# is computed or viewed [G p.3, 16, 35] (plan section 9 step 4).
+# STATUS: FROZEN_v1 (D105, 2026-10-11, controller under the user's AFK mandate). Frozen after PB1's
+# coverage audit measured the dataset (all four feeds; see the dates rows) and BEFORE any baseline
+# number was computed or viewed [G p.3, 16, 35] (plan section 9 step 4). Any change needs a new
+# version and a written reason; user review pending.
 #
 # Value provenance, three classes only:
 #   * "[G p.N]"                       — a number or rule stated in the guide (verbatim);
@@ -28,9 +29,9 @@ metadata:
     source: "docs/plan_phase0b.md PB0; [G p.9]"
     note: "Version numbering is independent of specs/calibration_spec.yaml (plan section 5, D82)."
   status:
-    value: "DRAFT_v1"
-    source: "docs/plan_phase0b.md PB0 and section 9 step 1; [G p.3]"
-    note: "DRAFT until PB1's coverage audit measured the dataset; FROZEN_v1 is required by every real-data run."
+    value: "FROZEN_v1"
+    source: "docs/plan_phase0b.md section 9 step 4; [G p.3, 16, 35]"
+    note: "FROZEN_v1 by the controller under the user's AFK mandate 2026-10-11 (D105), after PB1's coverage audit measured the dataset (see the dates rows: global klines 2020-01-01..2026-09-30) and before any baseline number is viewed; every real-data run requires this exact status; user review pending."
   guide_edition:
     value: "AI Quant Phase 0A to Phase 1 Implementation Guide v1.0, 4 October 2026, 39 pp."
     source: "docs/plan_phase0b.md context; [G p.37]"
@@ -817,17 +818,17 @@ missing_data:
 
 dates:
   sample_start_utc:
-    unresolved: true
-    source: "[G p.35]"
-    note: "Dataset dates cannot be resolved from a manifest alone; filled from PB1's acquisition audit before preregistration (plan section 9 step 4)."
+    value: "2020-01-01T00:00:00.000Z"
+    source: "PB1 coverage matrix (binance-um-klines, 1,051 symbol directories; D105)"
+    note: "The GLOBAL first bar open across the measured um_klines archive; per-instrument starts vary (the instrument master records each first bar as observed history, not the listing date)."
   sample_end_utc:
-    unresolved: true
-    source: "[G p.35]"
-    note: "Filled from PB1's acquisition audit; the incomplete archive month is covered by daily files [G p.13]."
+    value: "2026-09-30T23:59:59.999Z"
+    source: "PB1 coverage matrix; D105"
+    note: "The last CLOSE across the measured monthly klines; the completed sample ends 2026-09-30; the incomplete October month is covered by daily-archive files and the REST funding path [G p.13]."
   coverage_summary_dates:
-    unresolved: true
-    source: "[G p.13]"
-    note: "The source-by-instrument matrix (first/last bar per feed) is the measured output that fills this."
+    value: "klines_2020-01-01..2026-09-30_1051_symbols_24411_monthly_files_17400079_rows; one file refused (a dated delivery-contract OHLC inconsistency, logged with its snapshot id); mark and funding coverage per instrument in the PB1 source-by-instrument matrix"
+    source: "PB1 coverage matrix; D105"
+    note: "Coverage is a MEASURED output [G p.13]; per-instrument firsts/lasts are in the matrix and the PB2 universe audit."
   crypto_split_partition:
     unresolved: true
     source: "docs/status.md section 5.4; [G p.21]"
