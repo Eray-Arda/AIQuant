@@ -576,6 +576,11 @@ class EligibilityRecord:
     metadata: MetadataVerdict
     coverage: CoverageFlags
     pd7: Pd7Classification
+    #: The two-tier metadata source of the instrument (``current_exchange_info`` or
+    #: ``archive_derived``): an archive-derived instrument is a delisted contract whose identity
+    #: comes from archive evidence, so it is retained instead of being excluded as a survivor
+    #: ([G p.14] "do not exclude an instrument retrospectively if it later failed").
+    metadata_source: str
     lagged_liquidity_rank: int | None
     eligible: bool
     primary_reason: str | None
@@ -694,8 +699,17 @@ class DecisionLedger:
     suspension_reason: str | None
     turnover: Turnover | None
     entry_stops: tuple[EntryStop, ...]
+    #: The eligible set partitioned by the two-tier metadata source (current vs archive-derived).
+    eligible_by_metadata_source: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        split_union = tuple(
+            sorted(iid for ids in self.eligible_by_metadata_source.values() for iid in ids)
+        )
+        if split_union != self.eligible_ids:
+            raise EligibilityInputError(
+                "the eligible split by metadata source must partition the eligible set"
+            )
         if self.decision_utc.tzinfo is None:
             raise EligibilityInputError("the decision instant must be timezone-aware")
         if self.decision_utc != decision_midnight_utc(self.decision_day):
@@ -884,6 +898,11 @@ class EligibilityEngine:
                 )
             )
         eligible = tuple(r.instrument_id for r in final if r.eligible)
+        split: dict[str, list[str]] = {}
+        for record in final:
+            if record.eligible:
+                split.setdefault(record.metadata_source, []).append(record.instrument_id)
+        eligible_by_metadata_source = {key: tuple(value) for key, value in sorted(split.items())}
         by_primary: dict[str, int] = {}
         incidence: dict[str, int] = {}
         for record in final:
@@ -929,6 +948,7 @@ class EligibilityEngine:
             excluded_notional=excluded_notional,
             excluded_notional_contributions=contributions,
             order_sensitive=order_sensitive,
+            eligible_by_metadata_source=eligible_by_metadata_source,
             trend_signal_skipped_ids=trend_skips,
             xsmom_signal_skipped_ids=xsmom_skips,
             benchmark_status="suspended" if suspended else "active",
@@ -990,6 +1010,7 @@ class EligibilityEngine:
         if record.pd7 is None:
             raise EligibilityInputError(f"{record.instrument_id}: a PD7 classification is required")
         failing_tuple = tuple(failing)
+        metadata_source = str(record.metadata_confidence.source)
         return EligibilityRecord(
             instrument_id=record.instrument_id,
             symbol=record.symbol,
@@ -1000,6 +1021,7 @@ class EligibilityEngine:
             metadata=verdict,
             coverage=spec.coverage,
             pd7=record.pd7,
+            metadata_source=metadata_source,
             lagged_liquidity_rank=None,
             eligible=not failing_tuple,
             primary_reason=failing_tuple[0] if failing_tuple else None,
@@ -1043,6 +1065,7 @@ def _replace_outcome(
         metadata=record.metadata,
         coverage=record.coverage,
         pd7=record.pd7,
+        metadata_source=record.metadata_source,
         lagged_liquidity_rank=rank,
         eligible=False,
         primary_reason=failing[0],

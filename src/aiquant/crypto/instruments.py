@@ -31,7 +31,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from fnmatch import fnmatchcase
@@ -42,25 +42,32 @@ __all__ = [
     "ARCHIVE_SETTLED_ARTIFACT",
     "DATED_DELIVERY_RE",
     "DEFAULT_QUOTE_ASSETS",
+    "DERIVED_DEFAULTS_UNAVAILABLE",
+    "DERIVED_SPECS_BASIS",
     "LEVERAGED_TOKEN_EXEMPTION_PREFIX",
     "NOT_PERPETUAL_DATED_DELIVERY",
     "PERPETUAL_CONTRACT_TYPE",
     "VENUE",
     "ArchiveFamily",
+    "DerivedSpecDefaults",
     "FamilyClassification",
     "InstrumentError",
     "InstrumentRecord",
     "MetadataConfidence",
+    "MetadataSource",
     "MetadataVerdict",
     "Pd7Classification",
     "SymbolMetadata",
+    "archive_derived_metadata",
     "build_instrument",
     "classify_archive_family",
     "classify_pd7",
     "instrument_id",
     "metadata_from_exchange_info_row",
     "metadata_verdict",
+    "same_quote_defaults",
     "scale_prefix",
+    "settlement_currency_for_quote",
     "split_base_quote",
     "symbol_from_instrument_id",
     "underlying_base_asset",
@@ -99,6 +106,15 @@ INVALID_METADATA_CODE: Final = "invalid_or_missing_metadata"
 #: E-PB2-1: a quote asset outside the frozen stablecoin list. The ten-code vocabulary has no
 #: dedicated code, so the field is named inside ``missing_fields`` and the metadata code is used.
 QUOTE_NOT_STABLECOIN_MARGINED: Final = "quote_asset_not_stablecoin_margined"
+#: Archive tier: no current instrument shares the quote, so the derived defaults cannot be built.
+DERIVED_DEFAULTS_UNAVAILABLE: Final = "derived_defaults_unavailable"
+#: The frozen basis note every derived-default record carries (PD8 extended; PB2 follow-up).
+DERIVED_SPECS_BASIS: Final = (
+    "execution-conservative derived defaults: the maxima (coarsest tick, coarsest lot step, "
+    "largest minimum notional) observed among the CURRENT instruments sharing the quote asset; "
+    "not per-instrument historical values (PD8 extended: conservative derived specs for delisted "
+    "instruments, flagged; PB2 follow-up; D-row pending)"
+)
 
 
 class InstrumentError(ValueError):
@@ -310,24 +326,100 @@ def classify_pd7(
     )
 
 
+class MetadataSource(StrEnum):
+    """Where an instrument's identity and contract specifications come from (two-tier model).
+
+    ``CURRENT_EXCHANGE_INFO``: the instrument has an ``exchangeInfo`` row (PD8: current
+    specifications applied to history, flagged). ``ARCHIVE_DERIVED``: the instrument is NOT in
+    the current snapshot (a delisted contract - [G p.14] "today's exchange-info response ... cannot
+    prove the past universe"), and its identity is derived from archive evidence, its contract
+    specifications from execution-conservative derived defaults (the same-quote maxima of the
+    current instruments), each flagged.
+    """
+
+    CURRENT_EXCHANGE_INFO = "current_exchange_info"
+    ARCHIVE_DERIVED = "archive_derived"
+
+
+@dataclass(frozen=True)
+class DerivedSpecDefaults:
+    """Execution-conservative contract specifications derived for a delisted instrument.
+
+    The values are the MAXIMA observed among the CURRENT instruments that share the quote asset
+    (coarsest tick size, coarsest lot step, largest minimum notional). A coarser tick/lot and a
+    larger minimum notional can only make an order appear smaller or be dropped, never
+    larger-than-available - the direction an execution simulation must err on. They are NOT the
+    instrument's historical values and are labelled as such (metadata_confidence note; PD8's
+    "current specs applied to history, flagged" extended to "conservative derived specs for
+    delisted instruments, flagged"; PB2 follow-up, D-row pending).
+    """
+
+    quote_asset: str
+    tick_size: Fraction
+    lot_step: Fraction
+    min_notional: Fraction | None
+    contributing_instruments: int
+    basis: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.quote_asset, str) or not self.quote_asset:
+            raise InstrumentError("a derived default needs the quote asset it was derived from")
+        if not isinstance(self.tick_size, Fraction) or self.tick_size <= 0:
+            raise InstrumentError("a derived tick size must be a positive Fraction")
+        if not isinstance(self.lot_step, Fraction) or self.lot_step <= 0:
+            raise InstrumentError("a derived lot step must be a positive Fraction")
+        if self.min_notional is not None and (
+            not isinstance(self.min_notional, Fraction) or self.min_notional < 0
+        ):
+            raise InstrumentError("a derived minimum notional must be a non-negative Fraction")
+        if self.contributing_instruments < 1:
+            raise InstrumentError("a derived default needs at least one contributing instrument")
+        if self.basis != DERIVED_SPECS_BASIS:
+            raise InstrumentError("a derived default carries the frozen basis note")
+
+
 @dataclass(frozen=True)
 class MetadataConfidence:
-    """[G p.14] metadata confidence flags (never values)."""
+    """[G p.14] metadata confidence flags (never values), plus the two-tier metadata source."""
 
+    source: MetadataSource = MetadataSource.CURRENT_EXCHANGE_INFO
     first_archived_bar_is_observed_history_not_listing_time: bool = True
     last_archived_bar_is_not_an_announced_delisting: bool = True
-    #: PD8: the current ``exchangeInfo`` specifications are applied to all history.
+    #: PD8: the current ``exchangeInfo`` specifications are applied to all history (current tier).
     current_spec_applied_to_history: bool = True
+    #: True iff the contract specifications are the conservative derived defaults (archive tier).
+    derived_spec_defaults: bool = False
+    derived_spec_note: str | None = None
 
     def __post_init__(self) -> None:
         for value in (
             self.first_archived_bar_is_observed_history_not_listing_time,
             self.last_archived_bar_is_not_an_announced_delisting,
-            self.current_spec_applied_to_history,
         ):
             if value is not True:
                 raise InstrumentError(
-                    "the metadata-confidence flags are [G p.14]/PD8 statements: each must be True"
+                    "the metadata-confidence flags are [G p.14] statements: each must be True"
+                )
+        if self.source is MetadataSource.CURRENT_EXCHANGE_INFO:
+            if self.current_spec_applied_to_history is not True:
+                raise InstrumentError(
+                    "current_spec_applied_to_history must be True for a current_exchange_info "
+                    "record (PD8)"
+                )
+            if self.derived_spec_defaults or self.derived_spec_note is not None:
+                raise InstrumentError(
+                    "derived spec defaults belong to the archive_derived tier only"
+                )
+        else:
+            if self.current_spec_applied_to_history is not False:
+                raise InstrumentError(
+                    "current_spec_applied_to_history must be False for an archive_derived record: "
+                    "the delisted contract has no current speculation snapshot (PD8 extended)"
+                )
+            if self.derived_spec_defaults is not True or not self.derived_spec_note:
+                raise InstrumentError(
+                    "an archive_derived record must flag its conservative derived specs and state "
+                    "the basis note"
                 )
 
 
@@ -352,6 +444,10 @@ class SymbolMetadata:
     min_notional: Fraction | None = None
     multiplier: int | None = None
     evidence_pointer: str = ""
+    #: The two-tier metadata source: current ``exchangeInfo`` row or archive-derived identity.
+    metadata_source: MetadataSource = MetadataSource.CURRENT_EXCHANGE_INFO
+    #: The conservative derived defaults of an archive-derived record (None when unavailable).
+    derived_defaults: DerivedSpecDefaults | None = None
 
     def __post_init__(self) -> None:
         _require_symbol(self.symbol)
@@ -370,6 +466,27 @@ class SymbolMetadata:
             raise InstrumentError(f"{self.symbol}: multiplier must be an integer >= 1")
         if self.onboard_date_utc is not None and self.onboard_date_utc.tzinfo is None:
             raise InstrumentError(f"{self.symbol}: onboard date must be timezone-aware")
+        if self.metadata_source is MetadataSource.CURRENT_EXCHANGE_INFO and (
+            self.derived_defaults is not None
+        ):
+            raise InstrumentError(
+                f"{self.symbol}: a current_exchange_info record carries no derived defaults"
+            )
+        if (
+            self.metadata_source is MetadataSource.ARCHIVE_DERIVED
+            and self.derived_defaults is not None
+        ):
+            defaults = self.derived_defaults
+            if self.tick_size != defaults.tick_size or self.lot_step != defaults.lot_step:
+                raise InstrumentError(
+                    f"{self.symbol}: the tick/lot of an archive-derived record must be its derived "
+                    "defaults"
+                )
+            if self.min_notional != defaults.min_notional:
+                raise InstrumentError(
+                    f"{self.symbol}: the minimum notional of an archive-derived record must be its "
+                    "derived default"
+                )
 
 
 @dataclass(frozen=True)
@@ -415,9 +532,17 @@ def metadata_verdict(
     if metadata.contract_type != PERPETUAL_CONTRACT_TYPE:
         missing.append("contract_type_perpetual")
     if metadata.tick_size is None:
-        missing.append("tick_size")
+        missing.append(
+            DERIVED_DEFAULTS_UNAVAILABLE
+            if metadata.metadata_source is MetadataSource.ARCHIVE_DERIVED
+            else "tick_size"
+        )
     if metadata.lot_step is None:
-        missing.append("lot_step")
+        missing.append(
+            DERIVED_DEFAULTS_UNAVAILABLE
+            if metadata.metadata_source is MetadataSource.ARCHIVE_DERIVED
+            else "lot_step"
+        )
     if in_scope_quote_assets is not None and (
         metadata.quote_asset is None or metadata.quote_asset not in tuple(in_scope_quote_assets)
     ):
@@ -518,6 +643,12 @@ class InstrumentRecord:
             "archive_family": str(self.archive_family),
             "archive_family_reason": self.archive_family_reason,
             "evidence_pointer": self.evidence_pointer,
+            "metadata_source": str(self.metadata_confidence.source),
+            "current_spec_applied_to_history": (
+                self.metadata_confidence.current_spec_applied_to_history
+            ),
+            "derived_spec_defaults": self.metadata_confidence.derived_spec_defaults,
+            "derived_spec_note": self.metadata_confidence.derived_spec_note,
         }
 
 
@@ -613,6 +744,101 @@ def _opt_str(value: Any, *, symbol: str, label: str) -> str | None:
     return value or None
 
 
+def same_quote_defaults(
+    current: Sequence[SymbolMetadata], quote_asset: str
+) -> DerivedSpecDefaults | None:
+    """The conservative derived defaults for a delisted instrument quoted in ``quote_asset``.
+
+    The values are the MAXIMA over the CURRENT instruments with that quote that publish a tick
+    size and a lot step (a coarser tick/lot and a larger minimum notional can only make a
+    simulated order smaller, never larger than what the venue allowed). ``None`` when no current
+    instrument shares the quote with both values - the caller then fails that instrument closed
+    (``derived_defaults_unavailable``), never guesses.
+    """
+    if not isinstance(quote_asset, str) or not quote_asset:
+        raise InstrumentError("the quote asset of a derived default must be a non-empty string")
+    contributing = [
+        metadata
+        for metadata in current
+        if metadata.quote_asset == quote_asset
+        and metadata.tick_size is not None
+        and metadata.lot_step is not None
+    ]
+    if not contributing:
+        return None
+    min_notionals = [
+        metadata.min_notional for metadata in contributing if metadata.min_notional is not None
+    ]
+    return DerivedSpecDefaults(
+        quote_asset=quote_asset,
+        tick_size=max(metadata.tick_size for metadata in contributing if metadata.tick_size),
+        lot_step=max(metadata.lot_step for metadata in contributing if metadata.lot_step),
+        min_notional=max(min_notionals) if min_notionals else None,
+        contributing_instruments=len(contributing),
+        basis=DERIVED_SPECS_BASIS,
+    )
+
+
+def settlement_currency_for_quote(
+    current: Sequence[SymbolMetadata], quote_asset: str
+) -> str | None:
+    """The settlement currency implied by the current instruments sharing ``quote_asset``.
+
+    The venue's measured ``marginAsset`` decides: it is returned only when every current
+    instrument with that quote publishes the SAME settlement currency. Otherwise ``None`` (the
+    archive tier fails closed rather than assuming the quote is the settlement asset).
+    """
+    if not isinstance(quote_asset, str) or not quote_asset:
+        raise InstrumentError("the quote asset must be a non-empty string")
+    settlements = {
+        metadata.settlement_currency
+        for metadata in current
+        if metadata.quote_asset == quote_asset and metadata.settlement_currency
+    }
+    if len(settlements) == 1:
+        return next(iter(settlements))
+    return None
+
+
+def archive_derived_metadata(
+    symbol: str,
+    *,
+    first_bar_day: date,
+    defaults: DerivedSpecDefaults | None,
+    settlement_currency: str | None,
+    status: str | None = None,
+    evidence_pointer: str = "",
+) -> SymbolMetadata:
+    """Archive-derived identity for an instrument absent from the current ``exchangeInfo``.
+
+    The base and quote come from the symbol (PD25 strips the family decoration), the contract
+    type is ``PERPETUAL`` because the symbol passed the PD25 family classification (a plain
+    directory symbol is the perpetual family by definition, PD25), the multiplier comes from the
+    frozen 1000X rule, and the onboard date is the FIRST ARCHIVED BAR - flagged "observed
+    history, not the listing time" ([G p.14]). The contract specifications are the conservative
+    derived defaults when they exist, else ``None`` and the instrument fails closed.
+    """
+    if isinstance(first_bar_day, datetime):
+        raise InstrumentError("the first archived bar must be a date, not a datetime")
+    base_asset, quote_asset = split_base_quote(symbol)
+    return SymbolMetadata(
+        symbol=symbol,
+        base_asset=base_asset,
+        quote_asset=quote_asset,
+        settlement_currency=settlement_currency,
+        contract_type=PERPETUAL_CONTRACT_TYPE,
+        tick_size=defaults.tick_size if defaults is not None else None,
+        lot_step=defaults.lot_step if defaults is not None else None,
+        onboard_date_utc=datetime.combine(first_bar_day, time(0, 0), tzinfo=UTC),
+        status=status,
+        margin_type="linear",
+        min_notional=defaults.min_notional if defaults is not None else None,
+        evidence_pointer=evidence_pointer,
+        metadata_source=MetadataSource.ARCHIVE_DERIVED,
+        derived_defaults=defaults,
+    )
+
+
 def build_instrument(
     symbol: str,
     metadata: SymbolMetadata | None,
@@ -646,6 +872,20 @@ def build_instrument(
         stablecoin_list=stablecoin_list,
         leveraged_pattern_list=leveraged_pattern_list,
     )
+    if metadata is not None:
+        source = metadata.metadata_source
+        defaults = metadata.derived_defaults
+        if source is MetadataSource.ARCHIVE_DERIVED:
+            confidence = MetadataConfidence(
+                source=source,
+                current_spec_applied_to_history=False,
+                derived_spec_defaults=True,
+                derived_spec_note=defaults.basis if defaults is not None else DERIVED_SPECS_BASIS,
+            )
+        else:
+            confidence = MetadataConfidence(source=source)
+    else:
+        confidence = MetadataConfidence()
     quote = metadata.quote_asset if metadata is not None and metadata.quote_asset else derived_quote
     settlement = metadata.settlement_currency if metadata is not None else None
     onboard = metadata.onboard_date_utc if metadata is not None else None
@@ -669,6 +909,6 @@ def build_instrument(
         archive_family=family.family,
         archive_family_reason=family.reason_code,
         evidence_pointer=evidence_pointer,
-        metadata_confidence=MetadataConfidence(),
+        metadata_confidence=confidence,
         pd7=pd7,
     )

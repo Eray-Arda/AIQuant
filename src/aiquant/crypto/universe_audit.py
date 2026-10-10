@@ -56,11 +56,17 @@ from aiquant.crypto.eligibility import (
     day_is_available,
 )
 from aiquant.crypto.instruments import (
+    ArchiveFamily,
     InstrumentError,
+    MetadataSource,
     SymbolMetadata,
+    archive_derived_metadata,
     build_instrument,
+    classify_archive_family,
     instrument_id,
     metadata_from_exchange_info_row,
+    same_quote_defaults,
+    settlement_currency_for_quote,
     split_base_quote,
 )
 from aiquant.crypto.spec import load_frozen_crypto_spec
@@ -107,10 +113,15 @@ LIMITATIONS: Final = (
     "diagnostic, never an alternative to select by Sharpe ([G p.14]).",
     "The headline universe is the RECONSTRUCTED universe (the frozen rule applied at each "
     "decision from the data before it); the survivor view is published beside it.",
-    "Metadata confidence: the exchangeInfo snapshot is current-only ([G p.14]); a delisted "
-    "instrument without a snapshot row has no recoverable tick/lot/status and is excluded with "
-    "invalid_or_missing_metadata (E-PB2-2). The reconstructed universe is therefore limited to "
-    "instruments with recoverable metadata, and the survivor diagnostic measures the remainder.",
+    "Metadata confidence (two-tier): an instrument with an exchangeInfo row is the current tier "
+    "(PD8); a delisted instrument absent from the snapshot keeps archive-derived metadata "
+    "(identity from the archive, first archived bar as observed history, conservative derived "
+    "tick/lot/min-notional from the same-quote maxima of the current instruments, each flagged) "
+    "and is RETAINED, so the reconstructed universe is not survivor-biased ([G p.14]). The "
+    "derived specifications are execution-conservative defaults, not per-instrument historical "
+    "values (the flag and note travel with every record; PB2 follow-up; D-row pending). An "
+    "instrument that cannot be classified, quoted or defaulted still fails closed with "
+    "invalid_or_missing_metadata.",
     "The in-scope quote assets are the frozen stablecoin list (E-PB2-1); a quote outside it is "
     "excluded with invalid_or_missing_metadata / quote_asset_not_stablecoin_margined because the "
     "frozen ten-code vocabulary has no dedicated code.",
@@ -486,6 +497,9 @@ def _decision_json(ledger: DecisionLedger, survivor_ids: frozenset[str]) -> dict
             "not_computable_median_count": ledger.not_computable.count,
             "by_primary_reason": dict(ledger.by_primary_reason),
             "failing_reason_incidence": dict(ledger.failing_reason_incidence),
+            "eligible_by_metadata_source": {
+                source: len(ids) for source, ids in ledger.eligible_by_metadata_source.items()
+            },
         },
         "benchmark": {
             "status": ledger.benchmark_status,
@@ -533,6 +547,12 @@ def _decision_json(ledger: DecisionLedger, survivor_ids: frozenset[str]) -> dict
             "survivor_eligible_count": len(survivors),
             "reconstructed_eligible_count": ledger.eligible_count,
             "survivor_eligible_ids": survivors,
+            "delisted_with_archive_metadata_retained": len(
+                ledger.eligible_by_metadata_source.get(str(MetadataSource.ARCHIVE_DERIVED), ())
+            ),
+            "eligible_by_metadata_source": {
+                source: list(ids) for source, ids in ledger.eligible_by_metadata_source.items()
+            },
             "label": "diagnostic_only",
         },
     }
@@ -616,8 +636,32 @@ def build_report(run: UniverseRun) -> dict[str, Any]:
             "headline_universe": "reconstructed",
             "statement": (
                 "the current-survivor comparison is a bias diagnostic only and is never an "
-                "alternative to select by Sharpe ([G p.14])"
+                "alternative to select by Sharpe ([G p.14]); delisted instruments with "
+                "archive-derived metadata are RETAINED in the reconstructed universe"
             ),
+            "metadata_tiers": {
+                str(MetadataSource.CURRENT_EXCHANGE_INFO): (
+                    "the instrument has an exchangeInfo row (PD8: current specifications applied "
+                    "to history, flagged)"
+                ),
+                str(MetadataSource.ARCHIVE_DERIVED): (
+                    "the instrument is absent from the snapshot (delisted): identity from archive "
+                    "evidence, first archived bar as observed-history onboard date, and "
+                    "execution-conservative derived specs (same-quote maxima of the current "
+                    "instruments), each flagged (PB2 follow-up; D-row pending)"
+                ),
+            },
+            "delisted_with_archive_metadata_retained": [
+                {
+                    "decision_day": ledger.decision_day.isoformat(),
+                    "count": len(
+                        ledger.eligible_by_metadata_source.get(
+                            str(MetadataSource.ARCHIVE_DERIVED), ()
+                        )
+                    ),
+                }
+                for ledger in ledgers
+            ],
             "survivor_basis": run.survivor_basis,
         },
         "per_decision": decisions,
@@ -728,19 +772,23 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     lines.append("## Per decision")
     lines.append("")
     lines.append(
-        "| decision | screened | eligible | excluded | pre-cut | cut | not computable | "
-        "excluded notional (USD) | turnover | benchmark |"
+        "| decision | screened | eligible | eligible current | eligible archive-derived | "
+        "excluded | pre-cut | cut | not computable | excluded notional (USD) | turnover | "
+        "benchmark |"
     )
-    lines.append("|---|---|---|---|---|---|---|---|---|---|")
+    lines.append("|---|---|---|---|---|---|---|---|---|---|---|---|")
     for decision in report["per_decision"]:
         counts = decision["counts"]
         turnover = decision["turnover"]
+        by_source = counts["eligible_by_metadata_source"]
         lines.append(
-            "| {day} | {screened} | {eligible} | {excluded} | {pre} | {cut} | {nc} | {notional} | "
-            "{turnover} | {benchmark} |".format(
+            "| {day} | {screened} | {eligible} | {current} | {archive} | {excluded} | {pre} | "
+            "{cut} | {nc} | {notional} | {turnover} | {benchmark} |".format(
                 day=decision["decision_day"],
                 screened=counts["instruments_screened"],
                 eligible=counts["eligible"],
+                current=by_source.get(str(MetadataSource.CURRENT_EXCHANGE_INFO), 0),
+                archive=by_source.get(str(MetadataSource.ARCHIVE_DERIVED), 0),
                 excluded=counts["excluded"],
                 pre=counts["candidates_passing_every_condition_before_the_top_50_cut"],
                 cut=counts["excluded_by_the_top_50_cut"],
@@ -755,13 +803,17 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     lines.append("")
     lines.append(report["bias_diagnostic"]["statement"])
     lines.append("")
-    lines.append("| decision | survivor eligible | reconstructed eligible |")
-    lines.append("|---|---|---|")
+    lines.append(
+        "| decision | survivor eligible | reconstructed eligible | "
+        "delisted-with-archive-metadata retained |"
+    )
+    lines.append("|---|---|---|---|")
     for decision in report["per_decision"]:
         diagnostic = decision["bias_diagnostic"]
         lines.append(
             f"| {decision['decision_day']} | {diagnostic['survivor_eligible_count']} | "
-            f"{diagnostic['reconstructed_eligible_count']} |"
+            f"{diagnostic['reconstructed_eligible_count']} | "
+            f"{diagnostic['delisted_with_archive_metadata_retained']} |"
         )
     lines.append("")
     lines.append("## Coverage (source-by-instrument matrix)")
@@ -960,6 +1012,60 @@ def _merged_symbol_bars(
     return heapq.merge(*generators, key=lambda item: item[0])
 
 
+def _first_archived_day(facts: ArchiveFeedFacts) -> date | None:
+    """The first archived bar day of a symbol (the archive tier's onboard evidence)."""
+    if facts.first_open_time_utc is None:
+        return None
+    return datetime.fromisoformat(str(facts.first_open_time_utc).replace("Z", "+00:00")).date()
+
+
+def _null_metadata(symbol: str) -> SymbolMetadata:
+    """A metadata-less record: the metadata stage excludes it with named missing fields."""
+    return SymbolMetadata(
+        symbol=symbol,
+        base_asset=None,
+        quote_asset=None,
+        settlement_currency=None,
+        contract_type=None,
+        tick_size=None,
+        lot_step=None,
+        onboard_date_utc=None,
+        status=None,
+    )
+
+
+def _archive_derived_or_null(
+    symbol: str,
+    facts: ArchiveFeedFacts,
+    current: Sequence[SymbolMetadata],
+    exchange_note: str,
+) -> SymbolMetadata:
+    """Archive-derived metadata for a symbol absent from the snapshot, else a null record.
+
+    The archive tier applies only when (a) the symbol passes the PD25 family classification, (b)
+    its derived quote is known, and (c) the first archived bar is known. Everything else stays
+    null and fails closed at the metadata stage.
+    """
+    family = classify_archive_family(symbol)
+    first_day = _first_archived_day(facts)
+    if family.family is not ArchiveFamily.PERPETUAL or first_day is None:
+        return _null_metadata(symbol)
+    _base, quote = split_base_quote(symbol)
+    if quote is None:
+        return _null_metadata(symbol)
+    return archive_derived_metadata(
+        symbol,
+        first_bar_day=first_day,
+        defaults=same_quote_defaults(current, quote),
+        settlement_currency=settlement_currency_for_quote(current, quote),
+        evidence_pointer=(
+            f"archive-derived identity (not in the exchangeInfo snapshot {exchange_note}); first "
+            f"archived bar {first_day.isoformat()} is observed history, not the listing time "
+            "([G p.14]); conservative derived specs from the current same-quote instruments"
+        ),
+    )
+
+
 def build_instrument_specs(
     symbols: Sequence[str],
     manifests: Mapping[str, Mapping[str, ArchiveFeedFacts]],
@@ -968,14 +1074,28 @@ def build_instrument_specs(
     *,
     exchange_note: str,
 ) -> tuple[InstrumentSpec, ...]:
-    """One :class:`InstrumentSpec` per measured symbol (absent metadata -> fail-closed record)."""
+    """One :class:`InstrumentSpec` per measured symbol, with the TWO-TIER metadata model.
+
+    A symbol with an ``exchangeInfo`` row is the current tier (PD8). A symbol ABSENT from the
+    snapshot that passes the PD25 family classification (a plain perpetual), whose derived quote
+    is a stablecoin and whose first archived bar is known, gets archive-derived metadata:
+    identity from the archive, the first archived bar as the onboard date (observed history, not
+    the listing time) and the execution-conservative derived defaults of its quote (the
+    same-quote maxima of the current instruments). Such an instrument is a delisted contract and
+    is RETAINED - [G p.14] forbids excluding it retrospectively. A symbol that cannot be
+    classified, whose quote cannot be derived, or with no first archived bar keeps null metadata
+    and is excluded with ``invalid_or_missing_metadata``.
+    """
+    current = list(metadata_map.values())
     specs: list[InstrumentSpec] = []
     for symbol in symbols:
         facts = manifests["klines"][symbol]
         mark = manifests["mark"].get(symbol)
         funding = manifests["funding"].get(symbol)
         metadata = metadata_map.get(symbol)
-        if metadata is not None and not metadata.base_asset:
+        if metadata is None:
+            metadata = _archive_derived_or_null(symbol, facts, current, exchange_note)
+        elif not metadata.base_asset:
             derived_base, derived_quote = split_base_quote(symbol)
             metadata = SymbolMetadata(
                 symbol=metadata.symbol,
@@ -991,6 +1111,8 @@ def build_instrument_specs(
                 min_notional=metadata.min_notional,
                 multiplier=metadata.multiplier,
                 evidence_pointer=metadata.evidence_pointer,
+                metadata_source=metadata.metadata_source,
+                derived_defaults=metadata.derived_defaults,
             )
         record = build_instrument(
             symbol,
@@ -1002,17 +1124,7 @@ def build_instrument_specs(
                 f"{exchange_note} (current_only, PD8)"
             ),
         )
-        coverage_metadata = metadata or SymbolMetadata(
-            symbol=symbol,
-            base_asset=None,
-            quote_asset=None,
-            settlement_currency=None,
-            contract_type=None,
-            tick_size=None,
-            lot_step=None,
-            onboard_date_utc=None,
-            status=None,
-        )
+        coverage_metadata = metadata
         specs.append(
             InstrumentSpec(
                 record=record,
