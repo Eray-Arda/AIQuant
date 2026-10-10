@@ -1,4 +1,6 @@
 # WP8 design: universe, liquid diagnostic screen, security-type classification, calibration spec v1
+> Status note (2026-10-11): the frozen equity spec is now `FROZEN_v2` (D79/D81; `specs/calibration_spec.yaml` v2, the loader refuses any other status). References to `FROZEN_v1` below describe the v1 era and are kept as history.
+
 
 Status: builder deliverable, written before code (fullstack-guardian step 3). Frontend perspective: N/A (no UI); Backend and Security perspectives apply.
 Sources: [G] = `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf`, pages 5, 7, 8, 9, 10, 11, 12 read in full. Plan = `docs/plan_phase0a.md` WP8. Conventions = `specs/wp8_conventions.md` (APPROVED v1, D59). Decisions D9, D31-D33, D37, D38, D41-D59 (`docs/decision_log.md`), exceptions E1-E3, `specs/wp4_design.md` (3.3, 3.5, 4.5, 4.8), `specs/wp9_conventions.md`, `specs/wp10_conventions.md`, `specs/wp3_conventions.md` (C05, C10, C17).

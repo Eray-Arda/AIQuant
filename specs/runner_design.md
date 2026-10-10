@@ -1,6 +1,8 @@
 # Runner design (phase 1): real-data counts and signal distributions, no performance
 
 Status: builder deliverable, written before code (fullstack-guardian step 3). Frontend perspective: N/A (no UI); Backend and Security perspectives apply.
+> Status note (2026-10-11): the frozen equity spec is now `FROZEN_v2` (D79/D81; `specs/calibration_spec.yaml` v2, the loader refuses any other status). References to `FROZEN_v1` below describe the v1 era and are kept as history.
+
 Sources: [G] = `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf`, pages 5, 6, 7, 8, 9, 10, 12, 27 and 33 read in full. Plan = `docs/plan_phase0a.md` (WP8, WP9, WP10, section 6, status section). Decisions D31-D78 (`docs/decision_log.md`, all read), `specs/calibration_spec.yaml` (FROZEN_v1, D66), `specs/wp8_*`, `wp9_*`, `wp10_*`, `specs/wp3_conventions.md` (C27, C28, U23, U26) and the hand oracle `tests/fixtures/hand/runner/` (SCHEMA.md, 00-06 YAML, `bars.csv`; manifest-locked, never edited).
 Traceability rows served: H03-H09, H11-H15, H18, H35 (through the reused modules); new: "publish signal distributions and eligible counts before performance" ([G p.10] "Plot signal distributions and eligible counts before performance plots"), "publish both the eligible count and the fraction excluded each month" ([G p.9]).
 No research threshold is introduced. Every parameter is read from the frozen spec (`load_frozen_calibration_spec` only) or is a code constant that the runner cross-checks against the spec at start (section 5, step 0).
