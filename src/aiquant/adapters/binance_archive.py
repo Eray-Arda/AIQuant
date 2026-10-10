@@ -2278,6 +2278,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="record '<sha>-dirty' when adapter/storage/registry code is uncommitted",
     )
     args = parser.parse_args(argv)
+    # A redirected stdout is block-buffered; every status line must be readable while the run
+    # is in flight (the orchestrator watches this output).
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
     if args.workers < 1 or args.workers_max < 1:
         sys.stderr.write("error: --workers and --workers-max must be >= 1\n")
         return 2
