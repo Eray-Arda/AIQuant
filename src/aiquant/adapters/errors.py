@@ -44,3 +44,12 @@ class QuarantinedBlockError(AdapterError):
 class PinMismatchError(AdapterError):
     """A downloaded or discovered item differs from the identifier or digest pinned in the adapter
     (a new vendor revision is a new decision, never a silent refresh)."""
+
+
+class VendorChecksumMismatchError(AdapterError):
+    """The vendor's published checksum file disagrees with the bytes the vendor served.
+
+    Distinct from ``aiquant.storage.errors.ChecksumMismatchError``, which compares stored bytes
+    with the bytes the registry recorded. Raised when a ``.CHECKSUM`` sidecar names another file
+    or carries a different SHA-256, so the download is never accepted as good data.
+    """

@@ -1,0 +1,1944 @@
+"""Binance USD-M monthly archive adapter: enumeration, measurement, detection, download.
+
+Guide basis: [G p.13] ("Download completed monthly hourly klines, use daily files for the
+incomplete archive month, and reconcile overlaps. Obtain funding history, mark-price data and
+contract specifications for the same instruments. Add spot bars only for matched two-leg
+experiments. Save archive checksums and replacement versions... First validate BTC and ETH over a
+short interval containing at least one funding settlement and a day boundary. Check source rows
+against the documented schema, convert timestamps, and derive daily bars from hourly observations.
+Then enumerate archive symbols, including inactive ones, and produce coverage summaries before
+downloading a larger universe"); [G p.33] ("Validate timestamp units, interval endpoints and
+funding signs"); [G p.32] ("Measure memory on a representative slice and cap concurrent workers");
+[G p.5] ("Record SHA-256, byte size, row count, schema and adapter version"); [G p.7] (the
+``crypto_bar`` contract, "high >= open/close >= low; nonnegative volume; unique times").
+
+Design: ``specs/pb1_design.md``. Binding decisions: D82-D88 (plan PB1), D14 (row-count basis),
+D15 (URL screen), D24 (caps), D27 (provenance scope).
+
+Nothing here decides the universe: the adapter acquires every directory the archive advertises,
+including the dated-delivery and ``*SETTLED*`` families, and classifies nothing (PD25 is PB2).
+Every URL is public and carries no credential; no key is read anywhere in this module.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import logging
+import math
+import os
+import re
+import sqlite3
+import sys
+import time
+import xml.etree.ElementTree as ElementTree
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import StrEnum
+from functools import partial
+from pathlib import Path
+from typing import Final, TypeVar
+from urllib.parse import quote, urlencode
+
+from aiquant.adapters.errors import AdapterError, ParseError, VendorChecksumMismatchError
+from aiquant.adapters.http import HttpClient, HttpClientConfig
+from aiquant.adapters.provenance import adapter_commit, utc_now
+from aiquant.adapters.ziputil import MAX_UNCOMPRESSED_BYTES, read_single_member_text
+from aiquant.registry.sqlite_events import Registry, SourceSnapshot
+from aiquant.storage.errors import StorageError
+from aiquant.storage.snapshot import SnapshotStore
+from aiquant.utc import to_utc_iso_z
+
+__all__ = [
+    "ARCHIVE_ALLOWED_HOSTS",
+    "ARCHIVE_BASE_URL",
+    "CURRENT_ONLY_FLAG",
+    "LISTING_BASE_URL",
+    "MAX_WORKERS",
+    "AcquiredArchiveFile",
+    "AcquisitionFailure",
+    "AcquisitionResult",
+    "ArchiveTarget",
+    "DailyBar",
+    "DailyBarSet",
+    "DownloadedFile",
+    "Feed",
+    "KlineRow",
+    "MeasurementReport",
+    "ParsedArchiveFile",
+    "ParsedFundingFile",
+    "ParsedKlineFile",
+    "PeriodKind",
+    "ReconcileReport",
+    "S3ListingPage",
+    "S3Object",
+    "SchemaDecision",
+    "SchemaFamily",
+    "SymbolCoverage",
+    "TimestampUnit",
+    "build_manifest",
+    "build_matrix",
+    "data_file_names",
+    "derive_daily_bars",
+    "detect_csv_schema",
+    "detect_timestamp_unit",
+    "download_and_ingest",
+    "entries_sha256",
+    "file_url",
+    "ingest_downloaded",
+    "list_objects",
+    "list_symbols",
+    "listing_prefix",
+    "listing_url",
+    "make_target",
+    "measure_targets",
+    "parse_checksum_line",
+    "parse_funding_csv",
+    "parse_kline_csv",
+    "parse_s3_listing",
+    "reconcile_hourly_overlap",
+    "retry_on_lock",
+    "settlement_mark_price",
+    "settlement_mark_price_venue",
+    "targets_from_listing",
+    "to_ms",
+    "verify_checksum",
+]
+
+# ---------------------------------------------------------------------------------------------
+# Constants. Engineering defaults (spec section 10) only; none of them is a research threshold
+# and none alters a [G] number.
+# ---------------------------------------------------------------------------------------------
+
+ARCHIVE_BASE_URL: Final = "https://data.binance.vision"
+LISTING_BASE_URL: Final = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision"
+ARCHIVE_ALLOWED_HOSTS: Final[tuple[str, ...]] = (
+    "data.binance.vision",
+    "s3-ap-northeast-1.amazonaws.com",
+)
+PROVIDER: Final = "binance"
+SCHEMA_LABEL_SUFFIX: Final = "v1"
+CURRENT_ONLY_FLAG: Final = "current_only"
+LICENSE_NOTE: Final = (
+    "Binance public market-data archive (data.binance.vision) and public USD-M futures REST API "
+    "(fapi.binance.com), accessed 2026-10-11; public data, no credentials used; terms as published "
+    "by Binance at acquisition ([G p.13], [G p.4] rule 11); raw data is never committed."
+)
+
+MAX_WORKERS: Final = 8
+# Registry lock handling: bounded attempts on a fixed schedule (engineering default, spec 10.6).
+LOCK_ATTEMPTS: Final = 5
+LOCK_BACKOFF_S: Final = 0.5
+DEFAULT_WORKERS: Final = 8
+DEFAULT_MIN_INTERVAL_S: Final = 0.25
+MAX_PAGES: Final = 2000
+
+_HOUR_MS: Final = 3_600_000
+_DAY_MS: Final = 86_400_000
+_INTERVAL_MS: Final[Mapping[str, int]] = {"1h": _HOUR_MS, "1d": _DAY_MS}
+_MS_DIGITS: Final = 13
+_US_DIGITS: Final = 16
+# Both sides of the overlap comparison parse the same decimal literals, so prices, times and
+# counts are compared exactly; summed float volumes use this relative tolerance (spec 10.2).
+_VOLUME_REL_TOL: Final = 1e-9
+_S3_NAMESPACE: Final = "{http://s3.amazonaws.com/doc/2006-03-01/}"
+_MONTH_RE: Final = re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])$")
+_DAY_RE: Final = re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$")
+_MONTHLY_KEY_RE: Final = re.compile(r"^(?P<stem>.+)-(?P<period>\d{4}-\d{2})\.zip$")
+_DAILY_KEY_RE: Final = re.compile(r"^(?P<stem>.+)-(?P<period>\d{4}-\d{2}-\d{2})\.zip$")
+_LOG: Final = logging.getLogger("aiquant.adapters.binance_archive")
+_BAD_PATH_CHARS: Final = frozenset("/\\?#\x00")
+_CHECKSUM_RE: Final = re.compile(r"^(?P<sha>[0-9a-fA-F]{64})[ \t]+\*?(?P<name>\S+)[ \t]*$")
+
+# Column order of the twelve-field kline layout, written down from the downloaded bytes
+# (BTCUSDT 1h 2021-12/2022-01/2024-01, 1d 2024-01, daily 2026-10-03, spot 2024-01) on 2026-10-11.
+# Note: the plan's facts table lists eleven names for this twelve-column layout (the volume field
+# is missing there); the layout below is the one the files carry. See spec section 2.1.
+_KLINE_COLUMNS_12: Final[tuple[str, ...]] = (
+    "open_time",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "close_time",
+    "quote_volume",
+    "count",
+    "taker_buy_volume",
+    "taker_buy_quote_volume",
+    "ignore",
+)
+_FUNDING_COLUMNS_3: Final[tuple[str, ...]] = (
+    "calc_time",
+    "funding_interval_hours",
+    "last_funding_rate",
+)
+
+
+class TimestampUnit(StrEnum):
+    """Timestamp unit detected per file (PD1). Canonical form inside this adapter: ``MS``."""
+
+    MS = "ms"
+    US = "us"
+
+
+class PeriodKind(StrEnum):
+    """Which archive tree a file comes from (completed monthly files, recent daily files)."""
+
+    MONTHLY = "monthly"
+    DAILY = "daily"
+
+
+class SchemaFamily(StrEnum):
+    """The CSV layout family of a feed (detected per file, never assumed)."""
+
+    KLINE = "kline"
+    MARK_PRICE = "mark_price"
+    FUNDING_RATE = "funding_rate"
+
+
+class Feed(StrEnum):
+    """Archive feeds acquired for Phase 0B."""
+
+    UM_KLINES = "um_klines"
+    UM_KLINES_1D = "um_klines_1d"
+    UM_MARK_PRICE_KLINES = "um_mark_price_klines"
+    UM_FUNDING_RATE = "um_funding_rate"
+    SPOT_KLINES = "spot_klines"
+
+
+@dataclass(frozen=True, slots=True)
+class _FeedShape:
+    """Static facts about one feed, verified on the live archive 2026-10-11."""
+
+    family: SchemaFamily
+    interval: str
+    monthly_tree: str
+    daily_tree: str | None
+    monthly_stem: str
+    daily_stem: str | None
+
+
+# ``{sym}`` and ``{period}`` are substituted. fundingRate files carry no interval segment; only
+# the kline trees have a daily archive (the verified fact: there is NO daily fundingRate prefix).
+_FEEDS: Final[Mapping[Feed, _FeedShape]] = {
+    Feed.UM_KLINES: _FeedShape(
+        SchemaFamily.KLINE,
+        "1h",
+        "data/futures/um/monthly/klines",
+        "data/futures/um/daily/klines",
+        "{sym}-1h-{period}",
+        "{sym}-1h-{period}",
+    ),
+    Feed.UM_KLINES_1D: _FeedShape(
+        SchemaFamily.KLINE,
+        "1d",
+        "data/futures/um/monthly/klines",
+        "data/futures/um/daily/klines",
+        "{sym}-1d-{period}",
+        "{sym}-1d-{period}",
+    ),
+    Feed.UM_MARK_PRICE_KLINES: _FeedShape(
+        SchemaFamily.MARK_PRICE,
+        "1h",
+        "data/futures/um/monthly/markPriceKlines",
+        None,
+        "{sym}-1h-{period}",
+        None,
+    ),
+    Feed.UM_FUNDING_RATE: _FeedShape(
+        SchemaFamily.FUNDING_RATE,
+        "",
+        "data/futures/um/monthly/fundingRate",
+        None,
+        "{sym}-fundingRate-{period}",
+        None,
+    ),
+    Feed.SPOT_KLINES: _FeedShape(
+        SchemaFamily.KLINE,
+        "1h",
+        "data/spot/monthly/klines",
+        "data/spot/daily/klines",
+        "{sym}-1h-{period}",
+        "{sym}-1h-{period}",
+    ),
+}
+
+_FAMILY_COLUMNS: Final[Mapping[SchemaFamily, tuple[str, ...]]] = {
+    SchemaFamily.KLINE: _KLINE_COLUMNS_12,
+    SchemaFamily.MARK_PRICE: _KLINE_COLUMNS_12,
+    SchemaFamily.FUNDING_RATE: _FUNDING_COLUMNS_3,
+}
+
+
+# ---------------------------------------------------------------------------------------------
+# URL shapes
+# ---------------------------------------------------------------------------------------------
+
+
+def _quote_segment(value: str) -> str:
+    """Percent-encode one URL path segment, leaving the unreserved ASCII set alone."""
+    return quote(value, safe="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_")
+
+
+def _check_symbol(symbol: str) -> str:
+    if not symbol or any(ch in _BAD_PATH_CHARS for ch in symbol) or symbol in (".", ".."):
+        raise ValueError(f"invalid symbol directory name: {symbol!r}")
+    return symbol
+
+
+def listing_prefix(feed: Feed, *, kind: PeriodKind = PeriodKind.MONTHLY) -> str:
+    """Listing prefix of a feed without the symbol, ending with ``/``.
+
+    Raises:
+        ValueError: a daily request on a feed with no daily archive (the verified fact: only the
+            kline feeds have one; fundingRate has no daily prefix at all).
+    """
+    shape = _FEEDS[feed]
+    if kind is PeriodKind.DAILY:
+        if shape.daily_tree is None:
+            raise ValueError(f"feed {feed.value} has no daily archive (no daily prefix exists)")
+        return f"{shape.daily_tree}/"
+    return f"{shape.monthly_tree}/"
+
+
+def listing_url(prefix: str, *, delimiter: bool, marker: str | None = None) -> str:
+    """One S3-style listing URL. ``delimiter=False`` is the listing that reports object sizes."""
+    params: dict[str, str] = {"prefix": prefix}
+    if delimiter:
+        params["delimiter"] = "/"
+    if marker is not None:
+        params["marker"] = marker
+    return f"{LISTING_BASE_URL}?{urlencode(params)}"
+
+
+def symbol_prefix(feed: Feed, symbol: str, *, kind: PeriodKind = PeriodKind.MONTHLY) -> str:
+    """Listing prefix of one feed and symbol."""
+    _check_symbol(symbol)
+    shape = _FEEDS[feed]
+    tree = shape.monthly_tree
+    if kind is PeriodKind.DAILY:
+        if shape.daily_tree is None:
+            raise ValueError(f"feed {feed.value} has no daily archive (no daily prefix exists)")
+        tree = shape.daily_tree
+    if shape.interval:
+        return f"{tree}/{_quote_segment(symbol)}/{shape.interval}/"
+    return f"{tree}/{_quote_segment(symbol)}/"
+
+
+def data_file_names(
+    feed: Feed, symbol: str, *, period: str, kind: PeriodKind = PeriodKind.MONTHLY
+) -> tuple[str, str]:
+    """``(zip file name, CSV member name)`` for one archive file, validating the period format.
+
+    Raises:
+        ValueError: a malformed symbol/period, or a daily request on a feed without a daily tree.
+    """
+    _check_symbol(symbol)
+    if kind is PeriodKind.MONTHLY:
+        if not _MONTH_RE.match(period):
+            raise ValueError(f"monthly period must be YYYY-MM, got {period!r}")
+    elif not _DAY_RE.match(period):
+        raise ValueError(f"daily period must be YYYY-MM-DD, got {period!r}")
+    shape = _FEEDS[feed]
+    if kind is PeriodKind.DAILY and shape.daily_stem is None:
+        raise ValueError(f"feed {feed.value} has no daily archive (no daily funding files exist)")
+    stem = shape.daily_stem if kind is PeriodKind.DAILY else shape.monthly_stem
+    if stem is None:  # pragma: no cover - the check above already refuses this case
+        raise ValueError(f"feed {feed.value} has no daily archive")
+    name = stem.format(sym=symbol, period=period)
+    return f"{name}.zip", f"{name}.csv"
+
+
+def file_url(feed: Feed, symbol: str, *, period: str, kind: PeriodKind = PeriodKind.MONTHLY) -> str:
+    """Exact archive URL of one zip file."""
+    zip_name, _ = data_file_names(feed, symbol, period=period, kind=kind)
+    return f"{ARCHIVE_BASE_URL}/{symbol_prefix(feed, symbol, kind=kind)}{zip_name}"
+
+
+@dataclass(frozen=True, slots=True)
+class ArchiveTarget:
+    """One archive file to measure or download."""
+
+    feed: Feed
+    symbol: str
+    period: str
+    kind: PeriodKind
+    url: str
+    file_name: str
+    member_name: str
+
+    @property
+    def period_kind(self) -> str:
+        """``month`` or ``day``: what :attr:`period` means."""
+        return "month" if self.kind is PeriodKind.MONTHLY else "day"
+
+    @property
+    def key(self) -> str:
+        """The object key inside the listing bucket."""
+        return self.url[len(ARCHIVE_BASE_URL) + 1 :]
+
+    @property
+    def checksum_url(self) -> str:
+        """URL of the vendor's ``.CHECKSUM`` sidecar (every archive zip has one)."""
+        return self.url + ".CHECKSUM"
+
+    @property
+    def label(self) -> str:
+        """Stable human label: ``feed/symbol/period``."""
+        return f"{self.feed.value}/{self.symbol}/{self.period}"
+
+
+def make_target(
+    feed: Feed, symbol: str, *, period: str, kind: PeriodKind = PeriodKind.MONTHLY
+) -> ArchiveTarget:
+    """Build a target from its coordinates."""
+    zip_name, member_name = data_file_names(feed, symbol, period=period, kind=kind)
+    return ArchiveTarget(
+        feed=feed,
+        symbol=symbol,
+        period=period,
+        kind=kind,
+        url=file_url(feed, symbol, period=period, kind=kind),
+        file_name=zip_name,
+        member_name=member_name,
+    )
+
+
+# ---------------------------------------------------------------------------------------------
+# S3-style listing
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class S3Object:
+    """One object of a listing page: key, declared byte size, last modification time."""
+
+    key: str
+    size_bytes: int
+    last_modified: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class S3ListingPage:
+    """One parsed listing page (``CommonPrefixes`` with delimiter, ``Contents`` without)."""
+
+    prefix: str
+    common_prefixes: tuple[str, ...]
+    contents: tuple[S3Object, ...]
+    is_truncated: bool
+    next_marker: str | None
+
+    def next_request_marker(self) -> str | None:
+        """Marker of the next page, or ``None`` when the listing is complete.
+
+        S3 only sends ``NextMarker`` for delimited requests, so an object listing is paged by
+        repeating its last key; a delimited listing falls back to its last common prefix.
+        """
+        if not self.is_truncated:
+            return None
+        if self.next_marker is not None:
+            return self.next_marker
+        if self.contents:
+            return self.contents[-1].key
+        if self.common_prefixes:
+            return self.common_prefixes[-1]
+        return None
+
+
+def parse_s3_listing(xml_text: str) -> S3ListingPage:
+    """Parse one ``ListBucketResult`` page of the archive's S3-style listing.
+
+    Raises:
+        ParseError: the body declares a DTD or entity (refused before parsing, so a hostile or
+            corrupt listing cannot expand entities), is not XML, is not a ``ListBucketResult``, or
+            has an object entry without a usable ``Key``/``Size``. An unreadable listing is never
+            treated as an empty one.
+    """
+    if "<!DOCTYPE" in xml_text or "<!ENTITY" in xml_text:
+        raise ParseError("listing response declares a DTD or entity; refused without parsing")
+    try:
+        root = ElementTree.fromstring(xml_text)  # noqa: S314  (DTD/entity input rejected above)
+    except ElementTree.ParseError:
+        raise ParseError("listing response is not XML") from None
+    if root.tag != f"{_S3_NAMESPACE}ListBucketResult":
+        raise ParseError(f"listing response root is {root.tag!r}, expected ListBucketResult")
+    prefixes: list[str] = []
+    for node in root.findall(f"{_S3_NAMESPACE}CommonPrefixes"):
+        value = node.findtext(f"{_S3_NAMESPACE}Prefix")
+        if value:
+            prefixes.append(value)
+    contents: list[S3Object] = []
+    for node in root.findall(f"{_S3_NAMESPACE}Contents"):
+        key = node.findtext(f"{_S3_NAMESPACE}Key")
+        size_text = node.findtext(f"{_S3_NAMESPACE}Size")
+        if not key or size_text is None or not size_text.strip().isdigit():
+            raise ParseError(f"listing object without a usable Key/Size: key={key!r}")
+        contents.append(
+            S3Object(
+                key=key,
+                size_bytes=int(size_text),
+                last_modified=node.findtext(f"{_S3_NAMESPACE}LastModified"),
+            )
+        )
+    return S3ListingPage(
+        prefix=root.findtext(f"{_S3_NAMESPACE}Prefix") or "",
+        common_prefixes=tuple(prefixes),
+        contents=tuple(contents),
+        is_truncated=(root.findtext(f"{_S3_NAMESPACE}IsTruncated") or "").strip().lower() == "true",
+        # An empty <NextMarker></NextMarker> element carries no marker, so it becomes None.
+        next_marker=root.findtext(f"{_S3_NAMESPACE}NextMarker") or None,
+    )
+
+
+def _listing_page(
+    client: HttpClient, prefix: str, *, delimiter: bool, marker: str | None
+) -> S3ListingPage:
+    response = client.get(
+        listing_url(prefix, delimiter=delimiter, marker=marker),
+        allowed_hosts=ARCHIVE_ALLOWED_HOSTS,
+    )
+    return parse_s3_listing(response.content.decode("utf-8"))
+
+
+def list_symbols(
+    client: HttpClient, feed: Feed, *, kind: PeriodKind = PeriodKind.MONTHLY
+) -> tuple[str, ...]:
+    """Every symbol directory of a feed, INCLUDING inactive and non-perpetual families.
+
+    The archive retains delisted instruments and carries dated delivery-contract directories
+    (``BTCUSDT_210625``) and ``*SETTLED*`` artifacts beside the perpetuals; all of them are
+    returned verbatim. Classification is PB2's job (PD25/D87).
+
+    Raises:
+        ParseError: a truncated page without a usable marker, or a repeated marker (either would
+            silently shrink the universe, and coverage is never assumed).
+    """
+    prefix = listing_prefix(feed, kind=kind)
+    symbols: list[str] = []
+    marker: str | None = None
+    seen: set[str] = set()
+    for _ in range(MAX_PAGES):
+        page = _listing_page(client, prefix, delimiter=True, marker=marker)
+        for common in page.common_prefixes:
+            if not common.startswith(prefix):
+                raise ParseError(f"listing prefix {common!r} does not start with {prefix!r}")
+            symbol = common[len(prefix) :].rstrip("/")
+            if not symbol or "/" in symbol:
+                raise ParseError(f"unexpected nested listing prefix {common!r}")
+            symbols.append(symbol)
+        marker = page.next_request_marker()
+        if marker is None:
+            return tuple(symbols)
+        if marker in seen:
+            raise ParseError(f"listing pagination repeated marker {marker!r} for {prefix!r}")
+        seen.add(marker)
+    raise ParseError(f"listing pagination exceeded {MAX_PAGES} pages for prefix {prefix!r}")
+
+
+def list_objects(client: HttpClient, prefix: str) -> tuple[S3Object, ...]:
+    """Every object under ``prefix`` with its declared size, without downloading anything.
+
+    Raises:
+        ParseError: a truncated page without a usable marker, or a repeated marker.
+    """
+    objects: list[S3Object] = []
+    marker: str | None = None
+    seen: set[str] = set()
+    for _ in range(MAX_PAGES):
+        page = _listing_page(client, prefix, delimiter=False, marker=marker)
+        objects.extend(page.contents)
+        marker = page.next_request_marker()
+        if marker is None:
+            return tuple(objects)
+        if marker in seen:
+            raise ParseError(f"listing pagination repeated marker {marker!r} for {prefix!r}")
+        seen.add(marker)
+    raise ParseError(f"listing pagination exceeded {MAX_PAGES} pages for prefix {prefix!r}")
+
+
+# ---------------------------------------------------------------------------------------------
+# Targets and the measurement pass
+# ---------------------------------------------------------------------------------------------
+
+
+def targets_from_listing(
+    feed: Feed,
+    symbol: str,
+    objects: Sequence[S3Object],
+    *,
+    kind: PeriodKind = PeriodKind.MONTHLY,
+    periods: Sequence[str] | None = None,
+) -> tuple[ArchiveTarget, ...]:
+    """Archive targets derived from what the listing advertises (never from a guessed calendar).
+
+    ``periods`` filters to the requested months or days; a period the archive does not advertise
+    is simply absent from the result, so coverage stays a measured output.
+
+    Raises:
+        ParseError: an object key that does not match the feed's file-name pattern.
+    """
+    wanted = None if periods is None else set(periods)
+    prefix = symbol_prefix(feed, symbol, kind=kind)
+    pattern = _MONTHLY_KEY_RE if kind is PeriodKind.MONTHLY else _DAILY_KEY_RE
+    targets: list[ArchiveTarget] = []
+    for obj in objects:
+        if obj.key.endswith(".CHECKSUM") or not obj.key.startswith(prefix):
+            continue
+        file_name = obj.key[len(prefix) :]
+        match = pattern.match(file_name)
+        if match is None:
+            raise ParseError(f"unexpected archive object name {file_name!r} under {prefix!r}")
+        period = match.group("period")
+        expected_name, member_name = data_file_names(feed, symbol, period=period, kind=kind)
+        if expected_name != file_name:
+            raise ParseError(
+                f"archive object {file_name!r} does not match the {feed.value} name "
+                f"{expected_name!r}"
+            )
+        if wanted is None or period in wanted:
+            targets.append(
+                ArchiveTarget(
+                    feed=feed,
+                    symbol=symbol,
+                    period=period,
+                    kind=kind,
+                    url=f"{ARCHIVE_BASE_URL}/{prefix}{file_name}",
+                    file_name=file_name,
+                    member_name=member_name,
+                )
+            )
+    return tuple(sorted(targets, key=lambda t: t.period))
+
+
+@dataclass(frozen=True, slots=True)
+class MeasurementReport:
+    """The byte measurement of one slice: what a download costs, measured before downloading it.
+
+    ``size_by_key`` maps the object key (URL path) to the size the listing reports; a target whose
+    key is absent from the listing is listed in ``missing_periods`` rather than assumed to exist.
+    A feed with no daily archive is named in ``daily_unsupported`` and contributes monthly files
+    only, so a skipped feed is never silent.
+    """
+
+    targets: tuple[ArchiveTarget, ...]
+    size_by_key: Mapping[str, int]
+    selections: tuple[tuple[Feed, str], ...]
+    missing_periods: tuple[str, ...]
+    daily_unsupported: tuple[Feed, ...] = ()
+
+    @property
+    def data_bytes(self) -> int:
+        """Bytes of the selected zip files (checksums excluded)."""
+        return sum(self.size_by_key.get(t.key, 0) for t in self.targets)
+
+    @property
+    def checksum_bytes(self) -> int:
+        """Bytes of the ``.CHECKSUM`` sidecars of the selected files."""
+        return sum(self.size_by_key.get(t.key + ".CHECKSUM", 0) for t in self.targets)
+
+    @property
+    def total_bytes(self) -> int:
+        """Data plus checksum bytes: what the transfer moves."""
+        return self.data_bytes + self.checksum_bytes
+
+
+def measure_targets(
+    client: HttpClient,
+    feeds: Sequence[Feed],
+    symbols: Sequence[str],
+    *,
+    months: Sequence[str] | None = None,
+    days: Sequence[str] | None = None,
+) -> MeasurementReport:
+    """Measure every advertised file of the selected (feed, symbol) pairs; no download happens.
+
+    The S3-style listing returns each object's ``Size``, so this is the [G p.13] coverage summary
+    and the [G p.32] size measurement before a larger pull. Monthly files are included unless only
+    days were requested; daily files are included only when days were requested. A feed with no
+    daily archive (the verified fact: fundingRate has no daily prefix, markPriceKlines none
+    either) is named in ``daily_unsupported`` and still contributes its monthly files.
+
+    Raises:
+        ParseError: an unreadable listing.
+    """
+    include_monthly = bool(months) or not days
+    include_daily = bool(days)
+    targets: list[ArchiveTarget] = []
+    sizes: dict[str, int] = {}
+    selections: list[tuple[Feed, str]] = []
+    missing: list[str] = []
+    daily_unsupported: list[Feed] = []
+    for feed in feeds:
+        supports_daily = _FEEDS[feed].daily_tree is not None
+        if include_daily and not supports_daily and feed not in daily_unsupported:
+            daily_unsupported.append(feed)
+        for symbol in symbols:
+            selections.append((feed, symbol))
+            plans: list[tuple[PeriodKind, Sequence[str] | None]] = []
+            if include_monthly:
+                plans.append((PeriodKind.MONTHLY, months))
+            if include_daily and supports_daily:
+                plans.append((PeriodKind.DAILY, days))
+            for kind, periods in plans:
+                objects = list_objects(client, symbol_prefix(feed, symbol, kind=kind))
+                for obj in objects:
+                    sizes[obj.key] = obj.size_bytes
+                found = targets_from_listing(feed, symbol, objects, kind=kind, periods=periods)
+                targets.extend(found)
+                if periods is not None:
+                    available = {t.period for t in found}
+                    missing.extend(
+                        f"{feed.value}/{symbol}/{kind.value}/{period}"
+                        for period in periods
+                        if period not in available
+                    )
+    ordered = sorted(targets, key=lambda t: (t.feed.value, t.symbol, t.kind.value, t.period))
+    return MeasurementReport(
+        targets=tuple(ordered),
+        size_by_key=sizes,
+        selections=tuple(selections),
+        missing_periods=tuple(missing),
+        daily_unsupported=tuple(daily_unsupported),
+    )
+
+
+# ---------------------------------------------------------------------------------------------
+# Per-file schema detection (D88 / PD1)
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class SchemaDecision:
+    """What the detector decided about one file; this is what ``schema_version`` carries."""
+
+    feed: Feed
+    family: SchemaFamily
+    header_present: bool
+    column_count: int
+    timestamp_unit: TimestampUnit
+    row_count: int
+    interval: str
+
+    @property
+    def label(self) -> str:
+        """Stable ``schema_version`` string carrying the detector's decision."""
+        head = "headered" if self.header_present else "headerless"
+        interval = f"{self.interval}-" if self.interval else ""
+        feed = self.feed.value.replace("_", "-")
+        return (
+            f"binance-{feed}-{interval}{head}-{self.column_count}col-"
+            f"{self.timestamp_unit.value}-{SCHEMA_LABEL_SUFFIX}"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class KlineRow:
+    """One kline row with canonical millisecond times (the unit conversion happens once)."""
+
+    open_time_ms: int
+    close_time_ms: int
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    quote_volume: float
+    count: int
+    taker_buy_volume: float
+    taker_buy_quote_volume: float
+    ignore: int
+
+
+@dataclass(frozen=True, slots=True)
+class FundingRow:
+    """One archived funding settlement: a realized outcome, never a forecast [G p.13]."""
+
+    calc_time_ms: int
+    funding_interval_hours: int
+    last_funding_rate_decimal: float
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedKlineFile:
+    """A parsed kline file: the detector's decision plus the canonical rows."""
+
+    decision: SchemaDecision
+    rows: tuple[KlineRow, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedFundingFile:
+    """A parsed fundingRate file: the detector's decision plus the settlements."""
+
+    decision: SchemaDecision
+    rows: tuple[FundingRow, ...]
+
+
+ParsedArchiveFile = ParsedKlineFile | ParsedFundingFile
+
+
+def _ascii_digits(value: str) -> bool:
+    return bool(value) and value.isascii() and value.isdigit()
+
+
+def detect_timestamp_unit(value: str, *, label: str) -> TimestampUnit:
+    """13 ASCII digits -> milliseconds; 16 -> microseconds; anything else is rejected (PD1).
+
+    Raises:
+        ParseError: not ASCII digits, or a length other than 13/16. A unit is never guessed and
+            two units can never be mixed inside one file.
+    """
+    if not _ascii_digits(value):
+        raise ParseError(f"{label}: timestamp {value!r} is not an integer")
+    digits = len(value)
+    if digits == _MS_DIGITS:
+        return TimestampUnit.MS
+    if digits == _US_DIGITS:
+        return TimestampUnit.US
+    raise ParseError(
+        f"{label}: timestamp {value!r} has {digits} digits; expected {_MS_DIGITS} (ms) or "
+        f"{_US_DIGITS} (us); ambiguous unit rejected"
+    )
+
+
+def to_ms(value: str, unit: TimestampUnit) -> int:
+    """Canonical milliseconds: the single unit conversion of this adapter."""
+    raw = int(value)
+    return raw if unit is TimestampUnit.MS else raw // 1000
+
+
+def _number(text: str, label: str, field: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise ParseError(f"{label}: field {field} is not a number: {text!r}") from None
+    if not math.isfinite(value):
+        raise ParseError(f"{label}: field {field} is not finite: {text!r}")
+    return value
+
+
+def _integer(text: str, label: str, field: str) -> int:
+    if not _ascii_digits(text.lstrip("-")):
+        raise ParseError(f"{label}: field {field} is not an integer: {text!r}")
+    return int(text)
+
+
+def _lines(text: str, label: str) -> list[str]:
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    lines = [line for line in lines if line.strip() != ""]
+    if not lines:
+        raise ParseError(f"{label}: empty file")
+    return lines
+
+
+@dataclass(frozen=True, slots=True)
+class _Body:
+    """Header decision plus the validated data fields of one archive CSV."""
+
+    decision: SchemaDecision
+    rows: tuple[tuple[str, ...], ...]
+
+
+def _parse_body(feed: Feed, text: str, label: str) -> _Body:
+    """Detect one archive CSV's shape and split it into fields (no value conversion yet)."""
+    shape = _FEEDS[feed]
+    expected = _FAMILY_COLUMNS[shape.family]
+    lines = _lines(text, label)
+    head = tuple(field.strip() for field in lines[0].split(","))
+    if _ascii_digits(head[0]):
+        header_present = False
+        body = lines
+    else:
+        header_present = True
+        if head != expected:
+            raise ParseError(
+                f"{label}: unexpected header {head!r}; the {shape.family.value} layout is "
+                f"{expected!r}"
+            )
+        body = lines[1:]
+    if not body:
+        raise ParseError(f"{label}: no data rows")
+    column_count = len(expected)
+    rows: list[tuple[str, ...]] = []
+    unit: TimestampUnit | None = None
+    for index, line in enumerate(body):
+        fields = tuple(field.strip() for field in line.split(","))
+        if len(fields) != column_count:
+            raise ParseError(
+                f"{label}: row {index} has {len(fields)} fields, expected {column_count}"
+            )
+        row_unit = detect_timestamp_unit(fields[0], label=f"{label} row {index}")
+        if unit is None:
+            unit = row_unit
+        elif unit is not row_unit:
+            raise ParseError(
+                f"{label}: row {index} mixes timestamp units ({unit.value} then {row_unit.value})"
+            )
+        rows.append(fields)
+    if unit is None:  # pragma: no cover - the empty-body check above already refuses this
+        raise ParseError(f"{label}: no data rows")
+    return _Body(
+        decision=SchemaDecision(
+            feed=feed,
+            family=shape.family,
+            header_present=header_present,
+            column_count=column_count,
+            timestamp_unit=unit,
+            row_count=len(rows),
+            interval=shape.interval,
+        ),
+        rows=tuple(rows),
+    )
+
+
+def parse_kline_csv(feed: Feed, text: str, label: str) -> ParsedKlineFile:
+    """Parse a kline or mark-price CSV; anything that is not a known variant is rejected.
+
+    Raises:
+        ParseError: unknown header, wrong column count, ambiguous timestamp unit, non-numeric
+            cell, non-increasing or duplicate times, a wrong interval endpoint, a negative
+            volume/count, or ``high``/``low`` outside the open/close range.
+    """
+    body = _parse_body(feed, text, label)
+    decision = body.decision
+    if decision.family is SchemaFamily.FUNDING_RATE:
+        raise ParseError(f"{label}: {feed.value} is not a kline feed")
+    interval_ms = _INTERVAL_MS[_FEEDS[feed].interval]
+    rows: list[KlineRow] = []
+    previous_open: int | None = None
+    for index, fields in enumerate(body.rows):
+        where = f"{label} row {index}"
+        open_ms = to_ms(fields[0], decision.timestamp_unit)
+        open_price = _number(fields[1], where, "open")
+        high = _number(fields[2], where, "high")
+        low = _number(fields[3], where, "low")
+        close = _number(fields[4], where, "close")
+        volume = _number(fields[5], where, "volume")
+        close_ms = to_ms(fields[6], decision.timestamp_unit)
+        quote_volume = _number(fields[7], where, "quote_volume")
+        count = _integer(fields[8], where, "count")
+        taker_buy_volume = _number(fields[9], where, "taker_buy_volume")
+        taker_buy_quote_volume = _number(fields[10], where, "taker_buy_quote_volume")
+        ignore = _integer(fields[11], where, "ignore")
+        if previous_open is not None and open_ms <= previous_open:
+            raise ParseError(f"{where}: open_time {open_ms} is not greater than {previous_open}")
+        previous_open = open_ms
+        if close_ms != open_ms + interval_ms - 1:
+            raise ParseError(
+                f"{where}: close_time {close_ms} is not the last unit of the interval starting "
+                f"{open_ms} (expected {open_ms + interval_ms - 1})"
+            )
+        if high < max(open_price, close) or low > min(open_price, close):
+            raise ParseError(
+                f"{where}: high/low {high}/{low} do not contain open/close {open_price}/{close}"
+            )
+        if min(volume, quote_volume, taker_buy_volume, taker_buy_quote_volume, count) < 0:
+            raise ParseError(f"{where}: negative volume or count")
+        rows.append(
+            KlineRow(
+                open_time_ms=open_ms,
+                close_time_ms=close_ms,
+                open=open_price,
+                high=high,
+                low=low,
+                close=close,
+                volume=volume,
+                quote_volume=quote_volume,
+                count=count,
+                taker_buy_volume=taker_buy_volume,
+                taker_buy_quote_volume=taker_buy_quote_volume,
+                ignore=ignore,
+            )
+        )
+    return ParsedKlineFile(decision=decision, rows=tuple(rows))
+
+
+def parse_funding_csv(text: str, label: str) -> ParsedFundingFile:
+    """Parse a fundingRate CSV (``calc_time,funding_interval_hours,last_funding_rate``).
+
+    Raises:
+        ParseError: unknown header, wrong column count, ambiguous timestamp unit, a non-positive
+            funding interval, a non-finite rate, or non-increasing settlement times.
+    """
+    body = _parse_body(Feed.UM_FUNDING_RATE, text, label)
+    decision = body.decision
+    rows: list[FundingRow] = []
+    previous: int | None = None
+    for index, fields in enumerate(body.rows):
+        where = f"{label} row {index}"
+        calc_ms = to_ms(fields[0], decision.timestamp_unit)
+        hours = _integer(fields[1], where, "funding_interval_hours")
+        rate = _number(fields[2], where, "last_funding_rate")
+        if hours <= 0:
+            raise ParseError(f"{where}: funding_interval_hours {hours} is not positive")
+        if previous is not None and calc_ms <= previous:
+            raise ParseError(f"{where}: calc_time {calc_ms} is not greater than {previous}")
+        previous = calc_ms
+        rows.append(
+            FundingRow(
+                calc_time_ms=calc_ms,
+                funding_interval_hours=hours,
+                last_funding_rate_decimal=rate,
+            )
+        )
+    return ParsedFundingFile(decision=decision, rows=tuple(rows))
+
+
+def parse_archive_text(feed: Feed, text: str, label: str) -> ParsedArchiveFile:
+    """Parse any archive CSV of ``feed`` into its typed result."""
+    if _FEEDS[feed].family is SchemaFamily.FUNDING_RATE:
+        return parse_funding_csv(text, label)
+    return parse_kline_csv(feed, text, label)
+
+
+def detect_csv_schema(feed: Feed, text: str, label: str) -> SchemaDecision:
+    """The detector's decision for one archive CSV (the only shape entry point)."""
+    return parse_archive_text(feed, text, label).decision
+
+
+# ---------------------------------------------------------------------------------------------
+# Checksums ([G p.13] "Save archive checksums"; the sidecar is a standard sha256sum -c line)
+# ---------------------------------------------------------------------------------------------
+
+
+def parse_checksum_line(text: str, label: str) -> tuple[str, str]:
+    """``(sha256_hex_lower, file_name)`` from a standard ``sha256sum -c`` line.
+
+    Raises:
+        ParseError: the body is not exactly one checksum line.
+    """
+    lines = [line for line in text.splitlines() if line.strip() != ""]
+    if len(lines) != 1:
+        raise ParseError(f"{label}: expected one checksum line, found {len(lines)}")
+    match = _CHECKSUM_RE.match(lines[0].strip())
+    if match is None:
+        raise ParseError(f"{label}: malformed checksum line")
+    return match.group("sha").lower(), match.group("name")
+
+
+def verify_checksum(content: bytes, checksum_text: str, *, expected_name: str, label: str) -> str:
+    """Return the verified SHA-256 of ``content``, or refuse the download.
+
+    Raises:
+        ParseError: the checksum body is malformed.
+        VendorChecksumMismatchError: the checksum names another file, or its SHA-256 differs from
+            the served bytes. Such a download is never accepted as good data.
+    """
+    declared_sha, declared_name = parse_checksum_line(checksum_text, label)
+    actual_sha = hashlib.sha256(content).hexdigest()
+    if declared_name != expected_name:
+        raise VendorChecksumMismatchError(
+            f"{label}: .CHECKSUM names {declared_name!r}, expected {expected_name!r}"
+        )
+    if declared_sha != actual_sha:
+        raise VendorChecksumMismatchError(
+            f"{label}: .CHECKSUM sha256={declared_sha} does not match the downloaded bytes "
+            f"sha256={actual_sha}"
+        )
+    return actual_sha
+
+
+# ---------------------------------------------------------------------------------------------
+# Download, detection and ingestion
+# ---------------------------------------------------------------------------------------------
+
+
+def _iso(ms: int) -> str:
+    return to_utc_iso_z(datetime.fromtimestamp(ms / 1000.0, tz=UTC))
+
+
+@dataclass(frozen=True, slots=True)
+class DownloadedFile:
+    """Raw outcome of one archive download (the bytes are kept even when the checksum refuses)."""
+
+    target: ArchiveTarget
+    content: bytes
+    checksum_text: str
+    fetched_at_utc: datetime
+    status_code: int
+    final_url: str
+    transfer_note: str
+    checksum_sha256: str | None
+    error_type: str | None
+    error_message: str | None
+
+    @property
+    def checksum_verified(self) -> bool:
+        """True when the vendor ``.CHECKSUM`` matched the served bytes."""
+        return self.error_type is None
+
+
+@dataclass(frozen=True, slots=True)
+class AcquiredArchiveFile:
+    """One archive file that reached the raw zone."""
+
+    target: ArchiveTarget
+    snapshot: SourceSnapshot
+    row_count: int
+    schema_label: str
+    skipped: bool
+    checksum_verified: bool
+    first_open_ms: int | None
+    last_close_ms: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class AcquisitionFailure:
+    """A file that could not be acquired or parsed (kept as evidence, never swallowed)."""
+
+    label: str
+    error_type: str
+    message: str
+    snapshot_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AcquisitionResult:
+    """Result of :func:`download_and_ingest`."""
+
+    items: tuple[AcquiredArchiveFile, ...]
+    failures: tuple[AcquisitionFailure, ...]
+    bytes_downloaded: int
+    files_downloaded: int
+    files_skipped: int
+    seconds: float
+    adapter_commit: str
+
+    @property
+    def bytes_per_second(self) -> float:
+        """Measured throughput of this run (0.0 when nothing was downloaded)."""
+        if self.files_downloaded == 0 or self.seconds <= 0:
+            return 0.0
+        return self.bytes_downloaded / self.seconds
+
+
+_T = TypeVar("_T")
+
+
+def retry_on_lock(
+    operation: Callable[[], _T], *, sleep: Callable[[float], None] = time.sleep
+) -> _T:
+    """Run ``operation`` again when SQLite reports the registry as locked.
+
+    The registry may be written by another process (the acquisition jobs share
+    ``data/registry.sqlite``). The retry is bounded (``LOCK_ATTEMPTS``) and uses a fixed,
+    deterministic backoff schedule; only ``sqlite3.OperationalError`` messages that name a lock
+    are retried, and every other error propagates unchanged. Retrying is safe because
+    ``SnapshotStore.ingest_file`` is write-once: a second attempt adopts the identical manifest
+    and re-inserts only what is missing.
+
+    Every retry is logged at WARNING, so a lock is never invisible in a run's output.
+
+    Raises:
+        sqlite3.OperationalError: the last attempt still saw a lock, or the error was not a lock.
+    """
+    for attempt in range(1, LOCK_ATTEMPTS + 1):
+        try:
+            return operation()
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower() or attempt == LOCK_ATTEMPTS:
+                raise
+            delay = LOCK_BACKOFF_S * attempt
+            _LOG.warning(
+                "registry is locked; retry %d/%d in %.1f s", attempt, LOCK_ATTEMPTS - 1, delay
+            )
+            sleep(delay)
+    raise AssertionError("unreachable: the loop returns or raises")  # pragma: no cover
+
+
+def download_one(
+    client: HttpClient, target: ArchiveTarget, now: Callable[[], datetime] = utc_now
+) -> DownloadedFile:
+    """GET one zip and its ``.CHECKSUM``; a checksum mismatch is recorded, not raised.
+
+    The bytes are always returned so the caller can preserve them as a failed result.
+    """
+    response = client.get(target.url, allowed_hosts=ARCHIVE_ALLOWED_HOSTS)
+    fetched_at = now()
+    checksum_response = client.get(target.checksum_url, allowed_hosts=ARCHIVE_ALLOWED_HOSTS)
+    checksum_text = checksum_response.content.decode("utf-8")
+    error_type: str | None = None
+    message: str | None = None
+    checksum_sha: str | None = None
+    try:
+        checksum_sha = verify_checksum(
+            response.content, checksum_text, expected_name=target.file_name, label=target.label
+        )
+    except (ParseError, VendorChecksumMismatchError) as exc:
+        error_type = type(exc).__name__
+        message = str(exc)
+    return DownloadedFile(
+        target=target,
+        content=response.content,
+        checksum_text=checksum_text,
+        fetched_at_utc=fetched_at,
+        status_code=response.status_code,
+        final_url=response.final_url,
+        transfer_note=response.transfer_note(),
+        checksum_sha256=checksum_sha,
+        error_type=error_type,
+        error_message=message,
+    )
+
+
+def _coverage_note(
+    downloaded: DownloadedFile, parsed: ParsedArchiveFile | None, reason: str
+) -> str:
+    """The measured coverage note of one archive snapshot ([G p.13]; never "not measured")."""
+    if parsed is None:
+        return f"{reason}; {downloaded.transfer_note}"
+    decision = parsed.decision
+    parts = [f"measured after parse: {decision.row_count} rows", f"schema {decision.label}"]
+    if isinstance(parsed, ParsedKlineFile):
+        parts.append(f"first_open_time={_iso(parsed.rows[0].open_time_ms)}")
+        parts.append(f"last_close_time={_iso(parsed.rows[-1].close_time_ms)}")
+    else:
+        parts.append(f"first_calc_time={_iso(parsed.rows[0].calc_time_ms)}")
+        parts.append(f"last_calc_time={_iso(parsed.rows[-1].calc_time_ms)}")
+    return f"{'; '.join(parts)}; {reason}; {downloaded.transfer_note}"
+
+
+def ingest_downloaded(
+    store: SnapshotStore, downloaded: DownloadedFile, *, adapter_commit: str
+) -> tuple[SourceSnapshot, ParsedArchiveFile | None, AcquisitionFailure | None]:
+    """Verify, detect and ingest one downloaded file (main thread only: registry writes).
+
+    The bytes are ingested even when the checksum refuses them or the parse fails: failed results
+    are preserved [G p.12] and the coverage note says which check failed.
+    """
+    target = downloaded.target
+    parsed: ParsedArchiveFile | None = None
+    parse_error: str | None = None
+    if downloaded.checksum_verified:
+        try:
+            member_text = read_single_member_text(
+                downloaded.content,
+                target.member_name,
+                target.label,
+                max_bytes=MAX_UNCOMPRESSED_BYTES,
+            )
+            parsed = parse_archive_text(target.feed, member_text, target.label)
+        except ParseError as exc:
+            parse_error = str(exc)
+    if not downloaded.checksum_verified:
+        reason = f"CHECKSUM MISMATCH: {downloaded.error_message}"
+    elif parse_error is not None:
+        reason = f"PARSE FAILED: {parse_error}; coverage not measured"
+    else:
+        reason = "checksum .CHECKSUM sha256 verified"
+    schema_version = (
+        parsed.decision.label
+        if parsed is not None
+        else f"binance-{target.feed.value.replace('_', '-')}-unparsed-{SCHEMA_LABEL_SUFFIX}"
+    )
+    snapshot = retry_on_lock(
+        partial(
+            store.ingest_file,
+            PROVIDER,
+            downloaded.content,
+            url=target.url,
+            fetched_at_utc=downloaded.fetched_at_utc,
+            schema_version=schema_version,
+            license_note=LICENSE_NOTE,
+            adapter_commit=adapter_commit,
+            coverage_note=_coverage_note(downloaded, parsed, reason),
+            original_filename=target.file_name,
+            row_count=None if parsed is None else parsed.decision.row_count,
+        )
+    )
+    failure: AcquisitionFailure | None = None
+    if downloaded.error_type is not None:
+        failure = AcquisitionFailure(
+            target.label,
+            downloaded.error_type,
+            downloaded.error_message or "",
+            snapshot.snapshot_id,
+        )
+    elif parse_error is not None:
+        failure = AcquisitionFailure(target.label, "ParseError", parse_error, snapshot.snapshot_id)
+    return snapshot, parsed, failure
+
+
+def _items_by_url(store: SnapshotStore) -> dict[str, SourceSnapshot]:
+    """The newest registered snapshot of this provider per URL (resumability lookup)."""
+    by_url: dict[str, SourceSnapshot] = {}
+    for snapshot in store.registry.list_snapshots(PROVIDER):
+        by_url[snapshot.url] = snapshot
+    return by_url
+
+
+def _resume_item(
+    store: SnapshotStore, target: ArchiveTarget, snapshot: SourceSnapshot
+) -> AcquiredArchiveFile:
+    """Re-measure an existing snapshot from the raw zone (only the download is skipped)."""
+    content = store.snapshot_path(snapshot.snapshot_id).read_bytes()
+    member_text = read_single_member_text(
+        content, target.member_name, target.label, max_bytes=MAX_UNCOMPRESSED_BYTES
+    )
+    parsed = parse_archive_text(target.feed, member_text, target.label)
+    first_open = last_close = None
+    if isinstance(parsed, ParsedKlineFile):
+        first_open = parsed.rows[0].open_time_ms
+        last_close = parsed.rows[-1].close_time_ms
+    return AcquiredArchiveFile(
+        target=target,
+        snapshot=snapshot,
+        row_count=parsed.decision.row_count,
+        schema_label=parsed.decision.label,
+        skipped=True,
+        checksum_verified=True,
+        first_open_ms=first_open,
+        last_close_ms=last_close,
+    )
+
+
+def _skip_check(
+    store: SnapshotStore, by_url: Mapping[str, SourceSnapshot], target: ArchiveTarget
+) -> SourceSnapshot | None:
+    """The existing verified snapshot of ``target``, or ``None`` when it must be downloaded.
+
+    An existing snapshot whose bytes no longer verify is NOT a skip: the file is re-downloaded and
+    the broken local evidence surfaces as a failure instead of being silently reused.
+    """
+    existing = by_url.get(target.url)
+    if existing is None:
+        return None
+    try:
+        store.verify_snapshot(existing.snapshot_id)
+    except StorageError:
+        return None
+    return existing
+
+
+def download_and_ingest(
+    store: SnapshotStore,
+    clients: Sequence[HttpClient],
+    targets: Sequence[ArchiveTarget],
+    *,
+    adapter_commit: str,
+    refresh: bool = False,
+    now: Callable[[], datetime] = utc_now,
+) -> AcquisitionResult:
+    """Download, verify, detect and ingest archive files with bounded concurrency.
+
+    Registry access happens on this (main) thread only; the worker threads do HTTP and CPU work,
+    and results are ingested in target order, so the run is reproducible. An already-ingested file
+    whose bytes verify is skipped unless ``refresh`` is true. A failure on one file never stops the
+    batch.
+
+    Args:
+        store: The WP1 raw zone and registry.
+        clients: One client per worker, each with its own rate limiter; at least one.
+        targets: The files to acquire, in ingestion order.
+        adapter_commit: ``git rev-parse HEAD`` (optionally ``-dirty``), recorded on every row.
+        refresh: Re-download even when a verified snapshot with the same URL exists.
+        now: UTC clock, injectable for tests.
+
+    Raises:
+        ValueError: ``clients`` is empty.
+    """
+    if not clients:
+        raise ValueError("at least one HttpClient is required")
+    started = now()
+    items: list[AcquiredArchiveFile] = []
+    failures: list[AcquisitionFailure] = []
+    pending: list[ArchiveTarget] = []
+    by_url = {} if refresh else _items_by_url(store)
+    for target in targets:
+        existing = _skip_check(store, by_url, target)
+        if existing is None:
+            pending.append(target)
+            continue
+        try:
+            items.append(_resume_item(store, target, existing))
+        except (ParseError, StorageError, OSError) as exc:
+            failures.append(
+                AcquisitionFailure(target.label, type(exc).__name__, str(exc), existing.snapshot_id)
+            )
+    downloaded_bytes = 0
+    files_downloaded = 0
+    if pending:
+        workers = min(len(clients), len(pending), MAX_WORKERS)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [
+                pool.submit(download_one, clients[index % workers], target, now)
+                for index, target in enumerate(pending)
+            ]
+            for target, future in zip(pending, futures, strict=True):
+                try:
+                    downloaded = future.result()
+                except (AdapterError, StorageError, OSError) as exc:
+                    failures.append(AcquisitionFailure(target.label, type(exc).__name__, str(exc)))
+                    continue
+                downloaded_bytes += len(downloaded.content)
+                files_downloaded += 1
+                try:
+                    snapshot, parsed, failure = ingest_downloaded(
+                        store, downloaded, adapter_commit=adapter_commit
+                    )
+                except (AdapterError, StorageError, OSError) as exc:
+                    failures.append(AcquisitionFailure(target.label, type(exc).__name__, str(exc)))
+                    continue
+                if failure is not None or parsed is None:
+                    if failure is None:  # pragma: no cover - paranoia, not reachable
+                        failure = AcquisitionFailure(
+                            target.label, "ParseError", "no parsed result", snapshot.snapshot_id
+                        )
+                    failures.append(failure)
+                    continue
+                first_open = last_close = None
+                if isinstance(parsed, ParsedKlineFile):
+                    first_open = parsed.rows[0].open_time_ms
+                    last_close = parsed.rows[-1].close_time_ms
+                items.append(
+                    AcquiredArchiveFile(
+                        target=target,
+                        snapshot=snapshot,
+                        row_count=parsed.decision.row_count,
+                        schema_label=parsed.decision.label,
+                        skipped=False,
+                        checksum_verified=True,
+                        first_open_ms=first_open,
+                        last_close_ms=last_close,
+                    )
+                )
+    seconds = (now() - started).total_seconds()
+    return AcquisitionResult(
+        items=tuple(items),
+        failures=tuple(failures),
+        bytes_downloaded=downloaded_bytes,
+        files_downloaded=files_downloaded,
+        files_skipped=sum(1 for item in items if item.skipped),
+        seconds=seconds,
+        adapter_commit=adapter_commit,
+    )
+
+
+# ---------------------------------------------------------------------------------------------
+# Derived daily bars ([G p.13]; PD2, PD23, D86) and overlap reconciliation (ambiguity 7)
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class DailyBar:
+    """One derived UTC daily bar, aggregated from a complete set of hourly observations."""
+
+    day_open_ms: int
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    quote_volume: float
+    count: int
+    hour_count: int
+    close_time_ms: int
+
+    @property
+    def usable(self) -> bool:
+        """PD23: a complete 24/24 hourly set with a positive close."""
+        return self.hour_count == 24 and self.close > 0
+
+
+@dataclass(frozen=True, slots=True)
+class DailyBarSet:
+    """Derived daily bars plus the days that did not finalize (never zero-filled)."""
+
+    bars: tuple[DailyBar, ...]
+    dropped_incomplete_days: tuple[str, ...]
+
+
+def derive_daily_bars(rows: Sequence[KlineRow], *, interval_ms: int = _HOUR_MS) -> DailyBarSet:
+    """Aggregate hourly bars into UTC calendar-day bars; only a complete 24/24 day finalizes.
+
+    The derived bar carries its LAST hourly bar's ``close_time`` (D86), so the previous UTC day
+    satisfies ``close_time < 00:00`` at the next daily decision. An incomplete day is dropped and
+    named, never zero-filled.
+
+    Raises:
+        ValueError: ``interval_ms`` is not one hour (day bars are derived from hour bars only).
+    """
+    if interval_ms != _HOUR_MS:
+        raise ValueError("derive_daily_bars aggregates hourly bars only")
+    by_day: dict[int, list[KlineRow]] = {}
+    for row in rows:
+        by_day.setdefault(row.open_time_ms - (row.open_time_ms % _DAY_MS), []).append(row)
+    bars: list[DailyBar] = []
+    dropped: list[str] = []
+    for day_open in sorted(by_day):
+        hours = sorted(by_day[day_open], key=lambda r: r.open_time_ms)
+        slots = {row.open_time_ms - day_open for row in hours}
+        if len(hours) != 24 or slots != set(range(0, _DAY_MS, _HOUR_MS)):
+            dropped.append(_iso(day_open)[:10])
+            continue
+        bars.append(
+            DailyBar(
+                day_open_ms=day_open,
+                open=hours[0].open,
+                high=max(row.high for row in hours),
+                low=min(row.low for row in hours),
+                close=hours[-1].close,
+                volume=math.fsum(row.volume for row in hours),
+                quote_volume=math.fsum(row.quote_volume for row in hours),
+                count=sum(row.count for row in hours),
+                hour_count=len(hours),
+                close_time_ms=hours[-1].close_time_ms,
+            )
+        )
+    return DailyBarSet(bars=tuple(bars), dropped_incomplete_days=tuple(dropped))
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileReport:
+    """Result of the monthly-vs-daily hourly overlap reconciliation."""
+
+    compared: int
+    only_in_monthly_ms: tuple[int, ...]
+    only_in_daily_ms: tuple[int, ...]
+    max_volume_rel_diff: float
+
+
+_KLINE_EXACT_FIELDS: Final = ("close_time_ms", "open", "high", "low", "close", "count", "ignore")
+_KLINE_VOLUME_FIELDS: Final = (
+    "volume",
+    "quote_volume",
+    "taker_buy_volume",
+    "taker_buy_quote_volume",
+)
+
+
+def reconcile_hourly_overlap(
+    monthly_rows: Sequence[KlineRow], daily_rows: Sequence[KlineRow], *, label: str = "overlap"
+) -> ReconcileReport:
+    """Compare the hourly bars present in both the monthly and the daily archive (ambiguity 7).
+
+    Prices, times and counts are compared exactly; summed float volumes with
+    ``math.isclose(rel_tol=1e-9)`` (spec section 10.2). Rows present in only one source are
+    reported (the daily tree covers recent days only), not treated as errors.
+
+    Raises:
+        ParseError: one ``open_time`` carries different values in the two sources.
+    """
+    monthly_by_open = {row.open_time_ms: row for row in monthly_rows}
+    daily_by_open = {row.open_time_ms: row for row in daily_rows}
+    compared = 0
+    max_rel = 0.0
+    for open_ms, monthly in sorted(monthly_by_open.items()):
+        daily = daily_by_open.get(open_ms)
+        if daily is None:
+            continue
+        compared += 1
+        for field in _KLINE_EXACT_FIELDS:
+            left = getattr(monthly, field)
+            right = getattr(daily, field)
+            if left != right:
+                raise ParseError(
+                    f"{label}: open_time {open_ms} field {field} differs between the monthly "
+                    f"archive ({left!r}) and the daily archive ({right!r})"
+                )
+        for field in _KLINE_VOLUME_FIELDS:
+            left = getattr(monthly, field)
+            right = getattr(daily, field)
+            if not math.isclose(left, right, rel_tol=_VOLUME_REL_TOL):
+                raise ParseError(
+                    f"{label}: open_time {open_ms} field {field} differs between the monthly "
+                    f"archive ({left!r}) and the daily archive ({right!r})"
+                )
+            scale = max(abs(left), abs(right))
+            if scale:
+                max_rel = max(max_rel, abs(left - right) / scale)
+    return ReconcileReport(
+        compared=compared,
+        only_in_monthly_ms=tuple(sorted(set(monthly_by_open) - set(daily_by_open))),
+        only_in_daily_ms=tuple(sorted(set(daily_by_open) - set(monthly_by_open))),
+        max_volume_rel_diff=max_rel,
+    )
+
+
+def settlement_mark_price(mark_rows: Sequence[KlineRow], settlement_ms: int) -> float:
+    """The settlement mark of the FROZEN D86 convention: the close of the bar ending at ``T``.
+
+    D86 reads "the 00:00 funding settlement uses the mark close of the 23:00-24:00 hourly mark
+    bar", i.e. the close of the mark bar whose ``close_time`` is ``T`` minus one millisecond.
+
+    This is NOT the value the venue settles on: Binance publishes the settlement mark at the exact
+    settlement second, which is the OPEN of the bar that starts at ``T``
+    (:func:`settlement_mark_price_venue`). The two differ by roughly 1e-4 of the mark in the
+    measured slice; both are pinned by recorded fixtures (``test_settlement_mark_conventions``).
+    PB3 owns the choice and the controller owns D86; this function stays as the decision reads.
+
+    Binance does not always settle on the hour: the 2024-01 BTCUSDT archive contains settlements
+    at ``...00.001Z`` (for example 1704412800001). For such an instant the literal ``T - 1``
+    lookup below finds no bar at all, so this function raises; PB3 must decide how the frozen
+    convention reads then.
+
+    Raises:
+        KeyError: no mark bar ends exactly one millisecond before the settlement.
+    """
+    target_close = settlement_ms - 1
+    for row in mark_rows:
+        if row.close_time_ms == target_close:
+            return row.close
+    raise KeyError(f"no mark bar with close_time={target_close} for settlement {settlement_ms}")
+
+
+def settlement_mark_price_venue(mark_rows: Sequence[KlineRow], settlement_ms: int) -> float:
+    """The settlement mark the VENUE actually uses: the open of the bar starting at ``T``.
+
+    Verified 2026-10-11 by hand against ``GET /fapi/v1/fundingRate`` for BTCUSDT and ETHUSDT: the
+    response's ``markPrice`` at a settlement equals the ``open`` of the ``markPriceKlines`` bar
+    whose ``open_time`` is the settlement instant (the last sample inside the preceding hour, which
+    is that bar's ``close``, differs). Recorded evidence: the 2024-01-01T00:00Z BTCUSDT settlement
+    carries ``markPrice=42313.90000000``, and the 2024-01 mark file's first bar opens at
+    ``42313.90000000``, while the 2023-12 bar ending at that instant closes at ``42310.0``.
+
+    The bar starting at ``T`` must already be in hand, i.e. the settlement instant is inside the
+    loaded window; otherwise use the published `markPrice` from the REST snapshot.
+
+    Raises:
+        KeyError: no mark bar starts exactly at the settlement instant.
+    """
+    for row in mark_rows:
+        if row.open_time_ms == settlement_ms:
+            return row.open
+    raise KeyError(f"no mark bar starting at {settlement_ms} for the settlement")
+
+
+# ---------------------------------------------------------------------------------------------
+# Manifest and the source-by-instrument matrix
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class SymbolCoverage:
+    """One row of the source-by-instrument matrix ([G p.13])."""
+
+    feed: Feed
+    symbol: str
+    files: int
+    data_bytes: int
+    first_period: str
+    last_period: str
+    first_open_ms: int | None
+    last_close_ms: int | None
+    row_count: int
+    schema_labels: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, object]:
+        """JSON-ready row (UTC ISO times, no Python objects)."""
+        return {
+            "feed": self.feed.value,
+            "symbol": self.symbol,
+            "files": self.files,
+            "data_bytes": self.data_bytes,
+            "first_period": self.first_period,
+            "last_period": self.last_period,
+            "first_open_time_utc": None if self.first_open_ms is None else _iso(self.first_open_ms),
+            "last_close_time_utc": (
+                None if self.last_close_ms is None else _iso(self.last_close_ms)
+            ),
+            "row_count": self.row_count,
+            "schema_labels": list(self.schema_labels),
+        }
+
+
+def build_matrix(
+    items: Sequence[AcquiredArchiveFile], sizes_by_key: Mapping[str, int]
+) -> tuple[SymbolCoverage, ...]:
+    """The measured source-by-instrument matrix of the acquired files."""
+    grouped: dict[tuple[Feed, str], list[AcquiredArchiveFile]] = {}
+    for item in items:
+        grouped.setdefault((item.target.feed, item.target.symbol), []).append(item)
+    rows: list[SymbolCoverage] = []
+    for (feed, symbol), entries in sorted(
+        grouped.items(), key=lambda kv: (kv[0][0].value, kv[0][1])
+    ):
+        ordered = sorted(entries, key=lambda e: e.target.period)
+        first_open = next((e.first_open_ms for e in ordered if e.first_open_ms is not None), None)
+        last_close = next(
+            (e.last_close_ms for e in reversed(ordered) if e.last_close_ms is not None), None
+        )
+        rows.append(
+            SymbolCoverage(
+                feed=feed,
+                symbol=symbol,
+                files=len(ordered),
+                data_bytes=sum(sizes_by_key.get(e.target.key, 0) for e in ordered),
+                first_period=ordered[0].target.period,
+                last_period=ordered[-1].target.period,
+                first_open_ms=first_open,
+                last_close_ms=last_close,
+                row_count=sum(e.row_count for e in ordered),
+                schema_labels=tuple(sorted({e.schema_label for e in ordered})),
+            )
+        )
+    return tuple(rows)
+
+
+def build_manifest(
+    result: AcquisitionResult,
+    *,
+    measurement: MeasurementReport | None,
+    workers: int,
+    min_interval_s: float,
+    matrix: Sequence[SymbolCoverage],
+    generated_at_utc: datetime,
+) -> dict[str, object]:
+    """The PB1 manifest: deterministic evidence plus the run-specific measurement.
+
+    The ``entries``, ``symbols`` and ``failures`` sections are a pure function of the acquired
+    evidence, so two runs over the same registry hash identically (:func:`entries_sha256`). The
+    ``measurement`` section carries the measured throughput and byte sizes [G p.32] and is
+    deliberately outside that hash.
+    """
+    entries = [
+        {
+            "url": item.target.url,
+            "feed": item.target.feed.value,
+            "symbol": item.target.symbol,
+            "period": item.target.period,
+            "period_kind": item.target.period_kind,
+            "snapshot_id": item.snapshot.snapshot_id,
+            "sha256": item.snapshot.sha256,
+            "byte_size": item.snapshot.byte_size,
+            "row_count": item.snapshot.row_count,
+            "row_count_basis": item.snapshot.row_count_basis,
+            "schema_version": item.snapshot.schema_version,
+            "schema_label": item.schema_label,
+            "checksum_verified": item.checksum_verified,
+            "first_open_time_utc": None if item.first_open_ms is None else _iso(item.first_open_ms),
+            "last_close_time_utc": (
+                None if item.last_close_ms is None else _iso(item.last_close_ms)
+            ),
+        }
+        for item in sorted(
+            result.items, key=lambda i: (i.target.feed.value, i.target.symbol, i.target.period)
+        )
+    ]
+    failures = [
+        {
+            "label": failure.label,
+            "error_type": failure.error_type,
+            "message": failure.message,
+            "snapshot_id": failure.snapshot_id,
+        }
+        for failure in result.failures
+    ]
+    return {
+        "schema": "pb1_archive_manifest_v1",
+        "provider": PROVIDER,
+        "adapter_commit": result.adapter_commit,
+        "generated_at_utc": to_utc_iso_z(generated_at_utc),
+        "entries": entries,
+        "symbols": [row.to_dict() for row in matrix],
+        "failures": failures,
+        "measurement": {
+            "workers": workers,
+            "min_interval_s": min_interval_s,
+            "files_downloaded": result.files_downloaded,
+            "files_skipped": result.files_skipped,
+            "bytes_downloaded": result.bytes_downloaded,
+            "seconds": round(result.seconds, 6),
+            "bytes_per_second": round(result.bytes_per_second, 3),
+            "measured_data_bytes": None if measurement is None else measurement.data_bytes,
+            "measured_checksum_bytes": (
+                None if measurement is None else measurement.checksum_bytes
+            ),
+            "measured_files": None if measurement is None else len(measurement.targets),
+            "missing_periods": None if measurement is None else list(measurement.missing_periods),
+        },
+    }
+
+
+def entries_sha256(manifest: Mapping[str, object]) -> str:
+    """SHA-256 of the deterministic evidence sections: the reproducibility value."""
+    payload = {
+        "schema": manifest["schema"],
+        "provider": manifest["provider"],
+        "adapter_commit": manifest["adapter_commit"],
+        "entries": manifest["entries"],
+        "symbols": manifest["symbols"],
+        "failures": manifest["failures"],
+    }
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def write_canonical_json(path: Path, payload: Mapping[str, object]) -> str:
+    """Write canonical JSON (sorted keys, 2-space indent, trailing newline); return its sha256."""
+    text = json.dumps(payload, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+    data = text.encode("utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
+# ---------------------------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------------------------
+
+
+def _parse_feeds(values: Sequence[str] | None) -> tuple[Feed, ...]:
+    if not values:
+        return (Feed.UM_KLINES, Feed.UM_MARK_PRICE_KLINES, Feed.UM_FUNDING_RATE)
+    return tuple(Feed(value) for value in values)
+
+
+def _resolve_symbols(
+    client: HttpClient, feeds: Sequence[Feed], symbols: Sequence[str] | None
+) -> tuple[str, ...]:
+    """The symbol scope: the request's symbols, else everything each feed advertises."""
+    if symbols:
+        return tuple(symbols)
+    found: list[str] = []
+    for feed in feeds:
+        for symbol in list_symbols(client, feed):
+            if symbol not in found:
+                found.append(symbol)
+    return tuple(found)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """``python -m aiquant.adapters.binance_archive``: enumerate, measure and download.
+
+    Exit status: 0 on full success, 1 if any file failed, 2 for a configuration problem
+    (User-Agent, adapter commit, arguments). Enumerating and measuring never download a file.
+    """
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument("--enumerate", action="store_true", help="list symbol directories per feed")
+    parser.add_argument("--measure", action="store_true", help="byte sizes from the listing only")
+    parser.add_argument("--download", action="store_true", help="download, verify and ingest")
+    parser.add_argument(
+        "--slice",
+        action="store_true",
+        help="shorthand for --enumerate --measure --download on the selected filters",
+    )
+    parser.add_argument("--feed", action="append", choices=[f.value for f in Feed], default=None)
+    parser.add_argument("--symbol", action="append", default=None)
+    parser.add_argument("--month", action="append", default=None, help="YYYY-MM (repeatable)")
+    parser.add_argument("--day", action="append", default=None, help="YYYY-MM-DD (repeatable)")
+    parser.add_argument("--limit", type=int, default=None, help="cap the number of targets")
+    parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
+    parser.add_argument("--min-interval-s", type=float, default=DEFAULT_MIN_INTERVAL_S)
+    parser.add_argument("--raw-root", type=Path, default=Path("data/raw"))
+    parser.add_argument("--registry", type=Path, default=Path("data/registry.sqlite"))
+    parser.add_argument("--report-dir", type=Path, default=Path("reports/pb1"))
+    parser.add_argument("--repo-root", type=Path, default=Path("."))
+    parser.add_argument("--user-agent", default=None)
+    parser.add_argument("--refresh", action="store_true", help="re-download verified snapshots")
+    parser.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="record '<sha>-dirty' when adapter/storage/registry code is uncommitted",
+    )
+    args = parser.parse_args(argv)
+    user_agent: str | None = args.user_agent or os.environ.get("AIQUANT_USER_AGENT")
+    if not user_agent:
+        sys.stderr.write("error: --user-agent (or AIQUANT_USER_AGENT) is required\n")
+        return 2
+    selected: set[str] = set()
+    if args.slice:
+        selected = {"enumerate", "measure", "download"}
+    else:
+        for name in ("enumerate", "measure", "download"):
+            if getattr(args, name):
+                selected.add(name)
+    if not selected:
+        sys.stderr.write("error: choose at least one of --enumerate/--measure/--download/--slice\n")
+        return 2
+    if args.workers < 1:
+        sys.stderr.write("error: --workers must be >= 1\n")
+        return 2
+    workers = min(args.workers, MAX_WORKERS)
+    try:
+        commit = adapter_commit(args.repo_root, allow_dirty=args.allow_dirty)
+    except AdapterError as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return 2
+    feeds = _parse_feeds(args.feed)
+    out = sys.stdout.write
+    generated_at = utc_now()
+    failed = False
+    config = HttpClientConfig(user_agent=user_agent, min_interval_s=args.min_interval_s)
+    clients = [HttpClient(config) for _ in range(workers)]
+    try:
+        out(f"adapter_commit={commit}\n")
+        with Registry(args.registry) as registry:
+            store = SnapshotStore(registry, args.raw_root)
+            if "enumerate" in selected:
+                for feed in feeds:
+                    count = len(list_symbols(clients[0], feed))
+                    out(f"enumerate {feed.value}: {count} symbol directories\n")
+            measurement: MeasurementReport | None = None
+            result: AcquisitionResult | None = None
+            if "measure" in selected or "download" in selected:
+                symbols = _resolve_symbols(clients[0], feeds, args.symbol)
+                measurement = measure_targets(
+                    clients[0], feeds, symbols, months=args.month, days=args.day
+                )
+                if measurement.missing_periods:
+                    out(f"missing from the archive listing: {list(measurement.missing_periods)}\n")
+                if measurement.daily_unsupported:
+                    names = [feed.value for feed in measurement.daily_unsupported]
+                    out(f"no daily archive for {names}; monthly files only for those feeds\n")
+                if "measure" in selected:
+                    out(
+                        f"measure: {len(measurement.targets)} files, "
+                        f"{measurement.data_bytes} data bytes, "
+                        f"{measurement.checksum_bytes} checksum bytes\n"
+                    )
+                if "download" in selected:
+                    targets = measurement.targets
+                    if args.limit is not None:
+                        targets = targets[: args.limit]
+                    out(f"download: {len(targets)} files with {workers} workers\n")
+                    result = download_and_ingest(
+                        store, clients, targets, adapter_commit=commit, refresh=args.refresh
+                    )
+                    for item in result.items:
+                        out(
+                            f"  {'skip' if item.skipped else 'ok  '} {item.target.label} "
+                            f"{item.snapshot.snapshot_id} sha256={item.snapshot.sha256} "
+                            f"bytes={item.snapshot.byte_size} rows={item.row_count} "
+                            f"schema={item.schema_label}\n"
+                        )
+                    for failure in result.failures:
+                        failed = True
+                        sys.stderr.write(
+                            f"FAILED {failure.label}: {failure.error_type}: {failure.message}\n"
+                        )
+                    out(
+                        f"download: {result.files_downloaded} downloaded, "
+                        f"{result.files_skipped} skipped, {result.bytes_downloaded} bytes in "
+                        f"{result.seconds:.3f} s ({result.bytes_per_second:.0f} bytes/s)\n"
+                    )
+            if result is not None:
+                sizes = {} if measurement is None else measurement.size_by_key
+                manifest = build_manifest(
+                    result,
+                    measurement=measurement,
+                    workers=workers,
+                    min_interval_s=args.min_interval_s,
+                    matrix=build_matrix(result.items, sizes),
+                    generated_at_utc=generated_at,
+                )
+                manifest_path = args.report_dir / "archive_manifest.json"
+                file_hash = write_canonical_json(manifest_path, manifest)
+                out(
+                    f"archive_manifest.json sha256={file_hash} "
+                    f"entries_sha256={entries_sha256(manifest)}\n"
+                )
+    finally:
+        for client in clients:
+            client.close()
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

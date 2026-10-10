@@ -18,24 +18,33 @@ from aiquant.registry.sqlite_events import Registry
 from aiquant.storage.snapshot import SnapshotStore
 
 _SYNTHETIC = Path(__file__).resolve().parents[2] / "fixtures" / "synthetic" / "wp5"
+_PB1_SYNTHETIC = Path(__file__).resolve().parents[2] / "fixtures" / "synthetic" / "pb1"
 
 
-def _load_synthetic() -> ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "wp5_synthetic_data", _SYNTHETIC / "synthetic_data.py"
-    )
+def _load_module(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    sys.modules["wp5_synthetic_data"] = module
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def _load_synthetic() -> ModuleType:
+    return _load_module("wp5_synthetic_data", _SYNTHETIC / "synthetic_data.py")
 
 
 @pytest.fixture(scope="session")
 def syn() -> ModuleType:
     """The synthetic-data builder module."""
     return _load_synthetic()
+
+
+@pytest.fixture(scope="session")
+def pb1_syn() -> ModuleType:
+    """Deterministic builders and recorded samples for the PB1 Binance archive tests."""
+    return _load_module("pb1_synthetic_data", _PB1_SYNTHETIC / "synthetic_data.py")
 
 
 @pytest.fixture
