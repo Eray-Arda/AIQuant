@@ -832,13 +832,13 @@ dates:
 
 unresolved:
   stablecoin_underlying_list:
-    unresolved: true
-    source: "PD7 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
-    note: "The spec carries the structure and the rule; the concrete frozen list (USDT, USDC, BUSD, DAI, TUSD, FDUSD, USDP, ...) and its per-instrument evidence are finalised in PB2."
+    value: ["USDT", "USDC", "BUSD", "DAI", "TUSD", "FDUSD", "USDP"]
+    source: "PD7 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); PB2 evidence binance-um-archive-klines-20261010T221958Z (manifest sha256 6ebd7094c294435c7ee2753fb0271689d0461ac716a26c7c3bbc9fac0932e5ae, adapter commit 59e2e0774c2f034ef284b2a6d5127442a48b2329)"
+    note: "PB2 FINALISED the PD7 list from measured archive evidence (specs/pb2_design.md section 6.1): the seven tokens are PD7's own examples, so no token is added on judgement alone. Per-instrument archive evidence over the 1,051 measured UM kline directories: the only base in the list that appears is USDC (directory USDCUSDT, quoted in USDT); no TUSDUSDT/DAIUSDT/BUSDUSDT/FDUSDUSDT/USDPUSDT/USDTUSDT directory exists. Measured quote assets: USDT 895, BUSD 41, USDC 40, USD1 3, BTC 1 (ETHBTC), 5 directories with no resolvable quote. The list is applied to the base asset (stablecoin-underlying exclusion) and to the quote asset (the linear-stablecoin-margined family gate, escalation E-PB2-1); USD1 is NOT added (PD7 names no rule to certify it) and an out-of-list quote fails closed as invalid_or_missing_metadata/quote_asset_not_stablecoin_margined. User review pending."
   leveraged_token_pattern_list:
-    unresolved: true
-    source: "PD7 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
-    note: "The venue leveraged-token symbol family plus a frozen name-pattern list are finalised in PB2 with evidence."
+    value: ["*UPUSDT", "*DOWNUSDT", "*BULLUSDT", "*BEARUSDT", "!JUPUSDT", "!SYRUPUSDT"]
+    source: "PD7 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); PB2 evidence binance-um-archive-klines-20261010T221958Z (manifest sha256 6ebd7094c294435c7ee2753fb0271689d0461ac716a26c7c3bbc9fac0932e5ae, adapter commit 59e2e0774c2f034ef284b2a6d5127442a48b2329)"
+    note: "PB2 FINALISED the PD7 pattern list from measured archive evidence (specs/pb2_design.md section 6.2). The four patterns are PD7's own examples, matched case-sensitively against the symbol (fnmatch); the leading-1000 rule of eligibility.thousand_x_prefix_rule applies first, so a 1000X name is never a leveraged token. Entries starting with '!' are exemptions: measured over the 1,051 UM kline directories, JUPUSDT (first archived bar 2024-01-31, 23,358 rows, 33 files) and SYRUPUSDT (2025-05-07, 12,280 rows, 17 files) are the only directories whose symbols match the raw suffix patterns, and both are ordinary perpetuals whose bases JUP and SYRUP are independent assets; without the exemptions the raw patterns would exclude two genuine instruments. The venue's leveraged-token (BLVT) family is a spot product family: no UM perpetual directory matches it, so the list binds in the PB2 fixture world and is vacuous on the measured archive beyond the two exemptions. User review pending."
   archived_fee_schedule_evidence:
     unresolved: true
     source: "PD10 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
