@@ -2168,6 +2168,8 @@ def _progress_printer(out: Callable[[str], object], every: int) -> Callable[[Pro
             f"{progress.retryable_errors} retryable / {progress.other_errors} other errors, "
             f"eta {eta / 60:.1f} min)\n"
         )
+        # Redirected stdout is block-buffered: a progress line nobody can read is not progress.
+        sys.stdout.flush()
 
     return report
 
