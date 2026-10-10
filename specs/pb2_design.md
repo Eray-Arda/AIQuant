@@ -73,9 +73,11 @@ InstrumentRecord
   archive_family       str          perpetual | dated_delivery | settled_artifact (PD25)
   archive_family_reason str | None  the exclusion code of a non-perpetual family, else None
   evidence_pointer     str          archive listing + exchangeInfo snapshot row, flagged current_only
-  metadata_confidence  MetadataConfidence(first_archived_bar_is_observed_history_not_listing_time,
+  metadata_confidence  MetadataConfidence(source, first_archived_bar_is_observed_history_not_listing_time,
                                           last_archived_bar_is_not_an_announced_delisting,
-                                          current_spec_applied_to_history=True)
+                                          current_spec_applied_to_history,
+                                          derived_spec_defaults, derived_spec_note)
+                       source: current_exchange_info | archive_derived (two-tier model, section 2.8)
 ```
 
 The first archived bar defines observed history; it is never used as the listing time, and the last
@@ -172,6 +174,35 @@ WindowFacts                            produced by BarWindow.at_decision(cutoff_
                                        eligibility.liquidity_threshold_boundary)
 ```
 
+### 2.8 Two-tier metadata (PB2 follow-up; D-row pending)
+
+```text
+tier = current_exchange_info   the symbol has an exchangeInfo row: identity and specs as published,
+                               PD8 flagged "current specifications applied to history"
+tier = archive_derived         the symbol is ABSENT from the snapshot (a delisted contract) and
+                               passes the PD25 perpetual classification:
+                                 base, quote   from the symbol (PD25 decoration stripped)
+                                 contract_type PERPETUAL (the PD25 classification is the evidence)
+                                 settlement    the measured quote->marginAsset mapping of the
+                                               current same-quote instruments (unique, else None)
+                                 multiplier    the frozen 1000X rule
+                                 onboard_date  the FIRST ARCHIVED BAR, flagged observed history,
+                                               not the listing time ([G p.14])
+                                 tick/lot/min_notional  conservative derived defaults: the MAXIMA
+                                               (coarsest tick, coarsest lot step, largest minimum
+                                               notional) over the CURRENT instruments sharing the
+                                               quote, flagged derived_spec_defaults + the frozen
+                                               basis note; absent when no current same-quote
+                                               instrument publishes them (fail closed with the
+                                               marker derived_defaults_unavailable)
+```
+
+The derived values are **execution-conservative in direction**: a coarser tick/lot and a larger
+minimum notional can only make a simulated order smaller or be dropped, never larger than the venue
+allowed. They are not the instrument's historical values, and every record carries the flag and the
+note (PD8's "current specs applied to history, flagged" extended). The never-concatenate rule,
+the family rules and the identity model are untouched by this tier.
+
 ## 3. The frozen starter rule
 
 ### 3.1 Streaming engine (no look-ahead by construction)
@@ -235,6 +266,12 @@ Stage semantics (all definitions over data strictly before the decision instant,
   The quote asset must additionally be in the frozen stablecoin list (the in-scope family is
   *linear stablecoin-margined*); a quote outside it is recorded as
   `quote_asset_not_stablecoin_margined` (section 8.3, escalation E-PB2-1).
+  **Two tiers satisfy this condition** (section 2.8, PB2 follow-up): `current_exchange_info` (an
+  `exchangeInfo` row, PD8) and `archive_derived` (a delisted contract whose identity and
+  conservative derived specs come from archive evidence, each flagged). The metadata code
+  `invalid_or_missing_metadata` therefore applies only to an instrument that fails the family
+  classification, the in-scope quote test, the multiplier derivation, or has no derivable
+  defaults (`derived_defaults_unavailable`).
 - **6 coverage**: mark-price AND funding coverage exist over the decision and holding window
   (PD26); the flags come from the measured source-by-instrument matrix, never assumed.
 - **7 stablecoin**: the base asset is in the frozen stablecoin list (PD7).
@@ -286,8 +323,12 @@ Stage semantics (all definitions over data strictly before the decision instant,
   entrants/exits per consecutive decision, suspended flags, PD22 skips, PD17 stops;
 - `bias_diagnostic`: per decision, the current-survivor eligible count (instruments whose
   exchangeInfo `status` is TRADING, i.e. alive at snapshot time) against the reconstructed eligible
-  count, **labelled a diagnostic only**, with `headline_universe: reconstructed` and the explicit
-  sentence that it is never an alternative to select by Sharpe [G p.14];
+  count, **labelled a diagnostic only**, with `headline_universe: reconstructed`, the explicit
+  sentence that it is never an alternative to select by Sharpe [G p.14], the two-tier
+  `metadata_tiers` description, and the per-decision line
+  `delisted_with_archive_metadata_retained` (how many eligible instruments are in the
+  archive-derived tier, i.e. delisted contracts the survivor view would drop); the per-decision
+  `counts.eligible_by_metadata_source` publishes the current/archive split;
 - `coverage`: per instrument, the klines/mark/funding file counts and first/last periods from the
   PB1 manifests, the usable/absent day counts and the absent reasons, and the PD26 booleans;
 - `runtime`: the measured seconds of one eligibility decision (mean/median/max over the run) and of
@@ -403,11 +444,16 @@ in the decision log entry, and it is never a threshold or a gate.
    as `invalid_or_missing_metadata` with the field name `quote_asset_not_stablecoin_margined`
    because the frozen ten-code vocabulary has no dedicated code. Reported for the controller
    (options: extend PD28 with BUSD/USD1 + a par convention, or add a code in a new spec version).
-4. **Metadata for delisted instruments** (escalation **E-PB2-2**): exchangeInfo proves only the
-   current universe ([G p.14]), so an instrument delisted before the snapshot has no tick/lot and
-   is excluded `invalid_or_missing_metadata`. The consequence - the reconstructed universe is
-   limited to instruments with recoverable metadata, and the survivor-bias diagnostic measures the
-   remainder - is published in `limitations`, never hidden.
+4. **Metadata for delisted instruments** (escalation **E-PB2-2**, RESOLVED by the two-tier model,
+   section 2.8): exchangeInfo proves only the current universe ([G p.14]), so excluding every
+   instrument without a snapshot row would bias the reconstructed universe toward survivors -
+   exactly what [G p.14] forbids ("do not exclude an instrument retrospectively if it later
+   failed"). A delisted plain perpetual whose quote is a stablecoin keeps archive-derived metadata
+   with flagged, execution-conservative derived specs and is RETAINED; an instrument that cannot be
+   classified, quoted or defaulted still fails closed with `invalid_or_missing_metadata`. The
+   per-decision eligible split by metadata source and the bias-diagnostic line
+   `delisted_with_archive_metadata_retained` are published, and the `limitations` list states the
+   derived-spec direction and that the values are not per-instrument historical values.
 5. **Bias diagnostic is a diagnostic**: the headline universe is the reconstructed one; the
    survivor comparison is published with the [G p.14] "never an alternative to select by Sharpe"
    sentence.
@@ -490,5 +536,6 @@ inconsistent duplicate raises; nothing is approximated.
 | [G p.33] runtime estimate of one decision extrapolated to the certification scale | `universe_audit.runtime_estimate` + CLI test |
 | Excluded notional / not-computable series / turnover (PD14 v2, PD15) | `test_pb2_fixtures.py::test_exclusions_notional_turnover` |
 | PD22 warm-up skips, PD17 entry stops | `test_pb2_fixtures.py::test_pd22_and_pd17` |
+| Two-tier metadata: a delisted instrument with archive-derived metadata is retained, flagged, with the same-quote conservative maxima; the family/never-concatenate rules unchanged | `tests/unit/crypto/test_pb2_archive_metadata.py` (15 tests), `test_pb2_universe_audit_edges.py::test_cli_retains_a_delisted_instrument_with_archive_metadata` + `test_cli_archive_tier_is_deterministic` + `test_cli_fails_closed_when_no_derived_defaults_exist` |
 | PD7 lists finalised with evidence; no 1000X name is a leveraged token | spec edit + `test_pb2_instruments.py::test_pd7_frozen_lists_bind_the_fixture` + `test_pb2_fixtures.py::test_families_and_coverage` |
 | `universe_member` row content (eligibility, lagged rank, exclusions, cutoff) | `DecisionLedger.membership_rows()`; asserted in the fixture and audit tests |

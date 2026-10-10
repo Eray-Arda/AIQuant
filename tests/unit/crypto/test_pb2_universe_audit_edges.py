@@ -18,7 +18,12 @@ from aiquant.crypto.eligibility import (
     InstrumentSpec,
     run_decisions,
 )
-from aiquant.crypto.instruments import InstrumentError, SymbolMetadata, build_instrument
+from aiquant.crypto.instruments import (
+    InstrumentError,
+    SymbolMetadata,
+    build_instrument,
+    metadata_verdict,
+)
 from aiquant.crypto.spec import load_crypto_spec
 from aiquant.crypto.universe_audit import (
     ArchiveFeedFacts,
@@ -362,3 +367,117 @@ def test_cli_classifies_a_missing_archive_month_as_outage(tmp_path: Path) -> Non
     assert coverage["binance_usdm:BBUSDT"]["absent_days_by_reason"] == {"outage": 31}
     # days after the last archived bar are the observed end, unverified (terminated)
     assert coverage["binance_usdm:AAUSDT"]["absent_days_by_reason"] == {"terminated": 31}
+
+
+def test_cli_retains_a_delisted_instrument_with_archive_metadata(tmp_path: Path) -> None:
+    """PB2 follow-up: a symbol absent from exchangeInfo keeps archive-derived metadata and is
+    retained (no survivor bias); its specs are the same-quote conservative maxima, flagged."""
+    root, exchange_info, spec = _cli_world(tmp_path)
+    payload = json.loads(exchange_info.read_text(encoding="utf-8"))
+    payload["symbols"] = [row for row in payload["symbols"] if row["symbol"] != "AAUSDT"]
+    # make the surviving current instrument coarser so the maxima are observable
+    for row in payload["symbols"]:
+        row["filters"] = [
+            {"filterType": "PRICE_FILTER", "tickSize": "0.5"},
+            {"filterType": "LOT_SIZE", "stepSize": "10"},
+            {"filterType": "MIN_NOTIONAL", "notional": "100"},
+        ]
+    exchange_info.write_text(json.dumps(payload), encoding="utf-8")
+    assert _run_cli(root, exchange_info, spec, []) == 0
+    report = json.loads((root / "out" / "universe.json").read_text(encoding="utf-8"))
+    instruments = {row["symbol"]: row for row in report["instruments"]}
+    retained = instruments["AAUSDT"]
+    assert retained["metadata_source"] == "archive_derived"
+    assert retained["tick_size"] == "0.5"  # the coarsest tick of the same-quote instruments
+    assert retained["lot_step"] == "10"
+    assert retained["min_notional"] == "100"
+    assert retained["current_spec_applied_to_history"] is False
+    assert retained["derived_spec_defaults"] is True
+    assert "execution-conservative" in retained["derived_spec_note"]
+    assert instruments["BBUSDT"]["metadata_source"] == "current_exchange_info"
+    first = report["per_decision"][0]
+    assert first["counts"]["eligible_by_metadata_source"] == {"archive_derived": 1}
+    assert first["bias_diagnostic"]["delisted_with_archive_metadata_retained"] == 1
+    assert first["bias_diagnostic"]["survivor_eligible_count"] == 0  # the survivor view loses it
+    assert first["bias_diagnostic"]["reconstructed_eligible_count"] == 1
+    markdown = (root / "out" / "universe.md").read_text(encoding="utf-8")
+    assert "eligible archive-derived" in markdown
+    assert "delisted-with-archive-metadata retained" in markdown
+
+
+def test_cli_archive_tier_is_deterministic(tmp_path: Path) -> None:
+    """Two runs with an archive-derived instrument stay byte-identical."""
+    root, exchange_info, spec = _cli_world(tmp_path)
+    payload = json.loads(exchange_info.read_text(encoding="utf-8"))
+    payload["symbols"] = [row for row in payload["symbols"] if row["symbol"] != "AAUSDT"]
+    exchange_info.write_text(json.dumps(payload), encoding="utf-8")
+    assert _run_cli(root, exchange_info, spec, []) == 0
+    first_json = (root / "out" / "universe.json").read_bytes()
+    first_md = (root / "out" / "universe.md").read_bytes()
+    assert _run_cli(root, exchange_info, spec, []) == 0
+    assert (root / "out" / "universe.json").read_bytes() == first_json
+    assert (root / "out" / "universe.md").read_bytes() == first_md
+
+
+def test_archive_derived_or_null_branches() -> None:
+    """The archive tier applies only to a plain perpetual with a quote and a first bar."""
+    from aiquant.crypto.universe_audit import (
+        ArchiveFeedFacts,
+        _archive_derived_or_null,
+    )
+
+    def facts(first: str | None) -> ArchiveFeedFacts:
+        return ArchiveFeedFacts("klines", "X", 1, 1, "2021-01", "2021-01", first, None, ())
+
+    current = [
+        SymbolMetadata(
+            symbol="AAAUSDT",
+            base_asset="AAA",
+            quote_asset="USDT",
+            settlement_currency="USDT",
+            contract_type="PERPETUAL",
+            tick_size=Fraction("0.01"),
+            lot_step=Fraction(1),
+            onboard_date_utc=None,
+            status="TRADING",
+        )
+    ]
+    first = "2021-01-05T00:00:00.000000Z"
+    # a plain perpetual with a known first bar -> archive tier
+    derived = _archive_derived_or_null("DEADUSDT", facts(first), current, "note")
+    assert derived.metadata_source.value == "archive_derived"
+    assert derived.onboard_date_utc == datetime(2021, 1, 5, tzinfo=UTC)
+    # a dated-delivery symbol keeps null metadata (the family stage decides)
+    dated = _archive_derived_or_null("DEADUSDT_210625", facts(first), current, "note")
+    assert dated.metadata_source.value == "current_exchange_info"
+    assert dated.base_asset is None
+    assert metadata_verdict(dated, datetime(2024, 1, 1, tzinfo=UTC)).valid is False
+    # no first archived bar -> null metadata
+    assert _archive_derived_or_null("DEADUSDT", facts(None), current, "note").base_asset is None
+    # no resolvable quote -> null metadata
+    no_quote = _archive_derived_or_null("DEADU", facts(first), current, "note")
+    assert no_quote.base_asset is None
+    # a quote with no current instrument -> archive tier without derived defaults (fails closed)
+    usdc = _archive_derived_or_null("DEADUSDC", facts(first), current, "note")
+    assert usdc.metadata_source.value == "archive_derived"
+    assert usdc.derived_defaults is None
+
+
+def test_cli_fails_closed_when_no_derived_defaults_exist(tmp_path: Path) -> None:
+    """A delisted symbol quoted in a stablecoin with no current same-quote instrument is excluded
+    with invalid_or_missing_metadata/derived_defaults_unavailable, never given guessed specs."""
+    from aiquant.crypto.instruments import DERIVED_DEFAULTS_UNAVAILABLE
+    from aiquant.crypto.universe_audit import (
+        ArchiveFeedFacts,
+        _archive_derived_or_null,
+    )
+
+    facts = ArchiveFeedFacts(
+        "klines", "X", 1, 1, "2021-01", "2021-01", "2021-01-05T00:00:00.000000Z", None, ()
+    )
+    metadata = _archive_derived_or_null("DEADUSDC", facts, [], "note")
+    verdict = metadata_verdict(
+        metadata, datetime(2024, 1, 1, tzinfo=UTC), in_scope_quote_assets=("USDT", "USDC")
+    )
+    assert verdict.valid is False
+    assert DERIVED_DEFAULTS_UNAVAILABLE in verdict.missing_fields
