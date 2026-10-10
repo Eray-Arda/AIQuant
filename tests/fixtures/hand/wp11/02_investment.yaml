@@ -1,0 +1,973 @@
+# WP11 hand fixture (value / profitability / investment accounting factors).
+# Fictional entities, synthetic statement rows and prices; no vendor data; no src/ import.
+# Rules: specs/wp11_conventions.md (FROZEN stage 1, D97) + specs/factor_mapping_sheet.csv + [G p.11];
+# WP7 W03/W08 + P6/P7 for the availability screen and the 18-month rule; D29 (no fallback), D39/E1
+# (exploratory panel), D44 MINOR-1 (alias-to-kept-id), D59 (bank/insurer exclusion), D66 spec, E3 (value).
+# Numbers are {fraction, decimal, decimal_is_exact}: compare on the exact fraction; the decimal is a display
+# (exact when flagged, otherwise rounded to 15 significant digits). Every number sits under a derivation.
+# Independent oracle: verify_oracle.py (stdlib + PyYAML + fractions + decimal).
+# EXPECTED: asset growth Assets(y-1)/Assets(y-2)-1 with two eligible annual periods, the
+# report-only duration table, the transition entity-year exclusion (D97/U11-7) and the low-growth-long direction.
+schema_version: 1
+fixture: wp11/02_investment
+guide_refs:
+- '[G p.11] investment row: ''Assets_y-1 / Assets_y-2 - 1''; ''Two eligible annual periods; long low growth, short high growth''; ''For asset growth, verify comparable fiscal durations and stable currency units. Flag mergers, reorganizations and denominator changes for review.'''
+conventions_used:
+- specs/wp11_conventions.md S4.3/S7 (frozen by D97/U11-6/U11-7)
+- specs/wp7_conventions.md W08 (offset 1 with 18 months, offset 2 with none; PROPOSED DEFAULT P7 approved by D30)
+sign:
+  investment_sign: long_low_growth_short_high_growth
+  source: '[G p.11]; calibration_spec investment_sign'
+currency_rule: statements are USD everywhere in this world; a non-USD period would be excluded with NON_USD_CURRENCY (D97/P11-13), unreachable here
+decisions:
+- decision: D1
+  decision_date: '2024-06-28'
+  formation_year: 2023
+  comparison_year: 2022
+  selected:
+  - entity: OP01
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2023-12-31'
+      value:
+        fraction: '1600'
+        decimal: '1600'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2022-12-31'
+      value:
+        fraction: '1500'
+        decimal: '1500'
+        decimal_is_exact: true
+      period_start: '2021-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/15
+      decimal: '0.0666666666666667'
+      decimal_is_exact: false
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 1600/1500 - 1 = 1/15; the y-1 period 2023-12-31 and the y-2 period 2022-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2024-06-28 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: OP02
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2023-12-31'
+      value:
+        fraction: '1000'
+        decimal: '1000'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2022-12-31'
+      value:
+        fraction: '950'
+        decimal: '950'
+        decimal_is_exact: true
+      period_start: '2021-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/19
+      decimal: '0.0526315789473684'
+      decimal_is_exact: false
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 1000/950 - 1 = 1/19; the y-1 period 2023-12-31 and the y-2 period 2022-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2024-06-28 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: NOSGA
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2023-12-31'
+      value:
+        fraction: '600'
+        decimal: '600'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2022-12-31'
+      value:
+        fraction: '560'
+        decimal: '560'
+        decimal_is_exact: true
+      period_start: '2021-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/14
+      decimal: '0.0714285714285714'
+      decimal_is_exact: false
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 600/560 - 1 = 1/14; the y-1 period 2023-12-31 and the y-2 period 2022-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2024-06-28 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: NEGE
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2023-12-31'
+      value:
+        fraction: '320'
+        decimal: '320'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2022-12-31'
+      value:
+        fraction: '300'
+        decimal: '300'
+        decimal_is_exact: true
+      period_start: '2021-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/15
+      decimal: '0.0666666666666667'
+      decimal_is_exact: false
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 320/300 - 1 = 1/15; the y-1 period 2023-12-31 and the y-2 period 2022-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2024-06-28 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: INVL
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2023-12-31'
+      value:
+        fraction: '1200'
+        decimal: '1200'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2022-12-31'
+      value:
+        fraction: '1000'
+        decimal: '1000'
+        decimal_is_exact: true
+      period_start: '2021-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/5
+      decimal: '0.2'
+      decimal_is_exact: true
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 1200/1000 - 1 = 1/5; the y-1 period 2023-12-31 and the y-2 period 2022-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2024-06-28 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: INVH
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2023-12-31'
+      value:
+        fraction: '1400'
+        decimal: '1400'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2022-12-31'
+      value:
+        fraction: '800'
+        decimal: '800'
+        decimal_is_exact: true
+      period_start: '2021-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 3/4
+      decimal: '0.75'
+      decimal_is_exact: true
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 1400/800 - 1 = 3/4; the y-1 period 2023-12-31 and the y-2 period 2022-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2024-06-28 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: JUNE
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2023-06-30'
+      value:
+        fraction: '770'
+        decimal: '770'
+        decimal_is_exact: true
+      period_start: '2022-06-30'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2022-06-30'
+      value:
+        fraction: '640'
+        decimal: '640'
+        decimal_is_exact: true
+      period_start: '2021-06-30'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 13/64
+      decimal: '0.203125'
+      decimal_is_exact: true
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 770/640 - 1 = 13/64; the y-1 period 2023-06-30 and the y-2 period 2022-06-30 are each selected by the WP7 W08 rule for their offset and both must be available by 2024-06-28 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: JAN
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2023-01-31'
+      value:
+        fraction: '550'
+        decimal: '550'
+        decimal_is_exact: true
+      period_start: '2022-01-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2022-01-31'
+      value:
+        fraction: '500'
+        decimal: '500'
+        decimal_is_exact: true
+      period_start: '2021-01-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/10
+      decimal: '0.1'
+      decimal_is_exact: true
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 550/500 - 1 = 1/10; the y-1 period 2023-01-31 and the y-2 period 2022-01-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2024-06-28 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: ALKD
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2023-12-31'
+      value:
+        fraction: '750'
+        decimal: '750'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2022-12-31'
+      value:
+        fraction: '640'
+        decimal: '640'
+        decimal_is_exact: true
+      period_start: '2021-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 11/64
+      decimal: '0.171875'
+      decimal_is_exact: true
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 750/640 - 1 = 11/64; the y-1 period 2023-12-31 and the y-2 period 2022-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2024-06-28 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  excluded:
+  - entity: STALE
+    status: excluded
+    reason_code: unknown
+    detail: STALE_OVER_MAX_AGE
+    stage: selection_offset1
+  - entity: BND0
+    status: excluded
+    reason_code: unknown
+    detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    stage: selection_offset1
+  - entity: BND1
+    status: excluded
+    reason_code: unknown
+    detail: STALE_OVER_MAX_AGE
+    stage: selection_offset1
+  - entity: TRANS
+    status: excluded
+    reason_code: unknown
+    detail: NOT_COMPARABLE_FISCAL_DURATION
+    stage: transition_entity_year
+    transition_entity_years: &id001
+    - '2023'
+    flagged_for_review: true
+    code_source_note: D97/U11-7 says the transition entity-years are excluded from asset growth 'with a reason code'; the literal code is NOT named in the freeze, so this fixture carries NOT_COMPARABLE_FISCAL_DURATION (the only candidate code, specs/wp11_conventions.md S7(b)/P11-13). ESCALATED — see SCHEMA.md UNRESOLVED.
+    would_be_growth_not_emitted:
+      fraction: 2/9
+      decimal: '0.222222222222222'
+      decimal_is_exact: false
+    would_be_pair:
+      assets_y_minus_1:
+        period: '2023-12-31'
+        value:
+          fraction: '1100'
+          decimal: '1100'
+          decimal_is_exact: true
+      assets_y_minus_2:
+        period: '2022-03-31'
+        value:
+          fraction: '900'
+          decimal: '900'
+          decimal_is_exact: true
+    derivation: 'the pair (2023-12-31, 2022-03-31) contains a transition entity-year (two annual period_ends visible in that calendar year: 2023), so it is excluded from asset growth (D97/U11-7) and flagged for review; the growth it would give (1100/900 - 1 = 2/9) is listed for review ONLY and is never emitted'
+  - entity: DLAY
+    status: excluded
+    reason_code: unknown
+    detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    stage: selection_offset1
+  - entity: RSTD
+    status: excluded
+    reason_code: unknown
+    detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    stage: selection_offset1
+  eligible_count: 9
+  excluded_count: 6
+  panel_count: 15
+  fraction_excluded:
+    fraction: 2/5
+    decimal: '0.4'
+    decimal_is_exact: true
+  fraction_excluded_basis: excluded_general_companies / all general-family companies of this world after the D59 exclusion (15); see SCHEMA.md UNRESOLVED
+  counts_derivation: eligible 9 + excluded 6 = 15 general-family companies; fraction excluded = 6/15
+  exclusions_by_reason:
+  - reason_code: unknown
+    detail: NOT_COMPARABLE_FISCAL_DURATION
+    stage: transition_entity_year
+    count: 1
+  - reason_code: unknown
+    detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    stage: selection_offset1
+    count: 3
+  - reason_code: unknown
+    detail: STALE_OVER_MAX_AGE
+    stage: selection_offset1
+    count: 2
+  direction_check:
+    rule: low growth is the long leg, high growth the short leg ([G p.11]; investment_sign)
+    ascending_growth_order:
+    - OP02
+    - NEGE
+    - OP01
+    - NOSGA
+    - JAN
+    - ALKD
+    - INVL
+    - JUNE
+    - INVH
+    descending_growth_order:
+    - INVH
+    - JUNE
+    - INVL
+    - ALKD
+    - JAN
+    - NOSGA
+    - OP01
+    - NEGE
+    - OP02
+    long_candidate_lowest_growth: OP02
+    short_candidate_highest_growth: INVH
+    derivation: 'a ranking for direction only: the fixture world is far below the 100-name minimum, so no portfolio is formed (WP8/WP9 minimum counts are out of scope here); the lowest growth name is the long candidate'
+  review_extremes:
+    rule: report-only ranking of |growth| with durations and periods; any exclusion or clip threshold is a future controller decision, no winsorization happens here (D97/U11-6/P11-12)
+    derivation: '|growth| compared as exact fractions, descending; ties broken by entity key ascending; the transition pair of TRANS is listed with excluded_pair_review_only'
+    ranking:
+    - entity: INVH
+      label: selected_pair
+      abs_growth:
+        fraction: 3/4
+        decimal: '0.75'
+        decimal_is_exact: true
+    - entity: TRANS
+      label: excluded_pair_review_only
+      abs_growth:
+        fraction: 2/9
+        decimal: '0.222222222222222'
+        decimal_is_exact: false
+      transition_entity_years: *id001
+    - entity: JUNE
+      label: selected_pair
+      abs_growth:
+        fraction: 13/64
+        decimal: '0.203125'
+        decimal_is_exact: true
+    - entity: INVL
+      label: selected_pair
+      abs_growth:
+        fraction: 1/5
+        decimal: '0.2'
+        decimal_is_exact: true
+    - entity: ALKD
+      label: selected_pair
+      abs_growth:
+        fraction: 11/64
+        decimal: '0.171875'
+        decimal_is_exact: true
+    - entity: JAN
+      label: selected_pair
+      abs_growth:
+        fraction: 1/10
+        decimal: '0.1'
+        decimal_is_exact: true
+    - entity: NOSGA
+      label: selected_pair
+      abs_growth:
+        fraction: 1/14
+        decimal: '0.0714285714285714'
+        decimal_is_exact: false
+    - entity: OP01
+      label: selected_pair
+      abs_growth:
+        fraction: 1/15
+        decimal: '0.0666666666666667'
+        decimal_is_exact: false
+    - entity: NEGE
+      label: selected_pair
+      abs_growth:
+        fraction: 1/15
+        decimal: '0.0666666666666667'
+        decimal_is_exact: false
+    - entity: OP02
+      label: selected_pair
+      abs_growth:
+        fraction: 1/19
+        decimal: '0.0526315789473684'
+        decimal_is_exact: false
+- decision: D2
+  decision_date: '2025-06-30'
+  formation_year: 2024
+  comparison_year: 2023
+  selected:
+  - entity: OP01
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2024-12-31'
+      value:
+        fraction: '1800'
+        decimal: '1800'
+        decimal_is_exact: true
+      period_start: '2023-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2023-12-31'
+      value:
+        fraction: '1600'
+        decimal: '1600'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/8
+      decimal: '0.125'
+      decimal_is_exact: true
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 1800/1600 - 1 = 1/8; the y-1 period 2024-12-31 and the y-2 period 2023-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2025-06-30 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: OP02
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2024-12-31'
+      value:
+        fraction: '1100'
+        decimal: '1100'
+        decimal_is_exact: true
+      period_start: '2023-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2023-12-31'
+      value:
+        fraction: '1000'
+        decimal: '1000'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/10
+      decimal: '0.1'
+      decimal_is_exact: true
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 1100/1000 - 1 = 1/10; the y-1 period 2024-12-31 and the y-2 period 2023-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2025-06-30 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: NOSGA
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2024-12-31'
+      value:
+        fraction: '630'
+        decimal: '630'
+        decimal_is_exact: true
+      period_start: '2023-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2023-12-31'
+      value:
+        fraction: '600'
+        decimal: '600'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/20
+      decimal: '0.05'
+      decimal_is_exact: true
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 630/600 - 1 = 1/20; the y-1 period 2024-12-31 and the y-2 period 2023-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2025-06-30 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: NEGE
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2024-12-31'
+      value:
+        fraction: '360'
+        decimal: '360'
+        decimal_is_exact: true
+      period_start: '2023-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2023-12-31'
+      value:
+        fraction: '320'
+        decimal: '320'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/8
+      decimal: '0.125'
+      decimal_is_exact: true
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 360/320 - 1 = 1/8; the y-1 period 2024-12-31 and the y-2 period 2023-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2025-06-30 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: INVL
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2024-12-31'
+      value:
+        fraction: '1320'
+        decimal: '1320'
+        decimal_is_exact: true
+      period_start: '2023-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2023-12-31'
+      value:
+        fraction: '1200'
+        decimal: '1200'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/10
+      decimal: '0.1'
+      decimal_is_exact: true
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 1320/1200 - 1 = 1/10; the y-1 period 2024-12-31 and the y-2 period 2023-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2025-06-30 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: INVH
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2024-12-31'
+      value:
+        fraction: '2100'
+        decimal: '2100'
+        decimal_is_exact: true
+      period_start: '2023-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2023-12-31'
+      value:
+        fraction: '1400'
+        decimal: '1400'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/2
+      decimal: '0.5'
+      decimal_is_exact: true
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 2100/1400 - 1 = 1/2; the y-1 period 2024-12-31 and the y-2 period 2023-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2025-06-30 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: JUNE
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2024-06-30'
+      value:
+        fraction: '840'
+        decimal: '840'
+        decimal_is_exact: true
+      period_start: '2023-06-30'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2023-06-30'
+      value:
+        fraction: '770'
+        decimal: '770'
+        decimal_is_exact: true
+      period_start: '2022-06-30'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/11
+      decimal: '0.0909090909090909'
+      decimal_is_exact: false
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 840/770 - 1 = 1/11; the y-1 period 2024-06-30 and the y-2 period 2023-06-30 are each selected by the WP7 W08 rule for their offset and both must be available by 2025-06-30 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: JAN
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2024-01-31'
+      value:
+        fraction: '616'
+        decimal: '616'
+        decimal_is_exact: true
+      period_start: '2023-01-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2023-01-31'
+      value:
+        fraction: '550'
+        decimal: '550'
+        decimal_is_exact: true
+      period_start: '2022-01-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 3/25
+      decimal: '0.12'
+      decimal_is_exact: true
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 616/550 - 1 = 3/25; the y-1 period 2024-01-31 and the y-2 period 2023-01-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2025-06-30 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: RSTD
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2024-12-31'
+      value:
+        fraction: '1200'
+        decimal: '1200'
+        decimal_is_exact: true
+      period_start: '2023-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2023-12-31'
+      value:
+        fraction: '1000'
+        decimal: '1000'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/5
+      decimal: '0.2'
+      decimal_is_exact: true
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 1200/1000 - 1 = 1/5; the y-1 period 2024-12-31 and the y-2 period 2023-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2025-06-30 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  - entity: ALKD
+    status: selected
+    label: investment
+    assets_y_minus_1:
+      period: '2024-12-31'
+      value:
+        fraction: '900'
+        decimal: '900'
+        decimal_is_exact: true
+      period_start: '2023-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    assets_y_minus_2:
+      period: '2023-12-31'
+      value:
+        fraction: '750'
+        decimal: '750'
+        decimal_is_exact: true
+      period_start: '2022-12-31'
+      period_start_basis: nominal_12_months_not_from_vendor
+      duration_months: 12
+    durations_comparable: true
+    duration_rule: 'report-only (D97/U11-6): both spans and their difference are published; no numeric tolerance and no exclusion from the duration check itself (the vendor period_start is nominal on every real-release row)'
+    period_end_basis: year(period_end) selects the periods; the vendor fiscal_year label is never used (D97/P11-7)
+    signal:
+      fraction: 1/5
+      decimal: '0.2'
+      decimal_is_exact: true
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    limited_label: fundamental-panel evidence LIMITED
+    derivation: Assets(year y-1) / Assets(year y-2) - 1 = 900/750 - 1 = 1/5; the y-1 period 2024-12-31 and the y-2 period 2023-12-31 are each selected by the WP7 W08 rule for their offset and both must be available by 2025-06-30 (offset 1 carries the 18-month age rule, offset 2 has none — D30); low growth is the long leg (investment_sign)
+  excluded:
+  - entity: STALE
+    status: excluded
+    reason_code: unknown
+    detail: STALE_OVER_MAX_AGE
+    stage: selection_offset1
+  - entity: BND0
+    status: excluded
+    reason_code: unknown
+    detail: STALE_OVER_MAX_AGE
+    stage: selection_offset1
+  - entity: BND1
+    status: excluded
+    reason_code: unknown
+    detail: STALE_OVER_MAX_AGE
+    stage: selection_offset1
+  - entity: TRANS
+    status: excluded
+    reason_code: unknown
+    detail: NOT_COMPARABLE_FISCAL_DURATION
+    stage: transition_entity_year
+    transition_entity_years: &id002
+    - '2023'
+    flagged_for_review: true
+    code_source_note: D97/U11-7 says the transition entity-years are excluded from asset growth 'with a reason code'; the literal code is NOT named in the freeze, so this fixture carries NOT_COMPARABLE_FISCAL_DURATION (the only candidate code, specs/wp11_conventions.md S7(b)/P11-13). ESCALATED — see SCHEMA.md UNRESOLVED.
+    would_be_growth_not_emitted:
+      fraction: 1/11
+      decimal: '0.0909090909090909'
+      decimal_is_exact: false
+    would_be_pair:
+      assets_y_minus_1:
+        period: '2024-12-31'
+        value:
+          fraction: '1200'
+          decimal: '1200'
+          decimal_is_exact: true
+      assets_y_minus_2:
+        period: '2023-12-31'
+        value:
+          fraction: '1100'
+          decimal: '1100'
+          decimal_is_exact: true
+    derivation: 'the pair (2024-12-31, 2023-12-31) contains a transition entity-year (two annual period_ends visible in that calendar year: 2023), so it is excluded from asset growth (D97/U11-7) and flagged for review; the growth it would give (1200/1100 - 1 = 1/11) is listed for review ONLY and is never emitted'
+  - entity: DLAY
+    status: excluded
+    reason_code: unknown
+    detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    stage: selection_offset1
+  eligible_count: 10
+  excluded_count: 5
+  panel_count: 15
+  fraction_excluded:
+    fraction: 1/3
+    decimal: '0.333333333333333'
+    decimal_is_exact: false
+  fraction_excluded_basis: excluded_general_companies / all general-family companies of this world after the D59 exclusion (15); see SCHEMA.md UNRESOLVED
+  counts_derivation: eligible 10 + excluded 5 = 15 general-family companies; fraction excluded = 5/15
+  exclusions_by_reason:
+  - reason_code: unknown
+    detail: NOT_COMPARABLE_FISCAL_DURATION
+    stage: transition_entity_year
+    count: 1
+  - reason_code: unknown
+    detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    stage: selection_offset1
+    count: 1
+  - reason_code: unknown
+    detail: STALE_OVER_MAX_AGE
+    stage: selection_offset1
+    count: 3
+  direction_check:
+    rule: low growth is the long leg, high growth the short leg ([G p.11]; investment_sign)
+    ascending_growth_order:
+    - NOSGA
+    - JUNE
+    - INVL
+    - OP02
+    - JAN
+    - NEGE
+    - OP01
+    - ALKD
+    - RSTD
+    - INVH
+    descending_growth_order:
+    - INVH
+    - RSTD
+    - ALKD
+    - OP01
+    - NEGE
+    - JAN
+    - OP02
+    - INVL
+    - JUNE
+    - NOSGA
+    long_candidate_lowest_growth: NOSGA
+    short_candidate_highest_growth: INVH
+    derivation: 'a ranking for direction only: the fixture world is far below the 100-name minimum, so no portfolio is formed (WP8/WP9 minimum counts are out of scope here); the lowest growth name is the long candidate'
+  review_extremes:
+    rule: report-only ranking of |growth| with durations and periods; any exclusion or clip threshold is a future controller decision, no winsorization happens here (D97/U11-6/P11-12)
+    derivation: '|growth| compared as exact fractions, descending; ties broken by entity key ascending; the transition pair of TRANS is listed with excluded_pair_review_only'
+    ranking:
+    - entity: INVH
+      label: selected_pair
+      abs_growth:
+        fraction: 1/2
+        decimal: '0.5'
+        decimal_is_exact: true
+    - entity: RSTD
+      label: selected_pair
+      abs_growth:
+        fraction: 1/5
+        decimal: '0.2'
+        decimal_is_exact: true
+    - entity: ALKD
+      label: selected_pair
+      abs_growth:
+        fraction: 1/5
+        decimal: '0.2'
+        decimal_is_exact: true
+    - entity: OP01
+      label: selected_pair
+      abs_growth:
+        fraction: 1/8
+        decimal: '0.125'
+        decimal_is_exact: true
+    - entity: NEGE
+      label: selected_pair
+      abs_growth:
+        fraction: 1/8
+        decimal: '0.125'
+        decimal_is_exact: true
+    - entity: JAN
+      label: selected_pair
+      abs_growth:
+        fraction: 3/25
+        decimal: '0.12'
+        decimal_is_exact: true
+    - entity: OP02
+      label: selected_pair
+      abs_growth:
+        fraction: 1/10
+        decimal: '0.1'
+        decimal_is_exact: true
+    - entity: INVL
+      label: selected_pair
+      abs_growth:
+        fraction: 1/10
+        decimal: '0.1'
+        decimal_is_exact: true
+    - entity: TRANS
+      label: excluded_pair_review_only
+      abs_growth:
+        fraction: 1/11
+        decimal: '0.0909090909090909'
+        decimal_is_exact: false
+      transition_entity_years: *id002
+    - entity: JUNE
+      label: selected_pair
+      abs_growth:
+        fraction: 1/11
+        decimal: '0.0909090909090909'
+        decimal_is_exact: false
+    - entity: NOSGA
+      label: selected_pair
+      abs_growth:
+        fraction: 1/20
+        decimal: '0.05'
+        decimal_is_exact: true

@@ -1,0 +1,523 @@
+# WP11 hand fixture (value / profitability / investment accounting factors).
+# Fictional entities, synthetic statement rows and prices; no vendor data; no src/ import.
+# Rules: specs/wp11_conventions.md (FROZEN stage 1, D97) + specs/factor_mapping_sheet.csv + [G p.11];
+# WP7 W03/W08 + P6/P7 for the availability screen and the 18-month rule; D29 (no fallback), D39/E1
+# (exploratory panel), D44 MINOR-1 (alias-to-kept-id), D59 (bank/insurer exclusion), D66 spec, E3 (value).
+# Numbers are {fraction, decimal, decimal_is_exact}: compare on the exact fraction; the decimal is a display
+# (exact when flagged, otherwise rounded to 15 significant digits). Every number sits under a derivation.
+# Independent oracle: verify_oracle.py (stdlib + PyYAML + fractions + decimal).
+# INPUTS: the world itself. Every input value is a literal of this file; nothing here is derived from an expected output.
+schema_version: 1
+fixture: wp11/00_inputs
+guide_refs:
+- '[G p.11] (recipes, June formation, 18-month rule, free-data boundary)'
+- '[G p.6]'
+- '[G p.7]'
+- '[G p.9]'
+conventions_used:
+- specs/wp11_conventions.md (FROZEN stage 1, D97)
+- specs/factor_mapping_sheet.csv
+- specs/wp7_conventions.md W03/W08/P6/P7
+- specs/calibration_spec.yaml (FROZEN_v1 in this tree; D81 expects FROZEN_v2 after the D79 merge, U11-8)
+description: 'The full input world of the WP11 accounting fixtures: 18 fictional companies (17 kept after the alias resolution), their annual statement rows with four clocks (published_at, publish_available_at, restated_available_at, available_at), a minimal identifier map with ONE alias group whose statements sit only on the alias-excluded member (D44 MINOR-1), one simfin_statement_missing-style entry, one raw December market-equity candidate bar, and a price-bar table sufficient for the formation-date close. All values exact integers; expenses NEGATIVE where the vendor convention says so (D97/U11-2 fixes normalized_expense = -value).'
+decisions:
+- id: D1
+  kind: june_decision
+  decision_date: '2024-06-28'
+  decision_instant: '2024-06-28T20:00:00Z'
+  y: 2024
+  formation_year: 2023
+  comparison_year: 2022
+  staleness_cutoff: '2022-12-28'
+  derivation: 'the close of the last NYSE session of June 2024 (2024-06-28, EDT, 20:00Z); y = 2024; the required formation year is y-1 = 2023; the comparison year for asset growth is y-2 = 2022; the 18-month cutoff is the local date of d minus 18 calendar months (day clamped): 2022-12-28'
+- id: D2
+  kind: june_decision
+  decision_date: '2025-06-30'
+  decision_instant: '2025-06-30T20:00:00Z'
+  y: 2025
+  formation_year: 2024
+  comparison_year: 2023
+  staleness_cutoff: '2023-12-30'
+  derivation: 'the close of the last NYSE session of June 2025 (2025-06-30, EDT, 20:00Z); y = 2025; the required formation year is y-1 = 2024; the comparison year for asset growth is y-2 = 2023; the 18-month cutoff is the local date of d minus 18 calendar months (day clamped): 2023-12-30'
+calendar:
+  rule: rule-based NYSE calendar 2022-2025 (nth weekday, Easter by the Gregorian algorithm, Saturday/Sunday observance); asserted equal to the published holiday lists
+  published_holidays:
+    '2022':
+    - '2022-01-17'
+    - '2022-02-21'
+    - '2022-04-15'
+    - '2022-05-30'
+    - '2022-06-20'
+    - '2022-07-04'
+    - '2022-09-05'
+    - '2022-11-24'
+    - '2022-12-26'
+    '2023':
+    - '2023-01-02'
+    - '2023-01-16'
+    - '2023-02-20'
+    - '2023-04-07'
+    - '2023-05-29'
+    - '2023-06-19'
+    - '2023-07-04'
+    - '2023-09-04'
+    - '2023-11-23'
+    - '2023-12-25'
+    '2024':
+    - '2024-01-01'
+    - '2024-01-15'
+    - '2024-02-19'
+    - '2024-03-29'
+    - '2024-05-27'
+    - '2024-06-19'
+    - '2024-07-04'
+    - '2024-09-02'
+    - '2024-11-28'
+    - '2024-12-25'
+    '2025':
+    - '2025-01-01'
+    - '2025-01-20'
+    - '2025-02-17'
+    - '2025-04-18'
+    - '2025-05-26'
+    - '2025-06-19'
+    - '2025-07-04'
+    - '2025-09-01'
+    - '2025-11-27'
+    - '2025-12-25'
+  special_closures:
+  - '2025-01-09'
+  special_closures_source: specs/calibration_spec.yaml nyse_special_closures_in_calendar (D65/D11)
+  december_sessions:
+    '2023': '2023-12-29'
+    '2024': '2024-12-31'
+  december_sessions_derivation: last NYSE session of December y-1 (M01/D59 convention; the date is used only for the RAW December-ME candidate row; E3 refuses the ratio)
+publication_rule:
+  published_at: 'New York midnight of the date-only vendor Publish Date, in UTC (P2): 05:00Z in EST, 04:00Z in EDT'
+  publish_available_at: 'D9/D50: the close of the first NYSE session strictly after the Publish Date (21:00Z EST / 20:00Z EDT)'
+  restated_available_at: D9/D50 availability of the vendor Restated Date
+  available_at: restated_available_at when the Restated Date is later than the Publish Date, else publish_available_at (D44 MINOR-2)
+  selection_clock: available_at <= d ONLY (WP7 W03); publish_available_at is a labelled counterfactual, never an input (D97/U11-3)
+  vintage_status: restated_unknown_vintage on every row (E1/D39; the FREE SimFin export has no verified original vintage)
+  exclude_from_PIT_claim: true on every selected row (E1/D39)
+parameters:
+  accounting_formation_month:
+    value: 6
+    source: '[G p.11]; calibration_spec'
+  accounting_holding_months:
+    value: july_to_june
+    source: '[G p.11]'
+  accounting_fiscal_period:
+    value: latest_eligible_annual_period_ending_in_year_y_minus_1
+    source: '[G p.11]'
+  accounting_max_age_months:
+    value: 18
+    source: '[G p.11]; WP7 P7 (offset 1 only; offset 2 has no age rule, D30)'
+  offset2_max_age_months:
+    value: null
+    source: WP7 P7/D30
+  missing_required_accounting_input:
+    value: exclude_never_substitute_zero
+    source: '[G p.11]; calibration_spec (D97)'
+  accounting_missing_input_action:
+    value: exclude_never_substitute_zero
+    source: '[G p.11]'
+  value_signal:
+    value: positive_common_book_equity / december_market_equity
+    source: '[G p.11]'
+  value_sign:
+    value: high_minus_low
+    source: '[G p.11]'
+  profitability_signal:
+    value: (revenue - cogs - sga - interest_expense) / positive_book_equity (OP proxy)
+    source: '[G p.11]'
+  profitability_sign:
+    value: robust_minus_weak
+    source: '[G p.11]'
+  investment_signal:
+    value: assets_y-1 / assets_y-2 - 1
+    source: '[G p.11]'
+  investment_sign:
+    value: long_low_growth_short_high_growth
+    source: '[G p.11]'
+  accounting_recipe_excluded_classes:
+    value:
+    - bank
+    - insurer
+    source: '[G p.9]; D59'
+  simfin_bank_industry_ids:
+    value:
+    - 104002
+    source: D59
+  simfin_insurer_industry_ids:
+    value:
+    - 104004
+    - 104005
+    - 104006
+    - 104013
+    source: D59
+  financial_flag_also_from_statement_family:
+    value:
+    - income-banks
+    - balance-banks
+    - income-insurance
+    - balance-insurance
+    source: D59
+  missing_is_zero:
+    value: false
+    source: '[G p.7]'
+  sign_normalization:
+    value: normalized_expense = -value for Cost of Revenue, SG&A and Interest Expense, Net
+    source: '[G p.11] ''Normalize expenses to positive amounts before subtraction''; D97/U11-2'
+  op_proxy_label:
+    value: OP proxy
+    source: '[G p.11]; D97 (mandatory unless every source definition matches)'
+  gp_label:
+    value: gross_profitability_optional
+    source: '[G p.11] optional row; never labelled operating profitability'
+  fee: no winsorization, no clipping, no outlier exclusion (D97/P11-12)
+entities:
+- key: OP01
+  simfin_id: 760001
+  ticker: OPA1
+  name: Orion Products (fictional)
+  statement_families:
+  - income
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760001
+  note: clean OP proxy; interest EXPENSE year (FY2023) and FY2024
+- key: OP02
+  simfin_id: 760002
+  ticker: OPB2
+  name: Orbital Systems (fictional)
+  statement_families:
+  - income
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760002
+  note: 'net-interest-INCOME years (vendor positive Interest Expense, Net) at both decisions: -value adds'
+- key: NOSGA
+  simfin_id: 760003
+  ticker: SGAB
+  name: Sagitta Brands (fictional)
+  statement_families:
+  - income
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760003
+  note: 'SG&A vendor-blank at FY2023: excluded from the OP proxy, never zero; GP still computable'
+- key: NEGE
+  simfin_id: 760004
+  ticker: NEGE
+  name: Negentropy Labs (fictional)
+  statement_families:
+  - income
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760004
+  note: negative Total Equity at FY2023 (excluded from value numerator and OP), positive at FY2024
+- key: INVL
+  simfin_id: 760005
+  ticker: INVL
+  name: Invicta Low (fictional)
+  statement_families:
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760005
+  note: 'low asset growth; balance-only (no income statement): OP/GP NO_VISIBLE_ROWS'
+- key: INVH
+  simfin_id: 760006
+  ticker: INVH
+  name: Invicta High (fictional)
+  statement_families:
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760006
+  note: high asset growth; balance-only
+- key: JUNE
+  simfin_id: 760007
+  ticker: JUNE
+  name: Juniper Foods (fictional)
+  statement_families:
+  - income
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760007
+  note: off-calendar June fiscal year-end, kept at its actual period_end
+- key: JAN
+  simfin_id: 760008
+  ticker: JANU
+  name: January Works (fictional)
+  statement_families:
+  - income
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760008
+  note: 'January fiscal year-end: vendor fiscal_year label diverges from year(period_end); a period ending in the decision year is not chosen'
+- key: STALE
+  simfin_id: 760009
+  ticker: STAL
+  name: Stalwart Mills (fictional)
+  statement_families:
+  - income
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760009
+  note: 'latest visible annual period 2022-11-30 is stale at D1 (cutoff 2022-12-28): STALE_OVER_MAX_AGE'
+- key: BND0
+  simfin_id: 760010
+  ticker: BND0
+  name: Boundary Retail 52w (fictional)
+  statement_families:
+  - income
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760010
+  note: '52/53-week fiscal year ending exactly on the D1 cutoff 2022-12-28: NOT stale; excluded by the year rule'
+- key: BND1
+  simfin_id: 760011
+  ticker: BND1
+  name: Boundary Retail 52w minus one (fictional)
+  statement_families:
+  - income
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760011
+  note: 'fiscal year ending one day before the D1 cutoff 2022-12-27: STALE_OVER_MAX_AGE'
+- key: TRANS
+  simfin_id: 760012
+  ticker: TRNS
+  name: Transition Industries (fictional)
+  statement_families:
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760012
+  note: 'changes its fiscal year-end: two annual period_ends in calendar 2023, one a 9-month transition stub; excluded from asset growth'
+- key: DLAY
+  simfin_id: 760013
+  ticker: DLAY
+  name: Delay Holdings (fictional)
+  statement_families:
+  - income
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760013
+  note: 'FY2023 filed 2024-07-20 (after the June 2024 decision): excluded, no fallback to FY2022 (D29)'
+- key: RSTD
+  simfin_id: 760014
+  ticker: RSTD
+  name: Restated Co (fictional)
+  statement_families:
+  - income
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760014
+  note: 'restated availability basis: FY2023 usable only after 2024-09-05 (the exploratory-panel lag)'
+- key: BANK
+  simfin_id: 760015
+  ticker: BNK1
+  name: Bank of Fictitia (fictional)
+  statement_families:
+  - income-banks
+  - balance-banks
+  financial_class: bank
+  simfin_industry_id: 104002
+  simfin_industry_label: Banks
+  statements_holder_simfin_id: 760015
+  note: 'D59: excluded from the accounting recipes, stays in price-only diagnostics'
+- key: INSU
+  simfin_id: 760016
+  ticker: INS1
+  name: Fictitia Insurance (fictional)
+  statement_families:
+  - income-insurance
+  - balance-insurance
+  financial_class: insurer
+  simfin_industry_id: 104005
+  simfin_industry_label: Insurance
+  statements_holder_simfin_id: 760016
+  note: 'D59: excluded from the accounting recipes, stays in price-only diagnostics'
+- key: ALEX
+  simfin_id: 760017
+  ticker: ALEX
+  name: Alias Member (fictional)
+  statement_families:
+  - income
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760017
+  note: alias group member EXCLUDED from the identifier map; it holds ALL of the group's statements (D44 MINOR-1)
+- key: ALKD
+  simfin_id: 760018
+  ticker: ALKD
+  name: Alias Kept (fictional)
+  statement_families:
+  - income
+  - balance
+  financial_class: null
+  simfin_industry_id: null
+  simfin_industry_label: null
+  statements_holder_simfin_id: 760017
+  note: kept id of the alias group; holds no statement rows itself
+identifier_map:
+- simfin_id: 760001
+  ticker: OPA1
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760002
+  ticker: OPB2
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760003
+  ticker: SGAB
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760004
+  ticker: NEGE
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760005
+  ticker: INVL
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760006
+  ticker: INVH
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760007
+  ticker: JUNE
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760008
+  ticker: JANU
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760009
+  ticker: STAL
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760010
+  ticker: BND0
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760011
+  ticker: BND1
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760012
+  ticker: TRNS
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760013
+  ticker: DLAY
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760014
+  ticker: RSTD
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760015
+  ticker: BNK1
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760016
+  ticker: INS1
+  included: true
+  exclusion_reason: null
+  alias_of: null
+- simfin_id: 760017
+  ticker: ALEX
+  included: false
+  exclusion_reason: alias_of_other_simfin_id
+  alias_of: 760018
+- simfin_id: 760018
+  ticker: ALKD
+  included: true
+  exclusion_reason: null
+  alias_of: null
+alias_group:
+  kept_simfin_id: 760018
+  kept_ticker: ALKD
+  excluded_simfin_id: 760017
+  excluded_ticker: ALEX
+  exclusion_reason: alias_of_other_simfin_id
+  statements_holder: 'the EXCLUDED member 760017 holds ALL statement rows of the group (measured release case: 8 of 22 groups)'
+  rule: statements held by an alias-excluded id are attributed to the group's kept id before the panel join (D44 MINOR-1; specs/wp11_conventions.md S10.2); the statement entity contributes at most once
+missing_entries:
+- simfin_id: 760003
+  entity: NOSGA
+  source_family: income
+  concept: selling_general_administrative
+  concept_path: simfin:income:Selling, General & Administrative
+  period_end: '2023-12-31'
+  fiscal_year: 2023
+  reason: unknown
+  detail: vendor_blank
+  note: 'SG&A of FY2023: the OP proxy EXCLUDES NOSGA at D1; no zero is substituted ([G p.11], D97)'
+december_market_equity_candidates:
+- security_id: OPA1
+  simfin_id: 760001
+  date: '2023-12-29'
+  close: '40.00'
+  shares_outstanding: 10000000
+  status: raw_input_only_not_market_equity
+  used_in_any_signal: false
+  note: the LAST NYSE session of December 2023; Close and Shares Outstanding are the vendor raw fields; statement shares are weighted averages and never period-end shares ([G p.8]); E3 refuses the ratio and no product of close and shares is computed here
+statement_rows_summary:
+  total_rows: 203
+  entities_with_rows: 17
+  by_vintage_status:
+    restated_unknown_vintage: 203
+  by_availability_basis:
+    publish_date: 185
+    restated_date: 18
+  period_start_basis:
+    nominal_12_months_not_from_vendor: 202
+    vendor_reported: 1
+filing_calendar_note: publish dates reproduce the release's measured lags only in shape (most rows available weeks after filing; RSTD carries a restatement months later; DLAY files after the decision)

@@ -1,0 +1,102 @@
+# WP11 hand fixture (value / profitability / investment accounting factors).
+# Fictional entities, synthetic statement rows and prices; no vendor data; no src/ import.
+# Rules: specs/wp11_conventions.md (FROZEN stage 1, D97) + specs/factor_mapping_sheet.csv + [G p.11];
+# WP7 W03/W08 + P6/P7 for the availability screen and the 18-month rule; D29 (no fallback), D39/E1
+# (exploratory panel), D44 MINOR-1 (alias-to-kept-id), D59 (bank/insurer exclusion), D66 spec, E3 (value).
+# Numbers are {fraction, decimal, decimal_is_exact}: compare on the exact fraction; the decimal is a display
+# (exact when flagged, otherwise rounded to 15 significant digits). Every number sits under a derivation.
+# Independent oracle: verify_oracle.py (stdlib + PyYAML + fractions + decimal).
+# EXPECTED: exploratory-panel flags and labels, the two [G p.11] sealed strings, the D59 financial
+# exclusions and the alias-to-kept-id reconciliation.
+schema_version: 1
+fixture: wp11/05_panels_and_labels
+guide_refs:
+- '[G p.11] ''If the free SimFin export contains only latest-restated values, issue two separate results: price-factor validation completed; fundamental-panel evidence limited.'''
+- '[G p.6] exploratory accounting panel'
+- '[G p.9] banks/insurers'
+conventions_used:
+- specs/wp11_conventions.md S5.2/S9/S10 (frozen by D97/P11-8/P11-10/P11-11)
+- docs/exceptions.md E1/E3
+- docs/decision_log.md D39, D44 MINOR-1, D59
+labels:
+  calibration_fundamental_data_status: LIMITED
+  accounting_evidence_label: fundamental-panel evidence LIMITED
+  free_data_boundary_result_strings:
+  - price-factor validation completed
+  - fundamental-panel evidence limited
+  note: '[G p.11] spells the second string with a lowercase ''limited'' in the body; the frozen spec label is uppercase LIMITED. The stage-2 report uses both strings exactly where they appear, never one in place of the other (D97/S5.2).'
+exploratory_panel:
+  rule: every selected statement row carries vintage_status = restated_unknown_vintage and exclude_from_PIT_claim = true; the panel never certifies a PIT fundamental factor; a PIT claim is refused at serialization (E1/D39; D97/P11-8)
+  row_flags:
+    total_statement_rows: 203
+    restated_unknown_vintage: 203
+    exclude_from_PIT_claim_on_selected_rows: true
+    availability_basis_mix:
+      publish_date: 185
+      restated_date: 18
+  representative_restated_only_row:
+    entity: RSTD
+    kept_simfin_id: 760014
+    decision: D2
+    concept: revenue
+    concept_path: simfin:income:Revenue
+    period_end: '2024-12-31'
+    publish_date: '2025-02-10'
+    publish_available_at: '2025-02-11T21:00:00Z'
+    restated_date: '2025-02-20'
+    restated_available_at: '2025-02-21T21:00:00Z'
+    available_at: '2025-02-21T21:00:00Z'
+    availability_basis: restated_date
+    vintage_status: restated_unknown_vintage
+    exclude_from_PIT_claim: true
+    label: fundamental-panel evidence LIMITED
+    derivation: the vendor Restated Date (2025-02-20) is later than the Publish Date (2025-02-10), so the usable value is the RESTATED value and available_at = D9(2025-02-20) = 2025-02-21T21:00:00Z (D44 MINOR-2); the row is carried in the EXPLORATORY panel only, flagged restated_unknown_vintage and exclude_from_PIT_claim = true (E1/D39); a PIT claim from it is refused at serialization
+  pit_claim_refused: true
+financial_exclusions:
+  rule: a company in a bank/insurance statement family OR with the D59 SimFin industry ids is excluded from the accounting recipes with financial_statement_meaning_bank / financial_statement_meaning_insurer and counted; it remains in the price-only diagnostics and in the WP8 N ([G p.9]; D59)
+  entities:
+  - entity: BANK
+    simfin_id: 760015
+    statement_families:
+    - income-banks
+    - balance-banks
+    simfin_industry_id: 104002
+    exclusion_code: financial_statement_meaning_bank
+  - entity: INSU
+    simfin_id: 760016
+    statement_families:
+    - income-insurance
+    - balance-insurance
+    simfin_industry_id: 104005
+    exclusion_code: financial_statement_meaning_insurer
+  per_decision:
+    D1:
+      bank: 1
+      insurer: 1
+      note: stay in the price-only diagnostics and in the WP8 N; excluded from every accounting recipe (D59)
+    D2:
+      bank: 1
+      insurer: 1
+      note: stay in the price-only diagnostics and in the WP8 N; excluded from every accounting recipe (D59)
+identifier_reconciliation:
+  rule: each statement simfin_id maps to at most one identifier-map security; alias-held statements are attributed to the group's kept id exactly once (D44 MINOR-1; S10)
+  alias_group:
+    kept:
+      simfin_id: 760018
+      ticker: ALKD
+      included: true
+    excluded:
+      simfin_id: 760017
+      ticker: ALEX
+      included: false
+      exclusion_reason: alias_of_other_simfin_id
+      alias_of: 760018
+    statements_held_by: 760017 (the EXCLUDED member) on every row
+    resolution: all statement rows of 760017 are attributed to 760018 before the panel join; the group contributes one company to every count
+    measured_context: the release has 22 alias groups; 8 hold statements only on the excluded member, which is the case fixtured here (S11.7)
+  multi_class_unresolved: none in this world (the release has 46 ids, 21 with statements; not fixtured here)
+  no_double_count: no group holds statements on both members in this world, so no equity can be counted twice
+december_market_equity_path:
+  rule: December ME enters ONLY through the value recipe, which refuses under E3; the bars table carries one raw candidate row (close and shares_outstanding as supplied, never multiplied)
+  raw_candidate_rows: 1
+  note: the formation-date close bars exist for every included security at both decision dates; no market equity and no weight path is fixtured (E3)

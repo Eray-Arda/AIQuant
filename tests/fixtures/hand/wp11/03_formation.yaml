@@ -1,0 +1,1324 @@
+# WP11 hand fixture (value / profitability / investment accounting factors).
+# Fictional entities, synthetic statement rows and prices; no vendor data; no src/ import.
+# Rules: specs/wp11_conventions.md (FROZEN stage 1, D97) + specs/factor_mapping_sheet.csv + [G p.11];
+# WP7 W03/W08 + P6/P7 for the availability screen and the 18-month rule; D29 (no fallback), D39/E1
+# (exploratory panel), D44 MINOR-1 (alias-to-kept-id), D59 (bank/insurer exclusion), D66 spec, E3 (value).
+# Numbers are {fraction, decimal, decimal_is_exact}: compare on the exact fraction; the decimal is a display
+# (exact when flagged, otherwise rounded to 15 significant digits). Every number sits under a derivation.
+# Independent oracle: verify_oracle.py (stdlib + PyYAML + fractions + decimal).
+# EXPECTED: the June formation per decision: which fiscal period every entity selects per concept,
+# the exclusion details, the per-decision published counts, the publish counterfactual and the staleness probes.
+schema_version: 1
+fixture: wp11/03_formation
+guide_refs:
+- '[G p.11] ''At the June decision, find the issuer''s latest eligible annual fiscal period ending in the previous calendar year. Require that the particular statement vintage was available by the decision. For an off-calendar fiscal year, use its actual fiscal end rather than forcing December. Set a maximum age of 18 months as a project staleness rule. A delayed filing can cause exclusion even when its fiscal year would ordinarily qualify.'''
+conventions_used:
+- 'specs/wp11_conventions.md S5 (frozen by D97: restated basis primary, publish counterfactual labelled, year(period_end), no fallback, staleness)'
+- specs/wp7_conventions.md W03/W08 + P6 detail vocabulary + P7 (staleness month arithmetic)
+- docs/decision_log.md D29 (no fallback to FY y-2), D30 (P7 approved), D44 MINOR-2 (restated availability)
+selection_rule:
+  step1: rows with available_at <= d (equality counts as available)
+  step2: latest version per (entity, period, concept); version = 1 on every row of this world
+  step3: candidates = annual periods with year(period_end) = y-1; if several (a transition period), take the latest period_end
+  step4: 'no candidate: the missing detail is the first that applies of NO_VISIBLE_ROWS / STALE_OVER_MAX_AGE / NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR; NO fallback to y-2 (D29)'
+  staleness: stale iff period_end < (the local date of d minus 18 calendar months, day clamped); age exactly 18 months is allowed (WP7 P7)
+  same_period_screen: 'the concepts of one recipe must resolve to the same period_end; a mismatch would exclude with PERIOD_MISMATCH_ACROSS_CONCEPTS (D97/P11-5; not exercised: this world has no mismatch, see SCHEMA.md)'
+decisions:
+- decision: D1
+  decision_date: '2024-06-28'
+  decision_instant: '2024-06-28T20:00:00Z'
+  y: 2024
+  required_year: 2023
+  comparison_year: 2022
+  staleness_cutoff: '2022-12-28'
+  staleness_cutoff_derivation: 'local date of d minus 18 calendar months (day clamped): 2024-06-28 - 18 months = 2022-12-28'
+  entities:
+  - entity: OP01
+    kept_simfin_id: 760001
+    statements_holder_simfin_id: 760001
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    annual_periods_not_yet_available:
+    - '2024-12-31'
+    candidates_in_required_year:
+    - '2023-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2023-12-31'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - selling_general_administrative
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing: []
+    selected_available_at: '2024-02-21T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'visible annual periods ending in 2023: [''2023-12-31'']; latest = 2023-12-31; not stale (cutoff 2022-12-28); all six concepts resolve to the same period_end (same-period screen): SELECTED'
+  - entity: OP02
+    kept_simfin_id: 760002
+    statements_holder_simfin_id: 760002
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    annual_periods_not_yet_available:
+    - '2024-12-31'
+    candidates_in_required_year:
+    - '2023-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2023-12-31'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - selling_general_administrative
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing: []
+    selected_available_at: '2024-02-29T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'visible annual periods ending in 2023: [''2023-12-31'']; latest = 2023-12-31; not stale (cutoff 2022-12-28); all six concepts resolve to the same period_end (same-period screen): SELECTED'
+  - entity: NOSGA
+    kept_simfin_id: 760003
+    statements_holder_simfin_id: 760003
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    annual_periods_not_yet_available:
+    - '2024-12-31'
+    candidates_in_required_year:
+    - '2023-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2023-12-31'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing:
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: vendor_blank
+    selected_available_at: '2024-02-26T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'period 2023-12-31 selected; concept(s) selling_general_administrative absent at that period (vendor_blank): the recipe that needs them excludes, the others proceed'
+  - entity: NEGE
+    kept_simfin_id: 760004
+    statements_holder_simfin_id: 760004
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    annual_periods_not_yet_available:
+    - '2024-12-31'
+    candidates_in_required_year:
+    - '2023-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2023-12-31'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - selling_general_administrative
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing: []
+    selected_available_at: '2024-02-20T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'visible annual periods ending in 2023: [''2023-12-31'']; latest = 2023-12-31; not stale (cutoff 2022-12-28); all six concepts resolve to the same period_end (same-period screen): SELECTED'
+  - entity: INVL
+    kept_simfin_id: 760005
+    statements_holder_simfin_id: 760005
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    annual_periods_not_yet_available:
+    - '2024-12-31'
+    candidates_in_required_year:
+    - '2023-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2023-12-31'
+    concepts_selected:
+    - total_equity
+    - total_assets
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    selected_available_at: '2024-02-21T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'period 2023-12-31 selected; concept(s) revenue, cost_of_revenue, selling_general_administrative, interest_expense_net absent at that period (NO_VISIBLE_ROWS): the recipe that needs them excludes, the others proceed'
+  - entity: INVH
+    kept_simfin_id: 760006
+    statements_holder_simfin_id: 760006
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    annual_periods_not_yet_available:
+    - '2024-12-31'
+    candidates_in_required_year:
+    - '2023-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2023-12-31'
+    concepts_selected:
+    - total_equity
+    - total_assets
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    selected_available_at: '2024-02-22T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'period 2023-12-31 selected; concept(s) revenue, cost_of_revenue, selling_general_administrative, interest_expense_net absent at that period (NO_VISIBLE_ROWS): the recipe that needs them excludes, the others proceed'
+  - entity: JUNE
+    kept_simfin_id: 760007
+    statements_holder_simfin_id: 760007
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-06-30'
+    - '2023-06-30'
+    annual_periods_not_yet_available:
+    - '2024-06-30'
+    candidates_in_required_year:
+    - '2023-06-30'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2023-06-30'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - selling_general_administrative
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing: []
+    selected_available_at: '2023-09-06T20:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'visible annual periods ending in 2023: [''2023-06-30'']; latest = 2023-06-30; not stale (cutoff 2022-12-28); all six concepts resolve to the same period_end (same-period screen): SELECTED'
+  - entity: JAN
+    kept_simfin_id: 760008
+    statements_holder_simfin_id: 760008
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-01-31'
+    - '2023-01-31'
+    - '2024-01-31'
+    annual_periods_not_yet_available:
+    - '2025-01-31'
+    candidates_in_required_year:
+    - '2023-01-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2023-01-31'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - selling_general_administrative
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing: []
+    selected_available_at: '2023-03-13T20:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'visible annual periods ending in 2023: [''2023-01-31'']; latest = 2023-01-31; not stale (cutoff 2022-12-28); all six concepts resolve to the same period_end (same-period screen): SELECTED'
+  - entity: STALE
+    kept_simfin_id: 760009
+    statements_holder_simfin_id: 760009
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-11-30'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year: []
+    transition_entity_years: []
+    status: excluded
+    selected_period: null
+    concepts_selected: []
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: total_equity
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: total_assets
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    latest_visible_annual_period: '2022-11-30'
+    derivation: no visible annual period ends in 2023 ; the latest visible annual period is 2022-11-30 and it is STALE (period_end < cutoff 2022-12-28); detail = STALE_OVER_MAX_AGE; NO fallback to an earlier fiscal year (D29)
+  - entity: BND0
+    kept_simfin_id: 760010
+    statements_holder_simfin_id: 760010
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-28'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year: []
+    transition_entity_years: []
+    status: excluded
+    selected_period: null
+    concepts_selected: []
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: total_equity
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: total_assets
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    latest_visible_annual_period: '2022-12-28'
+    derivation: no visible annual period ends in 2023 ; the latest visible annual period is 2022-12-28 and it is NOT stale (period_end >= cutoff 2022-12-28), so the exclusion detail is the YEAR rule; detail = NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR; NO fallback to an earlier fiscal year (D29)
+  - entity: BND1
+    kept_simfin_id: 760011
+    statements_holder_simfin_id: 760011
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-27'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year: []
+    transition_entity_years: []
+    status: excluded
+    selected_period: null
+    concepts_selected: []
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: total_equity
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: total_assets
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    latest_visible_annual_period: '2022-12-27'
+    derivation: no visible annual period ends in 2023 ; the latest visible annual period is 2022-12-27 and it is STALE (period_end < cutoff 2022-12-28); detail = STALE_OVER_MAX_AGE; NO fallback to an earlier fiscal year (D29)
+  - entity: TRANS
+    kept_simfin_id: 760012
+    statements_holder_simfin_id: 760012
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-03-31'
+    - '2023-03-31'
+    - '2023-12-31'
+    annual_periods_not_yet_available:
+    - '2024-12-31'
+    candidates_in_required_year:
+    - '2023-03-31'
+    - '2023-12-31'
+    transition_entity_years:
+    - '2023'
+    status: selected
+    selected_period: '2023-12-31'
+    concepts_selected:
+    - total_assets
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: total_equity
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    selected_available_at: '2024-03-04T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'period 2023-12-31 selected; concept(s) revenue, cost_of_revenue, selling_general_administrative, interest_expense_net, total_equity absent at that period (NO_VISIBLE_ROWS): the recipe that needs them excludes, the others proceed'
+  - entity: DLAY
+    kept_simfin_id: 760013
+    statements_holder_simfin_id: 760013
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    annual_periods_not_yet_available:
+    - '2023-12-31'
+    candidates_in_required_year: []
+    transition_entity_years: []
+    status: excluded
+    selected_period: null
+    concepts_selected: []
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: total_equity
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: total_assets
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    latest_visible_annual_period: '2022-12-31'
+    derivation: no visible annual period ends in 2023 (the filing of the 2023 period is after the decision); the latest visible annual period is 2022-12-31 and it is NOT stale (period_end >= cutoff 2022-12-28), so the exclusion detail is the YEAR rule; detail = NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR; NO fallback to an earlier fiscal year (D29)
+  - entity: RSTD
+    kept_simfin_id: 760014
+    statements_holder_simfin_id: 760014
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    annual_periods_not_yet_available:
+    - '2023-12-31'
+    - '2024-12-31'
+    candidates_in_required_year: []
+    transition_entity_years: []
+    status: excluded
+    selected_period: null
+    concepts_selected: []
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: total_equity
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: total_assets
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    latest_visible_annual_period: '2022-12-31'
+    derivation: no visible annual period ends in 2023 (the filing of the 2023 period is after the decision); the latest visible annual period is 2022-12-31 and it is NOT stale (period_end >= cutoff 2022-12-28), so the exclusion detail is the YEAR rule; detail = NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR; NO fallback to an earlier fiscal year (D29)
+  - entity: ALKD
+    kept_simfin_id: 760018
+    statements_holder_simfin_id: 760017
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    annual_periods_not_yet_available:
+    - '2024-12-31'
+    candidates_in_required_year:
+    - '2023-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2023-12-31'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - selling_general_administrative
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing: []
+    selected_available_at: '2024-03-07T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'visible annual periods ending in 2023: [''2023-12-31'']; latest = 2023-12-31; not stale (cutoff 2022-12-28); all six concepts resolve to the same period_end (same-period screen): SELECTED'
+  - entity: BANK
+    kept_simfin_id: 760015
+    statements_holder_simfin_id: 760015
+    financial_class: bank
+    visible_annual_periods_at_decision:
+    - '2023-12-31'
+    annual_periods_not_yet_available:
+    - '2024-12-31'
+    candidates_in_required_year:
+    - '2023-12-31'
+    transition_entity_years: []
+    status: excluded_financial
+    selected_period: null
+    concepts_selected: []
+    concepts_missing: []
+    exclusion_code: financial_statement_meaning_bank
+    reason_code: unknown
+    derivation: 'flagged bank: statement family income-banks, balance-banks and SimFin industry id 104002 (Banks); excluded from the accounting recipes and counted (D59 restated at recipe level; [G p.9]); stays in price-only diagnostics; its statement values seed no panel entry'
+  - entity: INSU
+    kept_simfin_id: 760016
+    statements_holder_simfin_id: 760016
+    financial_class: insurer
+    visible_annual_periods_at_decision:
+    - '2023-12-31'
+    annual_periods_not_yet_available:
+    - '2024-12-31'
+    candidates_in_required_year:
+    - '2023-12-31'
+    transition_entity_years: []
+    status: excluded_financial
+    selected_period: null
+    concepts_selected: []
+    concepts_missing: []
+    exclusion_code: financial_statement_meaning_insurer
+    reason_code: unknown
+    derivation: 'flagged insurer: statement family income-insurance, balance-insurance and SimFin industry id 104005 (Insurance); excluded from the accounting recipes and counted (D59 restated at recipe level; [G p.9]); stays in price-only diagnostics; its statement values seed no panel entry'
+  counts:
+    panel_entities: 15
+    panel_definition: all general-family companies of this world after the D59 exclusion (15); the alias member 760017 is not a separate entity (its statements belong to the kept id 760018)
+    counts_derivation: every per-recipe count is over the 15 general-family companies; eligible + excluded = 15 in each recipe; the two availability counts are over the same 15 (all-families variant adds the bank and the insurer)
+    entities_with_any_y_minus_1_period_available: 10
+    entities_with_any_y_minus_1_period_available_all_families: 12
+    per_recipe:
+      value_book_equity_leg:
+        eligible: 8
+        excluded: 7
+        panel_count: 15
+        fraction_excluded:
+          fraction: 7/15
+          decimal: '0.466666666666667'
+          decimal_is_exact: false
+        publish_basis_counterfactual_eligible: 9
+        exclusions_by_reason:
+        - reason_code: unknown
+          detail: NON_POSITIVE_BOOK_EQUITY
+          stage: filter
+          count: 1
+        - reason_code: unknown
+          detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+          stage: selection
+          count: 3
+        - reason_code: unknown
+          detail: NO_VISIBLE_ROWS
+          stage: selection
+          count: 1
+        - reason_code: unknown
+          detail: STALE_OVER_MAX_AGE
+          stage: selection
+          count: 2
+      op_proxy:
+        eligible: 5
+        excluded: 10
+        panel_count: 15
+        fraction_excluded:
+          fraction: 2/3
+          decimal: '0.666666666666667'
+          decimal_is_exact: false
+        publish_basis_counterfactual_eligible: 6
+        exclusions_by_reason:
+        - reason_code: unknown
+          detail: NON_POSITIVE_BOOK_EQUITY
+          stage: filter
+          count: 1
+        - reason_code: unknown
+          detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+          stage: selection
+          count: 3
+        - reason_code: unknown
+          detail: NO_VISIBLE_ROWS
+          stage: selection
+          count: 3
+        - reason_code: unknown
+          detail: STALE_OVER_MAX_AGE
+          stage: selection
+          count: 2
+        - reason_code: unknown
+          detail: vendor_blank
+          stage: missing_input
+          count: 1
+      gross_profitability_optional:
+        eligible: 7
+        excluded: 8
+        panel_count: 15
+        fraction_excluded:
+          fraction: 8/15
+          decimal: '0.533333333333333'
+          decimal_is_exact: false
+        publish_basis_counterfactual_eligible: 8
+        exclusions_by_reason:
+        - reason_code: unknown
+          detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+          stage: selection
+          count: 3
+        - reason_code: unknown
+          detail: NO_VISIBLE_ROWS
+          stage: selection
+          count: 3
+        - reason_code: unknown
+          detail: STALE_OVER_MAX_AGE
+          stage: selection
+          count: 2
+      investment:
+        eligible: 9
+        excluded: 6
+        panel_count: 15
+        fraction_excluded:
+          fraction: 2/5
+          decimal: '0.4'
+          decimal_is_exact: true
+        publish_basis_counterfactual_eligible: 10
+        exclusions_by_reason:
+        - reason_code: unknown
+          detail: NOT_COMPARABLE_FISCAL_DURATION
+          stage: transition_entity_year
+          count: 1
+        - reason_code: unknown
+          detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+          stage: selection_offset1
+          count: 3
+        - reason_code: unknown
+          detail: STALE_OVER_MAX_AGE
+          stage: selection_offset1
+          count: 2
+    publish_counterfactual:
+      label: 'labelled sensitivity, NOT PIT evidence (D97/U11-3): the publish-basis counterfactual counts entities eligible if publish_available_at were used instead of available_at'
+      note: never merged with the primary restated-basis counts
+    original_publish_available_after_decision: 1
+    restated_available_after_decision: 2
+    availability_counts_derivation: 'entities with any y-1 (2023) period whose available_at <= d: 10 general / 12 all families; entities with a y-1 period whose ORIGINAL publish availability is after d (true delayed filings): 1; entities with a y-1 period whose restated availability is after d: 2 (S11.5 pattern; D29 applies to both)'
+  staleness_probes:
+    decision: D1
+    cutoff: '2022-12-28'
+    derivation: cutoff = 2024-06-28 minus 18 calendar months = 2022-12-28; stale iff period_end < cutoff; a period ending exactly on the cutoff is NOT stale (WP7 P7)
+    probes:
+    - period_end: '2022-12-27'
+      age_offset_days: -1
+      stale: true
+      label: one day older than the cutoff
+    - period_end: '2022-12-28'
+      age_offset_days: 0
+      stale: false
+      label: exactly on the cutoff
+    - period_end: '2022-12-29'
+      age_offset_days: 1
+      stale: false
+      label: one day younger
+    note: with a June decision the required year y-1 makes the offset-1 rule unreachable (any period ending in y-1 is at most ~18.0 months old); the rule still governs the cascade when the latest visible annual period is older (STALE_OVER_MAX_AGE), and the offset-2 period has no age rule at all (D30)
+- decision: D2
+  decision_date: '2025-06-30'
+  decision_instant: '2025-06-30T20:00:00Z'
+  y: 2025
+  required_year: 2024
+  comparison_year: 2023
+  staleness_cutoff: '2023-12-30'
+  staleness_cutoff_derivation: 'local date of d minus 18 calendar months (day clamped): 2025-06-30 - 18 months = 2023-12-30'
+  entities:
+  - entity: OP01
+    kept_simfin_id: 760001
+    statements_holder_simfin_id: 760001
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    - '2024-12-31'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year:
+    - '2024-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2024-12-31'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - selling_general_administrative
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing: []
+    selected_available_at: '2025-02-21T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'visible annual periods ending in 2024: [''2024-12-31'']; latest = 2024-12-31; not stale (cutoff 2023-12-30); all six concepts resolve to the same period_end (same-period screen): SELECTED'
+  - entity: OP02
+    kept_simfin_id: 760002
+    statements_holder_simfin_id: 760002
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    - '2024-12-31'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year:
+    - '2024-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2024-12-31'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - selling_general_administrative
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing: []
+    selected_available_at: '2025-03-04T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'visible annual periods ending in 2024: [''2024-12-31'']; latest = 2024-12-31; not stale (cutoff 2023-12-30); all six concepts resolve to the same period_end (same-period screen): SELECTED'
+  - entity: NOSGA
+    kept_simfin_id: 760003
+    statements_holder_simfin_id: 760003
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    - '2024-12-31'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year:
+    - '2024-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2024-12-31'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - selling_general_administrative
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing: []
+    selected_available_at: '2025-02-25T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'visible annual periods ending in 2024: [''2024-12-31'']; latest = 2024-12-31; not stale (cutoff 2023-12-30); all six concepts resolve to the same period_end (same-period screen): SELECTED'
+  - entity: NEGE
+    kept_simfin_id: 760004
+    statements_holder_simfin_id: 760004
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    - '2024-12-31'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year:
+    - '2024-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2024-12-31'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - selling_general_administrative
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing: []
+    selected_available_at: '2025-02-19T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'visible annual periods ending in 2024: [''2024-12-31'']; latest = 2024-12-31; not stale (cutoff 2023-12-30); all six concepts resolve to the same period_end (same-period screen): SELECTED'
+  - entity: INVL
+    kept_simfin_id: 760005
+    statements_holder_simfin_id: 760005
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    - '2024-12-31'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year:
+    - '2024-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2024-12-31'
+    concepts_selected:
+    - total_equity
+    - total_assets
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    selected_available_at: '2025-02-21T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'period 2024-12-31 selected; concept(s) revenue, cost_of_revenue, selling_general_administrative, interest_expense_net absent at that period (NO_VISIBLE_ROWS): the recipe that needs them excludes, the others proceed'
+  - entity: INVH
+    kept_simfin_id: 760006
+    statements_holder_simfin_id: 760006
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    - '2024-12-31'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year:
+    - '2024-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2024-12-31'
+    concepts_selected:
+    - total_equity
+    - total_assets
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    selected_available_at: '2025-02-24T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'period 2024-12-31 selected; concept(s) revenue, cost_of_revenue, selling_general_administrative, interest_expense_net absent at that period (NO_VISIBLE_ROWS): the recipe that needs them excludes, the others proceed'
+  - entity: JUNE
+    kept_simfin_id: 760007
+    statements_holder_simfin_id: 760007
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-06-30'
+    - '2023-06-30'
+    - '2024-06-30'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year:
+    - '2024-06-30'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2024-06-30'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - selling_general_administrative
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing: []
+    selected_available_at: '2024-09-05T20:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'visible annual periods ending in 2024: [''2024-06-30'']; latest = 2024-06-30; not stale (cutoff 2023-12-30); all six concepts resolve to the same period_end (same-period screen): SELECTED'
+  - entity: JAN
+    kept_simfin_id: 760008
+    statements_holder_simfin_id: 760008
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-01-31'
+    - '2023-01-31'
+    - '2024-01-31'
+    - '2025-01-31'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year:
+    - '2024-01-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2024-01-31'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - selling_general_administrative
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing: []
+    selected_available_at: '2024-03-11T20:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'visible annual periods ending in 2024: [''2024-01-31'']; latest = 2024-01-31; not stale (cutoff 2023-12-30); all six concepts resolve to the same period_end (same-period screen): SELECTED'
+  - entity: STALE
+    kept_simfin_id: 760009
+    statements_holder_simfin_id: 760009
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-11-30'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year: []
+    transition_entity_years: []
+    status: excluded
+    selected_period: null
+    concepts_selected: []
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: total_equity
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: total_assets
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    latest_visible_annual_period: '2022-11-30'
+    derivation: no visible annual period ends in 2024 ; the latest visible annual period is 2022-11-30 and it is STALE (period_end < cutoff 2023-12-30); detail = STALE_OVER_MAX_AGE; NO fallback to an earlier fiscal year (D29)
+  - entity: BND0
+    kept_simfin_id: 760010
+    statements_holder_simfin_id: 760010
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-28'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year: []
+    transition_entity_years: []
+    status: excluded
+    selected_period: null
+    concepts_selected: []
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: total_equity
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: total_assets
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    latest_visible_annual_period: '2022-12-28'
+    derivation: no visible annual period ends in 2024 ; the latest visible annual period is 2022-12-28 and it is STALE (period_end < cutoff 2023-12-30); detail = STALE_OVER_MAX_AGE; NO fallback to an earlier fiscal year (D29)
+  - entity: BND1
+    kept_simfin_id: 760011
+    statements_holder_simfin_id: 760011
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-27'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year: []
+    transition_entity_years: []
+    status: excluded
+    selected_period: null
+    concepts_selected: []
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: total_equity
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    - concept: total_assets
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+    latest_visible_annual_period: '2022-12-27'
+    derivation: no visible annual period ends in 2024 ; the latest visible annual period is 2022-12-27 and it is STALE (period_end < cutoff 2023-12-30); detail = STALE_OVER_MAX_AGE; NO fallback to an earlier fiscal year (D29)
+  - entity: TRANS
+    kept_simfin_id: 760012
+    statements_holder_simfin_id: 760012
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-03-31'
+    - '2023-03-31'
+    - '2023-12-31'
+    - '2024-12-31'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year:
+    - '2024-12-31'
+    transition_entity_years:
+    - '2023'
+    status: selected
+    selected_period: '2024-12-31'
+    concepts_selected:
+    - total_assets
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    - concept: total_equity
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+    selected_available_at: '2025-03-04T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'period 2024-12-31 selected; concept(s) revenue, cost_of_revenue, selling_general_administrative, interest_expense_net, total_equity absent at that period (NO_VISIBLE_ROWS): the recipe that needs them excludes, the others proceed'
+  - entity: DLAY
+    kept_simfin_id: 760013
+    statements_holder_simfin_id: 760013
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year: []
+    transition_entity_years: []
+    status: excluded
+    selected_period: null
+    concepts_selected: []
+    concepts_missing:
+    - concept: revenue
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: cost_of_revenue
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: selling_general_administrative
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: interest_expense_net
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: total_equity
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    - concept: total_assets
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+    latest_visible_annual_period: '2023-12-31'
+    derivation: no visible annual period ends in 2024 ; the latest visible annual period is 2023-12-31 and it is NOT stale (period_end >= cutoff 2023-12-30), so the exclusion detail is the YEAR rule; detail = NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR; NO fallback to an earlier fiscal year (D29)
+  - entity: RSTD
+    kept_simfin_id: 760014
+    statements_holder_simfin_id: 760014
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    - '2024-12-31'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year:
+    - '2024-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2024-12-31'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - selling_general_administrative
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing: []
+    selected_available_at: '2025-02-21T21:00:00Z'
+    selected_availability_basis: restated_date
+    derivation: 'visible annual periods ending in 2024: [''2024-12-31'']; latest = 2024-12-31; not stale (cutoff 2023-12-30); all six concepts resolve to the same period_end (same-period screen): SELECTED'
+  - entity: ALKD
+    kept_simfin_id: 760018
+    statements_holder_simfin_id: 760017
+    financial_class: null
+    visible_annual_periods_at_decision:
+    - '2022-12-31'
+    - '2023-12-31'
+    - '2024-12-31'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year:
+    - '2024-12-31'
+    transition_entity_years: []
+    status: selected
+    selected_period: '2024-12-31'
+    concepts_selected:
+    - revenue
+    - cost_of_revenue
+    - selling_general_administrative
+    - interest_expense_net
+    - total_equity
+    - total_assets
+    concepts_missing: []
+    selected_available_at: '2025-03-07T21:00:00Z'
+    selected_availability_basis: publish_date
+    derivation: 'visible annual periods ending in 2024: [''2024-12-31'']; latest = 2024-12-31; not stale (cutoff 2023-12-30); all six concepts resolve to the same period_end (same-period screen): SELECTED'
+  - entity: BANK
+    kept_simfin_id: 760015
+    statements_holder_simfin_id: 760015
+    financial_class: bank
+    visible_annual_periods_at_decision:
+    - '2023-12-31'
+    - '2024-12-31'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year:
+    - '2024-12-31'
+    transition_entity_years: []
+    status: excluded_financial
+    selected_period: null
+    concepts_selected: []
+    concepts_missing: []
+    exclusion_code: financial_statement_meaning_bank
+    reason_code: unknown
+    derivation: 'flagged bank: statement family income-banks, balance-banks and SimFin industry id 104002 (Banks); excluded from the accounting recipes and counted (D59 restated at recipe level; [G p.9]); stays in price-only diagnostics; its statement values seed no panel entry'
+  - entity: INSU
+    kept_simfin_id: 760016
+    statements_holder_simfin_id: 760016
+    financial_class: insurer
+    visible_annual_periods_at_decision:
+    - '2023-12-31'
+    - '2024-12-31'
+    annual_periods_not_yet_available: []
+    candidates_in_required_year:
+    - '2024-12-31'
+    transition_entity_years: []
+    status: excluded_financial
+    selected_period: null
+    concepts_selected: []
+    concepts_missing: []
+    exclusion_code: financial_statement_meaning_insurer
+    reason_code: unknown
+    derivation: 'flagged insurer: statement family income-insurance, balance-insurance and SimFin industry id 104005 (Insurance); excluded from the accounting recipes and counted (D59 restated at recipe level; [G p.9]); stays in price-only diagnostics; its statement values seed no panel entry'
+  counts:
+    panel_entities: 15
+    panel_definition: all general-family companies of this world after the D59 exclusion (15); the alias member 760017 is not a separate entity (its statements belong to the kept id 760018)
+    counts_derivation: every per-recipe count is over the 15 general-family companies; eligible + excluded = 15 in each recipe; the two availability counts are over the same 15 (all-families variant adds the bank and the insurer)
+    entities_with_any_y_minus_1_period_available: 11
+    entities_with_any_y_minus_1_period_available_all_families: 13
+    per_recipe:
+      value_book_equity_leg:
+        eligible: 10
+        excluded: 5
+        panel_count: 15
+        fraction_excluded:
+          fraction: 1/3
+          decimal: '0.333333333333333'
+          decimal_is_exact: false
+        publish_basis_counterfactual_eligible: 10
+        exclusions_by_reason:
+        - reason_code: unknown
+          detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+          stage: selection
+          count: 1
+        - reason_code: unknown
+          detail: NO_VISIBLE_ROWS
+          stage: selection
+          count: 1
+        - reason_code: unknown
+          detail: STALE_OVER_MAX_AGE
+          stage: selection
+          count: 3
+      op_proxy:
+        eligible: 8
+        excluded: 7
+        panel_count: 15
+        fraction_excluded:
+          fraction: 7/15
+          decimal: '0.466666666666667'
+          decimal_is_exact: false
+        publish_basis_counterfactual_eligible: 8
+        exclusions_by_reason:
+        - reason_code: unknown
+          detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+          stage: selection
+          count: 1
+        - reason_code: unknown
+          detail: NO_VISIBLE_ROWS
+          stage: selection
+          count: 3
+        - reason_code: unknown
+          detail: STALE_OVER_MAX_AGE
+          stage: selection
+          count: 3
+      gross_profitability_optional:
+        eligible: 8
+        excluded: 7
+        panel_count: 15
+        fraction_excluded:
+          fraction: 7/15
+          decimal: '0.466666666666667'
+          decimal_is_exact: false
+        publish_basis_counterfactual_eligible: 8
+        exclusions_by_reason:
+        - reason_code: unknown
+          detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+          stage: selection
+          count: 1
+        - reason_code: unknown
+          detail: NO_VISIBLE_ROWS
+          stage: selection
+          count: 3
+        - reason_code: unknown
+          detail: STALE_OVER_MAX_AGE
+          stage: selection
+          count: 3
+      investment:
+        eligible: 10
+        excluded: 5
+        panel_count: 15
+        fraction_excluded:
+          fraction: 1/3
+          decimal: '0.333333333333333'
+          decimal_is_exact: false
+        publish_basis_counterfactual_eligible: 10
+        exclusions_by_reason:
+        - reason_code: unknown
+          detail: NOT_COMPARABLE_FISCAL_DURATION
+          stage: transition_entity_year
+          count: 1
+        - reason_code: unknown
+          detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+          stage: selection_offset1
+          count: 1
+        - reason_code: unknown
+          detail: STALE_OVER_MAX_AGE
+          stage: selection_offset1
+          count: 3
+    publish_counterfactual:
+      label: 'labelled sensitivity, NOT PIT evidence (D97/U11-3): the publish-basis counterfactual counts entities eligible if publish_available_at were used instead of available_at'
+      note: never merged with the primary restated-basis counts
+    original_publish_available_after_decision: 0
+    restated_available_after_decision: 0
+    availability_counts_derivation: 'entities with any y-1 (2024) period whose available_at <= d: 11 general / 13 all families; entities with a y-1 period whose ORIGINAL publish availability is after d (true delayed filings): 0; entities with a y-1 period whose restated availability is after d: 0 (S11.5 pattern; D29 applies to both)'
+  staleness_probes:
+    decision: D2
+    cutoff: '2023-12-30'
+    derivation: cutoff = 2025-06-30 minus 18 calendar months = 2023-12-30; stale iff period_end < cutoff; a period ending exactly on the cutoff is NOT stale (WP7 P7)
+    probes:
+    - period_end: '2023-12-29'
+      age_offset_days: -1
+      stale: true
+      label: one day older than the cutoff
+    - period_end: '2023-12-30'
+      age_offset_days: 0
+      stale: false
+      label: exactly on the cutoff
+    - period_end: '2023-12-31'
+      age_offset_days: 1
+      stale: false
+      label: one day younger
+    note: with a June decision the required year y-1 makes the offset-1 rule unreachable (any period ending in y-1 is at most ~18.0 months old); the rule still governs the cascade when the latest visible annual period is older (STALE_OVER_MAX_AGE), and the offset-2 period has no age rule at all (D30)
+hand_worked_formation:
+- entity: OP01
+  decision: D1
+  question: which annual period is the formation period?
+  visible_rows:
+  - period_end: '2022-12-31'
+    available_at: '2023-02-16T21:00:00Z'
+    availability_basis: publish_date
+    publish_date: '2023-02-15'
+  - period_end: '2023-12-31'
+    available_at: '2024-02-21T21:00:00Z'
+    availability_basis: publish_date
+    publish_date: '2024-02-20'
+  - period_end: '2024-12-31'
+    available_at: '2025-02-21T21:00:00Z'
+    availability_basis: publish_date
+    publish_date: '2025-02-20'
+  steps:
+  - 'step 1: available_at <= 2024-06-28T20:00:00Z keeps 2022-12-31 (2023-02-16T21:00:00Z) and 2023-12-31 (2024-02-21T21:00:00Z); 2024-12-31 (2025-02-21T21:00:00Z) is not yet available'
+  - 'step 2: version = 1 on every row: identity'
+  - 'step 3: candidates ending in 2023 = [2023-12-31]; latest = 2023-12-31'
+  - 'step 4/5: 2023-12-31 >= cutoff 2022-12-28: not stale'
+  - selected period 2023-12-31; availability_basis publish_date; vintage restated_unknown_vintage; exclude_from_PIT_claim true
+  selected_period: '2023-12-31'
+  derivation: 'steps 1-5 above: 2023-12-31 is the latest period ending in 2023 available by d; not stale'
+- entity: JAN
+  decision: D2
+  question: does the vendor fiscal_year label select the period?
+  visible_rows:
+  - period_end: '2023-01-31'
+    vendor_fiscal_year: 2022
+    year_of_period_end: '2023'
+    available_at: '2023-03-13T20:00:00Z'
+  - period_end: '2024-01-31'
+    vendor_fiscal_year: 2023
+    year_of_period_end: '2024'
+    available_at: '2024-03-11T20:00:00Z'
+  - period_end: '2025-01-31'
+    vendor_fiscal_year: 2024
+    year_of_period_end: '2025'
+    available_at: '2025-03-11T20:00:00Z'
+  steps:
+  - year(period_end) decides, NOT the vendor fiscal_year (D97/P11-7; measured 6.6% divergence)
+  - 'the row ending 2025-01-31 (vendor label FY2024) is visible at D2 but its period_end is in the DECISION year: it is not a candidate (WP7 W08 rule 5)'
+  - candidates ending in 2024 = [2024-01-31]; selected period 2024-01-31 (vendor label FY2023)
+  selected_period: '2024-01-31'
+  derivation: 'year(2024-01-31) = 2024 = y-1; year(2025-01-31) = 2025 = the decision year: not chosen even though it is available (WP7 W08 rule 5)'
+  wrong_vendor_label_selection:
+    period_end: '2025-01-31'
+    vendor_fiscal_year: 2024
+    note: what a vendor-label implementation would wrongly pick; its OP proxy would be 55/340 NOT the fixture's 3/16
+- entity: DLAY
+  decision: D1
+  question: is there a fallback to FY y-2?
+  visible_rows:
+  - period_end: '2022-12-31'
+    publish_date: '2023-03-15'
+    available_at: '2023-03-16T20:00:00Z'
+  - period_end: '2023-12-31'
+    publish_date: '2024-07-20'
+    available_at: '2024-07-22T20:00:00Z'
+  steps:
+  - 'the FY2023 row (period_end 2023-12-31) is filed 2024-07-20: publish_available_at 2024-07-22T20:00:00Z > d, so it is NOT visible (layer 1 reads available_at only)'
+  - no visible annual period ends in 2023; the latest visible annual period 2022-12-31 >= cutoff 2022-12-28 is not stale, so the detail is NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+  - the FY2022 rows ARE visible and fresh and would give an OP proxy of 180/450 = 2/5 - but NO fallback to fiscal year y-2 is applied (D29; [G p.11] 'A delayed filing can cause exclusion even when its fiscal year would ordinarily qualify')
+  selected_period: null
+  derivation: no candidate for the required year; the older period is not used (D29); the fallback value is recorded as a labelled non-emitted reference only
+  fallback_value_not_emitted:
+    fraction: 2/5
+    decimal: '0.4'
+    decimal_is_exact: true

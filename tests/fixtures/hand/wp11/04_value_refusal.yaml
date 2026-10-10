@@ -1,0 +1,319 @@
+# WP11 hand fixture (value / profitability / investment accounting factors).
+# Fictional entities, synthetic statement rows and prices; no vendor data; no src/ import.
+# Rules: specs/wp11_conventions.md (FROZEN stage 1, D97) + specs/factor_mapping_sheet.csv + [G p.11];
+# WP7 W03/W08 + P6/P7 for the availability screen and the 18-month rule; D29 (no fallback), D39/E1
+# (exploratory panel), D44 MINOR-1 (alias-to-kept-id), D59 (bank/insurer exclusion), D66 spec, E3 (value).
+# Numbers are {fraction, decimal, decimal_is_exact}: compare on the exact fraction; the decimal is a display
+# (exact when flagged, otherwise rounded to 15 significant digits). Every number sits under a derivation.
+# Independent oracle: verify_oracle.py (stdlib + PyYAML + fractions + decimal).
+# EXPECTED: the Value = UNRESOLVED refusal under E3: the numerator (positive common book equity)
+# is computed and published as availability evidence; the ratio is REFUSED with the D97 wording and never emitted.
+schema_version: 1
+fixture: wp11/04_value_refusal
+guide_refs:
+- '[G p.11] ''Join December market equity for value only if the security mapping is supported at both dates. ... Reconcile company-level accounting against security-level market equity so multiple share classes do not double-count equity.'''
+- '[G p.11] free-data boundary'
+conventions_used:
+- specs/wp11_conventions.md S6 (frozen by D97/U11-4/U11-5)
+- docs/exceptions.md E3
+- specs/calibration_spec.yaml unresolved.historical_market_equity
+refusal_contract:
+  status: UNRESOLVED
+  reason_code: market_equity_unvalidated
+  refusal_wording: UNRESOLVED / LIMITED — market equity unavailable (E3)
+  wording_source: D97 (U11-4/U11-5) quoting the plan WP11 'value is UNRESOLVED / LIMITED, not approximated'; [G p.11] 'There is no honest shortcut from current accounting values to a fully point-in-time historical panel.'
+  free_data_boundary_result_strings:
+  - price-factor validation completed
+  - fundamental-panel evidence limited
+  free_data_boundary_note: the two sealed [G p.11] results are emitted as separate labelled lines; the first is the price-factor (WP9/WP10) result, the second is the accounting result of this panel (lowercase 'limited' exactly as [G p.11] writes it; the frozen spec label is uppercase LIMITED)
+  limited_label: fundamental-panel evidence LIMITED
+  ratio_emitted: false
+  serialization_of_a_value_ratio_raises: VALUE_UNRESOLVED_E3
+  permitted_evidence: 'numerator availability only: Total Equity > 0 with its selected period, and raw December-ME input rows (never a product, never a market equity, never a ratio)'
+  unblocking: E3 closure (SEC verification of shares plus a reliable shares series), a new controller decision and a new freeze (S6)
+december_market_equity_raw_candidates:
+- security_id: OPA1
+  simfin_id: 760001
+  date: '2023-12-29'
+  close: '40.00'
+  shares_outstanding: 10000000
+  status: raw_input_only_not_market_equity
+  used_in_any_signal: false
+  note: 'the raw December y-1 candidate exists and is NOT used: the refusal is not about the input''s presence (E3)'
+decisions:
+- decision: D1
+  decision_date: '2024-06-28'
+  value:
+    status: UNRESOLVED
+    reason_code: market_equity_unvalidated
+    refusal_wording: UNRESOLVED / LIMITED — market equity unavailable (E3)
+    limited_label: fundamental-panel evidence LIMITED
+    ratio_emitted: false
+    numerator_leg:
+      count: 8
+      entities:
+      - entity: OP01
+        period: '2023-12-31'
+        total_equity:
+          fraction: '800'
+          decimal: '800'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 800 > 0 at 2023-12-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: OP02
+        period: '2023-12-31'
+        total_equity:
+          fraction: '600'
+          decimal: '600'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 600 > 0 at 2023-12-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: NOSGA
+        period: '2023-12-31'
+        total_equity:
+          fraction: '400'
+          decimal: '400'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 400 > 0 at 2023-12-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: INVL
+        period: '2023-12-31'
+        total_equity:
+          fraction: '700'
+          decimal: '700'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 700 > 0 at 2023-12-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: INVH
+        period: '2023-12-31'
+        total_equity:
+          fraction: '500'
+          decimal: '500'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 500 > 0 at 2023-12-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: JUNE
+        period: '2023-06-30'
+        total_equity:
+          fraction: '500'
+          decimal: '500'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 500 > 0 at 2023-06-30: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: JAN
+        period: '2023-01-31'
+        total_equity:
+          fraction: '300'
+          decimal: '300'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 300 > 0 at 2023-01-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: ALKD
+        period: '2023-12-31'
+        total_equity:
+          fraction: '500'
+          decimal: '500'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 500 > 0 at 2023-12-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+    excluded_from_numerator_leg:
+    - entity: NEGE
+      status: excluded
+      reason_code: unknown
+      detail: NON_POSITIVE_BOOK_EQUITY
+      stage: filter
+      period: '2023-12-31'
+      total_equity:
+        fraction: '-100'
+        decimal: '-100'
+        decimal_is_exact: true
+      derivation: 'Total Equity = -100 <= 0 at 2023-12-31: excluded from the numerator leg (NON_POSITIVE_BOOK_EQUITY; [G p.11] ''positive common book equity'')'
+    - entity: STALE
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      derivation: 'no numerator period: STALE_OVER_MAX_AGE (selection stage selection)'
+    - entity: BND0
+      status: excluded
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      derivation: 'no numerator period: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR (selection stage selection)'
+    - entity: BND1
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      derivation: 'no numerator period: STALE_OVER_MAX_AGE (selection stage selection)'
+    - entity: TRANS
+      status: excluded
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      derivation: 'no numerator period: NO_VISIBLE_ROWS (selection stage selection)'
+    - entity: DLAY
+      status: excluded
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      derivation: 'no numerator period: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR (selection stage selection)'
+    - entity: RSTD
+      status: excluded
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      derivation: 'no numerator period: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR (selection stage selection)'
+    numerator_leg_count: 8
+    counts_derivation: numerator leg 8 + excluded 7 = 15 general-family companies; the leg counts entities with a selected period and Total Equity > 0, nothing else is computed
+    panel_count: 15
+    december_market_equity_date: '2023-12-29'
+    december_market_equity_date_derivation: 'last NYSE session of December 2023 (M01/D59 convention, D97/P11-9): 2023-12-29'
+    december_market_equity_candidate:
+      security_id: OPA1
+      simfin_id: 760001
+      date: '2023-12-29'
+      close: '40.00'
+      shares_outstanding: 10000000
+      status: raw_input_only_not_market_equity
+      used_in_any_signal: false
+    required_conditions_if_E3_closes:
+      december_date: last NYSE session of December 2023
+      supported_at_both_dates: true
+      same_security_identity: true
+      source: '[G p.11]; D97/P11-9; specifications only - nothing here is computed or validated'
+- decision: D2
+  decision_date: '2025-06-30'
+  value:
+    status: UNRESOLVED
+    reason_code: market_equity_unvalidated
+    refusal_wording: UNRESOLVED / LIMITED — market equity unavailable (E3)
+    limited_label: fundamental-panel evidence LIMITED
+    ratio_emitted: false
+    numerator_leg:
+      count: 10
+      entities:
+      - entity: OP01
+        period: '2024-12-31'
+        total_equity:
+          fraction: '900'
+          decimal: '900'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 900 > 0 at 2024-12-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: OP02
+        period: '2024-12-31'
+        total_equity:
+          fraction: '620'
+          decimal: '620'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 620 > 0 at 2024-12-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: NOSGA
+        period: '2024-12-31'
+        total_equity:
+          fraction: '420'
+          decimal: '420'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 420 > 0 at 2024-12-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: NEGE
+        period: '2024-12-31'
+        total_equity:
+          fraction: '250'
+          decimal: '250'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 250 > 0 at 2024-12-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: INVL
+        period: '2024-12-31'
+        total_equity:
+          fraction: '760'
+          decimal: '760'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 760 > 0 at 2024-12-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: INVH
+        period: '2024-12-31'
+        total_equity:
+          fraction: '700'
+          decimal: '700'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 700 > 0 at 2024-12-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: JUNE
+        period: '2024-06-30'
+        total_equity:
+          fraction: '560'
+          decimal: '560'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 560 > 0 at 2024-06-30: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: JAN
+        period: '2024-01-31'
+        total_equity:
+          fraction: '320'
+          decimal: '320'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 320 > 0 at 2024-01-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: RSTD
+        period: '2024-12-31'
+        total_equity:
+          fraction: '540'
+          decimal: '540'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 540 > 0 at 2024-12-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+      - entity: ALKD
+        period: '2024-12-31'
+        total_equity:
+          fraction: '540'
+          decimal: '540'
+          decimal_is_exact: true
+        positive_book_equity: true
+        derivation: 'Total Equity = 540 > 0 at 2024-12-31: the numerator-availability leg ([G p.11] ''positive common book equity''); the ratio is NOT computed'
+    excluded_from_numerator_leg:
+    - entity: STALE
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      derivation: 'no numerator period: STALE_OVER_MAX_AGE (selection stage selection)'
+    - entity: BND0
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      derivation: 'no numerator period: STALE_OVER_MAX_AGE (selection stage selection)'
+    - entity: BND1
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      derivation: 'no numerator period: STALE_OVER_MAX_AGE (selection stage selection)'
+    - entity: TRANS
+      status: excluded
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      derivation: 'no numerator period: NO_VISIBLE_ROWS (selection stage selection)'
+    - entity: DLAY
+      status: excluded
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      derivation: 'no numerator period: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR (selection stage selection)'
+    numerator_leg_count: 10
+    counts_derivation: numerator leg 10 + excluded 5 = 15 general-family companies; the leg counts entities with a selected period and Total Equity > 0, nothing else is computed
+    panel_count: 15
+    december_market_equity_date: '2024-12-31'
+    december_market_equity_date_derivation: 'last NYSE session of December 2024 (M01/D59 convention, D97/P11-9): 2024-12-31'
+    december_market_equity_candidate:
+      candidate_present_in_this_fixture: false
+      note: the single raw candidate row of this fixture world is at the D1 December date; the refusal does not depend on the candidate's presence (E3)
+    required_conditions_if_E3_closes:
+      december_date: last NYSE session of December 2024
+      supported_at_both_dates: true
+      same_security_identity: true
+      source: '[G p.11]; D97/P11-9; specifications only - nothing here is computed or validated'
