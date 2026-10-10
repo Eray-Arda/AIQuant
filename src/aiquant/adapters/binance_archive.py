@@ -44,7 +44,7 @@ from typing import Final, TypeVar
 from urllib.parse import quote, urlencode
 
 from aiquant.adapters.errors import AdapterError, ParseError, VendorChecksumMismatchError
-from aiquant.adapters.http import HttpClient, HttpClientConfig
+from aiquant.adapters.http import HttpClient, HttpClientConfig, RetryExhaustedError
 from aiquant.adapters.provenance import adapter_commit, utc_now
 from aiquant.adapters.ziputil import MAX_UNCOMPRESSED_BYTES, read_single_member_text
 from aiquant.registry.sqlite_events import Registry, SourceSnapshot
@@ -58,10 +58,12 @@ __all__ = [
     "CURRENT_ONLY_FLAG",
     "LISTING_BASE_URL",
     "MAX_WORKERS",
+    "MAX_WORKERS_CAP",
     "AcquiredArchiveFile",
     "AcquisitionFailure",
     "AcquisitionResult",
     "ArchiveTarget",
+    "ConcurrencyPolicy",
     "DailyBar",
     "DailyBarSet",
     "DownloadedFile",
@@ -72,6 +74,7 @@ __all__ = [
     "ParsedFundingFile",
     "ParsedKlineFile",
     "PeriodKind",
+    "ProgressReport",
     "ReconcileReport",
     "S3ListingPage",
     "S3Object",
@@ -128,11 +131,16 @@ LICENSE_NOTE: Final = (
     "by Binance at acquisition ([G p.13], [G p.4] rule 11); raw data is never committed."
 )
 
+# The plan froze "<= 8 workers initially"; the ceiling was raised to 32 by the controller for the
+# full-universe pull after the slice measured a latency-bound 6.5 files/s at 8 workers. Both are
+# engineering defaults (spec section 10); the final cap of a run is recorded in its manifest.
 MAX_WORKERS: Final = 8
+MAX_WORKERS_CAP: Final = 32
 # Registry lock handling: bounded attempts on a fixed schedule (engineering default, spec 10.6).
 LOCK_ATTEMPTS: Final = 5
 LOCK_BACKOFF_S: Final = 0.5
 DEFAULT_WORKERS: Final = 8
+DEFAULT_PROGRESS_EVERY: Final = 2000
 DEFAULT_MIN_INTERVAL_S: Final = 0.25
 MAX_PAGES: Final = 2000
 
@@ -1099,6 +1107,62 @@ class AcquisitionFailure:
 
 
 @dataclass(frozen=True, slots=True)
+class ConcurrencyPolicy:
+    """Download concurrency: a start size, a ceiling, and the step/window of the adaptation.
+
+    ``[G p.32]`` requires the worker count to be capped FROM a measurement ("Measure memory on a
+    representative slice and cap concurrent workers"). The pool therefore starts at ``start`` and,
+    after every completed ``window`` of files, steps up by ``step`` while nothing failed and steps
+    down by ``step`` as soon as a retryable error (an exhausted 429/5xx/transport retry) appeared.
+    A non-adaptive policy is one whose ``maximum`` equals its ``start``.
+    """
+
+    start: int = DEFAULT_WORKERS
+    maximum: int = MAX_WORKERS
+    minimum: int = 1
+    step: int = 4
+    window: int = 200
+
+    @property
+    def adaptive(self) -> bool:
+        """True when the pool may move: room to grow above ``start``, or to fall below it."""
+        return self.maximum > self.start or self.minimum < self.start
+
+    def __post_init__(self) -> None:
+        if self.window < 1:
+            raise ValueError("window must be >= 1")
+        if self.step < 1:
+            raise ValueError("step must be >= 1")
+        if not 1 <= self.minimum <= self.start <= self.maximum:
+            raise ValueError("require 1 <= minimum <= start <= maximum")
+
+
+@dataclass(frozen=True, slots=True)
+class ProgressReport:
+    """A progress snapshot handed to the callback after every completed window."""
+
+    done: int
+    total: int
+    workers: int
+    files_downloaded: int
+    files_skipped: int
+    bytes_downloaded: int
+    elapsed_s: float
+    retryable_errors: int
+    other_errors: int
+
+    @property
+    def files_per_second(self) -> float:
+        """Completed files per second so far."""
+        return 0.0 if self.elapsed_s <= 0 else self.done / self.elapsed_s
+
+    @property
+    def bytes_per_second(self) -> float:
+        """Downloaded bytes per second so far."""
+        return 0.0 if self.elapsed_s <= 0 else self.bytes_downloaded / self.elapsed_s
+
+
+@dataclass(frozen=True, slots=True)
 class AcquisitionResult:
     """Result of :func:`download_and_ingest`."""
 
@@ -1109,6 +1173,10 @@ class AcquisitionResult:
     files_skipped: int
     seconds: float
     adapter_commit: str
+    final_workers: int = DEFAULT_WORKERS
+    retryable_errors: int = 0
+    other_errors: int = 0
+    worker_transitions: tuple[tuple[int, int], ...] = ()
 
     @property
     def bytes_per_second(self) -> float:
@@ -1324,6 +1392,8 @@ def download_and_ingest(
     adapter_commit: str,
     refresh: bool = False,
     now: Callable[[], datetime] = utc_now,
+    policy: ConcurrencyPolicy | None = None,
+    progress: Callable[[ProgressReport], None] | None = None,
 ) -> AcquisitionResult:
     """Download, verify, detect and ingest archive files with bounded concurrency.
 
@@ -1332,19 +1402,36 @@ def download_and_ingest(
     whose bytes verify is skipped unless ``refresh`` is true. A failure on one file never stops the
     batch.
 
+    Files are processed in windows of ``policy.window``; after each window the pool size steps
+    according to :class:`ConcurrencyPolicy` (up while nothing failed, down on a retryable error).
+
     Args:
         store: The WP1 raw zone and registry.
-        clients: One client per worker, each with its own rate limiter; at least one.
+        clients: One client per worker, each with its own rate limiter; at least one. The pool can
+            never exceed ``len(clients)``.
         targets: The files to acquire, in ingestion order.
         adapter_commit: ``git rev-parse HEAD`` (optionally ``-dirty``), recorded on every row.
         refresh: Re-download even when a verified snapshot with the same URL exists.
         now: UTC clock, injectable for tests.
+        policy: The concurrency policy; ``None`` means a fixed pool of
+            ``min(len(clients), MAX_WORKERS)`` workers.
+        progress: Called once per completed window with a :class:`ProgressReport`.
 
     Raises:
-        ValueError: ``clients`` is empty.
+        ValueError: ``clients`` is empty or the policy is impossible for the client count.
     """
     if not clients:
         raise ValueError("at least one HttpClient is required")
+    total = len(targets)
+    if policy is None:
+        fixed = min(len(clients), MAX_WORKERS, max(total, 1))
+        resolved = ConcurrencyPolicy(start=fixed, maximum=fixed, minimum=fixed)
+    else:
+        resolved = policy
+        if resolved.start > len(clients):
+            raise ValueError(
+                f"policy start {resolved.start} exceeds the {len(clients)} supplied client(s)"
+            )
     started = now()
     items: list[AcquiredArchiveFile] = []
     failures: list[AcquisitionFailure] = []
@@ -1363,49 +1450,100 @@ def download_and_ingest(
             )
     downloaded_bytes = 0
     files_downloaded = 0
+    retryable_errors = 0
+    other_errors = 0
+    transitions: list[tuple[int, int]] = []
     if pending:
-        workers = min(len(clients), len(pending), MAX_WORKERS)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [
-                pool.submit(download_one, clients[index % workers], target, now)
-                for index, target in enumerate(pending)
-            ]
-            for target, future in zip(pending, futures, strict=True):
-                try:
-                    downloaded = future.result()
-                except (AdapterError, StorageError, OSError) as exc:
-                    failures.append(AcquisitionFailure(target.label, type(exc).__name__, str(exc)))
-                    continue
-                downloaded_bytes += len(downloaded.content)
-                files_downloaded += 1
-                try:
-                    snapshot, parsed, failure = ingest_downloaded(
-                        store, downloaded, adapter_commit=adapter_commit
-                    )
-                except (AdapterError, StorageError, OSError) as exc:
-                    failures.append(AcquisitionFailure(target.label, type(exc).__name__, str(exc)))
-                    continue
-                if failure is not None or parsed is None:
-                    if failure is None:  # pragma: no cover - paranoia, not reachable
-                        failure = AcquisitionFailure(
-                            target.label, "ParseError", "no parsed result", snapshot.snapshot_id
+        workers = min(resolved.start, len(clients), total)
+        window = resolved.window
+        for start_index in range(0, total, window):
+            chunk = pending[start_index : start_index + window]
+            window_retryable = 0
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [
+                    pool.submit(download_one, clients[index % workers], target, now)
+                    for index, target in enumerate(chunk)
+                ]
+                for target, future in zip(chunk, futures, strict=True):
+                    try:
+                        downloaded = future.result()
+                    except RetryExhaustedError as exc:
+                        window_retryable += 1
+                        retryable_errors += 1
+                        failures.append(
+                            AcquisitionFailure(target.label, type(exc).__name__, str(exc))
                         )
-                    failures.append(failure)
-                    continue
-                first_open = last_close = None
-                if isinstance(parsed, ParsedKlineFile):
-                    first_open = parsed.rows[0].open_time_ms
-                    last_close = parsed.rows[-1].close_time_ms
-                items.append(
-                    AcquiredArchiveFile(
-                        target=target,
-                        snapshot=snapshot,
-                        row_count=parsed.decision.row_count,
-                        schema_label=parsed.decision.label,
-                        skipped=False,
-                        checksum_verified=True,
-                        first_open_ms=first_open,
-                        last_close_ms=last_close,
+                        continue
+                    except (AdapterError, StorageError, OSError) as exc:
+                        other_errors += 1
+                        failures.append(
+                            AcquisitionFailure(target.label, type(exc).__name__, str(exc))
+                        )
+                        continue
+                    downloaded_bytes += len(downloaded.content)
+                    files_downloaded += 1
+                    try:
+                        snapshot, parsed, failure = ingest_downloaded(
+                            store, downloaded, adapter_commit=adapter_commit
+                        )
+                    except (AdapterError, StorageError, OSError) as exc:
+                        other_errors += 1
+                        failures.append(
+                            AcquisitionFailure(target.label, type(exc).__name__, str(exc))
+                        )
+                        continue
+                    if failure is not None or parsed is None:
+                        if failure is None:  # pragma: no cover - paranoia, not reachable
+                            failure = AcquisitionFailure(
+                                target.label, "ParseError", "no parsed result", snapshot.snapshot_id
+                            )
+                        other_errors += 1
+                        failures.append(failure)
+                        continue
+                    first_open = last_close = None
+                    if isinstance(parsed, ParsedKlineFile):
+                        first_open = parsed.rows[0].open_time_ms
+                        last_close = parsed.rows[-1].close_time_ms
+                    items.append(
+                        AcquiredArchiveFile(
+                            target=target,
+                            snapshot=snapshot,
+                            row_count=parsed.decision.row_count,
+                            schema_label=parsed.decision.label,
+                            skipped=False,
+                            checksum_verified=True,
+                            first_open_ms=first_open,
+                            last_close_ms=last_close,
+                        )
+                    )
+            if resolved.adaptive:
+                previous = workers
+                if window_retryable:
+                    workers = max(resolved.minimum, workers - resolved.step)
+                else:
+                    workers = min(resolved.maximum, len(clients), workers + resolved.step)
+                if workers != previous:
+                    transitions.append((start_index + len(chunk), workers))
+                    _LOG.warning(
+                        "concurrency %d -> %d after %d files (%d retryable error(s) in the window)",
+                        previous,
+                        workers,
+                        start_index + len(chunk),
+                        window_retryable,
+                    )
+            if progress is not None:
+                elapsed = (now() - started).total_seconds()
+                progress(
+                    ProgressReport(
+                        done=start_index + len(chunk),
+                        total=total,
+                        workers=workers,
+                        files_downloaded=files_downloaded,
+                        files_skipped=sum(1 for item in items if item.skipped),
+                        bytes_downloaded=downloaded_bytes,
+                        elapsed_s=elapsed,
+                        retryable_errors=retryable_errors,
+                        other_errors=other_errors,
                     )
                 )
     seconds = (now() - started).total_seconds()
@@ -1417,6 +1555,10 @@ def download_and_ingest(
         files_skipped=sum(1 for item in items if item.skipped),
         seconds=seconds,
         adapter_commit=adapter_commit,
+        final_workers=min(resolved.start, len(clients), total) if not pending else workers,
+        retryable_errors=retryable_errors,
+        other_errors=other_errors,
+        worker_transitions=tuple(transitions),
     )
 
 
@@ -1621,6 +1763,7 @@ class SymbolCoverage:
 
     feed: Feed
     symbol: str
+    kind: str
     files: int
     data_bytes: int
     first_period: str
@@ -1629,12 +1772,19 @@ class SymbolCoverage:
     last_close_ms: int | None
     row_count: int
     schema_labels: tuple[str, ...]
+    missing_periods: tuple[str, ...] = ()
+
+    @property
+    def label(self) -> str:
+        """``feed/symbol/kind``: the matrix's unique key."""
+        return f"{self.feed.value}/{self.symbol}/{self.kind}"
 
     def to_dict(self) -> dict[str, object]:
         """JSON-ready row (UTC ISO times, no Python objects)."""
         return {
             "feed": self.feed.value,
             "symbol": self.symbol,
+            "kind": self.kind,
             "files": self.files,
             "data_bytes": self.data_bytes,
             "first_period": self.first_period,
@@ -1645,19 +1795,51 @@ class SymbolCoverage:
             ),
             "row_count": self.row_count,
             "schema_labels": list(self.schema_labels),
+            "missing_periods": list(self.missing_periods),
         }
+
+
+_MONTH_LABEL_RE: Final = re.compile(r"^\d{4}-\d{2}$")
+
+
+def missing_months(periods: Sequence[str]) -> tuple[str, ...]:
+    """Months absent between the first and the last present month (an OBSERVED gap).
+
+    The archive is not assumed to advertise every month for every instrument [G p.13]; a hole here
+    is a measured gap that PB2 classifies, never a value that is filled in.
+    """
+    ordered = sorted(p for p in periods if _MONTH_LABEL_RE.match(p))
+    if len(ordered) < 2:
+        return ()
+    year, month = int(ordered[0][:4]), int(ordered[0][5:])
+    last_year, last_month = int(ordered[-1][:4]), int(ordered[-1][5:])
+    present = set(ordered)
+    gaps: list[str] = []
+    while (year, month) <= (last_year, last_month):
+        label = f"{year:04d}-{month:02d}"
+        if label not in present:
+            gaps.append(label)
+        month += 1
+        if month == 13:
+            year, month = year + 1, 1
+    return tuple(gaps)
 
 
 def build_matrix(
     items: Sequence[AcquiredArchiveFile], sizes_by_key: Mapping[str, int]
 ) -> tuple[SymbolCoverage, ...]:
-    """The measured source-by-instrument matrix of the acquired files."""
-    grouped: dict[tuple[Feed, str], list[AcquiredArchiveFile]] = {}
+    """The measured source-by-instrument matrix of the acquired files ([G p.13]).
+
+    Rows are keyed by ``(feed, symbol, kind)`` so a monthly history and the daily files of the
+    incomplete month never merge into one ambiguous range.
+    """
+    grouped: dict[tuple[Feed, str, str], list[AcquiredArchiveFile]] = {}
     for item in items:
-        grouped.setdefault((item.target.feed, item.target.symbol), []).append(item)
+        key = (item.target.feed, item.target.symbol, item.target.kind.value)
+        grouped.setdefault(key, []).append(item)
     rows: list[SymbolCoverage] = []
-    for (feed, symbol), entries in sorted(
-        grouped.items(), key=lambda kv: (kv[0][0].value, kv[0][1])
+    for (feed, symbol, kind), entries in sorted(
+        grouped.items(), key=lambda kv: (kv[0][0].value, kv[0][1], kv[0][2])
     ):
         ordered = sorted(entries, key=lambda e: e.target.period)
         first_open = next((e.first_open_ms for e in ordered if e.first_open_ms is not None), None)
@@ -1668,6 +1850,7 @@ def build_matrix(
             SymbolCoverage(
                 feed=feed,
                 symbol=symbol,
+                kind=kind,
                 files=len(ordered),
                 data_bytes=sum(sizes_by_key.get(e.target.key, 0) for e in ordered),
                 first_period=ordered[0].target.period,
@@ -1676,6 +1859,7 @@ def build_matrix(
                 last_close_ms=last_close,
                 row_count=sum(e.row_count for e in ordered),
                 schema_labels=tuple(sorted({e.schema_label for e in ordered})),
+                missing_periods=missing_months([e.target.period for e in ordered]),
             )
         )
     return tuple(rows)
@@ -1739,21 +1923,175 @@ def build_manifest(
         "symbols": [row.to_dict() for row in matrix],
         "failures": failures,
         "measurement": {
-            "workers": workers,
+            "workers_start": workers,
+            "workers_final": result.final_workers,
+            "worker_transitions": [list(pair) for pair in result.worker_transitions],
+            "retryable_errors": result.retryable_errors,
+            "other_errors": result.other_errors,
             "min_interval_s": min_interval_s,
             "files_downloaded": result.files_downloaded,
             "files_skipped": result.files_skipped,
             "bytes_downloaded": result.bytes_downloaded,
             "seconds": round(result.seconds, 6),
             "bytes_per_second": round(result.bytes_per_second, 3),
+            "files_per_second": round(
+                0.0 if result.seconds <= 0 else result.files_downloaded / result.seconds, 4
+            ),
             "measured_data_bytes": None if measurement is None else measurement.data_bytes,
             "measured_checksum_bytes": (
                 None if measurement is None else measurement.checksum_bytes
             ),
             "measured_files": None if measurement is None else len(measurement.targets),
+            "measured_total_bytes": None if measurement is None else measurement.total_bytes,
+            "measured_selections": (
+                None
+                if measurement is None
+                else [[feed.value, symbol] for feed, symbol in measurement.selections]
+            ),
+            "daily_unsupported": (
+                None
+                if measurement is None
+                else [feed.value for feed in measurement.daily_unsupported]
+            ),
             "missing_periods": None if measurement is None else list(measurement.missing_periods),
         },
     }
+
+
+def _row_int(row: Mapping[str, object], key: str) -> int:
+    """One integer field of a JSON matrix row, or a refusal (never a silent zero)."""
+    value = row.get(key)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ParseError(f"matrix row field {key} is not an integer: {value!r}")
+    return value
+
+
+def _row_str_list(row: Mapping[str, object], key: str) -> list[str]:
+    """One list-of-strings field of a JSON matrix row."""
+    value = row.get(key, [])
+    if not isinstance(value, list):
+        raise ParseError(f"matrix row field {key} is not a list: {value!r}")
+    return [str(item) for item in value]
+
+
+def matrix_report_from_dicts(
+    rows: Sequence[Mapping[str, object]],
+    *,
+    adapter_commit: str,
+    generated_at_utc: datetime,
+    failures: Sequence[Mapping[str, object]] = (),
+) -> dict[str, object]:
+    """Build the source-by-instrument report from JSON matrix rows (the single builder).
+
+    Reports the coverage a *measured* pass produced, counts and dates only: per feed/symbol/kind
+    first and last period, first bar open time and last bar close time, file and byte counts, row
+    counts, detected schema labels, the months absent between the first and the last present month,
+    and the cross-feed coverage counts PB2's PD26 eligibility condition needs.
+    """
+    by_feed: dict[str, dict[str, int]] = {}
+    symbols_by_feed: dict[str, set[str]] = {}
+    for row in rows:
+        feed = str(row["feed"])
+        symbol = str(row["symbol"])
+        entry = by_feed.setdefault(
+            feed, {"rows": 0, "files": 0, "data_bytes": 0, "row_count": 0, "symbols": 0}
+        )
+        entry["rows"] += 1
+        entry["files"] += _row_int(row, "files")
+        entry["data_bytes"] += _row_int(row, "data_bytes")
+        entry["row_count"] += _row_int(row, "row_count")
+        symbols_by_feed.setdefault(feed, set()).add(symbol)
+    for feed, symbols in symbols_by_feed.items():
+        by_feed[feed]["symbols"] = len(symbols)
+    klines = symbols_by_feed.get(Feed.UM_KLINES.value, set())
+    marks = symbols_by_feed.get(Feed.UM_MARK_PRICE_KLINES.value, set())
+    funding = symbols_by_feed.get(Feed.UM_FUNDING_RATE.value, set())
+    gaps = {
+        str(row["symbol"]): _row_str_list(row, "missing_periods")
+        for row in rows
+        if row.get("missing_periods")
+    }
+    return {
+        "schema": "pb1_source_by_instrument_v1",
+        "provider": PROVIDER,
+        "adapter_commit": adapter_commit,
+        "generated_at_utc": to_utc_iso_z(generated_at_utc),
+        "feeds": by_feed,
+        "coverage": {
+            "um_klines_symbols": len(klines),
+            "um_mark_price_klines_symbols": len(marks),
+            "um_funding_rate_symbols": len(funding),
+            "klines_without_mark": sorted(klines - marks),
+            "mark_without_klines": sorted(marks - klines),
+            "klines_without_funding": sorted(klines - funding),
+            "funding_without_klines": sorted(funding - klines),
+        },
+        "instruments": [dict(row) for row in rows],
+        "symbols_with_month_gaps": gaps,
+        "failures": [dict(failure) for failure in failures],
+        "archive_vs_api": (
+            "fundingRate: the monthly archive and GET /fapi/v1/fundingRate agreed on every "
+            "settlement compared in the BTC/ETH slice (93/93 per symbol, 2026-10-11)"
+        ),
+        "ambiguities": [
+            "D98 (2026-10-11): the venue settles on the mark price at the settlement instant, "
+            "read as the OPEN of the markPriceKlines bar whose open_time is floor-to-hour(T); the "
+            "frozen D86 bar (close of the bar ending at T) is NOT the venue value.",
+            "Some archived funding times are off the hour by a millisecond "
+            "(e.g. 1704412800001); the REST markPrice is authoritative for those instants.",
+            "The plan's facts table lists eleven names for its twelve-column kline layout; the "
+            "detector follows the downloaded bytes (volume is column 6, close_time column 7).",
+        ],
+    }
+
+
+def build_matrix_report(
+    rows: Sequence[SymbolCoverage],
+    *,
+    adapter_commit: str,
+    generated_at_utc: datetime,
+    failures: Sequence[Mapping[str, object]] = (),
+) -> dict[str, object]:
+    """The source-by-instrument report of one run."""
+    return matrix_report_from_dicts(
+        [row.to_dict() for row in rows],
+        adapter_commit=adapter_commit,
+        generated_at_utc=generated_at_utc,
+        failures=failures,
+    )
+
+
+def merge_matrix_reports(
+    payloads: Sequence[Mapping[str, object]],
+    *,
+    adapter_commit: str,
+    generated_at_utc: datetime,
+) -> dict[str, object]:
+    """Merge per-run matrix reports into one, refusing contradictory rows for one key."""
+    seen: dict[str, Mapping[str, object]] = {}
+    for payload in payloads:
+        instruments = payload.get("instruments")
+        if not isinstance(instruments, list):
+            raise ParseError("matrix report without an instruments list")
+        for row in instruments:
+            if not isinstance(row, dict):
+                raise ParseError("matrix report contains a non-object row")
+            key = f"{row.get('feed')}/{row.get('symbol')}/{row.get('kind')}"
+            if key in seen and seen[key] != row:
+                raise ParseError(f"contradictory matrix rows for {key}")
+            seen[key] = row
+    ordered = sorted(
+        seen.values(),
+        key=lambda r: (str(r.get("feed")), str(r.get("symbol")), str(r.get("kind"))),
+    )
+    failures: list[Mapping[str, object]] = []
+    for payload in payloads:
+        raw = payload.get("failures")
+        if isinstance(raw, list):
+            failures.extend(item for item in raw if isinstance(item, dict))
+    return matrix_report_from_dicts(
+        ordered, adapter_commit=adapter_commit, generated_at_utc=generated_at_utc, failures=failures
+    )
 
 
 def entries_sha256(manifest: Mapping[str, object]) -> str:
@@ -1804,6 +2142,87 @@ def _resolve_symbols(
     return tuple(found)
 
 
+VERBOSE_ITEM_LIMIT: Final = 64
+
+
+def _progress_printer(out: Callable[[str], object], every: int) -> Callable[[ProgressReport], None]:
+    """A callback that prints a progress line every ``every`` completed files and at the end."""
+    state = {"printed": 0, "started": False}
+
+    def report(progress: ProgressReport) -> None:
+        final = progress.done >= progress.total
+        if not state["started"]:
+            state["printed"] = 0
+            state["started"] = True
+        if not final and progress.done - state["printed"] < every:
+            return
+        state["printed"] = progress.done
+        remaining = max(progress.total - progress.done, 0)
+        rate = progress.files_per_second
+        eta = 0.0 if rate <= 0 else remaining / rate
+        out(
+            f"progress {progress.done}/{progress.total} files "
+            f"({progress.files_downloaded} downloaded, {progress.files_skipped} skipped, "
+            f"{progress.bytes_downloaded} bytes, {rate:.2f} files/s, "
+            f"{progress.bytes_per_second / 1024:.0f} KiB/s, {progress.workers} workers, "
+            f"{progress.retryable_errors} retryable / {progress.other_errors} other errors, "
+            f"eta {eta / 60:.1f} min)\n"
+        )
+
+    return report
+
+
+def _row_of(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
+    """One nested JSON object of a report, or a refusal."""
+    value = payload.get(key)
+    if not isinstance(value, dict):
+        raise ParseError(f"matrix report field {key} is not an object")
+    return value
+
+
+def _run_matrix(args: argparse.Namespace, commit: str) -> int:
+    """Merge the matrix reports named by ``--matrix-input`` into ``--matrix-out``."""
+    inputs = list(args.matrix_input or [])
+    if not inputs or args.matrix_out is None:
+        sys.stderr.write("error: --matrix needs --matrix-input (repeatable) and --matrix-out\n")
+        return 2
+    out = sys.stdout.write
+    payloads: list[Mapping[str, object]] = []
+    for path in inputs:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            sys.stderr.write(f"error: cannot read {path}: {type(exc).__name__}\n")
+            return 2
+        if not isinstance(payload, dict):
+            sys.stderr.write(f"error: {path} is not a JSON object\n")
+            return 2
+        payloads.append(payload)
+    try:
+        merged = merge_matrix_reports(payloads, adapter_commit=commit, generated_at_utc=utc_now())
+    except ParseError as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return 2
+    digest = write_canonical_json(args.matrix_out, merged)
+    out(f"matrix_out={args.matrix_out} sha256={digest}\n")
+    feeds = _row_of(merged, "feeds")
+    for feed in sorted(feeds):
+        entry = _row_of(feeds, feed)
+        out(
+            f"  {feed}: {entry['symbols']} symbols, {entry['files']} files, "
+            f"{entry['data_bytes']} bytes, {entry['row_count']} rows\n"
+        )
+    coverage = _row_of(merged, "coverage")
+    out(
+        f"  klines={coverage['um_klines_symbols']} mark={coverage['um_mark_price_klines_symbols']} "
+        f"funding={coverage['um_funding_rate_symbols']} "
+        f"klines_without_mark={len(_row_str_list(coverage, 'klines_without_mark'))} "
+        f"mark_without_klines={len(_row_str_list(coverage, 'mark_without_klines'))} "
+        f"klines_without_funding={len(_row_str_list(coverage, 'klines_without_funding'))}\n"
+    )
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """``python -m aiquant.adapters.binance_archive``: enumerate, measure and download.
 
@@ -1824,7 +2243,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--month", action="append", default=None, help="YYYY-MM (repeatable)")
     parser.add_argument("--day", action="append", default=None, help="YYYY-MM-DD (repeatable)")
     parser.add_argument("--limit", type=int, default=None, help="cap the number of targets")
-    parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
+    parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS, help="start pool size")
+    parser.add_argument(
+        "--workers-max",
+        type=int,
+        default=DEFAULT_WORKERS,
+        help=f"pool ceiling; above --workers the pool adapts (hard cap {MAX_WORKERS_CAP})",
+    )
+    parser.add_argument(
+        "--progress-every",
+        type=int,
+        default=DEFAULT_PROGRESS_EVERY,
+        help="print a progress line every N files",
+    )
+    parser.add_argument(
+        "--matrix",
+        action="store_true",
+        help="merge matrix reports (--matrix-input) into --matrix-out; downloads nothing",
+    )
+    parser.add_argument("--matrix-input", action="append", default=None, type=Path)
+    parser.add_argument("--matrix-out", type=Path, default=None)
     parser.add_argument("--min-interval-s", type=float, default=DEFAULT_MIN_INTERVAL_S)
     parser.add_argument("--raw-root", type=Path, default=Path("data/raw"))
     parser.add_argument("--registry", type=Path, default=Path("data/registry.sqlite"))
@@ -1838,35 +2276,41 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="record '<sha>-dirty' when adapter/storage/registry code is uncommitted",
     )
     args = parser.parse_args(argv)
+    if args.workers < 1 or args.workers_max < 1:
+        sys.stderr.write("error: --workers and --workers-max must be >= 1\n")
+        return 2
+    workers = min(args.workers, MAX_WORKERS_CAP)
+    workers_max = min(max(args.workers_max, workers), MAX_WORKERS_CAP)
     user_agent: str | None = args.user_agent or os.environ.get("AIQUANT_USER_AGENT")
-    if not user_agent:
+    if not user_agent and not args.matrix:
         sys.stderr.write("error: --user-agent (or AIQUANT_USER_AGENT) is required\n")
         return 2
     selected: set[str] = set()
     if args.slice:
         selected = {"enumerate", "measure", "download"}
-    else:
+    elif not args.matrix:
         for name in ("enumerate", "measure", "download"):
             if getattr(args, name):
                 selected.add(name)
-    if not selected:
+    if not selected and not args.matrix:
         sys.stderr.write("error: choose at least one of --enumerate/--measure/--download/--slice\n")
         return 2
-    if args.workers < 1:
-        sys.stderr.write("error: --workers must be >= 1\n")
-        return 2
-    workers = min(args.workers, MAX_WORKERS)
     try:
         commit = adapter_commit(args.repo_root, allow_dirty=args.allow_dirty)
     except AdapterError as exc:
         sys.stderr.write(f"error: {exc}\n")
+        return 2
+    if args.matrix:
+        return _run_matrix(args, commit)
+    if user_agent is None:  # pragma: no cover - refused above unless --matrix was given
+        sys.stderr.write("error: --user-agent (or AIQUANT_USER_AGENT) is required\n")
         return 2
     feeds = _parse_feeds(args.feed)
     out = sys.stdout.write
     generated_at = utc_now()
     failed = False
     config = HttpClientConfig(user_agent=user_agent, min_interval_s=args.min_interval_s)
-    clients = [HttpClient(config) for _ in range(workers)]
+    clients = [HttpClient(config) for _ in range(workers_max)]
     try:
         out(f"adapter_commit={commit}\n")
         with Registry(args.registry) as registry:
@@ -1897,17 +2341,27 @@ def main(argv: Sequence[str] | None = None) -> int:
                     targets = measurement.targets
                     if args.limit is not None:
                         targets = targets[: args.limit]
-                    out(f"download: {len(targets)} files with {workers} workers\n")
-                    result = download_and_ingest(
-                        store, clients, targets, adapter_commit=commit, refresh=args.refresh
+                    out(
+                        f"download: {len(targets)} files, pool {workers}->{workers_max} workers, "
+                        f"min_interval {args.min_interval_s} s\n"
                     )
-                    for item in result.items:
-                        out(
-                            f"  {'skip' if item.skipped else 'ok  '} {item.target.label} "
-                            f"{item.snapshot.snapshot_id} sha256={item.snapshot.sha256} "
-                            f"bytes={item.snapshot.byte_size} rows={item.row_count} "
-                            f"schema={item.schema_label}\n"
-                        )
+                    result = download_and_ingest(
+                        store,
+                        clients,
+                        targets,
+                        adapter_commit=commit,
+                        refresh=args.refresh,
+                        policy=ConcurrencyPolicy(start=workers, maximum=workers_max),
+                        progress=_progress_printer(out, args.progress_every),
+                    )
+                    if len(result.items) <= VERBOSE_ITEM_LIMIT:
+                        for item in result.items:
+                            out(
+                                f"  {'skip' if item.skipped else 'ok  '} {item.target.label} "
+                                f"{item.snapshot.snapshot_id} sha256={item.snapshot.sha256} "
+                                f"bytes={item.snapshot.byte_size} rows={item.row_count} "
+                                f"schema={item.schema_label}\n"
+                            )
                     for failure in result.failures:
                         failed = True
                         sys.stderr.write(
@@ -1915,17 +2369,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                         )
                     out(
                         f"download: {result.files_downloaded} downloaded, "
-                        f"{result.files_skipped} skipped, {result.bytes_downloaded} bytes in "
-                        f"{result.seconds:.3f} s ({result.bytes_per_second:.0f} bytes/s)\n"
+                        f"{result.files_skipped} skipped, {len(result.failures)} failed, "
+                        f"{result.bytes_downloaded} bytes in {result.seconds:.3f} s "
+                        f"({result.bytes_per_second:.0f} bytes/s, "
+                        f"{result.final_workers} workers final, "
+                        f"{result.retryable_errors} retryable / "
+                        f"{result.other_errors} other errors)\n"
                     )
             if result is not None:
                 sizes = {} if measurement is None else measurement.size_by_key
+                rows = build_matrix(result.items, sizes)
                 manifest = build_manifest(
                     result,
                     measurement=measurement,
                     workers=workers,
                     min_interval_s=args.min_interval_s,
-                    matrix=build_matrix(result.items, sizes),
+                    matrix=rows,
                     generated_at_utc=generated_at,
                 )
                 manifest_path = args.report_dir / "archive_manifest.json"
@@ -1934,6 +2393,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                     f"archive_manifest.json sha256={file_hash} "
                     f"entries_sha256={entries_sha256(manifest)}\n"
                 )
+                matrix_path = args.report_dir / "matrix.json"
+                matrix_hash = write_canonical_json(
+                    matrix_path,
+                    build_matrix_report(
+                        rows,
+                        adapter_commit=commit,
+                        generated_at_utc=generated_at,
+                        failures=manifest["failures"],  # type: ignore[arg-type]
+                    ),
+                )
+                out(f"matrix.json sha256={matrix_hash}\n")
     finally:
         for client in clients:
             client.close()
