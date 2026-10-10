@@ -23,6 +23,7 @@ from aiquant.runs.histories import BarRow
 from aiquant.runs.holding import HoldingFlagRecord, HoldingMonthEvents, HoldingPairRecord
 from aiquant.runs.phase1 import Phase1Parameters, run_phase1
 from aiquant.runs.phase2a import (
+    KIND_REGULAR,
     KIND_STALE_MARK,
     MONTH_STATUS_AVAILABLE,
     MONTH_STATUS_BEYOND_DATA,
@@ -92,11 +93,11 @@ def test_holding_return_is_the_guide_identity() -> None:
 
 
 def test_holding_return_refuses_a_missing_price_or_a_negative_dividend() -> None:
-    with pytest.raises(InvariantViolationError, match="strictly positive"):
+    with pytest.raises(InvariantViolationError, match="strictly positive start price"):
         holding_return_decimal(
             start_close_usd=Fraction(0), end_close_usd=Fraction(1), dividends_usd=Fraction(0)
         )
-    with pytest.raises(InvariantViolationError, match="strictly positive"):
+    with pytest.raises(InvariantViolationError, match="close cannot be negative"):
         holding_return_decimal(
             start_close_usd=Fraction(1), end_close_usd=Fraction(-1), dividends_usd=Fraction(0)
         )
@@ -104,6 +105,23 @@ def test_holding_return_refuses_a_missing_price_or_a_negative_dividend() -> None
         holding_return_decimal(
             start_close_usd=Fraction(1), end_close_usd=Fraction(1), dividends_usd=Fraction(-1, 100)
         )
+
+
+def test_a_usable_zero_close_is_a_quote_and_returns_the_formula_value() -> None:
+    """D65/D104: a usable Close 0.00 is a quote; the period is valued, never raised.
+
+    The account engine's ``total_return`` requires strictly positive prices and refuses this case;
+    the academic path follows D65 (a usable 0.00 close is a quote, not a missing value) and applies
+    the [G p.8] formula. The divergence is deliberate and stated here.
+    """
+    assert holding_return_decimal(
+        start_close_usd=Fraction(2), end_close_usd=Fraction(0), dividends_usd=Fraction(0)
+    ) == Fraction(-1)
+    assert holding_return_decimal(
+        start_close_usd=Fraction(2), end_close_usd=Fraction(0), dividends_usd=Fraction(1, 2)
+    ) == Fraction(-3, 4)
+    with pytest.raises(ValueError, match="strictly positive"):
+        total_return(Fraction(2), Fraction(0), Fraction(0))
 
 
 def test_recovery_return_is_the_d55_formula() -> None:
@@ -141,10 +159,17 @@ def test_recovery_return_refuses_bad_inputs() -> None:
             dividends_before_usd=Fraction(0),
             recovery_fraction=Fraction(11, 10),
         )
-    with pytest.raises(InvariantViolationError, match="strictly positive last close"):
+    with pytest.raises(InvariantViolationError, match="strictly positive start price"):
+        recovery_return_decimal(
+            start_close_usd=Fraction(0),
+            last_valid_close_usd=Fraction(1),
+            dividends_before_usd=Fraction(0),
+            recovery_fraction=Fraction(1),
+        )
+    with pytest.raises(InvariantViolationError, match="cannot be negative"):
         recovery_return_decimal(
             start_close_usd=Fraction(1),
-            last_valid_close_usd=Fraction(0),
+            last_valid_close_usd=Fraction(-1),
             dividends_before_usd=Fraction(0),
             recovery_fraction=Fraction(1),
         )
@@ -155,6 +180,20 @@ def test_recovery_return_refuses_bad_inputs() -> None:
             dividends_before_usd=Fraction(-1, 100),
             recovery_fraction=Fraction(1),
         )
+
+
+def test_a_usable_zero_last_close_makes_the_three_recovery_cases_coincide() -> None:
+    """D65/D104: a usable 0.00 close is a quote, so ``rho x 0`` is 0 for every fraction."""
+    values = {
+        recovery_return_decimal(
+            start_close_usd=Fraction(4),
+            last_valid_close_usd=Fraction(0),
+            dividends_before_usd=Fraction(1),
+            recovery_fraction=fraction,
+        )
+        for fraction in TERMINAL_RECOVERY_FRACTIONS
+    }
+    assert values == {Fraction(1, 4) - 1}  # D/P_start - 1, the same value under every scenario
 
 
 def test_leg_mean_is_exact_and_refuses_an_empty_leg() -> None:
@@ -210,11 +249,50 @@ def test_holding_series_keeps_only_usable_closes_and_sums_dividends() -> None:
         series.dividends_ex_dated(date(2024, 2, 29), date(2024, 2, 1))
 
 
-def test_holding_series_refuses_a_zero_close_and_a_negative_dividend() -> None:
-    with pytest.raises(InvariantViolationError, match="non-positive close"):
-        HoldingSeries.from_rows([_row(date(2024, 2, 1), 0.0)])
+def test_holding_series_refuses_a_negative_close_and_a_negative_dividend() -> None:
+    with pytest.raises(InvariantViolationError, match="negative close"):
+        HoldingSeries.from_rows([_row(date(2024, 2, 1), -0.5)])
     with pytest.raises(InvariantViolationError, match="negative cash dividend"):
         HoldingSeries.from_rows([_row(date(2024, 2, 1), 10.0, dividend=-0.5)])
+
+
+def test_a_usable_zero_close_is_kept_while_a_zero_ohlc_row_stays_missing() -> None:
+    """D65/D104: usable + Close 0.00 is a quote; a zero-OHLC row (status missing) is skipped."""
+    series = HoldingSeries.from_rows(
+        [
+            _row(date(2024, 1, 31), 2.0),
+            _row(date(2024, 2, 20), 0.0),  # usable: the vendor's rounding of a sub-cent price
+            _row(date(2024, 2, 21), 0.0, status="missing", reason="no_trade"),  # zero-OHLC row
+        ]
+    )
+    assert series.close_on(date(2024, 2, 20)) == Fraction(0)
+    assert series.close_on(date(2024, 2, 21)) is None  # zero-OHLC: a missing quote, never a price
+    assert series.last_usable_at_or_before(date(2024, 2, 21)) == (date(2024, 2, 20), Fraction(0))
+    assert holding_return_decimal(
+        start_close_usd=Fraction(2), end_close_usd=Fraction(0), dividends_usd=Fraction(0)
+    ) == Fraction(-1)
+
+
+def test_a_holding_month_ending_on_a_usable_zero_close_is_valued_not_raised(
+    world_and_phase1: tuple[RunnerWorld, Any], parameters: Phase2aParameters
+) -> None:
+    """D104: HLT1's holding month valued at 0.00 gives ``-1`` exactly (the fixture world's case)."""
+    _world, phase1 = world_and_phase1
+    rebalance = phase1.months[0].momentum.formation.rebalance
+    series = HoldingSeries.from_rows([_row(date(2024, 1, 31), 171.0), _row(date(2024, 2, 29), 0.0)])
+    member = _member_return(
+        "HLT1",
+        "winner",
+        decision_date=date(2024, 1, 31),
+        holding_end=date(2024, 2, 29),
+        phase1_holding=HoldingMonthEvents("counted", (), ()),
+        series=series,
+        rebalance=rebalance,
+        parameters=parameters,
+    )
+    assert member.kind == KIND_REGULAR
+    assert member.end_close_usd == Fraction(0)
+    assert member.holding_return_decimal == Fraction(-1)
 
 
 # --------------------------------------------------------------------------- the parameters
