@@ -1,0 +1,1685 @@
+# WP11 hand fixture (value / profitability / investment accounting factors).
+# Fictional entities, synthetic statement rows and prices; no vendor data; no src/ import.
+# Rules: specs/wp11_conventions.md (FROZEN stage 1, D97) + specs/factor_mapping_sheet.csv + [G p.11];
+# WP7 W03/W08 + P6/P7 for the availability screen and the 18-month rule; D29 (no fallback), D39/E1
+# (exploratory panel), D44 MINOR-1 (alias-to-kept-id), D59 (bank/insurer exclusion), D66 spec, E3 (value).
+# Numbers are {fraction, decimal, decimal_is_exact}: compare on the exact fraction; the decimal is a display
+# (exact when flagged, otherwise rounded to 15 significant digits). Every number sits under a derivation.
+# Independent oracle: verify_oracle.py (stdlib + PyYAML + fractions + decimal).
+# EXPECTED: the OP proxy (Revenue - COGS - SG&A - interest)/positive book equity with
+# D97/U11-2 sign normalization, the missing-input exclusion with its zero-substitution mutation, and the
+# optional gross-profitability benchmark with its distinct label.
+schema_version: 1
+fixture: wp11/01_op_proxy
+guide_refs:
+- '[G p.11] profitability row: ''(Revenue - COGS - SG&A - interest expense) / positive book equity''; ''Label OP proxy unless all source definitions match''; ''Normalize expenses to positive amounts before subtraction''; ''Exclude missing required inputs'''
+conventions_used:
+- specs/wp11_conventions.md S3.5/S3.6/S4.2/S4.4/S8 (frozen by D97)
+- specs/factor_mapping_sheet.csv rows profitability/* and gross_profitability_optional/*
+label_rules:
+  op_proxy_label: OP proxy
+  op_proxy_label_mandatory: true
+  serialization_without_label_raises: OP_PROXY_LABEL_REQUIRED
+  definition_match_record: none exists (no controller-signed definition-match record against French's five-factor reference); the label is therefore mandatory on every serialized cross-sectional result (D97)
+  gross_profitability_optional_label: gross_profitability_optional
+  gross_profitability_never_labelled: operating profitability
+  note: GP is never merged with or averaged into the OP proxy; where the OP proxy is shown, GP is shown separately or not at all ([G p.11])
+sign_normalization:
+  rule: normalized_expense = -value for Cost of Revenue, SG&A and Interest Expense, Net
+  source: '[G p.11] ''Normalize expenses to positive amounts before subtraction''; D97/U11-2 (the interest line is NET; a net-interest-income year adds)'
+  no_winsorization: no winsorization, clipping or outlier exclusion anywhere (D97/P11-12)
+decisions:
+- decision: D1
+  decision_date: '2024-06-28'
+  required_year: 2023
+  op_proxy:
+    label: OP proxy
+    selected:
+    - entity: OP01
+      status: selected
+      label: OP proxy
+      period: '2023-12-31'
+      revenue:
+        fraction: '1000'
+        decimal: '1000'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-600'
+        decimal: '-600'
+        decimal_is_exact: true
+      selling_general_administrative:
+        fraction: '-150'
+        decimal: '-150'
+        decimal_is_exact: true
+      interest_expense_net:
+        fraction: '-50'
+        decimal: '-50'
+        decimal_is_exact: true
+      sign_normalization:
+        cost_of_revenue:
+          vendor_value:
+            fraction: '-600'
+            decimal: '-600'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '600'
+            decimal: '600'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        selling_general_administrative:
+          vendor_value:
+            fraction: '-150'
+            decimal: '-150'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '150'
+            decimal: '150'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        interest_expense_net:
+          vendor_value:
+            fraction: '-50'
+            decimal: '-50'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '50'
+            decimal: '50'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+      numerator:
+        fraction: '200'
+        decimal: '200'
+        decimal_is_exact: true
+      book_equity:
+        fraction: '800'
+        decimal: '800'
+        decimal_is_exact: true
+      signal:
+        fraction: 1/4
+        decimal: '0.25'
+        decimal_is_exact: true
+      vintage_status: restated_unknown_vintage
+      exclude_from_PIT_claim: true
+      limited_label: fundamental-panel evidence LIMITED
+      derivation: (revenue - normalized(COGS) - normalized(SG&A) - normalized(interest)) / Total Equity = (1000 - 600 - 150 - 50) / 800 = 200/800 = 1/4; normalized_expense = -value (D97/U11-2)
+    - entity: OP02
+      status: selected
+      label: OP proxy
+      period: '2023-12-31'
+      revenue:
+        fraction: '500'
+        decimal: '500'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-300'
+        decimal: '-300'
+        decimal_is_exact: true
+      selling_general_administrative:
+        fraction: '-100'
+        decimal: '-100'
+        decimal_is_exact: true
+      interest_expense_net:
+        fraction: '20'
+        decimal: '20'
+        decimal_is_exact: true
+      sign_normalization:
+        cost_of_revenue:
+          vendor_value:
+            fraction: '-300'
+            decimal: '-300'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '300'
+            decimal: '300'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        selling_general_administrative:
+          vendor_value:
+            fraction: '-100'
+            decimal: '-100'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '100'
+            decimal: '100'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        interest_expense_net:
+          vendor_value:
+            fraction: '20'
+            decimal: '20'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '-20'
+            decimal: '-20'
+            decimal_is_exact: true
+          direction_as_usual_expense: false
+          normalization_changed_direction: true
+      numerator:
+        fraction: '120'
+        decimal: '120'
+        decimal_is_exact: true
+      book_equity:
+        fraction: '600'
+        decimal: '600'
+        decimal_is_exact: true
+      signal:
+        fraction: 1/5
+        decimal: '0.2'
+        decimal_is_exact: true
+      vintage_status: restated_unknown_vintage
+      exclude_from_PIT_claim: true
+      limited_label: fundamental-panel evidence LIMITED
+      derivation: (revenue - normalized(COGS) - normalized(SG&A) - normalized(interest)) / Total Equity = (500 - 300 - 100 - -20) / 600 = 120/600 = 1/5; normalized_expense = -value (D97/U11-2); the interest line is POSITIVE (20) = net interest income, so -value is negative and the subtraction ADDS it
+    - entity: JUNE
+      status: selected
+      label: OP proxy
+      period: '2023-06-30'
+      revenue:
+        fraction: '900'
+        decimal: '900'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-540'
+        decimal: '-540'
+        decimal_is_exact: true
+      selling_general_administrative:
+        fraction: '-180'
+        decimal: '-180'
+        decimal_is_exact: true
+      interest_expense_net:
+        fraction: '-30'
+        decimal: '-30'
+        decimal_is_exact: true
+      sign_normalization:
+        cost_of_revenue:
+          vendor_value:
+            fraction: '-540'
+            decimal: '-540'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '540'
+            decimal: '540'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        selling_general_administrative:
+          vendor_value:
+            fraction: '-180'
+            decimal: '-180'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '180'
+            decimal: '180'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        interest_expense_net:
+          vendor_value:
+            fraction: '-30'
+            decimal: '-30'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '30'
+            decimal: '30'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+      numerator:
+        fraction: '150'
+        decimal: '150'
+        decimal_is_exact: true
+      book_equity:
+        fraction: '500'
+        decimal: '500'
+        decimal_is_exact: true
+      signal:
+        fraction: 3/10
+        decimal: '0.3'
+        decimal_is_exact: true
+      vintage_status: restated_unknown_vintage
+      exclude_from_PIT_claim: true
+      limited_label: fundamental-panel evidence LIMITED
+      derivation: (revenue - normalized(COGS) - normalized(SG&A) - normalized(interest)) / Total Equity = (900 - 540 - 180 - 30) / 500 = 150/500 = 3/10; normalized_expense = -value (D97/U11-2)
+    - entity: JAN
+      status: selected
+      label: OP proxy
+      period: '2023-01-31'
+      revenue:
+        fraction: '400'
+        decimal: '400'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-250'
+        decimal: '-250'
+        decimal_is_exact: true
+      selling_general_administrative:
+        fraction: '-80'
+        decimal: '-80'
+        decimal_is_exact: true
+      interest_expense_net:
+        fraction: '-10'
+        decimal: '-10'
+        decimal_is_exact: true
+      sign_normalization:
+        cost_of_revenue:
+          vendor_value:
+            fraction: '-250'
+            decimal: '-250'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '250'
+            decimal: '250'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        selling_general_administrative:
+          vendor_value:
+            fraction: '-80'
+            decimal: '-80'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '80'
+            decimal: '80'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        interest_expense_net:
+          vendor_value:
+            fraction: '-10'
+            decimal: '-10'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '10'
+            decimal: '10'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+      numerator:
+        fraction: '60'
+        decimal: '60'
+        decimal_is_exact: true
+      book_equity:
+        fraction: '300'
+        decimal: '300'
+        decimal_is_exact: true
+      signal:
+        fraction: 1/5
+        decimal: '0.2'
+        decimal_is_exact: true
+      vintage_status: restated_unknown_vintage
+      exclude_from_PIT_claim: true
+      limited_label: fundamental-panel evidence LIMITED
+      derivation: (revenue - normalized(COGS) - normalized(SG&A) - normalized(interest)) / Total Equity = (400 - 250 - 80 - 10) / 300 = 60/300 = 1/5; normalized_expense = -value (D97/U11-2)
+    - entity: ALKD
+      status: selected
+      label: OP proxy
+      period: '2023-12-31'
+      revenue:
+        fraction: '700'
+        decimal: '700'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-400'
+        decimal: '-400'
+        decimal_is_exact: true
+      selling_general_administrative:
+        fraction: '-120'
+        decimal: '-120'
+        decimal_is_exact: true
+      interest_expense_net:
+        fraction: '-30'
+        decimal: '-30'
+        decimal_is_exact: true
+      sign_normalization:
+        cost_of_revenue:
+          vendor_value:
+            fraction: '-400'
+            decimal: '-400'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '400'
+            decimal: '400'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        selling_general_administrative:
+          vendor_value:
+            fraction: '-120'
+            decimal: '-120'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '120'
+            decimal: '120'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        interest_expense_net:
+          vendor_value:
+            fraction: '-30'
+            decimal: '-30'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '30'
+            decimal: '30'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+      numerator:
+        fraction: '150'
+        decimal: '150'
+        decimal_is_exact: true
+      book_equity:
+        fraction: '500'
+        decimal: '500'
+        decimal_is_exact: true
+      signal:
+        fraction: 3/10
+        decimal: '0.3'
+        decimal_is_exact: true
+      vintage_status: restated_unknown_vintage
+      exclude_from_PIT_claim: true
+      limited_label: fundamental-panel evidence LIMITED
+      derivation: (revenue - normalized(COGS) - normalized(SG&A) - normalized(interest)) / Total Equity = (700 - 400 - 120 - 30) / 500 = 150/500 = 3/10; normalized_expense = -value (D97/U11-2)
+    excluded:
+    - entity: NOSGA
+      status: excluded
+      reason_code: unknown
+      detail: vendor_blank
+      stage: missing_input
+      missing_concept: selling_general_administrative
+      derivation: 'required input SG&A is absent at the selected period 2023-12-31: no row and one simfin_statement_missing entry (reason unknown, detail vendor_blank). EXCLUDED; zero is never substituted ([G p.11]; D97).'
+      mutation_zero_substitution:
+        note: 'NOT an emitted value: what a zero-substitution implementation would wrongly produce'
+        numerator:
+          fraction: '180'
+          decimal: '180'
+          decimal_is_exact: true
+        denominator:
+          fraction: '400'
+          decimal: '400'
+          decimal_is_exact: true
+        wrong_signal:
+          fraction: 9/20
+          decimal: '0.45'
+          decimal_is_exact: true
+        derivation: (revenue - normalized(COGS) - 0 - normalized(interest)) / equity = (300 - 100 - 0 - 20) / 400 = 180/400 = 9/20
+    - entity: NEGE
+      status: excluded
+      reason_code: unknown
+      detail: NON_POSITIVE_BOOK_EQUITY
+      stage: filter
+      period: '2023-12-31'
+      total_equity:
+        fraction: '-100'
+        decimal: '-100'
+        decimal_is_exact: true
+      derivation: 'Total Equity = -100 <= 0 at 2023-12-31: the OP proxy requires POSITIVE book equity ([G p.11]); excluded with NON_POSITIVE_BOOK_EQUITY (the ratio would be ?)'
+    - entity: INVL
+      status: excluded
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      missing_concept: revenue
+    - entity: INVH
+      status: excluded
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      missing_concept: revenue
+    - entity: STALE
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      missing_concept: revenue
+    - entity: BND0
+      status: excluded
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      missing_concept: revenue
+    - entity: BND1
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      missing_concept: revenue
+    - entity: TRANS
+      status: excluded
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      missing_concept: revenue
+    - entity: DLAY
+      status: excluded
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      missing_concept: revenue
+    - entity: RSTD
+      status: excluded
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      missing_concept: revenue
+    eligible_count: 5
+    excluded_count: 10
+    panel_count: 15
+    fraction_excluded:
+      fraction: 2/3
+      decimal: '0.666666666666667'
+      decimal_is_exact: false
+    fraction_excluded_basis: excluded_general_companies / all general-family companies of this world after the D59 exclusion (15); see SCHEMA.md UNRESOLVED (denominator convention not explicitly frozen)
+    counts_derivation: eligible 5 + excluded 10 = 15 general-family companies; fraction excluded = 10/15
+    exclusions_by_reason:
+    - reason_code: unknown
+      detail: NON_POSITIVE_BOOK_EQUITY
+      stage: filter
+      count: 1
+    - reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      count: 3
+    - reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      count: 3
+    - reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      count: 2
+    - reason_code: unknown
+      detail: vendor_blank
+      stage: missing_input
+      count: 1
+    sign_normalization_changed_direction_counts:
+      cost_of_revenue: 0
+      selling_general_administrative: 0
+      interest_expense_net: 1
+  gross_profitability_optional:
+    label: gross_profitability_optional
+    never_label: operating profitability
+    selected:
+    - entity: OP01
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2023-12-31'
+      revenue:
+        fraction: '1000'
+        decimal: '1000'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-600'
+        decimal: '-600'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '1600'
+        decimal: '1600'
+        decimal_is_exact: true
+      numerator:
+        fraction: '400'
+        decimal: '400'
+        decimal_is_exact: true
+      signal:
+        fraction: 1/4
+        decimal: '0.25'
+        decimal_is_exact: true
+      derivation: (revenue - normalized(COGS)) / total assets = (1000 - 600) / 1600 = 400/1600 = 1/4; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    - entity: OP02
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2023-12-31'
+      revenue:
+        fraction: '500'
+        decimal: '500'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-300'
+        decimal: '-300'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '1000'
+        decimal: '1000'
+        decimal_is_exact: true
+      numerator:
+        fraction: '200'
+        decimal: '200'
+        decimal_is_exact: true
+      signal:
+        fraction: 1/5
+        decimal: '0.2'
+        decimal_is_exact: true
+      derivation: (revenue - normalized(COGS)) / total assets = (500 - 300) / 1000 = 200/1000 = 1/5; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    - entity: NOSGA
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2023-12-31'
+      revenue:
+        fraction: '300'
+        decimal: '300'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-100'
+        decimal: '-100'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '600'
+        decimal: '600'
+        decimal_is_exact: true
+      numerator:
+        fraction: '200'
+        decimal: '200'
+        decimal_is_exact: true
+      signal:
+        fraction: 1/3
+        decimal: '0.333333333333333'
+        decimal_is_exact: false
+      derivation: (revenue - normalized(COGS)) / total assets = (300 - 100) / 600 = 200/600 = 1/3; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    - entity: NEGE
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2023-12-31'
+      revenue:
+        fraction: '200'
+        decimal: '200'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-120'
+        decimal: '-120'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '320'
+        decimal: '320'
+        decimal_is_exact: true
+      numerator:
+        fraction: '80'
+        decimal: '80'
+        decimal_is_exact: true
+      signal:
+        fraction: 1/4
+        decimal: '0.25'
+        decimal_is_exact: true
+      derivation: (revenue - normalized(COGS)) / total assets = (200 - 120) / 320 = 80/320 = 1/4; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    - entity: JUNE
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2023-06-30'
+      revenue:
+        fraction: '900'
+        decimal: '900'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-540'
+        decimal: '-540'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '770'
+        decimal: '770'
+        decimal_is_exact: true
+      numerator:
+        fraction: '360'
+        decimal: '360'
+        decimal_is_exact: true
+      signal:
+        fraction: 36/77
+        decimal: '0.467532467532468'
+        decimal_is_exact: false
+      derivation: (revenue - normalized(COGS)) / total assets = (900 - 540) / 770 = 360/770 = 36/77; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    - entity: JAN
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2023-01-31'
+      revenue:
+        fraction: '400'
+        decimal: '400'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-250'
+        decimal: '-250'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '550'
+        decimal: '550'
+        decimal_is_exact: true
+      numerator:
+        fraction: '150'
+        decimal: '150'
+        decimal_is_exact: true
+      signal:
+        fraction: 3/11
+        decimal: '0.272727272727273'
+        decimal_is_exact: false
+      derivation: (revenue - normalized(COGS)) / total assets = (400 - 250) / 550 = 150/550 = 3/11; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    - entity: ALKD
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2023-12-31'
+      revenue:
+        fraction: '700'
+        decimal: '700'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-400'
+        decimal: '-400'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '750'
+        decimal: '750'
+        decimal_is_exact: true
+      numerator:
+        fraction: '300'
+        decimal: '300'
+        decimal_is_exact: true
+      signal:
+        fraction: 2/5
+        decimal: '0.4'
+        decimal_is_exact: true
+      derivation: (revenue - normalized(COGS)) / total assets = (700 - 400) / 750 = 300/750 = 2/5; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    excluded:
+    - entity: INVL
+      status: excluded
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    - entity: INVH
+      status: excluded
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    - entity: STALE
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    - entity: BND0
+      status: excluded
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    - entity: BND1
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    - entity: TRANS
+      status: excluded
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    - entity: DLAY
+      status: excluded
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    - entity: RSTD
+      status: excluded
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    eligible_count: 7
+    excluded_count: 8
+    panel_count: 15
+    fraction_excluded:
+      fraction: 8/15
+      decimal: '0.533333333333333'
+      decimal_is_exact: false
+    counts_derivation: eligible 7 + excluded 8 = 15 general-family companies; fraction excluded = 8/15
+    exclusions_by_reason:
+    - reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      count: 3
+    - reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      count: 3
+    - reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      count: 2
+- decision: D2
+  decision_date: '2025-06-30'
+  required_year: 2024
+  op_proxy:
+    label: OP proxy
+    selected:
+    - entity: OP01
+      status: selected
+      label: OP proxy
+      period: '2024-12-31'
+      revenue:
+        fraction: '1200'
+        decimal: '1200'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-700'
+        decimal: '-700'
+        decimal_is_exact: true
+      selling_general_administrative:
+        fraction: '-200'
+        decimal: '-200'
+        decimal_is_exact: true
+      interest_expense_net:
+        fraction: '-100'
+        decimal: '-100'
+        decimal_is_exact: true
+      sign_normalization:
+        cost_of_revenue:
+          vendor_value:
+            fraction: '-700'
+            decimal: '-700'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '700'
+            decimal: '700'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        selling_general_administrative:
+          vendor_value:
+            fraction: '-200'
+            decimal: '-200'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '200'
+            decimal: '200'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        interest_expense_net:
+          vendor_value:
+            fraction: '-100'
+            decimal: '-100'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '100'
+            decimal: '100'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+      numerator:
+        fraction: '200'
+        decimal: '200'
+        decimal_is_exact: true
+      book_equity:
+        fraction: '900'
+        decimal: '900'
+        decimal_is_exact: true
+      signal:
+        fraction: 2/9
+        decimal: '0.222222222222222'
+        decimal_is_exact: false
+      vintage_status: restated_unknown_vintage
+      exclude_from_PIT_claim: true
+      limited_label: fundamental-panel evidence LIMITED
+      derivation: (revenue - normalized(COGS) - normalized(SG&A) - normalized(interest)) / Total Equity = (1200 - 700 - 200 - 100) / 900 = 200/900 = 2/9; normalized_expense = -value (D97/U11-2)
+    - entity: OP02
+      status: selected
+      label: OP proxy
+      period: '2024-12-31'
+      revenue:
+        fraction: '550'
+        decimal: '550'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-330'
+        decimal: '-330'
+        decimal_is_exact: true
+      selling_general_administrative:
+        fraction: '-110'
+        decimal: '-110'
+        decimal_is_exact: true
+      interest_expense_net:
+        fraction: '10'
+        decimal: '10'
+        decimal_is_exact: true
+      sign_normalization:
+        cost_of_revenue:
+          vendor_value:
+            fraction: '-330'
+            decimal: '-330'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '330'
+            decimal: '330'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        selling_general_administrative:
+          vendor_value:
+            fraction: '-110'
+            decimal: '-110'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '110'
+            decimal: '110'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        interest_expense_net:
+          vendor_value:
+            fraction: '10'
+            decimal: '10'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '-10'
+            decimal: '-10'
+            decimal_is_exact: true
+          direction_as_usual_expense: false
+          normalization_changed_direction: true
+      numerator:
+        fraction: '120'
+        decimal: '120'
+        decimal_is_exact: true
+      book_equity:
+        fraction: '620'
+        decimal: '620'
+        decimal_is_exact: true
+      signal:
+        fraction: 6/31
+        decimal: '0.193548387096774'
+        decimal_is_exact: false
+      vintage_status: restated_unknown_vintage
+      exclude_from_PIT_claim: true
+      limited_label: fundamental-panel evidence LIMITED
+      derivation: (revenue - normalized(COGS) - normalized(SG&A) - normalized(interest)) / Total Equity = (550 - 330 - 110 - -10) / 620 = 120/620 = 6/31; normalized_expense = -value (D97/U11-2); the interest line is POSITIVE (10) = net interest income, so -value is negative and the subtraction ADDS it
+    - entity: NOSGA
+      status: selected
+      label: OP proxy
+      period: '2024-12-31'
+      revenue:
+        fraction: '320'
+        decimal: '320'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-110'
+        decimal: '-110'
+        decimal_is_exact: true
+      selling_general_administrative:
+        fraction: '-60'
+        decimal: '-60'
+        decimal_is_exact: true
+      interest_expense_net:
+        fraction: '-20'
+        decimal: '-20'
+        decimal_is_exact: true
+      sign_normalization:
+        cost_of_revenue:
+          vendor_value:
+            fraction: '-110'
+            decimal: '-110'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '110'
+            decimal: '110'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        selling_general_administrative:
+          vendor_value:
+            fraction: '-60'
+            decimal: '-60'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '60'
+            decimal: '60'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        interest_expense_net:
+          vendor_value:
+            fraction: '-20'
+            decimal: '-20'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '20'
+            decimal: '20'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+      numerator:
+        fraction: '130'
+        decimal: '130'
+        decimal_is_exact: true
+      book_equity:
+        fraction: '420'
+        decimal: '420'
+        decimal_is_exact: true
+      signal:
+        fraction: 13/42
+        decimal: '0.309523809523810'
+        decimal_is_exact: false
+      vintage_status: restated_unknown_vintage
+      exclude_from_PIT_claim: true
+      limited_label: fundamental-panel evidence LIMITED
+      derivation: (revenue - normalized(COGS) - normalized(SG&A) - normalized(interest)) / Total Equity = (320 - 110 - 60 - 20) / 420 = 130/420 = 13/42; normalized_expense = -value (D97/U11-2)
+    - entity: NEGE
+      status: selected
+      label: OP proxy
+      period: '2024-12-31'
+      revenue:
+        fraction: '260'
+        decimal: '260'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-160'
+        decimal: '-160'
+        decimal_is_exact: true
+      selling_general_administrative:
+        fraction: '-50'
+        decimal: '-50'
+        decimal_is_exact: true
+      interest_expense_net:
+        fraction: '-10'
+        decimal: '-10'
+        decimal_is_exact: true
+      sign_normalization:
+        cost_of_revenue:
+          vendor_value:
+            fraction: '-160'
+            decimal: '-160'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '160'
+            decimal: '160'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        selling_general_administrative:
+          vendor_value:
+            fraction: '-50'
+            decimal: '-50'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '50'
+            decimal: '50'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        interest_expense_net:
+          vendor_value:
+            fraction: '-10'
+            decimal: '-10'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '10'
+            decimal: '10'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+      numerator:
+        fraction: '40'
+        decimal: '40'
+        decimal_is_exact: true
+      book_equity:
+        fraction: '250'
+        decimal: '250'
+        decimal_is_exact: true
+      signal:
+        fraction: 4/25
+        decimal: '0.16'
+        decimal_is_exact: true
+      vintage_status: restated_unknown_vintage
+      exclude_from_PIT_claim: true
+      limited_label: fundamental-panel evidence LIMITED
+      derivation: (revenue - normalized(COGS) - normalized(SG&A) - normalized(interest)) / Total Equity = (260 - 160 - 50 - 10) / 250 = 40/250 = 4/25; normalized_expense = -value (D97/U11-2)
+    - entity: JUNE
+      status: selected
+      label: OP proxy
+      period: '2024-06-30'
+      revenue:
+        fraction: '960'
+        decimal: '960'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-600'
+        decimal: '-600'
+        decimal_is_exact: true
+      selling_general_administrative:
+        fraction: '-200'
+        decimal: '-200'
+        decimal_is_exact: true
+      interest_expense_net:
+        fraction: '-40'
+        decimal: '-40'
+        decimal_is_exact: true
+      sign_normalization:
+        cost_of_revenue:
+          vendor_value:
+            fraction: '-600'
+            decimal: '-600'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '600'
+            decimal: '600'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        selling_general_administrative:
+          vendor_value:
+            fraction: '-200'
+            decimal: '-200'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '200'
+            decimal: '200'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        interest_expense_net:
+          vendor_value:
+            fraction: '-40'
+            decimal: '-40'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '40'
+            decimal: '40'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+      numerator:
+        fraction: '120'
+        decimal: '120'
+        decimal_is_exact: true
+      book_equity:
+        fraction: '560'
+        decimal: '560'
+        decimal_is_exact: true
+      signal:
+        fraction: 3/14
+        decimal: '0.214285714285714'
+        decimal_is_exact: false
+      vintage_status: restated_unknown_vintage
+      exclude_from_PIT_claim: true
+      limited_label: fundamental-panel evidence LIMITED
+      derivation: (revenue - normalized(COGS) - normalized(SG&A) - normalized(interest)) / Total Equity = (960 - 600 - 200 - 40) / 560 = 120/560 = 3/14; normalized_expense = -value (D97/U11-2)
+    - entity: JAN
+      status: selected
+      label: OP proxy
+      period: '2024-01-31'
+      revenue:
+        fraction: '440'
+        decimal: '440'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-280'
+        decimal: '-280'
+        decimal_is_exact: true
+      selling_general_administrative:
+        fraction: '-90'
+        decimal: '-90'
+        decimal_is_exact: true
+      interest_expense_net:
+        fraction: '-10'
+        decimal: '-10'
+        decimal_is_exact: true
+      sign_normalization:
+        cost_of_revenue:
+          vendor_value:
+            fraction: '-280'
+            decimal: '-280'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '280'
+            decimal: '280'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        selling_general_administrative:
+          vendor_value:
+            fraction: '-90'
+            decimal: '-90'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '90'
+            decimal: '90'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        interest_expense_net:
+          vendor_value:
+            fraction: '-10'
+            decimal: '-10'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '10'
+            decimal: '10'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+      numerator:
+        fraction: '60'
+        decimal: '60'
+        decimal_is_exact: true
+      book_equity:
+        fraction: '320'
+        decimal: '320'
+        decimal_is_exact: true
+      signal:
+        fraction: 3/16
+        decimal: '0.1875'
+        decimal_is_exact: true
+      vintage_status: restated_unknown_vintage
+      exclude_from_PIT_claim: true
+      limited_label: fundamental-panel evidence LIMITED
+      derivation: (revenue - normalized(COGS) - normalized(SG&A) - normalized(interest)) / Total Equity = (440 - 280 - 90 - 10) / 320 = 60/320 = 3/16; normalized_expense = -value (D97/U11-2)
+    - entity: RSTD
+      status: selected
+      label: OP proxy
+      period: '2024-12-31'
+      revenue:
+        fraction: '640'
+        decimal: '640'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-420'
+        decimal: '-420'
+        decimal_is_exact: true
+      selling_general_administrative:
+        fraction: '-110'
+        decimal: '-110'
+        decimal_is_exact: true
+      interest_expense_net:
+        fraction: '-10'
+        decimal: '-10'
+        decimal_is_exact: true
+      sign_normalization:
+        cost_of_revenue:
+          vendor_value:
+            fraction: '-420'
+            decimal: '-420'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '420'
+            decimal: '420'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        selling_general_administrative:
+          vendor_value:
+            fraction: '-110'
+            decimal: '-110'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '110'
+            decimal: '110'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        interest_expense_net:
+          vendor_value:
+            fraction: '-10'
+            decimal: '-10'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '10'
+            decimal: '10'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+      numerator:
+        fraction: '100'
+        decimal: '100'
+        decimal_is_exact: true
+      book_equity:
+        fraction: '540'
+        decimal: '540'
+        decimal_is_exact: true
+      signal:
+        fraction: 5/27
+        decimal: '0.185185185185185'
+        decimal_is_exact: false
+      vintage_status: restated_unknown_vintage
+      exclude_from_PIT_claim: true
+      limited_label: fundamental-panel evidence LIMITED
+      derivation: (revenue - normalized(COGS) - normalized(SG&A) - normalized(interest)) / Total Equity = (640 - 420 - 110 - 10) / 540 = 100/540 = 5/27; normalized_expense = -value (D97/U11-2)
+    - entity: ALKD
+      status: selected
+      label: OP proxy
+      period: '2024-12-31'
+      revenue:
+        fraction: '760'
+        decimal: '760'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-420'
+        decimal: '-420'
+        decimal_is_exact: true
+      selling_general_administrative:
+        fraction: '-130'
+        decimal: '-130'
+        decimal_is_exact: true
+      interest_expense_net:
+        fraction: '-30'
+        decimal: '-30'
+        decimal_is_exact: true
+      sign_normalization:
+        cost_of_revenue:
+          vendor_value:
+            fraction: '-420'
+            decimal: '-420'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '420'
+            decimal: '420'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        selling_general_administrative:
+          vendor_value:
+            fraction: '-130'
+            decimal: '-130'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '130'
+            decimal: '130'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+        interest_expense_net:
+          vendor_value:
+            fraction: '-30'
+            decimal: '-30'
+            decimal_is_exact: true
+          normalized_value:
+            fraction: '30'
+            decimal: '30'
+            decimal_is_exact: true
+          direction_as_usual_expense: true
+          normalization_changed_direction: false
+      numerator:
+        fraction: '180'
+        decimal: '180'
+        decimal_is_exact: true
+      book_equity:
+        fraction: '540'
+        decimal: '540'
+        decimal_is_exact: true
+      signal:
+        fraction: 1/3
+        decimal: '0.333333333333333'
+        decimal_is_exact: false
+      vintage_status: restated_unknown_vintage
+      exclude_from_PIT_claim: true
+      limited_label: fundamental-panel evidence LIMITED
+      derivation: (revenue - normalized(COGS) - normalized(SG&A) - normalized(interest)) / Total Equity = (760 - 420 - 130 - 30) / 540 = 180/540 = 1/3; normalized_expense = -value (D97/U11-2)
+    excluded:
+    - entity: INVL
+      status: excluded
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      missing_concept: revenue
+    - entity: INVH
+      status: excluded
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      missing_concept: revenue
+    - entity: STALE
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      missing_concept: revenue
+    - entity: BND0
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      missing_concept: revenue
+    - entity: BND1
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      missing_concept: revenue
+    - entity: TRANS
+      status: excluded
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      missing_concept: revenue
+    - entity: DLAY
+      status: excluded
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      missing_concept: revenue
+    eligible_count: 8
+    excluded_count: 7
+    panel_count: 15
+    fraction_excluded:
+      fraction: 7/15
+      decimal: '0.466666666666667'
+      decimal_is_exact: false
+    fraction_excluded_basis: excluded_general_companies / all general-family companies of this world after the D59 exclusion (15); see SCHEMA.md UNRESOLVED (denominator convention not explicitly frozen)
+    counts_derivation: eligible 8 + excluded 7 = 15 general-family companies; fraction excluded = 7/15
+    exclusions_by_reason:
+    - reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      count: 1
+    - reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      count: 3
+    - reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      count: 3
+    sign_normalization_changed_direction_counts:
+      cost_of_revenue: 0
+      selling_general_administrative: 0
+      interest_expense_net: 1
+  gross_profitability_optional:
+    label: gross_profitability_optional
+    never_label: operating profitability
+    selected:
+    - entity: OP01
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2024-12-31'
+      revenue:
+        fraction: '1200'
+        decimal: '1200'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-700'
+        decimal: '-700'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '1800'
+        decimal: '1800'
+        decimal_is_exact: true
+      numerator:
+        fraction: '500'
+        decimal: '500'
+        decimal_is_exact: true
+      signal:
+        fraction: 5/18
+        decimal: '0.277777777777778'
+        decimal_is_exact: false
+      derivation: (revenue - normalized(COGS)) / total assets = (1200 - 700) / 1800 = 500/1800 = 5/18; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    - entity: OP02
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2024-12-31'
+      revenue:
+        fraction: '550'
+        decimal: '550'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-330'
+        decimal: '-330'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '1100'
+        decimal: '1100'
+        decimal_is_exact: true
+      numerator:
+        fraction: '220'
+        decimal: '220'
+        decimal_is_exact: true
+      signal:
+        fraction: 1/5
+        decimal: '0.2'
+        decimal_is_exact: true
+      derivation: (revenue - normalized(COGS)) / total assets = (550 - 330) / 1100 = 220/1100 = 1/5; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    - entity: NOSGA
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2024-12-31'
+      revenue:
+        fraction: '320'
+        decimal: '320'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-110'
+        decimal: '-110'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '630'
+        decimal: '630'
+        decimal_is_exact: true
+      numerator:
+        fraction: '210'
+        decimal: '210'
+        decimal_is_exact: true
+      signal:
+        fraction: 1/3
+        decimal: '0.333333333333333'
+        decimal_is_exact: false
+      derivation: (revenue - normalized(COGS)) / total assets = (320 - 110) / 630 = 210/630 = 1/3; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    - entity: NEGE
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2024-12-31'
+      revenue:
+        fraction: '260'
+        decimal: '260'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-160'
+        decimal: '-160'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '360'
+        decimal: '360'
+        decimal_is_exact: true
+      numerator:
+        fraction: '100'
+        decimal: '100'
+        decimal_is_exact: true
+      signal:
+        fraction: 5/18
+        decimal: '0.277777777777778'
+        decimal_is_exact: false
+      derivation: (revenue - normalized(COGS)) / total assets = (260 - 160) / 360 = 100/360 = 5/18; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    - entity: JUNE
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2024-06-30'
+      revenue:
+        fraction: '960'
+        decimal: '960'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-600'
+        decimal: '-600'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '840'
+        decimal: '840'
+        decimal_is_exact: true
+      numerator:
+        fraction: '360'
+        decimal: '360'
+        decimal_is_exact: true
+      signal:
+        fraction: 3/7
+        decimal: '0.428571428571429'
+        decimal_is_exact: false
+      derivation: (revenue - normalized(COGS)) / total assets = (960 - 600) / 840 = 360/840 = 3/7; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    - entity: JAN
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2024-01-31'
+      revenue:
+        fraction: '440'
+        decimal: '440'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-280'
+        decimal: '-280'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '616'
+        decimal: '616'
+        decimal_is_exact: true
+      numerator:
+        fraction: '160'
+        decimal: '160'
+        decimal_is_exact: true
+      signal:
+        fraction: 20/77
+        decimal: '0.259740259740260'
+        decimal_is_exact: false
+      derivation: (revenue - normalized(COGS)) / total assets = (440 - 280) / 616 = 160/616 = 20/77; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    - entity: RSTD
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2024-12-31'
+      revenue:
+        fraction: '640'
+        decimal: '640'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-420'
+        decimal: '-420'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '1200'
+        decimal: '1200'
+        decimal_is_exact: true
+      numerator:
+        fraction: '220'
+        decimal: '220'
+        decimal_is_exact: true
+      signal:
+        fraction: 11/60
+        decimal: '0.183333333333333'
+        decimal_is_exact: false
+      derivation: (revenue - normalized(COGS)) / total assets = (640 - 420) / 1200 = 220/1200 = 11/60; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    - entity: ALKD
+      status: selected
+      label: gross_profitability_optional
+      never_label: operating profitability
+      period: '2024-12-31'
+      revenue:
+        fraction: '760'
+        decimal: '760'
+        decimal_is_exact: true
+      cost_of_revenue:
+        fraction: '-420'
+        decimal: '-420'
+        decimal_is_exact: true
+      total_assets:
+        fraction: '900'
+        decimal: '900'
+        decimal_is_exact: true
+      numerator:
+        fraction: '340'
+        decimal: '340'
+        decimal_is_exact: true
+      signal:
+        fraction: 17/45
+        decimal: '0.377777777777778'
+        decimal_is_exact: false
+      derivation: (revenue - normalized(COGS)) / total assets = (760 - 420) / 900 = 340/900 = 17/45; a SEPARATE benchmark, never labelled the same signal as the OP proxy and never merged or averaged with it ([G p.11])
+    excluded:
+    - entity: INVL
+      status: excluded
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    - entity: INVH
+      status: excluded
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    - entity: STALE
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    - entity: BND0
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    - entity: BND1
+      status: excluded
+      reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    - entity: TRANS
+      status: excluded
+      reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    - entity: DLAY
+      status: excluded
+      reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      label: gross_profitability_optional
+      derivation: 'optional GP benchmark ([G p.11]): (Revenue - COGS) / total assets; excluded for the same input reasons as the OP proxy''s concept screen'
+    eligible_count: 8
+    excluded_count: 7
+    panel_count: 15
+    fraction_excluded:
+      fraction: 7/15
+      decimal: '0.466666666666667'
+      decimal_is_exact: false
+    counts_derivation: eligible 8 + excluded 7 = 15 general-family companies; fraction excluded = 7/15
+    exclusions_by_reason:
+    - reason_code: unknown
+      detail: NO_ANNUAL_PERIOD_ENDING_IN_REQUIRED_YEAR
+      stage: selection
+      count: 1
+    - reason_code: unknown
+      detail: NO_VISIBLE_ROWS
+      stage: selection
+      count: 3
+    - reason_code: unknown
+      detail: STALE_OVER_MAX_AGE
+      stage: selection
+      count: 3
