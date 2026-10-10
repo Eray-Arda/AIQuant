@@ -1,0 +1,857 @@
+# AI Quant Phase 0B crypto_spec v1 — DRAFT.
+#
+# Authority: `docs/plan_phase0b.md` (frozen 2026-10-11, D82-D88), subordinate to [G] =
+# docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf (v1.0, 4 Oct 2026, 39 pp.).
+# This spec is INDEPENDENT of specs/calibration_spec.yaml (equity): own version numbering, own
+# loader (aiquant.crypto.spec), own freeze (D82).
+#
+# Format (checked by aiquant.crypto.spec): every parameter is {value, source[, note]}. `value` is an
+# int, a bool, a string (non-integers are quoted decimal strings: YAML floats are rejected so that
+# values stay exact) or a list of those. `source` is a [G] page, a PD id, a D id or an E id. Items
+# that are NOT frozen are {unresolved: true, source, note} and carry no value. The SHA-256 of the
+# canonical JSON of this tree is stored in every run, together with the spec path and status.
+#
+# STATUS: DRAFT_v1. Real-data pipelines must call load_frozen_crypto_spec and will refuse until the
+# status becomes FROZEN_v1, which happens after PB1's coverage audit and BEFORE any baseline number
+# is computed or viewed [G p.3, 16, 35] (plan section 9 step 4).
+#
+# Value provenance, three classes only:
+#   * "[G p.N]"                       — a number or rule stated in the guide (verbatim);
+#   * "PDn (...)"                     — a proposed default frozen by the controller under the AFK
+#                                       mandate of 2026-10-11, user review pending (plan section 5);
+#   * "Dn"                            — a project decision already recorded in docs/decision_log.md;
+#   * plan-stated reporting conventions cite the plan AND the [G] page they serve (noted per item).
+
+metadata:
+  spec_version:
+    value: 1
+    source: "docs/plan_phase0b.md PB0; [G p.9]"
+    note: "Version numbering is independent of specs/calibration_spec.yaml (plan section 5, D82)."
+  status:
+    value: "DRAFT_v1"
+    source: "docs/plan_phase0b.md PB0 and section 9 step 1; [G p.3]"
+    note: "DRAFT until PB1's coverage audit measured the dataset; FROZEN_v1 is required by every real-data run."
+  guide_edition:
+    value: "AI Quant Phase 0A to Phase 1 Implementation Guide v1.0, 4 October 2026, 39 pp."
+    source: "docs/plan_phase0b.md context; [G p.37]"
+  changes_need_new_version:
+    value: true
+    source: "[G p.9]"
+    note: "A change needs a new version and a written reason, never an attempt to improve a result."
+  freeze_rule:
+    value: "frozen after PB1's coverage audit and before any baseline number is viewed"
+    source: "[G p.3, 16, 35]"
+    note: "plan section 9 step 4; the freeze fills the dataset dates and coverage measured by PB1."
+  phase_scope:
+    value: "Phase 0B only: crypto mechanics validation to Gate B"
+    source: "[G p.2]"
+
+venue:
+  venue_adapter:
+    value: "binance_usdm_linear"
+    source: "[G p.35]"
+    note: "One venue, one contract convention [G p.13]: no second venue and no equity adapter participates in a crypto run."
+  one_venue_one_contract_convention:
+    value: true
+    source: "[G p.13]"
+  contract_family_in_scope:
+    value: "linear_stablecoin_margined_perpetual"
+    source: "[G p.13, 14]"
+  inverse_contracts:
+    value: "out_of_scope"
+    source: "[G p.17]"
+    note: "Inverse contracts require a different payoff formula; not built in the starter scope."
+  venue_choice_separate_from_trading_access:
+    value: true
+    source: "[G p.13]"
+  live_deployment_eligibility_review:
+    value: "not_performed_in_0b_requires_a_separate_current_review"
+    source: "[G p.13]"
+  turkey_legal_and_tax_claims:
+    value: "not_refreshed"
+    source: "[G p.13]"
+
+acquisition:
+  source_bars:
+    value: "1h"
+    source: "[G p.35]"
+  monthly_completed_archives:
+    value: true
+    source: "[G p.13]"
+  daily_files_for_the_incomplete_archive_month:
+    value: true
+    source: "[G p.13]"
+  reconcile_monthly_and_daily_overlaps:
+    value: "equal_after_unit_normalization_mismatch_stops_the_release_with_schema_error"
+    source: "[G p.13]"
+    note: "Working definition recorded as spec ambiguity 7 of docs/plan_phase0b.md."
+  feeds_required_for_the_same_instruments:
+    value: ["klines", "fundingRate", "markPriceKlines", "contract_specifications"]
+    source: "[G p.13]"
+  mark_price_source:
+    value: "markPriceKlines"
+    source: "[G p.13, 17]"
+  funding_archive:
+    value: "monthly_archive_plus_rest_fundingRate_for_the_incomplete_month"
+    source: "[G p.13]"
+    note: "There is no daily fundingRate archive; the current month comes from the REST endpoint (plan facts table)."
+  funding:
+    value: "actual_settlement_events"
+    source: "[G p.35]"
+    note: "The starter manifest field verbatim; the realized settlements drive all funding accounting [G p.13, 17]."
+  funding_records_and_interval_information_distinct_endpoints:
+    value: true
+    source: "[G p.13]"
+  rest_usage:
+    value: "supported_gaps_and_recent_records_only"
+    source: "[G p.13]"
+  rest_pagination_and_rate_limits:
+    value: "explicit_pagination_retry_backoff_rate_limits_record_query_bounds_and_last_returned_timestamp_deduplicate_at_the_event_key"
+    source: "[G p.13]"
+  spot_bars:
+    value: "btc_and_eth_carry_legs_only"
+    source: "[G p.13]"
+    note: "Add spot bars only for matched two-leg experiments; no other spot data in 0B."
+  spot_fallback_source:
+    value: "kraken_ohlcvt"
+    source: "[G p.13]"
+  spot_fallback_is_not_a_perpetual_substitute:
+    value: true
+    source: "[G p.13]"
+  checksum_verification:
+    value: "mandatory_refuse_on_mismatch"
+    source: "[G p.13]"
+  refreshed_file_is_a_new_snapshot:
+    value: true
+    source: "[G p.5, 13]"
+  per_file_schema_detection:
+    value: "header_presence_column_count_and_timestamp_unit_detected_on_every_file_never_assumed_per_feed"
+    source: "D88; [G p.13]"
+  unexpected_schema_action:
+    value: "reject_schema_error_never_parse_best_effort"
+    source: "D88; [G p.13]"
+  timestamp_unit_detection:
+    value: "13_digit_integer_is_ms_16_digit_is_us_any_other_length_or_intra_file_inconsistency_rejects_the_file"
+    source: "PD1 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  ambiguous_timestamp_unit_reason:
+    value: "schema_error"
+    source: "PD1 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  timestamp_unit_is_never_assumed_across_feeds:
+    value: true
+    source: "[G p.13]"
+  archived_finalized_funding_rate_is_an_outcome:
+    value: true
+    source: "[G p.13]"
+  historical_forecast_records:
+    value: "stored_separately_with_observation_times_if_they_exist_otherwise_features_use_only_past_realized_settlements"
+    source: "[G p.13]"
+  open_interest:
+    value: "not_a_required_feature_without_a_separate_archive_audit"
+    source: "[G p.13]"
+  exchange_info_confidence:
+    value: "current_specifications_only_never_proof_of_the_historical_universe"
+    source: "[G p.14]"
+  coverage_is_a_measured_output:
+    value: "source_by_instrument_matrix_first_last_bar_funding_and_mark_coverage_metadata_evidence_observed_gaps_conflicts_ambiguities"
+    source: "[G p.13]"
+  download_concurrency:
+    value: 8
+    source: "docs/plan_phase0b.md PB1; [G p.32]"
+    note: "Upper bound on concurrent workers, measured on the slice; the chosen cap and the measured throughput go into the manifest."
+  zip_member_cap_bytes:
+    value: 67108864
+    source: "D24"
+  response_cap_bytes:
+    value: 268435456
+    source: "D24"
+  secret_free_urls:
+    value: "required_no_key_is_needed_and_none_is_read"
+    source: "D15; [G p.13]"
+
+bars:
+  bar_semantics:
+    value: "[open_time, close_time)"
+    source: "[G p.17]"
+  bar_interval:
+    value: "1h"
+    source: "[G p.13, 35]"
+  close_time_convention:
+    value: "last_millisecond_of_the_bar_a_bar_is_available_at_instant_t_iff_close_time_strictly_before_t"
+    source: "D86"
+    note: "Binance 1h close_time = 00:59:59.999, 1d = 23:59:59.999 (verified 2026-10-11); an equal-to-t close_time is NOT available and does not occur with this convention."
+  derived_daily_bar:
+    value: "utc_00_00_to_24_00_window_aggregated_from_hourly_bars"
+    source: "PD2 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  derived_daily_bar_close_time:
+    value: "last_hourly_bars_close_time"
+    source: "D86"
+  daily_bar_requires_complete_24_of_24_hours:
+    value: true
+    source: "PD2 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  derived_daily_bars_reconcile_with_archive_daily_files:
+    value: true
+    source: "PD2 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  usable_daily_bar:
+    value: "complete_24_of_24_hourly_set_and_positive_close"
+    source: "PD23 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  zero_volume_day:
+    value: "stale_with_reason_no_trade_its_return_counts_as_a_genuine_zero_in_the_signal"
+    source: "PD23 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  zero_price_bar:
+    value: "never_exists_on_this_venue"
+    source: "PD23 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  missing_hour_action:
+    value: "gap_handled_by_the_complete_window_rule"
+    source: "PD23 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+
+decision:
+  decision:
+    value: "daily_00_UTC"
+    source: "[G p.35]"
+  decision_cutoff:
+    value: "close_time_strictly_before_the_decision_instant"
+    source: "PD6 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+    note: "Makes the look-ahead test mechanical; D86 fixes the equal-to-instant case (not available)."
+  finalized_bars_only:
+    value: "only_completed_and_available_observations_enter_the_feature_graph"
+    source: "[G p.17]"
+  funding_settlement_mark_bar:
+    value: "close_of_the_23_00_24_00_hourly_mark_bar"
+    source: "D86; [G p.17]"
+
+eligibility:
+  min_observed_days:
+    value: 90
+    source: "[G p.35]"
+  observed_history_unit:
+    value: "complete_daily_bars"
+    source: "PD22 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  liquidity_window_days:
+    value: 30
+    source: "[G p.35]"
+  median_daily_quote_volume_min:
+    value: 10000000
+    source: "[G p.35]"
+  liquidity_threshold_boundary:
+    value: "inclusive_greater_than_or_equal"
+    source: "docs/plan_phase0b.md ambiguity 2; [G p.14, 35]"
+    note: "The guide writes 'above $10 million' while the manifest field is a minimum; the working choice is inclusive with a boundary fixture. If the user prefers exclusive, exactly one comparison changes."
+  max_contracts:
+    value: 50
+    source: "[G p.35]"
+  min_qualifying_contracts:
+    value: 20
+    source: "[G p.14]"
+  below_min_qualifying_action:
+    value: "suspend_the_cross_sectional_benchmark_that_decision_single_instrument_trend_may_continue_existing_holdings_decided_separately"
+    source: "[G p.14]"
+  complete_feature_windows:
+    value: "every_slot_of_the_30_day_window_and_every_observed_history_day_present_and_usable_any_gap_makes_the_instrument_ineligible_at_that_decision_with_a_reason_code"
+    source: "PD3 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  median_rule:
+    value: "mean_of_the_two_middle_ordered_values"
+    source: "PD4 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  liquidity_sort:
+    value: "30_day_median_daily_quote_volume_descending_then_stable_instrument_id_ascending_by_code_point_cut_applied_after_the_tie_break"
+    source: "PD5 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  instrument_id_scheme:
+    value: "binance_usdm:<SYMBOL>"
+    source: "PD5 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  stablecoin_underlying_exclusion:
+    value: "frozen_base_asset_list_of_stablecoins_excluded_as_underlyings_evidence_recorded_per_instrument"
+    source: "PD7 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  leveraged_token_exclusion:
+    value: "detected_from_the_venue_leveraged_token_symbol_family_plus_a_frozen_name_pattern_list_evidence_recorded_per_instrument"
+    source: "PD7 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  thousand_x_prefix_rule:
+    value: "denomination_scaling_multiplier_never_a_leveraged_token"
+    source: "PD7 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  symbol_family_classification:
+    value: "exclude_directories_ending_SETTLED_or_SETTLEDSETTLED_and_directories_matching_the_dated_delivery_pattern_BASEQUOTE_YYMMDD"
+    source: "PD25 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  not_perpetual_dated_delivery_reason:
+    value: "not_perpetual_dated_delivery"
+    source: "PD25 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  archive_settled_artifact_reason:
+    value: "archive_settled_artifact"
+    source: "PD25 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  never_concatenate_similarly_named_histories:
+    value: "require_proven_continuity_and_quantity_adjustment_a_settled_directory_is_never_merged_into_its_plain_symbol"
+    source: "PD25 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  mark_and_funding_coverage_condition:
+    value: "coverage_required_over_the_decision_and_holding_window_marks_are_the_settlement_and_marking_input"
+    source: "PD26 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  coverage_missing_reason:
+    value: "mark_or_funding_coverage_missing"
+    source: "PD26 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  systematic_coverage_failure_action:
+    value: "mark_the_affected_comparison_and_open_an_exception_row"
+    source: "PD26 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  current_specs_applied_to_history_flag:
+    value: "current_spec_applied_to_history"
+    source: "PD8 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  rounding_stress:
+    value: "one_step_coarser_plus_conservative_margin_buffers"
+    source: "PD8 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  valid_instrument_metadata_fields:
+    value: ["base", "quote", "settlement_currency", "contract_type_perpetual", "multiplier", "tick_size", "lot_step", "onboard_date_before_the_decision"]
+    source: "docs/plan_phase0b.md PB2; [G p.14]"
+  missing_metadata_field_action:
+    value: "exclude_with_a_reason_code_never_defaulted"
+    source: "[G p.14]"
+  no_retroactive_exclusion:
+    value: true
+    source: "[G p.14]"
+  delisting_entry_stop:
+    value: "entries_stop_at_the_first_complete_window_failure_the_earliest_observable_point_conservative_and_disclosed"
+    source: "PD17 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  delisting_exit_execution:
+    value: "contemporaneously_available_execution"
+    source: "[G p.14]"
+  exclusion_reason_codes:
+    value: ["not_perpetual_dated_delivery", "archive_settled_artifact", "mark_or_funding_coverage_missing", "incomplete_feature_window", "below_min_observed_days", "below_median_daily_quote_volume", "invalid_or_missing_metadata", "stablecoin_underlying", "leveraged_token", "outside_top_50"]
+    source: "PD25 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); PD26 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); [G p.14]"
+  no_current_survivor_substitution:
+    value: true
+    source: "[G p.13, 14]"
+  membership_log:
+    value: "per_decision_membership_log_with_the_supporting_information_cutoff"
+    source: "[G p.14]"
+
+accounting:
+  quantity_definition:
+    value: "signed_base_asset_quantity_after_applying_the_contract_multiplier"
+    source: "[G p.17]"
+  price_pnl:
+    value: "q_times_(P_new_minus_P_old)"
+    source: "[G p.17]"
+  funding_cash_flow:
+    value: "minus_q_times_M_times_f_charged_on_the_position_actually_held_at_settlement"
+    source: "[G p.17]"
+  funding_sign_convention:
+    value: "positive_f_means_longs_pay"
+    source: "[G p.17]"
+  settlement_mark_definition:
+    value: "mark_price_of_the_settlement_instant"
+    source: "[G p.17]"
+  funding_rate_unit_conversion:
+    value: "percent_funding_rates_converted_to_decimals_exactly_once"
+    source: "docs/plan_phase0b.md rule 6; [G p.33]"
+  separate_state_components:
+    value: ["cash_collateral", "positions", "average_entry_or_cost_basis", "realized_pnl", "unrealized_pnl", "fees", "funding", "account_equity"]
+    source: "[G p.17]"
+  ledger_identity:
+    value: "mark_to_market_account_change_equals_the_sum_of_all_cash_flows_plus_the_change_in_unrealized_pnl_reconciled_at_every_event"
+    source: "[G p.17]"
+  round_toward_zero_to_the_lot_step:
+    value: true
+    source: "PD9 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  minimum_notional_tested_after_rounding:
+    value: true
+    source: "PD9 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  residual_below_minimum:
+    value: "dropped"
+    source: "PD9 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  fees_charged_on:
+    value: "filled_notional_only"
+    source: "PD9 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); [G p.17]"
+  event_order:
+    value: "observe_available_data_settle_due_events_on_existing_positions_mark_equity_compute_targets_at_scheduled_decisions_apply_risk_limits_create_orders_simulate_fills_after_the_declared_delay_book_fees_mark_again"
+    source: "[G p.17]"
+  event_sequence_persisted_for_exact_replay:
+    value: true
+    source: "[G p.17]"
+  baseline_fill_instant:
+    value: "open_of_the_first_hourly_bar_that_opens_one_hour_after_the_decision_instant"
+    source: "PD20 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  stress_fill_instant:
+    value: "open_of_the_hourly_bar_that_opens_two_hours_after_the_decision_instant"
+    source: "PD20 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  no_fill_at_the_signal_price:
+    value: true
+    source: "PD20 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  adverse_price_allowance:
+    value: "the_costs_models_half_spread_plus_impact_fractions_at_1x_scaled_with_the_2x_and_3x_scenarios"
+    source: "PD20 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  no_auto_retry:
+    value: true
+    source: "PD24 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  unfilled_remainder:
+    value: "cancelled_for_that_execution_until_the_next_scheduled_decision"
+    source: "PD24 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  renormalization_of_intended_weights_after_partial_fill:
+    value: false
+    source: "PD24 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); [G p.17]"
+  within_timestamp_ordering:
+    value: "compute_both_plausible_orderings_and_report_the_sensitivity_an_empty_sensitivity_report_is_impossible"
+    source: "[G p.17]"
+  no_costless_pre_funding_open:
+    value: "must_not_be_possible_to_open_just_before_funding_with_a_rate_learned_afterwards"
+    source: "[G p.17]"
+  engine_independence:
+    value: "the_fast_engine_must_not_import_call_or_share_state_with_the_slow_event_reference"
+    source: "docs/plan_phase0b.md PB3; [G p.19]"
+
+costs:
+  taker_fee_bp_per_side:
+    value: 5
+    source: "PD10 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  half_spread_bp_per_side:
+    value: 2
+    source: "PD10 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  slippage_impact_bp_per_side:
+    value: 3
+    source: "PD10 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  total_bp_per_side:
+    value: 10
+    source: "PD10 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+    note: "The guide's own illustrative decomposition 5 + 2 + 3 [G p.18]; the plan freezes it as the declared scenario."
+  cost_scenario_label:
+    value: "declared conservative cost scenario"
+    source: "PD10 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+    note: "[G p.18]: if no historical fee schedule is available, \"state a conservative fixed scenario\"; the label is reported with every baseline result."
+  cost_scenario_multipliers:
+    value: [1, 2, 3]
+    source: "PD10 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); [G p.18]"
+  maker_rebate:
+    value: "none_never_insert_todays_discounted_maker_fee"
+    source: "PD10 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); [G p.18]"
+  fee_basis:
+    value: "fractions_of_fill_notional_fee_plus_half_spread_plus_slippage_impact"
+    source: "[G p.18]"
+  double_charge_rule:
+    value: "if_the_fill_price_already_includes_spread_or_impact_do_not_deduct_them_again"
+    source: "[G p.18]"
+  funding_is_a_separate_realized_cash_flow:
+    value: true
+    source: "[G p.18]"
+  execution_style:
+    value: "taker"
+    source: "[G p.18]"
+  fee_schedule_evidence:
+    value: "an_obtainable_archived_fee_schedule_is_recorded_as_evidence_otherwise_the_declared_scenario_stands"
+    source: "PD10 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  high_low_touch_is_not_evidence_of_a_fill:
+    value: true
+    source: "[G p.18]"
+  turnover_definition:
+    value: "sum_of_absolute_target_weight_minus_pretrade_weight"
+    source: "[G p.18]"
+  turnover_example:
+    value: "a_move_from_plus_10_percent_to_minus_10_percent_trades_20_percent_of_equity"
+    source: "[G p.18]"
+  worked_cost_example:
+    value: "10000_usd_account_trading_4000_usd_notional_at_5bp_fee_plus_2bp_half_spread_plus_3bp_slippage_costs_4_usd_equal_to_4bp_of_equity_a_gross_6bp_account_return_becomes_2bp_before_funding_and_minus_2bp_at_2x"
+    source: "[G p.18]"
+  worked_funding_example:
+    value: "a_2000_usd_long_at_a_settlement_rate_of_plus_0.01_percent_debits_0.20_usd_and_the_corresponding_short_receives_0.20_usd"
+    source: "[G p.18]"
+  multiple_settlements_per_day:
+    value: "added_with_their_actual_rates_and_notionals_never_on_an_imposed_eight_hour_schedule"
+    source: "[G p.18]"
+
+capacity:
+  hourly_volume_participation_max:
+    value: "0.001"
+    source: "[G p.35]"
+  participation_window_days:
+    value: 30
+    source: "PD27 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  participation_measure:
+    value: "trailing_median_hourly_quote_volume"
+    source: "[G p.18]"
+  impact_model:
+    value: "Y_times_daily_volatility_times_sqrt(order_notional_over_daily_volume)_with_consistent_units"
+    source: "[G p.18]"
+  impact_scenario_coefficients_Y:
+    value: ["0.5", "1", "2"]
+    source: "[G p.18]"
+  impact_window_days:
+    value: 30
+    source: "PD27 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  order_cap:
+    value: "each_order_at_most_0.001_of_trailing_median_hourly_quote_volume"
+    source: "[G p.18, 35]"
+  ohcl_bars_do_not_identify_true_spread_or_stressed_depth:
+    value: "calibration_deferred_conservative_scenario_stands"
+    source: "[G p.18]"
+
+risk:
+  gross_exposure_max:
+    value: "1.0"
+    source: "[G p.35]"
+  instrument_weight_max:
+    value: "0.10"
+    source: "[G p.35]"
+  cross_sectional_long_short:
+    value: "plus_0.5_one_side_minus_0.5_the_other_side_net_near_zero"
+    source: "[G p.19]"
+  dollar_neutrality_labelled_beta_neutrality:
+    value: false
+    source: "[G p.19]"
+  unallocated_weight:
+    value: "stays_cash"
+    source: "[G p.19]"
+  caps_applied_after_scaling:
+    value: true
+    source: "[G p.19]"
+  realized_exposure_reported:
+    value: true
+    source: "[G p.19]"
+  trend_volatility_target_annualized:
+    value: "0.10"
+    source: "[G p.19]"
+  trend_volatility_covariance_window_days:
+    value: 30
+    source: "PD11 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  trend_volatility_covariance_lag:
+    value: "trailing_30_completed_daily_returns_through_the_preceding_utc_day_one_day_lag"
+    source: "PD11 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  volatility_target_label:
+    value: "a_convention_not_a_promised_risk_outcome"
+    source: "[G p.19]"
+  starting_equity_usd:
+    value: 100000
+    source: "PD21 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  cash_buffer_fraction:
+    value: "0.02"
+    source: "PD21 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  target_gross_exposure_max:
+    value: "0.98"
+    source: "PD21 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  margin_rules:
+    value: "effective_margin_rules_and_mark_prices_where_reconstructable_otherwise_conservative_buffers"
+    source: "[G p.19]"
+  liquidation_realism_label:
+    value: "liquidation realism limited"
+    source: "[G p.19]; PD8 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  carry_spot_leg_notional:
+    value: "0.5E"
+    source: "PD16 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  carry_perpetual_short_notional:
+    value: "0.5E"
+    source: "PD16 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  carry_derivative_collateral:
+    value: "0.65E (1.3 x the short leg notional, held separately and never netted for margin)"
+    source: "PD16 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  carry_total_committed_capital:
+    value: "1.15E (0.5E spot + 0.65E collateral), no borrowed capital"
+    source: "PD16 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  carry_return_denominator:
+    value: "total_committed_capital_1.15E_identical_across_returns_sharpe_drawdown_and_turnover"
+    source: "PD16 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  carry_adverse_move_stress:
+    value: "30_percent_adverse_move_the_short_leg_must_survive_with_no_transfers_from_the_spot_account"
+    source: "PD16 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); [G p.19]"
+  collateral_currency:
+    value: "explicit_and_stated"
+    source: "[G p.19]"
+  stablecoin_denominated_reporting:
+    value: "state_the_currency_limitation_no_fx_conversion_series_is_acquired_a_depeg_is_a_stress_fixture"
+    source: "PD12 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  treasury_yield_on_collateral:
+    value: "none_by_default"
+    source: "[G p.19]"
+  balance_sheet_treatment:
+    value: "spot_holdings_derivative_collateral_and_borrowed_capital_separate"
+    source: "[G p.19]"
+  quote_currency_convention:
+    value: "usdc_and_usdt_margined_linear_perpetuals_both_eligible_liquidity_ranked_at_par_1_usdc_equals_1_usdt_convention_disclosed_depeg_stressed"
+    source: "PD28 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  stress_fixtures:
+    value: ["30_percent_overnight_move", "mark_trade_price_dislocation", "negative_funding_spike", "untradeable_held_asset", "collateral_depeg"]
+    source: "[G p.19]"
+  stress_fixtures_are_project_scenarios_not_frequency_claims:
+    value: true
+    source: "[G p.19]"
+  stress_losses_stay_inside_equity:
+    value: "losses_and_failed_executions_flow_into_equity_and_never_disappear_from_the_record"
+    source: "[G p.19]"
+  signed_funding_never_multiplied_by_two:
+    value: "use_a_separately_adverse_funding_scenario_instead"
+    source: "[G p.18]"
+
+baselines:
+  trend_lookback_days:
+    value: 90
+    source: "[G p.16]"
+  trend_signal:
+    value: "cumulative_trailing_90_completed_daily_close_to_close_returns_long_when_positive_short_when_negative_and_flat_at_exactly_zero"
+    source: "[G p.16]"
+  trend_zero_signal_action:
+    value: "flat"
+    source: "[G p.16]"
+  trend_sizing:
+    value: "inversely_to_trailing_30_day_daily_return_volatility_normalized_under_the_page_19_caps"
+    source: "[G p.16, 19]"
+  trend_execution:
+    value: "on_the_following_hourly_bar_under_the_latency_cost_convention"
+    source: "[G p.16]"
+  trend_warmup:
+    value: "90_returns_require_91_closes_in_complete_daily_bars"
+    source: "PD22 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  trend_construction:
+    value: "sign_from_the_90_day_return_times_inverse_30_day_daily_return_vol_per_eligible_instrument_then_the_whole_book_scaled_to_gross_at_most_0.98_and_the_lagged_10_percent_vol_target_covariance_scalar"
+    source: "PD22 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  incomplete_signal_window_action:
+    value: "skip_the_instrument_for_that_decision_not_ineligible_it_stays_in_the_benchmark_universe"
+    source: "PD22 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  no_lookback_selection_in_0b:
+    value: true
+    source: "[G p.16]"
+  xsmom_lookback_days:
+    value: 30
+    source: "[G p.16]"
+  xsmom_lookback_unit:
+    value: "completed_utc_days"
+    source: "[G p.16]"
+  xsmom_leg_weights:
+    value: "plus_0.5_top_quintile_minus_0.5_bottom_quintile_equal_within_legs"
+    source: "[G p.16]"
+  xsmom_min_instruments_per_leg:
+    value: 4
+    source: "[G p.16]"
+  xsmom_rebalance:
+    value: "once_daily"
+    source: "[G p.16]"
+  xsmom_deducts_fees_and_funding:
+    value: true
+    source: "[G p.16]"
+  xsmom_no_cost_output_retained:
+    value: true
+    source: "[G p.16]"
+  xsmom_label:
+    value: "project_adaptation_not_an_exact_LTW_claim"
+    source: "[G p.16]"
+  carry_fixture:
+    value: "always_short_fixed_quantity_perpetual_book_testing_funding_signs"
+    source: "[G p.16, 33]"
+  carry_instruments:
+    value: ["BTC", "ETH"]
+    source: "[G p.16]"
+  carry_structure:
+    value: "matched_long_spot_short_perpetual_matched_base_asset_quantities_funded_spot_purchase_separate_derivative_collateral_both_legs_charged"
+    source: "[G p.16]"
+  carry_funding_direction:
+    value: "positive_funding_normally_credits_the_short_settlement_timing_and_venue_rules_determine_the_amount"
+    source: "[G p.16]"
+  carry_condition:
+    value: "open_the_two_leg_only_when_the_trailing_seven_day_realized_funding_sum_is_positive_using_only_settlements_already_observed"
+    source: "[G p.16]"
+  carry_condition_window_hours:
+    value: 168
+    source: "PD19 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  carry_condition_boundary:
+    value: "only_settlements_with_calc_time_strictly_before_the_decision_instant_count"
+    source: "PD19 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  carry_condition_forecasts_nothing:
+    value: true
+    source: "[G p.16]"
+  carry_research_framing:
+    value: "financing_and_limits_to_arbitrage_not_a_constant_yield"
+    source: "[G p.16]"
+  baseline_report_fields:
+    value: ["daily_net_account_returns", "gross_pnl", "funding", "trading_costs", "exposure", "turnover", "drawdown", "missing_data_decisions", "eligible_count"]
+    source: "[G p.16]"
+  baseline_annualization:
+    value: "arithmetic_annual_mean_is_daily_mean_times_365_in_crypto"
+    source: "[G p.20]"
+    note: "Volatility scales by the square root only as a descriptive convention; the plan PB5 adopts the crypto convention for these baselines."
+  baseline_metric_uncertainty_reporting:
+    value: "sample_length_autocorrelation_and_the_frequency_convention_reported_beside_the_metric"
+    source: "[G p.20]"
+  baseline_report_packet_fields:
+    value: ["cumulative_equity", "maximum_drawdown_and_duration", "worst_day_and_week", "daily_mean_and_standard_deviation", "sharpe_with_uncertainty", "monthly_return_panels", "long_only_and_short_only_contributions", "gross_and_net_exposure", "turnover", "costs_by_component", "funding_contribution", "instrument_concentration"]
+    source: "[G p.20]"
+  one_denominator_per_baseline:
+    value: "stated_and_identical_across_sharpe_drawdown_and_turnover"
+    source: "docs/plan_phase0b.md PB5; [G p.9]"
+  baselines_frozen_before_any_agent_search:
+    value: "spec_hash_plus_code_commit"
+    source: "[G p.16]"
+
+comparators:
+  venue_benchmark_membership:
+    value: "eligible_set_as_of_the_preceding_daily_decision_one_decision_lag_equal_weight_within_it"
+    source: "PD18 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  venue_benchmark_label:
+    value: "never_called_total_crypto_market_return"
+    source: "[G p.15]"
+  btc_buy_and_hold:
+    value: "kept_as_an_additional_simple_comparator"
+    source: "[G p.15]"
+  cash:
+    value: "kept_as_an_additional_simple_comparator"
+    source: "[G p.15]"
+  liquidity_sort_label:
+    value: "a_liquidity_sort_not_the_LTW_size_factor_true_size_replication_reported_unavailable"
+    source: "[G p.15]"
+  implementation_checks_independent_of_expected_alpha:
+    value: "one_contract_long_reproduces_price_pnl_a_short_reverses_price_pnl_and_funding_direction_equal_weight_contributions_sum_to_the_account_change_turnover_includes_entrants_and_exits_quiet_and_disrupted_intervals_exercised"
+    source: "[G p.15]"
+
+report:
+  verdict_label:
+    value: "VENUE ADAPTATION"
+    source: "[G p.15]"
+    note: "Carries venue, sample and specification version."
+  cost_scenarios_reported:
+    value: [1, 2, 3]
+    source: "[G p.16, 18]"
+  no_selection_of_the_most_flattering_window:
+    value: true
+    source: "[G p.16]"
+  ltw_replication_status_label:
+    value: "exact LTW replication LIMITED"
+    source: "[G p.15]"
+  exceptions_on_the_first_page_and_in_the_appendix:
+    value: true
+    source: "[G p.34]"
+  enduring_rule:
+    value: "every_reported_return_must_connect_to_a_known_data_version_a_permitted_decision_an_actual_simulated_holding_and_a_recorded_selection_history"
+    source: "[G p.36]"
+
+labels:
+  gate_b_verdict_label:
+    value: "VENUE ADAPTATION with venue, sample and spec version"
+    source: "[G p.15]"
+  liquidation_realism_label:
+    value: "liquidation realism limited"
+    source: "[G p.19]"
+  volatility_target_label:
+    value: "a_convention_not_a_promise"
+    source: "[G p.19]"
+  fundamental_equity_data_must_not_determine_crypto_settings:
+    value: true
+    source: "[G p.12]"
+  evidence_labels_rule:
+    value: "bracketed_references_support_factual_claims_uncited_recipes_cutoffs_schedules_and_budgets_are_proposed_project_defaults_frozen_before_viewing_candidate_results"
+    source: "[G p.3]"
+
+tolerance:
+  small_fixture_cash_abs_usd:
+    value: "0.01"
+    source: "[G p.19]"
+  parity_per_event_bound:
+    value: "max(0.01_usd, 2_x_lot_step_notional_at_that_events_price)"
+    source: "PD13 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  parity_total_cap_bp_of_mean_equity:
+    value: 1
+    source: "PD13 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  parity_total_tolerance:
+    value: "sum_of_per_event_bounds_additionally_capped_at_the_materiality_cap"
+    source: "PD13 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  publish_largest_single_event_residual_and_total:
+    value: true
+    source: "PD13 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  unexplained_residual_action:
+    value: "blocks_promotion_regardless_of_totals"
+    source: "PD13 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); [G p.19]"
+  difference_decomposition_components:
+    value: ["timing", "fills", "rounding", "costs", "margin_events"]
+    source: "[G p.19]"
+  broad_sharpe_agreement_is_not_enough:
+    value: "offsetting_accounting_errors_can_produce_similar_sharpe_ratios"
+    source: "[G p.19]"
+
+gates:
+  b1_market_data_required_evidence:
+    value: "historical_symbols_eligibility_ledger_gap_classification"
+    source: "[G p.34]"
+  b1_decision_if_missing:
+    value: "restrict_the_sample_or_market_branch_explicitly"
+    source: "[G p.34]"
+  b2_mechanics_required_evidence:
+    value: "funding_mark_fee_ledger_contract_rounding_independent_replay"
+    source: "[G p.34]"
+  b2_decision_if_missing:
+    value: "block_crypto_strategy_promotion"
+    source: "[G p.34]"
+  insufficient_evidence_never_positive:
+    value: "never_convert_missing_evidence_into_a_positive_result_by_relaxing_a_threshold"
+    source: "[G p.2]"
+  exceptions_narrow_form:
+    value: "missing_evidence_claim_prevented_work_still_permitted_fallback_closure_condition"
+    source: "[G p.34]"
+
+missing_data:
+  reason_codes:
+    value: ["pre_listing", "no_trade", "outage", "late_publication", "schema_error", "terminated", "unknown"]
+    source: "[G p.7]"
+  missing_is_zero:
+    value: false
+    source: "[G p.7]"
+  stale_valuation_rule:
+    value: "carried_with_a_flag_never_forward_filled_into_an_executable_price_or_nonzero_capacity"
+    source: "[G p.14]"
+  unresolved_outage_action:
+    value: "freeze_new_orders_retain_and_stress_existing_exposure"
+    source: "[G p.14]"
+  unexplained_terminal_gap_action:
+    value: "keep_the_exposure_in_the_risk_report_investigate_settlement_recovery_show_a_conservative_alternative_loss_path_a_material_unresolved_exposure_makes_the_candidate_inconclusive"
+    source: "[G p.14]"
+  gap_classification_is_from_source_evidence:
+    value: true
+    source: "[G p.14]"
+  excluded_notional:
+    value: "per_decision_sum_of_the_30_day_median_daily_quote_volume_of_instruments_failing_the_starter_rule_instruments_without_a_computable_median_are_a_separate_reason_coded_not_computable_count_never_zero_filled"
+    source: "PD14 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  rank_turnover:
+    value: "symmetric_difference_of_consecutive_eligible_sets_divided_by_their_union"
+    source: "PD15 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  bias_diagnostic:
+    value: "current_survivor_versus_reconstructed_universe_is_a_diagnostic_only_never_an_alternative_to_select_by_sharpe"
+    source: "[G p.14]"
+  spot_fallback_trigger:
+    value: "fires_only_if_the_b1_coverage_gate_fails_for_more_than_20_percent_of_decisions_or_fewer_than_20_contracts_qualify_at_more_than_half_of_the_decisions_over_the_frozen_sample"
+    source: "PD29 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+  spot_fallback_relabelling:
+    value: "the_study_becomes_a_labelled_spot_long_cash_study_and_the_perpetual_branch_is_left_unvalidated"
+    source: "PD29 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); [G p.13]"
+
+dates:
+  sample_start_utc:
+    unresolved: true
+    source: "[G p.35]"
+    note: "Dataset dates cannot be resolved from a manifest alone; filled from PB1's acquisition audit before preregistration (plan section 9 step 4)."
+  sample_end_utc:
+    unresolved: true
+    source: "[G p.35]"
+    note: "Filled from PB1's acquisition audit; the incomplete archive month is covered by daily files [G p.13]."
+  coverage_summary_dates:
+    unresolved: true
+    source: "[G p.13]"
+    note: "The source-by-instrument matrix (first/last bar per feed) is the measured output that fills this."
+  crypto_split_partition:
+    unresolved: true
+    source: "docs/status.md section 5.4; [G p.21]"
+    note: "Not locked in 0B: the illustrative [G p.21] partition (discovery through 2023-12-31, validation 2024-01-01..2025-03-31, holdout 2025-04-01..2026-09-30) is to be locked in 0C; no 0B baseline uses a split."
+  baselines_frozen_before_agent_search:
+    value: true
+    source: "[G p.16]"
+
+unresolved:
+  stablecoin_underlying_list:
+    unresolved: true
+    source: "PD7 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+    note: "The spec carries the structure and the rule; the concrete frozen list (USDT, USDC, BUSD, DAI, TUSD, FDUSD, USDP, ...) and its per-instrument evidence are finalised in PB2."
+  leveraged_token_pattern_list:
+    unresolved: true
+    source: "PD7 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+    note: "The venue leveraged-token symbol family plus a frozen name-pattern list are finalised in PB2 with evidence."
+  archived_fee_schedule_evidence:
+    unresolved: true
+    source: "PD10 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+    note: "If an obtainable archived fee schedule and the account tier that could apply are recorded as evidence, the frozen 10 bp scenario is superseded by a new spec version; otherwise the scenario stands."
+  spot_fallback_decision:
+    unresolved: true
+    source: "PD29 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+    note: "A measured outcome of the coverage audit, not a setting: the branch fires only on the frozen measurable trigger."
+  exact_ltw_replication:
+    unresolved: true
+    source: "E4; [G p.15]"
+    note: "No point-in-time market-cap panel or author data in 0B: exception E4 stays open; the venue engine can pass while marking exact LTW replication LIMITED."
+  fine_grained_execution_replay:
+    unresolved: true
+    source: "E5; [G p.19]"
+    note: "No sub-hourly bars acquired in 0B: exception E5 stays open; the PD20 bar-level delay stress stands in its place."
