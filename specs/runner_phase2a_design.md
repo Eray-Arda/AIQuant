@@ -238,7 +238,8 @@ for the orchestrator (final report) and does not change any month value.
 | spec not FROZEN_v2, unreadable, or a cross-checked value differs | `RunnerError` before any data is read; no report written |
 | `Phase1Result` not from a complete phase-1 run, or from another spec / export window | `RunnerError` |
 | a leg name without a usable formation close (U-R12) | `InvariantViolationError` (nothing defaulted) |
-| a leg name with a usable close at `M(t)` whose value is not finite/positive | `InvariantViolationError` (a missing quote is never a price, [G p.7]) |
+| a leg name with a usable close at `M(t)` whose value is NEGATIVE or not finite | `InvariantViolationError` (a missing quote is never a price, [G p.7]); a usable close of exactly 0 is a QUOTE, not this failure (D65, D104; reading R-7) |
+| a leg name without a usable formation close (missing quote at `d`), or a formation close of 0 | `InvariantViolationError`: the return divides by `P_start`, and a ranked name passed the $5 screen (D65), so `P_start > 0` |
 | the phase-1 stale/terminal ids differ from what the bars show | `InvariantViolationError` |
 | a factor-month of the phase-1 result is missing from the run (dates not aligned) | `RunnerError` |
 | reports are written only after the whole run succeeds; a failed run writes nothing (atomic write, `write_atomic`) | keeps the previous outputs |
@@ -258,6 +259,14 @@ for the orchestrator (final report) and does not change any month value.
   never re-screens (a D79 (a) exclusion therefore propagates automatically, D81).
 * R-6 The D79 (b) holding flag is phase 1's (the pair evaluation is not duplicated here); this
   module publishes it next to the kept return (D79 (b)/(c)).
+* R-7 A row the world classified usable (`quote_status ok`, not a zero-OHLC row) whose vendor Close
+  rounds to 0.00 is a QUOTE (D65: "a usable Close 0.00 is a quote that fails the $5 screen"; D104):
+  the 2-decimal rounding of a sub-cent price. A period ending on it is a catastrophic but GENUINE
+  return computed by the [G p.8]/D56 P1 formula, never an error; a terminal name whose last valid
+  close is 0 publishes its three D55 cases at the coinciding value `D_before/P_start - 1`. A
+  zero-OHLC row stays a MISSING quote with its reason code (stale mark or terminal event). Added
+  after the first real-data run raised the original, over-strict invariant on 2024-09-06 (D104);
+  the phase-1 path already read it this way.
 * U-R1 (prefix invariance and later split evidence) does not arise here: the holding window is read
   from the same bars frame and the perturbation test (I4) perturbs after the holding month end.
 
@@ -272,7 +281,7 @@ for the orchestrator (final report) and does not change any month value.
 | flagged months/names (D79 (b)/(c)): none in the fixture world, every case listed when present | `test_no_holding_flags_in_the_fixture_world`, `test_a_flagged_holding_month_keeps_its_return` |
 | two-run hash equality | `test_two_runs_are_byte_identical` (report JSON and markdown bytes) |
 | no look-ahead (perturb after the holding month end) | `test_perturbation_after_the_holding_month_end_changes_nothing` |
-| unit test per new helper | `tests/unit/runs/test_phase2a.py` (identity with `equity.returns.total_return`, recovery cases, means, windows, parameters, cumulative, report, invariants) |
+| unit test per new helper | `tests/unit/runs/test_phase2a.py` (identity with `equity.returns.total_return`, recovery cases, means, windows, parameters, cumulative, report, invariants, and the D65/D104 usable-0.00 close cases: the value is computed, never raised, while a zero-OHLC row stays missing) |
 | the phase-1 entry point does not import this module | `tests/unit/runs/test_phase2a_module.py::test_phase1_closure_does_not_reach_phase_2a` (import closure + forbidden identifiers) |
 | branch coverage of `runs/phase2a.py` >= 95 % | `uv run pytest --cov=aiquant.runs.phase2a --cov-branch`: measured 100 % (466 statements, 128 branches, 0 missed) |
 | the report schema, counts and header facts | `test_report_header_and_counts`, `test_report_has_no_cost_borrow_or_account_key` |

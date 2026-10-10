@@ -411,6 +411,25 @@ def test_05_stale_marks_use_the_last_valid_close_inside_the_holding_month(
     assert found == 4  # HLT1 (D1 momentum and low-vol), HLT3 (D2 low-vol), HLT2 (D3 momentum)
 
 
+def test_a_zero_ohlc_holding_month_end_stays_a_missing_quote(
+    result: Phase2aResult, world: RunnerWorld
+) -> None:
+    """D65/D104: HLT1's month-end bar is a zero-OHLC row, so the stale mark stands (never 0.00)."""
+    month = _by_key(result)[("momentum", "2024-01-31")]
+    member = _member(month, "HLT1")
+    assert member.kind == KIND_STALE_MARK
+    row = world.bars.filter(
+        (world.bars["security_id"] == "HLT1") & (world.bars["Date"] == date(2024, 2, 29))
+    )
+    assert row.height == 1
+    assert row["quote_status"].to_list() == ["missing"]
+    assert row["Close"].to_list() == [0.0]
+    assert row["missing_reason"].to_list() == ["no_trade"]
+    # the mark uses the last USABLE quote, not the zero-OHLC row (a usable 0.00 close is a quote)
+    assert member.last_valid_close_usd == Fraction(17776, 100)
+    assert member.holding_return_decimal == Fraction(121, 2850)
+
+
 def test_05_terminal_months_have_no_headline_and_three_scenarios(
     result: Phase2aResult, fx05: dict[str, Any]
 ) -> None:

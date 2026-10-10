@@ -27,6 +27,11 @@ For every factor and decision date of a COMPLETED phase-1 run (counts and distri
   unavailable has NO factor return (D63: missing, never zero, never carried) and a month whose
   holding month is not complete in the data has none either (never 0).
 
+A row the world classified usable (``quote_status == 'ok'``, i.e. NOT a zero-OHLC row) whose
+vendor Close rounds to 0.00 is a QUOTE (D65; D104): the 2-decimal rounding of a sub-cent price. A
+period ending on it is a catastrophic but genuine return computed by the same formula, never an
+error; a zero-OHLC row stays a MISSING quote with its reason code (stale mark or terminal event).
+
 There is NO cost, borrow, financing or account number in this module: the NEXT_OPEN_EXECUTION
 account path with costs is phase 2b. :func:`no_account_path_keys` scans a report for such keys.
 """
@@ -144,16 +149,26 @@ def holding_return_decimal(
     """``(P_end + D)/P_start - 1`` on one split-adjusted basis ([G p.8], P1), exact.
 
     Args:
-        start_close_usd: Split-adjusted close of the formation session (strictly positive).
-        end_close_usd: Split-adjusted close of the period end (strictly positive).
+        start_close_usd: Split-adjusted close of the formation session (strictly positive: a leg
+            name passed the $5 screen, D65, and the return divides by it).
+        end_close_usd: Split-adjusted close of the period end (not negative). A usable close of
+            exactly 0 is a QUOTE (D65: "a usable Close 0.00 is a quote"): the vendor's 2-decimal
+            rounding of a sub-cent price, a catastrophic but genuine period, never a missing value.
         dividends_usd: Cash dividends per share ex-dated inside the period (not negative).
 
     Raises:
-        InvariantViolationError: a non-positive price or a negative dividend (a missing quote is
-            never a price, [G p.7]).
+        InvariantViolationError: a non-positive start price, a negative end price or a negative
+            dividend (a missing quote is never a price, [G p.7]).
     """
-    if start_close_usd <= 0 or end_close_usd <= 0:
-        raise InvariantViolationError("a holding-period return needs strictly positive prices")
+    if start_close_usd <= 0:
+        raise InvariantViolationError(
+            "a holding-period return needs a strictly positive start price (a leg name passed the "
+            "$5 screen, D65); a usable 0 end close is a quote and is accepted"
+        )
+    if end_close_usd < 0:
+        raise InvariantViolationError(
+            "a close cannot be negative (a missing quote is never a price)"
+        )
     if dividends_usd < 0:
         raise InvariantViolationError("a cash dividend per share cannot be negative")
     return (end_close_usd + dividends_usd) / start_close_usd - 1
@@ -169,18 +184,24 @@ def recovery_return_decimal(
     """``(rho P_last + D)/P_start - 1`` of one D55 recovery scenario, exact.
 
     ``rho`` is a frozen fraction of the last valid close ([G p.8]: "alternative conservative
-    loss/recovery scenarios"); ``rho = 0`` is a total loss (a value, never a missing one).
+    loss/recovery scenarios"); ``rho = 0`` is a total loss (a value, never a missing one). A last
+    valid close of exactly 0 is a QUOTE (D65), so the three scenarios coincide at ``D/P_start - 1``
+    (they are published side by side as D55 requires; none is selected).
 
     Raises:
-        InvariantViolationError: a non-positive price, a negative dividend, or a ``rho`` outside
-            the closed interval [0, 1].
+        InvariantViolationError: a non-positive start price, a negative last close, a negative
+            dividend, or a ``rho`` outside the closed interval [0, 1].
     """
     if not Fraction(0) <= recovery_fraction <= Fraction(1):
         raise InvariantViolationError(
             f"a recovery fraction must be in [0, 1], got {recovery_fraction}"
         )
-    if last_valid_close_usd <= 0:
-        raise InvariantViolationError("a terminal recovery needs a strictly positive last close")
+    if start_close_usd <= 0:
+        raise InvariantViolationError("a recovery return needs a strictly positive start price")
+    if last_valid_close_usd < 0:
+        raise InvariantViolationError(
+            "a terminal recovery close cannot be negative; a usable 0 close is a quote (D65)"
+        )
     if dividends_before_usd < 0:
         raise InvariantViolationError("a cash dividend per share cannot be negative")
     return (recovery_fraction * last_valid_close_usd + dividends_before_usd) / start_close_usd - 1
@@ -205,9 +226,13 @@ class HoldingSeries:
     """The usable split-adjusted closes and the dividend events of one security, ascending.
 
     A quote is usable iff ``quote_status == 'ok'`` and ``Close`` is not null (the same rule as
-    ``runs.holding.BarIndex``; a Volume 0 bar is still a usable close, D64). Every float is
-    converted to the vendor's exact decimal before it is stored (D53). ``close_by_session`` is a
-    lookup cache and is never mutated by this module.
+    ``runs.holding.BarIndex``; a Volume 0 bar is still a usable close, D64). A usable close of
+    exactly 0 is a QUOTE (D65: "a usable Close 0.00 is a quote that fails the $5 screen"), i.e. the
+    vendor's 2-decimal rounding of a sub-cent price: it is kept, and a period ending on it is
+    valued by the ordinary formula (a catastrophic but genuine return, D104). A zero-OHLC row is a
+    MISSING quote in the world's own vocabulary and is skipped here. Every float is converted to
+    the vendor's exact decimal before it is stored (D53). ``close_by_session`` is a lookup cache
+    and is never mutated by this module.
     """
 
     close_by_session: Mapping[date, Fraction]
@@ -219,17 +244,18 @@ class HoldingSeries:
         """Build the series from one security's rows (any order; sorted here).
 
         Raises:
-            InvariantViolationError: a usable row with a non-positive close or a negative dividend.
+            InvariantViolationError: a usable row with a NEGATIVE close (not a rounding artifact;
+                a missing quote is never a price, [G p.7]) or a negative dividend.
         """
         closes: dict[date, Fraction] = {}
         dividends: dict[date, Fraction] = {}
         for day, close, _volume, dividend, status, _reason in rows:
             if status == _QUOTE_OK and close is not None:
                 value = exact_decimal_from_float(float(close))
-                if value <= 0:
+                if value < 0:
                     raise InvariantViolationError(
-                        f"{day}: a usable row carries a non-positive close ({value}); a missing "
-                        "quote is never a price ([G p.7])"
+                        f"{day}: a usable row carries a negative close ({value}); a missing quote "
+                        "is never a price and a usable 0.00 close is a quote (D65)"
                     )
                 closes[day] = value
             if dividend is not None:
