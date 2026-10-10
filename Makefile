@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts crypto-acquire crypto-audit crypto-baselines gate-b
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b
 
 check: lint format-check typecheck oracles test
 
@@ -98,6 +98,19 @@ wp8-universe:
 # RUNNER_ARGS="--version v1-..." pins a release.
 runner-counts:
 	uv run python -m aiquant.runs.counts_cli $(RUNNER_ARGS)
+
+# WP11 (stage 3): accounting factors (value / profitability / investment) on the exploratory panel.
+# Reads the newest common normalized release, the FROZEN calibration spec (D66: refused otherwise,
+# D97/U11-8 requires FROZEN_v2) and reports/wp8/universe_counts.json for the price-only context.
+# Writes reports/wp11/accounting_factors.{json,md} (committed aggregates): per June decision the
+# per-recipe counts, the exclusions by reason, the fraction excluded, the labelled publish-basis
+# counterfactual, the Value = UNRESOLVED refusal line with the D97 wording and the two sealed
+# [G p.11] result strings. NO return and NO performance number is computed ([G p.10]).
+# Run it twice: the printed SHA-256 of the report files must not change. WP11_ARGS=--allow-dirty
+# records '<sha>-dirty'; WP11_ARGS="--version v1-..." pins a release; WP11_ARGS="--years 2024,2025"
+# pins the June decisions.
+wp11-factors:
+	uv run python -m aiquant.runs.wp11 $(WP11_ARGS)
 
 # WP4: SimFin FREE-tier acquisition into data/raw (gitignored) and the registry at
 # data/registry.sqlite; writes reports/wp4/source_manifest.json and entitlement_audit.json.
