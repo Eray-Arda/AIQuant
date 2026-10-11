@@ -44,6 +44,7 @@ from aiquant.search.dsl.grammar import (
 )
 
 __all__ = [
+    "ARITHMETIC_SERIES_OPERATORS",
     "BAR_CLOSE_TIME_OF_DAY",
     "FIELDS",
     "NODE_TYPES",
@@ -113,6 +114,13 @@ class _PseudoType(StrEnum):
 TypeCode = NodeType | _PseudoType
 _LITERAL = _PseudoType.LITERAL
 _UNBOUND = _PseudoType.UNBOUND
+
+#: T6 operators whose value is an arithmetic transform of the operand series (delta is a
+#: subtraction, R5; trailing_mean an arithmetic mean, R6; trailing_sd a standard deviation, R7).
+#: Reading FR-1 (design doc section 3.2): T8's "a Boolean mask never participates in arithmetic"
+#: covers the binary arithmetic operators and these three, so a mask operand refuses; ``lag`` (a
+#: shift, R4) and ``clip`` (a clamp, no arithmetic) preserve the mask type of T6.
+ARITHMETIC_SERIES_OPERATORS: Final[tuple[str, ...]] = ("delta", "trailing_mean", "trailing_sd")
 
 
 def unit_dimension_of(code: TypeCode) -> UnitDimension | None:
@@ -730,7 +738,15 @@ def check_node(expr: Expr, context: TypeContext, state: TypeState) -> TypeCode:
         check_node(expr.args[0], context, state)
         return NodeType.DIMENSIONLESS_SCORE
     if name in ("lag", "delta", "trailing_mean", "trailing_sd", "clip"):
-        return check_node(expr.args[0], context, state)
+        operand = check_node(expr.args[0], context, state)
+        if operand is NodeType.BOOLEAN_MASK and name in ARITHMETIC_SERIES_OPERATORS:
+            raise _refusal_for(
+                RefusalCode.TYPE_INCOMPATIBLE_ADDITIVE,
+                f"{name} over a Boolean mask is arithmetic on a mask (T8, R5-R7); lag shifts a "
+                "mask and clip clamps it, an arithmetic transform has no type in the closed set",
+                expr.text,
+            )
+        return operand
     raise _refusal_for(
         RefusalCode.UNRESTRICTED_CODE_EXECUTION,
         f"{expr.name!r} is not a frozen operator ([G p.27])",

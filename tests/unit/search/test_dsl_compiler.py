@@ -22,8 +22,11 @@ from aiquant.search.dsl import (
     DslRefusalError,
     Refusal,
     RefusalCode,
+    UncompiledExpressionError,
+    accept_for_evaluation,
     compile_source,
     load_limits,
+    parse_expression,
     try_compile_source,
 )
 
@@ -221,6 +224,79 @@ def test_required_history_windows_follow_the_field_table_and_the_windows(limits:
     assert mean_node.required_history_window_days == 3
 
 
+def test_fr1_a_lag_over_a_mask_declares_the_earlier_decision_instant(limits: DslLimits) -> None:
+    """Reading FR-1: ``lag(eligible, n)`` reads the membership row of t-n and its window says so.
+
+    The membership ledger is the one field observable at the decision instant (fixture 06/PB2); a
+    lag over it must not claim "the decision instant itself" for a row that was read n decisions
+    earlier (the review's finding 5; PD31's purge audit and C3's region reads consume this window).
+    """
+    program = try_compile_source("score: lag(eligible, 2)", limits=limits)
+    assert isinstance(program, CompiledProgram)
+    node = program.node("lag(eligible, 2)")
+    assert node is not None
+    assert str(node.node_type) == "boolean_mask"
+    assert "earlier decision instant" in node.available_at
+    assert "strictly before the current decision instant" in node.available_at
+    assert "2 decisions back" in node.available_at
+    assert node.exact_time_window == (
+        "the membership row at the decision instant 2 decisions back (t-2)"
+    )
+
+    one = try_compile_source("score: lag(eligible, 1)", limits=limits)
+    assert isinstance(one, CompiledProgram)
+    one_node = one.node("lag(eligible, 1)")
+    assert one_node is not None
+    assert "1 decision back" in one_node.available_at
+    assert one_node.exact_time_window == (
+        "the membership row at the decision instant 1 decision back (t-1)"
+    )
+
+    mixed = try_compile_source("score: AND(eligible, lag(eligible, 2))", limits=limits)
+    assert isinstance(mixed, CompiledProgram)
+    mixed_node = mixed.node(mixed.dependency_graph.roots[0])
+    assert mixed_node is not None
+    assert mixed_node.exact_time_window == (
+        "the membership rows at t, t-2 (t is the current decision instant)"
+    )
+
+    plain = try_compile_source("mask: eligible", limits=limits)
+    assert isinstance(plain, CompiledProgram)
+    plain_node = plain.node("eligible")
+    assert plain_node is not None
+    assert plain_node.available_at == "the decision instant itself"
+    assert plain_node.exact_time_window.startswith("the decision instant itself")
+
+
+def test_fr1_a_mask_never_participates_in_an_arithmetic_series(limits: DslLimits) -> None:
+    """T8, reading FR-1: a mask operand refuses the arithmetic-valued series operators.
+
+    ``delta`` is a subtraction (R5), ``trailing_mean`` an arithmetic mean (R6) and ``trailing_sd``
+    a standard deviation (R7), so each end-of-chain type would be a lie over a mask; ``lag`` (a
+    shift, R4) and ``clip`` (a clamp) preserve T6's mask type. The binary arithmetic operators are
+    the fixture's own T8 instances (fixture 05 TP05/TP10/TP14/TP17/TP19).
+    """
+    for source in (
+        "score: delta(eligible, days=1)",
+        "score: trailing_mean(eligible, days=3)",
+        "score: trailing_sd(eligible, days=3)",
+    ):
+        refusal = try_compile_source(source, limits=limits)
+        assert isinstance(refusal, Refusal)
+        assert refusal.code is RefusalCode.TYPE_INCOMPATIBLE_ADDITIVE
+        assert refusal.refused_at.value == "type_check"
+    for source in ("score: eligible + eligible", "score: eligible * 2", "score: eligible - ret_1d"):
+        refusal = try_compile_source(source, limits=limits)
+        assert isinstance(refusal, Refusal)
+        assert refusal.code is RefusalCode.TYPE_INCOMPATIBLE_ADDITIVE
+    for source in ("score: lag(eligible, 2)", "score: clip(eligible, -1, 1)"):
+        program = try_compile_source(source, limits=limits)
+        assert isinstance(program, CompiledProgram)
+        node = program.node(program.dependency_graph.roots[0])
+        assert node is not None
+        assert str(node.node_type) == "boolean_mask"
+
+
 def test_feature_cache_keys_are_versioned_and_shared(limits: DslLimits) -> None:
     """Keys version the operator set, the universe, the history and the spec ([G p.7]).
 
@@ -252,6 +328,47 @@ def test_two_compilations_are_byte_identical(limits: DslLimits) -> None:
     assert first == second
     assert first.nodes == second.nodes
     assert first.validation_report.as_dict() == second.validation_report.as_dict()
+
+
+def test_r4_the_lag_spellings_are_one_canonical_identity(limits: DslLimits) -> None:
+    """R4/reading FR-2: ``lag(x, 1)`` and ``lag(x, n=1)`` compile to one canonical identity.
+
+    The canonical hash is the trial's dedup key [G p.26]; two spellings of R4's shift must not
+    consume two trial ids or two unique evaluations.
+    """
+    positional = compile_source("score: lag(close, 1)", limits=limits)
+    keyword = compile_source("score: lag(close, n=1)", limits=limits)
+    assert positional.canonical_text == keyword.canonical_text == "score: lag(close, 1)"
+    assert positional.canonical_hash == keyword.canonical_hash
+    assert positional.nodes == keyword.nodes
+    assert positional.dependency_graph == keyword.dependency_graph
+    assert positional.validation_report.as_dict() == keyword.validation_report.as_dict()
+
+
+def test_cr3_product_and_associativity_spellings_compile_identically(limits: DslLimits) -> None:
+    """CR3's ratified extension: a product's operands sort, associativity is flattened.
+
+    ``*`` is normalized with ``+``/``AND``/``OR`` ([G p.26] "normalize commutative operations where
+    safe"; exact arithmetic makes it safe), so source spellings that differ only in operand order or
+    parentheses are one compiled object -- text, hash, nodes, graph and report included.
+    """
+    pairs = (
+        ("score: ret_1d * 2", "score: 2 * ret_1d"),
+        ("score: (ret_1d + ret_5d) + ret_21d", "score: ret_1d + (ret_5d + ret_21d)"),
+        ("score: close * (3 - 1)", "score: 2 * close"),
+        (
+            "mask: (eligible AND ret_1d > 0) AND quote_volume > 1500",
+            "mask: eligible AND (ret_1d > 0 AND quote_volume > 1500)",
+        ),
+    )
+    for first_source, second_source in pairs:
+        first = compile_source(first_source, limits=limits)
+        second = compile_source(second_source, limits=limits)
+        assert first.canonical_text == second.canonical_text, (first_source, second_source)
+        assert first.canonical_hash == second.canonical_hash, (first_source, second_source)
+        assert first.nodes == second.nodes, (first_source, second_source)
+        assert first.dependency_graph == second.dependency_graph, (first_source, second_source)
+        assert first.validation_report.as_dict() == second.validation_report.as_dict()
 
 
 def test_try_compile_returns_the_refusal_envelope(limits: DslLimits) -> None:
@@ -306,8 +423,23 @@ def test_specification_unit_rule_applies_to_block_lines_only(limits: DslLimits) 
 
 
 def test_the_evaluator_interface_is_the_compiled_object(limits: DslLimits) -> None:
-    """The compiled object exposes the expressions, nodes and keys an evaluator consumes."""
+    """The evaluator accepts only the compiled object; a raw string or AST is refused, typed.
+
+    [G p.27]: "The evaluator accepts only this compiled object and the frozen portfolio
+    specification." The acceptance guard is :func:`accept_for_evaluation`: it passes a
+    :class:`CompiledProgram` through and refuses everything else with the stable code
+    ``UNCOMPILED_EXPRESSION`` (the reference library's ``evaluate`` is the internal exact-rational
+    engine over a parsed tree, not the evaluator entry point -- reading FR-4, design doc 3.2).
+    """
     program = compile_source(EXAMPLE, limits=limits)
+    assert accept_for_evaluation(program) is program
+    for candidate in ("score: close", parse_expression("close"), {"score": "close"}, None, 7):
+        with pytest.raises(UncompiledExpressionError) as caught:
+            accept_for_evaluation(candidate)
+        assert caught.value.code == "UNCOMPILED_EXPRESSION"
+        assert caught.value.candidate_type == type(candidate).__name__
+        assert str(caught.value).startswith("UNCOMPILED_EXPRESSION:")
+
     score = program.expression("score")
     assert score is not None
     assert score.name == "rank"
@@ -333,6 +465,7 @@ def test_the_evaluator_interface_is_the_compiled_object(limits: DslLimits) -> No
     assert not fragment.is_strategy_block
     assert fragment.block is None
     assert fragment.expression("fragment") is not None
+    assert accept_for_evaluation(fragment) is fragment
 
 
 def test_a_block_without_a_strategy_key_is_still_a_block(limits: DslLimits) -> None:

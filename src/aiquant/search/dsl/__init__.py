@@ -28,6 +28,7 @@ from aiquant.search.dsl.canonical import (
     canonical_lines,
     canonical_text,
     fold_literals,
+    normalise_expression,
 )
 from aiquant.search.dsl.compiler import (
     COMPILER_VERSION,
@@ -39,6 +40,7 @@ from aiquant.search.dsl.compiler import (
     TypedNode,
     ValidationReport,
     WindowUse,
+    accept_for_evaluation,
     compile_source,
     try_compile_source,
 )
@@ -52,6 +54,7 @@ from aiquant.search.dsl.errors import (
     Refusal,
     RefusalCode,
     RefusalStage,
+    UncompiledExpressionError,
 )
 from aiquant.search.dsl.grammar import (
     BLOCK_KEYS,
@@ -77,6 +80,7 @@ from aiquant.search.dsl.library import (
 )
 from aiquant.search.dsl.limits import DslLimits, load_limits
 from aiquant.search.dsl.types import (
+    ARITHMETIC_SERIES_OPERATORS,
     FIELDS,
     NODE_TYPES,
     Availability,
@@ -94,6 +98,7 @@ from aiquant.search.dsl.types import (
 )
 
 __all__ = [
+    "ARITHMETIC_SERIES_OPERATORS",
     "BLOCK_KEYS",
     "COMPILER_VERSION",
     "FIELDS",
@@ -129,9 +134,11 @@ __all__ = [
     "Token",
     "TokenKind",
     "TypedNode",
+    "UncompiledExpressionError",
     "UnitDimension",
     "ValidationReport",
     "WindowUse",
+    "accept_for_evaluation",
     "canonical_expression",
     "canonical_hash",
     "canonical_lines",
@@ -146,6 +153,7 @@ __all__ = [
     "last_settlement_before",
     "load_limits",
     "newest_input_instant",
+    "normalise_expression",
     "parse_expression",
     "parse_unit",
     "refuse_non_strict",

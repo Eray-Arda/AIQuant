@@ -205,7 +205,14 @@ def _shift(expr: Expr) -> int:
 
 
 def evaluate(expr: Expr, panel: Panel, decision_index: int, asset_index: int) -> Value:
-    """Evaluate one expression for one (decision, asset) cell.
+    """Evaluate one parsed expression for one (decision, asset) cell.
+
+    Internal-only path (reading FR-4, ``specs/c2_design.md`` section 3.2): this is the reference
+    library's exact-rational engine over a **parsed** tree -- it re-derives the fixture arrays and
+    serves the library's own tests. It is **not** the evaluator interface: [G p.27]'s evaluator
+    accepts only the compiled object, so C3's entry point calls
+    :func:`~aiquant.search.dsl.compiler.accept_for_evaluation` first (a raw string or AST is refused
+    there with the stable code ``UNCOMPILED_EXPRESSION``).
 
     Raises:
         ValueError: the panel does not declare a referenced field (the compiler guarantees the

@@ -28,6 +28,7 @@ __all__ = [
     "Refusal",
     "RefusalCode",
     "RefusalStage",
+    "UncompiledExpressionError",
     "refusal_class",
 ]
 
@@ -132,6 +133,25 @@ class DslRefusalError(DslError):
             f"{refusal.code} at {refusal.refused_at}: {refusal.detail} (node {refusal.node!r})"
         )
         self.refusal = refusal
+
+
+class UncompiledExpressionError(DslError):
+    """The evaluator was handed something that is not a compiled object ([G p.27]).
+
+    "The evaluator accepts only this compiled object and the frozen portfolio specification": a raw
+    string, a parsed AST (:class:`~aiquant.search.dsl.grammar.Expr`) or any other object is refused
+    with the stable :attr:`code`. This is an API-contract code, **not** a DSL refusal code -- the
+    closed 18-code list of fixture SCHEMA section 5 governs compilation refusals only.
+    """
+
+    code: Final = "UNCOMPILED_EXPRESSION"
+
+    def __init__(self, candidate: object) -> None:
+        super().__init__(
+            f"{self.code}: the evaluator accepts only a CompiledProgram ([G p.27]), got "
+            f"{type(candidate).__name__}; compile the source first"
+        )
+        self.candidate_type = type(candidate).__name__
 
 
 class MissingReason(StrEnum):

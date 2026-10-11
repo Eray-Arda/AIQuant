@@ -28,7 +28,7 @@ from typing import Final
 from aiquant.search.dsl.canonical import (
     canonical_hash,
     canonical_text,
-    fold_literals,
+    normalise_expression,
     render_expression,
 )
 from aiquant.search.dsl.errors import (
@@ -36,6 +36,7 @@ from aiquant.search.dsl.errors import (
     Refusal,
     RefusalCode,
     RefusalStage,
+    UncompiledExpressionError,
 )
 from aiquant.search.dsl.grammar import (
     BLOCK_KEYS,
@@ -51,6 +52,7 @@ from aiquant.search.dsl.grammar import (
 )
 from aiquant.search.dsl.limits import DslLimits
 from aiquant.search.dsl.types import (
+    AvailabilityKind,
     NodeType,
     TypeContext,
     TypeState,
@@ -75,6 +77,7 @@ __all__ = [
     "TypedNode",
     "ValidationReport",
     "WindowUse",
+    "accept_for_evaluation",
     "compile_source",
     "try_compile_source",
 ]
@@ -367,7 +370,7 @@ class CompiledProgram:
     limits: DslLimits
 
     def expression(self, key: str) -> Expr | None:
-        """The folded expression for a block key (``score``/``mask``) or ``fragment``."""
+        """The normalised expression for a block key (``score``/``mask``) or ``fragment``."""
         for name, expr in self.expressions:
             if name == key:
                 return expr
@@ -413,7 +416,7 @@ def _operand_children(expr: Expr) -> tuple[Expr, ...]:
 
 
 def _paths(expr: Expr, prefix: tuple[_PathStep, ...] = ()) -> tuple[tuple[_PathStep, ...], ...]:
-    """Every root-to-leaf path of a folded expression (R18/R19 breakdown)."""
+    """Every root-to-leaf path of a normalised expression (R18/R19 breakdown)."""
     step = _step_of(expr)
     children = _operand_children(expr)
     if not children:
@@ -495,6 +498,28 @@ def _resolved_universe(expr: Expr) -> str | None:
     return universe.name
 
 
+def _membership_shifts(expr: Expr) -> tuple[int, ...]:
+    """The decisions, relative to the decision instant, at which this node reads membership rows.
+
+    The ``universe_member`` ledger is the one field observable **at** the decision instant (PB2,
+    fixture 06); a ``lag`` over it reads the row of an earlier decision (R4, reading FR-1 in
+    ``specs/c2_design.md`` section 3.2), so the node's true availability window is that earlier
+    instant plus the field's own rule. Every other operator of a pure-mask subtree (``NOT``,
+    ``clip``, ``AND``, ``OR``, a bare reference) reads at the decision instant itself.
+    """
+    if expr.kind is ExprKind.REFERENCE:
+        spec = field_spec(expr.name)
+        if spec is not None and spec.availability_kind is AvailabilityKind.MEMBERSHIP_AT_DECISION:
+            return (0,)
+        return ()
+    shifts: set[int] = set()
+    for child in _operand_children(expr):
+        shifts.update(_membership_shifts(child))
+    if resolve_alias(expr.name) == "lag" and shifts:
+        return tuple(sorted(shift + lag_shift(expr) for shift in shifts))
+    return tuple(sorted(shifts))
+
+
 def _node_availability(expr: Expr) -> tuple[str, str, str | None]:
     """``(available_at rule, exact time window, source table)`` of a node.
 
@@ -536,7 +561,26 @@ def _node_availability(expr: Expr) -> tuple[str, str, str | None]:
         )
     spec = specs[0]
     if spec.node_type is NodeType.BOOLEAN_MASK:
-        return (spec.available_at, "the decision instant itself", table)
+        shifts = _membership_shifts(expr)
+        if shifts == (0,):
+            return (spec.available_at, "the decision instant itself", table)
+        if len(shifts) == 1:
+            shift = shifts[0]
+            unit = "decision" if shift == 1 else "decisions"
+            return (
+                "the membership row at an earlier decision instant (the field's own rule applies "
+                f"there: available at that instant, strictly before the current decision instant; "
+                f"{shift} {unit} back)",
+                f"the membership row at the decision instant {shift} {unit} back (t-{shift})",
+                table,
+            )
+        shifts_text = ", ".join("t" if shift == 0 else f"t-{shift}" for shift in shifts)
+        return (
+            "the membership rows at the decision instants read (the row at t is available at t; "
+            "earlier rows strictly before it)",
+            f"the membership rows at {shifts_text} (t is the current decision instant)",
+            table,
+        )
     days = _required_history_days(expr)
     if spec.availability_kind.value.startswith("bar_close"):
         return (
@@ -798,7 +842,7 @@ def _check_universe(roots: tuple[tuple[str, Expr], ...], *, is_block: bool, unit
 
 
 def _walk(expr: Expr) -> tuple[Expr, ...]:
-    """Every node of a folded expression in canonical pre-order."""
+    """Every node of a normalised expression in canonical pre-order."""
     found: list[Expr] = [expr]
     for child in expr.args:
         found.extend(_walk(child))
@@ -915,21 +959,23 @@ def compile_source(text: str, *, limits: DslLimits) -> CompiledProgram:
     """
     unit: ParsedUnit = parse_unit(text)
     roots = unit.expressions
-    folded: tuple[tuple[str, Expr], ...] = tuple((key, fold_literals(expr)) for key, expr in roots)
-    parameter_names = sorted({name for _, expr in folded for name in parameter_symbols(expr)})
-    _check_depth(folded, limits, text)
-    _check_windows(folded, limits, text)
+    normalised: tuple[tuple[str, Expr], ...] = tuple(
+        (key, normalise_expression(expr)) for key, expr in roots
+    )
+    parameter_names = sorted({name for _, expr in normalised for name in parameter_symbols(expr)})
+    _check_depth(normalised, limits, text)
+    _check_windows(normalised, limits, text)
     _check_parameter_count(tuple(parameter_names), limits, text)
-    _check_universe(folded, is_block=unit.is_block, unit_text=text)
+    _check_universe(normalised, is_block=unit.is_block, unit_text=text)
     context = TypeContext(is_strategy_block=unit.is_block)
-    parameters = declared_parameters(tuple(expr for _, expr in folded), context)
+    parameters = declared_parameters(tuple(expr for _, expr in normalised), context)
 
     canonical = canonical_text(unit)
     digest = canonical_hash(canonical)
 
-    node_types = _node_types_from(folded, parameters, is_strategy_block=unit.is_block)
+    node_types = _node_types_from(normalised, parameters, is_strategy_block=unit.is_block)
     universes: dict[str, str | None] = {}
-    for _, expr in folded:
+    for _, expr in normalised:
         for node in _walk(expr):
             if node.kind is ExprKind.CALL and resolve_alias(node.name) in ("rank", "zscore"):
                 universes.setdefault(
@@ -937,14 +983,14 @@ def compile_source(text: str, *, limits: DslLimits) -> CompiledProgram:
                     _declared_universe(node) or (ELIGIBLE_UNIVERSE if unit.is_block else None),
                 )
     graph = _build_graph(
-        folded,
+        normalised,
         types=node_types,
         universe_of=universes,
         is_block=unit.is_block,
         limits=limits,
     )
-    depth_value, depth_path, depth_paths = _max_depth(folded)
-    lookback_value, lookback_path, lookback_paths = _max_lookback(folded)
+    depth_value, depth_path, depth_paths = _max_depth(normalised)
+    lookback_value, lookback_path, lookback_paths = _max_lookback(normalised)
     execution = unit.declaration("execution")
     delay_hours = (
         EXECUTION_DELAY_HOURS
@@ -981,10 +1027,10 @@ def compile_source(text: str, *, limits: DslLimits) -> CompiledProgram:
             ),
             verdict=f"accepted ({len(parameters)} <= {limits.tunable_parameters_max})",
         ),
-        windows_used=_window_uses(folded, limits),
+        windows_used=_window_uses(normalised, limits),
         fields_resolved=_field_resolutions(graph),
-        cross_sectional_resolution=_cross_sectional(folded, is_block=unit.is_block),
-        identifier_notes=_identifier_notes(folded, parameters),
+        cross_sectional_resolution=_cross_sectional(normalised, is_block=unit.is_block),
+        identifier_notes=_identifier_notes(normalised, parameters),
         verdict="ACCEPTED",
     )
     return CompiledProgram(
@@ -993,7 +1039,7 @@ def compile_source(text: str, *, limits: DslLimits) -> CompiledProgram:
         canonical_hash=digest,
         is_strategy_block=unit.is_block,
         block=_strategy_block(unit) if unit.is_block else None,
-        expressions=folded,
+        expressions=normalised,
         nodes=graph.nodes,
         dependency_graph=graph,
         max_lookback_days=lookback_value,
@@ -1011,6 +1057,21 @@ def try_compile_source(text: str, *, limits: DslLimits) -> CompiledProgram | Ref
         return compile_source(text, limits=limits)
     except DslRefusalError as exc:
         return exc.refusal
+
+
+def accept_for_evaluation(candidate: object) -> CompiledProgram:
+    """The evaluator's acceptance clause [G p.27]: only a compiled object may be evaluated.
+
+    Returns ``candidate`` unchanged when it is a :class:`CompiledProgram`; anything else -- a raw
+    source string, a parsed AST (:class:`~aiquant.search.dsl.grammar.Expr`) or another object --
+    raises :class:`UncompiledExpressionError` carrying the stable code ``UNCOMPILED_EXPRESSION``.
+    C3 calls this at its entry point; the reference library's expression evaluator
+    (:func:`~aiquant.search.dsl.library.evaluate`) is a separate, documented internal path over an
+    already-compiled tree (reading FR-4, ``specs/c2_design.md`` section 3.2).
+    """
+    if not isinstance(candidate, CompiledProgram):
+        raise UncompiledExpressionError(candidate)
+    return candidate
 
 
 def _declared_universe(expr: Expr) -> str | None:
