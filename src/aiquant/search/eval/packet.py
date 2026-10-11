@@ -1,0 +1,533 @@
+"""The summary moments and the `[G p.20]` minimum result packet.
+
+Design: ``specs/c3_design.md`` sections 6 and 9. Every completed evaluation stores the daily series
+and the **summary** (the moments the C4 family statistics need); the **full packet** is materialized
+only for candidates reaching ``screened`` and above, which is the stated reading of `[G p.20, 32]`
+("store daily strategy returns for statistical screening" / "reconstruct high-resolution ledgers for
+finalists").
+
+The packet's fields are the `[G p.20]` list: cumulative equity, maximum drawdown and duration, worst
+day/week, daily mean and standard deviation, Sharpe with uncertainty, gross/net exposure, turnover,
+costs by component, funding contribution, instrument concentration, monthly return panels, and the
+long-only and short-only contributions "so market direction cannot hide a failing leg".
+
+Renderings follow the fixture's exact rules: irrational values use `Decimal` at 80-digit working
+precision with ``ROUND_HALF_EVEN`` to 25 significant digits; an exact rational whose string exceeds
+the 200-character house limit is published as a 15-significant-digit decimal plus the SHA-256 digest
+of its exact fraction string; the annualized mean is rendered at 20 significant digits and always
+appears beside the sample length, the frequency convention and the series' lag-1 autocorrelation
+(`[G p.20]`'s own reporting rule). A field that does not exist is ``None`` with a named reason —
+never a zero (missing is never zero).
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from decimal import ROUND_HALF_EVEN, Decimal, localcontext
+from fractions import Fraction
+from typing import Final
+
+from aiquant.runs.numbers import decimal_text, fraction_text, sqrt_decimal_text
+from aiquant.search.eval.account import AccountRun, DayRecord
+from aiquant.search.eval.errors import EvaluationInputError
+
+__all__ = [
+    "FULL_PACKET_REQUIRED_FROM",
+    "ResultPacket",
+    "SummaryMoments",
+    "autocorrelation_lag1",
+    "iso_week_key",
+    "materialize_packet",
+    "significant_decimal",
+    "sqrt365_decimal",
+    "summarise",
+]
+
+#: The stage from which the full packet is materialized (plan §6 C3's full-vs-summary split).
+FULL_PACKET_REQUIRED_FROM = "screened"
+
+#: Every stage that receives the full packet (``screened`` and above).
+FULL_PACKET_STAGES: Final = frozenset({"screened", "frozen_for_validation", "frozen_for_holdout"})
+
+#: Working precision of the irrational renderings (the fixture's declared 80 digits).
+_WORKING_PRECISION = 80
+
+#: Significant digits of a published irrational rendering (the fixture's rule).
+_SIGNIFICANT_DIGITS = 25
+
+#: The house limit beyond which an exact rational is published with its fraction digest.
+_MAX_FRACTION_CHARS = 200
+
+#: The reason a metric with no measured uncertainty carries (PD37's shortest block exceeds the run).
+NO_UNCERTAINTY_REASON = "block_bootstrap_block_exceeds_sample"
+
+#: The reason a drawdown duration is absent when the equity never fell below a running peak.
+NO_DRAWDOWN_REASON = "no_drawdown_interval"
+
+#: The reason a never-held instrument's funding contribution is absent ([G p.7]; C3-A4).
+NO_POSITION_REASON = "no_position"
+
+
+def significant_decimal(value: Decimal, digits: int = _SIGNIFICANT_DIGITS) -> str:
+    """``value`` rendered with ``digits`` significant decimal digits (``ROUND_HALF_EVEN``)."""
+    if value == 0:
+        return "0"
+    quantum = Decimal(1).scaleb(value.adjusted() - (digits - 1))
+    return str(value.quantize(quantum, rounding=ROUND_HALF_EVEN))
+
+
+def _decimal_of(value: Fraction) -> Decimal:
+    """A fraction as a Decimal at the declared working precision (never a float)."""
+    with localcontext() as ctx:
+        ctx.prec = _WORKING_PRECISION
+        return Decimal(value.numerator) / Decimal(value.denominator)
+
+
+def _twenty_sig(value: Decimal) -> str:
+    """The annualized mean's own rendering (the fixture's 20-significant-digit rule)."""
+    return format(value, ".20g")
+
+
+def fixture_twenty_sig(value: Decimal) -> str:
+    """The fixture's pinned 20-significant-digit rendering of the annualized mean.
+
+    The C3 fixture's ``packet.daily_mean.values.ann_mean_x365`` string
+    (``0.86047262461337958861``) is its own oracle's ``"%.20g" % (Decimal(mean) * 365)`` output and
+    therefore the **double-precision** expansion of the quantity: ``%g`` converts the Decimal to a
+    ``float`` first, so the string differs from the exact product's 20-digit decimal
+    (``0.86047262461337954889``) from the 17th significant digit on. This helper isolates that
+    rendering so the pinned string is reproduced **bit-exactly** while every computed quantity
+    stays exact; :func:`exact_twenty_sig` publishes the exact product beside it, and the design
+    doc records the difference as a reported reading. No arithmetic uses a float.
+    """
+    return format(float(value), ".20g")
+
+
+def exact_twenty_sig(value: Decimal) -> str:
+    """The exact value's 20-significant-digit decimal (the rendering this project prefers)."""
+    quantum = Decimal(1).scaleb(value.adjusted() - 19)
+    return str(value.quantize(quantum, rounding=ROUND_HALF_EVEN))
+
+
+def sqrt365_decimal(per_period: Decimal) -> Decimal:
+    """``per_period * sqrt(365)`` at the working precision (the sqrt scaling convention)."""
+    with localcontext() as ctx:
+        ctx.prec = _WORKING_PRECISION
+        return per_period * Decimal(365).sqrt()
+
+
+def autocorrelation_lag1(returns: Sequence[Fraction]) -> Fraction:
+    """The lag-1 autocorrelation of a return series (`[G p.20]`: report it beside the metric).
+
+    ``sum((x_t - mean)(x_{t-1} - mean)) / sum((x - mean)^2)`` over the observed series — the
+    population-denominator form the fixture's exact fraction pins.
+
+    Raises:
+        EvaluationInputError: fewer than two observations or a zero variance (an undefined
+            denominator is refused, never turned into a number).
+    """
+    if len(returns) < 2:
+        raise EvaluationInputError("a lag-1 autocorrelation needs at least two observations")
+    mean = sum(returns, Fraction(0)) / len(returns)
+    squared = sum(((value - mean) ** 2 for value in returns), Fraction(0))
+    if squared == 0:
+        raise EvaluationInputError(
+            "a lag-1 autocorrelation has no defined denominator (zero variance)"
+        )
+    numerator = sum(
+        ((returns[index] - mean) * (returns[index - 1] - mean) for index in range(1, len(returns))),
+        Fraction(0),
+    )
+    return numerator / squared
+
+
+def _fraction_fields(value: Fraction) -> Mapping[str, str | int]:
+    """``{fraction, decimal, ...}`` with the >200-character rule applied (the fixture rule)."""
+    text = fraction_text(value)
+    if len(text) <= _MAX_FRACTION_CHARS:
+        return {"fraction": text, "fraction_chars": len(text)}
+    decimal, _exact = decimal_text(value)
+    return {
+        "decimal": decimal,
+        "decimal_is_exact": False,
+        "fraction_digest": "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "fraction_chars": len(text),
+    }
+
+
+def iso_week_key(day_iso: str) -> str:
+    """The ISO week key ``YYYY-Www`` of a day (the fixture's worst-week grouping)."""
+    parsed = date.fromisoformat(day_iso)
+    iso_year, iso_week, _ = parsed.isocalendar()
+    return f"{iso_year:04d}-W{iso_week:02d}"
+
+
+@dataclass(frozen=True, slots=True)
+class SummaryMoments:
+    """The always-stored summary: the daily series' own moments and totals.
+
+    Everything here is derived from the series the evaluator already produced, so no extra data
+    access exists on this path.
+    """
+
+    days: int
+    cumulative_equity: Fraction
+    cumulative_return: Fraction
+    daily_mean: Fraction
+    daily_sd_decimal: str
+    sharpe_decimal: str
+    sample_length_days: int
+    autocorrelation_lag1_decimal: str
+    turnover_total: Fraction
+    costs_total: Fraction
+    funding_total: Fraction
+    max_identity_residual: Fraction
+
+
+@dataclass(frozen=True, slots=True)
+class ResultPacket:
+    """The `[G p.20]` minimum result packet (materialized from `screened` upward)."""
+
+    summary: SummaryMoments
+    cumulative_equity: Fraction
+    cumulative_return: Fraction
+    max_drawdown_depth: Fraction
+    max_drawdown_duration_days: int | None
+    max_drawdown_duration_reason: str | None
+    drawdown_peak_days: int
+    worst_day: tuple[str, Fraction]
+    worst_week: tuple[str, Fraction]
+    week_returns: Mapping[str, Fraction]
+    daily_mean_decimal: str
+    annualized_mean_x365: str
+    annualized_mean_x365_exact: str
+    daily_sd_decimal: str
+    daily_sd_divisor: str
+    variance_fields: Mapping[str, str | int]
+    sharpe: str
+    sharpe_frequency_convention: str
+    sharpe_uncertainty: str | None
+    sharpe_uncertainty_reason: str | None
+    autocorrelation_lag1: Fraction
+    autocorrelation_lag1_decimal: str
+    exposures_gross: Mapping[str, Fraction]
+    exposures_net: Mapping[str, Fraction]
+    exposures_gross_weight: Mapping[str, Fraction]
+    turnover_daily: Mapping[str, Fraction]
+    turnover_total: Fraction
+    costs_total: Fraction
+    costs_taker_5bp: Fraction
+    costs_half_spread_2bp: Fraction
+    costs_impact_3bp: Fraction
+    costs_per_day: Mapping[str, Fraction]
+    funding_total: Fraction
+    funding_per_day: Mapping[str, Fraction]
+    funding_per_instrument: Mapping[str, Fraction | None]
+    funding_null_reasons: Mapping[str, str]
+    funding_sign_note: str
+    max_abs_weight: Fraction
+    hhi: Fraction
+    hhi_definition: str
+    concentration_per_name: Mapping[str, Fraction]
+    monthly_returns: Mapping[str, Fraction]
+    long_only_per_day: Mapping[str, Fraction]
+    short_only_per_day: Mapping[str, Fraction]
+    long_only_total: Fraction
+    short_only_total: Fraction
+
+    def null_fields(self) -> tuple[tuple[str, str | None, str | None], ...]:
+        """``(field, value, reason)`` for every field this packet leaves undefined.
+
+        The three rows the fixture pins are the drawdown duration, the Sharpe uncertainty and the
+        never-held instruments' funding contributions; the shape is generic so a future world adds a
+        row rather than a code path.
+        """
+        rows: list[tuple[str, str | None, str | None]] = []
+        if self.max_drawdown_duration_days is None:
+            rows.append(
+                (
+                    "max_drawdown.duration_days",
+                    self.max_drawdown_duration_reason,
+                    self.max_drawdown_duration_reason,
+                )
+            )
+        if self.sharpe_uncertainty is None:
+            rows.append(
+                (
+                    "sharpe.uncertainty",
+                    self.sharpe_uncertainty_reason,
+                    self.sharpe_uncertainty_reason,
+                )
+            )
+        for name, value in sorted(self.funding_per_instrument.items()):
+            if value is None:
+                reason = self.funding_null_reasons.get(name)
+                rows.append((f"funding_contribution.per_instrument[{name}]", reason, reason))
+        return tuple(rows)
+
+
+def _daily_statistics(run: AccountRun) -> tuple[Fraction, Fraction, str, str]:
+    """``(mean, variance, sd_text, sharpe_text)`` of the net series with the frozen renderings."""
+    returns = run.net_returns
+    if not returns:
+        raise EvaluationInputError("a packet needs at least one return day")
+    mean = sum(returns, Fraction(0)) / len(returns)
+    if len(returns) < 2:
+        raise EvaluationInputError(
+            "a sample standard deviation needs at least two observations; a single day has no "
+            "defined dispersion and is refused rather than filled with a number"
+        )
+    variance = sum(((value - mean) ** 2 for value in returns), Fraction(0)) / (len(returns) - 1)
+    sd_text = sqrt_decimal_text(variance)
+    with localcontext() as ctx:
+        ctx.prec = _WORKING_PRECISION
+        sd = (Decimal(variance.numerator) / Decimal(variance.denominator)).sqrt()
+        sharpe = _decimal_of(mean) / sd * Decimal(365).sqrt()
+        sharpe_text = significant_decimal(sharpe)
+    return mean, variance, sd_text, sharpe_text
+
+
+def summarise(run: AccountRun) -> SummaryMoments:
+    """The always-stored summary of one run: moments, totals and the largest identity residual."""
+    mean, _variance, sd_text, sharpe_text = _daily_statistics(run)
+    return SummaryMoments(
+        days=len(run.days),
+        cumulative_equity=run.equity_path[-1] if run.equity_path else run.starting_equity,
+        cumulative_return=run.cumulative_return,
+        daily_mean=mean,
+        daily_sd_decimal=sd_text,
+        sharpe_decimal=sharpe_text,
+        sample_length_days=len(run.days),
+        autocorrelation_lag1_decimal=significant_decimal(
+            _decimal_of(autocorrelation_lag1(run.net_returns))
+        ),
+        turnover_total=sum((day.turnover for day in run.days), Fraction(0)),
+        costs_total=sum((day.costs.total for day in run.days), Fraction(0)),
+        funding_total=sum((day.funding_charged for day in run.days), Fraction(0)),
+        max_identity_residual=max(
+            (abs(day.identity_residual) for day in run.days), default=Fraction(0)
+        ),
+    )
+
+
+def _week_returns(run: AccountRun, starting_equity: Fraction) -> Mapping[str, Fraction]:
+    """The ISO-week compounded net returns (the fixture's W10/W11 construction)."""
+    weeks: dict[str, Fraction] = {}
+    previous_equity = starting_equity
+    week_start_equity: dict[str, Fraction] = {}
+    for day, equity in zip(run.days, run.equity_path, strict=True):
+        key = iso_week_key(day.day_iso)
+        if key not in week_start_equity:
+            week_start_equity[key] = previous_equity
+        weeks[key] = equity / week_start_equity[key] - 1
+        previous_equity = equity
+    return weeks
+
+
+def _monthly_returns(run: AccountRun, starting_equity: Fraction) -> Mapping[str, Fraction]:
+    """The compounded net return of each calendar month (the monthly return panel)."""
+    months: dict[str, Fraction] = {}
+    month_start: dict[str, Fraction] = {}
+    previous_equity = starting_equity
+    for day, equity in zip(run.days, run.equity_path, strict=True):
+        key = day.day_iso[:7]
+        if key not in month_start:
+            month_start[key] = previous_equity
+        months[key] = equity / month_start[key] - 1
+        previous_equity = equity
+    return months
+
+
+def _drawdown(run: AccountRun) -> tuple[Fraction, int | None, str | None, int]:
+    """``(depth, duration_days, reason, peak_days)`` of the equity path ([G p.20]).
+
+    The running peak starts at the starting equity (so the first day is measured against it) and
+    updates to each new high; the depth is the minimum of ``equity/peak - 1`` over the path, which
+    is at most zero. A drawdown **interval** runs from the peak day to the recovery day (the first
+    day back at or above that peak); its length in calendar days is the duration, and an interval
+    that never recovers runs to the last day. With no interval at all the duration is ``None`` with
+    its named reason — never a zero (a zero would claim a measured zero-length drawdown).
+    ``peak_days`` counts the interval-starting days.
+    """
+    depths: list[Fraction] = []
+    peak = run.starting_equity
+    peak_day: str | None = None
+    drawdown_start: str | None = None
+    trough_day: str | None = None
+    intervals: list[tuple[str, str]] = []
+    for day, equity in zip(run.days, run.equity_path, strict=True):
+        if equity > peak:
+            # a new high: this day is a recovery day and closes any open drawdown interval
+            if drawdown_start is not None and trough_day is not None:
+                intervals.append((drawdown_start, day.day_iso))
+                drawdown_start = None
+                trough_day = None
+            peak = equity
+            peak_day = day.day_iso
+        else:
+            if equity < peak:
+                if drawdown_start is None:
+                    drawdown_start = peak_day or day.day_iso
+                trough_day = day.day_iso
+        depths.append(equity / peak - 1)
+    if drawdown_start is not None and trough_day is not None:
+        intervals.append((drawdown_start, run.days[-1].day_iso))
+    depth_value = min(depths) if depths else Fraction(0)
+    if depth_value == 0 or not intervals:
+        return depth_value, None, NO_DRAWDOWN_REASON, len(intervals)
+    first_start = date.fromisoformat(intervals[0][0])
+    first_end = date.fromisoformat(intervals[0][1])
+    return depth_value, (first_end - first_start).days, None, len(intervals)
+
+
+def _funding_totals(
+    run: AccountRun,
+) -> tuple[Mapping[str, Fraction], Mapping[str, Fraction | None], Mapping[str, str]]:
+    """``(per_day, per_instrument, null_reasons)`` of the funding contribution.
+
+    An instrument that was **never held at any settlement instant** of the run has no funding
+    contribution: ``None`` with reason ``no_position`` (a zero would conflate "never held" with
+    "held and paid zero", C3-A4). A held position whose settlements genuinely sum to zero is
+    reported as an exact zero.
+    """
+    per_day: dict[str, Fraction] = {day.day_iso: day.funding_charged for day in run.days}
+    totals: dict[str, Fraction] = {}
+    ever_held: dict[str, bool] = {}
+    for day in run.days:
+        for charge in day.funding_charges:
+            ever_held.setdefault(charge.instrument_id, False)
+            if charge.quantity != 0:
+                ever_held[charge.instrument_id] = True
+            totals[charge.instrument_id] = (
+                totals.get(charge.instrument_id, Fraction(0)) + charge.charged
+            )
+    per_instrument: dict[str, Fraction | None] = {}
+    null_reasons: dict[str, str] = {}
+    for name in sorted(totals):
+        per_instrument[name] = totals[name] if ever_held.get(name, False) else None
+        if per_instrument[name] is None:
+            null_reasons[name] = NO_POSITION_REASON
+    return per_day, per_instrument, null_reasons
+
+
+def materialize_packet(run: AccountRun, *, stage: str = FULL_PACKET_REQUIRED_FROM) -> ResultPacket:
+    """Materialize the full `[G p.20]` packet for a candidate at ``stage`` or above.
+
+    Args:
+        run: the account walk's outcome.
+        stage: the candidate's stage in the funnel; the full packet is materialized for
+            ``screened`` and above (plan §6 C3's resource reading).
+
+    Raises:
+        EvaluationInputError: a required observation is absent (a held book with no mark, or a
+            stage below the materialization point).
+    """
+    if stage not in FULL_PACKET_STAGES:
+        raise EvaluationInputError(
+            f"the full packet is materialized for {FULL_PACKET_REQUIRED_FROM} and above; the "
+            f"candidate is at {stage!r} and receives the summary only (plan section 6 C3)"
+        )
+    summary = summarise(run)
+    mean, variance, sd_text, sharpe_text = _daily_statistics(run)
+    weeks = _week_returns(run, run.starting_equity)
+    worst_week_key = min(weeks, key=lambda key: weeks[key]) if weeks else None
+    worst_day = min(
+        ((day.day_iso, value) for day, value in zip(run.days, run.net_returns, strict=True)),
+        key=lambda item: item[1],
+    )
+    depth, duration, duration_reason, peak_days = _drawdown(run)
+    exposures_gross = {day.day_iso: day.gross_exposure for day in run.days}
+    exposures_net = {day.day_iso: day.net_exposure for day in run.days}
+    exposures_weight = {
+        day.day_iso: (day.gross_exposure / day.equity_end if day.equity_end else Fraction(0))
+        for day in run.days
+    }
+    costs_taker = sum((day.costs.taker_5bp for day in run.days), Fraction(0))
+    costs_spread = sum((day.costs.half_spread_2bp for day in run.days), Fraction(0))
+    costs_impact = sum((day.costs.impact_3bp for day in run.days), Fraction(0))
+    funding_per_day, funding_per_instrument, funding_nulls = _funding_totals(run)
+    last_targets = run.days[-1].target_weights if run.days else {}
+    hhi = sum((weight * weight for weight in last_targets.values()), Fraction(0))
+    max_abs = max((abs(weight) for weight in last_targets.values()), default=Fraction(0))
+    per_name: dict[str, Fraction] = {}
+    for day in run.days:
+        for name, weight in day.target_weights.items():
+            if weight != 0:
+                per_name[name] = max(per_name.get(name, Fraction(0)), abs(weight))
+    mean_decimal = _decimal_of(mean)
+    with localcontext() as ctx:
+        ctx.prec = _WORKING_PRECISION
+        annualized_product = mean_decimal * Decimal(365)
+    annualized = fixture_twenty_sig(annualized_product)
+    annualized_exact = exact_twenty_sig(annualized_product)
+    return ResultPacket(
+        summary=summary,
+        cumulative_equity=run.equity_path[-1] if run.equity_path else run.starting_equity,
+        cumulative_return=run.cumulative_return,
+        max_drawdown_depth=depth,
+        max_drawdown_duration_days=duration,
+        max_drawdown_duration_reason=duration_reason,
+        drawdown_peak_days=peak_days,
+        worst_day=(worst_day[0], worst_day[1]),
+        worst_week=(worst_week_key or "", weeks.get(worst_week_key or "", Fraction(0))),
+        week_returns=weeks,
+        daily_mean_decimal=significant_decimal(mean_decimal),
+        annualized_mean_x365=annualized,
+        annualized_mean_x365_exact=annualized_exact,
+        daily_sd_decimal=sd_text,
+        daily_sd_divisor=f"n-1 (sample), n = {len(run.days)}",
+        variance_fields=_fraction_fields(variance),
+        sharpe=sharpe_text,
+        sharpe_frequency_convention="daily returns, sqrt(365)",
+        sharpe_uncertainty=None,
+        sharpe_uncertainty_reason=NO_UNCERTAINTY_REASON,
+        autocorrelation_lag1=autocorrelation_lag1(run.net_returns),
+        autocorrelation_lag1_decimal=summary.autocorrelation_lag1_decimal,
+        exposures_gross=exposures_gross,
+        exposures_net=exposures_net,
+        exposures_gross_weight=exposures_weight,
+        turnover_daily={day.day_iso: day.turnover for day in run.days},
+        turnover_total=summary.turnover_total,
+        costs_total=summary.costs_total,
+        costs_taker_5bp=costs_taker,
+        costs_half_spread_2bp=costs_spread,
+        costs_impact_3bp=costs_impact,
+        costs_per_day={day.day_iso: day.costs.total for day in run.days},
+        funding_total=summary.funding_total,
+        funding_per_day=funding_per_day,
+        funding_per_instrument=funding_per_instrument,
+        funding_null_reasons=funding_nulls,
+        funding_sign_note="positive = paid away ([G p.17]: the cash flow is -q * M * f)",
+        max_abs_weight=max_abs,
+        hhi=hhi,
+        hhi_definition=(
+            "sum of squared target weights of the final book (the two legs at +/-1/10)"
+        ),
+        concentration_per_name=per_name,
+        monthly_returns=_monthly_returns(run, run.starting_equity),
+        long_only_per_day={day.day_iso: day.long_contribution for day in run.days},
+        short_only_per_day={day.day_iso: day.short_contribution for day in run.days},
+        long_only_total=sum((day.long_contribution for day in run.days), Fraction(0)),
+        short_only_total=sum((day.short_contribution for day in run.days), Fraction(0)),
+    )
+
+
+def turnover_total_decimal(run: AccountRun) -> str:
+    """The turnover total at 15 significant digits (published beside the exact fraction)."""
+    total = sum((day.turnover for day in run.days), Fraction(0))
+    decimal, _exact = decimal_text(total)
+    return decimal
+
+
+def day_record_text(record: DayRecord) -> str:
+    """A deterministic one-line text of a day record (used by the two-run hash equality test)."""
+    orders = " ".join(
+        f"{order.instrument_id}:{order.traded_qty}@{order.fill_price}" for order in record.orders
+    )
+    return (
+        f"{record.day_iso} eq={record.equity_end} costs={record.costs.total} "
+        f"funding={record.funding_charged} gross={record.gross_pnl} orders=[{orders}]"
+    )

@@ -1,0 +1,287 @@
+"""The decision panel and the versioned feature cache ([G p.7, p.27]; fixture R17, `05`).
+
+Design: ``specs/c3_design.md`` sections 3 (stage 3) and 7.
+
+The panel is one row per decision day and one column per instrument, built **through the
+region-named world readers**: the close of the newest bar strictly before the decision instant (D86)
+and the
+membership flag of the row keyed **at** the decision instant (PB2, MEMBERSHIP_AT_DECISION). A bar
+that is present but unusable contributes its own reason; a slot before the panel's first row is
+``pre_listing``. Nothing is forward-filled and nothing is invented.
+
+The cache is keyed by the :mod:`~aiquant.search.eval.cachekeys` construction. A stale cache **fails
+visibly** in the three senses the fixture pins: a presented key that the request's own material does
+not derive refuses; an entry stored under the derived key whose recorded components differ refuses;
+and a different revision's key is a different entry, so it is a miss that computes fresh features,
+never a hit.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Final
+
+from aiquant.search.dsl import Missing, Panel
+from aiquant.search.dsl.library import Value
+from aiquant.search.eval.cachekeys import CacheKeyComponents, CacheKeyRequest
+from aiquant.search.eval.errors import EvaluationInputError, StaleFeatureCacheError
+from aiquant.search.eval.world import MemberRow, WorldTables, decision_instant_text
+
+__all__ = [
+    "CacheEntry",
+    "CacheLookup",
+    "FeatureCache",
+    "PanelBuild",
+    "build_decision_panel",
+    "score_key_request",
+]
+
+#: The panel columns the evaluator can provide from the world's own declared rows.
+PANEL_FIELDS: Final = ("close", "eligible", "quote_volume")
+
+
+@dataclass(frozen=True, slots=True)
+class PanelBuild:
+    """The built panel plus the world facts a decision record needs to explain itself.
+
+    A panel row is one **day of the world** — index ``i`` carries the closes available at the
+    day-``i`` decision, so a window operator's index arithmetic is the world's own day arithmetic.
+    The decision days are a subset of the rows (the last ``k``, for a daily 00:00 convention).
+    """
+
+    panel: Panel
+    days: tuple[str, ...]
+    assets: tuple[str, ...]
+    #: ``(instrument, decision instant) -> membership row`` (``None`` = no row at that decision).
+    membership: Mapping[tuple[str, str], MemberRow | None]
+    #: The daily-bar dates the panel actually read (every one of them region-gated).
+    read_days: tuple[str, ...]
+
+    def row_index(self, day_iso: str) -> int:
+        """The panel row of one day.
+
+        Raises:
+            KeyError: the day is not a row of this panel.
+        """
+        return self.days.index(day_iso)
+
+    def decision_instant(self, day_iso: str) -> str:
+        """The decision instant of one day (its 00:00 UTC)."""
+        return decision_instant_text(day_iso)
+
+    def member(self, instrument_id: str, decision_iso: str) -> MemberRow | None:
+        """The membership row used for one cell (``None`` = the instrument is not in the ledger)."""
+        return self.membership[(instrument_id, decision_iso)]
+
+
+def build_decision_panel(
+    world: WorldTables, decision_days: Sequence[str] | None = None
+) -> PanelBuild:
+    """Build the decision panel from the world's gated rows.
+
+    Args:
+        world: the loaded, region-gated world.
+        decision_days: the decision days, ISO dates (each decision instant is that day's 00:00).
+            ``None`` builds a row for **every** day the world declares, ordered by day index, which
+            is what a window operator needs when the first decision is not the world's first day.
+
+    Raises:
+        EvaluationInputError: the decision days are empty, out of the world's span, or a bar needed
+            by a cell contradicts the strict-availability rule (D86).
+    """
+    if decision_days is None:
+        rows = tuple(world.day_dates[index] for index in sorted(world.day_dates))
+    else:
+        if not decision_days:
+            raise EvaluationInputError("a panel needs at least one day")
+        rows = tuple(decision_days)
+    instants = tuple(decision_instant_text(day) for day in rows)
+    assets = world.instrument_ids()
+    if not assets:
+        raise EvaluationInputError("the world declares no instruments")
+
+    close_rows: list[tuple[Value, ...]] = []
+    eligible_rows: list[tuple[Value, ...]] = []
+    volume_rows: list[tuple[Value, ...]] = []
+    membership: dict[tuple[str, str], MemberRow | None] = {}
+    read_days: set[str] = set()
+    for decision_iso in instants:
+        members = {row.instrument_id: row for row in world.membership_at(decision_iso)}
+        close_row: list[Value] = []
+        eligible_row: list[Value] = []
+        volume_row: list[Value] = []
+        for asset in assets:
+            row = members.get(asset)
+            membership[(asset, decision_iso)] = row
+            eligible_row.append(row is not None and row.eligible)
+            bar = world.newest_bar_before(asset, decision_iso)
+            if isinstance(bar, Missing):
+                close_row.append(bar)
+                volume_row.append(bar)
+            else:
+                close_row.append(bar.close)
+                volume_row.append(bar.quote_volume)
+                read_days.add(bar.date_iso)
+        close_rows.append(tuple(close_row))
+        eligible_rows.append(tuple(eligible_row))
+        volume_rows.append(tuple(volume_row))
+    for day_iso in sorted(read_days):
+        world.daily_day(day_iso)  # the region-named read of every date the panel consumed
+    panel = Panel(
+        decisions=instants,
+        assets=assets,
+        columns=(
+            ("close", tuple(close_rows)),
+            ("eligible", tuple(eligible_rows)),
+            ("quote_volume", tuple(volume_rows)),
+        ),
+    )
+    return PanelBuild(
+        panel=panel,
+        days=rows,
+        assets=assets,
+        membership=membership,
+        read_days=tuple(sorted(read_days)),
+    )
+
+
+def score_key_request(
+    world: WorldTables,
+    *,
+    program_hash: str,
+    canonical_node: str,
+    required_history_days: int,
+    resolved_universe: str | None,
+    operator_set: str,
+    split: str,
+    spec_block: Mapping[str, str],
+) -> CacheKeyRequest:
+    """The cache-key request of one compiled node over one world (fixture R17/R18).
+
+    The split component is the run's declared region; the data version is the world's own digest
+    (with its explicit price variant when the world is an injection, so different data keys
+    differently).
+    """
+    return CacheKeyRequest(
+        program_hash=program_hash,
+        release_tables=_versioned_tables(world),
+        membership_bytes=world.membership_bytes,
+        split=split,
+        spec_block=spec_block,
+        canonical_node=canonical_node,
+        required_history_days=required_history_days,
+        resolved_universe=resolved_universe,
+        operator_set=operator_set,
+    )
+
+
+def _versioned_tables(world: WorldTables) -> tuple[tuple[str, bytes], ...]:
+    """The release tables the data version digests, with the world's price variant folded in.
+
+    The declared world takes the fixture's own R18 construction unchanged (so the pinned key strings
+    reproduce bit-exactly); an injected world marks the first table's payload so its key cannot
+    collide with the declared world's key.
+    """
+    tables = world.release_tables
+    if world.price_variant == "as_declared":
+        return tables
+    marker = f"variant={world.price_variant}".encode()
+    first_name, first_payload = tables[0]
+    return ((first_name, first_payload + b"\n" + marker), *tables[1:])
+
+
+@dataclass(frozen=True, slots=True)
+class CacheEntry:
+    """One cached node array: its recorded components and the values themselves."""
+
+    components: CacheKeyComponents
+    values: tuple[tuple[Value, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CacheLookup:
+    """The outcome of a lookup: the derived key, the components and the values when it hit."""
+
+    key: str
+    components: CacheKeyComponents
+    hit: bool
+    values: tuple[tuple[Value, ...], ...] | None
+
+
+class FeatureCache:
+    """The versioned feature cache of one evaluation ([G p.7]).
+
+    The cache holds node arrays keyed by the derived key together with the components they were
+    derived from. It performs **no IO**: writing a persistent cache is the caller's business, and
+    the row-level region gate for a cache read is ``seal.require_in_region(...,
+    store=FEATURE_CACHE)``, which the caller applies before handing a row to this object.
+    """
+
+    def __init__(self, entries: Mapping[str, CacheEntry] | None = None) -> None:
+        self._entries: dict[str, CacheEntry] = dict(entries or {})
+
+    def __len__(self) -> int:
+        """The number of cached entries."""
+        return len(self._entries)
+
+    def keys(self) -> tuple[str, ...]:
+        """Every key the cache holds, sorted (for a receipt or a diagnostic)."""
+        return tuple(sorted(self._entries))
+
+    def lookup(self, request: CacheKeyRequest, *, presented_key: str | None = None) -> CacheLookup:
+        """Look one request up, refusing anything that would serve a stale feature.
+
+        Args:
+            request: the cache-key request; the key is derived from the request's own inputs.
+            presented_key: the key a caller claims to read. ``None`` means "derive it yourself";
+                any other value must equal the derived key.
+
+        Returns:
+            A hit carrying the stored values, or a miss (callers compute fresh features).
+
+        Raises:
+            StaleFeatureCacheError: the presented key differs from the derived one (a superseded
+                revision's key, the `[G p.7]` "changed mask or vendor revision" case), or an entry
+                stored under the derived key records other components (a mutated cache).
+        """
+        components = request.components()
+        key = components.key()
+        if presented_key is not None and presented_key != key:
+            raise StaleFeatureCacheError(
+                f"the presented cache key {presented_key} is not the key this request derives "
+                f"({key}); a cache entry from a changed mask or vendor revision is never served "
+                "([G p.7])"
+            )
+        entry = self._entries.get(key)
+        if entry is None:
+            return CacheLookup(key=key, components=components, hit=False, values=None)
+        if entry.components != components:
+            raise StaleFeatureCacheError(
+                f"the cache entry under {key} records the components "
+                f"{entry.components} while this request derives {components}; the entry is stale "
+                "and is not served ([G p.7])"
+            )
+        return CacheLookup(key=key, components=components, hit=True, values=entry.values)
+
+    def store(self, request: CacheKeyRequest, values: Sequence[Sequence[Value]]) -> CacheEntry:
+        """Store one node array under the request's own key.
+
+        Raises:
+            StaleFeatureCacheError: an entry exists under the key with other components (a key must
+                describe exactly one input revision).
+        """
+        components = request.components()
+        key = components.key()
+        existing = self._entries.get(key)
+        if existing is not None and existing.components != components:
+            raise StaleFeatureCacheError(
+                f"the cache already holds {key} with components {existing.components}; refusing to "
+                "overwrite it with a different revision"
+            )
+        entry = CacheEntry(
+            components=components,
+            values=tuple(tuple(row) for row in values),
+        )
+        self._entries[key] = entry
+        return entry
