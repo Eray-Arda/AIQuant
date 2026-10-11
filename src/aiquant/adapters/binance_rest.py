@@ -1,4 +1,10 @@
-"""Binance USD-M REST client: funding gap-fill and the one-shot ``exchangeInfo`` snapshot.
+"""Binance REST client: funding gap-fill and the one-shot ``exchangeInfo`` snapshots.
+
+Two venues' ``exchangeInfo`` snapshots: the USD-M futures endpoint (``fapi.binance.com``; the
+perpetual lot steps and minimum notional) and the SPOT endpoint (``api.binance.com``; the [G p.16]
+carry legs' spot lot step and minimum notional, which the USD-M payload does not carry). Both are
+flagged ``current_only``: today's response documents the CURRENT specifications and cannot prove
+the past universe.
 
 Guide basis: [G p.13] ("Use REST for supported gaps or recent records with explicit pagination,
 retry/backoff and rate limits. Record query bounds and last returned timestamp; deduplicate at the
@@ -47,21 +53,32 @@ __all__ = [
     "FAPI_BASE_URL",
     "MAX_PAGES",
     "PROVIDER",
+    "SPOT_ALLOWED_HOSTS",
+    "SPOT_BASE_URL",
+    "SPOT_CURRENT_ONLY_SCHEMA_VERSION",
+    "SPOT_EXCHANGE_INFO_URL",
     "ExchangeInfoSnapshot",
     "FundingGapFill",
     "FundingRateEvent",
+    "SpotExchangeInfoSnapshot",
     "exchange_info_snapshot",
     "funding_rate_gapfill",
     "funding_rate_url",
     "main",
     "parse_funding_payload",
     "parse_utc_ms",
+    "spot_exchange_info_snapshot",
 ]
 
 FAPI_BASE_URL: Final = "https://fapi.binance.com"
 FAPI_ALLOWED_HOSTS: Final[tuple[str, ...]] = ("fapi.binance.com",)
 PROVIDER: Final = "binance"
 EXCHANGE_INFO_URL: Final = f"{FAPI_BASE_URL}/fapi/v1/exchangeInfo"
+# The SPOT endpoint is a different host and path from the USD-M one; its payload's rows carry no
+# ``contractType``, so the two are never interchangeable (PB5's carry legs read the spot rows only).
+SPOT_BASE_URL: Final = "https://api.binance.com"
+SPOT_ALLOWED_HOSTS: Final[tuple[str, ...]] = ("api.binance.com",)
+SPOT_EXCHANGE_INFO_URL: Final = f"{SPOT_BASE_URL}/api/v3/exchangeInfo"
 # The endpoint rejects limit > 1000 ("illegal params", verified 2026-10-11), so 1000 is its
 # maximum page size; the adapter never asks for more.
 DEFAULT_PAGE_SIZE: Final = 1000
@@ -72,6 +89,7 @@ MAX_PAGES: Final = 2000
 FUNDING_SCHEMA_VERSION: Final = "binance-um-fundingrate-json-v1"
 CURRENT_ONLY_FLAG: Final = "current_only"
 CURRENT_ONLY_SCHEMA_VERSION: Final = f"binance-um-exchangeinfo-json-{CURRENT_ONLY_FLAG}-v1"
+SPOT_CURRENT_ONLY_SCHEMA_VERSION: Final = f"binance-spot-exchangeinfo-json-{CURRENT_ONLY_FLAG}-v1"
 
 _MS_DIGITS: Final = 13
 _SAFE_NAME: Final = re.compile(r"[^A-Za-z0-9._-]+")
@@ -115,6 +133,16 @@ class ExchangeInfoSnapshot:
     snapshot: SourceSnapshot
     symbol_count: int
     perpetual_count: int
+    server_time_ms: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class SpotExchangeInfoSnapshot:
+    """The one-shot SPOT ``exchangeInfo`` snapshot: current specifications only."""
+
+    snapshot: SourceSnapshot
+    symbol_count: int
+    spot_count: int
     server_time_ms: int | None
 
 
@@ -383,6 +411,88 @@ def exchange_info_snapshot(
     )
 
 
+def spot_exchange_info_snapshot(
+    store: SnapshotStore,
+    client: HttpClient,
+    *,
+    adapter_commit: str,
+    now: Callable[[], datetime] = utc_now,
+) -> SpotExchangeInfoSnapshot:
+    """Take the one-shot SPOT ``exchangeInfo`` snapshot, flagged ``current_only``.
+
+    The spot payload is the venue's own spot universe ([G p.16]'s carry legs: a matched
+    long-spot/short-perp pair needs the spot instrument's own lot step and minimum notional) and it
+    is a different endpoint and shape from the USD-M one: a spot row carries no ``contractType``
+    (or the explicit ``SPOT``). A USD-M payload - every row typed ``PERPETUAL``/``CURRENT_QUARTER``
+    and so on - therefore declares no spot row at all and is **refused here** rather than ingested
+    as spot metadata; the carry legs' venue numbers are never substituted ([G p.13]).
+
+    Raises:
+        ParseError: the body is not the expected JSON object, has no ``symbols`` array, or declares
+            no spot row.
+    """
+    response = client.get(SPOT_EXCHANGE_INFO_URL, allowed_hosts=SPOT_ALLOWED_HOSTS)
+    fetched_at = now()
+    try:
+        payload = json.loads(response.content.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ParseError("spot exchangeInfo: response is not JSON") from None
+    if not isinstance(payload, dict):
+        raise ParseError(f"spot exchangeInfo: expected a JSON object, got {type(payload).__name__}")
+    symbols = payload.get("symbols")
+    if not isinstance(symbols, list):
+        raise ParseError("spot exchangeInfo: missing the symbols array")
+    spot = [
+        item
+        for item in symbols
+        if isinstance(item, dict) and item.get("contractType") in (None, "SPOT")
+    ]
+    if not spot:
+        raise ParseError(
+            "spot exchangeInfo: the payload declares no spot row (every row carries a USD-M "
+            "contractType); a USD-M payload is never ingested as the spot snapshot and the carry "
+            "legs' spot metadata is never substituted"
+        )
+    server_time_raw = payload.get("serverTime")
+    server_time = None
+    if isinstance(server_time_raw, int) and not isinstance(server_time_raw, bool):
+        server_time = server_time_raw
+    if server_time is None:
+        server_time_text = "none"
+    else:
+        moment = datetime.fromtimestamp(server_time / 1000.0, tz=UTC)
+        server_time_text = to_utc_iso_z(moment)
+    rate_limits = payload.get("rateLimits")
+    limits_text = json.dumps(rate_limits, sort_keys=True) if rate_limits else "none"
+    coverage = (
+        f"{CURRENT_ONLY_FLAG}: today's spot exchange-info response documents the CURRENT "
+        f"specifications and universe only and cannot prove the historical universe [G p.14]; "
+        f"symbols={len(symbols)}; spot_symbols={len(spot)}; serverTime={server_time_text}; "
+        f"venue_rate_limits={limits_text}; {response.transfer_note()}"
+    )
+    snapshot = retry_on_lock(
+        partial(
+            store.ingest_file,
+            PROVIDER,
+            response.content,
+            url=SPOT_EXCHANGE_INFO_URL,
+            fetched_at_utc=fetched_at,
+            schema_version=SPOT_CURRENT_ONLY_SCHEMA_VERSION,
+            license_note=LICENSE_NOTE,
+            adapter_commit=adapter_commit,
+            coverage_note=coverage,
+            original_filename="spotExchangeInfo.json",
+            row_count=len(symbols),
+        )
+    )
+    return SpotExchangeInfoSnapshot(
+        snapshot=snapshot,
+        symbol_count=len(symbols),
+        spot_count=len(spot),
+        server_time_ms=server_time,
+    )
+
+
 def parse_utc_ms(text: str) -> int:
     """Parse an ISO-8601 UTC instant (``2024-01-01T00:00:00Z``) into epoch milliseconds.
 
@@ -404,13 +514,19 @@ def parse_utc_ms(text: str) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """``python -m aiquant.adapters.binance_rest``: the exchangeInfo snapshot and funding gap-fill.
+    """``python -m aiquant.adapters.binance_rest``: the exchangeInfo snapshots and the funding
+    gap-fill.
 
     Exit status: 0 on success, 1 on a request or parse failure, 2 for a configuration problem
     (User-Agent, adapter commit, arguments).
     """
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument("--exchange-info", action="store_true", help="snapshot exchangeInfo once")
+    parser.add_argument(
+        "--spot-exchange-info",
+        action="store_true",
+        help="snapshot the SPOT exchangeInfo once (the carry legs' spot metadata)",
+    )
     parser.add_argument("--funding", action="store_true", help="gap-fill the fundingRate endpoint")
     parser.add_argument("--symbol", default=None, help="contract symbol, e.g. BTCUSDT")
     parser.add_argument("--start", default=None, help="ISO-8601 UTC instant (inclusive)")
@@ -427,8 +543,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="record '<sha>-dirty' when adapter/storage/registry code is uncommitted",
     )
     args = parser.parse_args(argv)
-    if not args.exchange_info and not args.funding:
-        sys.stderr.write("error: choose --exchange-info and/or --funding\n")
+    if not args.exchange_info and not args.spot_exchange_info and not args.funding:
+        sys.stderr.write("error: choose --exchange-info, --spot-exchange-info and/or --funding\n")
         return 2
     if args.funding and not (args.symbol and args.start and args.end):
         sys.stderr.write("error: --funding needs --symbol, --start and --end\n")
@@ -456,6 +572,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                     f"exchangeInfo {info.snapshot.snapshot_id} sha256={info.snapshot.sha256} "
                     f"bytes={info.snapshot.byte_size} symbols={info.symbol_count} "
                     f"perpetuals={info.perpetual_count} current_only={CURRENT_ONLY_FLAG}\n"
+                )
+            if args.spot_exchange_info:
+                spot_info = spot_exchange_info_snapshot(store, client, adapter_commit=commit)
+                out(
+                    f"spot exchangeInfo {spot_info.snapshot.snapshot_id} "
+                    f"sha256={spot_info.snapshot.sha256} bytes={spot_info.snapshot.byte_size} "
+                    f"symbols={spot_info.symbol_count} spot_symbols={spot_info.spot_count} "
+                    f"current_only={CURRENT_ONLY_FLAG}\n"
                 )
             if args.funding:
                 if args.symbol is None or start_ms is None or end_ms is None:  # pragma: no cover
