@@ -966,3 +966,93 @@ def test_held_mark_uses_the_incomplete_days_own_last_close(
         instrument_id: "incomplete_day_last_close(hours=23,reason=no_trade)"
     }
     assert records[3].mark_provenance == {}
+
+
+def test_venue_no_trade_day_holds_the_prior_mark(parameters: BaselineParameters) -> None:
+    """Class 9: a venue no-trade day holds the prior mark (recorded); holes still refuse.
+
+    One hard disambiguation: a day whose month the manifest carries no entry for is an
+    ACQUISITION hole and refuses loudly; a row-less day inside an archived month is a venue
+    no-trade day - the venue produced no new information, so the truthful value change is zero
+    and the position keeps its last observed mark, recorded as ``venue_no_trade_day``.
+    """
+    from dataclasses import replace as dataclass_replace
+
+    world = tiny_world(parameters, days=100, signed=("AAAUSDT", "BBBUSDT", "CCCUSDT"))
+    days = daily_module.consecutive_days(_warm_trend_days(world))
+    quiet = days[2]
+    instrument_id = "binance_usdm:AAAUSDT"
+    bars = world.daily_bars[instrument_id]
+    remaining = tuple(bar for bar in bars if bar.day_utc != quiet)
+    periods = {(bar.day_utc.year, bar.day_utc.month) for bar in bars}
+    # a row-less venue day has NO klines rows at all: the hourly tape too, so nothing fills that day
+    hours = tuple(
+        bar for bar in world.hourly_bars[instrument_id] if bar.open_time_utc.date() != quiet
+    )
+    # the synthetic world has no mark tape, so that day's settlement rows are dropped (a real
+    # run reads its D98 marks from the markPriceKlines tape)
+    funding = dict(world.funding)
+    funding[instrument_id] = tuple(
+        row for row in funding[instrument_id] if row.calc_time_utc.date() != quiet
+    )
+    covered = dataclass_replace(
+        world,
+        daily_bars=MappingProxyType({**dict(world.daily_bars), instrument_id: remaining}),
+        hourly_bars=MappingProxyType({**dict(world.hourly_bars), instrument_id: hours}),
+        funding=MappingProxyType(funding),
+        archive_periods=MappingProxyType({instrument_id: frozenset(periods)}),
+    )
+    prior_day = next(bar.day_utc for bar in reversed(remaining) if bar.day_utc < quiet)
+    prior_close = next(
+        bar.close_usd for bar in remaining if bar.day_utc == quiet - timedelta(days=1)
+    )
+    value, provenance = trend_module.held_mark(covered, instrument_id, quiet)
+    assert value == prior_close
+    assert provenance == f"venue_no_trade_day(prior_mark={prior_day.isoformat()})"
+    # the unchanged mark makes the day's P&L contribution exactly zero
+    records = daily_module.run_trend(covered, days[:4])
+    day_record = records[2]
+    assert day_record.mark_provenance == {
+        instrument_id: f"venue_no_trade_day(prior_mark={prior_day.isoformat()})"
+    }
+    assert day_record.contributions.get(instrument_id, Fraction(0)) == 0
+    # (a) the same missing day in a month the manifest has no entry for: an ACQUISITION hole
+    uncovered = dataclass_replace(
+        covered,
+        archive_periods=MappingProxyType(
+            {
+                instrument_id: frozenset(
+                    (y, m) for y, m in periods if (y, m) != (quiet.year, quiet.month)
+                )
+            }
+        ),
+    )
+    with pytest.raises(InputError, match="acquisition hole"):
+        trend_module.held_mark(uncovered, instrument_id, quiet)
+    # (a) with no declared coverage at all the missing day is treated as an acquisition hole too
+    with pytest.raises(InputError, match="acquisition hole"):
+        trend_module.held_mark(
+            dataclass_replace(
+                world,
+                daily_bars=MappingProxyType({**dict(world.daily_bars), instrument_id: remaining}),
+                funding=MappingProxyType(funding),
+            ),
+            instrument_id,
+            quiet,
+        )
+    # (c) no prior observation exists: the first day of an instrument cannot be held through
+    first_day = bars[0].day_utc
+    with pytest.raises(InputError, match="no prior observed mark"):
+        trend_module.held_mark(
+            dataclass_replace(
+                covered,
+                daily_bars=MappingProxyType(
+                    {
+                        **dict(covered.daily_bars),
+                        instrument_id: tuple(bar for bar in remaining if bar.day_utc != first_day),
+                    }
+                ),
+            ),
+            instrument_id,
+            first_day,
+        )

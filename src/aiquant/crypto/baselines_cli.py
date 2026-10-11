@@ -1243,6 +1243,15 @@ def load_real_inputs(
             for entry in entries:
                 rows = _parse_zip_rows(raw_root, mark_provider, entry, Feed.UM_MARK_PRICE_KLINES)
                 marks.extend(_mark_rows(instrument_id, rows, wanted))
+    # the archive's DECLARED coverage (the klines manifest's own periods per symbol): the
+    # class-9 disambiguation between a venue no-trade day and an acquisition hole
+    periods: dict[str, set[tuple[int, int]]] = {}
+    for symbol, entries in klines.items():
+        instrument_id = _instrument_id(symbol)
+        for entry in entries:
+            period = str(entry.get("period", ""))
+            if len(period) == 7 and period[4] == "-":
+                periods.setdefault(instrument_id, set()).add((int(period[:4]), int(period[5:7])))
     inputs = BaselineInputs(
         daily_bars=index_by_instrument(daily),
         hourly_bars=index_by_instrument(hourly),
@@ -1251,6 +1260,9 @@ def load_real_inputs(
         terms=MappingProxyType({row.instrument_id: row for row in terms}),
         eligibility=eligibility,
         parameters=parameters,
+        archive_periods=MappingProxyType(
+            {name: frozenset(values) for name, values in sorted(periods.items())}
+        ),
     )
     return RealData(
         inputs=inputs,

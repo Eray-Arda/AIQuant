@@ -1028,6 +1028,25 @@ def close_on(inputs: BaselineInputs, instrument_id: str, day: date) -> Fraction:
     return bar.close_usd
 
 
+def _prior_mark(inputs: BaselineInputs, instrument_id: str, day: date) -> tuple[date, Fraction]:
+    """The last observed mark strictly before ``day`` (the class-9 unchanged mark).
+
+    Raises:
+        InputError: no earlier observation exists (the position cannot be marked before it has ever
+            been priced) or the walk finds none within a decade of days.
+    """
+    cursor = day - timedelta(days=1)
+    for _ in range(3660):  # a decade: far beyond any documented archive hole
+        bar = inputs.daily_bar(instrument_id, cursor)
+        if bar is not None and bar.close_usd > 0 and bar.hours_present >= 1:
+            return cursor, bar.close_usd
+        cursor -= timedelta(days=1)
+    raise InputError(
+        f"{instrument_id} {day.isoformat()}: no prior observed mark exists (the position has "
+        "never been priced), so a venue no-trade day cannot hold it (never an invented price)"
+    )
+
+
 def held_mark(inputs: BaselineInputs, instrument_id: str, day: date) -> tuple[Fraction, str]:
     """The close used to VALUE an already-held position on ``day``, with its provenance ([G p.7]).
 
@@ -1044,10 +1063,20 @@ def held_mark(inputs: BaselineInputs, instrument_id: str, day: date) -> tuple[Fr
     """
     bar = inputs.daily_bar(instrument_id, day)
     if bar is None:
-        raise InputError(
-            f"{instrument_id} {day.isoformat()}: no daily bar exists, so a held position cannot be "
-            "marked at any real observation (never an invented price; [G p.14])"
-        )
+        # class 9, one hard disambiguation: a month the manifest carries no entry for is an
+        # ACQUISITION hole and refuses loudly (a data problem is never masked); a day the archived
+        # month simply has no rows for is a venue NO-TRADE day - the venue produced no new
+        # information, so the truthful value change is zero and the position keeps its prior mark,
+        # recorded. Nothing is invented: the prior mark is the last observed price.
+        covered = inputs.archive_periods.get(instrument_id)
+        if not covered or (day.year, day.month) not in covered:
+            raise InputError(
+                f"{instrument_id} {day.isoformat()}: the archive manifest carries no entry for "
+                f"{day.year:04d}-{day.month:02d}, so the missing day is an acquisition hole - the "
+                "held position is not marked from an unarchived month (never an invented price)"
+            )
+        prior_day, prior_close = _prior_mark(inputs, instrument_id, day)
+        return prior_close, f"venue_no_trade_day(prior_mark={prior_day.isoformat()})"
     if bar.usable:
         return bar.close_usd, "usable_daily_close"
     if bar.close_usd > 0 and bar.hours_present >= 1:
