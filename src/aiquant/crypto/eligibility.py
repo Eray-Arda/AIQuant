@@ -571,6 +571,9 @@ class EligibilityRecord:
     symbol: str
     archive_family: ArchiveFamily
     archive_family_exclusion: str | None
+    #: The contract-type family of the venue row (v2: crypto_perpetual / tradifi_perpetual /
+    #: quarterly / unknown).
+    contract_family: str
     observed_usable_daily_bars: int
     window: WindowFacts
     metadata: MetadataVerdict
@@ -980,6 +983,12 @@ class EligibilityEngine:
                     f"{record.instrument_id}: a non-perpetual family needs a reason code"
                 )
             failing.append(record.archive_family_reason)
+        # v2: the ARCHIVE-FAMILY stage also carries the CONTRACT-TYPE family of the venue row
+        # (a plain directory symbol whose exchangeInfo contractType is TradFi or a quarterly
+        # contract is excluded here with its own code; an unlisted type stays for the metadata
+        # stage, which records the observed string).
+        if not failing and record.contract_family_reason is not None:
+            failing.append(record.contract_family_reason)
         if observed < params.min_observed_days:
             failing.append(STAGE_CODES["observed_history"])
         median = window.median
@@ -1016,6 +1025,7 @@ class EligibilityEngine:
             symbol=record.symbol,
             archive_family=record.archive_family,
             archive_family_exclusion=record.archive_family_reason,
+            contract_family=str(record.contract_family),
             observed_usable_daily_bars=observed,
             window=window,
             metadata=verdict,
@@ -1060,6 +1070,7 @@ def _replace_outcome(
         symbol=record.symbol,
         archive_family=record.archive_family,
         archive_family_exclusion=record.archive_family_exclusion,
+        contract_family=record.contract_family,
         observed_usable_daily_bars=record.observed_usable_daily_bars,
         window=record.window,
         metadata=record.metadata,

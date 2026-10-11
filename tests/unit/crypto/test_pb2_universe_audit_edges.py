@@ -481,3 +481,73 @@ def test_cli_fails_closed_when_no_derived_defaults_exist(tmp_path: Path) -> None
     )
     assert verdict.valid is False
     assert DERIVED_DEFAULTS_UNAVAILABLE in verdict.missing_fields
+
+
+def test_cli_excludes_a_tradifi_contract_family(tmp_path: Path) -> None:
+    """v2: a TRADIFI_PERPETUAL row in the live snapshot is out of scope, counted and published."""
+    root, exchange_info, spec = _cli_world(tmp_path)
+    payload = json.loads(exchange_info.read_text(encoding="utf-8"))
+    for row in payload["symbols"]:
+        if row["symbol"] == "BBUSDT":
+            row["contractType"] = "TRADIFI_PERPETUAL"
+    exchange_info.write_text(json.dumps(payload), encoding="utf-8")
+    assert _run_cli(root, exchange_info, spec, []) == 0
+    report = json.loads((root / "out" / "universe.json").read_text(encoding="utf-8"))
+    counts = report["contract_family_counts"]
+    assert counts["instruments"] == {"crypto_perpetual": 1, "tradifi_perpetual": 1}
+    assert counts["excluded_by_reason"] == {
+        "non_crypto_contract_type": 1,
+        "not_perpetual_dated_delivery": 0,
+    }
+    first = report["per_decision"][0]
+    assert first["counts"]["by_primary_reason"] == {"non_crypto_contract_type": 1}
+    assert first["eligible_ids"] == ["binance_usdm:AAUSDT"]
+    instruments = {row["symbol"]: row for row in report["instruments"]}
+    assert instruments["BBUSDT"]["contract_family"] == "tradifi_perpetual"
+    assert instruments["BBUSDT"]["contract_family_reason"] == "non_crypto_contract_type"
+    assert instruments["AAUSDT"]["contract_family"] == "crypto_perpetual"
+    markdown = (root / "out" / "universe.md").read_text(encoding="utf-8")
+    assert "contract families: crypto_perpetual 1, tradifi_perpetual 1" in markdown
+
+
+def test_cli_quarterly_contract_type_is_dated_delivery(tmp_path: Path) -> None:
+    """v2: a CURRENT_QUARTER row on a plain symbol is the dated-delivery family."""
+    root, exchange_info, spec = _cli_world(tmp_path)
+    payload = json.loads(exchange_info.read_text(encoding="utf-8"))
+    for row in payload["symbols"]:
+        if row["symbol"] == "BBUSDT":
+            row["contractType"] = "CURRENT_QUARTER"
+    exchange_info.write_text(json.dumps(payload), encoding="utf-8")
+    assert _run_cli(root, exchange_info, spec, []) == 0
+    report = json.loads((root / "out" / "universe.json").read_text(encoding="utf-8"))
+    assert report["contract_family_counts"]["instruments"] == {
+        "crypto_perpetual": 1,
+        "quarterly": 1,
+    }
+    first = report["per_decision"][0]
+    assert first["counts"]["by_primary_reason"] == {"not_perpetual_dated_delivery": 1}
+
+
+def test_cli_unknown_contract_type_fails_closed(tmp_path: Path) -> None:
+    """v2: an unlisted contract type is excluded (invalid_or_missing_metadata), never a crash."""
+    root, exchange_info, spec = _cli_world(tmp_path)
+    payload = json.loads(exchange_info.read_text(encoding="utf-8"))
+    for row in payload["symbols"]:
+        if row["symbol"] == "AAUSDT":  # the liquid instrument: the metadata stage is the primary
+            row["contractType"] = "FUTURE_FAMILY"
+    exchange_info.write_text(json.dumps(payload), encoding="utf-8")
+    assert _run_cli(root, exchange_info, spec, []) == 0
+    report = json.loads((root / "out" / "universe.json").read_text(encoding="utf-8"))
+    assert report["contract_family_counts"]["instruments"] == {
+        "crypto_perpetual": 1,
+        "unknown": 1,
+    }
+    first = report["per_decision"][0]
+    assert first["counts"]["eligible"] == 0
+    assert first["counts"]["by_primary_reason"] == {
+        "invalid_or_missing_metadata": 1,
+        "below_median_daily_quote_volume": 1,
+    }
+    instruments = {row["symbol"]: row for row in report["instruments"]}
+    assert instruments["AAUSDT"]["contract_type"] == "FUTURE_FAMILY"
+    assert instruments["AAUSDT"]["contract_family"] == "unknown"

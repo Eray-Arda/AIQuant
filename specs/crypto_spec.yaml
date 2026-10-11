@@ -11,9 +11,13 @@
 # that are NOT frozen are {unresolved: true, source, note} and carry no value. The SHA-256 of the
 # canonical JSON of this tree is stored in every run, together with the spec path and status.
 #
-# STATUS: DRAFT_v1. Real-data pipelines must call load_frozen_crypto_spec and will refuse until the
-# status becomes FROZEN_v1, which happens after PB1's coverage audit and BEFORE any baseline number
-# is computed or viewed [G p.3, 16, 35] (plan section 9 step 4).
+# STATUS: FROZEN_v2 (v1 -> v2 on 2026-10-11). Real-data pipelines must call
+# load_frozen_crypto_spec and will refuse any status other than FROZEN_v2. v2 is a written-reason
+# change (metadata.changes_need_new_version): the live `exchangeInfo` snapshot
+# (binance-920ed47417d1094b, 2026-10-11) carries a NEW venue contract family `TRADIFI_PERPETUAL`
+# (217 symbols: gold/silver/platinum/palladium/copper, energy, and an equity/index list) beside
+# the 703 `PERPETUAL` crypto contracts and 4 quarterlies (2 CURRENT_QUARTER, 2 NEXT_QUARTER); PB2
+# adds their classification (a data-integrity fix, not tuning) and NO existing value changed.
 #
 # Value provenance, three classes only:
 #   * "[G p.N]"                       — a number or rule stated in the guide (verbatim);
@@ -24,13 +28,17 @@
 
 metadata:
   spec_version:
-    value: 1
+    value: 2
     source: "docs/plan_phase0b.md PB0; [G p.9]"
-    note: "Version numbering is independent of specs/calibration_spec.yaml (plan section 5, D82)."
+    note: "Version numbering is independent of specs/calibration_spec.yaml (plan section 5, D82). v2 (2026-10-11): the TRADIFI_PERPETUAL contract-family classification added after the live exchangeInfo snapshot showed a new venue family; no existing value changed (D-row pending)."
   status:
-    value: "DRAFT_v1"
+    value: "FROZEN_v2"
     source: "docs/plan_phase0b.md PB0 and section 9 step 1; [G p.3]"
-    note: "DRAFT until PB1's coverage audit measured the dataset; FROZEN_v1 is required by every real-data run."
+    note: "FROZEN_v2 is the status every real-data run requires; v1 -> v2 reason: the live exchangeInfo snapshot binance-920ed47417d1094b (2026-10-11) lists 703 PERPETUAL, 217 TRADIFI_PERPETUAL, 2 CURRENT_QUARTER and 2 NEXT_QUARTER contracts, so PB2 added the contract-family classification (eligibility.contract_family_classification, reason code non_crypto_contract_type) with no other value changed. A change needs a new version and a written reason ([G p.9]); the controller freezes this version after the PB2 follow-up merge."
+  version_2_change_reason:
+    value: "new venue contract family TRADIFI_PERPETUAL discovered in the live exchangeInfo snapshot; the classification was added (a data-integrity fix, not tuning); no existing value changed"
+    source: "docs/plan_phase0b.md PB0 and section 5 (changes need a new version and a written reason); [G p.9]; PB2 follow-up - D-row pending"
+    note: "Measured 2026-10-11 on the snapshot binance-920ed47417d1094b (924 symbols) joined against the PB1 archive kline directories (1,051): 696 crypto PERPETUAL, 213 TRADIFI_PERPETUAL, 2 CURRENT_QUARTER and 2 NEXT_QUARTER directories, plus 138 directories absent from the snapshot (delisted, handled by the archive-derived metadata tier); the counts are published in reports/pb2/universe.json (contract_family_counts)."
   guide_edition:
     value: "AI Quant Phase 0A to Phase 1 Implementation Guide v1.0, 4 October 2026, 39 pp."
     source: "docs/plan_phase0b.md context; [G p.37]"
@@ -269,12 +277,15 @@ eligibility:
   symbol_family_classification:
     value: "exclude_directories_ending_SETTLED_or_SETTLEDSETTLED_and_directories_matching_the_dated_delivery_pattern_BASEQUOTE_YYMMDD"
     source: "PD25 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+    note: "The directory-symbol families are unchanged. v2 adds the CONTRACT-TYPE families measured in the live exchangeInfo (see eligibility.contract_family_classification): TRADIFI_PERPETUAL (the venue's non-crypto family) excludes with non_crypto_contract_type and the quarterly types exclude with not_perpetual_dated_delivery even when the directory symbol is plain; the combined check runs at the archive-family stage."
   not_perpetual_dated_delivery_reason:
     value: "not_perpetual_dated_delivery"
     source: "PD25 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+    note: "Emitted for a dated-delivery directory symbol AND for a plain directory symbol whose exchangeInfo contractType is CURRENT_QUARTER or NEXT_QUARTER (the quarterly contracts; v2, 2026-10-11)."
   archive_settled_artifact_reason:
     value: "archive_settled_artifact"
     source: "PD25 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
+    note: "Directory-symbol family only (v2 does not change it): no *SETTLED* symbol is in the live exchangeInfo snapshot."
   never_concatenate_similarly_named_histories:
     value: "require_proven_continuity_and_quantity_adjustment_a_settled_directory_is_never_merged_into_its_plain_symbol"
     source: "PD25 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5)"
@@ -315,8 +326,13 @@ eligibility:
     value: "contemporaneously_available_execution"
     source: "[G p.14]"
   exclusion_reason_codes:
-    value: ["not_perpetual_dated_delivery", "archive_settled_artifact", "mark_or_funding_coverage_missing", "incomplete_feature_window", "below_min_observed_days", "below_median_daily_quote_volume", "invalid_or_missing_metadata", "stablecoin_underlying", "leveraged_token", "outside_top_50"]
-    source: "PD25 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); PD26 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); [G p.14]"
+    value: ["not_perpetual_dated_delivery", "archive_settled_artifact", "mark_or_funding_coverage_missing", "incomplete_feature_window", "below_min_observed_days", "below_median_daily_quote_volume", "invalid_or_missing_metadata", "stablecoin_underlying", "leveraged_token", "outside_top_50", "non_crypto_contract_type"]
+    source: "PD25 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); PD26 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); [G p.14]; v2 (2026-10-11, PB2 follow-up - D-row pending)"
+    note: "v2 adds non_crypto_contract_type: a venue contract family outside this project's crypto perpetual universe (measured: TRADIFI_PERPETUAL). The ten v1 codes are unchanged."
+  contract_family_classification:
+    value: "PERPETUAL -> crypto perpetual family (eligible path); TRADIFI_PERPETUAL -> non_crypto_contract_type; CURRENT_QUARTER and NEXT_QUARTER -> not_perpetual_dated_delivery; an unlisted contract type -> invalid_or_missing_metadata with the observed type string recorded (fail closed, never a bare exception)"
+    source: "[G p.14]; docs/plan_phase0b.md PB2; v2 (2026-10-11, PB2 follow-up - D-row pending)"
+    note: "The venue's contractType is a measured INPUT (exchangeInfo, current-only, PD8): the live snapshot binance-920ed47417d1094b (924 symbols, 2026-10-11) lists 703 PERPETUAL, 217 TRADIFI_PERPETUAL (gold XAU/XAG/XPT/XPD/COPPER, energy BZ/NATGAS, and an equity/index list), 2 CURRENT_QUARTER and 2 NEXT_QUARTER. [G p.14] defines the universe as linear stablecoin-margined crypto perpetuals, so the TradFi family is out of scope and the quarterly contracts are the dated-delivery family. The classification runs at the archive-family stage of the frozen attribution order and never removes a crypto perpetual; the counts are published per decision and as contract_family_counts in the universe audit."
   no_current_survivor_substitution:
     value: true
     source: "[G p.13, 14]"

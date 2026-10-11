@@ -24,6 +24,7 @@ from aiquant.crypto.instruments import (
     QUOTE_NOT_STABLECOIN_MARGINED,
     VENUE,
     ArchiveFamily,
+    ContractFamily,
     FamilyClassification,
     InstrumentError,
     InstrumentRecord,
@@ -32,6 +33,7 @@ from aiquant.crypto.instruments import (
     SymbolMetadata,
     build_instrument,
     classify_archive_family,
+    classify_contract_type,
     classify_pd7,
     instrument_id,
     metadata_from_exchange_info_row,
@@ -272,8 +274,12 @@ def _metadata(**overrides: object) -> SymbolMetadata:
 
 
 def test_symbol_metadata_rejections() -> None:
-    with pytest.raises(InstrumentError, match="unknown contract type"):
-        _metadata(contract_type="WEIRD")
+    # v2: an UNLISTED contract type is accepted as a measured value (it fails closed later)
+    unlisted = _metadata(contract_type="WEIRD")
+    assert unlisted.contract_type == "WEIRD"
+    assert classify_contract_type(unlisted.contract_type).family is ContractFamily.UNKNOWN
+    with pytest.raises(InstrumentError, match="non-empty string"):
+        _metadata(contract_type="")
     with pytest.raises(InstrumentError, match="tick_size"):
         _metadata(tick_size=Fraction(0))
     with pytest.raises(InstrumentError, match="lot_step"):
@@ -547,6 +553,8 @@ def _as_kwargs(record: InstrumentRecord) -> dict[str, object]:
         "effective_to_utc": record.effective_to_utc,
         "archive_family": record.archive_family,
         "archive_family_reason": record.archive_family_reason,
+        "contract_family": record.contract_family,
+        "contract_family_reason": record.contract_family_reason,
         "evidence_pointer": record.evidence_pointer,
         "metadata_confidence": record.metadata_confidence,
         "pd7": record.pd7,

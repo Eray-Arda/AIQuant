@@ -8,9 +8,12 @@ version numbering is independent. This module mirrors the discipline of
 * a ``source`` may cite a ``[G p.N]`` page, a ``PDn`` proposed default (frozen by the controller
   under the AFK mandate of 2026-10-11, user review pending; ``docs/plan_phase0b.md`` section 5), or
   a ``Dn``/``En`` identifier;
-* ``metadata.status`` is ``DRAFT_v1`` until PB1's coverage audit has measured the dataset; the real
-  default and every real-data run must load the spec with :func:`load_frozen_crypto_spec` (or call
-  :func:`require_frozen`) and will refuse anything other than :data:`FROZEN_STATUS`.
+* ``metadata.status`` is the current frozen version of the crypto spec; the real default and every
+  real-data run must load the spec with :func:`load_frozen_crypto_spec` (or call
+  :func:`require_frozen`) and will refuse anything other than :data:`FROZEN_STATUS`. The spec moves
+  v1 -> v2 (``FROZEN_v1`` -> ``FROZEN_v2``, 2026-10-11, written reason on the ``metadata`` rows:
+  the live ``exchangeInfo`` snapshot carries a new venue contract family, ``TRADIFI_PERPETUAL``,
+  whose classification PB2 added; no existing value changed).
 
 File format (every rule is enforced here, nothing is guessed):
 
@@ -56,8 +59,9 @@ __all__ = [
 ]
 
 DEFAULT_SPEC_PATH: Final = Path("specs/crypto_spec.yaml")
-#: The only ``metadata.status`` on which a real-data pipeline may run (plan PB0; D82).
-FROZEN_STATUS: Final = "FROZEN_v1"
+#: The only ``metadata.status`` on which a real-data pipeline may run (plan PB0; D82; v2 from the
+#: TRADIFI_PERPETUAL classification follow-up).
+FROZEN_STATUS: Final = "FROZEN_v2"
 _SOURCE_RE: Final = re.compile(r"(\[G p\.\d+[^\]]*\]|\bPD\d+\b|\bD\d+\b|\bE\d+\b)")
 _PARAMETER_KEYS: Final = frozenset({"value", "source", "note"})
 _UNRESOLVED_KEYS: Final = frozenset({"unresolved", "source", "note"})
@@ -89,7 +93,7 @@ class CryptoSpecError(ValueError):
 
 
 class CryptoSpecNotFrozenError(CryptoSpecError):
-    """A real-data pipeline was asked to run on a spec that is not ``FROZEN_v1`` (plan PB0)."""
+    """A real-data pipeline was asked to run on a spec that is not ``FROZEN_v2`` (plan PB0)."""
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -248,7 +252,7 @@ def require_frozen(spec: CryptoSpec) -> CryptoSpec:
     """Return ``spec`` if its ``metadata.status`` is :data:`FROZEN_STATUS`, else refuse.
 
     Raises:
-        CryptoSpecNotFrozenError: the status is missing, not a string, or not ``FROZEN_v1``.
+        CryptoSpecNotFrozenError: the status is missing, not a string, or not ``FROZEN_v2``.
     """
     try:
         status = spec.value("metadata.status")
@@ -265,5 +269,5 @@ def require_frozen(spec: CryptoSpec) -> CryptoSpec:
 
 
 def load_frozen_crypto_spec(path: Path | str = DEFAULT_SPEC_PATH) -> CryptoSpec:
-    """Read, validate and hash the spec, and require ``FROZEN_v1`` (entry of real-data runs)."""
+    """Read, validate and hash the spec, and require ``FROZEN_v2`` (entry of real-data runs)."""
     return require_frozen(load_crypto_spec(path))

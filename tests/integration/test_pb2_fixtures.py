@@ -379,8 +379,12 @@ def test_frozen_parameters_bind_to_the_spec(
     assert spec.value("bars.zero_volume_day") == frozen["zero_volume_day"]
     assert params.trend_warmup_closes == frozen["trend_warmup_closes"]
     assert params.xsmom_warmup_closes == frozen["xsmom_warmup_closes"]
-    # the spec status the fixture cites is the DRAFT the loader sees
-    assert inputs["spec_status_at_authoring"]["status"] == spec.value("metadata.status")
+    # the fixture recorded the spec status at authoring time (DRAFT_v1); the live spec has since
+    # been frozen to v2 (the TRADIFI_PERPETUAL classification, written reason on the metadata rows)
+    assert inputs["spec_status_at_authoring"]["status"] == "DRAFT_v1"
+    assert spec.value("metadata.status") == "FROZEN_v2"
+    assert spec.value("metadata.spec_version") == 2
+    assert "non_crypto_contract_type" in spec.value("eligibility.exclusion_reason_codes")
 
 
 def test_attribution_order_is_the_frozen_order(inputs: dict[str, Any]) -> None:

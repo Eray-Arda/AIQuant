@@ -100,6 +100,37 @@ An empty or whitespace-only symbol, or a symbol that matches both families, rais
 symbol ([G p.14], PD25): identity is the directory, and a merge would double-count the shared days
 (fixture file 06 asserts 93 + 93 shared rows).
 
+### 2.2b Contract-type families (crypto spec v2)
+
+The venue's ``exchangeInfo`` ``contractType`` is a MEASURED input (current-only, PD8) and is
+classified, never assumed (``classify_contract_type``):
+
+```text
+PERPETUAL           -> crypto_perpetual   (the in-scope family; the eligible path is unchanged)
+TRADIFI_PERPETUAL   -> tradifi_perpetual  (excluded, reason non_crypto_contract_type)
+CURRENT_QUARTER     -> quarterly          (excluded, reason not_perpetual_dated_delivery)
+NEXT_QUARTER        -> quarterly          (excluded, reason not_perpetual_dated_delivery)
+any other string    -> unknown            (excluded, invalid_or_missing_metadata, the observed
+                                           type recorded as unknown_contract_type:<TYPE>)
+absent              -> unknown            (excluded, the missing contract_type field named)
+```
+
+[G p.14] defines the universe as linear stablecoin-margined crypto perpetuals, so the TradFi family
+is out of scope and the quarterlies are the dated-delivery family. The contract-family code is
+emitted by the archive-family stage of the frozen attribution order (the stage that decides scope),
+**after** the PD25 directory-family code, so a dated or ``*SETTLED*`` directory keeps its own code
+and no code is duplicated. Measured 2026-10-11 on the live snapshot ``binance-920ed47417d1094b``
+(924 symbols: 703 PERPETUAL, 217 TRADIFI_PERPETUAL, 2 CURRENT_QUARTER, 2 NEXT_QUARTER) joined
+against the PB1 archive kline directories (1,051): **696 crypto perpetual, 213 TradFi, 2 quarterly
+(BTCUSDT_261225, BTCUSDT_270326, ETHUSDT_261225, ETHUSDT_270326) and 138 directories absent from
+the snapshot** (delisted; the archive-derived metadata tier retains them). The counts are published
+in ``reports/pb2/universe.json`` as ``contract_family_counts``.
+
+The spec moves v1 -> v2 for this classification (``metadata.status = FROZEN_v2``,
+``metadata.version_2_change_reason`` records the written reason; a data-integrity fix, not tuning)
+and the loader :data:`aiquant.crypto.spec.FROZEN_STATUS` follows; the reason-code vocabulary gains
+``non_crypto_contract_type``. No other value changed.
+
 ### 2.3 Base/quote split
 
 For an instrument the base asset is taken **from the metadata record when present** (exchangeInfo's
@@ -250,7 +281,10 @@ only those primaries move and that every eligible set is unchanged.
 
 Stage semantics (all definitions over data strictly before the decision instant, PD6/D86):
 
-- **1 archive_family**: the family code for the two PD25 families; a perpetual passes.
+- **1 archive_family**: the code of the two PD25 directory families, then (v2) the code of the
+  contract-type family (TradFi -> ``non_crypto_contract_type``, quarterly ->
+  ``not_perpetual_dated_delivery``); a crypto perpetual with no family code passes. An unlisted
+  contract type emits nothing here: the metadata stage records it and fails closed.
 - **2 observed_history**: `len(usable days with day <= cutoff) >= 90` (spec
   `eligibility.min_observed_days`, `observed_history_unit = complete_daily_bars`, PD22/PD23). Days
   before the first bar are `pre_listing`, not a gap.
@@ -364,7 +398,7 @@ decision and invents no policy, SCHEMA U-B2-5).
 | the raw zone (`data/raw/binance/<snapshot_id>/...zip`) | PB1 | hourly rows -> derived daily bars (`binance_archive.parse_kline_csv` + `derive_daily_bars`; PD2/PD23/D86) |
 | the exchangeInfo payload (snapshot id or a JSON file) | PB1 REST | identity metadata, status, onboardDate, tick/lot/min-notional, PD8 flag |
 | `data/registry.sqlite` | shared | resolving the exchangeInfo snapshot id -> raw file (read-only queries, parameterized) |
-| `specs/crypto_spec.yaml` | PB0 | every parameter (FROZEN_v1 required for a real run: `load_frozen_crypto_spec`) |
+| `specs/crypto_spec.yaml` | PB0 | every parameter (FROZEN_v2 required for a real run: `load_frozen_crypto_spec`) |
 
 Absent inputs fail loudly: a missing exchangeInfo payload raises before any decision is computed
 (metadata cannot be proven, and the run must not silently produce a metadata-empty universe). The
@@ -516,7 +550,9 @@ inconsistent duplicate raises; nothing is approximated.
 | no mark or funding coverage | `mark_or_funding_coverage_missing` (PD26) |
 | > 50 pass stages 1-8 | ranks 51+ carry `outside_top_50`; the tie-break is applied before the cut |
 | eligible count < 20 | benchmark suspended for that decision, trend continues, book reported separately |
-| crypto spec not `FROZEN_v1` (real CLI) | `CryptoSpecNotFrozenError` before any input is read |
+| crypto spec not `FROZEN_v2` (real CLI) | `CryptoSpecNotFrozenError` before any input is read |
+| a venue `contractType` this spec does not classify | the instrument is excluded `invalid_or_missing_metadata` with `unknown_contract_type:<TYPE>` recorded; never a bare exception (v2) |
+| a `TRADIFI_PERPETUAL` / quarterly venue row | excluded at the archive-family stage with `non_crypto_contract_type` / `not_perpetual_dated_delivery` |
 | exchangeInfo payload missing/absent (real CLI) | explicit error naming the missing snapshot/file (no metadata-empty universe) |
 | crossing a report that exists | the file is rewritten atomically; the SHA-256 is printed for the two-run check |
 
@@ -536,6 +572,7 @@ inconsistent duplicate raises; nothing is approximated.
 | [G p.33] runtime estimate of one decision extrapolated to the certification scale | `universe_audit.runtime_estimate` + CLI test |
 | Excluded notional / not-computable series / turnover (PD14 v2, PD15) | `test_pb2_fixtures.py::test_exclusions_notional_turnover` |
 | PD22 warm-up skips, PD17 entry stops | `test_pb2_fixtures.py::test_pd22_and_pd17` |
+| Contract families (v2): PERPETUAL eligible, TRADIFI excluded with `non_crypto_contract_type`, quarterly with `not_perpetual_dated_delivery`, an unlisted type fails closed with the type recorded; counts published | `tests/unit/crypto/test_pb2_contract_families.py` (21 tests incl. the report counts) + the three CLI cases in `test_pb2_universe_audit_edges.py` |
 | Two-tier metadata: a delisted instrument with archive-derived metadata is retained, flagged, with the same-quote conservative maxima; the family/never-concatenate rules unchanged | `tests/unit/crypto/test_pb2_archive_metadata.py` (15 tests), `test_pb2_universe_audit_edges.py::test_cli_retains_a_delisted_instrument_with_archive_metadata` + `test_cli_archive_tier_is_deterministic` + `test_cli_fails_closed_when_no_derived_defaults_exist` |
 | PD7 lists finalised with evidence; no 1000X name is a leveraged token | spec edit + `test_pb2_instruments.py::test_pd7_frozen_lists_bind_the_fixture` + `test_pb2_fixtures.py::test_families_and_coverage` |
 | `universe_member` row content (eligibility, lagged rank, exclusions, cutoff) | `DecisionLedger.membership_rows()`; asserted in the fixture and audit tests |
