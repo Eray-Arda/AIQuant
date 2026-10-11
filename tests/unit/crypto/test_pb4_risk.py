@@ -225,6 +225,38 @@ def test_production_precision_records_the_radical_selection() -> None:
     assert "96 bits" not in TargetPrecision.exact().text
 
 
+def test_balanced_sum_is_the_left_fold_value() -> None:
+    """The pairwise accumulation is a pure implementation change: the exact value is identical.
+
+    Exact addition is associative and commutative, so a balanced tree returns the very reduced
+    fraction a left fold returns (the real archive's quadratic form is where it pays: thousands of
+    large-denominator terms whose left fold reduces a multi-million-bit lcm at every step).
+    """
+    from aiquant.crypto.ledger.radical import balanced_sum
+
+    values = [Fraction(2**200 + index, 3**150 + index) for index in range(1, 24)]
+    folded = Fraction(0)
+    for value in values:
+        folded += value
+    assert balanced_sum(values) == folded
+    assert balanced_sum(reversed(values)) == folded  # order-independent, exactly
+    assert balanced_sum([]) == 0
+    assert balanced_sum([Fraction(3, 7)]) == Fraction(3, 7)
+
+    root_two = Radical.of_square(Fraction(2))
+    total = weight_sum([Fraction(1, 3), root_two, Fraction(2, 5), root_two])
+    shuffled = weight_sum([root_two, Fraction(2, 5), root_two, Fraction(1, 3)])
+    assert total == shuffled  # one canonical form, whatever the term order
+    assert total.rational == Fraction(1, 3) + Fraction(2, 5)
+    assert total.coefficient == 2
+    assert total.radicand == 2
+    # coefficients that cancel leave the rational term alone (the canonical fold, unchanged)
+    assert weight_sum([root_two, -root_two, Fraction(1, 2)]) == Fraction(1, 2)
+    # the refusal still fires on a later, different radicand
+    with pytest.raises(InputError, match=r"different .*radicands"):
+        weight_sum([root_two, Radical.of_square(Fraction(3))])
+
+
 # ------------------------------------------------------------------------------------ caps pipeline
 def test_apply_caps_order_and_excess(parameters: Any) -> None:
     """D102's order (instrument -> leg -> gross), excess to cash, no redistribution."""

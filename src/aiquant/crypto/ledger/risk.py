@@ -75,6 +75,7 @@ from aiquant.crypto.ledger.inputs import (
 from aiquant.crypto.ledger.radical import (
     Radical,
     Weight,
+    balanced_sum,
     weight_abs,
     weight_abs_sum,
     weight_compare,
@@ -550,9 +551,12 @@ def population_covariance(
     for left in names:
         row: list[Fraction] = []
         for right in names:
-            total = Fraction(0)
-            for a, b in zip(series[left], series[right], strict=True):
-                total += (a - means[left]) * (b - means[right])
+            # balanced_sum: the same exact cell a left fold gives (exact addition is associative);
+            # the pairwise order is cheaper on the real archive's large-denominator products
+            total = balanced_sum(
+                (a - means[left]) * (b - means[right])
+                for a, b in zip(series[left], series[right], strict=True)
+            )
             row.append(total / window)
         matrix.append(row)
     return names, tuple(tuple(row) for row in matrix)
@@ -606,8 +610,8 @@ def daily_volatility(returns: Sequence[Fraction], window: int) -> Radical:
     values = list(returns)[-window:]
     if len(values) != window:
         raise InputError(f"a volatility window needs exactly {window} returns, got {len(values)}")
-    mean = sum(values, Fraction(0)) / window
-    variance = sum(((value - mean) ** 2 for value in values), Fraction(0)) / window
+    mean = balanced_sum(values) / window
+    variance = balanced_sum((value - mean) ** 2 for value in values) / window
     return Radical.of_square(variance)
 
 

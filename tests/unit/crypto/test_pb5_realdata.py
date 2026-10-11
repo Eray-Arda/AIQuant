@@ -442,6 +442,141 @@ def test_load_real_inputs_peak_memory_stays_bounded(
     assert peak < 24 * 1024 * 1024, f"the streaming load peaked at {peak} bytes"
 
 
+def _drop_symbol_from_snapshot(paths: dict[str, Path], symbol: str) -> None:
+    """Remove one symbol from the synthetic exchangeInfo: the live snapshot no longer lists it."""
+    payload = json.loads(paths["exchange_info"].read_text(encoding="utf-8"))
+    payload["symbols"] = [row for row in payload["symbols"] if row["symbol"] != symbol]
+    paths["exchange_info"].write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _write_universe_report(path: Path, rows: list[dict[str, object]]) -> None:
+    """A miniature PB2 universe report: the published per-instrument metadata rows only."""
+    path.write_text(json.dumps({"instruments": rows}), encoding="utf-8")
+
+
+def _load_paths(paths: dict[str, Path], **overrides: object) -> object:
+    """Load one already-built synthetic archive (never rebuilding it, so edits survive)."""
+    merged: dict[str, object] = dict(paths)
+    merged.update(overrides)
+    return load_real_inputs(
+        spec=load_crypto_spec(SPEC_PATH),
+        spec_path=SPEC_PATH,
+        membership_log=merged["membership_log"],  # type: ignore[arg-type]
+        klines_manifest=merged["klines_manifest"],  # type: ignore[arg-type]
+        funding_manifest=merged["funding_manifest"],  # type: ignore[arg-type]
+        mark_manifest=merged["mark_manifest"],  # type: ignore[arg-type]
+        exchange_info=merged["exchange_info"],  # type: ignore[arg-type]
+        raw_root=merged["raw_root"],  # type: ignore[arg-type]
+        spot_exchange_info=merged["spot_exchange_info"],  # type: ignore[arg-type]
+        universe_report=merged.get("universe_report"),  # type: ignore[arg-type]
+    )
+
+
+def test_a_delisted_eligible_instrument_takes_the_universe_reports_published_terms(
+    tmp_path: Path,
+) -> None:
+    """D110's archive-derived tier: the ledger's own row supplies the terms, with its sha256.
+
+    The live snapshot no longer lists the symbol; the eligible universe retains it ([G p.14] forbids
+    excluding a delisted contract retrospectively), so the run's header records the tier and the
+    exact published lot step / minimum notional - never a substituted venue number.
+    """
+    import hashlib
+
+    paths = _archive(tmp_path)
+    _drop_symbol_from_snapshot(paths, "BTCUSDT")
+    report = tmp_path / "universe.json"
+    _write_universe_report(
+        report,
+        [
+            {
+                "instrument_id": "binance_usdm:BTCUSDT",
+                "symbol": "BTCUSDT",
+                "lot_step": "0.25",
+                "min_notional": "33",
+                "metadata_source": "archive_derived",
+                "derived_spec_defaults": True,
+                "contract_family": "crypto_perpetual",
+                "effective_from_utc": "2020-01-01T00:00:00Z",
+                "effective_to_utc": None,
+            }
+        ],
+    )
+    real = _load_paths(paths, universe_report=report)
+    terms = real.inputs.terms_of("binance_usdm:BTCUSDT")  # type: ignore[attr-defined]
+    assert terms.lot_step == Fraction("0.25")
+    assert terms.min_notional_usd == Fraction(33)
+    tiers = real.terms_sources  # type: ignore[attr-defined]
+    assert tiers["unsourced"] == []
+    archive_derived = tiers["archive_derived"]
+    assert archive_derived["sha256"] == hashlib.sha256(report.read_bytes()).hexdigest()
+    assert archive_derived["instruments"] == [
+        {
+            "instrument_id": "binance_usdm:BTCUSDT",
+            "metadata_source": "archive_derived",
+            "derived_spec_defaults": True,
+            "contract_family": "crypto_perpetual",
+            "effective_from_utc": "2020-01-01T00:00:00Z",
+            "effective_to_utc": None,
+        }
+    ]
+    # the snapshot's own row still wins for the symbols it carries
+    assert real.inputs.terms_of("binance_usdm:AAAUSDT").lot_step == Fraction("0.001")  # type: ignore[attr-defined]
+
+
+def test_a_symbol_in_neither_source_is_recorded_unsourced_and_refuses_typed(
+    tmp_path: Path,
+) -> None:
+    """Neither the snapshot nor the report carries the symbol: no terms, a typed refusal."""
+    paths = _archive(tmp_path)
+    _drop_symbol_from_snapshot(paths, "BTCUSDT")
+    report = tmp_path / "universe.json"
+    _write_universe_report(report, [])  # the ledger publishes nothing for this symbol
+    real = _load_paths(paths, universe_report=report)
+    assert real.terms_sources["unsourced"] == ["binance_usdm:BTCUSDT"]  # type: ignore[attr-defined]
+    assert real.terms_sources["archive_derived"]["instruments"] == []  # type: ignore[attr-defined]
+    with pytest.raises(InputError, match="no instrument terms declared"):
+        real.inputs.terms_of("binance_usdm:BTCUSDT")  # type: ignore[attr-defined]
+
+
+def test_the_universe_report_is_consulted_only_when_a_symbol_needs_it(tmp_path: Path) -> None:
+    """No eligible symbol missing: the report is not read, so a bogus path changes nothing."""
+    real = _load(tmp_path, universe_report=tmp_path / "absent.json")
+    assert real.terms_sources["archive_derived"]["sha256"] is None  # type: ignore[attr-defined]
+    assert real.terms_sources["unsourced"] == []  # type: ignore[attr-defined]
+    # an explicitly declared report that is MISSING, with a symbol needing it, refuses typed
+    second = tmp_path / "missing"
+    second.mkdir()
+    paths = _archive(second)
+    _drop_symbol_from_snapshot(paths, "BTCUSDT")
+    with pytest.raises(InputError, match="universe report is missing"):
+        _load_paths(paths, universe_report=tmp_path / "absent.json")
+
+
+def test_the_default_universe_report_path_is_used_when_present(tmp_path: Path) -> None:
+    """``universe_report=None`` resolves to the committed report (the real run's own default)."""
+    import hashlib
+
+    committed = REPO_ROOT / "reports" / "pb2" / "universe.json"
+    assert committed.is_file(), "the PB2 universe report is a committed artifact"
+    paths = _archive(tmp_path)
+    _drop_symbol_from_snapshot(paths, "BTCUSDT")
+    real = _load_paths(paths)  # universe_report not given: the committed report resolves
+    row = next(
+        item
+        for item in json.loads(committed.read_text(encoding="utf-8"))["instruments"]
+        if item["symbol"] == "BTCUSDT"
+    )
+    terms = real.inputs.terms_of("binance_usdm:BTCUSDT")  # type: ignore[attr-defined]
+    assert terms.lot_step == Fraction(str(row["lot_step"]))
+    assert terms.min_notional_usd == Fraction(str(row["min_notional"]))
+    assert real.terms_sources["unsourced"] == []  # type: ignore[attr-defined]
+    assert (  # type: ignore[attr-defined]
+        real.terms_sources["archive_derived"]["sha256"]
+        == hashlib.sha256(committed.read_bytes()).hexdigest()
+    )
+
+
 def test_input_identities_record_the_snapshots_and_the_log(tmp_path: Path) -> None:
     """The header/freeze identities: manifest sha256 + snapshot ids, log sha256, exchangeInfo."""
     paths = _archive(tmp_path)

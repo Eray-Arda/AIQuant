@@ -48,6 +48,7 @@ from aiquant.runs.numbers import SQRT_SIGNIFICANT_DIGITS, decimal_text
 __all__ = [
     "Radical",
     "Weight",
+    "balanced_sum",
     "square_root_reading",
     "weight_abs",
     "weight_abs_sum",
@@ -422,25 +423,49 @@ def _sign_of_surd(rational: Fraction, coefficient: Fraction, radicand: Fraction)
     return 1 if left_square < right_square else -1
 
 
+def balanced_sum(values: Iterable[Fraction]) -> Fraction:
+    """The exact sum of fractions, accumulated **pairwise** (still a pure left-fold value).
+
+    Exact addition is associative and commutative, so a balanced tree returns the identical reduced
+    fraction a left fold returns: this is an implementation change, never a new reading. It is much
+    cheaper on the real archive's quadratic form, which sums thousands of large-denominator terms
+    (the 2020-05 slice at n = 50: ~2,500 terms whose common denominator reaches millions of bits):
+    a left fold adds every term against an ever-growing lcm (n reductions of a multi-million-bit
+    integer), while the tree doubles the operand size ~log2(n) times.
+    """
+    layer = list(values)
+    if not layer:
+        return Fraction(0)
+    while len(layer) > 1:
+        merged: list[Fraction] = []
+        iterator = iter(layer)
+        for left in iterator:
+            right = next(iterator, None)
+            merged.append(left if right is None else left + right)
+        layer = merged
+    return layer[0]
+
+
 def weight_sum(values: Iterable[Fraction | Radical]) -> Fraction | Radical:
     """The exact sum of weights.
 
     Rational terms stay exact; surds with the same radicand add. Two nonzero terms with different
     irrational radicands have no single-surd form, so the sum refuses rather than rounding (the risk
-    pipeline never needs one: a book's terms share the scalar's radicand).
+    pipeline never needs one: a book's terms share the scalar's radicand). The two exact parts are
+    accumulated with :func:`balanced_sum` (value-identical; the reason is stated there).
 
     Raises:
         InputError: two nonzero terms with different irrational radicands.
     """
-    rational = Fraction(0)
-    coefficient = Fraction(0)
+    rationals: list[Fraction] = []
+    coefficients: list[Fraction] = []
     radicand: Fraction | None = None
     for value in values:
         surd = Radical.of(value)
         if (
             surd.radicand == 1
         ):  # a folded root (or a plain rational): everything is the rational term
-            rational += surd.rational + surd.coefficient
+            rationals.append(surd.rational + surd.coefficient)
             continue
         if surd.coefficient != 0:
             if radicand is None:
@@ -451,8 +476,10 @@ def weight_sum(values: Iterable[Fraction | Radical]) -> Fraction | Radical:
                     f"{_fraction_text(surd.radicand)}) have no single-surd sum; the risk layer "
                     "never rounds them"
                 )
-            coefficient += surd.coefficient
-        rational += surd.rational
+            coefficients.append(surd.coefficient)
+        rationals.append(surd.rational)
+    rational = balanced_sum(rationals)
+    coefficient = balanced_sum(coefficients)
     if radicand is None or coefficient == 0:
         return rational
     return Radical(coefficient, radicand, rational)
