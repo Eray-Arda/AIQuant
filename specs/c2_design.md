@@ -102,7 +102,9 @@ fixture value: `verify_oracle.py` still reports **1,510 checks, ALL AGREE**, `MA
 verifies, every fixture test stays green, and the pinned example hash
 `sha256:06bc1f45…` is byte-identical. Where a reading refines a SCHEMA sentence the fixture author
 marked `needs ratification` (CR3's operator list, T6/T8's scope), the refinement is recorded here
-rather than edited into the fixture directory.
+AND was carried into the fixture channel by the fixture author (commit f72d123: SCHEMA §4/§5/§6 +
+the `## 10. Ratified amendments` note; the manifest's SCHEMA line updated, no value changed) —
+the design doc and the fixture directory agree as of that commit.
 
 | # | Reading |
 |---|---|
