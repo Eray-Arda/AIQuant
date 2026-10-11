@@ -62,6 +62,7 @@ __all__ = [
     "BASELINE_NAMES",
     "CARRY_ARMS",
     "DailyBaselineRecord",
+    "check_carry_arms",
     "consecutive_days",
     "declared_carry_arms",
     "run_all",
@@ -917,20 +918,7 @@ def run_all(
             the world does not declare.
     """
     ordered = tuple(sorted(days))
-    declared = declared_carry_arms(inputs)
-    passed = MappingProxyType(dict(arms or {}))
-    omitted = sorted(set(declared) - set(passed))
-    if omitted:
-        raise InputError(
-            f"the world declares the carry arm(s) {omitted} but the run passed none: the carry "
-            "baseline is never silently omitted ([G p.16]; PD16 v2)"
-        )
-    undeclared = sorted(set(passed) - set(declared))
-    if undeclared:
-        raise InputError(
-            f"the run passes the carry arm(s) {undeclared}, which the world does not declare "
-            "(no matching spot leg): an arm is never invented"
-        )
+    passed = check_carry_arms(inputs, arms)
     out: dict[str, tuple[DailyBaselineRecord, ...]] = {
         "trend": run_trend(inputs, ordered, participation_medians=participation_medians),
         "xsmom": run_xsmom(inputs, ordered),
@@ -946,6 +934,34 @@ def run_all(
 #: The carry arms of [G p.16] ("matched long-spot/short-perpetual positions in BTC and ETH where
 #: both histories and contract specifications exist").
 CARRY_ARMS: tuple[str, ...] = ("binance_usdm:BTCUSDT", "binance_usdm:ETHUSDT")
+
+
+def check_carry_arms(inputs: BaselineInputs, arms: Mapping[str, str] | None) -> Mapping[str, str]:
+    """The [G p.16] arm rule :func:`run_all` applies, exposed for callers that dispatch the books.
+
+    The real path's fork pool runs the books itself (so it does not go through :func:`run_all`) and
+    must apply exactly the same validation: every declared arm is passed, and no undeclared one is
+    invented. Returns the passed arms.
+
+    Raises:
+        InputError: an arm the world declares was omitted, or an arm the world does not declare
+            was passed.
+    """
+    declared = declared_carry_arms(inputs)
+    passed = MappingProxyType(dict(arms or {}))
+    omitted = sorted(set(declared) - set(passed))
+    if omitted:
+        raise InputError(
+            f"the world declares the carry arm(s) {omitted} but the run passed none: the carry "
+            "baseline is never silently omitted ([G p.16]; PD16 v2)"
+        )
+    undeclared = sorted(set(passed) - set(declared))
+    if undeclared:
+        raise InputError(
+            f"the run passes the carry arm(s) {undeclared}, which the world does not declare "
+            "(no matching spot leg): an arm is never invented"
+        )
+    return passed
 
 
 def spot_leg_matches(perp_symbol: str, instrument_id: str) -> bool:

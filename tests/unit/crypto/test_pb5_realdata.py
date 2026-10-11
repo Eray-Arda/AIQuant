@@ -13,14 +13,25 @@ from __future__ import annotations
 
 import gzip
 import json
+import sys
 import tracemalloc
 import zipfile
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from fractions import Fraction
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
+from aiquant.crypto.baselines import daily as daily_module
+from aiquant.crypto.baselines.panels import (
+    BaselineInputs,
+    BaselineParameters,
+    DailyBar,
+    FundingRow,
+    HourlyBar,
+    InstrumentTerms,
+)
 from aiquant.crypto.baselines_cli import (
     _exchange_info_identity,
     _manifest_identity,
@@ -575,6 +586,228 @@ def test_the_default_universe_report_path_is_used_when_present(tmp_path: Path) -
         real.terms_sources["archive_derived"]["sha256"]
         == hashlib.sha256(committed.read_bytes()).hexdigest()
     )
+
+
+#: The first decision day of the fork tests' world (``FIRST_FORK_DAY + d``).
+FIRST_FORK_DAY = date(2026, 6, 1)
+
+
+def _fork_world(
+    parameters: BaselineParameters, *, days: int = 130, decisions: int = 5
+) -> BaselineInputs:
+    """A small, exact world on which all four books run (the fork tests' input).
+
+    Tapes are deliberately tame so every derived value stays a small exact fraction: AAAUSDT steps
+    +1/100 every second day (a positive trend signal with a non-zero 30-day volatility), while
+    BBBUSDT and BTCUSDT round-trip between 100 and 101 every two days (a non-zero volatility with
+    an exactly zero 90-day cumulative - so they stay in the book with weight 0 and the AAAUSDT
+    sign carries the covariance). BTCUSDT also carries the carry's matched spot leg, so the carry
+    opens on the positive funding plan.
+    """
+    daily: dict[str, tuple[DailyBar, ...]] = {}
+    hourly: dict[str, tuple[HourlyBar, ...]] = {}
+    funding: dict[str, tuple[FundingRow, ...]] = {}
+    terms: dict[str, InstrumentTerms] = {}
+    for symbol in ("AAAUSDT", "BBBUSDT", "BTCUSDT"):
+        bars: list[DailyBar] = []
+        hours: list[HourlyBar] = []
+        for offset in range(days):
+            if symbol == "AAAUSDT":
+                # +1/100 every second day (a permanent drift, so the 90-day cumulative return is
+                # positive), with the return values exactly {1/100, 0} - the two-value pattern the
+                # volatility arithmetic stays on its fast path with
+                close = Fraction(100) * Fraction(101, 100) ** (offset // 2)
+            else:
+                close = Fraction(101) if offset % 2 else Fraction(100)  # a round trip
+            instrument_id = f"binance_usdm:{symbol}"
+            bars.append(
+                DailyBar(
+                    instrument_id,
+                    FIRST_FORK_DAY + timedelta(days=offset),
+                    close,
+                    Fraction(1_000_000),
+                    24,
+                    True,
+                )
+            )
+            hours.append(
+                HourlyBar(
+                    instrument_id,
+                    datetime.combine(FIRST_FORK_DAY + timedelta(days=offset), time(1), tzinfo=UTC),
+                    datetime.combine(
+                        FIRST_FORK_DAY + timedelta(days=offset), time(1, 59, 59), tzinfo=UTC
+                    ),
+                    open_usd=close,
+                    close_usd=close,
+                    quote_volume_usd=Fraction(1_000_000),
+                )
+            )
+        daily[instrument_id] = tuple(bars)
+        hourly[instrument_id] = tuple(hours)
+        funding[instrument_id] = tuple(
+            FundingRow(
+                instrument_id,
+                datetime.combine(FIRST_FORK_DAY + timedelta(days=offset), time(8), tzinfo=UTC),
+                8,
+                Fraction(1, 10_000),
+            )
+            for offset in range(days)
+        )
+        terms[instrument_id] = InstrumentTerms(
+            instrument_id, symbol, Fraction(1, 1000), Fraction(10), funding_interval_hours=8
+        )
+    spot_id = "binance_spot:BTCUSDT_SPOT"
+    daily[spot_id] = daily["binance_usdm:BTCUSDT"]
+    hourly[spot_id] = tuple(
+        HourlyBar(
+            spot_id,
+            bar.open_time_utc,
+            bar.close_time_utc,
+            bar.open_usd,
+            bar.close_usd,
+            bar.quote_volume_usd,
+        )
+        for bar in hourly["binance_usdm:BTCUSDT"]
+    )
+    terms[spot_id] = InstrumentTerms(
+        spot_id, "BTCUSDT_SPOT", Fraction(1, 1000), Fraction(10), is_spot=True
+    )
+    ids = ("binance_usdm:AAAUSDT", "binance_usdm:BBBUSDT", "binance_usdm:BTCUSDT")
+    eligibility = {FIRST_FORK_DAY + timedelta(days=offset): ids for offset in range(1, days)}
+    world = BaselineInputs(
+        daily_bars=MappingProxyType(daily),
+        hourly_bars=MappingProxyType(hourly),
+        funding=MappingProxyType(funding),
+        terms=MappingProxyType(terms),
+        eligibility=MappingProxyType(eligibility),
+        parameters=parameters,
+        mark_source="daily",
+    )
+    # the real path's decisions come from the PB2 membership log, which starts after the trend's
+    # warm-up; a synthetic world starts at day one, so the unwarm decisions are dropped here
+    from dataclasses import replace
+
+    from aiquant.crypto.baselines import trend as trend_module
+
+    warm = []
+    for day in sorted(eligibility):
+        try:
+            trend_module.trend_book(world, day)
+        except InputError:
+            continue
+        warm.append(day)
+    assert warm, "the fork world must carry at least one buildable trend decision"
+    # a handful of decisions: the report's exact-Fraction metrics sum per-instrument weights whose
+    # denominators grow with the tape, and CPython bounds integer -> str at 4300 digits; the
+    # identity gate is about the bytes, not the workload (the timing probe uses the full window)
+    chosen = warm[:decisions]
+    return replace(world, eligibility=MappingProxyType({day: eligibility[day] for day in chosen}))
+
+
+def test_fork_parallel_books_are_byte_identical_to_the_serial_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fork pool (``--workers N``) changes no byte: serial and parallel agree on every output.
+
+    The gate the controller set for the real path's parallelism: the same inputs through
+    ``_run_daily`` with ``workers=1`` (today's serial path) and ``workers=4`` (the fork pool over
+    the shared, copy-on-write loaded inputs) must produce identical report digests, identical
+    per-book hashes and identical files (``baselines.json``/``baselines.md`` plus the detail rows).
+    The world is the tiny synthetic one - all four books actually run on it (the trend trades, the
+    xsmom rebalances, the benchmark compares, the carry opens) - and the fork machinery is
+    input-agnostic: it never rebuilds or pickles the loaded inputs.
+    """
+    from aiquant.crypto.baselines.report import write_report
+    from aiquant.crypto.baselines_cli import _run_daily, _write_detail
+
+    spec = load_crypto_spec(SPEC_PATH)
+    parameters = BaselineParameters.from_spec(spec, spec_path=SPEC_PATH)
+    inputs = _fork_world(parameters)
+    # the full session may have imported polars for an unrelated suite; that only disables the
+    # pool (the guard) - the PB5 path itself imports none, so the gate forces it off here
+    monkeypatch.delitem(sys.modules, "polars", raising=False)
+    serial = _run_daily(inputs, spec, SPEC_PATH, workers=1)
+    assert "book workers=" not in capsys.readouterr().err  # the serial path forks nothing
+    parallel = _run_daily(inputs, spec, SPEC_PATH, workers=4)
+    assert "book workers=4 in" in capsys.readouterr().err  # the pool really ran
+    assert set(parallel.report.sources) == {"trend", "xsmom", "carry", "venue_benchmark"}
+    assert dict(parallel.baseline_hashes) == dict(serial.baseline_hashes)
+    assert parallel.digest == serial.digest
+    assert dict(parallel.report.as_mapping()) == dict(serial.report.as_mapping())
+    serial_json, serial_md = write_report(serial.report, tmp_path / "serial")
+    parallel_json, parallel_md = write_report(parallel.report, tmp_path / "parallel")
+    assert (serial_json, serial_md) == (parallel_json, parallel_md)
+    for name in ("baselines.json", "baselines.md"):
+        assert (tmp_path / "serial" / name).read_bytes() == (
+            tmp_path / "parallel" / name
+        ).read_bytes(), name
+    assert _write_detail(serial, tmp_path / "serial-detail") == _write_detail(
+        parallel, tmp_path / "parallel-detail"
+    )
+    assert (tmp_path / "serial-detail" / "baselines_detail.jsonl.gz").read_bytes() == (
+        tmp_path / "parallel-detail" / "baselines_detail.jsonl.gz"
+    ).read_bytes()
+    # more workers than books is harmless: the pool is bounded by the book count
+    capped = _run_daily(inputs, spec, SPEC_PATH, workers=8)
+    assert capped.digest == serial.digest
+
+
+def test_a_failing_book_aborts_the_forked_run_with_its_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A book that fails in a worker refuses the run with its own traceback, never silently.
+
+    The forked child inherits the monkeypatch (fork shares the process image), so this exercises
+    the parent's failure path: it must not hang, must reap the other workers and must re-raise the
+    book's error text.
+    """
+    from aiquant.crypto.baselines_cli import _run_daily
+
+    spec = load_crypto_spec(SPEC_PATH)
+    parameters = BaselineParameters.from_spec(spec, spec_path=SPEC_PATH)
+    inputs = _fork_world(parameters)
+
+    def explode(*args: object, **kwargs: object) -> object:
+        raise InputError("the xsmom book exploded on purpose")
+
+    monkeypatch.delitem(sys.modules, "polars", raising=False)  # the guard is not what is tested
+    monkeypatch.setattr(daily_module, "run_xsmom", explode)
+    with pytest.raises(InputError, match="xsmom book failed in its worker process"):
+        _run_daily(inputs, spec, SPEC_PATH, workers=4)
+
+
+def test_worker_count_is_bounded() -> None:
+    """``--workers`` is bounded: 0, a negative value or an absurd one refuses before any work."""
+    from aiquant.crypto.baselines_cli import DEFAULT_WORKERS
+    from aiquant.crypto.baselines_cli import main as cli_main
+
+    assert DEFAULT_WORKERS == 3  # conservative on a 16 GB host (see the module's workers note)
+    for value in ("0", "-1", "999"):
+        with pytest.raises(SystemExit, match="--workers must lie in 1"):
+            cli_main(["--fixture", "pb5", "--workers", value])
+
+
+def test_the_fork_pool_falls_back_when_polars_is_initialised(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A fork-hostile import (polars) disables the pool instead of deadlocking the children.
+
+    polars 1.44 cannot re-initialise its thread pool in a forked child (measured on the account
+    path: the child hangs uninterruptibly); the PB5 CLI imports no polars, and this guard keeps a
+    future import from turning the pool into a deadlock: the books run serially and say so.
+    """
+    from aiquant.crypto.baselines_cli import _fork_safe, _run_daily
+
+    spec = load_crypto_spec(SPEC_PATH)
+    parameters = BaselineParameters.from_spec(spec, spec_path=SPEC_PATH)
+    inputs = _fork_world(parameters)
+    assert "polars" not in daily_module.__dict__  # the PB5 path never imports it
+    monkeypatch.setitem(sys.modules, "polars", object())
+    assert _fork_safe() is False
+    run = _run_daily(inputs, spec, SPEC_PATH, workers=4)
+    assert "the fork pool is skipped" in capsys.readouterr().err
+    assert set(run.report.sources) == {"trend", "xsmom", "carry", "venue_benchmark"}
+    assert run.digest == _run_daily(inputs, spec, SPEC_PATH, workers=1).digest
 
 
 def test_input_identities_record_the_snapshots_and_the_log(tmp_path: Path) -> None:
