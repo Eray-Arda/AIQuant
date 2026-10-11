@@ -1,0 +1,228 @@
+schema_version: 1
+fixture: wp12/07_units
+guide_refs:
+- G p.9
+- G p.12
+conditional_on:
+- FR11
+description: percent -> decimal converted exactly once; metrics from a percent-form input equal those from the decimal twin;
+  a double-converted series would differ
+percent_input:
+  unit: percent
+  values:
+  - fraction: 5/2
+    decimal: '2.5'
+    decimal_is_exact: true
+  - fraction: '-1'
+    decimal: '-1'
+    decimal_is_exact: true
+  - fraction: 1/2
+    decimal: '0.5'
+    decimal_is_exact: true
+  - fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+  - fraction: 1/8
+    decimal: '0.125'
+    decimal_is_exact: true
+  conversion: divide by 100 exactly once
+  derivation: each percent value is converted with /100; the conversion is recorded on the series (conversions_applied =
+    1) and never repeated downstream
+converted_decimal:
+  unit: decimal
+  conversions_applied: 1
+  values:
+  - fraction: 1/40
+    decimal: '0.025'
+    decimal_is_exact: true
+  - fraction: -1/100
+    decimal: '-0.01'
+    decimal_is_exact: true
+  - fraction: 1/200
+    decimal: '0.005'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/800
+    decimal: '0.00125'
+    decimal_is_exact: true
+  derivation: 2.5 -> 0.025, -1 -> -0.01, 0.5 -> 0.005, 1 -> 0.01, 0.125 -> 0.00125
+decimal_twin:
+  unit: decimal
+  conversions_applied: 0
+  values:
+  - fraction: 1/40
+    decimal: '0.025'
+    decimal_is_exact: true
+  - fraction: -1/100
+    decimal: '-0.01'
+    decimal_is_exact: true
+  - fraction: 1/200
+    decimal: '0.005'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/800
+    decimal: '0.00125'
+    decimal_is_exact: true
+  derivation: the same decimal values supplied directly
+metrics_from_percent_input:
+  n_overlap_months: 5
+  months_ordered: null
+  mean_candidate:
+    fraction: 1/160
+    decimal: '0.00625'
+    decimal_is_exact: true
+  mean_benchmark:
+    fraction: 3/500
+    decimal: '0.006'
+    decimal_is_exact: true
+  mean_ratio:
+    fraction: 25/24
+    decimal: '1.04166666666667'
+    decimal_is_exact: false
+    derivation: mean_ratio = mean(candidate)/mean(benchmark) = (1/160)/(3/500) = 25/24
+  sd_candidate:
+    exact_square: 21/128000
+    decimal: '0.01280868845744949797902630'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  sd_benchmark:
+    exact_square: 13/100000
+    decimal: '0.01140175425099137979136049'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  vol_ratio:
+    exact_square: 525/416
+    decimal: '1.123396292841146404871364'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  correlation:
+    exact_square: 25/546
+    decimal: '0.2139802462554564580707360'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (1/8000)/sqrt((13/25000)*(21/32000)) = sign*sqrt(25/546)
+  beta:
+    fraction: 25/104
+    decimal: '0.240384615384615'
+    decimal_is_exact: false
+    derivation: beta = Sxy/Sxx = (1/8000)/(13/25000) = 25/104
+  alpha:
+    fraction: 1/208
+    decimal: '0.00480769230769231'
+    decimal_is_exact: false
+    derivation: alpha = mean(candidate) - beta*mean(benchmark) = 1/160 - 25/104*3/500 = 1/208
+  triage:
+    corr_below_0.7: true
+    vol_ratio_outside_0.5_2.0: false
+    flag_status: computed
+    is_acceptance_gate: false
+    derivation: 'investigation triggers, not acceptance gates [G p.12]: corr < 0.7, vol ratio outside [0.5, 2.0]; equality
+      at a bound is NOT flagged'
+  derivation: metrics computed from the percent-form input after its single conversion to decimal
+metrics_from_decimal_twin:
+  n_overlap_months: 5
+  months_ordered: null
+  mean_candidate:
+    fraction: 1/160
+    decimal: '0.00625'
+    decimal_is_exact: true
+  mean_benchmark:
+    fraction: 3/500
+    decimal: '0.006'
+    decimal_is_exact: true
+  mean_ratio:
+    fraction: 25/24
+    decimal: '1.04166666666667'
+    decimal_is_exact: false
+    derivation: mean_ratio = mean(candidate)/mean(benchmark) = (1/160)/(3/500) = 25/24
+  sd_candidate:
+    exact_square: 21/128000
+    decimal: '0.01280868845744949797902630'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  sd_benchmark:
+    exact_square: 13/100000
+    decimal: '0.01140175425099137979136049'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  vol_ratio:
+    exact_square: 525/416
+    decimal: '1.123396292841146404871364'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  correlation:
+    exact_square: 25/546
+    decimal: '0.2139802462554564580707360'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (1/8000)/sqrt((13/25000)*(21/32000)) = sign*sqrt(25/546)
+  beta:
+    fraction: 25/104
+    decimal: '0.240384615384615'
+    decimal_is_exact: false
+    derivation: beta = Sxy/Sxx = (1/8000)/(13/25000) = 25/104
+  alpha:
+    fraction: 1/208
+    decimal: '0.00480769230769231'
+    decimal_is_exact: false
+    derivation: alpha = mean(candidate) - beta*mean(benchmark) = 1/160 - 25/104*3/500 = 1/208
+  triage:
+    corr_below_0.7: true
+    vol_ratio_outside_0.5_2.0: false
+    flag_status: computed
+    is_acceptance_gate: false
+    derivation: 'investigation triggers, not acceptance gates [G p.12]: corr < 0.7, vol ratio outside [0.5, 2.0]; equality
+      at a bound is NOT flagged'
+  derivation: metrics of the decimal twin (no conversion) -- must be identical
+single_conversion_proof:
+  metrics_equal: true
+  derivation: identical metric values from the percent input and the decimal twin prove the conversion happened exactly
+    once
+double_conversion_mutation:
+  unit: decimal (percent divided twice)
+  values:
+  - fraction: 1/4000
+    decimal: '0.00025'
+    decimal_is_exact: true
+  - fraction: -1/10000
+    decimal: '-0.0001'
+    decimal_is_exact: true
+  - fraction: 1/20000
+    decimal: '0.00005'
+    decimal_is_exact: true
+  - fraction: 1/10000
+    decimal: '0.0001'
+    decimal_is_exact: true
+  - fraction: 1/80000
+    decimal: '0.0000125'
+    decimal_is_exact: true
+  metrics:
+    mean_candidate:
+      fraction: 1/16000
+      decimal: '0.0000625'
+      decimal_is_exact: true
+    mean_ratio:
+      fraction: 1/96
+      decimal: '0.0104166666666667'
+      decimal_is_exact: false
+      derivation: mean_ratio = mean(candidate)/mean(benchmark) = (1/16000)/(3/500) = 1/96
+    beta:
+      fraction: 1/416
+      decimal: '0.00240384615384615'
+      decimal_is_exact: false
+      derivation: beta = Sxy/Sxx = (1/800000)/(13/25000) = 1/416
+  derivation: 'dividing twice gives a different mean (100x smaller) and a different beta: a silent double conversion is
+    detectable'
+  differs_from_single_conversion: true

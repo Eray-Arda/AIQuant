@@ -1,0 +1,448 @@
+schema_version: 1
+fixture: wp12/03_rolling
+guide_refs:
+- G p.12
+conditional_on:
+- FR1
+- FR2
+- FR3
+description: 'rolling correlation window mechanics: 36 overlapping-pair observations, all required, obs-indexed'
+parameters:
+  window_obs: 36
+  requires_all_obs: true
+  indexing: obs-indexed trailing window
+  derivation: proposed default — frozen by controller, user review pending. 36 overlapping-pair monthly observations, all
+    36 required
+points:
+- point_index: 1
+  overlap_start: 1
+  overlap_end: 36
+  first_month: 2019-01
+  last_month: 2022-02
+  window_obs: 36
+  mean_benchmark:
+    fraction: -1/3600
+    decimal: '-0.000277777777777778'
+    decimal_is_exact: false
+  mean_candidate:
+    fraction: 1/1800
+    decimal: '0.000555555555555556'
+    decimal_is_exact: false
+  Sxx:
+    fraction: 2843/360000
+    decimal: '0.00789722222222222'
+    decimal_is_exact: false
+  Syy:
+    fraction: 683/90000
+    decimal: '0.00758888888888889'
+    decimal_is_exact: false
+  Sxy:
+    fraction: 37/180000
+    decimal: '0.000205555555555556'
+    decimal_is_exact: false
+  correlation:
+    exact_square: 1369/1941769
+    decimal: '0.02655234867247391033025748'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (37/180000)/sqrt((2843/360000)*(683/90000)) = sign*sqrt(1369/1941769)
+  derivation: 'trailing window of the last 36 overlapping-pair observations (obs-indexed): overlap indices 1..36 = calendar
+    months 2019-01..2022-02'
+- point_index: 2
+  overlap_start: 2
+  overlap_end: 37
+  first_month: 2019-02
+  last_month: 2022-03
+  window_obs: 36
+  mean_benchmark:
+    fraction: -1/1800
+    decimal: '-0.000555555555555556'
+    decimal_is_exact: false
+  mean_candidate:
+    fraction: -1/3600
+    decimal: '-0.000277777777777778'
+    decimal_is_exact: false
+  Sxx:
+    fraction: 683/90000
+    decimal: '0.00758888888888889'
+    decimal_is_exact: false
+  Syy:
+    fraction: 2843/360000
+    decimal: '0.00789722222222222'
+    decimal_is_exact: false
+  Sxy:
+    fraction: -37/180000
+    decimal: '-0.000205555555555556'
+    decimal_is_exact: false
+  correlation:
+    exact_square: 1369/1941769
+    decimal: '-0.02655234867247391033025748'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: negative
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (-37/180000)/sqrt((683/90000)*(2843/360000)) = sign*sqrt(1369/1941769)
+  derivation: 'trailing window of the last 36 overlapping-pair observations (obs-indexed): overlap indices 2..37 = calendar
+    months 2019-02..2022-03'
+- point_index: 3
+  overlap_start: 3
+  overlap_end: 38
+  first_month: 2019-03
+  last_month: 2022-04
+  window_obs: 36
+  mean_benchmark:
+    fraction: -1/3600
+    decimal: '-0.000277777777777778'
+    decimal_is_exact: false
+  mean_candidate:
+    fraction: -1/1200
+    decimal: '-0.000833333333333333'
+    decimal_is_exact: false
+  Sxx:
+    fraction: 2699/360000
+    decimal: '0.00749722222222222'
+    decimal_is_exact: false
+  Syy:
+    fraction: 299/40000
+    decimal: '0.007475'
+    decimal_is_exact: true
+  Sxy:
+    fraction: -1/120000
+    decimal: '-0.00000833333333333333'
+    decimal_is_exact: false
+  correlation:
+    exact_square: 1/807001
+    decimal: '-0.001113173767871520129018057'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: negative
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (-1/120000)/sqrt((2699/360000)*(299/40000)) = sign*sqrt(1/807001)
+  derivation: 'trailing window of the last 36 overlapping-pair observations (obs-indexed): overlap indices 3..38 = calendar
+    months 2019-03..2022-04'
+- point_index: 4
+  overlap_start: 4
+  overlap_end: 39
+  first_month: 2019-04
+  last_month: 2022-05
+  window_obs: 36
+  mean_benchmark:
+    fraction: 1/1200
+    decimal: '0.000833333333333333'
+    decimal_is_exact: false
+  mean_candidate:
+    fraction: -1/3600
+    decimal: '-0.000277777777777778'
+    decimal_is_exact: false
+  Sxx:
+    fraction: 299/40000
+    decimal: '0.007475'
+    decimal_is_exact: true
+  Syy:
+    fraction: 2699/360000
+    decimal: '0.00749722222222222'
+    decimal_is_exact: false
+  Sxy:
+    fraction: 1/120000
+    decimal: '0.00000833333333333333'
+    decimal_is_exact: false
+  correlation:
+    exact_square: 1/807001
+    decimal: '0.001113173767871520129018057'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (1/120000)/sqrt((299/40000)*(2699/360000)) = sign*sqrt(1/807001)
+  derivation: 'trailing window of the last 36 overlapping-pair observations (obs-indexed): overlap indices 4..39 = calendar
+    months 2019-04..2022-05'
+- point_index: 5
+  overlap_start: 5
+  overlap_end: 40
+  first_month: 2019-05
+  last_month: 2022-06
+  window_obs: 36
+  mean_benchmark:
+    fraction: 1/3600
+    decimal: '0.000277777777777778'
+    decimal_is_exact: false
+  mean_candidate:
+    fraction: 1/1200
+    decimal: '0.000833333333333333'
+    decimal_is_exact: false
+  Sxx:
+    fraction: 2699/360000
+    decimal: '0.00749722222222222'
+    decimal_is_exact: false
+  Syy:
+    fraction: 299/40000
+    decimal: '0.007475'
+    decimal_is_exact: true
+  Sxy:
+    fraction: -1/120000
+    decimal: '-0.00000833333333333333'
+    decimal_is_exact: false
+  correlation:
+    exact_square: 1/807001
+    decimal: '-0.001113173767871520129018057'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: negative
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (-1/120000)/sqrt((2699/360000)*(299/40000)) = sign*sqrt(1/807001)
+  derivation: 'trailing window of the last 36 overlapping-pair observations (obs-indexed): overlap indices 5..40 = calendar
+    months 2019-05..2022-06'
+no_point_records:
+- overlap_index: 1
+  window_obs_available: 1
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2019-01
+  derivation: 'only 1 overlapping observations available (36 required): no point is produced and the month is recorded with
+    no_point status'
+- overlap_index: 2
+  window_obs_available: 2
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2019-02
+  derivation: 'only 2 overlapping observations available (36 required): no point is produced and the month is recorded with
+    no_point status'
+- overlap_index: 3
+  window_obs_available: 3
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2019-03
+  derivation: 'only 3 overlapping observations available (36 required): no point is produced and the month is recorded with
+    no_point status'
+- overlap_index: 4
+  window_obs_available: 4
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2019-04
+  derivation: 'only 4 overlapping observations available (36 required): no point is produced and the month is recorded with
+    no_point status'
+- overlap_index: 5
+  window_obs_available: 5
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2019-05
+  derivation: 'only 5 overlapping observations available (36 required): no point is produced and the month is recorded with
+    no_point status'
+- overlap_index: 6
+  window_obs_available: 6
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2019-06
+  derivation: 'only 6 overlapping observations available (36 required): no point is produced and the month is recorded with
+    no_point status'
+- overlap_index: 7
+  window_obs_available: 7
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2019-07
+  derivation: 'only 7 overlapping observations available (36 required): no point is produced and the month is recorded with
+    no_point status'
+- overlap_index: 8
+  window_obs_available: 8
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2019-08
+  derivation: 'only 8 overlapping observations available (36 required): no point is produced and the month is recorded with
+    no_point status'
+- overlap_index: 9
+  window_obs_available: 9
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2019-09
+  derivation: 'only 9 overlapping observations available (36 required): no point is produced and the month is recorded with
+    no_point status'
+- overlap_index: 10
+  window_obs_available: 10
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2019-11
+  derivation: 'only 10 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 11
+  window_obs_available: 11
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2019-12
+  derivation: 'only 11 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 12
+  window_obs_available: 12
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2020-01
+  derivation: 'only 12 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 13
+  window_obs_available: 13
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2020-02
+  derivation: 'only 13 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 14
+  window_obs_available: 14
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2020-03
+  derivation: 'only 14 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 15
+  window_obs_available: 15
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2020-04
+  derivation: 'only 15 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 16
+  window_obs_available: 16
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2020-05
+  derivation: 'only 16 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 17
+  window_obs_available: 17
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2020-06
+  derivation: 'only 17 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 18
+  window_obs_available: 18
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2020-07
+  derivation: 'only 18 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 19
+  window_obs_available: 19
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2020-08
+  derivation: 'only 19 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 20
+  window_obs_available: 20
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2020-09
+  derivation: 'only 20 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 21
+  window_obs_available: 21
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2020-10
+  derivation: 'only 21 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 22
+  window_obs_available: 22
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2020-11
+  derivation: 'only 22 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 23
+  window_obs_available: 23
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2020-12
+  derivation: 'only 23 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 24
+  window_obs_available: 24
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2021-02
+  derivation: 'only 24 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 25
+  window_obs_available: 25
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2021-03
+  derivation: 'only 25 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 26
+  window_obs_available: 26
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2021-04
+  derivation: 'only 26 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 27
+  window_obs_available: 27
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2021-05
+  derivation: 'only 27 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 28
+  window_obs_available: 28
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2021-06
+  derivation: 'only 28 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 29
+  window_obs_available: 29
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2021-07
+  derivation: 'only 29 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 30
+  window_obs_available: 30
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2021-08
+  derivation: 'only 30 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 31
+  window_obs_available: 31
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2021-09
+  derivation: 'only 31 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 32
+  window_obs_available: 32
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2021-10
+  derivation: 'only 32 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 33
+  window_obs_available: 33
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2021-11
+  derivation: 'only 33 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 34
+  window_obs_available: 34
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2021-12
+  derivation: 'only 34 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+- overlap_index: 35
+  window_obs_available: 35
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  last_month: 2022-01
+  derivation: 'only 35 overlapping observations available (36 required): no point is produced and the month is recorded
+    with no_point status'
+first_point_derivation: the 36th overlap falls in calendar month 2022-02; every earlier overlap month has fewer than 36
+  observations and is recorded as no_point
+mutation_reference_calendar_locked:
+  point_index: 1
+  calendar_locked_window: 2019-03..2022-02
+  calendar_months: 36
+  overlaps_in_window: 34
+  status: no_point
+  reason: INSUFFICIENT_OVERLAP_WINDOW_36
+  derivation: a calendar-locked window of the same 36 calendar months holds only 34 overlapping observations (2 months are
+    missing), so it cannot form the point; the obs-indexed window gives 36 observations

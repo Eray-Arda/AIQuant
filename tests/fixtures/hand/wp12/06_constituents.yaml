@@ -1,0 +1,105 @@
+schema_version: 1
+fixture: wp12/06_constituents
+guide_refs:
+- G p.12
+conditional_on:
+- FR9
+description: constituent overlap (Jaccard of held-name sets) where both sides publish; a missing side is not computable,
+  never 0
+cases:
+- month: 2024-01
+  candidate:
+  - S01
+  - S02
+  - S03
+  benchmark:
+  - S02
+  - S03
+  - S04
+  benchmark_missing_reason: null
+  status: computed
+  intersection: 2
+  union: 4
+  jaccard:
+    fraction: 1/2
+    decimal: '0.5'
+    decimal_is_exact: true
+  derivation: '|A and B| = 2, |A or B| = 4, Jaccard = 2/4 = 1/2'
+- month: 2024-02
+  candidate:
+  - S01
+  - S02
+  benchmark:
+  - S03
+  - S04
+  benchmark_missing_reason: null
+  status: computed
+  intersection: 0
+  union: 4
+  jaccard:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  derivation: '|A and B| = 0, |A or B| = 4, Jaccard = 0/4 = 0'
+- month: 2024-03
+  candidate:
+  - S01
+  - S02
+  - S03
+  benchmark:
+  - S01
+  - S02
+  - S03
+  benchmark_missing_reason: null
+  status: computed
+  intersection: 3
+  union: 3
+  jaccard:
+    fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+  derivation: '|A and B| = 3, |A or B| = 3, Jaccard = 3/3 = 1'
+- month: 2024-04
+  candidate:
+  - S01
+  - S02
+  benchmark: null
+  benchmark_missing_reason: outage
+  status: not_computable
+  code: CONSTITUENT_OVERLAP_NOT_COMPUTABLE_MISSING_SIDE
+  derivation: 'the benchmark does not publish constituents this month (outage): not computable, never 0'
+- month: 2024-05
+  candidate: []
+  benchmark:
+  - S01
+  benchmark_missing_reason: null
+  status: computed
+  intersection: 0
+  union: 1
+  jaccard:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  derivation: '|A and B| = 0, |A or B| = 1, Jaccard = 0/1 = 0'
+- month: 2024-06
+  candidate: []
+  benchmark: []
+  benchmark_missing_reason: null
+  status: not_computable
+  code: CONSTITUENT_OVERLAP_NOT_COMPUTABLE_EMPTY_BOTH_SIDES
+  derivation: 'both held-name sets are empty: Jaccard is 0/0, not computable, never 0'
+- month: 2024-07
+  candidate:
+  - S01
+  benchmark: []
+  benchmark_missing_reason: null
+  status: computed
+  intersection: 0
+  union: 1
+  jaccard:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  derivation: '|A and B| = 0, |A or B| = 1, Jaccard = 0/1 = 0'
+contrast_note: 2024-02 has disjoint sets and a DEFINED Jaccard of 0; 2024-04 has a missing side and is NOT COMPUTABLE; the
+  two must not be conflated

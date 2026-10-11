@@ -1,0 +1,859 @@
+schema_version: 1
+fixture: wp12/02_metrics
+guide_refs:
+- G p.9
+- G p.12
+conditional_on:
+- FR1
+- FR2
+- FR4
+- FR6
+- FR7
+- FR8
+- FR10
+description: metric functions against hand values on the overlapping labelled months
+main_metrics:
+  n_overlap_months: 11
+  months_ordered:
+  - 2023-02
+  - 2023-03
+  - 2023-04
+  - 2023-05
+  - 2023-06
+  - 2023-08
+  - 2023-09
+  - 2023-11
+  - 2023-12
+  - 2024-02
+  - 2024-03
+  mean_candidate:
+    fraction: -1/275
+    decimal: '-0.00363636363636364'
+    decimal_is_exact: false
+  mean_benchmark:
+    fraction: 1/110
+    decimal: '0.00909090909090909'
+    decimal_is_exact: false
+  mean_ratio:
+    fraction: -2/5
+    decimal: '-0.4'
+    decimal_is_exact: true
+    derivation: mean_ratio = mean(candidate)/mean(benchmark) = (-1/275)/(1/110) = -2/5
+  sd_candidate:
+    exact_square: 137/110000
+    decimal: '0.03529099807960303996232709'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  sd_benchmark:
+    exact_square: 731/550000
+    decimal: '0.03645669909757202759071509'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  vol_ratio:
+    exact_square: 685/731
+    decimal: '0.9680250530952040603900643'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  correlation:
+    exact_square: 603729/2002940
+    decimal: '0.5490185885072799670971387'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (777/110000)/sqrt((731/55000)*(137/11000)) = sign*sqrt(603729/2002940)
+  beta:
+    fraction: 777/1462
+    decimal: '0.531463748290014'
+    decimal_is_exact: false
+    derivation: beta = Sxy/Sxx = (777/110000)/(731/55000) = 777/1462
+  alpha:
+    fraction: -619/73100
+    decimal: '-0.00846785225718194'
+    decimal_is_exact: false
+    derivation: alpha = mean(candidate) - beta*mean(benchmark) = -1/275 - 777/1462*1/110 = -619/73100
+  triage:
+    corr_below_0.7: true
+    vol_ratio_outside_0.5_2.0: false
+    flag_status: computed
+    is_acceptance_gate: false
+    derivation: 'investigation triggers, not acceptance gates [G p.12]: corr < 0.7, vol ratio outside [0.5, 2.0]; equality
+      at a bound is NOT flagged'
+  cumulative_spread:
+    method: ARITHMETIC running sum of the monthly differences (candidate - benchmark)
+    monthly:
+    - month: 2023-02
+      cumulative_spread:
+        fraction: -1/100
+        decimal: '-0.01'
+        decimal_is_exact: true
+      derivation: 'arithmetic running sum: + -1/100 = -1/100'
+    - month: 2023-03
+      cumulative_spread:
+        fraction: -1/20
+        decimal: '-0.05'
+        decimal_is_exact: true
+      derivation: 'arithmetic running sum: + -1/25 = -1/20'
+    - month: 2023-04
+      cumulative_spread:
+        fraction: -1/25
+        decimal: '-0.04'
+        decimal_is_exact: true
+      derivation: 'arithmetic running sum: + 1/100 = -1/25'
+    - month: 2023-05
+      cumulative_spread:
+        fraction: -3/100
+        decimal: '-0.03'
+        decimal_is_exact: true
+      derivation: 'arithmetic running sum: + 1/100 = -3/100'
+    - month: 2023-06
+      cumulative_spread:
+        fraction: -1/100
+        decimal: '-0.01'
+        decimal_is_exact: true
+      derivation: 'arithmetic running sum: + 1/50 = -1/100'
+    - month: 2023-08
+      cumulative_spread:
+        fraction: '0'
+        decimal: '0'
+        decimal_is_exact: true
+      derivation: 'arithmetic running sum: + 1/100 = 0'
+    - month: 2023-09
+      cumulative_spread:
+        fraction: -3/100
+        decimal: '-0.03'
+        decimal_is_exact: true
+      derivation: 'arithmetic running sum: + -3/100 = -3/100'
+    - month: 2023-11
+      cumulative_spread:
+        fraction: -7/100
+        decimal: '-0.07'
+        decimal_is_exact: true
+      derivation: 'arithmetic running sum: + -1/25 = -7/100'
+    - month: 2023-12
+      cumulative_spread:
+        fraction: -7/100
+        decimal: '-0.07'
+        decimal_is_exact: true
+      derivation: 'arithmetic running sum: + 0 = -7/100'
+    - month: 2024-02
+      cumulative_spread:
+        fraction: -4/25
+        decimal: '-0.16'
+        decimal_is_exact: true
+      derivation: 'arithmetic running sum: + -9/100 = -4/25'
+    - month: 2024-03
+      cumulative_spread:
+        fraction: -7/50
+        decimal: '-0.14'
+        decimal_is_exact: true
+      derivation: 'arithmetic running sum: + 1/50 = -7/50'
+    total:
+      fraction: -7/50
+      decimal: '-0.14'
+      decimal_is_exact: true
+    total_derivation: arithmetic cumulative sum over 11 months = -7/50
+  top10_disagreement_months:
+  - rank: 1
+    month: 2024-02
+    difference:
+      fraction: -9/100
+      decimal: '-0.09'
+      decimal_is_exact: true
+    absolute_difference:
+      fraction: 9/100
+      decimal: '0.09'
+      decimal_is_exact: true
+    derivation: '|-9/100| = 9/100; rank 1 by |diff| descending, ties by earlier month'
+  - rank: 2
+    month: 2023-03
+    difference:
+      fraction: -1/25
+      decimal: '-0.04'
+      decimal_is_exact: true
+    absolute_difference:
+      fraction: 1/25
+      decimal: '0.04'
+      decimal_is_exact: true
+    derivation: '|-1/25| = 1/25; rank 2 by |diff| descending, ties by earlier month'
+  - rank: 3
+    month: 2023-11
+    difference:
+      fraction: -1/25
+      decimal: '-0.04'
+      decimal_is_exact: true
+    absolute_difference:
+      fraction: 1/25
+      decimal: '0.04'
+      decimal_is_exact: true
+    derivation: '|-1/25| = 1/25; rank 3 by |diff| descending, ties by earlier month'
+  - rank: 4
+    month: 2023-09
+    difference:
+      fraction: -3/100
+      decimal: '-0.03'
+      decimal_is_exact: true
+    absolute_difference:
+      fraction: 3/100
+      decimal: '0.03'
+      decimal_is_exact: true
+    derivation: '|-3/100| = 3/100; rank 4 by |diff| descending, ties by earlier month'
+  - rank: 5
+    month: 2023-06
+    difference:
+      fraction: 1/50
+      decimal: '0.02'
+      decimal_is_exact: true
+    absolute_difference:
+      fraction: 1/50
+      decimal: '0.02'
+      decimal_is_exact: true
+    derivation: '|1/50| = 1/50; rank 5 by |diff| descending, ties by earlier month'
+  - rank: 6
+    month: 2024-03
+    difference:
+      fraction: 1/50
+      decimal: '0.02'
+      decimal_is_exact: true
+    absolute_difference:
+      fraction: 1/50
+      decimal: '0.02'
+      decimal_is_exact: true
+    derivation: '|1/50| = 1/50; rank 6 by |diff| descending, ties by earlier month'
+  - rank: 7
+    month: 2023-02
+    difference:
+      fraction: -1/100
+      decimal: '-0.01'
+      decimal_is_exact: true
+    absolute_difference:
+      fraction: 1/100
+      decimal: '0.01'
+      decimal_is_exact: true
+    derivation: '|-1/100| = 1/100; rank 7 by |diff| descending, ties by earlier month'
+  - rank: 8
+    month: 2023-04
+    difference:
+      fraction: 1/100
+      decimal: '0.01'
+      decimal_is_exact: true
+    absolute_difference:
+      fraction: 1/100
+      decimal: '0.01'
+      decimal_is_exact: true
+    derivation: '|1/100| = 1/100; rank 8 by |diff| descending, ties by earlier month'
+  - rank: 9
+    month: 2023-05
+    difference:
+      fraction: 1/100
+      decimal: '0.01'
+      decimal_is_exact: true
+    absolute_difference:
+      fraction: 1/100
+      decimal: '0.01'
+      decimal_is_exact: true
+    derivation: '|1/100| = 1/100; rank 9 by |diff| descending, ties by earlier month'
+  - rank: 10
+    month: 2023-08
+    difference:
+      fraction: 1/100
+      decimal: '0.01'
+      decimal_is_exact: true
+    absolute_difference:
+      fraction: 1/100
+      decimal: '0.01'
+      decimal_is_exact: true
+    derivation: '|1/100| = 1/100; rank 10 by |diff| descending, ties by earlier month'
+  months_outside_top10:
+  - month: 2023-12
+    absolute_difference:
+      fraction: '0'
+      decimal: '0'
+      decimal_is_exact: true
+    derivation: '11th and later: |0| = 0'
+  compounded_spread_probe:
+    asserted: false
+    value:
+      fraction: -2229401307807246573/15625000000000000000
+      decimal: '-0.142681683699663780672'
+      decimal_is_exact: true
+    derivation: 'diagnostic only: prod(1+candidate) - prod(1+benchmark) = 11654416668247353/12207031250000000 - 17147054643163858413/15625000000000000000
+      = -2229401307807246573/15625000000000000000; the fixture pins the ARITHMETIC cumulative spread, this probe is not
+      asserted'
+  derivation: all metrics on the 11 overlapping labelled months only; missing/flat/unlabelled months never enter (see 01)
+boundary_and_refusal_cases:
+- n_overlap_months: 5
+  months_ordered: null
+  mean_candidate:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  mean_benchmark:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  mean_ratio:
+    status: not_computable
+    code: MEAN_RATIO_UNDEFINED_BENCHMARK_MEAN_ZERO
+    derivation: 'refused: MEAN_RATIO_UNDEFINED_BENCHMARK_MEAN_ZERO; never 0 and never filled'
+  sd_candidate:
+    exact_square: 5/2
+    decimal: '1.581138830084189665999447'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  sd_benchmark:
+    exact_square: 5/2
+    decimal: '1.581138830084189665999447'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  vol_ratio:
+    fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+  correlation:
+    fraction: 7/10
+    decimal: '0.7'
+    decimal_is_exact: true
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (7)/sqrt((10)*(10)) = sign*sqrt(49/100)
+  beta:
+    fraction: 7/10
+    decimal: '0.7'
+    decimal_is_exact: true
+    derivation: beta = Sxy/Sxx = (7)/(10) = 7/10
+  alpha:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+    derivation: alpha = mean(candidate) - beta*mean(benchmark) = 0 - 7/10*0 = 0
+  triage:
+    corr_below_0.7: false
+    vol_ratio_outside_0.5_2.0: false
+    flag_status: computed
+    is_acceptance_gate: false
+    derivation: 'investigation triggers, not acceptance gates [G p.12]: corr < 0.7, vol ratio outside [0.5, 2.0]; equality
+      at a bound is NOT flagged'
+  id: CORR_AT_0.7
+  case: 'correlation exactly 0.7 (equality is NOT flagged: the trigger is corr < 0.7)'
+  derivation: 'correlation exactly 0.7 (equality is NOT flagged: the trigger is corr < 0.7)'
+- n_overlap_months: 5
+  months_ordered: null
+  mean_candidate:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  mean_benchmark:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  mean_ratio:
+    status: not_computable
+    code: MEAN_RATIO_UNDEFINED_BENCHMARK_MEAN_ZERO
+    derivation: 'refused: MEAN_RATIO_UNDEFINED_BENCHMARK_MEAN_ZERO; never 0 and never filled'
+  sd_candidate:
+    exact_square: 5/2
+    decimal: '1.581138830084189665999447'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  sd_benchmark:
+    exact_square: 5/2
+    decimal: '1.581138830084189665999447'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  vol_ratio:
+    fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+  correlation:
+    fraction: -7/10
+    decimal: '-0.7'
+    decimal_is_exact: true
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (-7)/sqrt((10)*(10)) = sign*sqrt(49/100)
+  beta:
+    fraction: -7/10
+    decimal: '-0.7'
+    decimal_is_exact: true
+    derivation: beta = Sxy/Sxx = (-7)/(10) = -7/10
+  alpha:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+    derivation: alpha = mean(candidate) - beta*mean(benchmark) = 0 - -7/10*0 = 0
+  triage:
+    corr_below_0.7: true
+    vol_ratio_outside_0.5_2.0: false
+    flag_status: computed
+    is_acceptance_gate: false
+    derivation: 'investigation triggers, not acceptance gates [G p.12]: corr < 0.7, vol ratio outside [0.5, 2.0]; equality
+      at a bound is NOT flagged'
+  id: CORR_AT_MINUS_0.7
+  case: 'correlation exactly -0.7 (flagged: -0.7 < 0.7)'
+  derivation: 'correlation exactly -0.7 (flagged: -0.7 < 0.7)'
+- n_overlap_months: 3
+  months_ordered: null
+  mean_candidate:
+    fraction: 1/8
+    decimal: '0.125'
+    decimal_is_exact: true
+  mean_benchmark:
+    fraction: 1/4
+    decimal: '0.25'
+    decimal_is_exact: true
+  mean_ratio:
+    fraction: 1/2
+    decimal: '0.5'
+    decimal_is_exact: true
+    derivation: mean_ratio = mean(candidate)/mean(benchmark) = (1/8)/(1/4) = 1/2
+  sd_candidate:
+    fraction: 1/8
+    decimal: '0.125'
+    decimal_is_exact: true
+  sd_benchmark:
+    fraction: 1/4
+    decimal: '0.25'
+    decimal_is_exact: true
+  vol_ratio:
+    fraction: 1/2
+    decimal: '0.5'
+    decimal_is_exact: true
+  correlation:
+    fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (1/16)/sqrt((1/8)*(1/32)) = sign*sqrt(1)
+  beta:
+    fraction: 1/2
+    decimal: '0.5'
+    decimal_is_exact: true
+    derivation: beta = Sxy/Sxx = (1/16)/(1/8) = 1/2
+  alpha:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+    derivation: alpha = mean(candidate) - beta*mean(benchmark) = 1/8 - 1/2*1/4 = 0
+  triage:
+    corr_below_0.7: false
+    vol_ratio_outside_0.5_2.0: false
+    flag_status: computed
+    is_acceptance_gate: false
+    derivation: 'investigation triggers, not acceptance gates [G p.12]: corr < 0.7, vol ratio outside [0.5, 2.0]; equality
+      at a bound is NOT flagged'
+  id: VOL_RATIO_AT_0.5
+  case: 'sample sd ratio exactly 0.5 (equality is NOT flagged: outside means < 0.5 or > 2.0)'
+  derivation: 'sample sd ratio exactly 0.5 (equality is NOT flagged: outside means < 0.5 or > 2.0)'
+- n_overlap_months: 3
+  months_ordered: null
+  mean_candidate:
+    fraction: 4999/40000
+    decimal: '0.124975'
+    decimal_is_exact: true
+  mean_benchmark:
+    fraction: 1/4
+    decimal: '0.25'
+    decimal_is_exact: true
+  mean_ratio:
+    fraction: 4999/10000
+    decimal: '0.4999'
+    decimal_is_exact: true
+    derivation: mean_ratio = mean(candidate)/mean(benchmark) = (4999/40000)/(1/4) = 4999/10000
+  sd_candidate:
+    fraction: 4999/40000
+    decimal: '0.124975'
+    decimal_is_exact: true
+  sd_benchmark:
+    fraction: 1/4
+    decimal: '0.25'
+    decimal_is_exact: true
+  vol_ratio:
+    fraction: 4999/10000
+    decimal: '0.4999'
+    decimal_is_exact: true
+  correlation:
+    fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (4999/80000)/sqrt((1/8)*(24990001/800000000)) = sign*sqrt(1)
+  beta:
+    fraction: 4999/10000
+    decimal: '0.4999'
+    decimal_is_exact: true
+    derivation: beta = Sxy/Sxx = (4999/80000)/(1/8) = 4999/10000
+  alpha:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+    derivation: alpha = mean(candidate) - beta*mean(benchmark) = 4999/40000 - 4999/10000*1/4 = 0
+  triage:
+    corr_below_0.7: false
+    vol_ratio_outside_0.5_2.0: true
+    flag_status: computed
+    is_acceptance_gate: false
+    derivation: 'investigation triggers, not acceptance gates [G p.12]: corr < 0.7, vol ratio outside [0.5, 2.0]; equality
+      at a bound is NOT flagged'
+  id: VOL_RATIO_BELOW
+  case: sample sd ratio 0.4999 (flagged)
+  derivation: sample sd ratio 0.4999 (flagged)
+- n_overlap_months: 3
+  months_ordered: null
+  mean_candidate:
+    fraction: 1/2
+    decimal: '0.5'
+    decimal_is_exact: true
+  mean_benchmark:
+    fraction: 1/4
+    decimal: '0.25'
+    decimal_is_exact: true
+  mean_ratio:
+    fraction: '2'
+    decimal: '2'
+    decimal_is_exact: true
+    derivation: mean_ratio = mean(candidate)/mean(benchmark) = (1/2)/(1/4) = 2
+  sd_candidate:
+    fraction: 1/2
+    decimal: '0.5'
+    decimal_is_exact: true
+  sd_benchmark:
+    fraction: 1/4
+    decimal: '0.25'
+    decimal_is_exact: true
+  vol_ratio:
+    fraction: '2'
+    decimal: '2'
+    decimal_is_exact: true
+  correlation:
+    fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (1/4)/sqrt((1/8)*(1/2)) = sign*sqrt(1)
+  beta:
+    fraction: '2'
+    decimal: '2'
+    decimal_is_exact: true
+    derivation: beta = Sxy/Sxx = (1/4)/(1/8) = 2
+  alpha:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+    derivation: alpha = mean(candidate) - beta*mean(benchmark) = 1/2 - 2*1/4 = 0
+  triage:
+    corr_below_0.7: false
+    vol_ratio_outside_0.5_2.0: false
+    flag_status: computed
+    is_acceptance_gate: false
+    derivation: 'investigation triggers, not acceptance gates [G p.12]: corr < 0.7, vol ratio outside [0.5, 2.0]; equality
+      at a bound is NOT flagged'
+  id: VOL_RATIO_AT_2.0
+  case: sample sd ratio exactly 2.0 (equality is NOT flagged)
+  derivation: sample sd ratio exactly 2.0 (equality is NOT flagged)
+- n_overlap_months: 3
+  months_ordered: null
+  mean_candidate:
+    fraction: 5001/10000
+    decimal: '0.5001'
+    decimal_is_exact: true
+  mean_benchmark:
+    fraction: 1/4
+    decimal: '0.25'
+    decimal_is_exact: true
+  mean_ratio:
+    fraction: 5001/2500
+    decimal: '2.0004'
+    decimal_is_exact: true
+    derivation: mean_ratio = mean(candidate)/mean(benchmark) = (5001/10000)/(1/4) = 5001/2500
+  sd_candidate:
+    fraction: 5001/10000
+    decimal: '0.5001'
+    decimal_is_exact: true
+  sd_benchmark:
+    fraction: 1/4
+    decimal: '0.25'
+    decimal_is_exact: true
+  vol_ratio:
+    fraction: 5001/2500
+    decimal: '2.0004'
+    decimal_is_exact: true
+  correlation:
+    fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (5001/20000)/sqrt((1/8)*(25010001/50000000)) = sign*sqrt(1)
+  beta:
+    fraction: 5001/2500
+    decimal: '2.0004'
+    decimal_is_exact: true
+    derivation: beta = Sxy/Sxx = (5001/20000)/(1/8) = 5001/2500
+  alpha:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+    derivation: alpha = mean(candidate) - beta*mean(benchmark) = 5001/10000 - 5001/2500*1/4 = 0
+  triage:
+    corr_below_0.7: false
+    vol_ratio_outside_0.5_2.0: true
+    flag_status: computed
+    is_acceptance_gate: false
+    derivation: 'investigation triggers, not acceptance gates [G p.12]: corr < 0.7, vol ratio outside [0.5, 2.0]; equality
+      at a bound is NOT flagged'
+  id: VOL_RATIO_ABOVE
+  case: sample sd ratio 2.0004 (flagged)
+  derivation: sample sd ratio 2.0004 (flagged)
+- n_overlap_months: 4
+  months_ordered: null
+  mean_candidate:
+    fraction: 1/25
+    decimal: '0.04'
+    decimal_is_exact: true
+  mean_benchmark:
+    fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  mean_ratio:
+    fraction: '4'
+    decimal: '4'
+    decimal_is_exact: true
+    derivation: mean_ratio = mean(candidate)/mean(benchmark) = (1/25)/(1/100) = 4
+  sd_candidate:
+    exact_square: 1/1500
+    decimal: '0.02581988897471611256786177'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  sd_benchmark:
+    exact_square: 1/7500
+    decimal: '0.01154700538379251529018298'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  vol_ratio:
+    exact_square: '5'
+    decimal: '2.236067977499789696409174'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  correlation:
+    exact_square: 1/5
+    decimal: '0.4472135954999579392818347'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (1/2500)/sqrt((1/2500)*(1/500)) = sign*sqrt(1/5)
+  beta:
+    fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+    derivation: beta = Sxy/Sxx = (1/2500)/(1/2500) = 1
+  alpha:
+    fraction: 3/100
+    decimal: '0.03'
+    decimal_is_exact: true
+    derivation: alpha = mean(candidate) - beta*mean(benchmark) = 1/25 - 1*1/100 = 3/100
+  triage:
+    corr_below_0.7: true
+    vol_ratio_outside_0.5_2.0: true
+    flag_status: computed
+    is_acceptance_gate: false
+    derivation: 'investigation triggers, not acceptance gates [G p.12]: corr < 0.7, vol ratio outside [0.5, 2.0]; equality
+      at a bound is NOT flagged'
+  id: TRIAGE_POSITIVE
+  case: 'both triggers fire: corr = 1/sqrt(5) < 0.7 and sd ratio = sqrt(5) > 2.0'
+  derivation: 'both triggers fire: corr = 1/sqrt(5) < 0.7 and sd ratio = sqrt(5) > 2.0'
+- n_overlap_months: 3
+  months_ordered: null
+  mean_candidate:
+    fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  mean_benchmark:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  mean_ratio:
+    status: not_computable
+    code: MEAN_RATIO_UNDEFINED_BENCHMARK_MEAN_ZERO
+    derivation: 'refused: MEAN_RATIO_UNDEFINED_BENCHMARK_MEAN_ZERO; never 0 and never filled'
+  sd_candidate:
+    fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  sd_benchmark:
+    fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  vol_ratio:
+    fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+  correlation:
+    fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+    derivation: r = Sxy/sqrt(Sxx*Syy) = (1/5000)/sqrt((1/5000)*(1/5000)) = sign*sqrt(1)
+  beta:
+    fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+    derivation: beta = Sxy/Sxx = (1/5000)/(1/5000) = 1
+  alpha:
+    fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+    derivation: alpha = mean(candidate) - beta*mean(benchmark) = 1/100 - 1*0 = 1/100
+  triage:
+    corr_below_0.7: false
+    vol_ratio_outside_0.5_2.0: false
+    flag_status: computed
+    is_acceptance_gate: false
+    derivation: 'investigation triggers, not acceptance gates [G p.12]: corr < 0.7, vol ratio outside [0.5, 2.0]; equality
+      at a bound is NOT flagged'
+  id: MEAN_RATIO_BENCHMARK_MEAN_ZERO
+  case: 'benchmark mean exactly 0: mean ratio refused, vol ratio and correlation defined'
+  derivation: 'benchmark mean exactly 0: mean ratio refused, vol ratio and correlation defined'
+- n_overlap_months: 3
+  months_ordered: null
+  mean_candidate:
+    fraction: 1/20
+    decimal: '0.05'
+    decimal_is_exact: true
+  mean_benchmark:
+    fraction: 1/10
+    decimal: '0.1'
+    decimal_is_exact: true
+  mean_ratio:
+    fraction: 1/2
+    decimal: '0.5'
+    decimal_is_exact: true
+    derivation: mean_ratio = mean(candidate)/mean(benchmark) = (1/20)/(1/10) = 1/2
+  sd_candidate:
+    fraction: 1/20
+    decimal: '0.05'
+    decimal_is_exact: true
+  sd_benchmark:
+    fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  vol_ratio:
+    status: not_computable
+    code: VOL_RATIO_UNDEFINED_BENCHMARK_SD_ZERO
+    derivation: 'refused: VOL_RATIO_UNDEFINED_BENCHMARK_SD_ZERO; never 0 and never filled'
+  correlation:
+    status: not_computable
+    code: CORRELATION_UNDEFINED_ZERO_VARIANCE
+    derivation: 'refused: CORRELATION_UNDEFINED_ZERO_VARIANCE; never 0 and never filled'
+  beta:
+    status: not_computable
+    code: OLS_UNDEFINED_BENCHMARK_VARIANCE_ZERO
+    derivation: 'refused: OLS_UNDEFINED_BENCHMARK_VARIANCE_ZERO; never 0 and never filled'
+  alpha:
+    status: not_computable
+    code: OLS_UNDEFINED_BENCHMARK_VARIANCE_ZERO
+    derivation: 'refused: OLS_UNDEFINED_BENCHMARK_VARIANCE_ZERO; never 0 and never filled'
+  triage:
+    corr_below_0.7: null
+    vol_ratio_outside_0.5_2.0: null
+    flag_status: not_computable
+    is_acceptance_gate: false
+    derivation: 'investigation triggers, not acceptance gates [G p.12]: corr < 0.7, vol ratio outside [0.5, 2.0]; equality
+      at a bound is NOT flagged'
+  id: VOL_RATIO_BENCHMARK_SD_ZERO
+  case: 'benchmark sd exactly 0: vol ratio refused, mean ratio defined'
+  derivation: 'benchmark sd exactly 0: vol ratio refused, mean ratio defined'
+- n_overlap_months: 1
+  months_ordered: null
+  mean_candidate:
+    fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  mean_benchmark:
+    fraction: 1/25
+    decimal: '0.04'
+    decimal_is_exact: true
+  mean_ratio:
+    fraction: 1/2
+    decimal: '0.5'
+    decimal_is_exact: true
+    derivation: mean_ratio = mean(candidate)/mean(benchmark) = (1/50)/(1/25) = 1/2
+  sd_candidate:
+    status: not_computable
+    code: SAMPLE_SD_UNDEFINED_FEWER_THAN_TWO_OBSERVATIONS
+    derivation: 'refused: SAMPLE_SD_UNDEFINED_FEWER_THAN_TWO_OBSERVATIONS; never 0 and never filled'
+  sd_benchmark:
+    status: not_computable
+    code: SAMPLE_SD_UNDEFINED_FEWER_THAN_TWO_OBSERVATIONS
+    derivation: 'refused: SAMPLE_SD_UNDEFINED_FEWER_THAN_TWO_OBSERVATIONS; never 0 and never filled'
+  vol_ratio:
+    status: not_computable
+    code: VOL_RATIO_UNDEFINED_FEWER_THAN_TWO_OBSERVATIONS
+    derivation: 'refused: VOL_RATIO_UNDEFINED_FEWER_THAN_TWO_OBSERVATIONS; never 0 and never filled'
+  correlation:
+    status: not_computable
+    code: CORRELATION_UNDEFINED_FEWER_THAN_TWO_OBSERVATIONS
+    derivation: 'refused: CORRELATION_UNDEFINED_FEWER_THAN_TWO_OBSERVATIONS; never 0 and never filled'
+  beta:
+    status: not_computable
+    code: OLS_UNDEFINED_FEWER_THAN_TWO_OBSERVATIONS
+    derivation: 'refused: OLS_UNDEFINED_FEWER_THAN_TWO_OBSERVATIONS; never 0 and never filled'
+  alpha:
+    status: not_computable
+    code: OLS_UNDEFINED_FEWER_THAN_TWO_OBSERVATIONS
+    derivation: 'refused: OLS_UNDEFINED_FEWER_THAN_TWO_OBSERVATIONS; never 0 and never filled'
+  triage:
+    corr_below_0.7: null
+    vol_ratio_outside_0.5_2.0: null
+    flag_status: not_computable
+    is_acceptance_gate: false
+    derivation: 'investigation triggers, not acceptance gates [G p.12]: corr < 0.7, vol ratio outside [0.5, 2.0]; equality
+      at a bound is NOT flagged'
+  id: SINGLE_OVERLAP
+  case: 'one overlapping month: mean ratio 1/2; vol ratio, correlation, beta and alpha refused'
+  derivation: 'one overlapping month: mean ratio 1/2; vol ratio, correlation, beta and alpha refused'
+no_overlap_metrics:
+  n_overlap_months: 0
+  months_ordered: null
+  refusal: NO_OVERLAPPING_MONTHS
+  mean_candidate:
+    status: not_computable
+    code: NO_OVERLAPPING_MONTHS
+    derivation: 'refused: NO_OVERLAPPING_MONTHS; never 0 and never filled'
+  mean_benchmark:
+    status: not_computable
+    code: NO_OVERLAPPING_MONTHS
+    derivation: 'refused: NO_OVERLAPPING_MONTHS; never 0 and never filled'
+  mean_ratio:
+    status: not_computable
+    code: NO_OVERLAPPING_MONTHS
+    derivation: 'refused: NO_OVERLAPPING_MONTHS; never 0 and never filled'
+  sd_candidate:
+    status: not_computable
+    code: NO_OVERLAPPING_MONTHS
+    derivation: 'refused: NO_OVERLAPPING_MONTHS; never 0 and never filled'
+  sd_benchmark:
+    status: not_computable
+    code: NO_OVERLAPPING_MONTHS
+    derivation: 'refused: NO_OVERLAPPING_MONTHS; never 0 and never filled'
+  vol_ratio:
+    status: not_computable
+    code: NO_OVERLAPPING_MONTHS
+    derivation: 'refused: NO_OVERLAPPING_MONTHS; never 0 and never filled'
+  correlation:
+    status: not_computable
+    code: NO_OVERLAPPING_MONTHS
+    derivation: 'refused: NO_OVERLAPPING_MONTHS; never 0 and never filled'
+  beta:
+    status: not_computable
+    code: NO_OVERLAPPING_MONTHS
+    derivation: 'refused: NO_OVERLAPPING_MONTHS; never 0 and never filled'
+  alpha:
+    status: not_computable
+    code: NO_OVERLAPPING_MONTHS
+    derivation: 'refused: NO_OVERLAPPING_MONTHS; never 0 and never filled'
+  triage:
+    corr_below_0.7: null
+    vol_ratio_outside_0.5_2.0: null
+    flag_status: not_computable
+    is_acceptance_gate: false
+    derivation: triage flags are investigation triggers, never acceptance gates; no overlap => no flag
