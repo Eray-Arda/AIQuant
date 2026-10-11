@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from collections.abc import Mapping, Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
@@ -214,14 +215,13 @@ def check_decimal_text(expected: str, actual: str, *, where: str, digits: int = 
 
 
 def fixture_cost_model(parameters: Any) -> CostModel:
-    """The fixture's own cost rate (100 bp per side) as a declared model (a finding, see above)."""
-    del parameters
-    return CostModel(
-        taker_fee_bp_per_side=Fraction(50),
-        half_spread_bp_per_side=Fraction(20),
-        slippage_impact_bp_per_side=Fraction(30),
-        scenario_multipliers=(1, 2, 3),
-    )
+    """The fixture's own cost rate as a declared model: the frozen PD10 10 bp per side.
+
+    Until the fixture re-derivation (commit 966ef46) every fixture cost value was charged at
+    100 bp per side; the re-derivation brought the fixture to the frozen ``costs`` rows, so the
+    fixture model IS the spec's own model and every cost value is asserted against it directly.
+    """
+    return CostModel.from_parameters(parameters.ledger)
 
 
 def decision_days(inputs: BaselineInputs) -> tuple[date, ...]:
@@ -475,20 +475,33 @@ def test_trend_realized_volatility_is_the_fixtures_own_arithmetic(
     inputs: BaselineInputs,
     trend_decision: date,
 ) -> None:
-    """File 01 finding: ``realized_annualized_vol`` contradicts the fixture's own book.
+    """File 01: the corrected ``realized_annualized_vol`` is the fixture's own book's value.
 
-    The fixture's own final weights and the population covariance of its own returns give
-    ``0.0975904844024635056428719413...``; the fixture publishes ``8.066018886620685126417328``
-    (82x larger) beside an ``exact_form`` whose inner value (0.178...) contradicts its own
-    ``daily_variance`` (0.0000332). The production value is asserted and the fixture's is pinned.
+    The re-derived fixture (commit 966ef46) publishes ``sqrt((P + Q*sqrt(R)) * 365)`` for the
+    capped book - the same nested root the production path evaluates - where the superseded
+    fixture carried a value (8.066...) irreconcilable with its own covariances. Both the fixture's
+    exact form and its decimal are asserted against production, so the two can never drift apart.
     """
     node = document(documents, "01_trend.yaml")
     book = trend_module.trend_book(inputs, trend_decision)
     published = str(node["final"]["realized_annualized_vol"]["decimal"])
     production = book.book.realized_annualized_volatility.decimal()
+    assert production == published, (production, published)
     assert production.startswith("0.09759048440246350"), production
-    assert published == "8.066018886620685126417328"
-    assert not published.startswith("0.09759048"), "the fixture value must not silently change"
+    # the fixture publishes the variance surd and the x365 factor separately
+    # (``sqrt( (A + B*sqrt(C)) * 365 )``); production squares the annualized value, so the exact
+    # forms are compared at value level: production's square == 365 x the fixture's inner surd
+    match = re.fullmatch(
+        r"sqrt\( \((?P<a>[^+]+) \+ (?P<b>[^*]+)\*sqrt\((?P<c>[^)]+)\)\) \* 365 \)",
+        str(node["final"]["realized_annualized_vol"]["exact_form"]),
+    )
+    assert match is not None, node["final"]["realized_annualized_vol"]["exact_form"]
+    inner = Radical.build(
+        coefficient=Fraction(match.group("b")),
+        radicand=Fraction(match.group("c")),
+        rational=Fraction(match.group("a")),
+    )
+    assert inner * 365 == book.book.realized_annualized_volatility.square
 
 
 def test_trend_execution_fills_and_fees(
@@ -536,15 +549,16 @@ def test_trend_execution_fills_and_fees(
     )
 
 
-def test_trend_production_cost_rate_is_the_specs_and_the_fixtures_is_ten_times_it(
+def test_trend_cost_rate_is_the_frozen_specs_ten_bp(
     documents: Mapping[str, Mapping[str, Any]],
     inputs: BaselineInputs,
     trend_decision: date,
 ) -> None:
-    """File 01 FINDING: the fixture charges 1 % per side where PD10 fixes 10 bp (0.001).
+    """File 01: the fixture charges the frozen PD10 10 bp per side of filled notional.
 
-    Both readings are asserted (the production path applies the frozen spec), so the ten-fold
-    discrepancy is pinned and cannot change silently on either side.
+    The re-derived fixture (commit 966ef46) brought every cost value to the spec's own model, so
+    the fixture's published fee equals production's bit for bit and equals
+    ``filled_notional . 10 bp``; the superseded 100 bp reading is asserted *absent*.
     """
     node = document(documents, "01_trend.yaml")
     book = trend_module.trend_book(inputs, trend_decision)
@@ -560,11 +574,12 @@ def test_trend_production_cost_rate_is_the_specs_and_the_fixtures_is_ten_times_i
     )
     check_number(
         number(row["fee"]),
-        production_fill.total_cost_usd * 10,
-        where="01 the fixture fee is ten times the spec's 10 bp",
+        production_fill.total_cost_usd,
+        where="01 the fixture fee is the spec's 10 bp",
     )
+    assert fill.total_cost_usd == fill.filled_notional_usd * Fraction(1, 1000)
     assert production_fill.total_cost_usd == production_fill.filled_notional_usd * Fraction(1, 1000)
-    assert fill.total_cost_usd == fill.filled_notional_usd * Fraction(1, 100)
+    assert fill.total_cost_usd != fill.filled_notional_usd * Fraction(1, 100)
 
 
 def test_trend_first_three_days(
@@ -658,23 +673,19 @@ def test_xsmom_ranking_and_ties(
             actual = by_id[instrument_id]
             check_number(number(row["cumulative_30d"]), actual.cumulative_30d, where=where)
             check_number(number(row["arithmetic_sum_30d"]), actual.arithmetic_30d, where=where)
-        # the fixture's own order is the production order restricted to its names (WWWUSDT shifts
-        # every rank after its insertion point by one, see the FINDING below)
+        # the re-derived fixture (commit 966ef46) restored WWWUSDT, so the fixture's own order is
+        # the production order exactly (the superseded fixture omitted the flat name and every
+        # rank after it shifted by one).
         fixture_order = [str(row["instrument_id"]) for row in expected["ranking"]]
         assert [item for item in by_id if item in set(fixture_order)] == fixture_order, name
         skipped = {instrument_id for instrument_id, _ in ranking.skipped}
         assert skipped == set(expected["skipped_pd22"]), name
-        # FINDING: the fixture's ranking omits WWWUSDT although ``eligible_ids`` lists it at this
-        # decision (its window is complete: first archived bar day 0, and it is exactly flat). The
-        # production ranking follows R-1 and ranks every eligible instrument with a complete window,
-        # so WWWUSDT is present with value 0 and is the ONLY difference; it never enters a leg.
+        assert set(by_id) == set(fixture_order), name
+        assert [item.rank for item in ranking.ranked] == list(range(1, len(by_id) + 1)), name
+        # the restored flat name is ranked by its value 0 and never enters a leg
         if name in {"XD1", "XD2"}:
-            extra = set(by_id) - {str(row["instrument_id"]) for row in expected["ranking"]}
-            assert extra == {"binance_usdm:WWWUSDT"}, name
             assert by_id["binance_usdm:WWWUSDT"].cumulative_30d == 0, name
             assert "binance_usdm:WWWUSDT" in inputs.eligible_on(day), name
-        else:
-            assert set(by_id) == {str(row["instrument_id"]) for row in expected["ranking"]}, name
 
 
 def test_xsmom_tie_break_groups(
@@ -762,21 +773,15 @@ def test_xsmom_two_day_sequence_and_costs(
         assert str(instrument_id) in union
     assert set(node["day2_book"]) == set(day2.target_weights)
     assert set(node["day1_book"]) == set(account.days[0].target_weights)
-    # the 1x/2x/3x costs: the whole fixture set charges 1 % per side where PD10 fixes 10 bp (see
-    # the module docstring's finding), so the comparison uses the fixture's own rate and pins the
-    # ten-fold factor against the spec's
-    fixture_model = fixture_cost_model(inputs.parameters_or_raise)
+    # the 1x/2x/3x costs at the frozen PD10 10 bp per side; the re-derived fixture (commit 966ef46)
+    # charges the spec's own rate, so the fixture model IS the spec model and both are asserted
     spec_model = CostModel.from_parameters(inputs.parameters_or_raise.ledger)
+    assert fixture_cost_model(inputs.parameters_or_raise) == spec_model
     for multiplier, key in ((1, "cost_at_1x"), (2, "cost_at_2x"), (3, "cost_at_3x")):
         expected = number(node[key])
         # the fixture states the cost on its 1.0 denominator (a return fraction)
-        actual = day2.turnover * fixture_model.rate_per_side(multiplier)
+        actual = day2.turnover * spec_model.rate_per_side(multiplier)
         check_number(expected, actual, where=f"02 {key}")
-        check_number(
-            expected,
-            day2.turnover * spec_model.rate_per_side(multiplier) * 10,
-            where=f"02 {key} is ten times the spec",
-        )
     assert spec_model.rate_per_side(1) == Fraction(1, 1000)  # PD10: 10 bp, not 1 %
     no_cost = node["no_cost_variant"]
     check_number(number(no_cost["turnover"]), day2.turnover, where="02 no-cost turnover")
@@ -884,9 +889,9 @@ def test_carry_open_close_and_committed_capital(
     closed = carry_module.carry_close(inputs, opened, exit_day=date(2026, 8, 22))
     check_number(number(node["exit_spot_price"]), closed.exit_spot_price_usd, where="03 exit spot")
     check_number(number(node["exit_perp_price"]), closed.exit_perp_price_usd, where="03 exit perp")
-    # the fixture's own cost rate is ten times the spec's 10 bp (a finding, see above)
-    check_number(number(node["entry_costs"]), opened.entry_costs_usd * 10, where="03 entry costs")
-    check_number(number(node["exit_costs"]), closed.exit_costs_usd * 10, where="03 exit costs")
+    # the re-derived fixture charges the frozen PD10 10 bp per side on both legs
+    check_number(number(node["entry_costs"]), opened.entry_costs_usd, where="03 entry costs")
+    check_number(number(node["exit_costs"]), closed.exit_costs_usd, where="03 exit costs")
 
 
 def test_carry_funding_payments_and_flows(
@@ -939,14 +944,13 @@ def test_carry_funding_payments_and_flows(
     # the basis is the exit price difference; the P&L is the two legs' price P&L
     assert flows.basis_change_usd == closed.exit_perp_price_usd - closed.exit_spot_price_usd
     check_number(number(expected_flows["funding"]), -flows.funding_usd, where="03 funding")
-    # the net includes the fixture's own cost rate (a finding, see the module docstring)
-    fixture_costs = flows.costs_usd * 10
+    # the net uses the frozen PD10 10 bp cost of both legs' entry and exit
     check_number(
         number(expected_flows["net_to_equity"]),
         flows.spot_leg_price_pnl_usd
         + flows.perp_leg_price_pnl_usd
         - flows.funding_usd
-        - fixture_costs,
+        - flows.costs_usd,
         where="03 net to equity",
     )
     # the production denominator is the committed capital (PD16 v2), stated in the record
@@ -1233,11 +1237,40 @@ def test_packet_metrics_are_consistent(tmp_path: Path) -> None:
 
 
 def test_report_packet_matches_the_driver(tmp_path: Path) -> None:
-    """The report's trend packet is the fixture world's trend account (three days)."""
+    """The report's trend packet is the fixture world's own trend ACCOUNT (three days).
+
+    The report's cumulative equity is the account's closing equity (the superseded packet
+    compounded the constant-denominator arithmetic series and published 101,028.806 where the
+    account's own final equity is 101,028.354). The R-9 series stays published, labelled.
+    """
+    spec = load_crypto_spec(SPEC_PATH)
+    inputs = load_pb5_fixture(FIXTURE_DIR, spec=spec, spec_path=SPEC_PATH)
+    trend_day = decision_days(inputs)[0]
+    book = trend_module.trend_book(inputs, trend_day)
+    execution = trend_module.trend_execution(inputs, book)
+    account = trend_module.trend_account(inputs, execution, days=3)
     run = run_pb5_fixture(FIXTURE_DIR, spec_path=SPEC_PATH)
     packet = baseline_packet(run.report.sources["trend"])
+    source = run.report.sources["trend"]
     assert packet.n_days == 3
-    assert packet.cumulative_return == compounded_return(run.report.sources["trend"].net_returns)
+    # the packet's equity IS the account's own equity path, to the unit
+    assert packet.cumulative_equity_usd == account.final_equity_usd
+    assert source.equity_usd == account.equity_series()
+    assert packet.cumulative_return == account.final_equity_usd / account.starting_equity_usd - 1
+    # the constant-denominator arithmetic series is retained beside it, labelled
+    assert packet.arithmetic_constant_denominator_return == sum(source.net_returns, Fraction(0))
+    # the superseded reading compounded that constant-denominator series and published it AS
+    # account equity; the two differ on this very fixture (101,029.357147 compounded vs the
+    # account's own 101,028.900633)
+    superseded = Fraction(100_000) * (1 + compounded_return(source.net_returns))
+    assert superseded != packet.cumulative_equity_usd
+    assert significant_decimal_text(superseded, 12) == "101029.357147"
+    assert significant_decimal_text(packet.cumulative_equity_usd, 12) == "101028.900633"
+    # the labelled arithmetic series sums the constant-denominator returns (exactly the account
+    # return on this constant denominator) and is distinct from the compounded series
+    assert packet.arithmetic_constant_denominator_return != superseded / 100_000 - 1
+    label = str(packet.as_mapping()["cumulative_equity"]["arithmetic_series_label"])
+    assert "never the account equity" in label
     del tmp_path
 
 

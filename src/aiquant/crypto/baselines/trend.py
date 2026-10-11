@@ -550,6 +550,17 @@ class TrendFill:
     total_cost_usd: Fraction
     dropped: bool = False
     dropped_because: str | None = None
+    #: PD27/[G p.18]: the order cap ``0.1 % x the trailing median hourly quote volume`` and whether
+    #: it bound; ``None`` means the world declares no trailing hourly volume series (the fixture
+    #: world's own declared position - its ``participation_cap_test`` note records the constant
+    #: volume by inspection).
+    participation_median_hourly_quote_volume: Fraction | None = None
+    participation_cap_notional_usd: Fraction | None = None
+    capped: bool = False
+    #: PD24/[G p.18]: an order whose participation volume cannot be sourced is REFUSED (never
+    #: filled uncapped); a refused order trades nothing and the pre-trade position stands.
+    refused: bool = False
+    refused_because: str | None = None
 
     @property
     def side(self) -> str:
@@ -579,6 +590,19 @@ class TrendFill:
                 "side": self.side,
                 "dropped": self.dropped,
                 "dropped_because": self.dropped_because,
+                "participation_median_hourly_quote_volume": (
+                    None
+                    if self.participation_median_hourly_quote_volume is None
+                    else str(self.participation_median_hourly_quote_volume)
+                ),
+                "participation_cap_notional_usd": (
+                    None
+                    if self.participation_cap_notional_usd is None
+                    else str(self.participation_cap_notional_usd)
+                ),
+                "capped": self.capped,
+                "refused": self.refused,
+                "refused_because": self.refused_because,
             }
         )
 
@@ -596,6 +620,16 @@ class TrendExecution:
     starting_equity_usd: Fraction = Fraction(0)
     lot_steps: Mapping[str, Fraction] = field(default_factory=lambda: MappingProxyType({}))
     unfilled: tuple[str, ...] = ()
+    #: The equity the orders were sized at (the equity at the fill instant). ``None`` means the
+    #: standalone execution's own ``starting_equity_usd`` (the fixture path).
+    sizing_equity_usd: Fraction | None = None
+
+    @property
+    def sizing_equity(self) -> Fraction:
+        """The equity the orders were sized at ([G p.17]'s current-equity sizing)."""
+        if self.sizing_equity_usd is None:
+            return self.starting_equity_usd
+        return self.sizing_equity_usd
 
     @property
     def total_filled_notional_usd(self) -> Fraction:
@@ -625,7 +659,7 @@ class TrendExecution:
         total = Fraction(0)
         for fill in self.fills:
             quantity = _floor_to_lot(
-                fill.sized_weight * self.starting_equity_usd / fill.decision_price_usd,
+                fill.sized_weight * self.sizing_equity / fill.decision_price_usd,
                 self.lot_steps[fill.instrument_id],
             )
             total += abs(quantity) * fill.decision_price_usd
@@ -657,7 +691,9 @@ def trend_execution(
     book: TrendBookResult,
     *,
     equity_usd: Fraction | None = None,
+    denominator_usd: Fraction | None = None,
     cost_model: CostModel | None = None,
+    participation_medians: Mapping[str, Fraction] | None = None,
 ) -> TrendExecution:
     """Execute the trend book at the PD20 instant with lot rounding and fees on filled notional.
 
@@ -666,13 +702,26 @@ def trend_execution(
     is **dropped** (PD9) and the unfilled remainder is cancelled for this execution (PD24). The
     decision price (the previous day's close) is recorded but never filled at.
 
+    ``equity_usd`` is the **sizing** equity at the fill instant (the account's own equity on a
+    daily path); ``denominator_usd`` is the account's return denominator (R-9's 1.0 starting
+    equity), defaulting to the sizing equity so a standalone execution keeps the fixture reading.
+
+    ``participation_medians`` carries the PD27 trailing median hourly quote volume per instrument at
+    the decision; when given, every order is capped at ``0.1 % x median`` ([G p.18]) with the
+    remainder cancelled (PD24), and an instrument whose median is **not sourced** has its order
+    refused - never filled uncapped. ``None`` is the fixture world's declared position: it has no
+    trailing hourly volume series and its own ``participation_cap_test`` note checks the constant
+    volume by inspection, so no cap is applied there and no frozen value moves.
+
     Raises:
         InputError: a target's decision-day close is absent (the forbidden fill price must still be
-            recorded) or the previous day's close cannot be read.
+            recorded), the previous day's close cannot be read, or a declared participation median
+            is negative.
     """
     parameters = inputs.parameters_or_raise
     ledger = parameters.ledger
     equity = ledger.starting_equity_usd if equity_usd is None else equity_usd
+    denominator = equity if denominator_usd is None else denominator_usd
     model = cost_model if cost_model is not None else CostModel.from_parameters(ledger)
     decision_instant = decision_instant_utc(book.decision_day)
     fill_instant = fill_instant_utc(decision_instant)
@@ -697,7 +746,50 @@ def trend_execution(
             )
         sized_weight = parameters.precision.quantize(weight)
         desired = sized_weight * equity / bar.open_usd
-        rounded = _floor_to_lot(desired, terms.lot_step)
+        median: Fraction | None = None
+        cap_notional: Fraction | None = None
+        if participation_medians is not None:
+            if instrument_id in participation_medians:
+                median = participation_medians[instrument_id]
+                if median < 0:
+                    raise InputError(
+                        f"{instrument_id}: a participation median must not be negative (PD27)"
+                    )
+                cap_notional = ledger.participation_max * median
+            else:
+                # PD27 cannot be evaluated for this order: refuse it rather than fill uncapped
+                unfilled.append(instrument_id)
+                fills.append(
+                    TrendFill(
+                        instrument_id=instrument_id,
+                        target_weight=weight,
+                        sized_weight=sized_weight,
+                        desired_quantity=desired,
+                        lot_rounded_quantity=Fraction(0),
+                        decision_price_usd=decision_close.close_usd,
+                        fill_price_usd=bar.open_usd,
+                        filled_notional_usd=Fraction(0),
+                        fee_usd=Fraction(0),
+                        half_spread_usd=Fraction(0),
+                        slippage_impact_usd=Fraction(0),
+                        total_cost_usd=Fraction(0),
+                        refused=True,
+                        refused_because="participation_volume_missing",
+                        participation_cap_notional_usd=None,
+                    )
+                )
+                continue
+        capped = (
+            cap_notional is not None
+            and abs(desired) * bar.open_usd > cap_notional
+            and bar.open_usd > 0
+        )
+        sized = (
+            (desired / abs(desired)) * (cap_notional / bar.open_usd)
+            if capped and desired != 0 and cap_notional is not None
+            else desired
+        )
+        rounded = _floor_to_lot(sized, terms.lot_step)
         notional = abs(rounded) * bar.open_usd
         dropped = notional < terms.min_notional_usd
         cost = execution_cost(
@@ -721,6 +813,9 @@ def trend_execution(
                 total_cost_usd=cost.total,
                 dropped=dropped,
                 dropped_because="min_notional_after_rounding" if dropped else None,
+                participation_median_hourly_quote_volume=median,
+                participation_cap_notional_usd=cap_notional,
+                capped=capped,
             )
         )
     return TrendExecution(
@@ -731,7 +826,8 @@ def trend_execution(
         multipliers=tuple(sorted(ledger.cost_scenario_multipliers)),
         precision_text=parameters.precision.text,
         unfilled=tuple(unfilled),
-        starting_equity_usd=equity,
+        starting_equity_usd=denominator,
+        sizing_equity_usd=equity,
         lot_steps=MappingProxyType(lot_steps),
     )
 
@@ -744,14 +840,16 @@ def decision_instant_utc(decision_day: date) -> datetime:
 def _floor_to_lot(quantity: Fraction, lot_step: Fraction) -> Fraction:
     """Round a quantity toward zero to the lot step (PD9, "never over-trade").
 
-    The same arithmetic as the slow reference's ``_floor_to_lot`` (Fraction floor division), which
-    is what every pb3/pb5 fixture value encodes; ``costs.lot_round_toward_zero`` truncates the
-    magnitude instead and would disagree for a negative quantity (reported as PB5 escalation 2).
+    The magnitude is truncated to a whole number of lot steps and the sign is re-applied, which is
+    the arithmetic of the ledger's own ``costs.lot_round_toward_zero`` and what the re-derived pb5
+    fixtures encode (commit 966ef46, "toward-zero negative lot roundings"): -3.873359 -> -3.873.
+    The superseded ``quantity // lot_step`` reading floors a negative quantity to -3.874 (away from
+    zero, i.e. *over*-trading a short), which the earlier fixtures' values carried.
     """
     if lot_step <= 0:
         raise InputError("a lot step must be positive")
-    steps = quantity // lot_step
-    return steps * lot_step
+    magnitude = (abs(quantity) // lot_step) * lot_step
+    return magnitude if quantity >= 0 else -magnitude
 
 
 # ------------------------------------------------------------------------------- first days
@@ -935,19 +1033,117 @@ def funding_of_day(
 ) -> Fraction:
     """The day's funding charge ``sum q.M.f`` on the position actually held ([G p.17], D98).
 
-    A settlement that precedes the fill (the 00:00 settlement of the execution day) is never
-    charged: the position did not exist then.
+    A settlement at or before the fill instant is never charged to this execution: on the entry day
+    the position did not exist before the fill, and on a later day such a settlement belongs to the
+    book carried into the fill (:func:`carry_into_fill`, [G p.17]'s event order).
     """
     total = Fraction(0)
     for instrument_id, quantity in quantities.items():
         for row in inputs.funding_rows(instrument_id):
             if row.calc_time_utc.date() != day:
                 continue
-            if row.calc_time_utc < execution.fill_instant_utc:
+            if row.calc_time_utc <= execution.fill_instant_utc:
+                # [G p.17]'s event order: a settlement due at the fill instant settles on the
+                # position held *before* the fill; on the entry day that position does not exist,
+                # so a settlement exactly at the fill instant is never charged to the new book
+                # (the driver charges it to the book carried into the fill instead)
                 continue
             mark = settlement_mark_read(inputs, instrument_id, row.calc_time_utc)
             total += quantity * mark.venue_mark_usd * row.rate_decimal
     return total
+
+
+@dataclass(frozen=True)
+class TrendCarryIn:
+    """The previous execution's positions marked from their close into this day's PD20 fill.
+
+    A once-daily rule re-targets every day, so the book set at day ``D-1`` is still held when day
+    ``D``'s 01:00 fill arrives: its P&L over ``(close(D-1), open(D))`` and the settlements due at or
+    before that fill (charged on the position actually held, [G p.17]) belong to day ``D``'s record
+    and are exactly the gap a single-execution account never sees.
+    """
+
+    day_utc: date
+    previous_decision_day: date
+    fill_instant_utc: datetime
+    gross_pnl_usd: Fraction
+    funding_usd: Fraction
+    per_instrument_pnl_usd: Mapping[str, Fraction]
+    quantities: Mapping[str, Fraction]
+
+    def as_mapping(self) -> Mapping[str, object]:
+        """A JSON-safe record of the carry-in."""
+        return MappingProxyType(
+            {
+                "day": self.day_utc.isoformat(),
+                "previous_decision_day": self.previous_decision_day.isoformat(),
+                "fill_instant_utc": self.fill_instant_utc.isoformat(),
+                "gross_pnl_usd": str(self.gross_pnl_usd),
+                "funding_usd": str(self.funding_usd),
+                "per_instrument_pnl_usd": {
+                    name: str(value) for name, value in sorted(self.per_instrument_pnl_usd.items())
+                },
+            }
+        )
+
+
+def carry_into_fill(
+    inputs: BaselineInputs,
+    execution: TrendExecution,
+    day: date,
+) -> TrendCarryIn:
+    """Mark the previous execution's book from its close into ``day``'s PD20 fill ([G p.17]).
+
+    The previous execution must sit on the immediately preceding decision day (the once-daily
+    schedule); the P&L is ``sum q_i.(open_i(fill) - close_i(previous day))`` and the funding is
+    ``sum q_i.M_i.f_i`` over the settlements with ``previous midnight < t <= fill`` - the interval
+    a daily driver has not charged anywhere else, with a settlement exactly at the fill instant
+    charged to the position held **before** the fill ([G p.17]'s event order).
+
+    Raises:
+        InputError: the days are not consecutive, a carried position has no usable previous close,
+            or no hourly bar opens at the fill instant (the carry is never marked at an invented
+            price).
+    """
+    if day != execution.decision_day + timedelta(days=1):  # pragma: no cover - the driver checks
+        raise InputError(
+            f"{day.isoformat()}: the carry-in needs the immediately preceding decision day "
+            f"({execution.decision_day.isoformat()})"
+        )
+    fill_instant = fill_instant_utc(decision_instant_utc(day))
+    midnight = decision_instant_utc(day)
+    pnl: dict[str, Fraction] = {}
+    quantities: dict[str, Fraction] = {}
+    for fill in execution.fills:
+        quantity = fill.lot_rounded_quantity
+        if quantity == 0:
+            continue
+        instrument_id = fill.instrument_id
+        bar = inputs.hourly_bar(instrument_id, fill_instant)
+        if bar is None:
+            raise InputError(
+                f"{instrument_id} at {fill_instant.isoformat()}: no hourly bar opens at the PD20 "
+                "fill instant, so the carried position cannot be marked (never an invented price)"
+            )
+        previous_close = close_on(inputs, instrument_id, execution.decision_day)
+        quantities[instrument_id] = quantity
+        pnl[instrument_id] = quantity * (bar.open_usd - previous_close)
+    funding = Fraction(0)
+    for instrument_id, quantity in quantities.items():
+        for row in inputs.funding_rows(instrument_id):
+            if not (midnight <= row.calc_time_utc <= fill_instant):
+                continue
+            mark = settlement_mark_read(inputs, instrument_id, row.calc_time_utc)
+            funding += quantity * mark.venue_mark_usd * row.rate_decimal
+    return TrendCarryIn(
+        day_utc=day,
+        previous_decision_day=execution.decision_day,
+        fill_instant_utc=fill_instant,
+        gross_pnl_usd=sum(pnl.values(), Fraction(0)),
+        funding_usd=funding,
+        per_instrument_pnl_usd=MappingProxyType(pnl),
+        quantities=MappingProxyType(quantities),
+    )
 
 
 def scenario_returns(

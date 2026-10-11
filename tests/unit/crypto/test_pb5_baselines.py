@@ -461,19 +461,36 @@ def test_xsmom_account_requires_increasing_days(parameters: BaselineParameters) 
         xsmom_module.xsmom_account(inputs, (first, second))
 
 
+def _warm_days(inputs: BaselineInputs) -> tuple[date, ...]:
+    """The decision days whose trend book builds (the real run's post-warm-up sample)."""
+    from aiquant.crypto.baselines import trend as trend_module
+
+    out: list[date] = []
+    for day in sorted(inputs.eligibility):
+        try:
+            trend_module.trend_book(inputs, day)
+        except InputError:
+            continue
+        out.append(day)
+    return tuple(out)
+
+
 def test_daily_driver_runs_every_baseline(parameters: BaselineParameters) -> None:
     """The decision-day driver produces one record per day per baseline and keeps the identity."""
-    inputs = _tiny_world(parameters, days=100, symbols=("AAAUSDT", "BBBUSDT", "CCCUSDT"))
-    days = sorted(inputs.eligibility)
+    inputs = _tiny_world(
+        parameters,
+        days=100,
+        symbols=("AAAUSDT", "BBBUSDT", "CCCUSDT"),
+        signed=("AAAUSDT", "BBBUSDT"),
+    )
+    days = _warm_days(inputs)
     series = daily_module.run_all(inputs, days)
     assert set(series) == {"trend", "xsmom", "venue_benchmark"}
+    # a comparison day whose PRECEDING decision is not declared is skipped, never guessed: the
+    # sample's first declared day has no declared eve
+    assert daily_module.run_benchmark(inputs, (min(inputs.eligibility),)) == ()
     for name, records in series.items():
-        # the benchmark skips the first decision (its lagged membership is not declared); the other
-        # two produce one record per decision
-        if name == "venue_benchmark":
-            assert len(records) == len(days) - 1, name
-        else:
-            assert len(records) == len(days), name
+        assert len(records) == len(days), name
         for record in records:
             assert (
                 record.equity_start_usd
@@ -596,6 +613,8 @@ def test_baseline_source_validators(parameters: BaselineParameters) -> None:
         gross_exposure=(Fraction(0),),
         net_exposure=(Fraction(0),),
         turnover=(Fraction(0),),
+        starting_equity_usd=Fraction(100),
+        equity_usd=(Fraction(100),),
     )
     assert good.denominator_usd == 100
     with pytest.raises(InputError):
@@ -614,6 +633,8 @@ def test_baseline_source_validators(parameters: BaselineParameters) -> None:
             gross_exposure=(Fraction(0),),
             net_exposure=(Fraction(0),),
             turnover=(Fraction(0),),
+            starting_equity_usd=Fraction(100),
+            equity_usd=(Fraction(100),),
         )
     with pytest.raises(InputError):
         report_module.BaselineSource(
@@ -631,6 +652,8 @@ def test_baseline_source_validators(parameters: BaselineParameters) -> None:
             gross_exposure=(Fraction(0),),
             net_exposure=(Fraction(0),),
             turnover=(Fraction(0),),
+            starting_equity_usd=Fraction(100),
+            equity_usd=(Fraction(100),),
         )
     with pytest.raises(InputError):
         report_module.baseline_report(header={}, sources=(good, good))
@@ -757,8 +780,10 @@ def test_cli_fixture_with_extra_universe(tmp_path: Path) -> None:
 
 def test_report_module_sources_from_the_driver(parameters: BaselineParameters) -> None:
     """The driver's records map onto a report source, including the cost decomposition."""
-    inputs = _tiny_world(parameters, days=100, symbols=("AAAUSDT", "BBBUSDT"))
-    days = sorted(inputs.eligibility)
+    inputs = _tiny_world(
+        parameters, days=100, symbols=("AAAUSDT", "BBBUSDT"), signed=("AAAUSDT", "BBBUSDT")
+    )
+    days = _warm_days(inputs)
     daily_module.run_trend(inputs, days)
     source = report_module.trend_source  # the fixture path's builder needs an execution
     assert source is not None

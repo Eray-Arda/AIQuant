@@ -26,7 +26,6 @@ from types import MappingProxyType
 from aiquant.crypto.baselines.panels import (
     BaselineInputs,
     return_window,
-    settlement_mark_read,
     usable_closes,
 )
 from aiquant.crypto.ledger.costs import CostModel, turnover, turnover_cost
@@ -275,12 +274,20 @@ class XsmomAccountDay:
     no_cost_return: Fraction
     gross_exposure_usd: Fraction
     net_exposure_usd: Fraction
+    #: The account's own equity path ([G p.20] cumulative equity reconciles with these).
+    equity_start_usd: Fraction = Fraction(0)
+    equity_end_usd: Fraction = Fraction(0)
+    #: PD16/[G p.16] min-4 suspension: the rebalance did not happen; the previous book stands.
+    suspended: bool = False
+    suspension_reason: str | None = None
 
     def as_mapping(self) -> Mapping[str, object]:
         """A JSON-safe record of the day (the [G p.16] per-day fields)."""
         return MappingProxyType(
             {
                 "day": self.day_utc.isoformat(),
+                "suspended": self.suspended,
+                "suspension_reason": self.suspension_reason,
                 "pretrade_weights": {
                     name: str(value) for name, value in sorted(self.pretrade_weights.items())
                 },
@@ -296,6 +303,8 @@ class XsmomAccountDay:
                 "no_cost_daily_net_return": str(self.no_cost_return),
                 "gross_exposure_usd": str(self.gross_exposure_usd),
                 "net_exposure_usd": str(self.net_exposure_usd),
+                "equity_start_usd": str(self.equity_start_usd),
+                "equity_end_usd": str(self.equity_end_usd),
             }
         )
 
@@ -310,6 +319,7 @@ class XsmomAccount:
     denominator_label: str
     cost_scenarios: Mapping[str, tuple[Fraction, ...]]
     no_cost_returns: tuple[Fraction, ...]
+    precision_text: str = ""
     label: str = XSMOM_LABEL
 
     def as_mapping(self) -> Mapping[str, object]:
@@ -325,6 +335,7 @@ class XsmomAccount:
                     for name, values in sorted(self.cost_scenarios.items())
                 },
                 "no_cost_daily_returns": [str(value) for value in self.no_cost_returns],
+                "precision": self.precision_text,
                 "label": self.label,
             }
         )
@@ -342,12 +353,16 @@ def xsmom_account(
     intervening day (``w_i(1+r_i)/growth`` - [G p.8]'s "if yesterday's weights were w and today's
     asset returns are r, pre-trade weights reflect the updated portfolio equity"), the decision's
     targets are applied, the turnover ``sum |target - pretrade|`` is charged on the pre-trade equity
-    denominator (D102), and the net output deducts fees **and** realized funding while the no-cost
-    output is retained ([G p.16]).
+    denominator - the equity **at the trade**, i.e. after the marked day's P&L (D102) - and the net
+    output deducts fees **and** realized funding ``sum w.E.f`` while the no-cost output is retained
+    ([G p.16]). The funding's ``equity`` is the equity the book was **established** at (the record
+    start), because that is the equity the held base quantity ``q = w.E/M`` was sized with; the
+    turnover's is the equity at the trade.
 
-    A decision whose legs are unavailable produces no new target: the previous book is carried into
-    the next day and the decision is flagged (PB2's suspension fixture owns the existing-holdings
-    question).
+    A decision whose legs are unavailable (fewer than ``min_per_leg`` per leg) produces **no new
+    target**: the previous book stands, nothing is traded and no turnover is charged - a
+    liquidation would substitute an intended weight of zero, which [G p.17]/PD24 forbids - and the
+    record is flagged ``suspended`` (PB2's suspension fixture owns the existing-holdings question).
 
     Raises:
         InputError: the decision days are not strictly increasing, or a held position's close is
@@ -368,12 +383,29 @@ def xsmom_account(
         marked = day - timedelta(days=1)
         growth, gross_exposure, net_exposure = revalue(inputs, weights, marked)
         pretrade = drifted_weights(inputs, weights, marked)
-        targets = decision.legs.target_weights if decision.legs.available else MappingProxyType({})
+        # a PD16 suspension produces NO new target: the previous book stands, no order is created
+        # and no turnover is charged ([G p.17]/PD24: realized holdings are never replaced with
+        # intended weights; the fixture's own XD3 note)
+        targets: Mapping[str, Fraction]
+        if decision.legs.available:
+            targets = MappingProxyType(dict(decision.legs.target_weights))
+            suspension_note = None
+        else:
+            targets = weights
+            suspension_note = decision.legs.suspension_reason
         trade = turnover(pretrade_weights=pretrade, target_weights=targets)
+        # D102: the turnover is charged on the PRE-TRADE equity - the equity at the trade, i.e.
+        # after the marked day's P&L (the superseded arithmetic used the record-start equity)
+        pretrade_equity = equity * growth
         cost = turnover_cost(
-            model=model, pretrade_weights=pretrade, target_weights=targets, equity=equity
+            model=model,
+            pretrade_weights=pretrade,
+            target_weights=targets,
+            equity=pretrade_equity,
         )
         gross_pnl = equity * (growth - 1)
+        # the funding is charged on the quantity the held book represents, sized at the record-start
+        # equity (the equity at which the book was established)
         funding = funding_of_day(inputs, weights, marked, equity=equity)
         equity_end = equity + gross_pnl - funding - cost.cost_usd
         rows.append(
@@ -390,6 +422,10 @@ def xsmom_account(
                 no_cost_return=gross_pnl / starting,
                 gross_exposure_usd=gross_exposure,
                 net_exposure_usd=net_exposure,
+                equity_start_usd=equity,
+                equity_end_usd=equity_end,
+                suspended=not decision.legs.available,
+                suspension_reason=suspension_note,
             )
         )
         equity = equity_end
@@ -405,6 +441,7 @@ def xsmom_account(
         denominator_label=XSMOM_DENOMINATOR_LABEL,
         cost_scenarios=MappingProxyType(scenarios),
         no_cost_returns=scenario_returns(inputs, decisions, starting, multiplier=0),
+        precision_text=parameters.precision.text,
     )
 
 
@@ -472,8 +509,16 @@ def funding_of_day(
 ) -> Fraction:
     """The day's funding charged on the book actually held ([G p.16, p.17]; D98 marks).
 
-    A weight is a fraction of equity, so the charge is ``w . E . M . f``; the fixture world carries
-    no xsmom settlements, so it is 0 there and a real settlement is still booked.
+    The charge is ``sum_i q_i . M_i . f_i`` (positive = paid away, [G p.17]) with ``q_i`` the base
+    quantity the held weight represents: a weight-based book holds ``q_i = w_i . E / M_i`` at the
+    settlement's own mark (the frozen weight convention: no separate quantity exists in this
+    account, its SCHEMA records contributions as ``w . r``), so ``q_i . M_i . f_i = w_i . E . f_i``
+    and the mark cancels **exactly** - the superseded arithmetic charged ``w . E . M . f``, which
+    multiplies dollars by a price again and overstates a settlement by the factor ``M`` (on the
+    fixture world's ETHUSDT book it charged $10,325.60 where the dimensional charge is ~$1.54).
+
+    ``equity`` is the equity the book was sized at (the trade's equity, D102): the quantity held
+    through the day was established at that equity.
     """
     total = Fraction(0)
     for instrument_id, weight in weights.items():
@@ -482,8 +527,7 @@ def funding_of_day(
         for row in inputs.funding_rows(instrument_id):
             if row.calc_time_utc.date() != day:
                 continue
-            mark = settlement_mark_read(inputs, row.instrument_id, row.calc_time_utc)
-            total += weight * equity * mark.venue_mark_usd * row.rate_decimal
+            total += weight * equity * row.rate_decimal
     return total
 
 
@@ -511,13 +555,19 @@ def scenario_returns(
         marked = day - timedelta(days=1)
         growth, _, _ = revalue(inputs, weights, marked)
         pretrade = drifted_weights(inputs, weights, marked)
-        targets = decision.legs.target_weights if decision.legs.available else MappingProxyType({})
+        # a suspended decision trades nothing: the previous book stands (the same reading as the
+        # primary series; a liquidation would substitute the intended weight 0, forbidden by PD24)
+        targets = (
+            MappingProxyType(dict(decision.legs.target_weights))
+            if decision.legs.available
+            else weights
+        )
         cost = (
             turnover_cost(
                 model=model,
                 pretrade_weights=pretrade,
                 target_weights=targets,
-                equity=equity,
+                equity=equity * growth,
                 multiplier=multiplier,
             ).cost_usd
             if multiplier > 0

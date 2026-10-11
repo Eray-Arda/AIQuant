@@ -295,16 +295,38 @@ def _source_from_records(
     records: Sequence[daily_module.DailyBaselineRecord],
     inputs: BaselineInputs,
 ) -> BaselineSource:
-    """Map one baseline's daily records onto the report contract."""
+    """Map one baseline's daily records onto the report contract.
+
+    The [G p.16] 1x/2x/3x scenarios and the no-cost variant come from the driver's per-day
+    ``cost_scenarios`` (every series is a full end-to-end recomputation); the account equity path
+    comes from the records' own closings, so the packet reconciles with the account it reports.
+    """
     parameters = inputs.parameters_or_raise
     denominators = _denominators(parameters)
     denominator, label = denominators[name]
+    scenario_names = sorted(
+        {
+            key
+            for record in records
+            for key in record.cost_scenarios
+            if key != daily_module.NO_COST_KEY
+        }
+    )
+    starting = records[0].equity_start_usd if records else parameters.starting_equity_usd
     return BaselineSource(
         name=name,
         label=_labels()[name],
         denominator_usd=denominator,
         denominator_label=label,
         precision_text=parameters.precision.text,
+        starting_equity_usd=starting,
+        equity_usd=tuple(record.equity_end_usd for record in records),
+        cost_scenarios=MappingProxyType(
+            {
+                scenario: tuple(record.cost_scenarios[scenario] for record in records)
+                for scenario in scenario_names
+            }
+        ),
         days=tuple(record.day for record in records),
         net_returns=tuple(record.net_return for record in records),
         no_cost_returns=tuple(record.no_cost_return for record in records),

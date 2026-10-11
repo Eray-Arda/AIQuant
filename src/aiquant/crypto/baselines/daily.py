@@ -3,30 +3,50 @@
 This module is the piece the real-data entry point (`aiquant.crypto.baselines_cli`) drives: given
 the PB2 universe per decision day and the panels, it produces, for every decision day and every
 baseline, the [G p.16] per-day record (net account return, gross P&L, funding, trading costs,
-exposure, turnover) on the baseline's own denominator. It composes the rules from :mod:`.trend`,
-:mod:`.xsmom`, :mod:`.carry` and :mod:`.venue_benchmark` and the cost primitives of the PB4-owned
-:mod:`aiquant.crypto.ledger.costs`; it re-implements no rule.
+exposure, turnover) on the baseline's own denominator.
 
-Timing convention (PD20/D83, the same one the fixtures freeze): a decision at day ``D`` 00:00 UTC is
-filled in the hourly bar opening one hour later; the book therefore earns the returns of day ``D``
-onwards, and the record of day ``D`` reports the day's decision: the previous book revalued over day
-``D - 1``, the new targets, the turnover charged on the pre-trade equity (D102) and the funding of
-the settlements inside the held interval. The [G p.17] identity is closed on every record:
-``equity_end = equity_start + gross_pnl - funding - trading_costs``.
+The driver **composes the frozen cores** and re-implements no account rule of its own:
+
+* the trend runs :func:`aiquant.crypto.baselines.trend.trend_execution` at every decision (the PD20
+  fill, lot rounding toward zero, the minimum-notional drop, PD24's cancelled remainder, the PD27
+  participation cap when the caller supplies the trailing medians) and books each day's post-fill
+  part through :func:`~aiquant.crypto.baselines.trend.trend_account`; the positions carried across
+  a close into the next fill are marked by
+  :func:`~aiquant.crypto.baselines.trend.carry_into_fill`;
+* the xsmom runs :func:`aiquant.crypto.baselines.xsmom.xsmom_account` over the decision sequence
+  (once-daily rebalance, the drifted pre-trade weights, the D102 pre-trade-equity turnover charge,
+  the min-4 suspension keeping the previous book);
+* the carry runs :func:`~aiquant.crypto.baselines.carry.carry_open`,
+  :func:`~aiquant.crypto.baselines.carry.carry_close` and
+  :func:`~aiquant.crypto.baselines.carry.carry_payments` (matched base quantities, both legs
+  charged, D98 settlement marks);
+* the benchmark runs :func:`aiquant.crypto.baselines.venue_benchmark.venue_benchmark`
+  (PD18's one-decision-lagged membership).
+
+Timing conventions: the trend record for decision day ``D`` books day ``D``'s own return - the book
+set at ``D-1`` marked from its close into ``D``'s 01:00 fill, then the book set at ``D`` marked from
+that fill to ``D``'s close (the frozen ``trend_account`` semantics for a once-daily rebalance). The
+xsmom record for decision day ``D`` books the interval ending at ``D``'s decision (the frozen
+``xsmom_account`` semantics) and the rebalance at ``D``. The [G p.17] identity
+``equity_end = equity_start + gross_pnl - funding - trading_costs`` is closed on every record.
+
+The 1x/2x/3x cost scenarios recompute the whole series end to end ([G p.16]) and the no-cost output
+is a separate end-to-end pass with **neither costs nor funding** (the ratified reading).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time, timedelta
+from dataclasses import dataclass, field, replace
+from datetime import date, timedelta
 from fractions import Fraction
+from itertools import pairwise
 from types import MappingProxyType
 
 from aiquant.crypto.baselines import carry as carry_module
 from aiquant.crypto.baselines import trend as trend_module
 from aiquant.crypto.baselines import xsmom as xsmom_module
-from aiquant.crypto.baselines.panels import BaselineInputs, settlement_mark_read
+from aiquant.crypto.baselines.panels import BaselineInputs, fill_instant_utc
 from aiquant.crypto.baselines.venue_benchmark import VenueBenchmark, venue_benchmark
 from aiquant.crypto.ledger.costs import CostModel
 from aiquant.crypto.ledger.errors import InputError
@@ -35,6 +55,7 @@ from aiquant.crypto.ledger.radical import Weight
 __all__ = [
     "BASELINE_NAMES",
     "DailyBaselineRecord",
+    "consecutive_days",
     "run_all",
     "run_benchmark",
     "run_carry",
@@ -43,6 +64,9 @@ __all__ = [
 ]
 
 BASELINE_NAMES = ("trend", "xsmom", "carry", "venue_benchmark")
+
+#: The no-cost variant's scenario key ([G p.16]: retained for arithmetic comparison).
+NO_COST_KEY = "no_cost"
 
 
 @dataclass(frozen=True)
@@ -63,10 +87,16 @@ class DailyBaselineRecord:
     gross_exposure: Fraction
     net_exposure: Fraction
     turnover: Fraction
+    #: This day's net return under each 1x/2x/3x scenario ([G p.16]: no window is selected) and
+    #: under the no-cost variant (``NO_COST_KEY``); every series is a full end-to-end recomputation.
+    cost_scenarios: Mapping[str, Fraction] = field(default_factory=lambda: MappingProxyType({}))
     contributions: Mapping[str, Fraction] = field(default_factory=lambda: MappingProxyType({}))
     signed_exposure: Mapping[str, Fraction] = field(default_factory=lambda: MappingProxyType({}))
-    #: The instruments this decision skipped with their [G p.7] reason code (PD22): the report's
-    #: ``missing_data_decisions`` rows, so a skip names the instrument and never a bare day.
+    #: The pre-trade weights the turnover is measured against ([G p.8]/D102: the previous book
+    #: drifted to the trade, on the equity at the trade).
+    pretrade_weights: Mapping[str, Fraction] = field(default_factory=lambda: MappingProxyType({}))
+    #: The instruments this decision skipped with their [G p.7] reason code (PD22/PD24): the
+    #: report's ``missing_data_decisions`` rows, so a skip names the instrument, never a bare day.
     skipped: tuple[tuple[str, str], ...] = ()
     note: str = ""
 
@@ -85,12 +115,39 @@ class DailyBaselineRecord:
                 "gross_exposure": str(self.gross_exposure),
                 "net_exposure": str(self.net_exposure),
                 "turnover": str(self.turnover),
+                "pretrade_weights": {
+                    name: str(value) for name, value in sorted(self.pretrade_weights.items())
+                },
+                "cost_scenarios": {
+                    name: str(value) for name, value in sorted(self.cost_scenarios.items())
+                },
                 "skipped": [
                     {"instrument_id": name, "reason_code": code} for name, code in self.skipped
                 ],
                 "note": self.note,
             }
         )
+
+
+def consecutive_days(days: Sequence[date]) -> tuple[date, ...]:
+    """The once-daily decision sequence, refused when a day is missing between two decisions.
+
+    The trend's carry-in and the funding interval partition need the immediately preceding
+    decision day; a gap would silently drop a day's return (the PB2 membership log is daily).
+
+    Raises:
+        InputError: the days are not strictly increasing in single-day steps.
+    """
+    ordered = tuple(sorted(days))
+    if not ordered:
+        raise InputError("a baseline run needs at least one decision day")
+    for earlier, later in pairwise(ordered):
+        if later != earlier + timedelta(days=1):
+            raise InputError(
+                f"{later.isoformat()}: the decision days must be consecutive (once-daily "
+                f"schedule); the previous decision is {earlier.isoformat()}"
+            )
+    return ordered
 
 
 def _weights_as_fractions(
@@ -105,127 +162,265 @@ def _weights_as_fractions(
     return MappingProxyType({name: precision.quantize(value) for name, value in weights.items()})
 
 
-def _revalue(
-    inputs: BaselineInputs, weights: Mapping[str, Fraction], day: date
-) -> tuple[Fraction, dict[str, Fraction]]:
-    """``(growth, per-instrument contributions)`` of a book over one day ([G p.8])."""
-    growth = Fraction(1)
-    contributions: dict[str, Fraction] = {}
-    for instrument_id, weight in weights.items():
-        if weight == 0:
-            continue
-        value = xsmom_module.day_return(inputs, instrument_id, day)
-        contributions[instrument_id] = weight * value
-        growth += weight * value
-    return growth, contributions
-
-
-def _funding_of_interval(
+# ------------------------------------------------------------------------------------- trend
+def _trend_series(
     inputs: BaselineInputs,
-    weights: Mapping[str, Fraction],
+    ordered: tuple[date, ...],
     *,
-    start_utc: object,
-    end_utc: object,
-    equity: Fraction,
-) -> Fraction:
-    """The funding charged on the book held inside ``(start, end)`` ([G p.17]; D98 marks).
+    multiplier: int,
+    charge_costs: bool,
+    charge_funding: bool,
+    participation_medians: Mapping[str, Fraction] | None,
+) -> tuple[DailyBaselineRecord, ...]:
+    """One full end-to-end trend pass ([G p.16]: the scenarios recompute the whole series).
 
-    Positive = paid away: ``sum_t sum_i w_i . E . M_i(t) . f_i(t)`` over the settlements of the
-    interval, on the position actually held.
-    """
-    from datetime import datetime
-
-    if not isinstance(start_utc, datetime) or not isinstance(end_utc, datetime):
-        raise InputError("the funding interval needs two instants")
-    total = Fraction(0)
-    for instrument_id, weight in weights.items():
-        if weight == 0:
-            continue
-        for row in inputs.funding_rows(instrument_id):
-            if not (start_utc < row.calc_time_utc <= end_utc):
-                continue
-            mark = settlement_mark_read(inputs, instrument_id, row.calc_time_utc)
-            total += weight * equity * mark.venue_mark_usd * row.rate_decimal
-    return total
-
-
-def _decision_instant(day: date) -> datetime:
-    """The 00:00 UTC decision instant of a day."""
-    return datetime.combine(day, time(0, 0), tzinfo=UTC)
-
-
-def run_trend(inputs: BaselineInputs, days: Sequence[date]) -> tuple[DailyBaselineRecord, ...]:
-    """The trend baseline's decision-day series ([G p.16], PD22/PD11/PD20).
-
-    At every decision day the 90-return signs and the inverse-vol book are recomputed (the rule
-    is a daily rule); the book earns the intervening day's returns; the turnover of a change is
-    charged at 10 bp of the pre-trade equity (PD10, D102). A decision with no complete book (the
-    first days of a sample) is recorded with the previous book unchanged and a note, never with an
-    invented weight.
-
-    Raises:
-        InputError: a day's closes needed to mark a held book are missing ([G p.14]).
+    Every decision day runs the frozen core: the carried book is marked into the PD20 fill, the
+    day's book is built and executed at that fill with the equity at the fill instant, and the
+    post-fill part is the frozen ``trend_account`` day. ``multiplier`` scales the fill costs (the
+    1x/2x/3x scenarios); ``charge_costs``/``charge_funding`` implement the no-cost variant.
     """
     parameters = inputs.parameters_or_raise
     ledger = parameters.ledger
     model = CostModel.from_parameters(ledger)
-    equity = ledger.starting_equity_usd
-    starting = equity
-    weights: Mapping[str, Fraction] = MappingProxyType({})
+    starting = ledger.starting_equity_usd
+    equity = starting
+    previous: trend_module.TrendExecution | None = None
     out: list[DailyBaselineRecord] = []
-    ordered = sorted(days)
     for day in ordered:
-        marked = day - timedelta(days=1)
-        growth, contributions = _revalue(inputs, weights, marked)
-        gross_pnl = equity * (growth - 1)
-        funding = _funding_of_interval(
+        carried = (
+            trend_module.carry_into_fill(inputs, previous, day) if previous is not None else None
+        )
+        pre_pnl = carried.gross_pnl_usd if carried is not None else Fraction(0)
+        pre_funding = (
+            carried.funding_usd if (carried is not None and charge_funding) else Fraction(0)
+        )
+        equity_at_fill = equity + pre_pnl - pre_funding
+        # the book: PD22 skips are records, a refused construction (no book / < 2 instruments /
+        # zero vol with a sign) propagates and refuses the run (design section 6), never a silent
+        # carry-forward of the previous book
+        book = trend_module.trend_book(inputs, day)
+        targets = _weights_as_fractions(book.final_weights, parameters)
+        execution = trend_module.trend_execution(
             inputs,
-            weights,
-            start_utc=_decision_instant(marked),
-            end_utc=_decision_instant(day),
-            equity=equity,
+            book,
+            equity_usd=equity_at_fill,
+            denominator_usd=starting,
+            cost_model=model,
+            participation_medians=participation_medians,
         )
-        note = ""
-        skipped: tuple[tuple[str, str], ...] = ()
-        try:
-            book = trend_module.trend_book(inputs, day)
-            targets = _weights_as_fractions(book.final_weights, parameters)
-            skipped = tuple(
-                (signal.instrument_id, _reason_code(signal.skip_reason)) for signal in book.skipped
+        post = trend_module.trend_account(inputs, execution, days=1).days[0]
+        funding = pre_funding + (post.funding_usd if charge_funding else Fraction(0))
+        costs = (post.trading_costs_usd * multiplier) if charge_costs else Fraction(0)
+        gross_pnl = pre_pnl + post.gross_pnl_usd
+        equity_end = equity + gross_pnl - funding - costs
+        # the pre-trade weights are the carried quantities marked at the fill price on the equity
+        # at the trade ([G p.8], D102); turnover is sum |target - pretrade| over the union
+        pretrade: dict[str, Fraction] = {}
+        if carried is not None and equity_at_fill != 0:
+            for instrument_id, quantity in carried.quantities.items():
+                bar = inputs.hourly_bar(instrument_id, execution.fill_instant_utc)
+                if bar is None:  # pragma: no cover - carry_into_fill already refused
+                    raise InputError(f"{instrument_id}: the carried position has no fill bar")
+                pretrade[instrument_id] = quantity * bar.open_usd / equity_at_fill
+        names = set(pretrade) | set(targets)
+        turnover = sum(
+            (
+                abs(targets.get(name, Fraction(0)) - pretrade.get(name, Fraction(0)))
+                for name in names
+            ),
+            Fraction(0),
+        )
+        contributions: dict[str, Fraction] = {}
+        if carried is not None:
+            for instrument_id, value in carried.per_instrument_pnl_usd.items():
+                contributions[instrument_id] = value / starting
+        post_quantities = {
+            fill.instrument_id: fill.lot_rounded_quantity
+            for fill in execution.fills
+            if fill.lot_rounded_quantity != 0
+        }
+        for instrument_id, quantity in post_quantities.items():
+            close = trend_module.close_on(inputs, instrument_id, day)
+            fill_price = next(
+                fill.fill_price_usd
+                for fill in execution.fills
+                if fill.instrument_id == instrument_id
             )
-        except InputError as error:
-            targets = weights
-            note = f"no new book at this decision ({error})"
-        turnover = (
-            _turnover_cost(model=model, weights=weights, targets=targets, equity=equity)
-            if note == ""
-            else _Breakdown()
+            value = quantity * (close - fill_price)
+            contributions[instrument_id] = contributions.get(instrument_id, Fraction(0)) + (
+                value / starting
+            )
+        skipped = tuple(
+            (signal.instrument_id, _reason_code(signal.skip_reason)) for signal in book.skipped
+        ) + tuple(
+            (fill.instrument_id, "unknown" if fill.refused else "no_trade")
+            for fill in execution.fills
+            if fill.refused or fill.instrument_id in execution.unfilled
         )
-        equity_end = equity + gross_pnl - funding - turnover.total
+        notes = [
+            f"{fill.instrument_id}: {fill.refused_because}"
+            for fill in execution.fills
+            if fill.refused
+        ] + [f"{name}: no PD20 fill bar" for name in execution.unfilled]
+        if any(fill.capped for fill in execution.fills):
+            notes.append(
+                "orders capped at 0.1 % of the trailing median hourly quote volume ([G p.18], "
+                "PD27); the remainders are cancelled (PD24)"
+            )
         out.append(
             DailyBaselineRecord(
                 day=day,
                 equity_start_usd=equity,
                 equity_end_usd=equity_end,
                 net_return=(equity_end - equity) / starting,
-                no_cost_return=(equity + gross_pnl - funding - equity) / starting,
+                no_cost_return=gross_pnl / starting,
                 gross_pnl_usd=gross_pnl,
                 funding_usd=funding,
-                trading_costs_usd=turnover.total,
-                fee_usd=turnover.fee,
-                half_spread_usd=turnover.half_spread,
-                slippage_impact_usd=turnover.slippage,
-                gross_exposure=sum((abs(value) for value in targets.values()), Fraction(0)),
-                net_exposure=sum(targets.values(), Fraction(0)),
-                turnover=turnover.turnover,
+                trading_costs_usd=costs,
+                fee_usd=sum((fill.fee_usd for fill in execution.fills), Fraction(0)) * multiplier
+                if charge_costs
+                else Fraction(0),
+                half_spread_usd=(
+                    sum((fill.half_spread_usd for fill in execution.fills), Fraction(0))
+                    * multiplier
+                    if charge_costs
+                    else Fraction(0)
+                ),
+                slippage_impact_usd=(
+                    sum((fill.slippage_impact_usd for fill in execution.fills), Fraction(0))
+                    * multiplier
+                    if charge_costs
+                    else Fraction(0)
+                ),
+                gross_exposure=post.gross_exposure_usd / starting,
+                net_exposure=post.net_exposure_usd / starting,
+                turnover=turnover,
                 contributions=MappingProxyType(contributions),
                 signed_exposure=MappingProxyType(dict(targets)),
+                pretrade_weights=MappingProxyType(dict(pretrade)),
                 skipped=skipped,
-                note=note,
+                note="; ".join(notes),
             )
         )
         equity = equity_end
-        weights = targets
+        previous = execution
+    return tuple(out)
+
+
+def run_trend(
+    inputs: BaselineInputs,
+    days: Sequence[date],
+    *,
+    participation_medians: Mapping[str, Fraction] | None = None,
+) -> tuple[DailyBaselineRecord, ...]:
+    """The trend baseline's decision-day series ([G p.16], PD22/PD11/PD20/PD21/PD24/PD27).
+
+    The 1x series is the primary one; the 2x/3x scenarios and the no-cost variant each recompute
+    the whole series end to end ([G p.16]: no window is selected) and are attached to every record.
+
+    Raises:
+        InputError: the decision days are not consecutive, or a decision's book refuses (design
+            section 6: an empty/too-small eligible set or a zero volatility with a non-zero sign is
+            a refusal, never a silent carry-forward).
+    """
+    ordered = consecutive_days(days)
+    multipliers = tuple(sorted(inputs.parameters_or_raise.ledger.cost_scenario_multipliers))
+    if 1 not in multipliers:
+        raise InputError("the frozen cost scenarios must include 1x ([G p.16])")
+    runs = {
+        f"x{multiplier}": _trend_series(
+            inputs,
+            ordered,
+            multiplier=multiplier,
+            charge_costs=True,
+            charge_funding=True,
+            participation_medians=participation_medians,
+        )
+        for multiplier in multipliers
+    }
+    no_cost = _trend_series(
+        inputs,
+        ordered,
+        multiplier=1,
+        charge_costs=False,
+        charge_funding=False,
+        participation_medians=participation_medians,
+    )
+    primary = runs["x1"]
+    records: list[DailyBaselineRecord] = []
+    for index, record in enumerate(primary):
+        scenarios = {name: values[index].net_return for name, values in runs.items()}
+        scenarios[NO_COST_KEY] = no_cost[index].net_return
+        records.append(
+            replace(
+                record,
+                no_cost_return=no_cost[index].net_return,
+                cost_scenarios=MappingProxyType(scenarios),
+            )
+        )
+    return tuple(records)
+
+
+# ------------------------------------------------------------------------------------ xsmom
+def run_xsmom(
+    inputs: BaselineInputs,
+    days: Sequence[date],
+) -> tuple[DailyBaselineRecord, ...]:
+    """The xsmom baseline's decision-day series ([G p.16]: once-daily rebalance).
+
+    The sequence runs through the frozen :func:`~aiquant.crypto.baselines.xsmom.xsmom_account`
+    (the drifted pre-trade weights, the D102 pre-trade-equity turnover charge, funding on the book
+    held, the min-4 suspension keeping the previous book); the account's own 1x/2x/3x and no-cost
+    series are attached to every record.
+
+    Raises:
+        InputError: a decision's ranking reads a day whose closes cannot be valued ([G p.14]).
+    """
+    ordered = tuple(sorted(days))
+    if not ordered:
+        raise InputError("a baseline run needs at least one decision day")
+    decisions = [xsmom_module.xsmom_decision(inputs, day) for day in ordered]
+    account = xsmom_module.xsmom_account(inputs, decisions)
+    scenarios = account.cost_scenarios
+    out: list[DailyBaselineRecord] = []
+    for index, day_row in enumerate(account.days):
+        marked = day_row.day_utc - timedelta(days=1)
+        contributions: dict[str, Fraction] = {}
+        for instrument_id, weight in day_row.pretrade_weights.items():
+            growth_return = xsmom_module.day_return(inputs, instrument_id, marked)
+            contributions[instrument_id] = (
+                day_row.equity_start_usd * weight * growth_return / account.denominator_usd
+            )
+        skipped: tuple[tuple[str, str], ...] = tuple(
+            (instrument_id, _reason_code(reason))
+            for instrument_id, reason in decisions[index].ranking.skipped
+        )
+        out.append(
+            DailyBaselineRecord(
+                day=day_row.day_utc,
+                equity_start_usd=day_row.equity_start_usd,
+                equity_end_usd=day_row.equity_end_usd,
+                net_return=day_row.net_return,
+                no_cost_return=account.no_cost_returns[index],
+                gross_pnl_usd=day_row.gross_pnl_usd,
+                funding_usd=day_row.funding_usd,
+                trading_costs_usd=day_row.trading_costs_usd,
+                fee_usd=day_row.trading_costs_usd,
+                half_spread_usd=Fraction(0),
+                slippage_impact_usd=Fraction(0),
+                gross_exposure=day_row.gross_exposure_usd,
+                net_exposure=day_row.net_exposure_usd,
+                turnover=day_row.turnover,
+                cost_scenarios=MappingProxyType(
+                    {name: values[index] for name, values in scenarios.items()}
+                ),
+                contributions=MappingProxyType(contributions),
+                signed_exposure=MappingProxyType(dict(day_row.target_weights)),
+                pretrade_weights=day_row.pretrade_weights,
+                skipped=skipped,
+                note=day_row.suspension_reason or "",
+            )
+        )
     return tuple(out)
 
 
@@ -245,183 +440,130 @@ def _reason_code(text: str | None) -> str:
     return "unknown"
 
 
-def run_xsmom(inputs: BaselineInputs, days: Sequence[date]) -> tuple[DailyBaselineRecord, ...]:
-    """The xsmom baseline's decision-day series ([G p.16]: once-daily rebalance).
-
-    The targets are the quintile legs of the day's ranking; a suspended decision keeps the previous
-    book and is noted (never a substituted target).
-
-    Raises:
-        InputError: a day's closes needed to mark a held book are missing ([G p.14]).
-    """
-    parameters = inputs.parameters_or_raise
-    ledger = parameters.ledger
-    model = CostModel.from_parameters(ledger)
-    equity = ledger.starting_equity_usd
-    starting = equity
-    weights: Mapping[str, Fraction] = MappingProxyType({})
-    out: list[DailyBaselineRecord] = []
-    for day in sorted(days):
-        marked = day - timedelta(days=1)
-        growth, contributions = _revalue(inputs, weights, marked)
-        gross_pnl = equity * (growth - 1)
-        funding = _funding_of_interval(
-            inputs,
-            weights,
-            start_utc=_decision_instant(marked),
-            end_utc=_decision_instant(day),
-            equity=equity,
-        )
-        decision = xsmom_module.xsmom_decision(inputs, day)
-        note = "" if decision.legs.available else (decision.legs.suspension_reason or "")
-        targets = (
-            MappingProxyType(dict(decision.legs.target_weights))
-            if decision.legs.available
-            else weights
-        )
-        breakdown = _turnover_cost(model=model, weights=weights, targets=targets, equity=equity)
-        equity_end = equity + gross_pnl - funding - breakdown.total
-        out.append(
-            DailyBaselineRecord(
-                day=day,
-                equity_start_usd=equity,
-                equity_end_usd=equity_end,
-                net_return=(equity_end - equity) / starting,
-                no_cost_return=(equity + gross_pnl - funding - equity) / starting,
-                gross_pnl_usd=gross_pnl,
-                funding_usd=funding,
-                trading_costs_usd=breakdown.total,
-                fee_usd=breakdown.fee,
-                half_spread_usd=breakdown.half_spread,
-                slippage_impact_usd=breakdown.slippage,
-                gross_exposure=sum((abs(value) for value in targets.values()), Fraction(0)),
-                net_exposure=sum(targets.values(), Fraction(0)),
-                turnover=breakdown.turnover,
-                contributions=MappingProxyType(contributions),
-                signed_exposure=MappingProxyType(dict(targets)),
-                skipped=tuple(
-                    (instrument_id, _reason_code(reason))
-                    for instrument_id, reason in decision.ranking.skipped
-                ),
-                note=note,
-            )
-        )
-        equity = equity_end
-        weights = targets
-    return tuple(out)
-
-
-@dataclass(frozen=True)
-class _Breakdown:
-    """One rebalance's cost decomposition ([G p.18]: fee + half-spread + impact)."""
-
-    turnover: Fraction = Fraction(0)
-    fee: Fraction = Fraction(0)
-    half_spread: Fraction = Fraction(0)
-    slippage: Fraction = Fraction(0)
-
-    @property
-    def total(self) -> Fraction:
-        """The three components' sum."""
-        return self.fee + self.half_spread + self.slippage
-
-
-def _turnover_cost(
-    *,
-    model: CostModel,
-    weights: Mapping[str, Fraction],
-    targets: Mapping[str, Fraction],
-    equity: Fraction,
-) -> _Breakdown:
-    """The turnover and its component split at 10 bp per side of traded notional (PD10)."""
-    names = set(weights) | set(targets)
-    turnover = sum(
-        (abs(targets.get(name, Fraction(0)) - weights.get(name, Fraction(0))) for name in names),
-        Fraction(0),
-    )
-    notional = turnover * equity
-    fee = model.taker_fee_bp_per_side * notional / 10_000
-    half_spread = model.half_spread_bp_per_side * notional / 10_000
-    slippage = model.slippage_impact_bp_per_side * notional / 10_000
-    return _Breakdown(turnover=turnover, fee=fee, half_spread=half_spread, slippage=slippage)
-
-
-def run_carry(
+# ------------------------------------------------------------------------------------ carry
+def _carry_series(
     inputs: BaselineInputs,
-    days: Sequence[date],
+    ordered: tuple[date, ...],
     *,
     arms: Mapping[str, str],
+    multiplier: int,
+    charge_costs: bool,
+    charge_funding: bool,
+    participation_medians: Mapping[str, Fraction] | None,
 ) -> tuple[DailyBaselineRecord, ...]:
-    """The carry baseline's daily series ([G p.16], PD19, PD16 v2/D84, D98).
+    """One full end-to-end carry pass ([G p.16]; PD19/PD16 v2/D98/D99/PD24/PD27).
 
-    Every decision day reads the trailing 168-hour realized-funding condition of each arm (PD19):
-    a positive sum with no open position opens the matched pair at the PD20 instant, a non-positive
-    sum with an open position closes it, and the settlements strictly inside the held interval are
-    charged on the position actually held (``q.M.f`` at the D98 mark, [G p.17]). The window's price
-    P&L is realised at the close; every record is on the committed-capital denominator (1.15E, PD16
-    v2) and publishes the deployed capital beside it (D99 E-2).
-
-    Raises:
-        InputError: an arm needs a fill or exit bar that is missing (nothing is filled at an
-            invented price; PD24).
+    The position is opened at the PD20 fill only when the trailing 168-hour realized funding sum is
+    positive, held through its settlements (charged ``q.M.f`` at the D98 mark on the position held),
+    and closed at the next PD20 fill when the condition turns non-positive. An arm whose PD27
+    participation volume is not sourced is **refused** for that decision (no position is opened at
+    an uncapped size) and the refusal is recorded.
     """
     parameters = inputs.parameters_or_raise
     ledger = parameters.ledger
     model = CostModel.from_parameters(ledger)
-    starting = ledger.starting_equity_usd
-    committed = starting * parameters.carry_design_capital_fraction
-    equity = starting
+    # the carry's account level is the committed capital it deploys (PD16 v2: 1.15E, the same
+    # denominator as its returns), so the equity path and the published ratios share one base
+    committed = ledger.starting_equity_usd * parameters.carry_design_capital_fraction
+    equity = committed
     out: list[DailyBaselineRecord] = []
     open_states: dict[str, carry_module.CarryOpen] = {}
-    previous_instant = _decision_instant(min(days)) - timedelta(days=1) if days else None
-    for day in sorted(days):
-        instant = _decision_instant(day)
+    # the funding partition uses FILL instants: the pair opened at day D's 01:00 fill is charged
+    # every settlement in (fill(D-1), fill(D)] on the position held at that instant, so a settlement
+    # exactly at the closing fill still belongs to the pair and one before the opening fill does not
+    previous_fill = None
+    for day in ordered:
+        instant = fill_instant_utc(trend_module.decision_instant_utc(day))
         gross_pnl = Fraction(0)
         funding = Fraction(0)
         costs = Fraction(0)
         fee = Fraction(0)
         contributions: dict[str, Fraction] = {}
         deployed = Fraction(0)
-        note_parts: list[str] = []
+        notes: list[str] = []
         for perp_id, spot_id in sorted(arms.items()):
             state = open_states.get(perp_id)
             if state is not None:
-                funding += _pair_funding(inputs, state, start_utc=previous_instant, end_utc=instant)
+                payments = carry_module.carry_payments(
+                    inputs,
+                    state,
+                    start_utc=state.fill_instant_utc if previous_fill is None else previous_fill,
+                    until_utc=instant,
+                )
+                if charge_funding:
+                    funding += sum((payment.charged_d98_usd for payment in payments), Fraction(0))
                 deployed += state.committed_capital_deployed_usd
             condition = carry_module.carry_condition(inputs, perp_id, instant)
             if condition.condition_met and state is None:
+                if participation_medians is not None and perp_id not in participation_medians:
+                    notes.append(
+                        f"{perp_id}: refused: no PD27 trailing median hourly quote volume is "
+                        "sourced, so the order is never filled uncapped"
+                    )
+                    continue
                 state = carry_module.carry_open(
                     inputs,
                     instrument_id=perp_id,
                     spot_instrument_id=spot_id,
                     decision_day=day,
                     cost_model=model,
+                    participation_medians=participation_medians,
                 )
                 open_states[perp_id] = state
-                costs += state.entry_costs_usd
-                fee += state.entry_costs_usd
-                contributions[perp_id] = -state.entry_costs_usd
+                if charge_costs:
+                    costs += state.entry_costs_usd * multiplier
+                fee += state.entry_costs_usd * multiplier if charge_costs else Fraction(0)
+                contributions[perp_id] = (
+                    -state.entry_costs_usd * multiplier if charge_costs else Fraction(0)
+                )
                 deployed += state.committed_capital_deployed_usd
-                note_parts.append(f"{perp_id}: opened on the PD19 condition")
+                notes.append(f"{perp_id}: opened on the PD19 condition")
+                if state.capped:
+                    notes.append(
+                        f"{perp_id}: the entry order was capped at 0.1 % of the trailing median "
+                        "hourly quote volume ([G p.18], PD27); the remainder was cancelled (PD24)"
+                    )
             elif not condition.condition_met and state is not None:
-                close = carry_module.carry_close(inputs, state, exit_day=day, cost_model=model)
-                quantity = state.matched_quantity
+                close = carry_module.carry_close(
+                    inputs,
+                    state,
+                    exit_day=day,
+                    cost_model=model,
+                    participation_medians=participation_medians,
+                )
+                quantity = close.closed_quantity
                 spot_pnl = quantity * (close.exit_spot_price_usd - state.spot_fill_price_usd)
                 perp_pnl = -quantity * (close.exit_perp_price_usd - state.perp_fill_price_usd)
                 gross_pnl += spot_pnl + perp_pnl
-                costs += close.exit_costs_usd
-                fee += close.exit_costs_usd
+                if charge_costs:
+                    costs += close.exit_costs_usd * multiplier
+                fee += close.exit_costs_usd * multiplier if charge_costs else Fraction(0)
                 contributions[spot_id] = contributions.get(spot_id, Fraction(0)) + spot_pnl
                 contributions[perp_id] = (
-                    contributions.get(perp_id, Fraction(0)) + perp_pnl - close.exit_costs_usd
+                    contributions.get(perp_id, Fraction(0))
+                    + perp_pnl
+                    - (close.exit_costs_usd * multiplier if charge_costs else Fraction(0))
                 )
                 deployed = max(deployed - state.committed_capital_deployed_usd, Fraction(0))
-                del open_states[perp_id]
-                note_parts.append(f"{perp_id}: closed (the PD19 condition turned non-positive)")
+                if close.residual_quantity != 0:
+                    # PD24: the remainder of the close is cancelled inside the cap; the residual
+                    # matched pair stays open (reported, never substituted) and the next decision
+                    # re-targets from the realized position
+                    state = state.resized(close.residual_quantity)
+                    open_states[perp_id] = state
+                    deployed += state.committed_capital_deployed_usd
+                    notes.append(
+                        f"{perp_id}: {close.residual_quantity} of the matched quantity could not "
+                        "be closed inside the participation cap and stays open (PD24: the "
+                        "remainder is cancelled, never filled above the cap)"
+                    )
+                else:
+                    del open_states[perp_id]
+                notes.append(f"{perp_id}: closed (the PD19 condition turned non-positive)")
             elif state is not None:
-                note_parts.append(f"{perp_id}: held")
+                notes.append(f"{perp_id}: held")
             else:
-                note_parts.append(f"{perp_id}: flat (the PD19 condition is not positive)")
+                notes.append(f"{perp_id}: flat (the PD19 condition is not positive)")
         equity_end = equity + gross_pnl - funding - costs
         out.append(
             DailyBaselineRecord(
@@ -429,7 +571,7 @@ def run_carry(
                 equity_start_usd=equity,
                 equity_end_usd=equity_end,
                 net_return=(equity_end - equity) / committed,
-                no_cost_return=(equity + gross_pnl - funding - equity) / committed,
+                no_cost_return=gross_pnl / committed,
                 gross_pnl_usd=gross_pnl,
                 funding_usd=funding,
                 trading_costs_usd=costs,
@@ -443,42 +585,73 @@ def run_carry(
                     {name: value / committed for name, value in contributions.items()}
                 ),
                 signed_exposure=MappingProxyType({}),
-                note="; ".join(note_parts),
+                note="; ".join(notes),
             )
         )
         equity = equity_end
-        previous_instant = instant
+        previous_fill = instant
     return tuple(out)
 
 
-def _pair_funding(
+def run_carry(
     inputs: BaselineInputs,
-    state: carry_module.CarryOpen,
+    days: Sequence[date],
     *,
-    start_utc: object,
-    end_utc: object,
-) -> Fraction:
-    """The settlements of a held pair inside ``(start, end]`` (D98 marks; positive = paid away)."""
-    from datetime import datetime
+    arms: Mapping[str, str],
+    participation_medians: Mapping[str, Fraction] | None = None,
+) -> tuple[DailyBaselineRecord, ...]:
+    """The carry baseline's daily series ([G p.16], PD19, PD16 v2/D84, D98, D99, PD24, PD27).
 
-    if not isinstance(start_utc, datetime) or not isinstance(end_utc, datetime):
-        raise InputError("the funding interval needs two instants")
-    total = Fraction(0)
-    for row in inputs.funding_rows(state.instrument_id):
-        if not (start_utc < row.calc_time_utc <= end_utc):
-            continue
-        mark = settlement_mark_read(inputs, state.instrument_id, row.calc_time_utc)
-        total += state.perp_position * mark.venue_mark_usd * row.rate_decimal
-    return total
+    The 1x series is the primary one (on the committed-capital denominator 1.15E, with the deployed
+    capital published beside it); the 2x/3x scenarios and the no-cost variant (neither costs nor
+    funding) recompute the whole series end to end.
+    """
+    ordered = tuple(sorted(days))
+    multipliers = tuple(sorted(inputs.parameters_or_raise.ledger.cost_scenario_multipliers))
+    runs = {
+        f"x{multiplier}": _carry_series(
+            inputs,
+            ordered,
+            arms=arms,
+            multiplier=multiplier,
+            charge_costs=True,
+            charge_funding=True,
+            participation_medians=participation_medians,
+        )
+        for multiplier in multipliers
+    }
+    no_cost = _carry_series(
+        inputs,
+        ordered,
+        arms=arms,
+        multiplier=1,
+        charge_costs=False,
+        charge_funding=False,
+        participation_medians=participation_medians,
+    )
+    primary = runs["x1"]
+    records: list[DailyBaselineRecord] = []
+    for index, record in enumerate(primary):
+        scenarios = {name: values[index].net_return for name, values in runs.items()}
+        scenarios[NO_COST_KEY] = no_cost[index].net_return
+        records.append(
+            replace(
+                record,
+                no_cost_return=no_cost[index].net_return,
+                cost_scenarios=MappingProxyType(scenarios),
+            )
+        )
+    return tuple(records)
 
 
+# -------------------------------------------------------------------------------- benchmark
 def run_benchmark(inputs: BaselineInputs, days: Sequence[date]) -> tuple[DailyBaselineRecord, ...]:
     """The venue benchmark's comparison-day series ([G p.15], PD18).
 
     The membership lags one decision and is equal weight within it; the benchmark is a comparator,
     so its records carry returns only (no costs, no funding, [G p.15]) and its denominator is 1.0.
-    A comparison day whose PRECEDING decision is not in the eligibility table is skipped: the lagged
-    membership does not exist for it and is never guessed (PD18, R-1).
+    Its 1x/2x/3x scenarios are the same series: an execution cost of zero is invariant under the
+    scenario multiplier, and the records say so rather than leaving the field empty.
     """
     comparison_days = tuple(
         day for day in sorted(days) if day - timedelta(days=1) in inputs.eligibility
@@ -486,12 +659,15 @@ def run_benchmark(inputs: BaselineInputs, days: Sequence[date]) -> tuple[DailyBa
     if not comparison_days:
         return ()
     benchmark: VenueBenchmark = venue_benchmark(inputs, comparison_days)
+    multipliers = tuple(sorted(inputs.parameters_or_raise.ledger.cost_scenario_multipliers))
     out: list[DailyBaselineRecord] = []
     equity = Fraction(1)
     for day_row in benchmark.days:
         # a return-space comparator: the dollar P&L is the return on the running equity, so the
         # per-day record closes the same identity the other baselines close
         equity_end = equity * (1 + day_row.benchmark_return)
+        scenarios = {f"x{multiplier}": day_row.benchmark_return for multiplier in multipliers}
+        scenarios[NO_COST_KEY] = day_row.benchmark_return
         out.append(
             DailyBaselineRecord(
                 day=day_row.comparison_day,
@@ -508,6 +684,7 @@ def run_benchmark(inputs: BaselineInputs, days: Sequence[date]) -> tuple[DailyBa
                 gross_exposure=Fraction(1),
                 net_exposure=Fraction(1),
                 turnover=Fraction(0),
+                cost_scenarios=MappingProxyType(scenarios),
                 contributions=MappingProxyType(dict(day_row.contributions)),
                 signed_exposure=MappingProxyType(
                     dict.fromkeys(
@@ -526,18 +703,23 @@ def run_all(
     days: Sequence[date],
     *,
     arms: Mapping[str, str] | None = None,
+    participation_medians: Mapping[str, Fraction] | None = None,
 ) -> Mapping[str, tuple[DailyBaselineRecord, ...]]:
     """Every baseline's series over the same decision days (the report's input).
 
     ``arms`` maps a perpetual to its matched spot leg (the carry's BTC/ETH arms); without it the
-    carry is not run.
+    carry is not run. ``participation_medians`` carries the PD27 trailing median hourly quote
+    volume per instrument at each decision; the real-data path always supplies it, a world without
+    an hourly volume series does not (the fixture path's declared position).
     """
     ordered = tuple(sorted(days))
     out: dict[str, tuple[DailyBaselineRecord, ...]] = {
-        "trend": run_trend(inputs, ordered),
+        "trend": run_trend(inputs, ordered, participation_medians=participation_medians),
         "xsmom": run_xsmom(inputs, ordered),
         "venue_benchmark": run_benchmark(inputs, ordered),
     }
     if arms:
-        out["carry"] = run_carry(inputs, ordered, arms=arms)
+        out["carry"] = run_carry(
+            inputs, ordered, arms=arms, participation_medians=participation_medians
+        )
     return MappingProxyType(out)

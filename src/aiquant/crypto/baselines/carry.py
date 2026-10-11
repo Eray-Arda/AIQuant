@@ -20,7 +20,7 @@ primary, the mark-weighted sum is published beside it).
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from fractions import Fraction
 from types import MappingProxyType
@@ -167,6 +167,14 @@ class CarryOpen:
     spot_entry_fee_usd: Fraction
     perp_entry_fee_usd: Fraction
     precision_text: str
+    #: PD27/[G p.18]: the perpetual leg's participation cap (``0.1 % x the trailing median hourly
+    #: quote volume``) and whether it bound; ``None`` = the world declares no hourly volume series
+    #: (the fixture path's declared position, whose own ``participation`` note checks it by
+    #: inspection). The spot leg is not capped: its volume is not in the perpetual archive, which is
+    #: also the slow reference's reading (``reference.size_order`` skips the cap for a spot leg).
+    participation_median_hourly_quote_volume: Fraction | None = None
+    participation_cap_notional_usd: Fraction | None = None
+    capped: bool = False
 
     @property
     def spot_position(self) -> Fraction:
@@ -182,6 +190,38 @@ class CarryOpen:
     def entry_costs_usd(self) -> Fraction:
         """Both execution legs' entry cost, fee + half-spread + impact (PD10; [G p.16])."""
         return self.spot_entry_fee_usd + self.perp_entry_fee_usd
+
+    def resized(self, quantity: Fraction) -> CarryOpen:
+        """A copy of the state holding ``quantity`` (the residual after a capped close, PD24).
+
+        The entry prices, the entry costs and the account's cash already spent do not change; the
+        quantity-dependent notional, collateral and deployed-capital readings are recomputed for
+        the residual position, which stays open and is reported.
+
+        Raises:
+            InputError: the quantity is not strictly between zero and the matched quantity.
+        """
+        if not 0 < quantity <= self.matched_quantity:
+            raise InputError(
+                f"{self.instrument_id}: a residual quantity must lie in "
+                f"(0, {self.matched_quantity}]"
+            )
+        if self.matched_quantity == 0:  # pragma: no cover - a zero matched quantity never opens
+            raise InputError(f"{self.instrument_id}: a zero matched quantity has no residual")
+        scale = quantity / self.matched_quantity
+        spot_notional = self.spot_notional_usd * scale
+        perp_notional = self.perp_notional_usd * scale
+        collateral = self.collateral_reserved_usd * scale
+        return replace(
+            self,
+            matched_quantity=quantity,
+            spot_notional_usd=spot_notional,
+            perp_notional_usd=perp_notional,
+            collateral_reserved_usd=collateral,
+            committed_capital_deployed_usd=spot_notional + collateral,
+            cash_left_usd=self.cash_left_usd
+            + (self.committed_capital_deployed_usd - (spot_notional + collateral)),
+        )
 
     def as_mapping(self) -> Mapping[str, object]:
         """A JSON-safe record of the entry."""
@@ -201,6 +241,17 @@ class CarryOpen:
                 "committed_capital_pd16_usd": str(self.committed_capital_pd16_usd),
                 "cash_left_usd": str(self.cash_left_usd),
                 "entry_costs_usd": str(self.entry_costs_usd),
+                "participation_median_hourly_quote_volume": (
+                    None
+                    if self.participation_median_hourly_quote_volume is None
+                    else str(self.participation_median_hourly_quote_volume)
+                ),
+                "participation_cap_notional_usd": (
+                    None
+                    if self.participation_cap_notional_usd is None
+                    else str(self.participation_cap_notional_usd)
+                ),
+                "capped": self.capped,
                 "denominator_label": CARRY_DENOMINATOR_LABEL,
                 "precision": self.precision_text,
             }
@@ -250,6 +301,14 @@ class CarryClose:
     perp_exit_notional_usd: Fraction
     spot_exit_fee_usd: Fraction
     perp_exit_fee_usd: Fraction
+    #: The matched quantity this close actually traded and the part PD24 cancelled (a close order
+    #: above the PD27 participation cap closes only what the cap allows; the residual stays open
+    #: and is reported, never substituted).
+    closed_quantity: Fraction = Fraction(0)
+    residual_quantity: Fraction = Fraction(0)
+    participation_median_hourly_quote_volume: Fraction | None = None
+    participation_cap_notional_usd: Fraction | None = None
+    capped: bool = False
 
     @property
     def exit_costs_usd(self) -> Fraction:
@@ -267,6 +326,14 @@ class CarryClose:
                 "spot_exit_notional_usd": str(self.spot_exit_notional_usd),
                 "perp_exit_notional_usd": str(self.perp_exit_notional_usd),
                 "exit_costs_usd": str(self.exit_costs_usd),
+                "closed_quantity": str(self.closed_quantity),
+                "residual_quantity": str(self.residual_quantity),
+                "capped": self.capped,
+                "participation_cap_notional_usd": (
+                    None
+                    if self.participation_cap_notional_usd is None
+                    else str(self.participation_cap_notional_usd)
+                ),
             }
         )
 
@@ -318,6 +385,7 @@ def carry_open(
     spot_instrument_id: str,
     decision_day: date,
     cost_model: CostModel | None = None,
+    participation_medians: Mapping[str, Fraction] | None = None,
 ) -> CarryOpen:
     """Open the matched pair at the PD20 fill-bar opens ([G p.16]; D99 E-2; PD16 v2/D84).
 
@@ -326,9 +394,19 @@ def carry_open(
     their filled notional; the collateral reserved is ``1.3 x`` the short leg's notional, held
     separately and never netted; the PD16 v2 design capital is 1.15E.
 
+    ``participation_medians`` carries the PD27 trailing median hourly quote volume per perpetual at
+    the decision; when given, the **perpetual leg's order** is capped at ``0.1 % x median``
+    ([G p.18]) with the remainder cancelled (PD24) and the matched quantity is reduced to what the
+    cap allows (the unallocated remainder stays cash). An instrument whose median is not sourced is
+    refused (``InputError``): the order is never filled uncapped. ``None`` is the fixture world's
+    declared position (no hourly volume series); no cap is applied and no frozen value moves. The
+    spot leg carries no cap - the perpetual archive does not price spot volume, the same reading as
+    the slow reference's ``size_order`` - and its quantity follows the matched (already capped) one.
+
     Raises:
         InputError: either fill bar is missing at the PD20 instant (the position is not opened at an
-            invented price, PD24/E-5), or the matched quantity rounds to zero.
+            invented price, PD24/E-5), the matched quantity rounds to zero, or a declared
+            participation median is missing for the perpetual leg / is negative.
     """
     parameters = inputs.parameters_or_raise
     ledger = parameters.ledger
@@ -351,6 +429,22 @@ def carry_open(
     perp_terms = inputs.terms_of(instrument_id)
     spot_leg = _floor_to_lot(budget / spot_bar.open_usd, spot_terms.lot_step)
     perp_leg = _floor_to_lot(budget / perp_bar.open_usd, perp_terms.lot_step)
+    median: Fraction | None = None
+    cap_notional: Fraction | None = None
+    capped = False
+    if participation_medians is not None:
+        if instrument_id not in participation_medians:
+            raise InputError(
+                f"{instrument_id}: no PD27 trailing median hourly quote volume is sourced for "
+                "this decision: the order is refused, never filled uncapped ([G p.18])"
+            )
+        median = participation_medians[instrument_id]
+        if median < 0:
+            raise InputError(f"{instrument_id}: a participation median must not be negative (PD27)")
+        cap_notional = ledger.participation_max * median
+        if abs(perp_leg) * perp_bar.open_usd > cap_notional:
+            capped = True
+            perp_leg = _floor_to_lot(cap_notional / perp_bar.open_usd, perp_terms.lot_step)
     matched = min(spot_leg, perp_leg)
     if matched <= 0:
         raise InputError(
@@ -385,6 +479,9 @@ def carry_open(
         spot_entry_fee_usd=spot_cost.total,
         perp_entry_fee_usd=perp_cost.total,
         precision_text=parameters.precision.text,
+        participation_median_hourly_quote_volume=median,
+        participation_cap_notional_usd=cap_notional,
+        capped=capped,
     )
 
 
@@ -398,19 +495,27 @@ def carry_payments(
     open_state: CarryOpen,
     *,
     until_utc: datetime,
+    start_utc: datetime | None = None,
 ) -> tuple[CarryPayment, ...]:
-    """The settlements strictly inside the holding window, charged on the position held.
+    """The settlements inside the holding window, charged on the position held.
 
-    The charge is ``q.M.f`` with ``q`` the signed quantity (the short leg is negative, so a positive
-    rate **credits** the pair); the D98 mark is primary and the D86 sentence is published beside it
-    ([G p.17], D98; PB3 owns the ledger booking).
+    The window is ``(start, until)`` with ``start`` defaulting to the entry fill instant: a
+    settlement exactly at the fill instant settles on the position held **before** the fill
+    ([G p.17]'s event order), so it is never charged to the new pair (the daily driver passes its
+    own partition start). The charge is ``q.M.f`` with ``q`` the signed quantity (the short leg is
+    negative, so a positive rate **credits** the pair); the D98 mark is primary and the D86 sentence
+    is published beside it ([G p.17], D98; PB3 owns the ledger booking).
 
     Raises:
         InputError: a settlement inside the window has no mark bar (nothing is guessed).
     """
+    start = open_state.fill_instant_utc if start_utc is None else start_utc
     out: list[CarryPayment] = []
     for row in inputs.funding_rows(open_state.instrument_id):
-        if not (open_state.fill_instant_utc < row.calc_time_utc < until_utc):
+        # [G p.17]'s event order: a settlement exactly at ``until`` (the closing fill) settles on
+        # the position still held before that fill, so it belongs to the pair; one exactly at the
+        # opening fill settles on the position held before the pair existed, so it does not
+        if not (start < row.calc_time_utc <= until_utc):
             continue
         mark = settlement_mark_read(inputs, open_state.instrument_id, row.calc_time_utc)
         quantity = open_state.perp_position
@@ -433,11 +538,19 @@ def carry_close(
     *,
     exit_day: date,
     cost_model: CostModel | None = None,
+    participation_medians: Mapping[str, Fraction] | None = None,
 ) -> CarryClose:
     """Close both legs at the next PD20 fill instant ([G p.16]: closing flows through the ledger).
 
+    ``participation_medians`` (the same PD27 input as the open) caps the close's perp order at
+    ``0.1 % x median``; the capped part trades and the residual stays open and is reported
+    (``residual_quantity``; PD24: the unfilled remainder is cancelled, never filled above the cap).
+    An instrument whose median is not sourced is refused (``InputError``). ``None`` is the fixture
+    path's declared position (no hourly volume series; no cap, no frozen value moves).
+
     Raises:
-        InputError: either exit bar is missing (the pair is not closed at an invented price).
+        InputError: either exit bar is missing (the pair is not closed at an invented price), a
+            declared participation median is missing for the perpetual leg, or is negative.
     """
     parameters = inputs.parameters_or_raise
     model = cost_model if cost_model is not None else CostModel.from_parameters(parameters.ledger)
@@ -450,6 +563,29 @@ def carry_close(
             "not closed at an invented price (PD24)"
         )
     quantity = open_state.matched_quantity
+    median: Fraction | None = None
+    cap_notional: Fraction | None = None
+    capped = False
+    residual = Fraction(0)
+    if participation_medians is not None:
+        if open_state.instrument_id not in participation_medians:
+            raise InputError(
+                f"{open_state.instrument_id}: no PD27 trailing median hourly quote volume is "
+                "sourced for the close: the order is refused, never filled uncapped ([G p.18])"
+            )
+        median = participation_medians[open_state.instrument_id]
+        if median < 0:
+            raise InputError(
+                f"{open_state.instrument_id}: a participation median must not be negative (PD27)"
+            )
+        cap_notional = parameters.ledger.participation_max * median
+        if abs(quantity) * perp_bar.open_usd > cap_notional:
+            capped = True
+            closed = _floor_to_lot(
+                cap_notional / perp_bar.open_usd, inputs.terms_of(open_state.instrument_id).lot_step
+            )
+            residual = quantity - closed
+            quantity = closed
     spot_notional = quantity * spot_bar.open_usd
     perp_notional = quantity * perp_bar.open_usd
     spot_cost = execution_cost(
@@ -467,6 +603,11 @@ def carry_close(
         perp_exit_notional_usd=perp_notional,
         spot_exit_fee_usd=spot_cost.total,
         perp_exit_fee_usd=perp_cost.total,
+        closed_quantity=quantity,
+        residual_quantity=residual,
+        participation_median_hourly_quote_volume=median,
+        participation_cap_notional_usd=cap_notional,
+        capped=capped,
     )
 
 
@@ -479,9 +620,11 @@ def carry_ledger_flows(
 
     ``spot price P&L = q.(exit - entry)``, ``perp price P&L = (-q).(exit - entry)``, the basis is
     the spot-perp price difference at exit, funding is the held window's charges (positive = paid
-    away) and costs are both legs' entry and exit costs (fee + half-spread + impact, PD10).
+    away) and costs are both legs' entry and exit costs (fee + half-spread + impact, PD10). ``q``
+    is the quantity the close actually **traded** (``close_state.closed_quantity``): a close capped
+    by PD27 realizes only the closed part, the residual stays open and is reported.
     """
-    quantity = open_state.matched_quantity
+    quantity = close_state.closed_quantity
     spot_pnl = quantity * (close_state.exit_spot_price_usd - open_state.spot_fill_price_usd)
     perp_pnl = -quantity * (close_state.exit_perp_price_usd - open_state.perp_fill_price_usd)
     funding = sum((payment.charged_d98_usd for payment in payments), Fraction(0))
@@ -505,11 +648,14 @@ def funding_sum_text(payments: Sequence[CarryPayment]) -> str:
 def _floor_to_lot(quantity: Fraction, lot_step: Fraction) -> Fraction:
     """Round a quantity toward zero to the lot step (PD9, "never over-trade").
 
-    The same arithmetic as the slow reference's ``_floor_to_lot``; the D99 E-2 carried reading.
+    The magnitude is truncated and the sign re-applied (the ledger's
+    ``costs.lot_round_toward_zero`` arithmetic); the D99 E-2 carried reading, whose re-derived pb5
+    fixture values (commit 966ef46) are toward zero for negative quantities as well.
     """
     if lot_step <= 0:
         raise InputError("a lot step must be positive")
-    return (quantity // lot_step) * lot_step
+    magnitude = (abs(quantity) // lot_step) * lot_step
+    return magnitude if quantity >= 0 else -magnitude
 
 
 def carry_arms(inputs: BaselineInputs, *, perp_ids: Sequence[str]) -> Mapping[str, str]:

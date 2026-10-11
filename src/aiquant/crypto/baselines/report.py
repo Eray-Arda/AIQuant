@@ -180,6 +180,13 @@ class BaselineSource:
     gross_exposure: tuple[Fraction, ...]
     net_exposure: tuple[Fraction, ...]
     turnover: tuple[Fraction, ...]
+    #: The account's own equity at the start of the series (the level the P&L flows move) and its
+    #: closing equity per day: ``equity_usd[i] = equity_usd[i-1] + gross_pnl_i - funding_i -
+    #: costs_i`` with ``equity_usd[0]`` seeded from ``starting_equity_usd``. The [G p.20] packet's
+    #: equity, drawdown and monthly metrics read **this** path, so the report can never present a
+    #: constant-denominator arithmetic series as the account equity.
+    starting_equity_usd: Fraction = Fraction(0)
+    equity_usd: tuple[Fraction, ...] = ()
     cost_components: Mapping[date, Mapping[str, Fraction]] = field(
         default_factory=lambda: MappingProxyType({})
     )
@@ -215,6 +222,25 @@ class BaselineSource:
             raise InputError(f"{self.name}: a denominator must be positive ([G p.9])")
         if any(later <= earlier for earlier, later in pairwise(self.days)):
             raise InputError(f"{self.name}: the report days must be strictly increasing")
+        if len(self.equity_usd) != len(self.days):
+            raise InputError(
+                f"{self.name}: the equity path must carry one closing value per day "
+                f"(got {len(self.equity_usd)} for {len(self.days)} days)"
+            )
+        running = self.starting_equity_usd
+        for index, (day, equity) in enumerate(zip(self.days, self.equity_usd, strict=True)):
+            running = (
+                running
+                + self.gross_pnl_usd[index]
+                - self.funding_usd[index]
+                - (self.trading_costs_usd[index])
+            )
+            if running != equity:
+                raise InputError(
+                    f"{self.name} {day.isoformat()}: the reported equity path does not reconcile "
+                    f"with its own P&L flows ({equity} != {running}); the [G p.17] identity must "
+                    "hold on every record"
+                )
 
     def as_mapping(self) -> Mapping[str, object]:
         """The [G p.16] per-baseline fields (exact fractions as strings)."""
@@ -243,6 +269,8 @@ class BaselineSource:
                     name: str(value)
                     for name, value in sorted(_costs_by_component(self.cost_components).items())
                 },
+                "equity_usd": [str(value) for value in self.equity_usd],
+                "starting_equity_usd": str(self.starting_equity_usd),
                 "denominator_usd": str(self.denominator_usd),
                 "denominator_label": self.denominator_label,
                 "label": self.label,
@@ -258,8 +286,13 @@ class BaselinePacket:
     name: str
     denominator_usd: Fraction
     denominator_label: str
+    starting_equity_usd: Fraction
     cumulative_equity_usd: Fraction
     cumulative_return: Fraction
+    #: The [G p.16] "daily net account returns" summed on the named constant denominator: an
+    #: arithmetic series retained for comparison (R-9's reading), labelled and never presented as
+    #: the account equity (whose path is ``cumulative_equity_usd``).
+    arithmetic_constant_denominator_return: Fraction
     max_drawdown: Fraction
     max_drawdown_duration_days: int
     max_drawdown_start: date | None
@@ -291,8 +324,21 @@ class BaselinePacket:
                 "cumulative_equity": {
                     "usd": str(self.cumulative_equity_usd),
                     "return": str(self.cumulative_return),
+                    "starting_equity_usd": str(self.starting_equity_usd),
                     "denominator_usd": str(self.denominator_usd),
                     "denominator_label": self.denominator_label,
+                    "basis": (
+                        "the account's own equity path (every record's equity_end; the [G p.17] "
+                        "identity closes on it)"
+                    ),
+                    "arithmetic_constant_denominator_return": str(
+                        self.arithmetic_constant_denominator_return
+                    ),
+                    "arithmetic_series_label": (
+                        "[G p.16]'s daily net account returns summed on the named constant "
+                        "denominator (R-9); an arithmetic comparison series, never the account "
+                        "equity"
+                    ),
                 },
                 "maximum_drawdown_and_duration": {
                     "max_drawdown": str(self.max_drawdown),
@@ -538,6 +584,18 @@ def first_autocorrelation(returns: Sequence[Fraction]) -> Fraction:
     return numerator / denominator
 
 
+def _account_returns(source: BaselineSource) -> tuple[Fraction, ...]:
+    """The account's own daily returns ``equity_k/equity_{k-1} - 1`` ([G p.20] daily statistics)."""
+    returns: list[Fraction] = []
+    previous = source.starting_equity_usd
+    for equity in source.equity_usd:
+        if previous == 0:  # pragma: no cover - a zero equity has no return
+            raise InputError(f"{source.name}: a zero equity has no daily return")
+        returns.append(equity / previous - 1)
+        previous = equity
+    return tuple(returns)
+
+
 def monthly_panel(days: Sequence[date], returns: Sequence[Fraction]) -> Mapping[str, Fraction]:
     """The monthly return panel: each ``YYYY-MM``'s compounded net return ([G p.20])."""
     if len(days) != len(returns):
@@ -547,6 +605,55 @@ def monthly_panel(days: Sequence[date], returns: Sequence[Fraction]) -> Mapping[
         key = f"{day.year:04d}-{day.month:02d}"
         grouped[key] = grouped.get(key, Fraction(1)) * (1 + value)
     return MappingProxyType({key: value - 1 for key, value in sorted(grouped.items())})
+
+
+def monthly_panel_from_equity(
+    days: Sequence[date], equity: Sequence[Fraction]
+) -> Mapping[str, Fraction]:
+    """The monthly panel of the **account equity path** ([G p.20], account-consistent).
+
+    Each ``YYYY-MM``'s return is ``equity(month end)/equity(month start) - 1`` read straight off the
+    account path, so the panel compounds to the reported cumulative equity exactly.
+
+    Raises:
+        InputError: the equity path does not carry one value per day plus the starting value.
+    """
+    if len(equity) != len(days) + 1:
+        raise InputError("an equity curve needs one value per day plus the starting value")
+    grouped: dict[str, Fraction] = {}
+    start_value = equity[0]
+    current_month = f"{days[0].year:04d}-{days[0].month:02d}" if days else ""
+    for index, day in enumerate(days):
+        key = f"{day.year:04d}-{day.month:02d}"
+        if key != current_month:
+            grouped[current_month] = equity[index] / start_value - 1
+            current_month = key
+            start_value = equity[index]
+    if days:
+        grouped[current_month] = equity[-1] / start_value - 1
+    return MappingProxyType(dict(sorted(grouped.items())))
+
+
+def worst_week_from_equity(
+    days: Sequence[date], equity: Sequence[Fraction]
+) -> tuple[Fraction, date | None]:
+    """The worst rolling seven-day return of the account equity path ([G p.20] "worst week").
+
+    Raises:
+        InputError: the equity path does not carry one value per day plus the starting value.
+    """
+    if len(equity) != len(days) + 1:
+        raise InputError("an equity curve needs one value per day plus the starting value")
+    if len(days) < 7:
+        return Fraction(0), None
+    worst = Fraction(0)
+    worst_start: date | None = None
+    for start in range(len(days) - 6):
+        product = equity[start + 7] / equity[start] - 1
+        if product < worst:
+            worst = product
+            worst_start = days[start]
+    return worst, worst_start
 
 
 def worst_week(days: Sequence[date], returns: Sequence[Fraction]) -> tuple[Fraction, date | None]:
@@ -632,9 +739,15 @@ def baseline_report(
 
 
 def baseline_packet(source: BaselineSource) -> BaselinePacket:
-    """The [G p.20] packet of one baseline ([G p.9]: one denominator for every ratio)."""
-    returns = source.net_returns
-    equity = _equity_curve(returns)
+    """The [G p.20] packet of one baseline ([G p.9]: one denominator for every ratio).
+
+    Every account metric (cumulative equity, drawdown, worst week, the monthly panel, the daily
+    mean/sd/Sharpe) reads the source's **account equity path** and its daily account returns
+    ``equity_k/equity_{k-1} - 1``; the [G p.16] constant-denominator series is carried beside them,
+    labelled, so a compounded arithmetic series is never presented as account equity.
+    """
+    returns = _account_returns(source)
+    equity = (source.starting_equity_usd, *source.equity_usd)
     drawdown, duration, drawdown_start, drawdown_end = max_drawdown_days(equity, source.days)
     if returns:
         mean, std, sharpe, stderr = sharpe_with_uncertainty(returns)
@@ -644,15 +757,22 @@ def baseline_packet(source: BaselineSource) -> BaselinePacket:
         mean = std = sharpe = stderr = Fraction(0)
     worst_day = min(returns) if returns else Fraction(0)
     worst_day_index = returns.index(worst_day) if returns else 0
-    week, week_start = worst_week(source.days, returns)
+    week, week_start = worst_week_from_equity(source.days, equity)
     long_contribution, short_contribution, concentration = _contributions(source)
     costs = _costs_by_component(source.cost_components)
+    final_equity = equity[-1]
     return BaselinePacket(
         name=source.name,
         denominator_usd=source.denominator_usd,
         denominator_label=source.denominator_label,
-        cumulative_equity_usd=source.denominator_usd * equity[-1],
-        cumulative_return=equity[-1] - 1,
+        starting_equity_usd=source.starting_equity_usd,
+        cumulative_equity_usd=final_equity,
+        cumulative_return=(
+            final_equity / source.starting_equity_usd - 1
+            if source.starting_equity_usd
+            else Fraction(0)
+        ),
+        arithmetic_constant_denominator_return=sum(source.net_returns, Fraction(0)),
         max_drawdown=drawdown,
         max_drawdown_duration_days=duration,
         max_drawdown_start=drawdown_start,
@@ -668,7 +788,7 @@ def baseline_packet(source: BaselineSource) -> BaselinePacket:
         sharpe_stderr=stderr,
         n_days=len(returns),
         autocorrelation_1=first_autocorrelation(returns),
-        monthly_returns=monthly_panel(source.days, returns),
+        monthly_returns=monthly_panel_from_equity(source.days, equity),
         long_contribution=long_contribution,
         short_contribution=short_contribution,
         turnover=sum(source.turnover, Fraction(0)),
@@ -746,26 +866,40 @@ def trend_source(
         for fill in execution.fills
         if fill.lot_rounded_quantity != 0
     }
+    entry_prices = {
+        fill.instrument_id: fill.fill_price_usd
+        for fill in execution.fills
+        if fill.lot_rounded_quantity != 0
+    }
     days = tuple(day.day_utc for day in account.days)
     denominator = account.denominator_usd
     contributions: dict[date, Mapping[str, Fraction]] = {}
     signed_exposure: dict[date, Mapping[str, Fraction]] = {}
-    for day, day_row in zip(days, account.days, strict=True):
+    for index, (day, day_row) in enumerate(zip(days, account.days, strict=True)):
         del day_row
         previous = day - timedelta(days=1)
         per_day: dict[str, Fraction] = {}
         per_day_exposure: dict[str, Fraction] = {}
         for instrument_id, quantity in quantities.items():
             today = inputs.daily_bar(instrument_id, day)
-            yesterday = inputs.daily_bar(instrument_id, previous)
-            if today is None or yesterday is None or not today.usable or not yesterday.usable:
+            if today is None or not today.usable:
                 raise InputError(
-                    f"{instrument_id} {day.isoformat()}: the closes needed for the contribution "
-                    "decomposition are unavailable ([G p.14])"
+                    f"{instrument_id} {day.isoformat()}: the close needed for the contribution "
+                    "decomposition is unavailable ([G p.14])"
                 )
-            per_day[instrument_id] = (
-                quantity * (today.close_usd - yesterday.close_usd) / denominator
-            )
+            if index == 0:
+                # the entry day is measured from the PD20 fill price (the position's own basis),
+                # exactly the account's day 0; a later day is close-to-close
+                basis = entry_prices[instrument_id]
+            else:
+                yesterday = inputs.daily_bar(instrument_id, previous)
+                if yesterday is None or not yesterday.usable:
+                    raise InputError(
+                        f"{instrument_id} {previous.isoformat()}: the close needed for the "
+                        "contribution decomposition is unavailable ([G p.14])"
+                    )
+                basis = yesterday.close_usd
+            per_day[instrument_id] = quantity * (today.close_usd - basis) / denominator
             per_day_exposure[instrument_id] = quantity * today.close_usd / denominator
         contributions[day] = MappingProxyType(per_day)
         signed_exposure[day] = MappingProxyType(per_day_exposure)
@@ -788,6 +922,8 @@ def trend_source(
         denominator_usd=denominator,
         denominator_label=account.denominator_label,
         precision_text=account.precision_text,
+        starting_equity_usd=account.starting_equity_usd,
+        equity_usd=tuple(day.equity_end_usd for day in account.days),
         days=days,
         net_returns=tuple(day.daily_net_return for day in account.days),
         no_cost_returns=account.no_cost_returns,
@@ -828,7 +964,15 @@ def xsmom_source(
                     f"{instrument_id} {marked.isoformat()}: the closes needed for the contribution "
                     "decomposition are unavailable ([G p.14])"
                 )
-            per_day[instrument_id] = weight * (current.close_usd / previous.close_usd - 1)
+            # the instrument's signed P&L as a fraction of the denominator (the held dollar
+            # notional, not the weight's return): the long/short split then sums to the account's
+            # own gross P&L on the equity at the trade
+            per_day[instrument_id] = (
+                day_row.equity_start_usd
+                * weight
+                * (current.close_usd / previous.close_usd - 1)
+                / denominator
+            )
         contributions[day_row.day_utc] = MappingProxyType(per_day)
     return BaselineSource(
         name=name,
@@ -838,7 +982,9 @@ def xsmom_source(
         ),
         denominator_usd=denominator,
         denominator_label=account.denominator_label,
-        precision_text=TargetPrecision.production().text,
+        precision_text=account.precision_text,
+        starting_equity_usd=account.starting_equity_usd,
+        equity_usd=tuple(day.equity_end_usd for day in account.days),
         days=days,
         net_returns=tuple(day.net_return for day in account.days),
         no_cost_returns=account.no_cost_returns,
@@ -868,22 +1014,42 @@ def xsmom_source(
 
 
 def venue_benchmark_source(
-    benchmark: VenueBenchmark, *, name: str = "venue_benchmark"
+    benchmark: VenueBenchmark,
+    *,
+    name: str = "venue_benchmark",
+    multipliers: Sequence[int] = (),
 ) -> BaselineSource:
-    """The venue benchmark's report source ([G p.15]: a comparator, not a strategy)."""
+    """The venue benchmark's report source ([G p.15]: a comparator, not a strategy).
+
+    The benchmark is a return-space comparator with no execution costs, so its 1x/2x/3x scenarios
+    are the same series by construction; ``multipliers`` names them explicitly rather than leaving
+    the [G p.16] field empty.
+    """
     days = tuple(day.comparison_day for day in benchmark.days)
     returns = tuple(day.benchmark_return for day in benchmark.days)
     turnover_by_day = {item.comparison_day: item.turnover for item in benchmark.turnover}
+    equity: list[Fraction] = []
+    pnl: list[Fraction] = []
+    running = Fraction(1)
+    for value in returns:
+        pnl.append(running * value)
+        running = running * (1 + value)
+        equity.append(running)
     return BaselineSource(
         name=name,
         label=benchmark.label,
         denominator_usd=Fraction(1),
         denominator_label="1.0 (a return-space comparator; [G p.15])",
         precision_text=TargetPrecision.exact().text,
+        starting_equity_usd=Fraction(1),
+        equity_usd=tuple(equity),
+        cost_scenarios=MappingProxyType(
+            {f"x{multiplier}": returns for multiplier in sorted(multipliers)}
+        ),
         days=days,
         net_returns=returns,
         no_cost_returns=returns,
-        gross_pnl_usd=returns,
+        gross_pnl_usd=tuple(pnl),
         funding_usd=tuple(Fraction(0) for _ in days),
         trading_costs_usd=tuple(Fraction(0) for _ in days),
         gross_exposure=tuple(Fraction(1) for _ in days),
@@ -935,9 +1101,13 @@ def carry_source(
             f"{open_state.committed_capital_deployed_usd} is reported beside it (D99 E-2)"
         ),
         precision_text=open_state.precision_text,
+        # the carry's account level IS the committed capital (PD16 v2: returns on 1.15E), so the
+        # equity path is the committed capital moved by the window's net flows
+        starting_equity_usd=denominator,
+        equity_usd=(denominator + net,),
         days=(day,),
         net_returns=(net / denominator,),
-        no_cost_returns=((net + flows.costs_usd) / denominator,),
+        no_cost_returns=((net + flows.costs_usd + flows.funding_usd) / denominator,),
         gross_pnl_usd=(flows.spot_leg_price_pnl_usd + flows.perp_leg_price_pnl_usd,),
         funding_usd=(flows.funding_usd,),
         trading_costs_usd=(flows.costs_usd,),

@@ -529,7 +529,7 @@ def test_carry_records_and_guards(parameters: BaselineParameters) -> None:
 
 
 def test_daily_driver_guards(parameters: BaselineParameters) -> None:
-    """The driver refuses a set without parameters, a bad funding interval and a missing arm."""
+    """The driver's typed refusals: parameters, a day gap, a missing book, a missing cap median."""
     world = tiny_world(parameters, days=5, symbols=("BTCUSDT",), with_spot=True)
     parameterless = BaselineInputs(
         daily_bars=world.daily_bars,
@@ -542,45 +542,55 @@ def test_daily_driver_guards(parameters: BaselineParameters) -> None:
     )
     with pytest.raises(InputError):
         daily_module.run_trend(parameterless, sorted(world.eligibility))
-    with pytest.raises(InputError):
-        daily_module._funding_of_interval(world, {}, start_utc="x", end_utc="y", equity=Fraction(1))
-    funded = daily_module._pair_funding(
-        world,
-        _fake_open(world),
-        start_utc=datetime(2026, 1, 1, tzinfo=UTC),
-        end_utc=datetime(2026, 1, 2, tzinfo=UTC),
+    # the once-daily schedule is refused when a decision day is missing between two decisions
+    with pytest.raises(InputError, match="consecutive"):
+        daily_module.consecutive_days([FIRST_DAY, FIRST_DAY + timedelta(days=2)])
+    with pytest.raises(InputError, match="at least one decision day"):
+        daily_module.consecutive_days([])
+    # a world without a single complete trend window refuses (design section 6), never a no-op
+    with pytest.raises(InputError, match="trend book cannot be built"):
+        daily_module.run_trend(world, sorted(world.eligibility))
+    # a trend execution whose PD27 median is not sourced refuses that order, never fills uncapped
+    warm = tiny_world(parameters, days=100, signed=("AAAUSDT", "BBBUSDT"))
+    warm_days = daily_module.consecutive_days(_warm_trend_days(warm))
+    refused = daily_module.run_trend(warm, warm_days, participation_medians=MappingProxyType({}))
+    assert refused[-1].skipped
+    assert any("participation_volume_missing" in record.note for record in refused)
+    # nothing is ever filled, so no position is ever held: no P&L and no cost anywhere
+    assert all(record.gross_pnl_usd == 0 for record in refused)
+    assert all(record.trading_costs_usd == 0 for record in refused)
+    # an actual cap: a zero-volume world caps every order to zero, so nothing is ever filled
+    zero_volume = {name: Fraction(0) for name in warm.terms}
+    capped = daily_module.run_trend(
+        warm, warm_days, participation_medians=MappingProxyType(zero_volume)
     )
-    assert isinstance(funded, Fraction)
-    with pytest.raises(InputError):
-        daily_module._pair_funding(world, _fake_open(world), start_utc="x", end_utc="y")
+    assert all(record.trading_costs_usd == 0 for record in capped)
+    assert any(fill_capped(record) for record in capped)
     # without a declared arm the carry is simply not run (the CLI passes the arms it found)
-    no_spot = tiny_world(parameters, days=5, symbols=("BTCUSDT",))
-    series = daily_module.run_all(no_spot, sorted(no_spot.eligibility))
+    no_spot = tiny_world(parameters, days=100, symbols=("BTCUSDT",), signed=("AAAUSDT", "BBBUSDT"))
+    series = daily_module.run_all(no_spot, _warm_trend_days(no_spot))
     assert "carry" not in series
     assert set(series) == {"trend", "xsmom", "venue_benchmark"}
     del world
 
 
-def _fake_open(world: BaselineInputs) -> object:
-    """A stand-in carry state for the funding-interval guard (its instants are strings)."""
-    return carry_module.CarryOpen(
-        instrument_id="binance_usdm:BTCUSDT",
-        spot_instrument_id="binance_spot:BTCUSDT_SPOT",
-        decision_day=FIRST_DAY,
-        fill_instant_utc=datetime(2026, 1, 1, 1, tzinfo=UTC),
-        matched_quantity=Fraction(1),
-        spot_fill_price_usd=Fraction(100),
-        perp_fill_price_usd=Fraction(100),
-        spot_notional_usd=Fraction(100),
-        perp_notional_usd=Fraction(100),
-        collateral_reserved_usd=Fraction(130),
-        committed_capital_deployed_usd=Fraction(230),
-        committed_capital_pd16_usd=Fraction(115),
-        cash_left_usd=Fraction(-230),
-        spot_entry_fee_usd=Fraction(1),
-        perp_entry_fee_usd=Fraction(1),
-        precision_text="x",
-    )
+def _warm_trend_days(inputs: BaselineInputs) -> tuple[date, ...]:
+    """The decision days whose book builds (the real run's post-warm-up sample)."""
+    from aiquant.crypto.baselines import trend as trend_module
+
+    out: list[date] = []
+    for day in sorted(inputs.eligibility):
+        try:
+            trend_module.trend_book(inputs, day)
+        except InputError:
+            continue
+        out.append(day)
+    return tuple(out)
+
+
+def fill_capped(record: daily_module.DailyBaselineRecord) -> bool:
+    """True iff the record's note says the PD27 cap bound that day."""
+    return "capped at 0.1 %" in record.note
 
 
 def test_report_record_helpers(tmp_path: Path) -> None:
@@ -613,6 +623,8 @@ def test_report_record_helpers(tmp_path: Path) -> None:
             gross_exposure=(Fraction(0), Fraction(0)),
             net_exposure=(Fraction(0), Fraction(0)),
             turnover=(Fraction(0), Fraction(0)),
+            starting_equity_usd=Fraction(1),
+            equity_usd=(Fraction(1), Fraction(1)),
         )
     # a packet of an empty source is well defined
     source = report_module.BaselineSource(
@@ -630,6 +642,8 @@ def test_report_record_helpers(tmp_path: Path) -> None:
         gross_exposure=(),
         net_exposure=(),
         turnover=(),
+        starting_equity_usd=Fraction(1),
+        equity_usd=(),
     )
     packet = report_module.baseline_packet(source)
     assert packet.n_days == 0

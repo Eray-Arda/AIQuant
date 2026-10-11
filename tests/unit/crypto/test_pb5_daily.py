@@ -13,6 +13,7 @@ from tests.unit.crypto.pb5_world import FIRST_DAY, tiny_world
 
 from aiquant.crypto.baselines import carry as carry_module
 from aiquant.crypto.baselines import daily as daily_module
+from aiquant.crypto.baselines import trend as trend_module
 from aiquant.crypto.baselines.panels import (
     BaselineInputs,
     BaselineParameters,
@@ -38,20 +39,36 @@ def parameters() -> BaselineParameters:
     return BaselineParameters.from_spec(load_crypto_spec(SPEC_PATH), spec_path=SPEC_PATH)
 
 
-def test_run_trend_reports_a_note_when_no_book_exists(parameters: BaselineParameters) -> None:
-    """A decision with no complete 90-return window keeps the previous book and says so."""
+def warm_days(inputs: BaselineInputs) -> tuple[date, ...]:
+    """The decision days whose trend book exists (the real run starts after the PD22 warm-up)."""
+    out: list[date] = []
+    for day in sorted(inputs.eligibility):
+        try:
+            trend_module.trend_book(inputs, day)
+        except InputError:
+            continue
+        out.append(day)
+    return tuple(out)
+
+
+def test_run_trend_refuses_when_no_book_exists(parameters: BaselineParameters) -> None:
+    """A decision with no complete 90-return window is a REFUSAL, never a silent carry-forward.
+
+    Design section 6: an eligible set with no complete window cannot form the covariance, so the
+    run refuses with the decision named (the superseded driver kept the previous book and waved the
+    refusal through as a note).
+    """
     inputs = tiny_world(parameters, days=20, signed=("AAAUSDT", "BBBUSDT"))
     days = sorted(inputs.eligibility)
-    records = daily_module.run_trend(inputs, days)
-    assert len(records) == len(days)
-    assert all("no new book" in record.note for record in records)
-    assert records[0].gross_pnl_usd == 0  # nothing was held yet
+    with pytest.raises(InputError, match="trend book cannot be built"):
+        daily_module.run_trend(inputs, days)
 
 
 def test_run_trend_labels_and_costs(parameters: BaselineParameters) -> None:
     """The trend driver re-targets daily, charges turnover and books the settlements."""
     inputs = tiny_world(parameters, days=100, signed=("AAAUSDT", "BBBUSDT"))
-    days = sorted(inputs.eligibility)
+    days = warm_days(inputs)
+    assert len(days) > 2
     records = daily_module.run_trend(inputs, days)
     windowed = [record for record in records if record.turnover > 0]
     assert windowed
@@ -62,8 +79,25 @@ def test_run_trend_labels_and_costs(parameters: BaselineParameters) -> None:
     )
     assert first.gross_exposure > 0
     assert any(record.funding_usd != 0 for record in records)
-    # later decisions with the same book pay no turnover
-    assert any(record.turnover == 0 for record in records[1:])
+    # [G p.18]'s turnover definition holds on every record: sum |target - pretrade| over the union
+    for record in records:
+        names = set(record.pretrade_weights) | set(record.signed_exposure)
+        assert record.turnover == sum(
+            (
+                abs(
+                    record.signed_exposure.get(name, Fraction(0))
+                    - record.pretrade_weights.get(name, Fraction(0))
+                )
+                for name in names
+            ),
+            Fraction(0),
+        )
+    # every scenario series is a full end-to-end recomputation with the day count preserved
+    for name in ("x1", "x2", "x3", daily_module.NO_COST_KEY):
+        assert {record.cost_scenarios[name] is not None for record in records} == {True}
+    # the no-cost variant is a different series: it deducts neither costs nor funding
+    no_cost = [record.cost_scenarios[daily_module.NO_COST_KEY] for record in records]
+    assert no_cost != [record.net_return for record in records]
 
 
 def test_run_xsmom_suspends_and_rebalances(parameters: BaselineParameters) -> None:
