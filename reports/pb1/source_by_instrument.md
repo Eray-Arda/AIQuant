@@ -28,20 +28,25 @@ Every file passed its `.CHECKSUM` (a mismatch is refused, never accepted), and e
 was DETECTED per file ([D88]/PD1), never assumed per feed. Labels recorded over the run
 (file-labels, so a symbol whose history spans the transition contributes to both):
 
-| Detected label | File-labels |
+| Detected label | Files |
 |---|---|
-| `binance-um-klines-1h-headered-12col-ms-v1` | 32,575 |
-| `binance-um-klines-1h-headerless-12col-ms-v1` | 9,630 |
-| `binance-um-mark-price-klines-1h-headered-12col-ms-v1` | 25,005 |
-| `binance-um-mark-price-klines-1h-headerless-12col-ms-v1` | 10,594 |
+| `binance-um-klines-1h-headered-12col-ms-v1` | 30,575 |
+| `binance-um-klines-1h-headerless-12col-ms-v1` | 2,056 |
+| `binance-um-mark-price-klines-1h-headered-12col-ms-v1` | 22,455 |
+| `binance-um-mark-price-klines-1h-headerless-12col-ms-v1` | 2,560 |
 | `binance-um-funding-rate-headered-3col-ms-v1` | 22,961 |
-| `binance-spot-klines-1h-headerless-12col-ms-v1` / `…-us-v1` | 186 / 186 (2 symbols, ms before 2025-01, µs from it) |
+| `binance-spot-klines-1h-headerless-12col-ms-v1` (ms) / `…-us-v1` | 144 / 42 (2 symbols; the switch is at 2025-01) |
+| `binance-um-klines-1d-1d-headered-12col-ms-v1` (slice only) | 8 |
+| `…-unparsed-v1` (refused, `row_count` null) | 35 |
+
+Counts are per FILE, as the registry groups them (`source_snapshot.schema_version`); a symbol
+whose history spans the transition is counted once per file, never once per row.
 
 **Measured refinement of the facts table**: the headerless→headered transition is not limited to
-the kline tree. Mark-price files are headerless for the same early months and headered later, and
-also 12-column with zero `volume`/`quote_volume`/taker fields and `count = 3600`. The blanket
+the kline tree. 2,560 mark-price files are the headerless variant of the same 12-column layout
+(zero `volume`/`quote_volume`/taker fields, `count = 3600`) and 22,455 are headered. The blanket
 statement "markPriceKlines is headered" (verified on 2024-01 samples) holds for the recent months
-only; the per-file detector handled both variants without an assumption, exactly as PD1 requires.
+only; the per-file detector handled both variants without an assumption, as PD1 requires.
 
 ## 2. Coverage and conflicts
 
@@ -99,8 +104,8 @@ BTC/ETH SPOT history (the carry-leg input) has holes at the months in item 3 and
   `markPrice` is authoritative for those instants.
 * The plan's facts table lists eleven names for its twelve-column kline layout; the detector
   follows the downloaded bytes (volume is column 6, close_time column 7).
-* The facts table also records markPriceKlines as "headered"; 10,594 file-labels of the full run
-  are the headerless variant of the same feed (section 1). Handled by detection, reported here.
+* The facts table also records markPriceKlines as "headered"; 2,560 files of the full run are the
+  headerless variant of the same feed (section 1). Handled by detection, reported here.
 * `missing_periods` spans an instrument's first..last retained file, so months refused *before*
   the first retained file (spot 2017-08 … 2018-02) appear in the failures list, not in the gap
   map.

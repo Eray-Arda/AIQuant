@@ -122,9 +122,10 @@ Measured, then reported rather than worked around ([D88]: an unknown shape is re
 parsed best-effort). All of them are recorded in `reports/pb1/source_by_instrument.md`:
 
 1. **markPriceKlines has a headerless variant too.** D88/the facts table record the feed as
-   "headered" (verified on 2024-01 and 1m samples). The full run detected 10,594 headerless
-   file-labels against 25,005 headered ones for the same feed — the same early-month split as the
-   kline tree. The per-file detector handled both without an assumption, which is the point of PD1.
+   "headered" (verified on 2024-01 and 1m samples). The full run detected 2,560 headerless files
+   against 22,455 headered ones for the same feed (`source_snapshot.schema_version` groups), the
+   same early-month split as the kline tree (2,056 headerless / 30,575 headered). The per-file
+   detector handled both without an assumption, which is the point of PD1.
 2. **The spot archive has two shapes my detector refuses** (34 files of 254, all preserved): the
    earliest months (2017-08 … 2017-12) carry a FLOAT in the twelfth column (`ignore`, `0` from
    2018 on), and twelve later months contain a zero-volume stub bar whose `close_time` is
