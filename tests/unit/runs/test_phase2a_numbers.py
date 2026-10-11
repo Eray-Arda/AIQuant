@@ -15,15 +15,19 @@ from __future__ import annotations
 import hashlib
 import sys
 from fractions import Fraction
+from types import SimpleNamespace
 
 import pytest
 
+from aiquant.runs import report
 from aiquant.runs.numbers import (
     _decimal_digits,
     _digit_bounds,
+    _text_within,
     exact_fraction_chars,
     exact_number_json,
     fraction_bytes_sha256,
+    fraction_sha256,
     fraction_text,
     sha256_text,
 )
@@ -123,6 +127,59 @@ def test_a_producible_but_too_long_fraction_keeps_the_historical_text_digest() -
     assert node["fraction_sha256"] != fraction_bytes_sha256(value)  # the two definitions differ
     # the same value below the limit keeps its exact text
     assert exact_number_json(value, max_fraction_chars=len(text))["fraction"] == text
+
+
+def test_the_ambiguous_band_is_decided_by_the_exact_count() -> None:
+    """Where the bit-length bounds straddle the limit, the exact character count decides."""
+    value = Fraction(2**14001, 3)
+    text = fraction_text(value)
+    numerator_low, numerator_high = _digit_bounds(value.numerator)
+    denominator_low, denominator_high = _digit_bounds(value.denominator)
+    low = numerator_low + 1 + denominator_low
+    high = numerator_high + 1 + denominator_high
+    assert low < high  # the bounds straddle, so the decision needs the exact count
+    assert low == len(text) == exact_fraction_chars(value)
+    for limit in range(low - 1, high + 1):
+        assert _text_within(value, limit) == (len(text) <= limit)
+    # at the straddling limit the text still fits (the count is inclusive) and is published
+    assert low <= len(text) == 4217
+    assert exact_number_json(value, max_fraction_chars=len(text))["fraction"] == text
+
+
+def test_a_fraction_just_over_the_int_str_guard_takes_the_byte_digest() -> None:
+    """The exact boundary: 4300 digits still produce a text digest, 4301 cannot be produced."""
+    at_guard = Fraction(10**4299 + 1, 3)
+    over_guard = Fraction(10**4300 + 1, 3)
+    assert len(str(at_guard.numerator)) == 4300  # the CPython default guard, read not changed
+    with pytest.raises(ValueError, match="Exceeds the limit"):
+        str(over_guard.numerator)
+    assert fraction_sha256(at_guard) == sha256_text(fraction_text(at_guard))
+    assert fraction_sha256(over_guard) == fraction_bytes_sha256(over_guard)
+    assert fraction_sha256(over_guard) == _documented_digest(over_guard)
+    assert fraction_sha256(over_guard) == fraction_sha256(Fraction(10**4300 + 1, 3))  # stable
+    node = exact_number_json(over_guard, max_fraction_chars=200)
+    assert node["fraction_sha256"] == fraction_sha256(over_guard)
+    assert node["fraction_chars"] == exact_fraction_chars(over_guard)
+    assert node["fraction_chars"] == 4303  # 4301 digits, "/", "3"
+    assert "fraction" not in node
+
+
+def test_the_detail_row_digest_of_a_giant_variance_uses_the_guarded_helper() -> None:
+    """The fixed call site `report._lowvol_row`: a giant variance is digested, never str()ed."""
+    giant = Fraction(10**4300 + 1, 3**10)
+    stub = SimpleNamespace(
+        security_id="simfin:1",
+        status=SimpleNamespace(value="eligible"),
+        reason_code=None,
+        details=(),
+        valid_observation_count=252,
+        longest_gap_sessions=1,
+        variance_annualised=giant,  # a stub: _lowvol_row reads attributes only
+    )
+    row = report._lowvol_row(stub, {}, {})
+    assert row["lowvol_variance_sha256"] == fraction_sha256(giant)
+    assert row["lowvol_variance_sha256"] == _documented_digest(giant)
+    assert row["lowvol_annualised_variance_decimal"] is not None
 
 
 @pytest.mark.parametrize("value", [0, 1, 9, 10, 99, 100, 10**50 - 1, 10**50, 10**50 + 1])

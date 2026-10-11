@@ -38,6 +38,7 @@ __all__ = [
     "exact_fraction_chars",
     "exact_number_json",
     "fraction_bytes_sha256",
+    "fraction_sha256",
     "fraction_text",
     "sha256_text",
     "sqrt_decimal_text",
@@ -172,6 +173,19 @@ def _text_within(value: Fraction, max_chars: int) -> bool:
     return exact_fraction_chars(value) <= max_chars  # the bounds are ambiguous: count exactly
 
 
+def fraction_sha256(value: Fraction) -> str:
+    """The digest of a fraction, never converting a huge integer to text.
+
+    The text digest ``sha256_text(fraction_text(value))`` when that text is producible, else the
+    documented byte digest of :func:`fraction_bytes_sha256` (the case that used to raise
+    ``ValueError: Exceeds the limit``). These are exactly the two definitions
+    :func:`exact_number_json` publishes.
+    """
+    if _text_producible(value):
+        return sha256_text(fraction_text(value))
+    return fraction_bytes_sha256(value)
+
+
 def _text_producible(value: Fraction) -> bool:
     """Whether CPython can build the fraction text at all (both integers inside the str guard)."""
     limit = sys.get_int_max_str_digits()
@@ -231,11 +245,7 @@ def exact_number_json(value: Fraction, *, max_fraction_chars: int | None = None)
         out["fraction"] = fraction_text(value)
         return out
     out["fraction_chars"] = exact_fraction_chars(value)
-    out["fraction_sha256"] = (
-        sha256_text(fraction_text(value))
-        if _text_producible(value)
-        else fraction_bytes_sha256(value)
-    )
+    out["fraction_sha256"] = fraction_sha256(value)
     return out
 
 

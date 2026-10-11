@@ -37,6 +37,7 @@ from aiquant.runs.numbers import (
     ExactSummary,
     decimal_text,
     exact_number_json,
+    fraction_sha256,
     fraction_text,
     sha256_text,
     sqrt_decimal_text,
@@ -767,9 +768,7 @@ def _lowvol_row(
         if variance is None
         else decimal_text(variance)[0],
         "lowvol_vol_decimal": None if variance is None else sqrt_decimal_text(variance),
-        "lowvol_variance_sha256": None
-        if variance is None
-        else sha256_text(fraction_text(variance)),
+        "lowvol_variance_sha256": None if variance is None else fraction_sha256(variance),
         "lowvol_position": None if position is None else position[0],
         "lowvol_leg": None if position is None else position[1],
         "lowvol_holding_event": events.get(name),
