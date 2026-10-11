@@ -13,6 +13,10 @@ Behind ``make crypto-ledger`` (plan_phase0b PB3; PB5 extends it with the real-da
 5. Prints one SHA-256 per program (of the reference's exact event sequence, canonically serialised)
    and an ``OVERALL`` line over them; running the command again must print the same lines.
 
+``--fixture pb4`` replays the PB4 fixture world instead (``tests/fixtures/hand/pb4``): the same
+manifest guard and the same frozen-spec refusal, then the PB4 cost/risk/stress report computed from
+the world's own observations (:mod:`aiquant.crypto.ledger.pb4_report`) under one printed SHA-256.
+
 Exit status 0 only if the manifest is intact, every run was reproducible and every parity check
 passed. PB5 extends the same entry point with the real-data wiring.
 """
@@ -45,6 +49,7 @@ from aiquant.crypto.ledger.parity import (
     parity_sample,
     summarize_largest,
 )
+from aiquant.crypto.ledger.pb4_report import PB4_FIXTURE_DIR, pb4_fixture_report
 from aiquant.crypto.spec import CryptoSpecError
 from aiquant.engine.canonical import events_hash
 
@@ -159,15 +164,25 @@ def _program_instruments(program: Program) -> set[str]:
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point; returns the process exit status."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
-    parser.add_argument("--fixture", default="pb3", help="the fixture family to replay (pb3)")
-    parser.add_argument("--fixture-dir", type=Path, default=DEFAULT_FIXTURE_DIR)
+    parser.add_argument(
+        "--fixture", default="pb3", choices=("pb3", "pb4"), help="the fixture family to replay"
+    )
+    parser.add_argument(
+        "--fixture-dir",
+        type=Path,
+        default=None,
+        help="the fixture directory (default: the family's own directory)",
+    )
     parser.add_argument("--spec", type=Path, default=DEFAULT_SPEC_PATH)
     parser.add_argument(
         "--program", default=None, help="replay only this program id (default: every program)"
     )
     args = parser.parse_args(argv)
+    fixture_dir = args.fixture_dir or (
+        DEFAULT_FIXTURE_DIR if args.fixture == "pb3" else PB4_FIXTURE_DIR
+    )
 
-    problems = manifest_problems(args.fixture_dir)
+    problems = manifest_problems(fixture_dir)
     if problems:
         for problem in problems:
             sys.stderr.write(f"PROBLEM: FIXTURE MANIFEST VIOLATED: {problem}\n")
@@ -179,7 +194,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         # is a clean exit status, never a traceback
         sys.stderr.write(f"REFUSED: {args.spec}: {error}\n")
         return 2
-    world_fixture = load_fixture_world(args.fixture_dir)
+    if args.fixture == "pb4":
+        return _pb4_main(fixture_dir, args.spec, problems)
+    world_fixture = load_fixture_world(fixture_dir)
     tolerance = ParityTolerance.from_parameters(parameters)
     lines: list[str] = []
     hashes: list[str] = []
@@ -206,6 +223,49 @@ def main(argv: Sequence[str] | None = None) -> int:
         hashes.append(f"{program_id}:{digest}")
     overall = hashlib.sha256("\n".join(hashes).encode("utf-8")).hexdigest()
     lines.append(f"OVERALL  {overall}")
+    for line in lines:
+        sys.stdout.write(line + "\n")
+    for problem in problems:
+        sys.stderr.write(f"PROBLEM: {problem}\n")
+    return 1 if problems else 0
+
+
+def _pb4_main(fixture_dir: Path, spec: Path, problems: list[str]) -> int:
+    """The PB4 fixture world's replay: the report's digest and its load-bearing lines."""
+    try:
+        report = pb4_fixture_report(fixture_dir, spec_path=spec)
+    except LedgerError as error:
+        problems.append(f"pb4: {error}")
+        sys.stdout.write("pb4  REJECTED\n")
+        sys.stderr.write(f"PROBLEM: {error}\n")
+        return 1
+    items = report.items
+    cost = items["cost_model"]
+    capacity = items["capacity"]
+    class_iii = items["class_iii"]
+    tolerance = items["tolerance"]
+    lines = [
+        f"pb4  {report.digest}",
+        f"    cost scenario {cost['total_bp_per_side']} bp/side "
+        f"({'/'.join(str(m) for m in sorted(cost['rate_per_side']))}) "
+        "declared scenario, not a venue fee quote",
+        f"    capacity {capacity['instrument']} median "
+        f"{capacity['median_hourly_quote_volume']} -> cap {capacity['cap_notional_usd']} "
+        f"(halved volume cap {capacity['halved_volume']['cap_notional_usd']})",
+        f"    class-(iii) equity {class_iii['equity_check_then_target']} vs "
+        f"{class_iii['equity_target_then_check']} "
+        f"(sensitivity {class_iii['sensitivity']} = the forced-close cost)",
+        f"    carry stress {'survives' if items['carry']['stressed']['survives'] else 'FAILS'} "
+        f"with transfer_from_spot {items['carry']['stressed']['transfer_from_spot']}",
+        f"    tolerance {tolerance['events']} events: applied "
+        f"{tolerance['applied_total_tolerance']}, verdict {tolerance['verdict']}",
+        f"    trend: {items['trend'].get('exact_form', 'unknown')}"
+        + (
+            f" ({items['trend']['refusal_reason']})"
+            if items["trend"].get("exact_form") == "refused"
+            else ""
+        ),
+    ]
     for line in lines:
         sys.stdout.write(line + "\n")
     for problem in problems:

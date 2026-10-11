@@ -99,7 +99,9 @@ def manifest_problems(directory: Path) -> list[str]:
         if not line.strip():
             continue
         digest, name = line.split(maxsplit=1)
-        entries[name.strip().lstrip("*")] = digest
+        # the pb3 manifest lists bare names; the pb4 manifest prefixes them with "./" and the
+        # binary-mode marker `*` is possible: both spellings name the same file.
+        entries[name.strip().lstrip("*").removeprefix("./")] = digest
     problems: list[str] = []
     for name, digest in sorted(entries.items()):
         path = directory / name
@@ -123,11 +125,42 @@ def _fraction(text: str, *, what: str) -> Fraction:
 
 
 def _instant_from_ms(text: str, *, what: str) -> datetime:
+    """An observation instant: epoch milliseconds, or the ``YYYY-MM-DDTHH:MM:SS.mmmZ`` text form.
+
+    The pb3 fixture writes integer epoch milliseconds in every CSV; the pb4 fixture writes epoch
+    milliseconds for bars and marks but ISO instants for its funding rows. Both are the venue's own
+    forms (D86: milliseconds are the archive's unit), so both are accepted rather than rewriting a
+    manifest-locked file.
+
+    Raises:
+        InputError: neither form parses.
+    """
     try:
         milliseconds = int(text)
-    except ValueError as exc:
-        raise InputError(f"{what}: {text!r} is not epoch milliseconds") from exc
+    except ValueError:
+        try:
+            return parse_instant(text)
+        except InputError as exc:
+            raise InputError(
+                f"{what}: {text!r} is neither epoch milliseconds nor a UTC instant"
+            ) from exc
     return datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=milliseconds)
+
+
+def _column(row: Mapping[str, Any], *names: str) -> Any:
+    """The first present spelling of an instrument column.
+
+    The pb3 fixture spells ``base_asset``/``quote_asset``/``onboard_time``; the pb4 fixture spells
+    ``base``/``quote``/``onboard``. Both are inputs of an independent fixture author, so the loader
+    accepts either rather than rewriting a manifest-locked file.
+
+    Raises:
+        InputError: none of the spellings is present.
+    """
+    for name in names:
+        if name in row:
+            return row[name]
+    raise InputError(f"an instrument row has none of the columns {list(names)}")
 
 
 def _rows(path: Path) -> Sequence[dict[str, str]]:
@@ -156,8 +189,8 @@ def load_fixture_world(directory: Path | str = DEFAULT_FIXTURE_DIR) -> FixtureWo
             instrument_id=instrument_id,
             symbol=str(row["symbol"]),
             venue=str(row["venue"]),
-            base_asset=str(row["base_asset"]),
-            quote_asset=str(row["quote_asset"]),
+            base_asset=str(_column(row, "base_asset", "base")),
+            quote_asset=str(_column(row, "quote_asset", "quote")),
             settlement_currency=str(row["settlement_currency"]),
             multiplier=int(row["multiplier"]),
             lot_step=_fraction(str(row["lot_step"]), what=f"{instrument_id} lot_step"),
