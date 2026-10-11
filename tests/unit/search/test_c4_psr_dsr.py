@@ -128,6 +128,30 @@ def test_the_refusal_table_is_total_over_the_closed_list() -> None:
     assert zero.reason is StatisticRefusalReason.INVALID_DENOMINATOR
 
 
+def test_the_reference_refuses_a_quantile_the_frozen_precision_cannot_express() -> None:
+    """A huge N whose ``1 - 1/N`` rounds to 1.0 returns Refused, never an uncaught StatisticsError.
+
+    [G p.23]'s reference is evaluated in double precision; beyond ``N ~ 1e16`` the quantile's
+    probability is not strictly below 1 and the term is undefined. The refusal carries the closed
+    list's undefined-case reason, and the last representable count below the boundary still
+    evaluates - so the gate is the arithmetic, not an arbitrary cap.
+    """
+    last_defined = dsr_reference_s0(Fraction(1, 5), 6 * 10**15, region=DISCOVERY)
+    assert not isinstance(last_defined, Refused)
+    for count in (10**16, 10**17, 10**30):
+        result = dsr_reference_s0(Fraction(1, 5), count, region=DISCOVERY)
+        assert isinstance(result, Refused), count
+        assert result.reason is StatisticRefusalReason.INVALID_DENOMINATOR
+        assert str(count) in result.detail
+    # the whole DSR refuses the same way rather than raising out of its reference
+    assert isinstance(
+        dsr(
+            Fraction(1, 10), 252, Fraction(0), Fraction(3), Fraction(1, 5), 10**16, region=DISCOVERY
+        ),
+        Refused,
+    )
+
+
 def test_the_refusal_order_is_the_documented_order() -> None:
     """``T < 4`` precedes ``g4 < 1``, which precedes the denominator check (the fixture's order)."""
     both = psr(Fraction(1, 2), 3, Fraction(0), Fraction(1, 2), Fraction(0), region=DISCOVERY)

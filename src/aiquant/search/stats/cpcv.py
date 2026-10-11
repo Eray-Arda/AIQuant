@@ -15,7 +15,8 @@ Audit feature dependencies, not only labels." The frozen values are PD31's (``sp
 purge_embargo``): the label/holding horizon (1 day for the daily pilot), the embargo ``max(1 day,
 ceil(1 % x test-block days))`` at both edges of every maximal test segment, and "audit feature
 dependencies, not only labels" -- the lookbacks come from the C2 compiled program's dependency graph
-(:func:`feature_lookback_days`).
+(:func:`feature_lookback_days`), whose R19 "completed days" counting makes the read at row ``t`` the
+window ``[t - L, t]`` (a ``delta(x, days=L)`` consumes ``x(t) - x(t - L)``).
 
 Rows are **the calendar's 1-based row numbers**, exactly the convention the PD35 fixture stores
 (``rows: '1-6'``, ``removed_rows: '[7, 12, 19]'``); a row is a decision day of a
@@ -227,9 +228,10 @@ def cpcv_splits(
 
     * the ``purge`` rows -- the training rows whose label interval ``(t, t + label_horizon]``
     intersects the segment ([G p.21] "Remove training labels overlapping evaluation intervals"),
-    plus, for every declared feature lookback ``L``, the training rows whose feature window ``[t - L
-    + 1, t]`` reaches into the segment ([G p.21] "Audit feature dependencies, not only labels"; the
-    lookbacks are the C2 compiled program's, see :func:`feature_lookback_days`); * the ``embargo``
+    plus, for every declared feature lookback ``L``, the training rows whose feature window
+    ``[t - L, t]`` reaches into the segment ([G p.21] "Audit feature dependencies, not only labels";
+    the lookbacks are the C2 compiled program's own ``lookback_days``, see
+    :func:`feature_lookback_days`); * the ``embargo``
     rows -- ``max(floor, ceil(fraction x segment rows))`` rows at both edges (PD31; [G p.21] "The
     original's fixed 1% embargo is a starting heuristic").
 
@@ -469,11 +471,17 @@ def _label_intersects(row: int, horizon_days: int, segment: tuple[int, int]) -> 
 
 
 def _feature_intersects(row: int, lookback_days: int, segment: tuple[int, int]) -> bool:
-    """Whether a feature read at ``row`` (window ``[row - L + 1, row]``) reaches the segment."""
+    """Whether a feature read at ``row`` (window ``[row - L, row]``, R19's counting) reaches it.
+
+    ``[G p.27]``'s maximum lookback counts **completed days**: a ``delta(x, days=L)`` read at row
+    ``t`` consumes ``x(t) - x(t - L)``, so the oldest input row is ``t - L`` (the C2 dependency
+    graph's own ``lookback_days``; `[G p.21]` "Audit feature dependencies, not only labels"). The
+    window therefore touches the segment iff ``row >= start`` and ``row - L <= end``.
+    """
     if lookback_days <= 0:
         return False
     start, end = segment
-    return row >= start and row - lookback_days + 1 <= end
+    return row >= start and row - lookback_days <= end
 
 
 def label_intersection_violations(
@@ -486,15 +494,23 @@ def label_intersection_violations(
 
     A violation is a training row whose label interval intersects a test segment, or whose feature
     window reaches into one: ``(row, 'label' | 'feature')``. The frozen splits have none; the
-    function exists so the property is asserted against the produced table rather than assumed."""
+    function exists so the property is asserted against the produced table rather than assumed.
+
+    The feature check is **independent of the purge predicate**: it materialises the row's whole
+    read window ``[row - L, row]`` (the C2 dependency graph's lookback, R19's completed days) and
+    intersects it with the segment's own rows as sets, so a mutation of the removal arithmetic
+    cannot make the assertion agree with it.
+    """
     violations: list[tuple[int, str]] = []
+    segment_rows = {row for start, end in split.segments for row in range(start, end + 1)}
     for row in split.training_rows:
         for segment in split.segments:
             if _label_intersects(row, label_horizon_days, segment):
                 violations.append((row, "label"))
                 break
             if any(
-                _feature_intersects(row, lookback, segment) for lookback in feature_lookback_days
+                lookback > 0 and set(range(row - lookback, row + 1)) & segment_rows
+                for lookback in feature_lookback_days
             ):
                 violations.append((row, "feature"))
                 break
@@ -530,10 +546,11 @@ def feature_lookback_days(program: CompiledProgram) -> tuple[int, ...]:
     """The trailing rows a compiled program reads at one decision -- from the C2 dependency graph.
 
     The lookback of each root node of the compilation unit is the number of completed days between
-    the decision instant and the oldest input the expression reads ([G p.27] "maximum lookback"), so
-    a training decision ``t`` reads rows ``[t - lookback + 1, t]``. That is exactly the feature
-    dependency [G p.21] asks to audit beside the labels, and PD31's purge adds it to the label
-    horizon."""
+    the decision instant and the oldest input the expression reads ([G p.27] "maximum lookback",
+    R19), so a training decision ``t`` reads rows ``[t - lookback, t]`` -- a ``delta(x, days=L)``
+    read at ``t`` consumes ``x(t) - x(t - L)``, which the C2 reference engine's own evaluation
+    confirms. That is exactly the feature dependency [G p.21] asks to audit beside the labels, and
+    PD31's purge adds it to the label horizon."""
     graph = program.dependency_graph
     roots = set(graph.roots)
     lookbacks = {node.lookback_days for node in graph.nodes if not roots or node.node_id in roots}

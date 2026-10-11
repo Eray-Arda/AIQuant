@@ -111,6 +111,50 @@ def test_unavailable_is_never_zero(parameters) -> None:  # type: ignore[no-untyp
         assert result.detail
 
 
+def test_a_non_positive_overlap_count_is_unavailable_never_a_value(parameters) -> None:  # type: ignore[no-untyped-def]
+    """A block with no rows has no overlap to measure: ``(0, 0)`` is unavailable, never PBO = 0."""
+    plan = blocks_plan(60, parameters=parameters)
+    complete = matrix(aaa=[1] * 8, bbb=[0] * 8)
+    for planned, observed in ((0, 0), (5, 0), (0, 5)):
+        result = pbo(
+            complete,
+            plan=plan,
+            overlap=overlap(planned=planned, observed=observed),
+            region=DISCOVERY,
+        )
+        assert isinstance(result, Unavailable), (planned, observed)
+        assert result.reason is PboUnavailableReason.INSUFFICIENT_COMMON_OVERLAP, (
+            planned,
+            observed,
+        )
+        assert result.detail
+    # a positive, sufficient overlap still computes: the guard is the degenerate input only
+    assert isinstance(
+        pbo(complete, plan=plan, overlap=overlap(planned=1, observed=1), region=DISCOVERY), PboValue
+    )
+
+
+def test_the_below_plan_unavailable_names_the_plan_that_cannot_be_formed(parameters) -> None:  # type: ignore[no-untyped-def]
+    """Under the 16-block plan the detail names the 16-block plan, never the 8-block one."""
+    expanded = blocks_plan(120, parameters=parameters)
+    assert (expanded.blocks, expanded.expanded) == (16, True)
+    twelve = matrix(aaa=[1] * 12, bbb=[0] * 12)
+    result = pbo(twelve, plan=expanded, overlap=overlap(), region=DISCOVERY)
+    assert isinstance(result, Unavailable)
+    assert result.reason is PboUnavailableReason.COMMON_CALENDAR_BELOW_8_BLOCKS
+    assert "16-block" in result.detail
+    assert "the 8-block plan cannot be formed" not in result.detail
+    # the base plan's own row keeps naming the 8-block plan
+    base = pbo(
+        matrix(aaa=[1] * 6, bbb=[0] * 6),
+        plan=blocks_plan(60, parameters=parameters),
+        overlap=overlap(),
+        region=DISCOVERY,
+    )
+    assert isinstance(base, Unavailable)
+    assert "8-block" in base.detail
+
+
 def test_a_matrix_larger_than_the_plan_is_a_caller_error(parameters) -> None:  # type: ignore[no-untyped-def]
     """Sixteen blocks against the eight-block plan is an inconsistent argument pair."""
     wide = matrix(aaa=[1] * 16, bbb=[0] * 16)

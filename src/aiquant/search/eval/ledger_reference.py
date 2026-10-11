@@ -108,7 +108,13 @@ class ReferenceEventLedger:
         return self._record(instant_iso=group.instant_iso, kind="settle", marks=None)
 
     def fill(self, *, instant_iso: str, order: SizedOrder) -> LedgerEvent:
-        """Execute one order: realize the move off the old basis, charge the fee ([G p.17])."""
+        """Execute one order: realize the move off the old basis, charge the fee ([G p.17]).
+
+        The venue convention (D121: add-re-average / reduce-realize / flip-close-and-reopen): an
+        add re-averages the basis, a reduction realizes the closed part off the unchanged basis, and
+        a **flip** closes the old side at the trade price and opens the new one at it, so the new
+        side never inherits a basis the old side traded at.
+        """
         previous = self.positions.get(order.instrument_id, Fraction(0))
         entry = self.entries.get(order.instrument_id)
         quantity = order.held_qty + order.traded_qty
@@ -136,12 +142,16 @@ class ReferenceEventLedger:
             self.positions.pop(order.instrument_id, None)
             self.entries.pop(order.instrument_id, None)
         else:
-            if previous != 0 and entry is not None and order.traded_qty != 0:
+            flipped = previous != 0 and quantity != 0 and (previous > 0) != (quantity > 0)
+            if previous != 0 and entry is not None and order.traded_qty != 0 and not flipped:
+                # add-re-average / reduce-realize: the kept part is the overlap of the two sides
                 kept = min(abs(previous), abs(quantity))
                 self.entries[order.instrument_id] = (
                     entry * kept + order.fill_price * (abs(quantity) - kept)
                 ) / abs(quantity)
             else:
+                # a fresh open (previous == 0) or a flip (D121): the new side's basis is its own
+                # trade price; the old side was closed at that same price above
                 self.entries[order.instrument_id] = order.fill_price
             self.positions[order.instrument_id] = quantity
         return self._record(instant_iso=instant_iso, kind="fill", marks=None)

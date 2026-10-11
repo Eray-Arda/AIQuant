@@ -198,8 +198,8 @@ contract because two fixture rows depend on it: `unstable_moments` precedes `inv
 | 7 | DSR | `N ≤ 1` | `dsr_requires_n_gt_1` | [G p.23] "N > 1" |
 | 8 | DSR | `sd(trial Sharpes) = 0` | `zero_variance` | [G p.23]; fixture |
 | 9 | PBO | a family member has no stored return vector | `matrix_incomplete` | [G p.22]; fixture R7 |
-| 10 | PBO | the common calendar supports fewer than 8 blocks | `common_calendar_below_8_blocks` | [G p.22]; fixture R7 |
-| 11 | PBO | a block holds fewer rows than the plan's declared count | `insufficient_common_overlap` | [G p.22]; fixture R7 |
+| 10 | PBO | the common calendar supports fewer blocks than the frozen plan builds (8, or 16 when expanded) | `common_calendar_below_8_blocks` | [G p.22]; fixture R7 (the label is the fixture's own local name for the condition; the detail names the plan's own block count) |
+| 11 | PBO | a block holds fewer rows than the plan's declared count, or either the declared or the measured count is not positive (a block with no rows is not a block) | `insufficient_common_overlap` | [G p.22]; fixture R7 |
 | 12 | bootstrap | a resample's statistic is undefined | excluded **and counted** (`n_degenerate`), never zeroed | fixture R13 |
 | 13 | DSR > 0.95 | not an error: a **diagnostic** | [G p.23] "do not describe 0.95 as a 95 % posterior probability of live success" |
 | 14 | DSR sensitivity | a curve point's cluster count is 1 | the row stays with `s0 = None` and `dsr_requires_n_gt_1`: the curve is never shortened and the count is never *selected* to change the diagnostic | [G p.23] N > 1 |
@@ -301,14 +301,17 @@ def require_discovery_region(region: Region, *, what: str, role=FAMILY_STATISTIC
   builds all 15 splits. For each: the test groups, the test rows, the **maximal segments**, and per
   segment edge the removal: the `purge` (the training rows whose label interval
   `(t, t + label_horizon]` intersects the segment, plus — for every declared feature lookback `L` —
-  the training rows whose window `[t - L + 1, t]` reaches into it) and the `embargo`
+  the training rows whose window `[t - L, t]` reaches into it - C2 R19's completed-days counting,
+  so a `delta(x, days=L)` read at row `t` touches row `t - L`) and the `embargo`
   (`max(floor, ceil(fraction × segment rows))` rows at **both** edges). `removed_rows` is the union
   minus the test rows; `training_rows` is the calendar minus test minus removed; every removal is
   recorded as an `EdgeRemoval` (segment, edge, kind, rows, length) and `embargo_lengths` reports the
   configured length per edge (`{leading: 1, trailing: 1}` here — R8's coincidence on a
   one-decision-per-day calendar).
 * `assert_no_label_intersection(split, *, label_horizon_days, feature_lookback_days)` — the
-  assertion, whose violation list `label_intersection_violations` returns: no training row outside
+  assertion, whose violation list `label_intersection_violations` returns (the feature check
+  materialises each row's whole read window `[t - L, t]` and intersects it with the segment's rows
+  as sets, so it is independent of the purge predicate and cannot agree with a mutation of it): no training row outside
   the removed set has a label interval intersecting a test segment, and no declared **feature
   dependency** (from the C2 compiled program's dependency graph, `feature_lookback_days(program)`)
   reads into a test interval. `cpcv_splits` calls it on every split it produces (defence in depth)
@@ -441,7 +444,7 @@ unit modules below. Every plan §6 C4 bullet and §6.0 row has a named test:
 |---|---|---|---|
 | ES-1 | the add-one p-value estimator `(1 + count)/(B + 1)` | [G p.20] fixes neither estimator | fixture R12 (ratified): add-one, with `count/B` computed as the mutation reference only |
 | ES-2 | the correlation-clustering method behind "a documented correlation-clustering estimate" ([G p.23]) | the method is unnamed in [G] and in `specs/search_spec.yaml` (only the four thresholds, the family-count lower end and "never the smallest cluster" are frozen) | single-linkage (connected components of the `corr ≥ threshold` graph) as a **proposed default**, recorded in every report as `clustering_method`; the four thresholds are spec values; the report can never select a count |
-| ES-3 | the PBO overlap-adequacy threshold ([G p.22] "sample overlap is inadequate") | [G] names no fraction | no code default: the plan's declared rows per block are a **caller input**; the code refuses `insufficient_common_overlap` when the measured common rows fall below it |
+| ES-3 | the PBO overlap-adequacy threshold ([G p.22] "sample overlap is inadequate") | [G] names no fraction | no code default: the plan's declared rows per block are a **caller input**; the code refuses `insufficient_common_overlap` when the measured common rows fall below it, or when either count is not positive (a zero-row block has no overlap to measure) |
 | ES-4 | PD37's "the nearest length above the candidate's holding horizon when it exceeds 30 days" (fixture ambiguity A1) | the grid above 30 days is unnamed | **the controller's decision**: cap at the largest declared block (30 days), recorded explicitly whenever invoked; the certification horizons (1- and 5-day, PD46) never invoke it |
 | ES-5 | the per-period Sharpe's standard-deviation convention | [G p.23] says only "same frequency for all terms" | the house D102 population estimator, reused from PB5 so PSR's Sharpe is the published Sharpe; the moments `g3`/`g4` are the plain standardised moments |
 | ES-6 | a non-finite value inside a return series | not covered by [G p.7]'s reason codes (those are data reasons) | `missing_input` (fail closed: not an observation, and a NaN is never propagated) |
@@ -451,6 +454,7 @@ unit modules below. Every plan §6 C4 bullet and §6.0 row has a named test:
 | ES-10 | **CLOSED (feb3610): fixture defect found while satisfying file 04** (reported, re-derived and corrected by the independent fixture author; the fixture directory stays manifest-locked and owned by the fixture author) | `04_bootstrap.yaml` `enumerated_case.truncated_second_block_sums` stored `{s0: 18, s1: 15, s2: 12, s3: 9, s4: 6, s5: 6, s6: 3}`; its own `derivation` says "the second block is truncated to 6 rows (total 13): sum of X[s2] ... X[s2+5]", which on `X = 7 x 3, 6 x 0` gives `{18, 18, 15, 12, 9, 6, 3}` — the stored `s1…s4` were each 3 (one 3-valued row) short, and they disagreed with the fixture's **own** multiplicity table (e.g. the row `36/13` with starts `(1, 1)` requires `truncated(s1) = 18`). The same shift was in the centred sibling `centered_truncated_sums` (`z = X - 21/13`). The corrected fixture stores `{18, 18, 15, 12, 9, 6, 3}` and `{108, 108, 69, 30, -9, -48, -87}/13`; `verify_oracle.py` now pins both maps against the stated rule (not only against the multiplicity table), which the implementation's resampling rule reproduces | the implementation followed the stated derivation all along; `test_c4_fixtures.py::test_c4_04_enumerated_case` now asserts the whole corrected truncated map (the one-row-difference recording is gone); the centred sibling's correction leaves the enumerated case's outputs unchanged — the maximum centred resample mean stays `18/13`, so `::test_c4_04_hypothesis_test_and_interval` keeps `count_ge_observed = 0`, `p = 1/50` and the same percentile interval (that test does not read the centred maps; the fixture oracle pins them) |
 | ES-11 | the CPCV path **labels** (fixture A2/R9) | the fixture's `P1…P5` are the five perfect matchings in the author's order; [G p.22] labels none | the code generates the matchings by the round-robin circle method and labels them `P1…P5` in generation order, so a label is a documented choice: the fixture test matches each generated path to the fixture's by its **split set**, then checks the covering property and the reported median/IQR/worst (the fixture's own R9 says the labeling is a choice and the covering property is the content) |
 | ES-12 | the PBO half metric as stored | the fixture's `exemplar_splits.is_values`/`oos_values` record the half's four-block **sums** while its `procedure_transcription.selection` names "the half's mean block value" | the code computes the **mean** (the frozen metric) and the test converts the fixture's stored sums by the half size (four blocks), documenting the identity of the ranking |
+| ES-13 | the DSR reference's `PhiInv(1 - 1/N)` at very large `N` | [G p.23] fixes `N > 1` and named undefined categories, but not a double-precision representability limit | beyond `N ~ 6e15` the term `1 - 1/(N*e)` (and beyond `~1.8e16`, `1 - 1/N`) rounds to exactly 1.0 and the quantile is undefined: the reference returns `Refused(invalid_denominator)` with a detail naming `N`, never a fabricated finite `z`; the boundary is the arithmetic, not a cap (a test pins the last defined count below it) |
 
 ## 11. Determinism and reproducibility notes
 

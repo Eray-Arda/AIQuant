@@ -130,7 +130,10 @@ class CommonOverlap:
     """The family's measured coverage of the planned block rows on the common valid calendar.
 
     ``planned_rows_per_block`` is the plan's declared count -- a caller input, never a code default,
-    because [G p.22] names no fraction and no minimum (ES-3 in ``specs/c4_design.md``)."""
+    because [G p.22] names no fraction and no minimum (ES-3 in ``specs/c4_design.md``). A
+    non-positive count on either side is not coverage: a block with no rows is not a block, so
+    :func:`pbo` reports ``insufficient_common_overlap`` (never a value computed on an empty
+    overlap)."""
 
     planned_rows_per_block: int
     observed_rows_per_block: int
@@ -225,10 +228,12 @@ def pbo(
     require_discovery_region(region, what="PBO")
     block_count = len(matrix.blocks)
     if block_count < plan.blocks:
+        plan_name = f"the {plan.blocks}-block plan" + (" (expanded)" if plan.expanded else "")
         return Unavailable(
             PboUnavailableReason.COMMON_CALENDAR_BELOW_8_BLOCKS,
             f"the family's common valid calendar supports {block_count} blocks; the frozen plan "
-            f"needs {plan.blocks} ([G p.22]; the 8-block plan cannot be formed)",
+            f"builds {plan.blocks} ({plan_name} cannot be formed on this calendar) ([G p.22]; the "
+            "reason label is the fixture's own local name for this condition, R7)",
         )
     if block_count > plan.blocks:
         raise StatisticInputError(
@@ -248,6 +253,18 @@ def pbo(
             + ", ".join(sorted(absent))
             + " ([G p.22] 'Use a complete preregistered family matrix'; a candidate without a "
             "vector is counted and published separately) -- PBO is unavailable, never 0",
+        )
+    if overlap.planned_rows_per_block < 1:
+        return Unavailable(
+            PboUnavailableReason.INSUFFICIENT_COMMON_OVERLAP,
+            "the plan declares 0 rows per block: a block with no rows has no overlap to measure, "
+            "so [G p.22] reports PBO as unavailable, not zero",
+        )
+    if overlap.observed_rows_per_block < 1:
+        return Unavailable(
+            PboUnavailableReason.INSUFFICIENT_COMMON_OVERLAP,
+            "the common overlap holds 0 rows per block against the plan's "
+            f"{overlap.planned_rows_per_block}: [G p.22] reports PBO as unavailable, not zero",
         )
     if overlap.observed_rows_per_block < overlap.planned_rows_per_block:
         return Unavailable(
