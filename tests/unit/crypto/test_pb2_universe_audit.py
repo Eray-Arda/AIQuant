@@ -315,7 +315,8 @@ def test_build_report_structure_and_rendering(tmp_path: Path) -> None:
     run = _fixture_run(spec, params, tmp_path)
     report = build_report(run)
     assert report["schema"] == REPORT_SCHEMA
-    assert report["header"]["spec"]["status"] == "FROZEN_v1"  # the controller freeze D105 (2026-10-11)
+    # the controller froze the spec 2026-10-11 (D105)
+    assert report["header"]["spec"]["status"] == "FROZEN_v1"
     assert report["header"]["dataset"]["decisions"] == 2
     assert report["header"]["dataset"]["membership_log_sha256"] == "cafe"
     assert report["header"]["parameters"]["eligibility.attribution_order"][0] == "archive_family"
