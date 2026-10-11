@@ -1,0 +1,605 @@
+# WP3 hand-calculated fixture. Generated once by the fixture author; do not edit values by hand.
+# Fictional securities and fictional prices. Dates are real 2024 NYSE sessions.
+# Schema: tests/fixtures/hand/wp3/SCHEMA.md   Conventions: specs/wp3_conventions.md
+# Authored under controller decision D112 (U5): same-day split and dividend.
+# Each computed quantity is {value, derivation}; the derivation is '<arithmetic> = <value>' with
+# [bracketed] labels naming the earlier quantity each number came from (text in brackets is ignored
+# when the derivation is evaluated).
+schema_version: 1
+scenario: "19_same_day_split_and_dividend"
+description: "U5 resolved by controller decision D112 (found on real data: a security with a 2-for-1 split and a 1.00 dividend on the same ex-date, 2024-06-18). Resolution: the split applies FIRST (share count x F, price / F) and the same-day dividend, which the vendor stores on the split-adjusted (post-split) basis (D45, D56), is paid per POST-SPLIT share on the post-split count. SEC_A (long, 30 pre-split shares carried in) and SEC_C (short, -75 pre-split shares carried in) both split 2-for-1 and go ex-dividend at 1.00 on 2024-06-18: SEC_A is credited 60 x 1.00 = 60.00 on its 60 post-split shares, SEC_C is debited 150 x 1.00 = 150.00 on its -150 post-split shares. SEC_B is the control (no event). The split changes the share count and the valuation reference price (equity unchanged, change = 0); the dividend moves cash and equity. The event-day total return is taken on the post-split adjusted basis: the prior close restated post-split is P_pre / F, so the day total return is (P_end + D_post) / (P_pre / F) - 1 (SEC_A: (51 + 1)/52 - 1 = 0 with a price move; SEC_C: (20 + 1)/20 - 1 = 0.05 with price continuity). The controller's day-formula shorthand (P_pre/F + D_post)/P_pre - 1 is read as (P_pre/F + D_post)/(P_pre/F) - 1, exactly what its stated consistency requirement demands (a total return divides by the start-of-period value on the SAME basis; dividing by the unadjusted P_pre while adding a post-split dividend mixes the pre-split and post-split bases and is not a return). The same identity is shown in pre-split units: (F x P_end + F x D_post)/P_pre - 1 (F x D_post is the dividend per PRE-split share). No trade happens on the event day (traded notional 0): the event-day close is the formation close of the holding month that spans the event (decision of 2024-06-18, executed at the 2024-06-20 open), and the academic holding-period return (P_end + sum D)/P_start - 1 with P_start = the 2024-06-13 close restated by the split is re-derived for every asset. Labels: SEC_C is held short at closes and no borrow_data_provenance is declared, so cost_scenario (C17)."
+guide_refs: ["G p.8", "G p.12", "G p.17", "G p.20"]
+conventions_used: ["C01", "C02", "C03", "C04", "C05", "C06", "C07", "C09", "C16", "C17", "C18", "C19", "C20", "C21"]
+labels: ["cost_scenario"]
+inputs:
+  currency: "USD"
+  starting_cash: 10000
+  cost_rate: {fee: 0.0005, half_spread: 0.0002, slippage: 0.0003, total: 0.001}
+  borrow_rate_daily: 0
+  cash_rate_daily: 0
+  assets:
+    - {id: "SEC_A", price_basis: "raw"}
+    - {id: "SEC_B", price_basis: "raw"}
+    - {id: "SEC_C", price_basis: "raw"}
+  sessions:
+    - date: "2024-06-13"
+      quotes:
+        SEC_A: {open: 100, close: 100}
+        SEC_B: {open: 50, close: 50}
+        SEC_C: {open: 40, close: 40}
+    - date: "2024-06-14"
+      quotes:
+        SEC_A: {open: 100, close: 102}
+        SEC_B: {open: 50, close: 50}
+        SEC_C: {open: 40, close: 40}
+    - date: "2024-06-17"
+      quotes:
+        SEC_A: {open: 102, close: 104}
+        SEC_B: {open: 50, close: 50}
+        SEC_C: {open: 40, close: 40}
+    - date: "2024-06-18"
+      quotes:
+        SEC_A: {open: 52, close: 51}
+        SEC_B: {open: 50, close: 50}
+        SEC_C: {open: 20, close: 20}
+    - date: "2024-06-20"
+      quotes:
+        SEC_A: {open: 50, close: 52}
+        SEC_B: {open: 50, close: 50}
+        SEC_C: {open: 20, close: 21}
+    - date: "2024-06-21"
+      quotes:
+        SEC_A: {open: 52, close: 53}
+        SEC_B: {open: 50, close: 50}
+        SEC_C: {open: 21, close: 22}
+  dividends:
+    - {asset: "SEC_A", ex_date: "2024-06-18", amount_per_share: 1}
+    - {asset: "SEC_C", ex_date: "2024-06-18", amount_per_share: 1}
+  splits:
+    - {asset: "SEC_A", effective_date: "2024-06-18", ratio_new_shares_per_old: 2}
+    - {asset: "SEC_C", effective_date: "2024-06-18", ratio_new_shares_per_old: 2}
+  terminal_events: []
+  targets:
+    - decision_date: "2024-06-13"
+      weights: {SEC_A: 0.3, SEC_B: 0.2, SEC_C: -0.3}
+    - decision_date: "2024-06-18"
+      weights: {SEC_A: 0.3, SEC_B: 0.3, SEC_C: -0.2}
+  fill_overrides: []
+expected:
+  tolerance_abs: 0.0000000001
+  outcome: "ok"
+  events:
+    - seq: 0
+      type: "initial"
+      cash: {value: 10000, derivation: "10000 [cash_0] = 10000"}
+      positions:
+        SEC_A:
+          shares: {value: 0, derivation: "0 [sh_SEC_A_0] = 0"}
+        SEC_B:
+          shares: {value: 0, derivation: "0 [sh_SEC_B_0] = 0"}
+        SEC_C:
+          shares: {value: 0, derivation: "0 [sh_SEC_C_0] = 0"}
+      equity: {value: 10000, derivation: "10000 [cash_0] = 10000"}
+    - seq: 1
+      type: "close"
+      session: "2024-06-13"
+      positions:
+        SEC_A:
+          shares: {value: 0, derivation: "0 [sh_SEC_A_0] = 0"}
+          close_price: 100
+          price_used: 100
+          stale: false
+          market_value: {value: 0, derivation: "0 [shcl_SEC_A_1] = 0"}
+        SEC_B:
+          shares: {value: 0, derivation: "0 [sh_SEC_B_0] = 0"}
+          close_price: 50
+          price_used: 50
+          stale: false
+          market_value: {value: 0, derivation: "0 [shcl_SEC_B_1] = 0"}
+        SEC_C:
+          shares: {value: 0, derivation: "0 [sh_SEC_C_0] = 0"}
+          close_price: 40
+          price_used: 40
+          stale: false
+          market_value: {value: 0, derivation: "0 [shcl_SEC_C_1] = 0"}
+      short_notional: {value: 0, derivation: "0 = 0"}
+      borrow_accrual: {value: 0, derivation: "0 [borrow_rate] * 0 [shortnot_1] = 0"}
+      cash: {value: 10000, derivation: "10000 [cash_0] - 0 [borrow_1] = 10000"}
+      previous_equity: {value: 10000, derivation: "10000 [cash_0] = 10000"}
+      equity: {value: 10000, derivation: "10000 [cashcl_1] + 0 [mvcl_SEC_A_1] + 0 [mvcl_SEC_B_1] + 0 [mvcl_SEC_C_1] = 10000"}
+      period_return: {value: 0, derivation: "10000 [eqcl_1] / 10000 [prev_1] - 1 = 0"}
+      ledger_identity:
+        equity_change: {value: 0, derivation: "10000 [eqcl_1] - 10000 [prev_1] = 0"}
+        dividends: {value: 0, derivation: "0 = 0"}
+        costs: {value: 0, derivation: "0 = 0"}
+        borrow: {value: 0, derivation: "0 [borrow_1] = 0"}
+        price_pnl: {value: 0, derivation: "0 [pnla_SEC_A_1] + 0 [pnla_SEC_B_1] + 0 [pnla_SEC_C_1] = 0"}
+        price_pnl_by_asset:
+          SEC_A: {value: 0, derivation: "0 = 0"}
+          SEC_B: {value: 0, derivation: "0 = 0"}
+          SEC_C: {value: 0, derivation: "0 = 0"}
+        residual: {value: 0, derivation: "0 [chg_1] - (0 [divtot_1] - 0 [costtot_1] - 0 [borrowi_1] + 0 [pnltot_1]) = 0"}
+    - seq: 2
+      type: "execution"
+      session: "2024-06-14"
+      decision_date: "2024-06-13"
+      decision_info_cutoff: "close of 2024-06-13"
+      pre_trade:
+        cash: {value: 10000, derivation: "10000 [cashcl_1] = 10000"}
+        positions:
+          SEC_A:
+            shares: {value: 0, derivation: "0 [shcl_SEC_A_1] = 0"}
+            market_value: {value: 0, derivation: "0 [shpre_SEC_A_2] = 0"}
+            weight: {value: 0, derivation: "0 [mvpre_SEC_A_2] / 10000 [epre_2] = 0"}
+            valuation_price: 100
+            price_source: "open"
+            stale: false
+          SEC_B:
+            shares: {value: 0, derivation: "0 [shcl_SEC_B_1] = 0"}
+            market_value: {value: 0, derivation: "0 [shpre_SEC_B_2] = 0"}
+            weight: {value: 0, derivation: "0 [mvpre_SEC_B_2] / 10000 [epre_2] = 0"}
+            valuation_price: 50
+            price_source: "open"
+            stale: false
+          SEC_C:
+            shares: {value: 0, derivation: "0 [shcl_SEC_C_1] = 0"}
+            market_value: {value: 0, derivation: "0 [shpre_SEC_C_2] = 0"}
+            weight: {value: 0, derivation: "0 [mvpre_SEC_C_2] / 10000 [epre_2] = 0"}
+            valuation_price: 40
+            price_source: "open"
+            stale: false
+        cash_weight: {value: 1, derivation: "10000 [cashpre_2] / 10000 [epre_2] = 1"}
+        equity: {value: 10000, derivation: "10000 [cashpre_2] + 0 [mvpre_SEC_A_2] + 0 [mvpre_SEC_B_2] + 0 [mvpre_SEC_C_2] = 10000"}
+      orders:
+        SEC_A:
+          target_weight: 0.3
+          target_notional: {value: 3000, derivation: "0.3 [wt_SEC_A_2] * 10000 [epre_2] = 3000"}
+          target_shares: {value: 30, derivation: "3000 [tn_SEC_A_2] / 100 [O_SEC_A_0614] = 30"}
+          intended_shares_delta: {value: 30, derivation: "30 [ts_SEC_A_2] - 0 [shpre_SEC_A_2] = 30"}
+          fill_price: 100
+          fill_status: "filled"
+          reason_code: null
+          filled_shares_delta: {value: 30, derivation: "30 [idl_SEC_A_2] = 30"}
+          filled_signed_notional: {value: 3000, derivation: "30 [fd_SEC_A_2] * 100 [O_SEC_A_0614] = 3000"}
+        SEC_B:
+          target_weight: 0.2
+          target_notional: {value: 2000, derivation: "0.2 [wt_SEC_B_2] * 10000 [epre_2] = 2000"}
+          target_shares: {value: 40, derivation: "2000 [tn_SEC_B_2] / 50 [O_SEC_B_0614] = 40"}
+          intended_shares_delta: {value: 40, derivation: "40 [ts_SEC_B_2] - 0 [shpre_SEC_B_2] = 40"}
+          fill_price: 50
+          fill_status: "filled"
+          reason_code: null
+          filled_shares_delta: {value: 40, derivation: "40 [idl_SEC_B_2] = 40"}
+          filled_signed_notional: {value: 2000, derivation: "40 [fd_SEC_B_2] * 50 [O_SEC_B_0614] = 2000"}
+        SEC_C:
+          target_weight: -0.3
+          target_notional: {value: -3000, derivation: "(-0.3) [wt_SEC_C_2] * 10000 [epre_2] = -3000"}
+          target_shares: {value: -75, derivation: "(-3000) [tn_SEC_C_2] / 40 [O_SEC_C_0614] = -75"}
+          intended_shares_delta: {value: -75, derivation: "(-75) [ts_SEC_C_2] - 0 [shpre_SEC_C_2] = -75"}
+          fill_price: 40
+          fill_status: "filled"
+          reason_code: null
+          filled_shares_delta: {value: -75, derivation: "(-75) [idl_SEC_C_2] = -75"}
+          filled_signed_notional: {value: -3000, derivation: "(-75) [fd_SEC_C_2] * 40 [O_SEC_C_0614] = -3000"}
+      traded_notional: {value: 8000, derivation: "abs(3000 [fn_SEC_A_2]) + abs(2000 [fn_SEC_B_2]) + abs((-3000) [fn_SEC_C_2]) = 8000"}
+      turnover_realized: {value: 0.8, derivation: "8000 [traded_2] / 10000 [epre_2] = 0.8"}
+      turnover_intended: {value: 0.8, derivation: "abs(0.3 [wt_SEC_A_2] - 0 [wpre_SEC_A_2]) + abs(0.2 [wt_SEC_B_2] - 0 [wpre_SEC_B_2]) + abs((-0.3) [wt_SEC_C_2] - 0 [wpre_SEC_C_2]) = 0.8"}
+      costs: {value: 8, derivation: "0.001 [cost] * 8000 [traded_2] = 8"}
+      post_trade:
+        cash: {value: 7992, derivation: "10000 [cashpre_2] - 3000 [fn_SEC_A_2] - 2000 [fn_SEC_B_2] - (-3000) [fn_SEC_C_2] - 8 [costs_2] = 7992"}
+        positions:
+          SEC_A:
+            shares: {value: 30, derivation: "0 [shpre_SEC_A_2] + 30 [fd_SEC_A_2] = 30"}
+            market_value: {value: 3000, derivation: "30 [shpost_SEC_A_2] * 100 [O_SEC_A_0614] = 3000"}
+          SEC_B:
+            shares: {value: 40, derivation: "0 [shpre_SEC_B_2] + 40 [fd_SEC_B_2] = 40"}
+            market_value: {value: 2000, derivation: "40 [shpost_SEC_B_2] * 50 [O_SEC_B_0614] = 2000"}
+          SEC_C:
+            shares: {value: -75, derivation: "0 [shpre_SEC_C_2] + (-75) [fd_SEC_C_2] = -75"}
+            market_value: {value: -3000, derivation: "(-75) [shpost_SEC_C_2] * 40 [O_SEC_C_0614] = -3000"}
+        equity: {value: 9992, derivation: "7992 [cashpost_2] + 3000 [mvpost_SEC_A_2] + 2000 [mvpost_SEC_B_2] + (-3000) [mvpost_SEC_C_2] = 9992"}
+    - seq: 3
+      type: "close"
+      session: "2024-06-14"
+      positions:
+        SEC_A:
+          shares: {value: 30, derivation: "30 [shpost_SEC_A_2] = 30"}
+          close_price: 102
+          price_used: 102
+          stale: false
+          market_value: {value: 3060, derivation: "30 [shcl_SEC_A_3] * 102 [C_SEC_A_0614] = 3060"}
+        SEC_B:
+          shares: {value: 40, derivation: "40 [shpost_SEC_B_2] = 40"}
+          close_price: 50
+          price_used: 50
+          stale: false
+          market_value: {value: 2000, derivation: "40 [shcl_SEC_B_3] * 50 [C_SEC_B_0614] = 2000"}
+        SEC_C:
+          shares: {value: -75, derivation: "(-75) [shpost_SEC_C_2] = -75"}
+          close_price: 40
+          price_used: 40
+          stale: false
+          market_value: {value: -3000, derivation: "(-75) [shcl_SEC_C_3] * 40 [C_SEC_C_0614] = -3000"}
+      short_notional: {value: 3000, derivation: "abs((-75) [shcl_SEC_C_3]) * 40 [C_SEC_C_0614] = 3000"}
+      borrow_accrual: {value: 0, derivation: "0 [borrow_rate] * 3000 [shortnot_3] = 0"}
+      cash: {value: 7992, derivation: "7992 [cashpost_2] - 0 [borrow_3] = 7992"}
+      previous_equity: {value: 10000, derivation: "10000 [eqcl_1] = 10000"}
+      equity: {value: 10052, derivation: "7992 [cashcl_3] + 3060 [mvcl_SEC_A_3] + 2000 [mvcl_SEC_B_3] + (-3000) [mvcl_SEC_C_3] = 10052"}
+      period_return: {value: 0.0052, derivation: "10052 [eqcl_3] / 10000 [prev_3] - 1 = 0.0052"}
+      ledger_identity:
+        equity_change: {value: 52, derivation: "10052 [eqcl_3] - 10000 [prev_3] = 52"}
+        dividends: {value: 0, derivation: "0 = 0"}
+        costs: {value: 8, derivation: "8 [costs_2] = 8"}
+        borrow: {value: 0, derivation: "0 [borrow_3] = 0"}
+        price_pnl: {value: 60, derivation: "60 [pnla_SEC_A_3] + 0 [pnla_SEC_B_3] + 0 [pnla_SEC_C_3] = 60"}
+        price_pnl_by_asset:
+          SEC_A: {value: 60, derivation: "30 [shcl_SEC_A_3] * (102 [C_SEC_A_0614] - 100 [O_SEC_A_0614]) = 60"}
+          SEC_B: {value: 0, derivation: "0 = 0"}
+          SEC_C: {value: 0, derivation: "(-75) [shcl_SEC_C_3] * (40 [C_SEC_C_0614] - 40 [O_SEC_C_0614]) = 0"}
+        residual: {value: 0, derivation: "52 [chg_3] - (0 [divtot_3] - 8 [costtot_3] - 0 [borrowi_3] + 60 [pnltot_3]) = 0"}
+    - seq: 4
+      type: "close"
+      session: "2024-06-17"
+      positions:
+        SEC_A:
+          shares: {value: 30, derivation: "30 [shcl_SEC_A_3] = 30"}
+          close_price: 104
+          price_used: 104
+          stale: false
+          market_value: {value: 3120, derivation: "30 [shcl_SEC_A_4] * 104 [C_SEC_A_0617] = 3120"}
+        SEC_B:
+          shares: {value: 40, derivation: "40 [shcl_SEC_B_3] = 40"}
+          close_price: 50
+          price_used: 50
+          stale: false
+          market_value: {value: 2000, derivation: "40 [shcl_SEC_B_4] * 50 [C_SEC_B_0617] = 2000"}
+        SEC_C:
+          shares: {value: -75, derivation: "(-75) [shcl_SEC_C_3] = -75"}
+          close_price: 40
+          price_used: 40
+          stale: false
+          market_value: {value: -3000, derivation: "(-75) [shcl_SEC_C_4] * 40 [C_SEC_C_0617] = -3000"}
+      short_notional: {value: 3000, derivation: "abs((-75) [shcl_SEC_C_4]) * 40 [C_SEC_C_0617] = 3000"}
+      borrow_accrual: {value: 0, derivation: "0 [borrow_rate] * 3000 [shortnot_4] = 0"}
+      cash: {value: 7992, derivation: "7992 [cashcl_3] - 0 [borrow_4] = 7992"}
+      previous_equity: {value: 10052, derivation: "10052 [eqcl_3] = 10052"}
+      equity: {value: 10112, derivation: "7992 [cashcl_4] + 3120 [mvcl_SEC_A_4] + 2000 [mvcl_SEC_B_4] + (-3000) [mvcl_SEC_C_4] = 10112"}
+      period_return: {value: 0.00596896140071628, derivation: "10112 [eqcl_4] / 10052 [prev_4] - 1 = 0.00596896140071628 (rounded to 15 s.f.; exact 15/2513)", rounded: true, exact_fraction: "15/2513"}
+      ledger_identity:
+        equity_change: {value: 60, derivation: "10112 [eqcl_4] - 10052 [prev_4] = 60"}
+        dividends: {value: 0, derivation: "0 = 0"}
+        costs: {value: 0, derivation: "0 = 0"}
+        borrow: {value: 0, derivation: "0 [borrow_4] = 0"}
+        price_pnl: {value: 60, derivation: "60 [pnla_SEC_A_4] + 0 [pnla_SEC_B_4] + 0 [pnla_SEC_C_4] = 60"}
+        price_pnl_by_asset:
+          SEC_A: {value: 60, derivation: "30 [shcl_SEC_A_4] * (104 [C_SEC_A_0617] - 102 [C_SEC_A_0614]) = 60"}
+          SEC_B: {value: 0, derivation: "0 = 0"}
+          SEC_C: {value: 0, derivation: "(-75) [shcl_SEC_C_4] * (40 [C_SEC_C_0617] - 40 [C_SEC_C_0614]) = 0"}
+        residual: {value: 0, derivation: "60 [chg_4] - (0 [divtot_4] - 0 [costtot_4] - 0 [borrowi_4] + 60 [pnltot_4]) = 0"}
+    - seq: 5
+      type: "corporate_action"
+      subtype: "split"
+      session: "2024-06-18"
+      asset: "SEC_A"
+      ratio_new_shares_per_old: 2
+      shares_before: {value: 30, derivation: "30 [shcl_SEC_A_4] = 30"}
+      shares_after: {value: 60, derivation: "30 [shcl_SEC_A_4] * 2 [ratio_SEC_A_5] = 60 [U5 resolved by D112: the split applies FIRST (share count x F, price / F), and the same-day dividend — which the vendor stores on the split-adjusted (post-split) basis (D45, D56) — is paid per POST-SPLIT share on the post-split count]"}
+      valuation_price_before: 104
+      valuation_price_after: {value: 52, derivation: "104 [C_SEC_A_0617] / 2 [ratio_SEC_A_5] = 52 [D112: price / F, so that q x V is unchanged]"}
+      positions:
+        SEC_A:
+          shares: {value: 60, derivation: "60 [sh_SEC_A_5] = 60"}
+          valuation_price: 52
+          market_value: {value: 3120, derivation: "60 [shc_SEC_A_e5] * 52 [adjpx_SEC_A_5] = 3120"}
+        SEC_B:
+          shares: {value: 40, derivation: "40 [shcl_SEC_B_4] = 40"}
+          valuation_price: 50
+          market_value: {value: 2000, derivation: "40 [shc_SEC_B_e5] * 50 [C_SEC_B_0617] = 2000"}
+        SEC_C:
+          shares: {value: -75, derivation: "(-75) [shcl_SEC_C_4] = -75"}
+          valuation_price: 40
+          market_value: {value: -3000, derivation: "(-75) [shc_SEC_C_e5] * 40 [C_SEC_C_0617] = -3000"}
+      cash: {value: 7992, derivation: "7992 [cashcl_4] = 7992"}
+      equity: {value: 10112, derivation: "7992 [cash_e5] + 3120 [mv_SEC_A_e5] + 2000 [mv_SEC_B_e5] + (-3000) [mv_SEC_C_e5] = 10112"}
+      equity_change_vs_prior_close: {value: 0, derivation: "10112 [eq_e5] - 10112 [eqcl_4] = 0"}
+    - seq: 6
+      type: "corporate_action"
+      subtype: "split"
+      session: "2024-06-18"
+      asset: "SEC_C"
+      ratio_new_shares_per_old: 2
+      shares_before: {value: -75, derivation: "(-75) [shcl_SEC_C_4] = -75"}
+      shares_after: {value: -150, derivation: "(-75) [shcl_SEC_C_4] * 2 [ratio_SEC_C_6] = -150 [U5/D112: the split applies FIRST to a short as well]"}
+      valuation_price_before: 40
+      valuation_price_after: {value: 20, derivation: "40 [C_SEC_C_0617] / 2 [ratio_SEC_C_6] = 20"}
+      positions:
+        SEC_A:
+          shares: {value: 60, derivation: "60 [shc_SEC_A_e5] = 60"}
+          valuation_price: 52
+          market_value: {value: 3120, derivation: "60 [shc_SEC_A_e6] * 52 [adjpx_SEC_A_5] = 3120"}
+        SEC_B:
+          shares: {value: 40, derivation: "40 [shc_SEC_B_e5] = 40"}
+          valuation_price: 50
+          market_value: {value: 2000, derivation: "40 [shc_SEC_B_e6] * 50 [C_SEC_B_0617] = 2000"}
+        SEC_C:
+          shares: {value: -150, derivation: "(-150) [sh_SEC_C_6] = -150"}
+          valuation_price: 20
+          market_value: {value: -3000, derivation: "(-150) [shc_SEC_C_e6] * 20 [adjpx_SEC_C_6] = -3000"}
+      cash: {value: 7992, derivation: "7992 [cash_e5] = 7992"}
+      equity: {value: 10112, derivation: "7992 [cash_e6] + 3120 [mv_SEC_A_e6] + 2000 [mv_SEC_B_e6] + (-3000) [mv_SEC_C_e6] = 10112"}
+      equity_change_vs_prior_close: {value: 0, derivation: "10112 [eq_e6] - 10112 [eqcl_4] = 0"}
+    - seq: 7
+      type: "corporate_action"
+      subtype: "dividend"
+      session: "2024-06-18"
+      asset: "SEC_A"
+      amount_per_share: 1
+      entitled_shares: {value: 60, derivation: "30 [shcl_SEC_A_4] * 2 [ratio_SEC_A_5] = 60 [D112: the same-day dividend, stored by the vendor on the post-split basis, is paid per POST-SPLIT share on the post-split count]"}
+      cash_flow: {value: 60, derivation: "60 [ent_SEC_A_7] * 1 [div_SEC_A_7] = 60"}
+      cash_before: {value: 7992, derivation: "7992 [cash_e6] = 7992"}
+      cash_after: {value: 8052, derivation: "7992 [cashb_e7] + 60 [divcf_SEC_A_7] = 8052"}
+      positions:
+        SEC_A:
+          shares: {value: 60, derivation: "60 [shc_SEC_A_e7] = 60"}
+          valuation_price: 52
+          market_value: {value: 3120, derivation: "60 [shc_SEC_A_e7] * 52 [adjpx_SEC_A_5] = 3120"}
+        SEC_B:
+          shares: {value: 40, derivation: "40 [shc_SEC_B_e6] = 40"}
+          valuation_price: 50
+          market_value: {value: 2000, derivation: "40 [shc_SEC_B_e7] * 50 [C_SEC_B_0617] = 2000"}
+        SEC_C:
+          shares: {value: -150, derivation: "(-150) [shc_SEC_C_e6] = -150"}
+          valuation_price: 20
+          market_value: {value: -3000, derivation: "(-150) [shc_SEC_C_e7] * 20 [adjpx_SEC_C_6] = -3000"}
+      equity_at_prior_marks: {value: 10172, derivation: "8052 [cash_e7] + 3120 [mv_SEC_A_e7] + 2000 [mv_SEC_B_e7] + (-3000) [mv_SEC_C_e7] = 10172"}
+    - seq: 8
+      type: "corporate_action"
+      subtype: "dividend"
+      session: "2024-06-18"
+      asset: "SEC_C"
+      amount_per_share: 1
+      entitled_shares: {value: -150, derivation: "(-75) [shcl_SEC_C_4] * 2 [ratio_SEC_C_6] = -150 [D112: the short pays the same-day dividend per POST-SPLIT share on the post-split count (cash debited)]"}
+      cash_flow: {value: -150, derivation: "(-150) [ent_SEC_C_8] * 1 [div_SEC_C_8] = -150"}
+      cash_before: {value: 8052, derivation: "8052 [cash_e7] = 8052"}
+      cash_after: {value: 7902, derivation: "8052 [cashb_e8] + (-150) [divcf_SEC_C_8] = 7902"}
+      positions:
+        SEC_A:
+          shares: {value: 60, derivation: "60 [shc_SEC_A_e7] = 60"}
+          valuation_price: 52
+          market_value: {value: 3120, derivation: "60 [shc_SEC_A_e8] * 52 [adjpx_SEC_A_5] = 3120"}
+        SEC_B:
+          shares: {value: 40, derivation: "40 [shc_SEC_B_e7] = 40"}
+          valuation_price: 50
+          market_value: {value: 2000, derivation: "40 [shc_SEC_B_e8] * 50 [C_SEC_B_0617] = 2000"}
+        SEC_C:
+          shares: {value: -150, derivation: "(-150) [shc_SEC_C_e7] = -150"}
+          valuation_price: 20
+          market_value: {value: -3000, derivation: "(-150) [shc_SEC_C_e8] * 20 [adjpx_SEC_C_6] = -3000"}
+      equity_at_prior_marks: {value: 10022, derivation: "7902 [cash_e8] + 3120 [mv_SEC_A_e8] + 2000 [mv_SEC_B_e8] + (-3000) [mv_SEC_C_e8] = 10022"}
+    - seq: 9
+      type: "close"
+      session: "2024-06-18"
+      positions:
+        SEC_A:
+          shares: {value: 60, derivation: "60 [shc_SEC_A_e8] = 60"}
+          close_price: 51
+          price_used: 51
+          stale: false
+          market_value: {value: 3060, derivation: "60 [shcl_SEC_A_9] * 51 [C_SEC_A_0618] = 3060"}
+        SEC_B:
+          shares: {value: 40, derivation: "40 [shc_SEC_B_e8] = 40"}
+          close_price: 50
+          price_used: 50
+          stale: false
+          market_value: {value: 2000, derivation: "40 [shcl_SEC_B_9] * 50 [C_SEC_B_0618] = 2000"}
+        SEC_C:
+          shares: {value: -150, derivation: "(-150) [shc_SEC_C_e8] = -150"}
+          close_price: 20
+          price_used: 20
+          stale: false
+          market_value: {value: -3000, derivation: "(-150) [shcl_SEC_C_9] * 20 [C_SEC_C_0618] = -3000"}
+      short_notional: {value: 3000, derivation: "abs((-150) [shcl_SEC_C_9]) * 20 [C_SEC_C_0618] = 3000"}
+      borrow_accrual: {value: 0, derivation: "0 [borrow_rate] * 3000 [shortnot_9] = 0"}
+      cash: {value: 7902, derivation: "7902 [cash_e8] - 0 [borrow_9] = 7902"}
+      previous_equity: {value: 10112, derivation: "10112 [eqcl_4] = 10112"}
+      equity: {value: 9962, derivation: "7902 [cashcl_9] + 3060 [mvcl_SEC_A_9] + 2000 [mvcl_SEC_B_9] + (-3000) [mvcl_SEC_C_9] = 9962"}
+      period_return: {value: -0.0148338607594937, derivation: "9962 [eqcl_9] / 10112 [prev_9] - 1 = -0.0148338607594937 (rounded to 15 s.f.; exact -75/5056)", rounded: true, exact_fraction: "-75/5056"}
+      ledger_identity:
+        equity_change: {value: -150, derivation: "9962 [eqcl_9] - 10112 [prev_9] = -150"}
+        dividends: {value: -90, derivation: "60 [divcf_SEC_A_7] + (-150) [divcf_SEC_C_8] = -90"}
+        costs: {value: 0, derivation: "0 = 0"}
+        borrow: {value: 0, derivation: "0 [borrow_9] = 0"}
+        price_pnl: {value: -60, derivation: "(-60) [pnla_SEC_A_9] + 0 [pnla_SEC_B_9] + 0 [pnla_SEC_C_9] = -60"}
+        price_pnl_by_asset:
+          SEC_A: {value: -60, derivation: "60 [shcl_SEC_A_9] * (51 [C_SEC_A_0618] - 52 [adjpx_SEC_A_5]) = -60"}
+          SEC_B: {value: 0, derivation: "40 [shcl_SEC_B_9] * (50 [C_SEC_B_0618] - 50 [C_SEC_B_0617]) = 0"}
+          SEC_C: {value: 0, derivation: "(-150) [shcl_SEC_C_9] * (20 [C_SEC_C_0618] - 20 [adjpx_SEC_C_6]) = 0"}
+        residual: {value: 0, derivation: "(-150) [chg_9] - ((-90) [divtot_9] - 0 [costtot_9] - 0 [borrowi_9] + (-60) [pnltot_9]) = 0"}
+      split_dividend_same_day_checks:
+        - asset: "SEC_A"
+          ratio_new_shares_per_old: 2
+          prior_close_pre_split: 104
+          prior_close_post_split: {value: 52, derivation: "104 [C_SEC_A_0617] / 2 [ratio_SEC_A_5] = 52"}
+          ex_date_close_post_split: 51
+          dividend_per_share_post_split: 1
+          entitled_shares_post_split: {value: 60, derivation: "30 [shcl_SEC_A_4] * 2 [ratio_SEC_A_5] = 60"}
+          dividend_cash: {value: 60, derivation: "60 [ent_SEC_A_9] * 1 [div_SEC_A_7] = 60"}
+          day_total_return_adjusted_basis: {value: 0, derivation: "(51 [C_SEC_A_0618] + 1 [div_SEC_A_7]) / 52 [adjpx_SEC_A_9] - 1 = 0 [D112 day formula on the post-split basis: (P_pre/F + D_post)/(P_pre/F) - 1]"}
+          day_total_return_pre_split_units: {value: 0, derivation: "(2 [ratio_SEC_A_5] * 51 [C_SEC_A_0618] + 2 [ratio_SEC_A_5] * 1 [div_SEC_A_7]) / 104 [C_SEC_A_0617] - 1 = 0 [holding-period formula (P_end + sum D)/P_start - 1 with the pre-split P_start and F x D_post per pre-split share]"}
+          formulas_agree: true
+        - asset: "SEC_C"
+          ratio_new_shares_per_old: 2
+          prior_close_pre_split: 40
+          prior_close_post_split: {value: 20, derivation: "40 [C_SEC_C_0617] / 2 [ratio_SEC_C_6] = 20"}
+          ex_date_close_post_split: 20
+          dividend_per_share_post_split: 1
+          entitled_shares_post_split: {value: -150, derivation: "(-75) [shcl_SEC_C_4] * 2 [ratio_SEC_C_6] = -150"}
+          dividend_cash: {value: -150, derivation: "(-150) [ent_SEC_C_9] * 1 [div_SEC_C_8] = -150"}
+          day_total_return_adjusted_basis: {value: 0.05, derivation: "(20 [C_SEC_C_0618] + 1 [div_SEC_C_8]) / 20 [adjpx_SEC_C_9] - 1 = 0.05 [D112 day formula, post-split basis; here the close equals the split-adjusted prior mark]"}
+          day_total_return_pre_split_units: {value: 0.05, derivation: "(2 [ratio_SEC_C_6] * 20 [C_SEC_C_0618] + 2 [ratio_SEC_C_6] * 1 [div_SEC_C_8]) / 40 [C_SEC_C_0617] - 1 = 0.05"}
+          formulas_agree: true
+      holding_period_across_event_check:
+        start_session: "2024-06-13"
+        end_session: "2024-06-18"
+        note: "the 2024-06-18 close is the formation close of the holding month that spans the event; its decision executes at the 2024-06-20 open (the formation/execution boundary D112 requires); every start price is restated by the split and every dividend is summed on the post-split basis"
+        returns:
+          SEC_A: {value: 0.04, derivation: "(51 [C_SEC_A_0618] + 1 [div_SEC_A_7]) / (100 [C_SEC_A_0613] / 2 [ratio_SEC_A_5]) - 1 = 0.04"}
+          SEC_B: {value: 0, derivation: "(50 [C_SEC_B_0618] + 0) / 50 [C_SEC_B_0613] - 1 = 0"}
+          SEC_C: {value: 0.05, derivation: "(20 [C_SEC_C_0618] + 1 [div_SEC_C_8]) / (40 [C_SEC_C_0613] / 2 [ratio_SEC_C_6]) - 1 = 0.05"}
+    - seq: 10
+      type: "execution"
+      session: "2024-06-20"
+      decision_date: "2024-06-18"
+      decision_info_cutoff: "close of 2024-06-18"
+      pre_trade:
+        cash: {value: 7902, derivation: "7902 [cashcl_9] = 7902"}
+        positions:
+          SEC_A:
+            shares: {value: 60, derivation: "60 [shcl_SEC_A_9] = 60"}
+            market_value: {value: 3000, derivation: "60 [shpre_SEC_A_10] * 50 [O_SEC_A_0620] = 3000"}
+            weight: {value: 0.302969097152090, derivation: "3000 [mvpre_SEC_A_10] / 9902 [epre_10] = 0.302969097152090 (rounded to 15 s.f.; exact 1500/4951)", rounded: true, exact_fraction: "1500/4951"}
+            valuation_price: 50
+            price_source: "open"
+            stale: false
+          SEC_B:
+            shares: {value: 40, derivation: "40 [shcl_SEC_B_9] = 40"}
+            market_value: {value: 2000, derivation: "40 [shpre_SEC_B_10] * 50 [O_SEC_B_0620] = 2000"}
+            weight: {value: 0.201979398101394, derivation: "2000 [mvpre_SEC_B_10] / 9902 [epre_10] = 0.201979398101394 (rounded to 15 s.f.; exact 1000/4951)", rounded: true, exact_fraction: "1000/4951"}
+            valuation_price: 50
+            price_source: "open"
+            stale: false
+          SEC_C:
+            shares: {value: -150, derivation: "(-150) [shcl_SEC_C_9] = -150"}
+            market_value: {value: -3000, derivation: "(-150) [shpre_SEC_C_10] * 20 [O_SEC_C_0620] = -3000"}
+            weight: {value: -0.302969097152090, derivation: "(-3000) [mvpre_SEC_C_10] / 9902 [epre_10] = -0.302969097152090 (rounded to 15 s.f.; exact -1500/4951)", rounded: true, exact_fraction: "-1500/4951"}
+            valuation_price: 20
+            price_source: "open"
+            stale: false
+        cash_weight: {value: 0.798020601898606, derivation: "7902 [cashpre_10] / 9902 [epre_10] = 0.798020601898606 (rounded to 15 s.f.; exact 3951/4951)", rounded: true, exact_fraction: "3951/4951"}
+        equity: {value: 9902, derivation: "7902 [cashpre_10] + 3000 [mvpre_SEC_A_10] + 2000 [mvpre_SEC_B_10] + (-3000) [mvpre_SEC_C_10] = 9902"}
+      orders:
+        SEC_A:
+          target_weight: 0.3
+          target_notional: {value: 2970.6, derivation: "0.3 [wt_SEC_A_10] * 9902 [epre_10] = 2970.6"}
+          target_shares: {value: 59.412, derivation: "2970.6 [tn_SEC_A_10] / 50 [O_SEC_A_0620] = 59.412"}
+          intended_shares_delta: {value: -0.588, derivation: "59.412 [ts_SEC_A_10] - 60 [shpre_SEC_A_10] = -0.588"}
+          fill_price: 50
+          fill_status: "filled"
+          reason_code: null
+          filled_shares_delta: {value: -0.588, derivation: "(-0.588) [idl_SEC_A_10] = -0.588"}
+          filled_signed_notional: {value: -29.4, derivation: "(-0.588) [fd_SEC_A_10] * 50 [O_SEC_A_0620] = -29.4"}
+        SEC_B:
+          target_weight: 0.3
+          target_notional: {value: 2970.6, derivation: "0.3 [wt_SEC_B_10] * 9902 [epre_10] = 2970.6"}
+          target_shares: {value: 59.412, derivation: "2970.6 [tn_SEC_B_10] / 50 [O_SEC_B_0620] = 59.412"}
+          intended_shares_delta: {value: 19.412, derivation: "59.412 [ts_SEC_B_10] - 40 [shpre_SEC_B_10] = 19.412"}
+          fill_price: 50
+          fill_status: "filled"
+          reason_code: null
+          filled_shares_delta: {value: 19.412, derivation: "19.412 [idl_SEC_B_10] = 19.412"}
+          filled_signed_notional: {value: 970.6, derivation: "19.412 [fd_SEC_B_10] * 50 [O_SEC_B_0620] = 970.6"}
+        SEC_C:
+          target_weight: -0.2
+          target_notional: {value: -1980.4, derivation: "(-0.2) [wt_SEC_C_10] * 9902 [epre_10] = -1980.4"}
+          target_shares: {value: -99.02, derivation: "(-1980.4) [tn_SEC_C_10] / 20 [O_SEC_C_0620] = -99.02"}
+          intended_shares_delta: {value: 50.98, derivation: "(-99.02) [ts_SEC_C_10] - (-150) [shpre_SEC_C_10] = 50.98"}
+          fill_price: 20
+          fill_status: "filled"
+          reason_code: null
+          filled_shares_delta: {value: 50.98, derivation: "50.98 [idl_SEC_C_10] = 50.98"}
+          filled_signed_notional: {value: 1019.6, derivation: "50.98 [fd_SEC_C_10] * 20 [O_SEC_C_0620] = 1019.6"}
+      traded_notional: {value: 2019.6, derivation: "abs((-29.4) [fn_SEC_A_10]) + abs(970.6 [fn_SEC_B_10]) + abs(1019.6 [fn_SEC_C_10]) = 2019.6"}
+      turnover_realized: {value: 0.203958796202787, derivation: "2019.6 [traded_10] / 9902 [epre_10] = 0.203958796202787 (rounded to 15 s.f.; exact 5049/24755)", rounded: true, exact_fraction: "5049/24755"}
+      turnover_intended: {value: 0.203958796202787, derivation: "abs(0.3 [wt_SEC_A_10] - (1500/4951) [wpre_SEC_A_10]) + abs(0.3 [wt_SEC_B_10] - (1000/4951) [wpre_SEC_B_10]) + abs((-0.2) [wt_SEC_C_10] - (-1500/4951) [wpre_SEC_C_10]) = 0.203958796202787 (rounded to 15 s.f.; exact 5049/24755)", rounded: true, exact_fraction: "5049/24755"}
+      costs: {value: 2.0196, derivation: "0.001 [cost] * 2019.6 [traded_10] = 2.0196"}
+      post_trade:
+        cash: {value: 5939.1804, derivation: "7902 [cashpre_10] - (-29.4) [fn_SEC_A_10] - 970.6 [fn_SEC_B_10] - 1019.6 [fn_SEC_C_10] - 2.0196 [costs_10] = 5939.1804"}
+        positions:
+          SEC_A:
+            shares: {value: 59.412, derivation: "60 [shpre_SEC_A_10] + (-0.588) [fd_SEC_A_10] = 59.412"}
+            market_value: {value: 2970.6, derivation: "59.412 [shpost_SEC_A_10] * 50 [O_SEC_A_0620] = 2970.6"}
+          SEC_B:
+            shares: {value: 59.412, derivation: "40 [shpre_SEC_B_10] + 19.412 [fd_SEC_B_10] = 59.412"}
+            market_value: {value: 2970.6, derivation: "59.412 [shpost_SEC_B_10] * 50 [O_SEC_B_0620] = 2970.6"}
+          SEC_C:
+            shares: {value: -99.02, derivation: "(-150) [shpre_SEC_C_10] + 50.98 [fd_SEC_C_10] = -99.02"}
+            market_value: {value: -1980.4, derivation: "(-99.02) [shpost_SEC_C_10] * 20 [O_SEC_C_0620] = -1980.4"}
+        equity: {value: 9899.9804, derivation: "5939.1804 [cashpost_10] + 2970.6 [mvpost_SEC_A_10] + 2970.6 [mvpost_SEC_B_10] + (-1980.4) [mvpost_SEC_C_10] = 9899.9804"}
+    - seq: 11
+      type: "close"
+      session: "2024-06-20"
+      positions:
+        SEC_A:
+          shares: {value: 59.412, derivation: "59.412 [shpost_SEC_A_10] = 59.412"}
+          close_price: 52
+          price_used: 52
+          stale: false
+          market_value: {value: 3089.424, derivation: "59.412 [shcl_SEC_A_11] * 52 [C_SEC_A_0620] = 3089.424"}
+        SEC_B:
+          shares: {value: 59.412, derivation: "59.412 [shpost_SEC_B_10] = 59.412"}
+          close_price: 50
+          price_used: 50
+          stale: false
+          market_value: {value: 2970.6, derivation: "59.412 [shcl_SEC_B_11] * 50 [C_SEC_B_0620] = 2970.6"}
+        SEC_C:
+          shares: {value: -99.02, derivation: "(-99.02) [shpost_SEC_C_10] = -99.02"}
+          close_price: 21
+          price_used: 21
+          stale: false
+          market_value: {value: -2079.42, derivation: "(-99.02) [shcl_SEC_C_11] * 21 [C_SEC_C_0620] = -2079.42"}
+      short_notional: {value: 2079.42, derivation: "abs((-99.02) [shcl_SEC_C_11]) * 21 [C_SEC_C_0620] = 2079.42"}
+      borrow_accrual: {value: 0, derivation: "0 [borrow_rate] * 2079.42 [shortnot_11] = 0"}
+      cash: {value: 5939.1804, derivation: "5939.1804 [cashpost_10] - 0 [borrow_11] = 5939.1804"}
+      previous_equity: {value: 9962, derivation: "9962 [eqcl_9] = 9962"}
+      equity: {value: 9919.7844, derivation: "5939.1804 [cashcl_11] + 3089.424 [mvcl_SEC_A_11] + 2970.6 [mvcl_SEC_B_11] + (-2079.42) [mvcl_SEC_C_11] = 9919.7844"}
+      period_return: {value: -0.00423766311985545, derivation: "9919.7844 [eqcl_11] / 9962 [prev_11] - 1 = -0.00423766311985545 (rounded to 15 s.f.; exact -105539/24905000)", rounded: true, exact_fraction: "-105539/24905000"}
+      ledger_identity:
+        equity_change: {value: -42.2156, derivation: "9919.7844 [eqcl_11] - 9962 [prev_11] = -42.2156"}
+        dividends: {value: 0, derivation: "0 = 0"}
+        costs: {value: 2.0196, derivation: "2.0196 [costs_10] = 2.0196"}
+        borrow: {value: 0, derivation: "0 [borrow_11] = 0"}
+        price_pnl: {value: -40.196, derivation: "58.824 [pnla_SEC_A_11] + 0 [pnla_SEC_B_11] + (-99.02) [pnla_SEC_C_11] = -40.196"}
+        price_pnl_by_asset:
+          SEC_A: {value: 58.824, derivation: "60 [shcl_SEC_A_9] * (50 [O_SEC_A_0620] - 51 [C_SEC_A_0618]) + 59.412 [shpost_SEC_A_10] * (52 [C_SEC_A_0620] - 50 [O_SEC_A_0620]) = 58.824"}
+          SEC_B: {value: 0, derivation: "40 [shcl_SEC_B_9] * (50 [O_SEC_B_0620] - 50 [C_SEC_B_0618]) + 59.412 [shpost_SEC_B_10] * (50 [C_SEC_B_0620] - 50 [O_SEC_B_0620]) = 0"}
+          SEC_C: {value: -99.02, derivation: "(-150) [shcl_SEC_C_9] * (20 [O_SEC_C_0620] - 20 [C_SEC_C_0618]) + (-99.02) [shpost_SEC_C_10] * (21 [C_SEC_C_0620] - 20 [O_SEC_C_0620]) = -99.02"}
+        residual: {value: 0, derivation: "(-42.2156) [chg_11] - (0 [divtot_11] - 2.0196 [costtot_11] - 0 [borrowi_11] + (-40.196) [pnltot_11]) = 0"}
+    - seq: 12
+      type: "close"
+      session: "2024-06-21"
+      positions:
+        SEC_A:
+          shares: {value: 59.412, derivation: "59.412 [shcl_SEC_A_11] = 59.412"}
+          close_price: 53
+          price_used: 53
+          stale: false
+          market_value: {value: 3148.836, derivation: "59.412 [shcl_SEC_A_12] * 53 [C_SEC_A_0621] = 3148.836"}
+        SEC_B:
+          shares: {value: 59.412, derivation: "59.412 [shcl_SEC_B_11] = 59.412"}
+          close_price: 50
+          price_used: 50
+          stale: false
+          market_value: {value: 2970.6, derivation: "59.412 [shcl_SEC_B_12] * 50 [C_SEC_B_0621] = 2970.6"}
+        SEC_C:
+          shares: {value: -99.02, derivation: "(-99.02) [shcl_SEC_C_11] = -99.02"}
+          close_price: 22
+          price_used: 22
+          stale: false
+          market_value: {value: -2178.44, derivation: "(-99.02) [shcl_SEC_C_12] * 22 [C_SEC_C_0621] = -2178.44"}
+      short_notional: {value: 2178.44, derivation: "abs((-99.02) [shcl_SEC_C_12]) * 22 [C_SEC_C_0621] = 2178.44"}
+      borrow_accrual: {value: 0, derivation: "0 [borrow_rate] * 2178.44 [shortnot_12] = 0"}
+      cash: {value: 5939.1804, derivation: "5939.1804 [cashcl_11] - 0 [borrow_12] = 5939.1804"}
+      previous_equity: {value: 9919.7844, derivation: "9919.7844 [eqcl_11] = 9919.7844"}
+      equity: {value: 9880.1764, derivation: "5939.1804 [cashcl_12] + 3148.836 [mvcl_SEC_A_12] + 2970.6 [mvcl_SEC_B_12] + (-2178.44) [mvcl_SEC_C_12] = 9880.1764"}
+      period_return: {value: -0.00399282871510796, derivation: "9880.1764 [eqcl_12] / 9919.7844 [prev_12] - 1 = -0.00399282871510796 (rounded to 15 s.f.; exact -99020/24799461)", rounded: true, exact_fraction: "-99020/24799461"}
+      ledger_identity:
+        equity_change: {value: -39.608, derivation: "9880.1764 [eqcl_12] - 9919.7844 [prev_12] = -39.608"}
+        dividends: {value: 0, derivation: "0 = 0"}
+        costs: {value: 0, derivation: "0 = 0"}
+        borrow: {value: 0, derivation: "0 [borrow_12] = 0"}
+        price_pnl: {value: -39.608, derivation: "59.412 [pnla_SEC_A_12] + 0 [pnla_SEC_B_12] + (-99.02) [pnla_SEC_C_12] = -39.608"}
+        price_pnl_by_asset:
+          SEC_A: {value: 59.412, derivation: "59.412 [shcl_SEC_A_12] * (53 [C_SEC_A_0621] - 52 [C_SEC_A_0620]) = 59.412"}
+          SEC_B: {value: 0, derivation: "59.412 [shcl_SEC_B_12] * (50 [C_SEC_B_0621] - 50 [C_SEC_B_0620]) = 0"}
+          SEC_C: {value: -99.02, derivation: "(-99.02) [shcl_SEC_C_12] * (22 [C_SEC_C_0621] - 21 [C_SEC_C_0620]) = -99.02"}
+        residual: {value: 0, derivation: "(-39.608) [chg_12] - (0 [divtot_12] - 0 [costtot_12] - 0 [borrowi_12] + (-39.608) [pnltot_12]) = 0"}
