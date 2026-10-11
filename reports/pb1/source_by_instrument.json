@@ -1,5 +1,5 @@
 {
-  "adapter_commit": "a66613b762801b587e787f396d84cb9305da9748",
+  "adapter_commit": "006caa37d099b4d536d1622e03dffe64987a8c7e",
   "ambiguities": [
     "D98 (2026-10-11): the venue settles on the mark price at the settlement instant, read as the OPEN of the markPriceKlines bar whose open_time is floor-to-hour(T); the frozen D86 bar (close of the bar ending at T) is NOT the venue value.",
     "Some archived funding times are off the hour by a millisecond (e.g. 1704412800001); the REST markPrice is authoritative for those instants.",
@@ -345,7 +345,7 @@
       "symbols": 1039
     }
   },
-  "generated_at_utc": "2026-10-11T00:05:57.711366Z",
+  "generated_at_utc": "2026-10-11T00:06:31.307405Z",
   "instruments": [
     {
       "data_bytes": 3991545,
@@ -64577,7 +64577,31 @@
   "provider": "binance",
   "schema": "pb1_source_by_instrument_v1",
   "symbols_with_month_gaps": {
-    "BNTUSDT": [
+    "spot_klines/BTCUSDT/monthly": [
+      "2018-07",
+      "2019-06",
+      "2020-02",
+      "2020-03",
+      "2020-12",
+      "2021-02",
+      "2021-04",
+      "2021-08",
+      "2021-12",
+      "2023-03"
+    ],
+    "spot_klines/ETHUSDT/monthly": [
+      "2018-07",
+      "2019-06",
+      "2020-02",
+      "2020-03",
+      "2020-12",
+      "2021-02",
+      "2021-04",
+      "2021-08",
+      "2021-12",
+      "2023-03"
+    ],
+    "um_funding_rate/BNTUSDT/monthly": [
       "2021-05",
       "2021-06",
       "2021-07",
@@ -64606,48 +64630,24 @@
       "2023-06",
       "2023-07"
     ],
-    "BNXUSDTSETTLED": [
-      "2022-09",
-      "2022-10",
-      "2022-11",
-      "2022-12",
-      "2023-01"
-    ],
-    "BTCSTUSDT": [
+    "um_funding_rate/BTCSTUSDT/monthly": [
       "2022-01"
     ],
-    "BTCUSDT": [
-      "2018-07",
-      "2019-06",
-      "2020-02",
-      "2020-03",
-      "2020-12",
-      "2021-02",
-      "2021-04",
-      "2021-08",
-      "2021-12",
-      "2023-03"
-    ],
-    "ETHUSDT": [
-      "2018-07",
-      "2019-06",
-      "2020-02",
-      "2020-03",
-      "2020-12",
-      "2021-02",
-      "2021-04",
-      "2021-08",
-      "2021-12",
-      "2023-03"
-    ],
-    "LITUSDT": [
+    "um_funding_rate/LITUSDT/monthly": [
       "2025-07",
       "2025-08",
       "2025-09",
       "2025-10",
       "2025-11"
     ],
-    "TLMUSDTSETTLED": [
+    "um_klines/BNXUSDTSETTLED/monthly": [
+      "2022-09",
+      "2022-10",
+      "2022-11",
+      "2022-12",
+      "2023-01"
+    ],
+    "um_klines/TLMUSDTSETTLED/monthly": [
       "2022-03",
       "2022-09",
       "2022-10",

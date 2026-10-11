@@ -116,7 +116,26 @@ regression test, and neither changes any other behaviour:
 **This is a controller/PB3 decision, not a PB1 one**: PB1 acquires `markPriceKlines`, the archived
 funding rates and the REST cross-check either way. Recorded as a blocking question for PB3.
 
-### 2.3 Funding times are not always on the hour
+### 2.3 Findings of the full-universe run (2026-10-11)
+
+Measured, then reported rather than worked around ([D88]: an unknown shape is refused, never
+parsed best-effort). All of them are recorded in `reports/pb1/source_by_instrument.md`:
+
+1. **markPriceKlines has a headerless variant too.** D88/the facts table record the feed as
+   "headered" (verified on 2024-01 and 1m samples). The full run detected 10,594 headerless
+   file-labels against 25,005 headered ones for the same feed — the same early-month split as the
+   kline tree. The per-file detector handled both without an assumption, which is the point of PD1.
+2. **The spot archive has two shapes my detector refuses** (34 files of 254, all preserved): the
+   earliest months (2017-08 … 2017-12) carry a FLOAT in the twelfth column (`ignore`, `0` from
+   2018 on), and twelve later months contain a zero-volume stub bar whose `close_time` is
+   mid-hour (ETHUSDT 2023-03 row 564 ends at 13:19:43.061 and the 14:00 bar follows). The
+   perpetual feeds are unaffected (0 such refusals in 24,412 kline files).
+3. **One defective vendor row in a dated delivery contract**: `BTCUSDT_210326/2021-02` row 0 has
+   `high = 35999.4` below `open = 36054.1` and `close = 39550.0`; refused by the [G p.7] invariant.
+4. **Measured month gaps** (7 rows) and the cross-feed coverage counts (13 kline-only `*SETTLED*`
+   directories, 1 mark-only symbol `GAIBUSDT`) are in the matrix report.
+
+### 2.4 Funding times are not always on the hour
 
 The archived `calc_time` of some settlements carries a millisecond offset (BTCUSDT 2024-01-05
 settles at 1704412800001). Any settlement arithmetic that assumes an exact hour boundary must
@@ -412,6 +431,18 @@ invented bytes for the rejection cases; the `quant-fixture-author`'s hand fixtur
    `sqlite3.OperationalError` whose message names a lock is retried, retrying is safe because
    `ingest_file` is write-once, and every retry is logged at WARNING so a lock is never invisible
    in a run's output.
+7. Concurrency for the full pull (controller instruction after the slice measurement):
+   `MAX_WORKERS_CAP = 32`, `ConcurrencyPolicy(start, maximum, minimum, step=4, window=200)`,
+   driven by `--workers` / `--workers-max`. The pool steps up after every clean 200-file window
+   and down by one step on any exhausted 429/5xx/transport retry. The slice's 8-worker rate
+   (6.5 files/s, 71 kB/s) was latency-bound; the full run used 16→32 and measured 21.9 files/s /
+   639 kB/s on the kline pass. The final cap, the transitions and the error counts are recorded
+   in every manifest; `MAX_WORKERS = 8` stays the default start for small runs.
+8. Progress: the CLI prints a progress line every `--progress-every` files (default 2000) with
+   rate, bytes, workers, error counts and ETA, and flushes it immediately; stdout is line-buffered
+   so a redirected run is watchable.
+9. `--matrix` merges per-run matrix reports into the [G p.13] source-by-instrument deliverable and
+   cites the `current_only` snapshots (the `exchangeInfo` metadata evidence) found in the registry.
 
 ## 11. Slice evidence ([G p.33] Days 7–8 completion evidence; run 2026-10-11)
 
@@ -435,3 +466,42 @@ Scope: BTCUSDT and ETHUSDT, feeds `um_klines` (1h), `um_klines_1d`, `um_mark_pri
 
 Bounded concurrency: the slice is far too small to justify more than the frozen cap of 8 workers;
 the full-universe run re-measures and the value goes into the manifest.
+
+## 12. Full-universe run (2026-10-11, controller go-ahead after the slice)
+
+Command shape (each pass runs from the worktree so the recorded adapter commit is clean; the raw
+zone and the registry live in the main checkout and are gitignored):
+
+```
+uv run python -m aiquant.adapters.binance_archive --download --feed <FEED> \
+  --workers 16 --workers-max 32 --progress-every 2000 \
+  --raw-root /Users/arda/Documents/GitHub/AIQuant/data/raw \
+  --registry /Users/arda/Documents/GitHub/AIQuant/data/registry.sqlite \
+  --report-dir /Users/arda/Documents/GitHub/AIQuant/data/reports/pb1/<FEED>
+```
+
+Passes, in the ordered the controller fixed (klines first so PB2 unblocks, then mark, then
+funding, then the daily archive of the incomplete month, then the BTC/ETH spot carry legs):
+
+| Pass | Files | Bytes | Rows | Seconds | Files/s | Bytes/s | Final workers | Failures |
+|---|---|---|---|---|---|---|---|---|
+| `um_klines` monthly | 24,412 (24,408 new + 4 resumed) | 711,057,901 | 17,400,079 | 1112.1 | 21.9 | 639,355 | 32 | 1 |
+| `um_mark_price_klines` | 25,015 (25,011 + 4) | 385,848,108 | 17,815,808 | 1003.6 | 24.9 | 384,451 | 32 | 0 |
+| `um_funding_rate` | 22,961 (22,957 + 4) | 23,255,838 | 2,939,769 | 840.8 | 27.3 | 27,658 | 32 | 0 |
+| `um_klines` daily (2026-10-01…10-09) | 8,216 | 9,953,851 | 197,184 | 319.7 | 25.7 | 31,137 | 32 | 0 |
+| `spot_klines` (BTCUSDT, ETHUSDT) | 220 (186 ingested + 34 refused) | 9,134,978 | 135,868 | 38.0 | 6.7 | 240,244 | 8 | 34 |
+| **total** | **80,824 files attempted / 80,789 ingested** | **1,139,250,676** | **38,488,708** | **3,314 s** | | | | **35** |
+
+The `concurrency 16 → 20 → 24 → 28 → 32` steps are logged with the window index; on the kline pass
+the pool reached 32 at file 800 and stayed there, with 0 retryable errors and 1 non-retryable
+transport failure that succeeded on its own retry. The measured throughput is 3.4x the slice's
+8-worker rate, which is the [G p.32] "cap concurrency from a measured slice" rule applied to the
+real numbers.
+
+Registry writes stayed short (one `ingest_file` per file, on the main thread only) and no
+`database is locked` retry was ever logged; resumability skipped the 4 slice files that were
+already verified in each pass. The consolidated deliverable is
+`reports/pb1/source_by_instrument.{json,md}` (the JSON's sha256 is printed by the merge command;
+the per-pass manifests and matrices stay in the gitignored `/Users/arda/Documents/GitHub/AIQuant/data/reports/pb1/`).
+`exchangeInfo` was ingested as `binance-920ed47417d1094b` (`current_only`, 924 symbols,
+703 perpetuals) and is cited in the report's `metadata_evidence` block.
