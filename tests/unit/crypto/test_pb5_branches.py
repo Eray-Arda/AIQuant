@@ -884,3 +884,85 @@ def test_hourly_bar_record_mapping(parameters: BaselineParameters) -> None:
     terms = InstrumentTerms("x", "X", Fraction(1, 100), Fraction(10))
     assert terms.symbol == "X"
     del parameters
+
+
+def test_held_mark_uses_the_incomplete_days_own_last_close(
+    parameters: BaselineParameters,
+) -> None:
+    """Class 8: a held position is valued at the incomplete day's OWN last traded close.
+
+    The controller's decision: that close is a fresh, real venue observation - D68's prohibition
+    targets carrying an OLD day's mark forward without a fresh quote, and PD23's complete-day rule
+    governs usability for signals, fills, eligibility and the benchmark composition. The valuation
+    records its provenance (``incomplete_day_last_close`` with the hour count); the incomplete bar
+    stays unusable everywhere a *signal* is consumed; the next complete day reverts; and a day with
+    no traded close at all still refuses.
+    """
+    from dataclasses import replace as dataclass_replace
+
+    world = tiny_world(parameters, days=100, signed=("AAAUSDT", "BBBUSDT", "CCCUSDT"))
+    days = daily_module.consecutive_days(_warm_trend_days(world))
+    holed_day = days[2]
+    instrument_id = "binance_usdm:AAAUSDT"
+    bars = world.daily_bars[instrument_id]
+    patched = tuple(
+        dataclass_replace(bar, hours_present=23, usable=False, reason="no_trade")
+        if bar.day_utc == holed_day
+        else bar
+        for bar in bars
+    )
+    daily = dict(world.daily_bars)
+    daily[instrument_id] = patched
+    # the synthetic world has no mark tape, so a settlement on the holed day would read the daily
+    # fallback and refuse (the real run's D98 marks come from the markPriceKlines tape); that one
+    # day's settlement rows are dropped so the class-8 mark is what this test measures
+    funding = dict(world.funding)
+    funding[instrument_id] = tuple(
+        row for row in funding[instrument_id] if row.calc_time_utc.date() != holed_day
+    )
+    holed = dataclass_replace(
+        world, daily_bars=MappingProxyType(daily), funding=MappingProxyType(funding)
+    )
+    last_close = next(bar.close_usd for bar in bars if bar.day_utc == holed_day)
+    value, provenance = trend_module.held_mark(holed, instrument_id, holed_day)
+    assert value == last_close
+    assert provenance == "incomplete_day_last_close(hours=23,reason=no_trade)"
+    # the incomplete bar stays unusable where a signal, a fill or a window consumes a close
+    with pytest.raises(InputError, match="stale mark is never carried"):
+        trend_module.close_on(holed, instrument_id, holed_day)
+    # the incomplete day never enters a signal window: the next decision's window covers it and
+    # the instrument is skipped for that decision (PD22), never silently zero-filled
+    later = next(
+        item
+        for item in trend_module.trend_signals(holed, days[3])
+        if item.instrument_id == instrument_id
+    )
+    assert later.status != trend_module.IN_BOOK
+    # the benchmark composition excludes the member that day (the complete-day rule holds there)
+    benchmark = benchmark_module.venue_benchmark(holed, (holed_day,))
+    assert benchmark.days[0].excluded
+    assert benchmark.days[0].excluded[0][0] == instrument_id
+    # a day with no traded close at all refuses
+    holed_bar = next(bar for bar in patched if bar.day_utc == holed_day)
+    zero = dataclass_replace(
+        holed_bar, hours_present=0, close_usd=Fraction(0), usable=False, reason="no_trade"
+    )
+    zeroed = dataclass_replace(
+        holed,
+        daily_bars=MappingProxyType(
+            {
+                **daily,
+                instrument_id: tuple(zero if bar.day_utc == holed_day else bar for bar in patched),
+            }
+        ),
+    )
+    with pytest.raises(InputError, match="no traded close"):
+        trend_module.held_mark(zeroed, instrument_id, holed_day)
+    # the driver values the held position at that close, records the provenance, and reverts the
+    # next day (whose bar is complete)
+    records = daily_module.run_trend(holed, days[:4])
+    held_record = records[2]
+    assert held_record.mark_provenance == {
+        instrument_id: "incomplete_day_last_close(hours=23,reason=no_trade)"
+    }
+    assert records[3].mark_provenance == {}

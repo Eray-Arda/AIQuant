@@ -61,6 +61,7 @@ __all__ = [
     "TrendFill",
     "TrendSignal",
     "TrendVolatility",
+    "held_mark",
     "trend_account",
     "trend_book",
     "trend_execution",
@@ -965,11 +966,13 @@ def trend_account(
         gross_exposure = Fraction(0)
         net_exposure = Fraction(0)
         for instrument_id, quantity in quantities.items():
-            today = close_on(inputs, instrument_id, day)
+            # a held position is valued at the freshest real observation of each day (class 8):
+            # an incomplete day's own last traded close, never a stale carry
+            today, _ = held_mark(inputs, instrument_id, day)
             basis = (
                 entry_prices[instrument_id]
                 if index == 0
-                else close_on(inputs, instrument_id, previous)
+                else held_mark(inputs, instrument_id, previous)[0]
             )
             gross_pnl += quantity * (today - basis)
             net_exposure += quantity * today
@@ -1023,6 +1026,39 @@ def close_on(inputs: BaselineInputs, instrument_id: str, day: date) -> Fraction:
             f"unavailable ({reason}): a stale mark is never carried into a baseline return"
         )
     return bar.close_usd
+
+
+def held_mark(inputs: BaselineInputs, instrument_id: str, day: date) -> tuple[Fraction, str]:
+    """The close used to VALUE an already-held position on ``day``, with its provenance ([G p.7]).
+
+    The controller's class-8 decision: an incomplete day (fewer than 24 hourly slots) still has a
+    **fresh, real venue observation** - the last hour that traded - and that is what a held
+    position is marked at; D68's prohibition targets carrying an OLD day's mark forward without a
+    fresh quote, and PD23's complete-day rule governs usability for **signals, fills, eligibility
+    and the benchmark composition**, never this mark. The provenance is returned so the record can
+    publish it (``incomplete_day_last_close`` with the hour count), and a bar with no traded close
+    at all still refuses: there is nothing real to observe.
+
+    Raises:
+        InputError: the bar is absent, carries no positive close, or has no hourly slots at all.
+    """
+    bar = inputs.daily_bar(instrument_id, day)
+    if bar is None:
+        raise InputError(
+            f"{instrument_id} {day.isoformat()}: no daily bar exists, so a held position cannot be "
+            "marked at any real observation (never an invented price; [G p.14])"
+        )
+    if bar.usable:
+        return bar.close_usd, "usable_daily_close"
+    if bar.close_usd > 0 and bar.hours_present >= 1:
+        return bar.close_usd, (
+            f"incomplete_day_last_close(hours={bar.hours_present},reason={bar.reason or 'unknown'})"
+        )
+    raise InputError(
+        f"{instrument_id} {day.isoformat()}: the day has no traded close "
+        f"({bar.hours_present} hourly slots, reason {bar.reason or 'unknown'}), so the held "
+        "position cannot be marked at any real observation (never an invented price; [G p.14])"
+    )
 
 
 def funding_of_day(
@@ -1131,7 +1167,7 @@ def carry_into_fill(
         if quantity == 0:
             continue
         instrument_id = fill.instrument_id
-        previous_close = close_on(inputs, instrument_id, execution.decision_day)
+        previous_close, _ = held_mark(inputs, instrument_id, execution.decision_day)
         quantities[instrument_id] = quantity
         bar = inputs.hourly_bar(instrument_id, fill_instant)
         if bar is None:
@@ -1190,9 +1226,9 @@ def scenario_returns(
             basis = (
                 entry_prices[instrument_id]
                 if index == 0
-                else close_on(inputs, instrument_id, previous)
+                else held_mark(inputs, instrument_id, previous)[0]
             )
-            gross_pnl += quantity * (close_on(inputs, instrument_id, day) - basis)
+            gross_pnl += quantity * (held_mark(inputs, instrument_id, day)[0] - basis)
         funding = (
             Fraction(0) if multiplier == 0 else funding_of_day(inputs, execution, day, quantities)
         )
