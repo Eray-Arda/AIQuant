@@ -858,10 +858,9 @@ def test_carry_open_close_and_committed_capital(
 
     D119 (re-adopted): each leg is sized from ``0.5E/(1 + c)`` with the declared per-side cost rate
     ``c`` **before** lot rounding (pb3's ``05_carry.yaml`` R-5 and pb4's ``04_stress.yaml`` s1 pin
-    the same reserve). The fixture's published ``matched_qty`` is the superseded no-reserve value
-    (151/125) and is being re-derived by the fixture author to the reserve value (1207/1000): this
-    test asserts the **reserve computation** from the fixture's own fill prices and leaves the
-    numeric fixture pin to the updated ``03_carry_condition.yaml``.
+    the same reserve). The fixture was re-derived to the reserve value (1207/1000) and its
+    published quantities, costs and collateral AGREE with this computation (reconciled by the
+    controller when the re-derivation landed).
     """
     node = document(documents, "03_carry_condition.yaml")["open_and_close"]
     opened = carry_module.carry_open(
@@ -898,11 +897,11 @@ def test_carry_open_close_and_committed_capital(
     # matched base-asset quantities on both legs ([G p.16])
     assert opened.spot_position == -opened.perp_position == opened.matched_quantity
     # the notional structure follows the (reserve-sized) matched quantity; the fixture's published
-    # collateral is its superseded no-reserve value and differs (D119 re-derivation pending)
+    # values are the D119 re-derivation and AGREE (reconciled by the controller when it landed)
     assert opened.collateral_reserved_usd == (
         Fraction(13, 10) * opened.matched_quantity * opened.perp_fill_price_usd
     )
-    assert opened.collateral_reserved_usd != number(node["collateral_reserved"])
+    assert opened.collateral_reserved_usd == number(node["collateral_reserved"])
     assert (
         opened.spot_notional_usd
         == opened.perp_notional_usd
@@ -913,17 +912,17 @@ def test_carry_open_close_and_committed_capital(
     )
     check_number(number(node["committed_capital_pd16"]), Fraction(115_000), where="03 PD16 capital")
     # both legs are charged the frozen 10 bp per side of their filled notional; the fixture's
-    # published costs are its superseded no-reserve values (D119 re-derivation pending)
+    # published costs are the D119 re-derivation and agree
     rate = model.total_bp_per_side * Fraction(1, 10_000)
     assert opened.entry_costs_usd == rate * (opened.spot_notional_usd + opened.perp_notional_usd)
-    assert opened.entry_costs_usd != number(node["entry_costs"])
+    assert opened.entry_costs_usd == number(node["entry_costs"])
     closed = carry_module.carry_close(inputs, opened, exit_day=date(2026, 8, 22))
     check_number(number(node["exit_spot_price"]), closed.exit_spot_price_usd, where="03 exit spot")
     check_number(number(node["exit_perp_price"]), closed.exit_perp_price_usd, where="03 exit perp")
     assert closed.exit_costs_usd == rate * (
         closed.spot_exit_notional_usd + closed.perp_exit_notional_usd
     )
-    assert closed.exit_costs_usd != number(node["exit_costs"])
+    assert closed.exit_costs_usd == number(node["exit_costs"])
 
 
 def test_carry_funding_payments_and_flows(
@@ -933,8 +932,7 @@ def test_carry_funding_payments_and_flows(
 
     The marks, rates and instants are the fixture's own (unchanged by D119); the **charges** are
     recomputed from the D119 reserve-sized quantity (``charged = q.M.f`` on the position actually
-    held, [G p.17]) and the fixture's superseded no-reserve cash flow is pinned as the wrong
-    reading, not asserted.
+    held, [G p.17]) and the fixture's published cash flows AGREE (D119 re-derivation reconciled).
     """
     node = document(documents, "03_carry_condition.yaml")
     opened = carry_module.carry_open(
@@ -964,8 +962,8 @@ def test_carry_funding_payments_and_flows(
         assert payment.charged_d86_usd == (
             opened.perp_position * payment.settlement_mark_d86_usd * payment.rate_decimal
         ), where
-        assert payment.charged_d98_usd != -number(expected["cash_flow_d98"]), (
-            "the fixture's superseded no-reserve cash flow"
+        assert payment.charged_d98_usd == -number(expected["cash_flow_d98"]), (
+            "the fixture's D119 reserve-sized cash flow (reconciled)"
         )
         total += payment.charged_d98_usd
     flows = carry_module.carry_ledger_flows(opened, closed, payments)
