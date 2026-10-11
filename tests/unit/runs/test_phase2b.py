@@ -41,6 +41,7 @@ from aiquant.runs.phase2b import (
     sharpe,
     synthetic_account_world,
 )
+from aiquant.runs.report2b import segment_json
 from aiquant.runs.results import Phase1Result
 from aiquant.runs.world import RunnerWorld
 
@@ -476,6 +477,71 @@ def test_momentum_funded_statistics(funded_run: object) -> None:
     assert first.dividends_total != 0
     assert first.long_contribution != 0
     assert first.short_contribution != 0
+
+
+def test_segment_gross_exposure_is_the_sum_of_absolute_notionals(funded_run: object) -> None:
+    """The segment packet's gross exposure is ``sum |market value|`` over the close equity.
+
+    The funded book holds a long AND a short leg at every close (D52: gross 1, net 0), so the two
+    exposures MUST differ. Both were summed with the net expression before this fix, which made
+    them identical by construction (and ``maximum_gross`` a maximum of net ratios). The packet must
+    also agree with the per-session detail rows, which always used the absolute value
+    (``_daily_rows``: ``gross_market_value``), and the definition is the engine's own
+    (``engine.scenario.target_gross_net``: gross = sum of absolute values, net = sum of values).
+    """
+    statistics = compute_statistics(funded_run, precision="exact")
+    segment = statistics.segments[0]
+    assert segment.tag == "FUNDED_RESEARCH_PORTFOLIO"
+    rows = [
+        row
+        for row in statistics.daily
+        if segment.first_close_session <= row.session <= segment.last_close_session
+        and row.equity != 0
+    ]
+    closing = rows[-1]
+    assert closing.session == segment.last_close_session
+    assert segment.closing_gross_exposure == closing.gross_market_value / closing.equity
+    assert segment.closing_net_exposure == closing.net_market_value / closing.equity
+    assert segment.maximum_gross_exposure == max(
+        row.gross_market_value / row.equity for row in rows
+    )
+    # The differing case: the book is long one leg and short the other, so the absolute sum is
+    # strictly larger than the signed one (+1/(2k) longs, -1/(2k) shorts).
+    assert closing.gross_market_value != closing.net_market_value
+    assert segment.closing_gross_exposure is not None
+    assert segment.closing_net_exposure is not None
+    assert segment.closing_gross_exposure > abs(segment.closing_net_exposure)
+    exposure = segment_json(segment)["exposure"]
+    assert exposure["basis"] == (
+        "|market value| and market value over the close equity of the segment"
+    )
+    assert exposure["closing_gross"]["decimal"] == "1.00603463495059"
+    assert exposure["closing_gross"]["fraction_sha256"] == (
+        "f057c108c1f46a33931fcf74bf40b220c864f99c544deeaa937676f2e47f5843"
+    )
+    assert exposure["closing_net"]["decimal"] == "-0.00234073243393724"
+    assert exposure["closing_net"]["fraction_sha256"] == (
+        "af924b46a6318ad55b142b8bbd06f4fa6e5c2d511f4036eb9b935938b3e4aa13"
+    )
+    assert exposure["maximum_gross"]["decimal"] == "1.00633131573018"
+
+
+def test_segment_gross_exposure_of_a_close_without_positions_is_exactly_zero(
+    funded_run: object,
+) -> None:
+    """A fully flat close holds no position: both exposures are the genuine exact zero (C26)."""
+    statistics = compute_statistics(funded_run, precision="exact")
+    flat = statistics.segments[1]
+    assert flat.tag == "FLAT_UNAVAILABLE"
+    # the residual position of the unfilled flat exit raises the MAXIMUM gross exposure of the flat
+    # segment above zero (D72), while the close that holds nothing stays at the exact zero
+    assert flat.closing_gross_exposure == 0
+    assert flat.closing_net_exposure == 0
+    assert flat.maximum_gross_exposure is not None
+    assert flat.maximum_gross_exposure > 0
+    exposure = segment_json(flat)["exposure"]
+    assert exposure["closing_gross"] == {"decimal": "0", "decimal_is_exact": True, "fraction": "0"}
+    assert exposure["maximum_gross"]["decimal"] == "0.0231533745100691"
 
 
 def test_statistics_are_reproducible(funded_run: object) -> None:

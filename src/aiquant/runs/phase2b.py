@@ -1188,6 +1188,10 @@ class SegmentStatistics:
     drawdown: Drawdown | None
     sharpe: Sharpe
     monthly: tuple[MonthlyReturn, ...]
+    #: Exposure at the segment's last close with a non-zero equity: gross is the sum of the
+    #: ABSOLUTE market values over that close's equity, net the sum of the SIGNED market values
+    #: over the same equity (the engine's ``scenario.target_gross_net`` reading of gross/net).
+    #: ``maximum_gross_exposure`` is the largest of those gross ratios over the segment's closes.
     closing_gross_exposure: Fraction | None
     closing_net_exposure: Fraction | None
     maximum_gross_exposure: Fraction | None
@@ -1784,12 +1788,17 @@ def _segment_statistics(
     net_exposure: Fraction | None = None
     maximum_gross: Fraction | None = None
     for event in owned_closes:
-        gross = sum(
-            (to_fraction(p["market_value"]) for p in event["positions"].values()), Fraction(0)
-        )
-        net = sum(
-            (to_fraction(p["market_value"]) for p in event["positions"].values()), Fraction(0)
-        )
+        # The exposure of one close, read the way the engine defines it
+        # (``engine.scenario.target_gross_net``: gross is the sum of ABSOLUTE values, net the sum
+        # of the signed values) and the way the report states it (``report2b.segment_json``:
+        # "|market value| and market value over the close equity of the segment"). A book with a
+        # long and a short leg at the same close has gross > |net|; computing gross with the net
+        # expression made the two identical by construction.
+        market_values = [
+            to_fraction(position["market_value"]) for position in event["positions"].values()
+        ]
+        gross = sum((abs(value) for value in market_values), Fraction(0))
+        net = sum(market_values, Fraction(0))
         equity = to_fraction(event["equity"])
         if equity == 0:
             continue
