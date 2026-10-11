@@ -221,10 +221,20 @@ def _trend_series(
             carried.funding_usd if (carried is not None and charge_funding) else Fraction(0)
         )
         equity_at_fill = equity + pre_pnl - pre_funding
-        # the book: PD22 skips are records, a refused construction (no book / < 2 instruments /
-        # zero vol with a sign) propagates and refuses the run (design section 6), never a silent
-        # carry-forward of the previous book
-        book = trend_module.trend_book(inputs, day)
+        # the book: PD22 skips are records, and a refused construction refuses the run (design
+        # section 6: an empty set or fewer than two in-book instruments has no covariance, a
+        # non-zero sign on a zero vol has no finite weight - "never a silent carry-forward of the
+        # previous book"). The ONE exception is the sample's build-up: design section 4.1.2 says an
+        # instrument whose 90-return window is not complete is SKIPPED for that decision (PD22), so
+        # while NO eligible instrument is in book and no book has ever been built there is nothing
+        # to carry forward and the early decisions are RECORDED warm-up skips (the xsmom min-4
+        # suspension's precedent, design section 4.2.4); the strategy starts at the first buildable
+        # decision. Every other refusal keeps its design meaning on every decision, warm-up or not.
+        signals = trend_module.trend_signals(inputs, day)
+        if previous is None and all(signal.status != trend_module.IN_BOOK for signal in signals):
+            out.append(_warmup_record(inputs, day, equity=equity, signals=signals))
+            continue
+        book = trend_module.trend_book(inputs, day, signals=signals)
         execution = trend_module.trend_execution(
             inputs,
             book,
@@ -413,6 +423,64 @@ def _trend_series(
         else:
             previous = execution
     return tuple(out)
+
+
+def _warmup_record(
+    inputs: BaselineInputs,
+    day: date,
+    *,
+    equity: Fraction,
+    signals: Sequence[trend_module.TrendSignal],
+) -> DailyBaselineRecord:
+    """One warm-up decision of the trend: nothing is traded and every gap is recorded.
+
+    The sample's build-up (before any book can be built) is not a strategy decision: no position
+    exists to trade, so the account is unchanged, and every eligible instrument whose 90-return
+    window is not complete is recorded with its PD22 skip reason ([G p.7]/design section 4.1.2:
+    an instrument is SKIPPED for that decision, never made ineligible and never a zero). The
+    decision-level row is flagged (``missing_reason``) the way the xsmom's min-4 suspension is, so
+    the report shows the run's real start rather than a silent flat stretch.
+    """
+    skipped = tuple(
+        sorted(
+            (signal.instrument_id, _reason_code(signal.skip_reason))
+            for signal in signals
+            if signal.status != trend_module.IN_BOOK
+        )
+    )
+    return DailyBaselineRecord(
+        day=day,
+        equity_start_usd=equity,
+        equity_end_usd=equity,
+        net_return=Fraction(0),
+        no_cost_return=Fraction(0),
+        gross_pnl_usd=Fraction(0),
+        funding_usd=Fraction(0),
+        trading_costs_usd=Fraction(0),
+        fee_usd=Fraction(0),
+        half_spread_usd=Fraction(0),
+        slippage_impact_usd=Fraction(0),
+        gross_exposure=Fraction(0),
+        net_exposure=Fraction(0),
+        turnover=Fraction(0),
+        turnover_equity_usd=equity,
+        cost_scenarios=MappingProxyType(
+            {
+                **{
+                    f"x{multiplier}": Fraction(0)
+                    for multiplier in inputs.parameters_or_raise.ledger.cost_scenario_multipliers
+                },
+                NO_COST_KEY: Fraction(0),
+            }
+        ),
+        skipped=skipped,
+        missing_reason="unknown",
+        note=(
+            "warm-up: no instrument carries a complete "
+            f"{inputs.parameters_or_raise.trend_lookback_days}-return window, so no trend book "
+            "exists and nothing is traded; the strategy starts at the first buildable decision"
+        ),
+    )
 
 
 def _trend_skips(

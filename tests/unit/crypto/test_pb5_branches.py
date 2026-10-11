@@ -547,9 +547,12 @@ def test_daily_driver_guards(parameters: BaselineParameters) -> None:
         daily_module.consecutive_days([FIRST_DAY, FIRST_DAY + timedelta(days=2)])
     with pytest.raises(InputError, match="at least one decision day"):
         daily_module.consecutive_days([])
-    # a world without a single complete trend window refuses (design section 6), never a no-op
-    with pytest.raises(InputError, match="trend book cannot be built"):
-        daily_module.run_trend(world, sorted(world.eligibility))
+    # a world whose whole sample is the build-up records warm-up skips (design section 4.1.2:
+    # PD22 skips the instrument, and with no book ever built there is nothing to carry forward),
+    # never a run-killing refusal - see the daily suite's warm-up/mid-run split test
+    warmup = daily_module.run_trend(world, sorted(world.eligibility))
+    assert warmup
+    assert all("warm-up" in record.note for record in warmup)
     # a trend execution whose PD27 median is not sourced refuses that order, never fills uncapped
     warm = tiny_world(parameters, days=100, signed=("AAAUSDT", "BBBUSDT"))
     warm_days = daily_module.consecutive_days(_warm_trend_days(warm))
