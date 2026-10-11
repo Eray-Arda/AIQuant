@@ -1,0 +1,294 @@
+# AI Quant Phase 0C work package C3 (the deterministic evaluator) hand fixtures.
+# Written by the independent fixture author from docs/plan_phase0c.md section 6 C3 and section 6.0
+# (S1, S2, S3, S25), specs/c2_design.md + tests/fixtures/hand/c2/SCHEMA.md (the CompiledProgram
+# contract and readings R4/R5/R6/R9/R10/R15/R17/R18/R19), docs/plan_phase0b.md PD5/PD9/PD10/PD20/
+# PD21/PD22/PD23/PD27, docs/decision_log.md D83/D86/D98/D128, specs/search_spec.yaml (DRAFT_v1) and
+# [G] pages 7, 17, 18, 19, 20, 27 read in full -- BEFORE any C3 production code exists ([G p.8]).
+# No file under src/ was read; no project code is imported. Schema, readings and escalations:
+# tests/fixtures/hand/c3/SCHEMA.md. Every value is exact; every value sits under a derivation.
+schema_version: 1
+fixture: c3/00_inputs
+purpose: 'the world, the compiled program, the frozen portfolio specification and the parameters used
+  by every other file in this directory'
+guide_refs:
+- G p.7
+- G p.17
+- G p.18
+- G p.19
+- G p.20
+- G p.27
+plan_refs:
+- docs/plan_phase0c.md section 6 C3; section 6.0 S1, S2, S3, S25; section 7
+- specs/c2_design.md sections 3.2, 5.1; tests/fixtures/hand/c2/SCHEMA.md section 7
+- docs/plan_phase0b.md PD5, PD9, PD10, PD20, PD21, PD22, PD23, PD27
+- docs/decision_log.md D83, D86, D98, D128
+- specs/search_spec.yaml (DRAFT_v1) dsl_limits, missing_score
+
+calendar:
+  kind: REAL UTC days and hours, 24/7 (no exchange sessions)
+  days:
+    values: {'0': '2026-03-01', '1': '2026-03-02', '2': '2026-03-03', '3': '2026-03-04',
+             '4': '2026-03-05', '5': '2026-03-06', '6': '2026-03-07', '7': '2026-03-08',
+             '8': '2026-03-09'}
+    derivations: {'0': 'the world starts at 2026-03-01 (fixture input)', '1': 'day 0 + 1 day',
+                  '2': 'day 1 + 1 day', '3': 'day 2 + 1 day', '4': 'day 3 + 1 day',
+                  '5': 'day 4 + 1 day', '6': 'day 5 + 1 day', '7': 'day 6 + 1 day',
+                  '8': 'day 7 + 1 day (the world ends with the day-8 bar)'}
+  day_definition: a derived daily bar of day d covers [d 00:00, d+1 00:00) and carries its last hourly
+    bar's close_time (D86); the 00:00 UTC decision on day d sees days 0..d-1 (PD6)
+  hourly_bar_rule: 'bar h of day d covers [d h:00, d h:00+1h); close_time = the last millisecond (D86)'
+  decisions:
+    values: {'D4': '2026-03-05T00:00:00.000Z', 'D5': '2026-03-06T00:00:00.000Z',
+             'D6': '2026-03-07T00:00:00.000Z', 'D7': '2026-03-08T00:00:00.000Z',
+             'D8': '2026-03-09T00:00:00.000Z'}
+    derivations: {'D4': '00:00 UTC on day 4 ([G p.14]/PD6 decision time; D86 boundary)',
+                  'D5': '00:00 UTC on day 5', 'D6': '00:00 UTC on day 6',
+                  'D7': '00:00 UTC on day 7', 'D8': '00:00 UTC on day 8'}
+  fill_instant: 'the open of the first hourly bar that OPENS one hour after the decision instant: a
+    D4..D8 00:00 decision fills at the same day''s 01:00 open (PD20/D83); the fill can never be the
+    signal price'
+  daily_bars_per_instrument: 9
+
+instruments:
+  note: metadata rows (PD5 instrument_id scheme, the PB2 table contract); fictional, synthetic prices
+  rows:
+    values:
+      binance_usdm:AAAUSDT: {symbol: AAAUSDT, base: AAA, quote: USDT, settle: USDT, contract_type: PERPETUAL, multiplier: '1', lot_step: '0.001', tick_size: '0.01', min_notional: '10', funding_interval_hours: '8', daily_quote_volume: '19200000', role: traded}
+      binance_usdm:BBBUSDT: {symbol: BBBUSDT, base: BBB, quote: USDT, settle: USDT, contract_type: PERPETUAL, multiplier: '1', lot_step: '0.001', tick_size: '0.01', min_notional: '10', funding_interval_hours: '8', daily_quote_volume: '24000000', role: eligible_not_traded}
+      binance_usdm:CCCUSDT: {symbol: CCCUSDT, base: CCC, quote: USDT, settle: USDT, contract_type: PERPETUAL, multiplier: '1', lot_step: '0.001', tick_size: '0.01', min_notional: '10', funding_interval_hours: '8', daily_quote_volume: '12000000', role: traded}
+      binance_usdm:DDDUSDT: {symbol: DDDUSDT, base: DDD, quote: USDT, settle: USDT, contract_type: PERPETUAL, multiplier: '1', lot_step: '0.001', tick_size: '0.01', min_notional: '10', funding_interval_hours: '8', daily_quote_volume: '12000000', role: traded}
+      binance_usdm:EEEUSDT: {symbol: EEEUSDT, base: EEE, quote: USDT, settle: USDT, contract_type: PERPETUAL, multiplier: '1', lot_step: '0.001', tick_size: '0.01', min_notional: '10', funding_interval_hours: '8', daily_quote_volume: '28800000', role: eligible_not_traded}
+      binance_usdm:FFFUSDT: {symbol: FFFUSDT, base: FFF, quote: USDT, settle: USDT, contract_type: PERPETUAL, multiplier: '1', lot_step: '0.001', tick_size: '0.01', min_notional: '10', funding_interval_hours: '8', daily_quote_volume: '8000000', role: gate_probe_excluded}
+    derivations:
+      binance_usdm:AAAUSDT: 'PD5 instrument_id = <venue>:<SYMBOL>; PD8 current contract specs applied to
+        history; the multiplier is 1 (linear, [G p.17]); the lot step 1/1000, the tick 1/100 and the
+        min notional 10 are declared metadata inputs'
+      binance_usdm:BBBUSDT: 'same metadata; its 30-day median daily quote volume 24,000,000 >= the
+        [G p.14] 10,000,000 threshold -> eligible, never selected into a leg in this world'
+      binance_usdm:CCCUSDT: 'same metadata; 12,000,000 >= 10,000,000 -> eligible; it ties DDDUSDT exactly
+        at 12,000,000, so PD5''s id-ascending tie-break decides rank 4 vs 5 (section 01)'
+      binance_usdm:DDDUSDT: 'same metadata; 12,000,000 (the tie partner of CCCUSDT) -> eligible'
+      binance_usdm:EEEUSDT: 'same metadata; 28,800,000 -> the top PD5 liquidity rank'
+      binance_usdm:FFFUSDT: 'same metadata; 8,000,000 < 10,000,000 -> the PB2 starter rule excludes it
+        with reason below_median_daily_quote_volume (the gate probe)'
+
+world:
+  price_rule: the daily close of every instrument is a fixture input (the derived bars are in
+    bars_daily.csv); the 01:00 open of day d is close(d-1) x 1001/1000 (a declared +10 bp tape gap), so
+    every fill price differs from the signal price of its own decision
+  decision_price_note: the 00:00 decision's own price is the day-(d-1) close -- the price a zero-latency
+    fill would (forbiddenly) use (PD20/D83)
+  timezone: UTC throughout; instants are quoted strings (no loader builds datetime objects)
+  funding_schedule: settlements at 00:00, 08:00 and 16:00 UTC, funding_interval_hours = 8
+  settlement_mark_rule: 'D98: the settlement mark is the OPEN of the hourly mark bar whose open_time
+    equals the settlement instant floored to the hour; the D86 alternative (the close of the preceding
+    hourly mark bar) is published beside it and is NOT used by any value here'
+  settlement_mark_alternative_rule: 'the labelled D86 alternative mark = the settlement mark + 1/4 (a
+    declared mark/trade dislocation; bars in hourly_mark_bars.csv)'
+
+compiled_program:
+  note: 'the ONLY input the evaluator accepts ([G p.27]: "The evaluator accepts only this compiled object
+    and the frozen portfolio specification"); produced by the C2 compiler and quoted here as data'
+  compiler_version: c2-dsl-1
+  source_text:
+    values:
+      text: 'strategy: c3_xs_delta3_v1
+
+        score: rank(delta(close, days=3), universe=eligible)
+
+        mask: eligible
+
+        portfolio: top_bottom_quintile
+
+        gross_limit: 0.98
+
+        decision: daily_00_UTC
+
+        execution: next_hour_with_delay_costs'
+    derivations:
+      text: 'the fixture author''s source block: the C2 canonicaliser resolves the alias-free source;
+        delta(close, days=3) is written with its resolved unit in the canonical form (CR5)'
+  canonical_form:
+    values:
+      text: 'strategy: c3_xs_delta3_v1
+
+        score: rank(delta(close, days=3d), universe=eligible)
+
+        mask: eligible
+
+        portfolio: top_bottom_quintile
+
+        gross_limit: 0.98
+
+        decision: daily_00_UTC
+
+        execution: next_hour_with_delay_costs'
+      canonical_hash: 'sha256:e831c8c8e654665de0bb4be800b4855bcadef306872887c6a9cb69b75217c443'
+      depth: '3'
+      max_lookback_days: '3'
+      parameter_count: '0'
+    derivations:
+      text: 'CR5 resolves days=3 -> days=3d (completed days, PD43 grid member); CR8 requires the explicit
+        universe=eligible on the cross-sectional node; CR7 emits the block keys in the fixed order
+        strategy, score, mask, portfolio, gross_limit, decision, execution; CR2 orders the named argument
+        after the positional one; the mask is a bare field reference (no operator), so it canonicalises
+        unchanged'
+      canonical_hash: 'CR9: sha256 of the canonical text (UTF-8, LF-joined, no trailing newline) =
+        sha256 of the 204-byte canonical text above -> e831c8c8e654665de0bb4be800b4855bcadef306872887c6a9cb69b75217c443;
+        recomputed by verify_oracle.py from this file''s own canonical_form.text'
+      depth: 'R18 counts every node on the longest root-to-leaf path, leaves included: rank(1) -> delta(2)
+        -> close(3) = 3; the mask path is eligible(1) = 1; 3 <= the [G p.35] limit 4'
+      max_lookback_days: 'R19: delta(close, days=3d) = close(t) - close(t-3) needs 3 completed days; the
+        01:00 execution delay (PD20/D83) is an execution-convention key, reported separately, not folded in'
+      parameter_count: 'R20: no declared named symbol is present; days=3d is a window-grid argument and
+        gross_limit/portfolio/decision/execution are block keys, not parameters; 0 <= 2'
+  fields_resolved:
+    values:
+      close: {field_id: close, node_type: price, source_table: crypto_bar.close (derived UTC daily bar, PD2/PD23), available_at: 'BAR_CLOSE_STRICTLY_BEFORE: the derived UTC daily bar of day d is available at t iff close_time = dT23:59:59.999Z < t', exact_time_window: 'at the 00:00 decision of day d the newest usable bar is day d-1'}
+      eligible: {field_id: eligible, node_type: boolean_mask, source_table: universe_member (the PB2 membership ledger), available_at: 'MEMBERSHIP_AT_DECISION: the membership row for decision_time = t is observable AT t', exact_time_window: 'the universe_member row keyed (starter_universe, t)'}
+    derivations:
+      close: 'c2 06_availability field table; D86 in the world''s own terms: day-4 23:59:59.999Z < day-5
+        00:00:00.000Z -> the day-4 bar is available to the D5 decision; the day-5 bar is NOT'
+      eligible: 'c2 R11/R17 and the c2 field table''s single MEMBERSHIP_AT_DECISION field: eligibility is
+        decided from data strictly before t (PD6), so the row for t is usable at t and is not a future fact'
+  dependency_graph:
+    values:
+      field_ids: [close, eligible]
+      source_tables: ['crypto_bar (derived daily)', 'universe_member']
+      universe_set: [eligible]
+    derivations:
+      field_ids: 'the two leaves of the canonical text (close inside delta, eligible as the mask and as
+        the rank universe argument)'
+      source_tables: 'c2 5.1: the field-id set and the source-table set so C3 fires a region-named read
+        per store (PD51); both tables live in the discovery region for this fixture'
+      universe_set: 'the only cross-sectional universe the program resolves (CR8 universe=eligible)'
+
+frozen_portfolio_specification:
+  declaration: 'tests/fixtures/hand/c3/SCHEMA.md section 6 (needs ratification); the evaluator accepts
+    only this object plus the compiled program ([G p.27])'
+  rows:
+    values:
+      portfolio: top_bottom_quintile
+      leg_rule: floor(N/5)
+      leg_weight_max: '0.5'
+      gross_limit: '0.98'
+      instrument_weight_max: '0.10'
+      excess_to_cash: 'true'
+      min_per_leg: '4'
+      min_per_leg_applies: 'false'
+      starting_equity: '100000'
+      cash_buffer: '0.02'
+    derivations:
+      portfolio: 'the [G p.27] example''s block value, quoted verbatim'
+      leg_rule: 'PB5 E-PB5-7 floor(0.2 x N) per leg, N = the ranked cross-section size; with N = 5 at
+        every decision here, floor(5/5) = 1 name per leg'
+      leg_weight_max: '[G p.19] "For the cross-sectional long-short baseline, target each side at 0.5
+        and expect near zero net"; the top leg carries +0.5 and the bottom leg -0.5 in total, equal
+        within legs'
+      gross_limit: '[G p.19] "Begin with total absolute exposure <= 1.0 times equity"; PD21 reserves a
+        2 % cash buffer, so the target gross is <= 0.98'
+      instrument_weight_max: '[G p.19] "Cap each instrument at 10 % of equity"; applied AFTER scaling,
+        with the excess to cash (PB4 caps order)'
+      excess_to_cash: '[G p.19] "Unallocated weight remains cash" -- no redistribution'
+      min_per_leg: 'PB5 baseline 2''s own suspension rule (fewer than four names per leg suspends the
+        rebalance), quoted for completeness. Escalation C3-A9: it is NOT applied by this fixture''s
+        frozen specification, because with N = 5 the leg rule gives floor(5/5) = 1 name per leg < 4 and
+        every rebalance in this world would be suspended; the C3 evaluator''s construction is the
+        ranking/legs/weights/caps rule of [G p.19], and the suspension guard belongs to PB5''s baseline.
+        A builder must ratify this before freezing.'
+      min_per_leg_applies: 'false for this fixture: see the derivation of min_per_leg (C3-A9). The
+        suspension behaviour is exercised as a declared probe (the N = 4 gap case and the floor(N/5) = 0
+        case in 01_stages.yaml stage_3, where the previous book stands and nothing is traded)'
+      starting_equity: 'PD21 (an input reused from PB5): a level only; all reported series are returns'
+      cash_buffer: 'PD21: the 2 % buffer that keeps costs from forcing a sale into a deficit'
+
+parameters_used:
+  note: 'every parameter of this fixture with its source; the spec block is canonicalised (sorted keys,
+    compact separators, string values) and digested by the oracle'
+  spec_block:
+    cash_buffer: '0.02'
+    cost_bp_per_side: '10'
+    gross_limit: '0.98'
+    instrument_weight_max: '0.10'
+    leg_rule: floor(N/5)
+    leg_weight_max: '0.5'
+    lot_step: '0.001'
+    max_contracts: '50'
+    min_notional: '10'
+    split: discovery
+    starting_equity: '100000'
+  rows:
+    values:
+      lot_step: {value: '0.001', source: 'fixture metadata input (a fictional venue; the metadata shape follows the pb3/pb5 instruments.yaml convention); PD9 rounds order quantities toward it'}
+      min_notional: {value: '10', source: 'PD9 (the minimum notional tested AFTER rounding) and the fixture metadata row'}
+      cost_bp_per_side: {value: '10', source: 'PD10 = [G p.18] taker 5 bp + half-spread 2 bp + slippage/impact 3 bp'}
+      starting_equity: {value: '100000', source: 'PD21'}
+      instrument_weight_max: {value: '0.10', source: '[G p.19] "Cap each instrument at 10 % of equity"; PB4 instrument_weight_max'}
+      gross_limit: {value: '0.98', source: 'PD21 (the 2 % cash buffer under the [G p.19] gross limit 1.0)'}
+      leg_weight_max: {value: '0.5', source: '[G p.19] "+/-0.5 per side"'}
+      funding_interval_hours: {value: '8', source: 'the fixture metadata row (the venue''s standard 8-hour schedule; [G p.18] "several settlements in a day must be added")'}
+      liquidity_window_days: {value: '30', source: 'PD3/PD4/PD27 (the 30-day median daily quote volume window)'}
+      median_daily_quote_volume_min: {value: '10000000', source: '[G p.14] and [G p.35] median_daily_quote_volume_min = 10000000, read inclusive (plan ambiguity 2)'}
+      min_observed_days: {value: '90', source: '[G p.14] ">= 90 days observed history"; PD22'}
+      max_contracts: {value: '50', source: '[G p.14] and [G p.35] max_contracts = 50 (not binding in this 6-instrument world)'}
+      execution_delay_hours: {value: '1', source: 'PD20/D83: the fill is the open of the hourly bar opening one hour after the decision'}
+    derivations:
+      lot_step: 'PD9 rounds every order quantity toward zero to the lot step; the value 1/1000 is the
+        fixture metadata input (a fictional venue)'
+      min_notional: 'PD9 tests the minimum AFTER rounding and drops a residual below it; 10 is the
+        fixture metadata input'
+      cost_bp_per_side: '10 bp = 10/10000 = 0.001 = 1/1000 of the filled notional per side; the [G p.18]
+        decomposition 5 + 2 + 3 bp is published per component (R11)'
+      starting_equity: 'a level only (PD21): returns are ratios; it matters for lot rounding and the
+        minimum-notional test'
+      instrument_weight_max: 'w_i is capped at 0.10 of equity; in this world w_raw = 0.5 so the cap
+        reduces every traded name and 0.40 of the book stays in cash'
+      gross_limit: 'target gross <= 0.98 (PD21); realized gross here is 0.20, so no gross scaling fires'
+      leg_weight_max: 'the long leg totals +0.5 and the short leg -0.5 before the instrument cap'
+      funding_interval_hours: 'funding settles at 00:00, 08:00 and 16:00 UTC'
+      liquidity_window_days: 'the PB2 gate computes the median daily quote volume over 30 completed days;
+        the fixture declares the resulting median per instrument in universe_member.csv'
+      median_daily_quote_volume_min: 'the inclusive reading (plan ambiguity 2): 12,000,000 >= 10,000,000
+        passes, 8,000,000 < 10,000,000 fails (FFFUSDT)'
+      min_observed_days: 'the gate only; every fixture instrument is declared to clear it'
+      max_contracts: 'the top-50 cut is applied after the PD5 tie-break; 6 instruments cannot bind it,
+        so the PD5 tie is demonstrated on the published lagged rank instead (01_stages.yaml)'
+      execution_delay_hours: 'the 01:00 fill of the same day; the 02:00 stress variant is not fixtured
+        (C5 owns the delay sensitivity)'
+
+inputs_used:
+  - bars_daily.csv
+  - bars_hourly.csv
+  - bars_daily_probes.csv
+  - funding.csv
+  - hourly_mark_bars.csv
+  - universe_member.csv
+
+determinism:
+  values:
+    two_runs_identical: 'true'
+    inputs_reference: 'the CSV tables above, read byte-for-byte'
+  derivations:
+    two_runs_identical: 'the pipeline is a pure function of (compiled program, frozen portfolio
+      specification, the six input tables): no clock, no randomness, no network, no filesystem access
+      outside these tables ([G p.27] "Unrestricted code execution, filesystem/network access" is a
+      rejection class); verify_oracle.py re-derives every value twice from the same bytes and asserts
+      equality'
+    inputs_reference: 'every read below names the table and the region: discovery for all of them (PD51);
+      no read is outside the fixture tables'
+
+readings: [R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, R13, R14, R15, R16, R17, R18]
+
+scenario_index:
+  - {file: 01_stages.yaml, shows: 'the pipeline stages one at a time with hand arithmetic plus the
+      eligibility/mask/missing-score cases, the PD5 tie, the min-notional drop and the D128 exit-vs-hold pair'}
+  - {file: 02_end_to_end.yaml, shows: 'the 5-instrument x 5-day trial: every event and the complete
+      [G p.20] minimum result packet'}
+  - {file: 03_ic.yaml, shows: 'the cross-sectional Spearman IC with hand ranks, its start/end timestamps
+      and the overlap flag'}
+  - {file: 04_no_lookahead.yaml, shows: 'prefix-vs-full equality, the extreme injection and the
+      availability boundary'}
+  - {file: 05_cache_keys.yaml, shows: 'the versioned cache-key material, the expected key strings and the
+      stale-key refusal'}
+  - {file: 06_engine_agreement.yaml, shows: 'the reference expression on the hand pipeline and on a
+      PB3/PB4-style event ledger, to the same daily series'}

@@ -1,0 +1,165 @@
+# AI Quant Phase 0C work package C3 hand fixtures -- no look-ahead ([G p.27], plan section 6.0 S25).
+# Schema, world and readings: SCHEMA.md and 00_inputs.yaml. Every value sits under a derivation.
+schema_version: 1
+fixture: c3/04_no_lookahead
+purpose: 'prefix-vs-full equality on the WHOLE pipeline, the extreme-value injection after a decision,
+  and the availability boundary (usable exactly at the decision instant vs refused one hour later)'
+guide_page_27_verbatim: 'Evaluate an expression on a prefix of the dataset, then on the full dataset.
+  Outputs for the prefix must match. Inject extreme values after the decision and repeat.'
+
+prefix_vs_full:
+  purpose: 'the fixture world truncated at a decision; outputs before the cut must be identical'
+  prefix_world: 'bars of days 0..5 only (the world as known at the D6 decision instant
+    2026-03-07T00:00:00.000Z); close(6), close(7) and close(8) do not exist in it'
+  full_world: 'all nine days (bars_daily.csv as committed)'
+  comparable_outputs: 'the D4, D5 and D6 decisions and the day-4 and day-5 account days (the day-6
+    account day needs close(6), which the prefix world does not have)'
+  values:
+    targets_D4: {full: {'binance_usdm:AAAUSDT': '1/10', 'binance_usdm:DDDUSDT': '-1/10'}, prefix: {'binance_usdm:AAAUSDT': '1/10', 'binance_usdm:DDDUSDT': '-1/10'}, equal: 'true'}
+    targets_D5: {full: {'binance_usdm:AAAUSDT': '1/10', 'binance_usdm:DDDUSDT': '-1/10'}, prefix: {'binance_usdm:AAAUSDT': '1/10', 'binance_usdm:DDDUSDT': '-1/10'}, equal: 'true'}
+    targets_D6: {full: {'binance_usdm:AAAUSDT': '1/10', 'binance_usdm:DDDUSDT': '-1/10'}, prefix: {'binance_usdm:AAAUSDT': '1/10', 'binance_usdm:DDDUSDT': '-1/10'}, equal: 'true'}
+    quantities_D4: {full: ['18849/200', '-102989/1000'], prefix: ['18849/200', '-102989/1000'], equal: 'true'}
+    quantities_D5: {full: ['23187/250', '-52171/500'], prefix: ['23187/250', '-52171/500'], equal: 'true'}
+    quantities_D6: {full: ['45661/500', '-52871/500'], prefix: ['45661/500', '-52871/500'], equal: 'true'}
+    equity_D4: {full: '100268454693697/1000000000', prefix: '100268454693697/1000000000', equal: 'true'}
+    equity_D5: {full: '100555260697133/1000000000', prefix: '100555260697133/1000000000', equal: 'true'}
+    equity_D6: {full: '100840606819673/1000000000', prefix: '100840606819673/1000000000', equal: 'true'}
+    scores_D4: {full: {'binance_usdm:AAAUSDT': '6', 'binance_usdm:BBBUSDT': '4', 'binance_usdm:CCCUSDT': '3', 'binance_usdm:DDDUSDT': '-3', 'binance_usdm:EEEUSDT': '3/2'}, prefix: 'identical', equal: 'true'}
+    scores_D5: {full: {'binance_usdm:AAAUSDT': '6', 'binance_usdm:BBBUSDT': '5', 'binance_usdm:CCCUSDT': '1', 'binance_usdm:DDDUSDT': '-3', 'binance_usdm:EEEUSDT': '3/2'}, prefix: 'identical', equal: 'true'}
+    scores_D6: {full: {'binance_usdm:AAAUSDT': '6', 'binance_usdm:BBBUSDT': '5', 'binance_usdm:CCCUSDT': '5', 'binance_usdm:DDDUSDT': '-3', 'binance_usdm:EEEUSDT': '3/2'}, prefix: 'identical', equal: 'true'}
+  derivations:
+    prefix_world: 'the truncation is at the D6 decision: everything the D6 decision may read (bars of
+      days 0..5, all strictly before 2026-03-07T00:00:00.000Z) is present, and nothing later is'
+    full_world: 'the committed 9-day panel'
+    comparable_outputs: 'the day-6 ACCOUNT day is deliberately excluded from the comparison because the
+      prefix world has no close(6) to mark it; the equality claim covers exactly the outputs both worlds
+      can produce'
+    targets_D4: 'the D4 ranking over the same five instruments gives the same two names; the frozen rule
+      is unchanged by later data'
+    targets_D5: 'same at D5'
+    targets_D6: 'the D6 delta window is days 2..5 (close(5) - close(2)), all inside the prefix world, so
+      the D6 target is computable and identical; the BBB/CCC tie at 5 resolves the same way'
+    quantities_D4: 'the D4 sizing reads only E_pretrade = 100,000 and the day-4 fills -> identical'
+    quantities_D5: 'the day-5 sizing reads the day-4 close and the day-5 fill -> identical'
+    quantities_D6: 'the day-6 sizing reads the day-5 close and the day-6 fill -> identical'
+    equity_D4: 'the day-4 equity is a function of days 0..4 only'
+    equity_D5: 'the day-5 equity is a function of days 0..5 only'
+    equity_D6: 'the day-6 equity needs close(6); it is listed for the full run and marked as a
+      NON-comparable output -- the equality claim is not weakened by it, it is outside the claim'
+    scores_D4: 'the score at D4 reads closes 0 and 3 -> inside the prefix'
+    scores_D5: 'the score at D5 reads closes 1 and 4 -> inside the prefix'
+    scores_D6: 'the score at D6 reads closes 2 and 5 -> inside the prefix; this is the load-bearing
+      equality of the prefix test: a pipeline that peeked at day 6 or later would move here'
+
+extreme_injection:
+  purpose: '[G p.27]: "Inject extreme values after the decision and repeat" -- the earlier DECISIONS must
+    not move; the later account days legitimately do'
+  injection: 'every close from day 6 onward is multiplied by 2 (an extreme value injected strictly after
+    the D6 decision''s information set); days 0..5 are untouched'
+  values:
+    targets_D4_unchanged: 'true'
+    targets_D5_unchanged: 'true'
+    targets_D6_unchanged: 'true'
+    equity_D4_unchanged: {full: '100268454693697/1000000000', injected: '100268454693697/1000000000'}
+    equity_D5_unchanged: {full: '100555260697133/1000000000', injected: '100555260697133/1000000000'}
+    equity_D6_changed: {full: '100840606819673/1000000000', injected: '101125883232073/1000000000'}
+    equity_D7_injected: '101191040990817/1000000000'
+    equity_D8_injected: '101450771765563/1000000000'
+    violation: 'false'
+  derivations:
+    injection: 'the doubling starts at the day-6 bar, which the D6 decision (at 00:00 of day 6) cannot
+      read: its newest usable bar is day 5 (D86) -- so the injection is strictly after the decision, as
+      [G p.27] requires'
+    targets_D4_unchanged: 'the D4 ranking reads closes 0 and 3, both before the injection point'
+    targets_D5_unchanged: 'the D5 ranking reads closes 1 and 4'
+    targets_D6_unchanged: 'the D6 ranking reads closes 2 and 5 -- the closest possible call: one day
+      later (close(6)) would be 224 instead of 112 and would change the world; the decision is unmoved'
+    equity_D4_unchanged: 'the day-4 account is a function of days 0..4'
+    equity_D5_unchanged: 'the day-5 account is a function of days 0..5'
+    equity_D6_changed: 'the day-6 account marks the position at close(6) = 224 (doubled), so the account
+      legitimately differs: 101125.883232073 vs 100840.606819673; this is NOT a look-ahead violation --
+      [G p.27] constrains the DECISION, and the decision is unchanged'
+    equity_D7_injected: 'the injected path carried forward through days 7 and 8 (the whole later path is
+      a different world)'
+    equity_D8_injected: 'the injected path''s last day'
+    violation: 'no earlier-side output moved under an extreme value injected after the decision, so the
+      future-dependence claim of [G p.27] holds on the whole pipeline'
+
+availability_boundary:
+  purpose: '[G p.27] "a required history window and an availability rule"; PD6/D86: a bar is available at
+    the decision instant t iff close_time < t; the c2 field table makes exactly ONE field observable AT
+    t (the PB2 membership row)'
+  decision: D6
+  decision_instant: '2026-03-07T00:00:00.000Z'
+  usable_at_the_instant:
+    values:
+      field: eligible
+      instant: '2026-03-07T00:00:00.000Z'
+      rule: MEMBERSHIP_AT_DECISION
+      observed_at_equals_decision: 'true'
+      verdict: 'usable'
+      value: 'true for all five instruments at D6 (universe_member.csv)'
+    derivations:
+      field: 'the universe_member row keyed (starter_universe, 2026-03-07T00:00:00.000Z, instrument)'
+      instant: 'the membership row carries decision_time = t exactly'
+      rule: 'c2 06_availability: MEMBERSHIP_AT_DECISION is the only field observable AT t; the gate
+        itself is a D86-strict function of the past, so the row is not a future fact'
+      observed_at_equals_decision: 'the row''s own decision_time equals the decision instant, so the
+        strict-before test does NOT apply to this field'
+      verdict: 'the evaluator must accept this field at t: refusing it would make eligibility
+        unavailable at every decision'
+      value: 'read from universe_member.csv (the D6 rows)'
+  refused_one_hour_later:
+    values:
+      field: the D6 decision read at the D5 instant, or any read of the day-6 bar at the D6 instant
+      instants: {day_6_bar_close_time: '2026-03-07T23:59:59.999Z', decision_instant: '2026-03-07T00:00:00.000Z'}
+      observed_after_decision: 'true'
+      verdict: 'refused'
+      error_code: AVAILABILITY_AFTER_DECISION
+    derivations:
+      field: 'the derived daily bar of day 6 (the decision day itself) is the canonical
+        after-the-instant case'
+      instants: 'the day-6 bar closes 2026-03-07T23:59:59.999Z, which is 23 h 59 m 59.999 s AFTER the
+        00:00 decision instant'
+      observed_after_decision: '2026-03-07T23:59:59.999Z > 2026-03-07T00:00:00.000Z'
+      verdict: 'a read of that bar at that decision is refused before any value is produced'
+      error_code: 'c2 §5/§7: AVAILABILITY_AFTER_DECISION at type_check'
+  boundary_pairs:
+    note: 'the two equality cases the vocabulary separates; every row is a real instants comparison'
+    rows:
+      - {case: bar_close_strictly_before, observed_at: '2026-03-06T23:59:59.999Z', decision: '2026-03-07T00:00:00.000Z', verdict: usable, code: null, note: 'the day-5 bar is the newest usable bar at the D6 decision (D86: close_time < t)'}
+      - {case: bar_close_equal_to_decision, observed_at: '2026-03-07T00:00:00.000Z', decision: '2026-03-07T00:00:00.000Z', verdict: refused, code: AVAILABILITY_NOT_STRICTLY_BEFORE_DECISION, note: 'an equal-to-t close_time is NOT available (D86 asserts the case even though the last-millisecond convention does not produce it)'}
+      - {case: bar_close_after_decision, observed_at: '2026-03-07T23:59:59.999Z', decision: '2026-03-07T00:00:00.000Z', verdict: refused, code: AVAILABILITY_AFTER_DECISION, note: 'the decision day''s own bar'}
+      - {case: funding_settlement_strictly_before, observed_at: '2026-03-06T16:00:00.000Z', decision: '2026-03-07T00:00:00.000Z', verdict: usable, code: null, note: 'PD19: only settlements with calc_time strictly before the decision count'}
+      - {case: funding_settlement_at_the_decision_instant, observed_at: '2026-03-07T00:00:00.000Z', decision: '2026-03-07T00:00:00.000Z', verdict: refused, code: AVAILABILITY_NOT_STRICTLY_BEFORE_DECISION, note: 'the 00:00 settlement exists in funding.csv, settles on the OLD book and is CHARGED to that day''s account (R8) -- but it is not a decision input'}
+      - {case: membership_row_at_the_decision_instant, observed_at: '2026-03-07T00:00:00.000Z', decision: '2026-03-07T00:00:00.000Z', verdict: usable, code: null, note: 'MEMBERSHIP_AT_DECISION: the one field usable exactly at t'}
+    derivations:
+      bar_close_strictly_before: '23:59:59.999Z of the previous day < 00:00:00.000Z of the decision day
+        -> strictly before -> usable'
+      bar_close_equal_to_decision: 'the instants are equal, so the "strictly before" predicate is false;
+        D86 names this case explicitly ("an equal-to-t close_time is NOT available")'
+      bar_close_after_decision: 'the day-6 bar closes 23 h 59 m 59.999 s after the decision -> refused'
+      funding_settlement_strictly_before: '16:00 of day 5 is 8 hours before the instant -> usable as an
+        input (it is the newest settled funding of the week)'
+      funding_settlement_at_the_decision_instant: 'the instant EQUALS the decision: PD19 admits only
+        calc_time strictly before t, so it cannot feed the decision even though the ledger charges it'
+      membership_row_at_the_decision_instant: 'the row for t is available at t (c2 R11/§5.3) -- the
+        distinction from the funding case is the FIELD''s declared availability rule, not a different
+        arithmetic'
+
+region_note:
+  values:
+    declared_region: discovery
+    sources: ['crypto_bar (derived daily bars, hourly bars)', 'funding_event', 'universe_member']
+    fail_closed_statement: 'every read in this fixture names the discovery region; PD51 requires a read
+      outside the region to fail closed before returning data'
+    validation_or_holdout_reads: 'none in this directory'
+  derivations:
+    declared_region: 'PD30/PD51: the fixture''s synthetic days (2026-03-01..09) are declared to lie in
+      the discovery region; a real run would name its own region the same way'
+    sources: 'the three table contracts of the world (PB2/PB3): derived daily and hourly bars, funding
+      settlements, the membership ledger'
+    fail_closed_statement: 'no read in this fixture reaches a second region, so the fail-closed path is
+      asserted by the C1 seal tests, not by this fixture; what this fixture pins is that every read
+      carries a region name'
+    validation_or_holdout_reads: 'a fixture that read a sealed region would itself be the defect'

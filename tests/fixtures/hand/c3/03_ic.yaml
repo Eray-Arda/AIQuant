@@ -1,0 +1,121 @@
+# AI Quant Phase 0C work package C3 hand fixtures -- signal diagnostics ([G p.20]).
+# Schema, world and readings: SCHEMA.md and 00_inputs.yaml. Every value sits under a derivation.
+schema_version: 1
+fixture: c3/03_ic
+purpose: 'cross-sectional Spearman IC for ONE decision with hand-ranked numbers, the saved start/end
+  timestamps, and the overlap-flag case ([G p.20])'
+guide_page_20_verbatim: 'For signal diagnostics compute cross-sectional Spearman correlation between a
+  signal at decision t and a specified future return label. Save its start/end timestamps. If labels
+  overlap, adjacent IC observations are dependent; instrument-by-time rows are not independent
+  statistical trials. Daily IC series need dependence-aware uncertainty just as account returns do.'
+
+ic_observation:
+  decision: D5
+  decision_instant: '2026-03-06T00:00:00.000Z'
+  score_expression: 'rank(delta(close, days=3d), universe=eligible)'
+  score_units: 'rank units in [0,1] (c2 R10), NOT the raw delta'
+  label_definition: 'the close-to-close return of the day following the decision: close(day 5)/close(day
+    4) - 1, i.e. the return realized over the day the decision governs'
+  label_start_instant: '2026-03-06T00:00:00.000Z'
+  label_end_instant: '2026-03-07T00:00:00.000Z'
+  label_horizon_days: '1'
+  sampling_step_days: '1'
+  overlap: 'false'
+  overlapping_adjacent_pairs: '0'
+  ranked_pairs: 5
+  values:
+    scores: {'binance_usdm:AAAUSDT': '1', 'binance_usdm:BBBUSDT': '3/4', 'binance_usdm:CCCUSDT': '1/4', 'binance_usdm:DDDUSDT': '0', 'binance_usdm:EEEUSDT': '1/2'}
+    labels: {'binance_usdm:AAAUSDT': '1/54', 'binance_usdm:BBBUSDT': '1/106', 'binance_usdm:CCCUSDT': '1/52', 'binance_usdm:DDDUSDT': '-1/96', 'binance_usdm:EEEUSDT': '1/204'}
+    score_ranks_ascending: {'binance_usdm:DDDUSDT': '1', 'binance_usdm:CCCUSDT': '2', 'binance_usdm:EEEUSDT': '3', 'binance_usdm:BBBUSDT': '4', 'binance_usdm:AAAUSDT': '5'}
+    label_ranks_ascending: {'binance_usdm:DDDUSDT': '1', 'binance_usdm:EEEUSDT': '2', 'binance_usdm:BBBUSDT': '3', 'binance_usdm:AAAUSDT': '4', 'binance_usdm:CCCUSDT': '5'}
+    rank_differences: {'binance_usdm:AAAUSDT': '1', 'binance_usdm:BBBUSDT': '1', 'binance_usdm:CCCUSDT': '-3', 'binance_usdm:DDDUSDT': '0', 'binance_usdm:EEEUSDT': '1'}
+    sum_squared_differences: '12'
+    spearman_rho: '2/5'
+    spearman_rho_decimal: '0.4'
+  derivations:
+    scores: '01_stages.yaml stage 3 at D5: the rank values over N = 5 (DDD 0, CCC 1/4, EEE 1/2, BBB 3/4,
+      AAA 1)'
+    labels: 'close(5)/close(4) - 1 per instrument from bars_daily.csv: AAA 110/108 - 1 = 2/108 = 1/54;
+      BBB 107/106 - 1 = 1/106; CCC 106/104 - 1 = 2/104 = 1/52; DDD 95/96 - 1 = -1/96; EEE 102.5/102 - 1
+      = 0.5/102 = 1/204'
+    score_ranks_ascending: 'the five scores ranked ascending (1 = lowest): DDD 0 -> 1, CCC 1/4 -> 2, EEE
+      1/2 -> 3, BBB 3/4 -> 4, AAA 1 -> 5; no ties, so no average-rank step is needed'
+    label_ranks_ascending: 'the five labels ranked ascending: DDD -1/96 -> 1, EEE 1/204 -> 2, BBB 1/106
+      -> 3, AAA 1/54 -> 4, CCC 1/52 -> 5; the two 1/5x-class labels are close but distinct, and 1/52 >
+      1/54 (a smaller denominator is a larger return)'
+    rank_differences: 'score_rank - label_rank per instrument: AAA 5-4 = 1, BBB 4-3 = 1, CCC 2-5 = -3,
+      DDD 1-1 = 0, EEE 3-2 = 1'
+    sum_squared_differences: '1^2 + 1^2 + (-3)^2 + 0^2 + 1^2 = 1 + 1 + 9 + 0 + 1 = 12'
+    spearman_rho: '1 - 6 x sum(d^2) / (n(n^2 - 1)) = 1 - 6 x 12 / (5 x 24) = 1 - 72/120 = 1 - 3/5 = 2/5'
+    spearman_rho_decimal: '2/5 = 0.4: a weak positive cross-sectional IC at this decision -- the
+      fixture''s own numbers, not a claim about any strategy'
+  method_notes:
+    values:
+      tie_handling: 'average ranks (the standard Spearman step) -- not exercised here: both the scores
+        and the labels are tie-free at D5'
+      direction: 'both sides are ranked in the SAME direction (ascending), which is what makes the
+        correlation a monotone agreement measure; ranking one side descending would flip the sign'
+      raw_delta_alternative: 'the same five instruments correlated on the RAW delta (6, 5, 1, -3, 3/2)
+        instead of the rank would give the same rho here, because the score IS a rank and monotone in
+        the delta -- the fixture pins the rank version because that is what the compiled expression
+        returns ([G p.27]: the evaluator accepts only the compiled object)'
+    derivations:
+      tie_handling: 'c2 R10 breaks ties by instrument id for the rank OPERATOR; the Spearman statistic
+        itself uses the standard average-rank convention, and no tie occurs in this observation'
+      direction: 'the IC of a ranked score against a ranked label is invariant to a common reversal, but
+        not to reversing only one side'
+      raw_delta_alternative: 'rho is invariant under any strictly increasing transform of EITHER input,
+        and the score is a strictly increasing transform of the delta on this cross-section, so the two
+        computations coincide; the fixture still records the rank form as the primary'
+
+overlap_case:
+  purpose: 'a label whose horizon exceeds the sampling step makes adjacent IC observations dependent
+    ([G p.20]: "If labels overlap, adjacent IC observations are dependent; instrument-by-time rows are
+    not independent statistical trials")'
+  values:
+    decision_sequence: [D5, D6, D7]
+    label_horizon_days: '3'
+    sampling_step_days: '1'
+    overlap: 'true'
+    overlapping_adjacent_pairs: '2'
+    affected_pairs: ['(D5,D6)', '(D6,D7)']
+    dependent_row_count_claim: 'refused: 3 observations x 5 instruments = 15 rows are NOT 15 independent
+      trials'
+    example_label_at_D5: {'binance_usdm:AAAUSDT': '1/18', 'binance_usdm:BBBUSDT': '2/53', 'binance_usdm:CCCUSDT': '3/52', 'binance_usdm:DDDUSDT': '-1/32', 'binance_usdm:EEEUSDT': '1/68'}
+  derivations:
+    decision_sequence: 'three consecutive daily decisions, each with its own 3-day label'
+    label_horizon_days: 'the 3-day label at D5 spans days 4..7: close(7)/close(4) - 1'
+    sampling_step_days: 'the IC is sampled once per day (the decision step)'
+    overlap: '3 > 1: the D5 label window [day 4, day 7] and the D6 label window [day 5, day 8] share the
+      days 5,6,7 of return information, so their IC values are not independent'
+    overlapping_adjacent_pairs: 'the pairs (D5,D6) and (D6,D7) overlap; (D5,D7) also overlaps but is not
+      ADJACENT, so the [G p.20] flag concerns the adjacent ones'
+    affected_pairs: 'the two adjacent pairs whose label windows intersect'
+    dependent_row_count_claim: 'the trap [G p.20] names: with a 3-day label each instrument''s daily row
+      is not an independent trial, so a t-statistic over 15 rows would overstate the evidence; the flag
+      is what prevents it'
+    example_label_at_D5: 'close(7)/close(4) - 1: AAA 114/108 - 1 = 6/108 = 1/18; BBB 110/106 - 1 = 4/106
+      = 2/53; CCC 110/104 - 1 = 6/104 = 3/52; DDD 93/96 - 1 = -3/96 = -1/32; EEE 103.5/102 - 1 = 1.5/102
+      = 1/68'
+
+daily_ic_series_note:
+  values:
+    days_available_for_a_1day_label: '4 (D4, D5, D6, D7 -- the D8 decision has no following day in this
+      world)'
+    days_available_for_a_3day_label: '2 (D4, D5 -- D6''s 3-day label would run past day 8)'
+    last_decision_label: null
+    last_decision_label_reason: label_beyond_sample_end
+    uncertainty: null
+    uncertainty_reason: block_bootstrap_block_exceeds_sample
+  derivations:
+    days_available_for_a_1day_label: 'a 1-day label at a day-d decision needs close(d), which exists for
+      d = 4..7 (the last decision is at day 8 and the world''s last bar is day 8, so a day-8 decision
+      would need close(9))'
+    days_available_for_a_3day_label: 'a 3-day label at day d needs close(d+2): D4 -> close(7) and D5 ->
+      close(8) exist; D6 -> close(9) does not'
+    last_decision_label: 'the D8 IC observation does not exist in this world -- null, not 0'
+    last_decision_label_reason: 'the named reason: the label horizon runs past the last available bar'
+    uncertainty: 'a dependence-aware interval needs more than four observations; PD37''s smallest
+      moving-block length (7 days) already exceeds the whole series, so the interval is null rather than
+      a fabricated number (the same reading as the packet''s Sharpe uncertainty, C3-A3)'
+    uncertainty_reason: 'the named reason, identical to the packet field (one rule, one reason vocabulary)'

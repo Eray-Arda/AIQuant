@@ -1,0 +1,130 @@
+# AI Quant Phase 0C work package C3 hand fixtures -- the versioned feature cache key ([G p.7]).
+# Schema, world and readings: SCHEMA.md and 00_inputs.yaml. Every value sits under a derivation.
+schema_version: 1
+fixture: c3/05_cache_keys
+purpose: 'the versioned key material of this fixture (data / operator / universe / split / spec) with
+  the expected key strings, and the stale-key refusal [G p.7]: "Derived caches include data version,
+  operator version, universe version and split in their key. Reusing a cache with a changed mask or
+  vendor revision must fail visibly."'
+guide_page_7_verbatim_pair: ['Derived caches include data version, operator version, universe version and
+    split in their key.', 'Reusing a cache with a changed mask or vendor revision must fail visibly.']
+
+key_material:
+  rule: 'R17 (SCHEMA.md): material = "c3feature:v1" + the five components in the fixed order
+    data, op, uni, split, spec, then the C2 node key; components are lowercase hex digests with a
+    "sha256:" prefix except split; every component is joined by "|" and the key is sha256(material)
+    with the same prefix. The string form is a stated reading (needs ratification)'
+  components:
+    values:
+      data_version: 'sha256:e58e629cd2f0f62fc0ee02085957dcb741ac17a3f8563fc2abb5f5a4087e0369'
+      operator_version: 'sha256:e831c8c8e654665de0bb4be800b4855bcadef306872887c6a9cb69b75217c443'
+      universe_version: 'sha256:0aab5406e57190e9e1c85230cf2aafe4488d3cc58198fe585506837aa8f84b3b'
+      split: discovery
+      spec_version: 'sha256:ff838b26406647eff0c9891b03470edd012ca0e3caaebd59342b20c5b6b93ec9'
+      node_key: 'sha256:e156f983d7b8107bda2b7f920e790094b5cb83e2bc2a12e47b3d63a1e6999e32'
+    derivations:
+      data_version: '[G p.7] "data version": the SHA-256 of the LF-joined SHA-256 digests of the five
+        release tables in this directory (bars_daily.csv 9f9b55d9..., bars_hourly.csv f34bd0e4...,
+        funding.csv df01a4bf..., hourly_mark_bars.csv 664c6fef..., universe_member.csv 0aab5406...);
+        bars_daily_probes.csv is a classification probe, not a released table, and is excluded by the
+        same declared rule. Recompute: sha256("9f9b55d9\nf34bd0e4\ndf01a4bf\n664c6fef\n0aab5406") on
+        the hex strings in file order'
+      operator_version: '[G p.7] "operator version" (and C2 §5.1): the compiled program''s canonical
+        hash -- a mask or expression change moves it, which is the [G p.7] "changed mask" case'
+      universe_version: '[G p.7] "universe version": the SHA-256 of universe_member.csv, whose rows
+        carry the eligible flags, the lagged ranks and the exclusions'
+      split: '[G p.7] "split": the region this run reads -- discovery (PD30/PD51). A validation or
+        holdout run would key differently even on identical bars'
+      spec_version: 'the C2 §5.1 spec hash: the SHA-256 of the canonical JSON of this fixture''s frozen
+        parameter block (00_inputs.yaml parameters_used.spec_block, sorted keys, compact separators) =
+        sha256 of {"cash_buffer":"0.02","cost_bp_per_side":"10","gross_limit":"0.98",
+        "instrument_weight_max":"0.10","leg_rule":"floor(N/5)","leg_weight_max":"0.5",
+        "lot_step":"0.001","max_contracts":"50","min_notional":"10","split":"discovery",
+        "starting_equity":"100000"}'
+      node_key: 'the C2 node cache key of the compiled score node: the canonical node text
+        "rank(delta(close, days=3d), universe=eligible)" plus its required history, resolved universe
+        and operator set, digested: sha256 of
+        "rank(delta(close, days=3d), universe=eligible)@hist=4d@uni=eligible@ops=c2-dsl-1"'
+  expected_key:
+    values:
+      material: 'c3feature:v1|data=sha256:e58e629cd2f0f62fc0ee02085957dcb741ac17a3f8563fc2abb5f5a4087e0369|op=sha256:e831c8c8e654665de0bb4be800b4855bcadef306872887c6a9cb69b75217c443|uni=sha256:0aab5406e57190e9e1c85230cf2aafe4488d3cc58198fe585506837aa8f84b3b|split=discovery|spec=sha256:ff838b26406647eff0c9891b03470edd012ca0e3caaebd59342b20c5b6b93ec9|node=sha256:e156f983d7b8107bda2b7f920e790094b5cb83e2bc2a12e47b3d63a1e6999e32'
+      key: 'sha256:cf3587cdade3ed5f4ebb6825e92a0ee407c4df40fe06822a27f7bda3b8cf654f'
+    derivations:
+      material: 'the five components and the node key joined in the R17 order'
+      key: 'sha256 of the material string (UTF-8, no trailing newline) = cf3587cd...; recomputed by
+        verify_oracle.py from this file''s own component values and from their own inputs (the CSVs)'
+
+stale_key_refusals:
+  purpose: '[G p.7]: "Reusing a cache with a changed mask or vendor revision must fail visibly"'
+  rows:
+    stale_universe_version:
+      change: 'the universe version moves: EEEUSDT is made ineligible (a vendor/universe revision), so
+        universe_member.csv changes'
+      stale_universe_version: 'sha256:99c7343a6a0ab59203717f37403fcebb97e78ffb1165c15b31f8f1938cdc0940'
+      stale_key: 'sha256:be525e83f34358543cd205a4bb43c1c6b73da43ff683a4298000caafd78d4de3'
+      current_key: 'sha256:cf3587cdade3ed5f4ebb6825e92a0ee407c4df40fe06822a27f7bda3b8cf654f'
+      lookup_with_the_stale_key: 'refused'
+      error_code: FEATURE_CACHE_STALE_KEY
+    changed_mask:
+      change: 'the mask becomes AND(eligible, close > 100), so the canonical text and hash change (the
+        [G p.7] "changed mask" case) while the data, the universe and the split do not'
+      changed_operator_version: 'sha256:de22e4fac30616c458d924cc1b143d3a72255bce6e9ec976e119a80f460bc758'
+      changed_key: 'sha256:38522356b0c38bbcc21cf28d3c1a932d221f8e085cc3f846292a442db161ea37'
+      current_key: 'sha256:cf3587cdade3ed5f4ebb6825e92a0ee407c4df40fe06822a27f7bda3b8cf654f'
+      lookup_with_the_changed_key_against_the_old_cache: 'a MISS (not a hit): the changed key addresses
+        a different cache entry'
+      lookup_with_the_OLD_key_after_the_change: 'refused: FEATURE_CACHE_STALE_KEY'
+    changed_split:
+      change: 'the same bars read as the validation region instead of discovery'
+      old_key: 'sha256:cf3587cdade3ed5f4ebb6825e92a0ee407c4df40fe06822a27f7bda3b8cf654f'
+      new_key: 'a different key by construction (the split component changes from discovery to
+        validation); not computed here because no validation-region fixture exists in 0C -- the
+        uncomputed case is a MISS, never a hit'
+      error_code: FEATURE_CACHE_STALE_KEY
+  derivations:
+    stale_universe_version: 'sha256 of universe_member.csv with EEEUSDT''s eligible flag flipped from
+      true to false (the declared revision) = 99c7343a...; recomputed by verify_oracle.py from the
+      committed file plus the declared edit'
+    stale_key: 'the same material string with the universe component replaced: sha256 of that material'
+    current_key: 'the key derived from the committed universe version'
+    lookup_with_the_stale_key: 'the evaluator is handed the stale key (a cache row computed before the
+      revision): it must fail visibly rather than serve the stale features -- that is the whole
+      sentence [G p.7] states'
+    error_code: 'a stable code for the refusal; a stale hit would silently mix two vendor revisions into
+      one evaluation'
+    changed_operator_version: 'the canonical text with mask AND(eligible, close > 100), hashed (CR9):
+      de22e4fa... -- the mask is part of the compiled object, so it is part of the operator version'
+    changed_key: 'the same material with the changed operator component: 38522356...'
+    current_key: 'the committed key; it differs from the changed key, so the changed specification
+      cannot reuse the cached features'
+    lookup_with_the_changed_key_against_the_old_cache: 'a different key means a different cache entry:
+      the correct outcome for a NEW specification is a miss that computes fresh features'
+    lookup_with_the_OLD_key_after_the_change: 'the old key must not be served for the new
+      specification: FEATURE_CACHE_STALE_KEY'
+    changed_split: 'a validation-region read of the same bars is a different key even though every other
+      component is identical ([G p.7] names the split explicitly); 0C has no validation fixture, so the
+      key is described, not computed -- and a cache lookup that cannot compute its key must refuse'
+    old_key: 'the discovery key of the committed fixture'
+    new_key: 'left uncomputed on purpose: inventing a validation key would invent a region'
+    error_code: 'one refusal code for every stale/unusable-key path, so a caller cannot mistake a stale
+      cache for a miss'
+
+node_key_material:
+  note: 'the C2 node key''s own components, quoted separately so a builder can recompute the digest by hand'
+  values:
+    node_text: 'rank(delta(close, days=3d), universe=eligible)'
+    required_history: '4d (the score node''s required history window: 4 completed daily closes for a
+      3-day delta, c2 R18/R19 counting)'
+    resolved_universe: eligible
+    operator_set: c2-dsl-1
+    node_material: 'rank(delta(close, days=3d), universe=eligible)@hist=4d@uni=eligible@ops=c2-dsl-1'
+    node_key: 'sha256:e156f983d7b8107bda2b7f920e790094b5cb83e2bc2a12e47b3d63a1e6999e32'
+  derivations:
+    node_text: 'the canonical text of the score line (00_inputs.yaml compiled_program.canonical_form)'
+    required_history: 'the node reads close(t) and close(t-3), so it needs 4 completed daily bars; the
+      window argument is 3 days'
+    resolved_universe: 'CR8: the canonical form carries the resolved universe argument explicitly'
+    operator_set: 'the compiler version (c2-dsl-1), so a compiler change re-keys the cache'
+    node_material: 'the four components joined with "@" in the declared order'
+    node_key: 'sha256 of the node material = e156f983...; identical subtrees share this key (c2 5.1:
+      node_id = the canonical text, so a repeated subtree is one cache entry)'

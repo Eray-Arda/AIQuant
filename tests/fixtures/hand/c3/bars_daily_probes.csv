@@ -1,0 +1,4 @@
+instrument_id,symbol,day,date,close,quote_volume,hours,close_time,usable,reason
+binance_usdm:GGGUSDT,GGGUSDT,3,2026-03-04,106,1000000,24,2026-03-04T23:59:59.999Z,true,
+binance_usdm:HHHUSDT,HHHUSDT,3,2026-03-04,106,1000000,23,2026-03-04T23:59:59.999Z,false,outage
+binance_usdm:IIIUSDT,IIIUSDT,3,2026-03-04,106,0,24,2026-03-04T23:59:59.999Z,true,no_trade
