@@ -152,10 +152,17 @@ arithmetic — the published decimals of a terminating fraction are exact; a non
 carried at its published 15 significant digits and the derived statistics inherit exactly that
 rounding, which the packet states in `header.input_precision`.
 
-`reports/runner/account_performance.json` (phase 2b, `runner_phase2b_account_v1`) carries **no return
-number at all**: all 36 accounts are `status: unavailable` because the first execution raises
-`U23_CORPORATE_ACTION_IN_FLAT_SEGMENT` (recorded, never swallowed, D74/D77), so `daily_observations`
-and `executions` are 0 (section 9.2).
+`reports/runner/account_performance.json` (phase 2b, `runner_phase2b_account_v1`, re-accepted under
+D131) carries one row per factor × portfolio label × D49 cost scenario (1x/2x/3x) × D55 recovery
+variant (1, 7/10, 0): **36 rows, all `status: complete` with 0 recorded engine raises** (the
+D114-era artifact was all-`unavailable`; the D122 lesson — acceptance on content, not byte-identity
+— applied). Each row carries the per-segment [G p.20] packet, the arithmetic facts of the
+continuous ledger (`account.continuity`, `account.final_equity`, `account.ledger_identity`, the
+totals and counts), and the plan-level `months` rows stay the scenario-independent source of the
+per-month availability and segment tag. The numbers are already the house exact nodes
+(`{fraction, decimal, decimal_is_exact}` / exact squares / `fraction_chars`+`fraction_sha256`); the
+packet republishes them verbatim in `net_panel` and derives **no** account-level statistic from
+them (U21 withheld; section 9.2, now closed).
 
 ## 6. Metric definitions (implemented in `recon/compare.py`)
 
@@ -296,8 +303,17 @@ The packet is organised as **labelled panels**, so no number is ambiguous:
   **flat/unlabelled** month is one whose phase-2b account row sits in a `FLAT_UNAVAILABLE` segment
   (D69/U19), and every other month with no value is **skipped** with its reason code. All tracks of a
   factor share the partition, which the block states.
-* `net_panel`, `comparison`, `triage`, `matched_input_diagnostic`, `definition_table`, `readings`,
-  `limitations`.
+* `net_panel` — the [G p.12] NET side ("Use gross portfolios for methodology comparisons and show
+  net results in a separate panel"): the phase-2b ACCOUNT path mirrored row by row, carrying the
+  per-segment [G p.20] statistics and the arithmetic facts of the continuous ledger **only**. No
+  account-level Sharpe, drawdown or turnover is combined (U21 withheld, D73, D117 (a)); every D49
+  cost scenario (1x/2x/3x) and every D55 recovery variant (1, 7/10, 0) is published side by side
+  with `recovery_variant.is_headline` false and none is selected (D55/D76, D117 (b)); a
+  factor-month's account availability is read from the account rows' own `status` (an unavailable
+  run is refused with its recorded raise, never filled), and a report whose runs are all
+  unavailable refuses the panel with `ACCOUNT_PATH_UNAVAILABLE` (section 9.2). The markdown renders
+  the account table and every segment.
+* `comparison`, `triage`, `matched_input_diagnostic`, `definition_table`, `readings`, `limitations`.
 
 ### 8.2 Definition table ([G p.12], plan WP12)
 
@@ -358,16 +374,41 @@ separates the cases instead of refusing everything:
   `triage` null with `flag_status: "not_computable"`. That state is the honest input to WP13 for
   such a checkout; nothing is fabricated and no number moves without the raw snapshot.
 
-### 9.2 ESCALATION WP12-E2 — the net panel has no numbers (phase 2b is entirely unavailable)
+### 9.2 WP12-E2 — **RESOLVED (D131)**: the net panel carries the real account path
 
-[G p.12] requires "gross portfolios for methodology comparisons and net results in a separate panel".
-The gross (academic) panel is phase 2a's. The net panel would be phase 2b's
-`account_performance.json`, and **all 36 accounts there are `status: unavailable`**: the first
-execution raises `U23_CORPORATE_ACTION_IN_FLAT_SEGMENT` (dividend inside or at the exit of the
-`FLAT_UNAVAILABLE` segment), the raise is recorded with its affected names and the run continues
-(D74/D77), and `daily_observations`/`executions` are 0. The net panel is therefore published as a
-refused panel with code `ACCOUNT_PATH_UNAVAILABLE`, its recorded raise as the evidence, and the
-`segment_combination` row still `withheld` (U21). No net number is invented.
+**Resolution (this fixer; `packet._net_panel_block`, `_account_rows`/`_account_run_status`).**
+[G p.12] requires "gross portfolios for methodology comparisons and net results in a separate
+panel". The gross (academic) panel is phase 2a's; the net panel is phase 2b's
+`account_performance.json`, **re-accepted under D131: 36/36 accounts `status: complete`, 0
+recorded engine raises** (the D114-era artifact the escalation was written against was
+all-`unavailable`, U23 at the first execution). The panel now:
+
+* **mirrors the report row by row** — every account row as published (identity, `status`,
+  `engine_raises`, the per-segment [G p.20] packet, and the arithmetic facts of the continuous
+  ledger: `continuity` with `account_return_from_equities` vs `account_return_from_segment_chain`,
+  `final_equity`, `ledger_identity`, the totals and counts). Nothing is re-derived and nothing is
+  curated; `net_panel.accounts == account_performance.accounts` is asserted by test;
+* **combines nothing** (U21 withheld, D73): the account level carries only ledger arithmetic — no
+  account-level Sharpe, drawdown or turnover exists in the panel, and the report's own
+  `segment_combination` statement is carried verbatim;
+* **selects nothing** (D55/D76, D117 (b)): all 3 cost scenarios × 3 recovery variants per factor
+  and label are published side by side, every `recovery_variant.is_headline` is false, and the
+  panel states the rule;
+* **reads availability from the account rows' own `status`** (the fixer brief's join rule): a
+  factor-month's account path is available only when the rows that publish it are complete, and an
+  unavailable run is claimed by the attribution's data-availability step with its raise codes read
+  from the report (never a hardcoded claim). A report whose runs are ALL unavailable — the
+  D114-era state — still yields the `ACCOUNT_PATH_UNAVAILABLE` refusal, now with the counts and
+  the raise codes read from that report's own `summary`;
+* **carries a condition-based limitation** (the hardcoded all-unavailable sentence is gone): the
+  `limitations` entry between `LIMITATIONS_HEAD` and `LIMITATIONS_TAIL` is generated from the
+  report's own `summary` (e.g. "36 of 36 account runs are complete and no run is unavailable
+  (0 recorded engine raise(s))"), so it can never go stale again.
+
+Evidence at the fixer tree: `make recon-packet --allow-dirty` ×2, byte-identical — packet.json
+`c87998ec5c020943…`, packet.md `6b6a8076af7ac6f1…`; the comparison block is byte-identical to the
+D122-era committed one (the frozen snapshots are unchanged). The controller re-runs the pair at
+the clean commit for the recorded determinism evidence.
 
 ### 9.3 ESCALATION WP12-E3 — constituent overlap has no source in the committed reports
 
@@ -482,16 +523,17 @@ silently decided.
 | a missing-month case | same file — the 2023-10 `late_publication` / 2024-01 `outage` case, plus the no-overlap case where every metric is refused |
 | single percent→decimal conversion | `tests/unit/recon/test_compare_units.py` — percent input and decimal twin give identical metrics; the double conversion differs |
 | the attribution order is enforced | `tests/unit/recon/test_attribution.py` — the fold cannot be reordered, a month attributed at step *i* never consults step *j > i*, and the eight steps are the [G p.12] order |
-| the packet is regenerated bit-identically from the manifest | `tests/repro/test_wp12_packet.py` — build twice in-process, byte-identical; the committed artifact re-derived from the committed reports; and the two `make recon-packet` runs recorded in `docs/verification_log.md` |
+| the packet is regenerated bit-identically from the manifest | `tests/repro/test_wp12_packet.py` — build twice in-process, byte-identical; the committed artifact re-derived from the committed reports; and the two `make recon-packet` runs recorded in `docs/verification_log.md`. In a checkout WITHOUT `data/` the test never skips: the two presence-dependent blocks (`comparison` and `triage`) are excluded from the byte comparison and asserted to be the honest refusal state (`not_computable`, null flags, no alerts), while the data-full path compares every byte |
 | two conventions labelled separately | `tests/unit/recon/test_compare_conventions.py` — different levels, invariant ratio, mixed-denominator mutation differs; `tests/unit/recon/test_packet.py` asserts both labelled panels per factor |
 | triage flags | `tests/unit/recon/test_compare_triage.py` — the boundary readings (0.7 / 0.5 / 2.0 not flagged, −0.7 / 0.4999 / 2.0004 flagged) and `is_acceptance_gate: false` |
 | (brief) missing months preserved | `test_compare_alignment.py` and `test_packet.py` |
 | the benchmark bridge: presence-conditional comparison (section 9.1) | `tests/unit/recon/test_benchmarks.py` — the loader on real-shaped synthetic ZIPs (French percent, sentinel statement, annual block and Copyright footer; JKP decimal `ret`, month-end dates), percent→decimal exactly once with the percent series and its decimal twin identical through the fixture-pinned metrics, absent vs present-but-unreadable never merged, ambiguity and manifest-digest refusals; `test_packet.py` — absent refuses with the searched paths, unreadable refuses `BENCHMARK_READ_FAILED`, loaded computes every member and each member equals the pinned `compare` function on the packet's own pairs, the benchmark is sliced to our defined months with every skip recorded, the triage flags are per series |
+| the net panel: the [G p.12] separate NET panel mirrors the re-accepted account report (section 9.2) | `test_packet.py` — `net_panel.accounts` equals the committed report's rows exactly (36/36 complete, per-segment return/drawdown/Sharpe/session facts, `continuity.agrees`, the sample decimals), the availability join counts (36/36 complete runs; 188/48 factor-month plan rows), all three recovery variants side by side with `is_headline` false and the U21 combination `withheld`, and no account-level Sharpe/drawdown/turnover key anywhere; a constructed all-`unavailable` report still refuses `ACCOUNT_PATH_UNAVAILABLE` with the raise code read from that report |
 
 Also covered: the rolling window and the 35 `no_point` records (`test_compare_rolling.py`), the
 bootstrap enumeration and the fixed-seed run (`test_compare_bootstrap.py`), and the packet's claims
 and refusals (`test_packet.py`); the bridge's loader and presence-conditional cases
-(`test_benchmarks.py`, `test_packet.py`). 133 tests across the six unit files plus the four
+(`test_benchmarks.py`, `test_packet.py`). 130 tests across the ten unit files plus the twelve
 reprodu tests.
 
 Also: `make oracles` gains the wp12 manifest check and `verify_oracle.py` (house pattern, D46);

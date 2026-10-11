@@ -152,9 +152,15 @@ def benchmarked() -> dict[str, Any]:
 
 
 def test_the_packet_is_the_reconciliation_report_not_an_alpha_claim(built: dict[str, Any]) -> None:
-    """No key claims alpha, and no headline is selected among the D55 scenarios."""
+    """No key claims alpha; no headline is selected and no account-level statistic is combined.
+
+    The net panel republishes the account report, so a ``sharpe`` node exists only INSIDE a
+    published segment, where it is a [G p.20] fact of that segment: the account level carries the
+    arithmetic facts of the continuous ledger only, never a combined Sharpe, drawdown or turnover
+    (U21 withheld, D73).
+    """
     text = json.dumps(built)
-    for forbidden in ('"alpha": "', "alpha_claim", "sharpe", "headline_best"):
+    for forbidden in ('"alpha": "', "alpha_claim", "headline_best"):
         assert forbidden not in text
     assert built["schema"] == pk.SCHEMA == "wp12_reconciliation_packet_v1"
     assert "not a claim of equity alpha" in built["scope"]
@@ -162,6 +168,17 @@ def test_the_packet_is_the_reconciliation_report_not_an_alpha_claim(built: dict[
     for panel in built["panels"].values():
         for convention in panel.values():
             assert convention["no_headline_selected"] is True
+    net = built["net_panel"]
+    assert net["no_headline_selected"] is True
+    assert net["combination"]["status"] == "withheld"
+    assert net["combination"]["unresolved"] == "U21"
+    for row in net["accounts"]:
+        identity = (row["factor"], row["portfolio_label"], row["cost_scenario"]["key"])
+        for combined in ("sharpe", "maximum_drawdown", "turnover"):
+            assert combined not in row["account"], (identity, combined)
+        for segment in row["segments"]:
+            assert "sharpe" in segment
+            assert "maximum_drawdown" in segment
 
 
 def test_both_conventions_are_labelled_separately_in_every_panel(built: dict[str, Any]) -> None:
@@ -291,12 +308,126 @@ def test_the_review_months_are_attributed_in_the_fixed_order(built: dict[str, An
     assert "NOT the benchmark-disagreement ranking" in review["basis"]
 
 
-def test_the_net_panel_is_refused_with_the_recorded_account_raise(built: dict[str, Any]) -> None:
-    """Phase 2b publishes no return number: the net panel is refused, never a fabricated value."""
+def test_the_net_panel_mirrors_the_complete_phase_2b_account_report(built: dict[str, Any]) -> None:
+    """[G p.12]: the net panel is the ACCOUNT path, mirrored row by row, per segment, no headline.
+
+    The committed report (D131) publishes 36/36 accounts complete with their per-segment [G p.20]
+    packets and the arithmetic facts of the continuous ledger. The panel republishes exactly those
+    rows; this test proves the mirror is exact, the availability join counts, the D55/D76
+    discipline (three recovery variants side by side, ``is_headline`` false everywhere, nothing
+    selected) and a sample of the per-segment values, read from the report's own decimals.
+    """
     net = built["net_panel"]
+    report = _read(ACCOUNT)
+    assert net["status"] == "computed"
+    assert net["summary"] == report["summary"]
+    assert net["accounts"] == report["accounts"], "mirror the report, never curate it"
+    assert net["summary"]["runs"] == net["summary"]["complete_runs"] == 36
+    assert net["summary"]["unavailable_runs"] == 0
+    assert net["summary"]["engine_raises"]["total"] == 0
+    assert net["availability"]["account_runs"] == {"rows": 36, "complete": 36, "unavailable": 0}
+    assert net["availability"]["factor_months"]["rows"] == 236
+    assert net["availability"]["factor_months"]["available"] == 188
+    assert net["availability"]["factor_months"]["unavailable"] == 48
+    assert net["availability"]["factor_months"]["by_factor"] == {
+        "lowvol": {"available": 94, "unavailable": 24},
+        "momentum": {"available": 94, "unavailable": 24},
+    }
+    groups: dict[tuple[str, str, str], list[str]] = {}
+    for row in net["accounts"]:
+        assert row["status"] == "complete"
+        assert row["recovery_variant"]["is_headline"] is False
+        groups.setdefault(
+            (row["factor"], row["portfolio_label"], row["cost_scenario"]["key"]), []
+        ).append(row["recovery_variant"]["fraction"])
+    assert len(groups) == 12, "2 factors x 2 portfolio labels x 3 cost scenarios"
+    for key, fractions in groups.items():
+        assert sorted(fractions, key=Fraction, reverse=True) == ["1", "7/10", "0"], key
+    sample = next(
+        row
+        for row in net["accounts"]
+        if (
+            row["factor"],
+            row["portfolio_label"],
+            row["cost_scenario"]["key"],
+            row["recovery_variant"]["fraction"],
+        )
+        == ("momentum", "ECONOMIC_FACTOR_SPREAD", "1x", "1")
+    )
+    flat, labelled = sample["segments"]
+    assert flat["tag"] == "FLAT_UNAVAILABLE"
+    assert flat["closed_at_open_of_session"] == "2021-12-01"
+    assert labelled["tag"] == "ECONOMIC_FACTOR_SPREAD"
+    assert labelled["return"]["decimal"] == "0.4912972101464685137319212735"
+    assert labelled["close_sessions"] == 972
+    assert labelled["maximum_drawdown"]["amount_usd"]["decimal"] == "347438.1228576400737450776135"
+    assert labelled["sharpe"]["annualised"]["decimal"] == "0.5821784994077674244391847"
+    assert labelled["daily"]["worst_day"]["decimal"] == "-0.07082323442977289948366197667"
+    assert sample["account"]["final_equity"]["decimal"] == "1491297.210146468513731921273"
+    assert sample["account"]["continuity"]["agrees"] is True
+    assert (
+        sample["account"]["continuity"]["account_return_from_equities"]
+        == sample["account"]["continuity"]["account_return_from_segment_chain"]
+        == labelled["return"]
+    )
+    # the availability join is status-driven: every account run is complete, so the attribution's
+    # data-availability step abstains and the review months are claimed by their terminal exposure.
+    assert {item["dominant_cause"] for item in built["review_months"]["months"]} == {
+        "CORPORATE_ACTION_OR_TERMINAL_RETURN"
+    }
+
+
+def test_the_net_panel_refuses_when_no_account_run_is_complete() -> None:
+    """The recorded all-unavailable state: the refusal speaks, with the raise, never an empty panel.
+
+    The constructed report keeps the D114-era semantics (every row ``unavailable`` with its
+    recorded raise): the panel must refuse with ``ACCOUNT_PATH_UNAVAILABLE`` and name the raise
+    code from the data, exactly as it did before the re-acceptance — and never publish an empty
+    net panel.
+    """
+    report = _read(ACCOUNT)
+    report["summary"] = {
+        **report["summary"],
+        "complete_runs": 0,
+        "unavailable_runs": report["summary"]["runs"],
+        "engine_raises": {
+            "total": report["summary"]["runs"],
+            "by_code": {"U23_CORPORATE_ACTION_IN_FLAT_SEGMENT": report["summary"]["runs"]},
+            "recorded_not_swallowed": True,
+            "policy": report["summary"]["engine_raises"]["policy"],
+        },
+    }
+    report["accounts"] = [
+        {
+            **row,
+            "status": "unavailable",
+            "segments": [],
+            "engine_raises": [{"code": "U23_CORPORATE_ACTION_IN_FLAT_SEGMENT"}],
+        }
+        for row in report["accounts"]
+    ]
+    packet = pk.build_packet(
+        _read(PERFORMANCE),
+        report,
+        spec=load_frozen_calibration_spec(REPO_ROOT / "specs" / "calibration_spec.yaml"),
+        accounting=_read(ACCOUNTING),
+        header={"code_commit": "test", "run_kind": "test"},
+    )
+    net = packet["net_panel"]
     assert net["status"] == "not_computable"
     assert net["code"] == pk.ACCOUNT_PATH_UNAVAILABLE
+    assert "none of the 36 phase-2b account runs is complete" in net["derivation"]
     assert "U23_CORPORATE_ACTION_IN_FLAT_SEGMENT" in net["derivation"]
+    assert "never swallowed" in net["derivation"]
+    # the status-driven join in action: with no complete run the attribution's step 1 claims the
+    # months the complete report claims at the terminal-return step.
+    assert {item["dominant_cause"] for item in packet["review_months"]["months"]} == {
+        "DATA_AVAILABILITY"
+    }
+    assert all(
+        item["steps"][0]["evidence"].get("account_run_status") == "unavailable"
+        for item in packet["review_months"]["months"]
+    )
 
 
 def test_the_definition_table_reads_the_frozen_spec(built: dict[str, Any]) -> None:

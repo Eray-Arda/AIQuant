@@ -14,6 +14,12 @@ Jaccard overlap) of numbers the reports already published, or a frozen bootstrap
 The packet is organised as labelled panels so that no number is ambiguous:
 
 * ``panels[factor][convention]`` — both [G p.9] conventions, always labelled separately (FR12);
+* ``net_panel`` — the [G p.12] NET side ("show net results in a separate panel"): the phase-2b
+  equity ACCOUNT path mirrored row by row, per-segment [G p.20] facts and the arithmetic facts of
+  the continuous ledger only. No account-level Sharpe, drawdown or turnover is combined (U21
+  withheld, D73); every cost scenario and every D55 recovery variant is published side by side and
+  no headline selects one (D55/D76); a report whose runs are all unavailable is refused, never
+  filled (D74/D77);
 * ``u_r8_terminal_exposure`` — the three D55 recovery scenarios side by side, no headline;
 * ``comparison`` — the [G p.12] candidate-versus-benchmark block (scatter, rolling correlation,
   ratios, regression with its bootstrap CI, cumulative spread difference, constituent overlap, the
@@ -34,6 +40,7 @@ byte-identical files and the CLI prints their SHA-256. Nothing here is an alpha 
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import sys
@@ -82,7 +89,8 @@ SCHEMA: Final = "wp12_reconciliation_packet_v1"
 
 SCOPE: Final = (
     "the equity reconciliation packet (Gate A3, [G p.12]): the definition table, the two labelled "
-    "[G p.9] portfolio conventions, the common-date alignment with every skipped month recorded, "
+    "[G p.9] portfolio conventions, the separate net panel of the phase-2b equity account path "
+    "(per segment, no combination), the common-date alignment with every skipped month recorded, "
     "the U-R8 side-by-side D55 recovery scenarios, the fixed-order attribution of the largest "
     "result-driven outliers, and the preregistered triage alerts. This is a reconciliation report, "
     "not a claim of equity alpha [G p.12]."
@@ -115,7 +123,10 @@ COMPARISON_MEMBERS: Final[tuple[str, ...]] = (
     "top10_disagreement_months",
 )
 
-LIMITATIONS: Final[tuple[str, ...]] = (
+#: The static limitations; the net-panel entry between :data:`LIMITATIONS_HEAD` and
+#: :data:`LIMITATIONS_TAIL` is built from the committed account report by
+#: :func:`_net_panel_limitation`, so it describes the actual run statuses and can never go stale.
+LIMITATIONS_HEAD: Final[tuple[str, ...]] = (
     "This is the reconciliation report [G p.12], not a claim of equity alpha ([G p.12]: the "
     "deliverable is a reconciliation report). No headline is selected among the three D55 recovery "
     "scenarios (D117 (b), D55, D76).",
@@ -130,9 +141,8 @@ LIMITATIONS: Final[tuple[str, ...]] = (
     "digest for every fraction longer than 200 characters: the derived statistics inherit exactly "
     "that rounding. The exact fractions live in the gitignored detail parquet "
     "(data/reports/runner/performance_detail.parquet), which is not available in this worktree.",
-    "The phase-2b ACCOUNT path (the [G p.12] net panel) publishes no return number at all in this "
-    "run: all 36 accounts are 'unavailable' because the first execution raises "
-    "U23_CORPORATE_ACTION_IN_FLAT_SEGMENT, which is recorded and never swallowed (D74, D77).",
+)
+LIMITATIONS_TAIL: Final[tuple[str, ...]] = (
     "The accounting factors (value, profitability, investment) appear in the definition table as "
     "diagnostic rows only: they carry the label 'fundamental-panel evidence LIMITED' (E1), they "
     "are excluded from any PIT claim, and Value is UNRESOLVED (E3) with the WP11 refusal wording. "
@@ -307,6 +317,52 @@ def _account_raises(account: Mapping[str, Any]) -> Mapping[tuple[str, str], tupl
             if code not in codes:
                 codes.append(code)
     return {key: tuple(sorted(codes)) for key, codes in out.items()}
+
+
+def _account_rows(
+    account: Mapping[str, Any],
+) -> Mapping[tuple[str, str], tuple[Mapping[str, Any], ...]]:
+    """The phase-2b account rows per ``(factor, portfolio_label)``, in the report's own order.
+
+    One row per factor, portfolio label, D49 cost scenario (1x/2x/3x) and D55 recovery variant
+    (1, 7/10, 0); the rows carry the run's own ``status`` and the recorded raises (D74/D77).
+    """
+    out: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    for row in account.get("accounts") or ():
+        out.setdefault((str(row["factor"]), str(row["portfolio_label"])), []).append(row)
+    return {key: tuple(rows) for key, rows in out.items()}
+
+
+def _account_run_status(rows: Sequence[Mapping[str, Any]]) -> str | None:
+    """The account path's own run status for one ``(factor, portfolio_label)``.
+
+    Read from the published account rows, never assumed: ``complete`` when every published row is
+    complete, ``unavailable`` when every row is unavailable, ``mixed`` when the report publishes
+    both, and ``None`` when the report carries no row for the pair (itself evidence).
+    """
+    if not rows:
+        return None
+    statuses = {str(row.get("status")) for row in rows}
+    if statuses == {"complete"}:
+        return "complete"
+    if statuses == {"unavailable"}:
+        return "unavailable"
+    return "mixed"
+
+
+def _account_status_index(account: Mapping[str, Any]) -> Mapping[tuple[str, str], str]:
+    """The run status of the account path per ``(factor, portfolio_label)`` (D74/D77, D131).
+
+    This is the availability the packet joins: a factor-month's account path is available only if
+    the account rows that publish it are complete. The report's own month rows stay the source of
+    the per-month plan facts (segment tag, execution session, details).
+    """
+    out: dict[tuple[str, str], str] = {}
+    for key, rows in _account_rows(account).items():
+        status = _account_run_status(rows)
+        if status is not None:
+            out[key] = status
+    return out
 
 
 def _account_label(convention: str) -> str:
@@ -634,6 +690,142 @@ def _u_r8_block(months: Sequence[FactorMonth]) -> dict[str, Any]:
     return out
 
 
+def _net_panel_block(account: Mapping[str, Any]) -> dict[str, Any]:
+    """The [G p.12] net panel: the phase-2b ACCOUNT path mirrored row by row (U21, D55/D76).
+
+    [G p.12]: "Use gross portfolios for methodology comparisons and show net results in a separate
+    panel." This block IS that separate panel, and it is a faithful mirror of the committed
+    phase-2b report: every account row as the report publishes it, carrying the per-segment
+    [G p.20] statistics and the arithmetic facts of the continuous ledger, and nothing combined at
+    the account level (U21 withheld, D73, D117 (a)). Every D49 cost scenario (1x/2x/3x) and every
+    D55 recovery variant (1, 7/10, 0) is published side by side with its ``is_headline`` flag (all
+    false) and no headline is selected (D55/D76, D117 (b)). A report whose runs are ALL unavailable
+    is refused with :data:`ACCOUNT_PATH_UNAVAILABLE` and its recorded raises, never filled.
+    """
+    rows = tuple(account.get("accounts") or ())
+    month_rows = tuple(account.get("months") or ())
+    summary = copy.deepcopy(dict(account.get("summary") or {}))
+    complete_rows = tuple(row for row in rows if str(row.get("status")) == "complete")
+    if not rows:
+        return _refusal(
+            ACCOUNT_PATH_UNAVAILABLE,
+            "the committed phase-2b account report carries no account row at all, so the [G p.12] "
+            "net panel has nothing to mirror; a missing account path is refused, never filled",
+        )
+    if not complete_rows:
+        raises = summary.get("engine_raises") or {}
+        codes = sorted((raises.get("by_code") or {}).keys())
+        unavailable = len(rows) - len(complete_rows)
+        return _refusal(
+            ACCOUNT_PATH_UNAVAILABLE,
+            f"none of the {len(rows)} phase-2b account runs is complete ({unavailable} "
+            f"unavailable; recorded raise code(s): "
+            f"{', '.join(codes) if codes else 'none published'}), so no net number exists to "
+            "publish; every recorded raise is reported with its affected names and never "
+            "swallowed (D74, D77)",
+        )
+    available_months = sum(1 for row in month_rows if bool(row.get("available")))
+    by_factor: dict[str, dict[str, int]] = {}
+    for row in month_rows:
+        counts = by_factor.setdefault(str(row.get("factor")), {"available": 0, "unavailable": 0})
+        counts["available" if row.get("available") else "unavailable"] += 1
+    paths = sorted({str(row.get("path")) for row in rows})
+    precisions = sorted({str(row.get("precision")) for row in rows})
+    return {
+        "status": "computed",
+        "panel": "net",
+        "basis": "[G p.12]: 'Use gross portfolios for methodology comparisons and show net "
+        "results in a separate panel.' This is that separate NET panel: the phase-2b equity "
+        "ACCOUNT path of one continuous segmented account per factor and portfolio label "
+        "(execution at the next session's open with costs; [G p.8], D69). The gross side of the "
+        "packet is the labelled panels and the comparison block.",
+        "source": {
+            "report": "reports/runner/account_performance.json",
+            "schema": account.get("schema"),
+            "scope": account.get("scope"),
+            "spec_status": account.get("spec_status"),
+            "spec_sha256": account.get("spec_sha256"),
+            "code_commit": (account.get("header") or {}).get("code_commit"),
+            "path": paths[0] if len(paths) == 1 else paths,
+            "precision": precisions[0] if len(precisions) == 1 else precisions,
+            "window": {
+                "first_session": account.get("export_first_date"),
+                "last_session": account.get("export_last_date"),
+                "decision_dates": len(account.get("decision_dates") or ()),
+                "month_rows": len(month_rows),
+            },
+        },
+        "summary": summary,
+        "no_headline_selected": True,
+        "headline_rule": "no headline value selects one of the recovery variants (D55/D76): every "
+        "account row carries recovery_variant.is_headline false and all three variants "
+        "(1, 7/10, 0) are published side by side, as elsewhere in this packet (D117 (b))",
+        "selection_rule": "nothing is selected: the published rows are the full cross of the "
+        "factor, the portfolio label, the three D49 cost scenarios (1x/2x/3x) and the three D55 "
+        "recovery variants (1, 7/10, 0); every row is labelled and none is treated as a headline",
+        "combination": copy.deepcopy(dict(account.get("segment_combination") or {})),
+        "availability": {
+            "basis": "a factor-month's ACCOUNT-PATH availability is read from the account rows' "
+            "own status (an unavailable run carries its recorded raise, D74/D77; never a "
+            "plan-level assumption), while the report's plan rows (factor, portfolio_label, "
+            "decision_date) are scenario-independent, so the join never selects a cost scenario "
+            "or a recovery variant",
+            "account_runs": {
+                "rows": len(rows),
+                "complete": len(complete_rows),
+                "unavailable": len(rows) - len(complete_rows),
+            },
+            "factor_months": {
+                "rows": len(month_rows),
+                "available": available_months,
+                "unavailable": len(month_rows) - available_months,
+                "plan_flag_note": "the plan rows' own 'available' flag: a withheld rebalance (a "
+                "flat/unlabelled segment or a below-minimum universe, D69/U19), never an engine "
+                "failure and never a missing value",
+                "by_factor": by_factor,
+            },
+        },
+        "accounts": [copy.deepcopy(dict(row)) for row in rows],
+    }
+
+
+def _net_panel_limitation(account: Mapping[str, Any]) -> str:
+    """The net-panel limitation of the report actually read: condition-based, never hardcoded."""
+    summary = account.get("summary") or {}
+    runs = int(summary.get("runs") or 0)
+    complete = int(summary.get("complete_runs") or 0)
+    unavailable = int(summary.get("unavailable_runs") or 0)
+    raises = summary.get("engine_raises") or {}
+    if runs == 0:
+        return (
+            "The committed phase-2b account report publishes no run at all: the [G p.12] net panel "
+            "is refused with ACCOUNT_PATH_UNAVAILABLE rather than filled."
+        )
+    text = (
+        f"The [G p.12] net panel is the phase-2b ACCOUNT path: {complete} of {runs} account runs "
+        "are complete"
+    )
+    if unavailable:
+        codes = ", ".join(
+            f"{code} x{count}" for code, count in sorted((raises.get("by_code") or {}).items())
+        )
+        text += (
+            f" and {unavailable} are unavailable; the recorded raise(s) "
+            f"({codes or 'none published'}) are reported with the affected names and never "
+            "swallowed (D74, D77), and an affected month is unavailable rather than filled"
+        )
+    else:
+        text += " and no run is unavailable"
+    text += (
+        f" ({int(raises.get('total') or 0)} recorded engine raise(s)); every account publishes its "
+        "statistics per segment and only the arithmetic facts of the continuous ledger at the "
+        "account level, so no account-level Sharpe, drawdown or turnover is combined (U21 "
+        "withheld, D73, D117 (a)) and no headline selects one of the three D55 recovery variants "
+        "(D55, D76)."
+    )
+    return text
+
+
 def _alignment_block(
     points: Sequence[TrackPoint],
     months: Sequence[FactorMonth],
@@ -695,12 +887,21 @@ def _evidence(
     record: FactorMonth,
     account_index: Mapping[tuple[str, str, str], Mapping[str, Any]],
     raises_index: Mapping[tuple[str, str], tuple[str, ...]],
+    status_index: Mapping[tuple[str, str], str],
 ) -> MonthEvidence:
-    """Join the published phase-2a and phase-2b rows of one factor-month into the raw evidence."""
+    """Join the published phase-2a and phase-2b rows of one factor-month into the raw evidence.
+
+    The account path's availability comes from the account rows' own ``status`` (D74/D77, D131),
+    never from a plan-level assumption: a run that is not complete makes its factor-month's account
+    side unavailable, with the recorded raise codes as evidence. The report's month row still
+    supplies the per-month plan facts (segment tag, execution session, reason details).
+    """
     account = account_index.get(
         (record.factor, compare.CONVENTION_ECONOMIC_FACTOR_SPREAD, record.decision_date)
     )
-    account_codes = raises_index.get((record.factor, compare.CONVENTION_ECONOMIC_FACTOR_SPREAD), ())
+    account_key = (record.factor, compare.CONVENTION_ECONOMIC_FACTOR_SPREAD)
+    account_status = status_index.get(account_key)
+    account_codes = raises_index.get(account_key, ())
     spread = None
     tracks = _recovery_track_order(record.recovery)
     if len(tracks) >= 2:
@@ -721,8 +922,9 @@ def _evidence(
         holding_flag=record.holding_flag,
         recovery_spread=spread,
         recovery_fractions=tuple(tracks),
-        account_present=account is not None,
-        account_available=(None if account is None else bool(account.get("available"))),
+        account_present=(account is not None or account_status is not None),
+        account_available=(None if account_status is None else account_status == "complete"),
+        account_run_status=account_status,
         account_reason_code=(None if account is None else account.get("reason_code")),
         account_details=(() if account is None else tuple(account.get("details") or ())),
         account_segment_tag=(None if account is None else account.get("segment_tag")),
@@ -1281,6 +1483,7 @@ def build_packet(
     months = factor_months(performance)
     account_index = _account_index(account)
     raises_index = _account_raises(account)
+    status_index = _account_status_index(account)
     loads = dict(benchmarks) if benchmarks is not None else _default_benchmark_loads()
     spec_tree = spec.tree
     factors = sorted({record.factor for record in months})
@@ -1300,7 +1503,7 @@ def build_packet(
         }
         alignments[factor] = _alignment_block(factor_points, factor_records, account_index)
 
-    evidences = [_evidence(record, account_index, raises_index) for record in months]
+    evidences = [_evidence(record, account_index, raises_index, status_index) for record in months]
     review = rank_review_months(evidences, count=review_count)
     attributions = attribute_months(review)
     comparison, triage = _comparison_block(loads, points)
@@ -1363,13 +1566,7 @@ def build_packet(
         },
         "alignment": alignments,
         "panels": panels,
-        "net_panel": _refusal(
-            ACCOUNT_PATH_UNAVAILABLE,
-            "the [G p.12] net panel is the phase-2b ACCOUNT path; every one of its 36 accounts is "
-            "unavailable because the first execution raises U23_CORPORATE_ACTION_IN_FLAT_SEGMENT, "
-            "recorded with its affected names and never swallowed (D74, D77); the account rows "
-            "carry no return number, so no net value is published",
-        ),
+        "net_panel": _net_panel_block(account),
         "u_r8_terminal_exposure": _u_r8_block(months),
         "comparison": comparison,
         "review_months": {
@@ -1403,7 +1600,11 @@ def build_packet(
         },
         "matched_input_diagnostic": _diagnostic_json(),
         "triage": triage,
-        "limitations": list(LIMITATIONS),
+        "limitations": [
+            *LIMITATIONS_HEAD,
+            _net_panel_limitation(account),
+            *LIMITATIONS_TAIL,
+        ],
     }
 
 
@@ -1514,6 +1715,71 @@ def _md_comparison_table(comparison: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+def _md_net_panel(net: Mapping[str, Any]) -> list[str]:
+    """The net-panel section: every account row and every segment, nothing combined (U21)."""
+    lines = [
+        "",
+        "## Net panel ([G p.12]) — the phase-2b equity account path (per segment; U21)",
+        "",
+        f"- status: `{net['status']}`",
+    ]
+    if net.get("status") != "computed":
+        lines.append(f"- refusal: `{net.get('code')}` — {net.get('derivation')}")
+        return lines
+    summary = net["summary"]
+    availability = net["availability"]
+    raises = summary.get("engine_raises") or {}
+    lines += [
+        f"- runs: {summary.get('complete_runs')}/{summary.get('runs')} complete, "
+        f"{summary.get('unavailable_runs')} unavailable, {raises.get('total')} recorded engine "
+        "raise(s); no headline selects one of the three D55 recovery variants (D55/D76)",
+        "- combination: withheld (U21) — every statistic is published per segment and the account "
+        "level carries only the arithmetic facts of the continuous ledger",
+        f"- account-path availability (the account rows' own status): "
+        f"{availability['account_runs']['complete']}/{availability['account_runs']['rows']} runs "
+        f"complete; report plan rows: {availability['factor_months']['available']} available / "
+        f"{availability['factor_months']['unavailable']} withheld of "
+        f"{availability['factor_months']['rows']} (a withheld rebalance is a flat/unlabelled or "
+        "below-minimum month, never an engine failure)",
+        "",
+        "| factor | label | cost | recovery | headline | status | final equity | account return "
+        "| segments |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for row in net["accounts"]:
+        account = row.get("account") or {}
+        continuity = account.get("continuity") or {}
+        lines.append(
+            f"| {row['factor']} | {row['portfolio_label']} | {row['cost_scenario']['key']} "
+            f"| {row['recovery_variant']['fraction']} "
+            f"| {'yes' if row['recovery_variant'].get('is_headline') else 'no'} | {row['status']} "
+            f"| {_md_number(account.get('final_equity'))} "
+            f"| {_md_number(continuity.get('account_return_from_equities'))} "
+            f"| {len(row.get('segments') or ())} |"
+        )
+    lines += [
+        "",
+        "| factor | label | cost | recovery | segment | tag | return | max drawdown | Sharpe | "
+        "worst day | close sessions |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for row in net["accounts"]:
+        for segment in row.get("segments") or ():
+            drawdown = segment.get("maximum_drawdown") or {}
+            daily = segment.get("daily") or {}
+            sharpe = segment.get("sharpe") or {}
+            lines.append(
+                f"| {row['factor']} | {row['portfolio_label']} | {row['cost_scenario']['key']} "
+                f"| {row['recovery_variant']['fraction']} | {segment['segment_id']} "
+                f"| {segment['tag']} | {_md_number(segment.get('return'))} "
+                f"| {_md_number(drawdown.get('amount_usd'))} "
+                f"| {_md_number(sharpe.get('annualised'))} "
+                f"| {_md_number(daily.get('worst_day'))} "
+                f"| {segment.get('close_sessions')} |"
+            )
+    return lines
+
+
 def render_markdown(packet: Mapping[str, Any]) -> str:
     """Human-readable form of the packet (the same content, no extra numbers)."""
     lines = [
@@ -1569,6 +1835,7 @@ def render_markdown(packet: Mapping[str, Any]) -> str:
                     f"{_md_number(block['mean'])} | {_md_number(block['sample_sd'])} | "
                     f"{_md_number(block['cumulative_arithmetic_sum'])} |"
                 )
+    lines += _md_net_panel(packet["net_panel"])
     alignment = packet["alignment"]
     lines += ["", "## Alignment (overlapping months only; missing preserved, never filled)", ""]
     for factor in sorted(alignment):
