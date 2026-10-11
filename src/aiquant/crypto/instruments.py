@@ -764,7 +764,6 @@ class InstrumentRecord:
                 self.metadata_confidence.current_spec_applied_to_history
             ),
             "derived_spec_defaults": self.metadata_confidence.derived_spec_defaults,
-            "derived_spec_note": self.metadata_confidence.derived_spec_note,
         }
 
 
