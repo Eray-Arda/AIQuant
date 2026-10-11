@@ -13,17 +13,18 @@ point-in-time or ledger tests to preserve an arbitrary calendar milestone").
 Artefacts written by :func:`main` (``make crypto-audit``):
 
 * ``reports/pb2/universe.json`` and ``reports/pb2/universe.md`` - the committed aggregates, kept
-  SMALL: per decision the counts, the eligible set as ids in PD5 lagged-rank order, the benchmark
-  state, the bias-diagnostic counts, the PD14 total with the not-computable counts, the turnover
-  and the PD22/PD17 rows; the static prose lives once in the header. The per-instrument detail goes
-  to the gitignored membership log (above). Measured at the real scale (1,050 instruments) the
-  per-decision block is ~2.4 KB (bound: 4 KB in the tests), so a 2,376-decision report is single-
-  digit MB rather than the 276 MB full-detail shape the first real run produced. They contain no
+  SMALL: per decision the counts, the membership size and its lagged-rank-band histogram, the
+  benchmark state, the bias-diagnostic counts, the PD14 total with the not-computable counts, the
+  turnover and the PD22/PD17 rows; the static prose lives once in a top-level ``definitions`` block.
+  The per-instrument detail (the eligible ids with their ranks among it) goes to the gitignored
+  membership log (above). Measured at the real scale the per-decision block is ~2.2 KB, so the
+  projected 2,376-decision report is 7,269,092 B rather than the 276 MB full-detail shape the first
+  real run produced - under the repo-hygiene 10 MiB data budget. They contain no
   wall-clock value and no random input, so two runs on the same registry and specs are
   byte-identical (the CLI prints both SHA-256 values). ``reports/pb2/universe_runtime.json`` holds
   the measured timings of the run and the [G p.33] extrapolation: a MEASUREMENT, deliberately kept
   out of the deterministic pair (the same split PB1 uses for its ``entries`` hash).
-* ``data/reports/pb2/membership_log.jsonl`` (gitignored detail): the per-decision membership log
+* ``data/reports/pb2/membership_log.jsonl.gz`` (gitignored detail): the per-decision membership log
   ([G p.7] ``universe_member`` rows), one row per screened instrument, its SHA-256 recorded in the
   committed report so a later audit can verify the detail against the aggregates.
 
@@ -62,6 +63,7 @@ from aiquant.crypto.eligibility import (
     day_is_available,
 )
 from aiquant.crypto.instruments import (
+    DERIVED_SPECS_BASIS,
     ArchiveFamily,
     InstrumentError,
     MetadataSource,
@@ -438,8 +440,6 @@ def _turnover_json(turnover: Turnover | None) -> dict[str, Any] | None:
     if turnover is None:
         return None
     return {
-        "from_decision": turnover.from_decision.isoformat(),
-        "to_decision": turnover.to_decision.isoformat(),
         "rank_turnover": _fraction_text(turnover.rank_turnover),
         "symmetric_difference_size": len(turnover.symmetric_difference),
         "union_size": turnover.union_size,
@@ -466,13 +466,13 @@ def _stop_json(stop: EntryStop) -> dict[str, Any]:
 def _decision_json(ledger: DecisionLedger, survivor_ids: frozenset[str]) -> dict[str, Any]:
     """The SUMMARY row of one decision (the committed artefact stays small).
 
-    The per-instrument per-decision detail (the excluded-notional contributors with their medians,
-    the order-sensitive ids and the per-instrument membership evidence) lives in the gitignored
-    membership log (``data/reports/pb2/membership_log.jsonl.gz``, referenced by path, SHA-256 and
-    row count in the report header). The summary keeps the counts, the eligible set in PD5
-    lagged-rank order (``membership``: the auditor's "why was this instrument tradable on this
-    date" row, position = rank), the benchmark state, the bias-diagnostic counts, the turnover,
-    the PD14 total with the not-computable counts and the PD22 skips.
+    The per-instrument per-decision detail (the eligible ids in lagged-rank order, the
+    excluded-notional contributors with their medians, the order-sensitive ids and the
+    per-instrument membership evidence) lives in the gitignored membership log
+    (``data/reports/pb2/membership_log.jsonl.gz``, referenced by path, SHA-256 and row count in the
+    report header). The summary keeps the counts, the membership size and its rank-band histogram
+    (``membership_count``/``membership_by_rank_band``), the benchmark state, the bias-diagnostic
+    counts, the turnover, the PD14 total with the not-computable counts and the PD22 skips.
     """
     survivors = sorted(
         instrument_id for instrument_id in ledger.eligible_ids if instrument_id in survivor_ids
@@ -481,7 +481,9 @@ def _decision_json(ledger: DecisionLedger, survivor_ids: frozenset[str]) -> dict
     missing_ranks = [iid for iid in ledger.eligible_ids if iid not in by_rank]
     if missing_ranks:
         raise InstrumentError(f"an eligible instrument is not ranked: {missing_ranks[:3]}")
-    ranked_ids = sorted(ledger.eligible_ids, key=lambda iid: by_rank[iid])
+    rank_bands = [0, 0, 0, 0, 0]  # 1-10, 11-20, 21-30, 31-40, 41-50
+    for iid in ledger.eligible_ids:
+        rank_bands[min((by_rank[iid] - 1) // 10, 4)] += 1
     return {
         "decision_time_utc": ledger.decision_utc.isoformat().replace("+00:00", "Z"),
         "decision_day": ledger.decision_day.isoformat(),
@@ -506,7 +508,8 @@ def _decision_json(ledger: DecisionLedger, survivor_ids: frozenset[str]) -> dict
             "status": ledger.benchmark_status,
             "reason": ledger.suspension_reason,
         },
-        "membership_ids_by_rank": ranked_ids,
+        "membership_count": len(ledger.eligible_ids),
+        "membership_by_rank_band": rank_bands,
         "excluded_notional": {
             "value_usd": _fraction_text(ledger.excluded_notional),
             "contributor_count": len(ledger.excluded_notional_contributions),
@@ -523,8 +526,6 @@ def _decision_json(ledger: DecisionLedger, survivor_ids: frozenset[str]) -> dict
         "pd22_warmup": {
             "trend_signal_skipped_ids": list(ledger.trend_signal_skipped_ids),
             "xsmom_signal_skipped_ids": list(ledger.xsmom_signal_skipped_ids),
-            "trend_warmup_closes": 91,
-            "xsmom_warmup_closes": 31,
         },
         "bias_diagnostic": {
             "survivor_eligible_count": len(survivors),
@@ -532,7 +533,6 @@ def _decision_json(ledger: DecisionLedger, survivor_ids: frozenset[str]) -> dict
             "delisted_with_archive_metadata_retained": len(
                 ledger.eligible_by_metadata_source.get(str(MetadataSource.ARCHIVE_DERIVED), ())
             ),
-            "label": "diagnostic_only",
         },
     }
 
@@ -629,11 +629,23 @@ def build_report(run: UniverseRun) -> dict[str, Any]:
             },
         },
         "definitions": {
-            "membership_ids_by_rank": (
-                "the eligible set as instrument ids in PD5 lagged-rank order (position = rank, "
-                "1-based); the per-instrument medians, observed-day counts, failing reasons, the "
-                "order-sensitive flag and the excluded-notional contributors are in the "
-                "membership log (header.dataset.membership_log)"
+            "membership": (
+                "membership_count is the size of the eligible set; membership_by_rank_band is its "
+                "histogram over the PD5 lagged-rank bands 1-10, 11-20, 21-30, 31-40, 41-50 (an "
+                "eligible instrument's band is its lagged rank). The ids themselves, with their "
+                "ranks, medians, observed-day counts, failing reasons, the order-sensitive flag "
+                "and the excluded-notional contributors, are in the membership log "
+                "(header.dataset.membership_log)"
+            ),
+            "turnover": (
+                "PD15 rank turnover between the previous decision of this file and this decision "
+                "(the first decision publishes none - the previous decision day is the preceding "
+                "row's decision_day); entered_ids/left_ids name the membership changes"
+            ),
+            "series": (
+                "the per-decision series (eligible counts, excluded notional, rank turnover, "
+                "suspension flags, entry stops) IS the sequence of per_decision rows; no duplicate "
+                "series block is published"
             ),
             "excluded_notional": (
                 "PD14 v2: sum over instruments failing the starter rule of their 30-day median "
@@ -651,6 +663,11 @@ def build_report(run: UniverseRun) -> dict[str, Any]:
                 "an eligible instrument whose signal window is incomplete is SKIPPED for that "
                 "decision, not ineligible; it stays in the eligible universe and in the benchmark "
                 "membership (PD22)"
+            ),
+            "archive_derived_specs": (
+                "every instrument row whose metadata_source is archive_derived carries "
+                "derived_spec_defaults=true and these conservative derived specifications: "
+                + DERIVED_SPECS_BASIS
             ),
         },
         "bias_diagnostic": {
@@ -687,32 +704,6 @@ def build_report(run: UniverseRun) -> dict[str, Any]:
             "survivor_basis": run.survivor_basis,
         },
         "per_decision": decisions,
-        "series": {
-            "eligible_counts": [
-                {"decision_day": ledger.decision_day.isoformat(), "eligible": ledger.eligible_count}
-                for ledger in ledgers
-            ],
-            "excluded_notional_usd": [
-                {
-                    "decision_day": ledger.decision_day.isoformat(),
-                    "value": _fraction_text(ledger.excluded_notional),
-                    "not_computable_count": ledger.not_computable.count,
-                }
-                for ledger in ledgers
-            ],
-            "rank_turnover": [
-                {
-                    "decision_day": ledger.decision_day.isoformat(),
-                    **(_turnover_json(ledger.turnover) or {}),
-                }
-                for ledger in ledgers
-                if ledger.turnover is not None
-            ],
-            "suspended_decisions": [
-                ledger.decision_day.isoformat() for ledger in ledgers if ledger.suspended
-            ],
-            "entry_stops": [_stop_json(stop) for ledger in ledgers for stop in ledger.entry_stops],
-        },
         "contract_family_counts": {
             "rule": (
                 "the venue contractType of each screened instrument (v2; spec "
@@ -1253,7 +1244,7 @@ def membership_log_rows(ledger: DecisionLedger) -> list[dict[str, Any]]:
     One row per screened instrument with eligibility, lagged rank, every failing reason, the
     not-computable flag/reason, the order-sensitive flag, the observed usable days and the 30-day
     median used by the PD14 excluded-notional series - i.e. everything the committed summary
-    drops.
+    drops, including the eligible set itself (``eligible`` + ``lagged_liquidity_rank``).
     """
     records = {record.instrument_id: record for record in ledger.records}
     rows: list[dict[str, Any]] = []

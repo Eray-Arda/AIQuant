@@ -39,8 +39,9 @@ In scope (plan PB2, [G p.14, 34]; Days 9-10 [G p.33]):
    book marked separately, and the PD9 `universe_member` row content (eligibility, lagged rank,
    exclusions, supporting information cutoff).
 3. `src/aiquant/crypto/universe_audit.py` + the `crypto-audit` CLI: `reports/pb2/universe.{json,md}`
-   (committed aggregates) and the gitignored detail (per-decision membership log, PD14/PD15 series,
-   per-instrument coverage), deterministic and byte-identical across two runs.
+   (committed aggregates) and the gitignored detail (the per-decision membership log: one row per
+   screened instrument with eligibility, lagged rank, observed days, the median and every failing
+   reason), deterministic and byte-identical across two runs.
 4. Offline tests: `tests/integration/test_pb2_fixtures.py` (every value of the hand fixtures driven
    through the production API) and `tests/unit/crypto/test_pb2_*.py` (every rejection path,
    invariance, two-run hash).
@@ -349,12 +350,15 @@ Stage semantics (all definitions over data strictly before the decision instant,
   archive manifests, exchangeInfo payload, registry), the measured dataset dates, the code commit,
   and the frozen parameters with their spec paths;
 - `per_decision`: for every decision: decision time, cutoff day, counts (screened, eligible,
-  excluded, pre-cut, cut, per-primary-reason breakdown, failing-reason incidence), eligible ids
-  (ascending) with their lagged rank and the supporting information cutoff - the **membership log**
-  answering "why was this exact instrument tradable on this exact date?" (the excluded instruments
-  are in the detail log; the report carries the per-reason counts);
-- `series`: eligible counts, excluded notional with the not-computable counts/series, rank turnover,
-  entrants/exits per consecutive decision, suspended flags, PD22 skips, PD17 stops;
+  excluded, pre-cut, cut, per-primary-reason breakdown, failing-reason incidence, the eligible split
+  by metadata source), the membership **count** and its histogram over the PD5 lagged-rank bands
+  1-10/11-20/21-30/31-40/41-50, the benchmark state, the bias-diagnostic counts, the PD14 total
+  with the not-computable counts, the PD15 turnover with entrants/exits, the PD17 stops and the PD22
+  skips. The per-instrument per-decision rows (eligible ids with their lagged rank and the
+  supporting information cutoff, the excluded instruments with their failing reasons) are the
+  gitignored **membership log**, which answers "why was this exact instrument tradable on this exact
+  date?"; the committed summary carries the counts. The per-decision rows ARE the series (eligible
+  counts, excluded notional, turnover, suspensions, stops) - no duplicate `series` block;
 - `bias_diagnostic`: per decision, the current-survivor eligible count (instruments whose
   exchangeInfo `status` is TRADING, i.e. alive at snapshot time) against the reconstructed eligible
   count, **labelled a diagnostic only**, with `headline_universe: reconstructed`, the explicit
@@ -370,24 +374,30 @@ Stage semantics (all definitions over data strictly before the decision instant,
   explicitly not a threshold;
 - `limitations`: the disclosed readings of section 8.
 
-**Size discipline (2026-10-11 follow-up).** The first real run produced a 276 MB
+**Size discipline (2026-10-11 follow-ups).** The first real run produced a 276 MB
 `universe.json` (2,376 decisions; GitHub rejects files over 100 MB), so the committed artefact is
-now a SUMMARY: per decision it keeps the counts (incl. the per-primary-reason breakdown, the
-failing-reason incidence, `order_sensitive_count` and the eligible split by metadata source), the
-eligible set as ids in PD5 lagged-rank order (`membership_ids_by_rank`; position = rank), the
-benchmark state, the bias-diagnostic counts, the PD14 total with the not-computable counts
-(`excluded_notional`: 125 B/decision), the turnover, the PD22 skips and the PD17 stops; the static
-prose lives once in a header `definitions` block. Measured on a 1,050-instrument world the
-per-decision block is 2,378 B (bound in the tests: 4,000 B), so the real report is ~8 MB instead
-of 276 MB - the residual is the per-decision membership ids (1.3 KB/decision), the instrument
-master (0.95 MB), the coverage rows (0.37 MB) and the PD14/PD15 series (0.97 MB).
+SUMMARY-first: the static prose lives once in a top-level `definitions` block; per decision the
+report keeps the counts (incl. the per-primary-reason breakdown, the failing-reason incidence,
+`order_sensitive_count` and the eligible split by metadata source), the membership count with its
+rank-band histogram, the benchmark state, the bias-diagnostic counts, the PD14 total with the
+not-computable counts, the turnover, the PD22 skips and the PD17 stops. The first split (276 MB ->
+**11,911,698 B = 11.36 MiB** committed, measured) still exceeded the `tests/unit/test_repo_hygiene.py`
+10 MiB data budget, so the per-decision eligible-id lists (`membership_ids_by_rank`) now live in the
+gitignored membership log too: re-serialising the committed real dataset with the current shape
+(the committed file round-trips byte-exactly through the CLI's encoder, so the projection is exact
+for unchanged inputs) gives **7,269,092 B = 6.93 MiB** for `universe.json`; `universe.md` is
+unchanged (it never carried the ids). Residual: the per-decision counts/not-computable/turnover
+blocks, the instrument master (0.95 MB) and the coverage rows (0.40 MB). The fixture-scale bound is
+asserted in `test_pb2_universe_audit_edges.py::test_summary_report_size_stays_small_at_real_scale`
+(per-decision block bound and membership-count/band consistency).
 
 The moved detail lives in the gitignored membership log
 (`--detail-dir`, default `data/reports/pb2/membership_log.jsonl.gz`; gzip with `mtime=0`, so the
 bytes are deterministic): one row per (decision, screened instrument) with eligibility, lagged
 rank, observed usable days, the 30-day median, every failing reason, the order-sensitive flag and
-the not-computable flag/reason - i.e. the excluded-notional contributors and the order-sensitive
-set are recoverable from it. The report header names the file, its SHA-256 and its row count
+the not-computable flag/reason - i.e. the eligible set in lagged-rank order (position = rank), the
+excluded-notional contributors and the order-sensitive set are all recoverable from it. The report
+header names the file, its SHA-256 and its row count
 (`header.dataset.membership_log`; the file NAME, not the `--detail-dir` path, so the committed
 pair stays byte-identical for any detail directory). Two runs on the same inputs produce byte-identical
 `universe.json`/`universe.md`; the CLI prints both SHA-256 values. The **measured timings** of the

@@ -327,7 +327,10 @@ def test_build_report_structure_and_rendering(tmp_path: Path) -> None:
     assert [d["decision_day"] for d in report["per_decision"]] == ["2024-01-31", "2024-02-01"]
     first = report["per_decision"][0]
     assert first["counts"]["eligible"] == 1
-    assert first["membership_ids_by_rank"] == ["binance_usdm:AAAUSDT"]  # position = rank
+    # the committed summary keeps the membership count and its rank-band histogram; the ids
+    # are in the gitignored membership log (header.dataset.membership_log)
+    assert first["membership_count"] == 1
+    assert first["membership_by_rank_band"] == [1, 0, 0, 0, 0]
     assert first["information_cutoff_day"] == "2024-01-30"
     assert first["excluded_notional"]["value_usd"] == "0"
     assert first["excluded_notional"]["contributor_count"] == 0
@@ -335,10 +338,9 @@ def test_build_report_structure_and_rendering(tmp_path: Path) -> None:
     assert first["bias_diagnostic"]["survivor_eligible_count"] == 1
     assert first["bias_diagnostic"]["reconstructed_eligible_count"] == 1
     assert report["coverage"][0]["klines_files"] == 3
-    assert report["series"]["eligible_counts"][1] == {
-        "decision_day": "2024-02-01",
-        "eligible": 1,
-    }
+    # the per-decision series IS the sequence of per_decision rows (no duplicate block)
+    assert "series" not in report
+    assert [d["counts"]["eligible"] for d in report["per_decision"]] == [1, 1]
     markdown = render_markdown(report)
     assert "# PB2 universe audit (Gate B1)" in markdown
     assert "## Per decision" in markdown
@@ -669,7 +671,8 @@ def test_cli_end_to_end_is_deterministic(tmp_path: Path) -> None:
     first = report["per_decision"][0]
     assert first["counts"]["instruments_screened"] == 2
     assert first["counts"]["eligible"] == 1
-    assert first["membership_ids_by_rank"] == ["binance_usdm:AAUSDT"]
+    assert first["membership_count"] == 1
+    assert first["membership_by_rank_band"] == [1, 0, 0, 0, 0]
     assert first["counts"]["by_primary_reason"] == {"below_median_daily_quote_volume": 1}
     assert first["excluded_notional"]["value_usd"] == "4800000"
     assert first["benchmark"]["status"] == "suspended"
