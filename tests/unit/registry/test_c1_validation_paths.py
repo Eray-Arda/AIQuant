@@ -326,9 +326,11 @@ def test_authorize_returns_the_decision_when_it_passes(tmp_path: Path) -> None:
     try:
         record_campaign(registry, campaign_id="C", code_commit=COMMIT)
         ledger = BudgetLedger(registry, "C", load_search_spec())
-        decision = ledger.authorize(HASH)
+        decision = ledger.authorize(HASH, code_commit=COMMIT)
         assert decision.allowed
         assert decision.projected == 1
+        assert ledger.authorized == 1
+        assert ledger.pending == 1
     finally:
         registry.close()
 
