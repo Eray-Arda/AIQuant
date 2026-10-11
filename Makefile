@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec nulls calibrate gate-c
 
 check: lint format-check typecheck oracles test
 
@@ -197,6 +197,25 @@ crypto-baselines:
 
 gate-b:
 	@echo "not implemented yet: PB6 (signed Gate B record and the LTW limitation note)"; exit 2
+
+# Phase 0C (plan_phase0c section 8). `search-spec` is real from C0a (C0 owns the spec): it
+# validates specs/search_spec.yaml with the aiquant.search.spec loader and prints the canonical
+# SHA-256, the status and the parameter/unresolved counts. A DRAFT_v1 file prints normally; the
+# campaign refusal lives in the loader and in the `--require-frozen` mode, which the later
+# `make calibrate` (C6) uses. Run it twice: the printed hash must not change.
+search-spec:
+	uv run python -m aiquant.search.spec_cli --spec specs/search_spec.yaml
+
+# The three 0C targets below are deliberate stubs (the acquire/gate-a pattern): they print what
+# will implement them, exit 2 and never fake success. Each becomes real in its work package.
+nulls:
+	@echo "not implemented yet: C5 (null world generation and the structural-trap suite)"; exit 2
+
+calibrate:
+	@echo "not implemented yet: C6 (campaign runner; CALIBRATE_ARGS=--phase calibration|certification|power)"; exit 2
+
+gate-c:
+	@echo "not implemented yet: C6 (signed Gate C record into reports/gate_c per reports/gate_c/record_schema.json)"; exit 2
 
 # The targets below are deliberate stubs: they exit 2 and never fake success.
 acquire:

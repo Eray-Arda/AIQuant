@@ -1,0 +1,43 @@
+# `reports/gate_c/` — Gate C record contract (fixed by C0a; C6 fills it)
+
+This directory's layout and the record schema are fixed by C0a (`docs/plan_phase0c.md` C0,
+"`reports/gate_c/` layout and the record schema are fixed in C0 so C6 only fills them") so that C6
+only *fills* the record and never re-invents its shape. **No record exists yet** — C0a writes no
+Gate C number and no placeholder that could be mistaken for one (a failed or missing gate is
+reported, never faked; [G p.2, 34]).
+
+## Files (created by C6; none is written before the certification runs exist)
+
+| File | Content | Authority |
+|---|---|---|
+| `gate_c.json` | The machine-readable Gate C record, conforming to `record_schema.json` | [G p.2, 25, 34] |
+| `manifest.json` | The dependency-resolution manifest: spec path/status/`FROZEN_v1` hash, code commit, seed-manifest SHA-256, snapshot/release ids, `uv.lock` hash, calendar and schema-mapping versions | [G p.26] |
+| `gate_c.md` | The human record, with **every open exception on page one** and the appendix; the sign-off table | [G p.34] |
+| `evidence/` | Per-S-item evidence files (`S1`…`S33` of `docs/plan_phase0c.md` §6.0), referenced from `s_item_evidence` and from the human record | [G p.34] |
+
+## Non-negotiable content (checked by the C6 acceptance; plan §6 C6)
+
+1. Both gate rows with the [G p.34] decision texts — C1 "Block all real search." and C2 "Repair or
+   retain a smaller certified budget."
+2. The computed one-sided 95% (Clopper–Pearson) bound beside the campaign counts, **decided per
+   principal null design**; pooling is reported for information only and a pooled pass cannot rescue
+   a failing design (PD38).
+3. The power cells and the pass rule at 1× MERNE (PD50), plus the **number of campaigns that
+   actually reached the primary test** (never omitted).
+4. The accounting-fixtures verdict ("accounting fixtures to pass" [G p.25]) and the structural-trap
+   verdict ("all structural traps to fail safely" [G p.25]).
+5. The certified budget and its relation to Phase 1 (`real_search_budget_must_match_null` [G p.35]).
+6. Every open exception, in the [G p.34] narrow form, on page one **and** in the appendix.
+7. Sign-off roles, names and dates ([G p.34]); the statement that no independent review is claimed.
+8. The [G p.21] limitation statement (a sealed historical test controls project access but cannot
+   establish that a model had no prior knowledge) and the [G p.36] enduring rule verbatim.
+9. The per-S-item evidence mapping (where each `docs/plan_phase0c.md` §6.0 row is satisfied).
+
+## Determinism and the record's own test
+
+`make gate-c` (C6) must regenerate `gate_c.json` bit-identically from `manifest.json` — **and that
+alone is not sufficient**: `determinism.content_assertions_passed` must be `true` after the content
+assertions of C6 (the plan's PB6 pattern). Two runs on identical inputs produce identical bytes;
+nondeterminism is a defect. The record is a committed aggregate (repo hygiene budget); detailed
+per-campaign artefacts stay under the gitignored `data/reports/` zone with their hashes recorded
+here.
