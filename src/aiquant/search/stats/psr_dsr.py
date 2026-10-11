@@ -32,7 +32,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
-from statistics import NormalDist
+from statistics import NormalDist, StatisticsError
 from typing import Final, Protocol
 
 # ruff: noqa: N802, N803, N806 -- the [G p.23] formula's own symbols (Phi, PhiInv, T, N) are kept
@@ -376,8 +376,19 @@ def dsr_reference_s0(
             "so the selection-adjusted reference is undefined ([G p.23] zero variance)",
         )
     # ([G p.23]) s0 = sd * [ (1-gamma)*PhiInv(1-1/N) + gamma*PhiInv(1-1/(N*e)) ]
-    z1 = PhiInv(float(1 - Fraction(1, N)))
-    z2 = PhiInv(1.0 - 1.0 / (N * math.e))
+    try:
+        z1 = PhiInv(float(1 - Fraction(1, N)))
+        z2 = PhiInv(1.0 - 1.0 / (N * math.e))
+    except StatisticsError:
+        # 1 - 1/N (or 1 - 1/(N*e)) rounds to exactly 1.0 in double precision beyond N ~ 1e16: the
+        # [G p.23] extreme-value quantile is then undefined, and a fabricated finite z would be an
+        # invented number. The reference refuses with the closed list's denominator/undefined case.
+        return Refused(
+            StatisticRefusalReason.INVALID_DENOMINATOR,
+            f"N = {N}: 1 - 1/N (and 1 - 1/(N*e)) is not strictly below 1 in double precision, so "
+            "the [G p.23] PhiInv term of the selection-adjusted reference is undefined; the "
+            "reference is refused, never evaluated at a fabricated quantile",
+        )
     bracket = float(1 - gamma) * z1 + float(gamma) * z2
     return DsrReference(
         s0=float(sd_trial_sharpes) * bracket,

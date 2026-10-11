@@ -36,7 +36,7 @@ from typing import Any
 import pytest
 import yaml
 
-from aiquant.holdout.seal import AccessContext, Region, RegionCalendar, SealedAccessError
+from aiquant.holdout.seal import AccessContext, Region, RegionCalendar, SealedAccessError, Store
 from aiquant.registry.codes import RefusalCode
 from aiquant.registry.sqlite_events import Registry
 from aiquant.registry.trials import ResultArrayStore
@@ -52,17 +52,25 @@ from aiquant.search.eval import (
     EvaluationInputError,
     EvaluationRequest,
     FeatureCache,
+    Legs,
     MissingObservationError,
     PortfolioRuleNotFrozenError,
+    SettlementGroup,
     StaleFeatureCacheError,
+    TargetOrder,
     build_decision_panel,
+    day_funding_charges,
     evaluate_trial,
+    evaluation_cost_model,
     fixture_twenty_sig,
     frozen_portfolio_specification,
     load_world_tables,
+    run_account,
     score_key_request,
     store_series,
+    walk_ledger,
 )
+from aiquant.search.eval.world import FundingRow
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURE_DIR = REPO / "tests" / "fixtures" / "hand" / "c3"
@@ -109,8 +117,8 @@ def frac(text: str) -> Fraction:
     return Fraction(text)
 
 
-def fixture_world() -> Any:
-    """The fixture world under its declared region (the fixture declares 2026-03 discovery)."""
+def fixture_context() -> AccessContext:
+    """The fixture world's declared access context (the fixture declares 2026-03 discovery)."""
     calendar = RegionCalendar(
         discovery_end="2026-12-31",
         validation_start="2027-01-01",
@@ -118,8 +126,22 @@ def fixture_world() -> Any:
         holdout_start="2027-04-01",
         holdout_end="2028-09-30",
     )
-    context = AccessContext.for_evaluator(calendar, declared_region=Region.DISCOVERY)
-    return load_world_tables(FIXTURE_DIR, context=context)
+    return AccessContext.for_evaluator(calendar, declared_region=Region.DISCOVERY)
+
+
+def fixture_world() -> Any:
+    """The fixture world under its declared region (the fixture declares 2026-03 discovery)."""
+    return load_world_tables(FIXTURE_DIR, context=fixture_context())
+
+
+def declared_cost_model() -> Any:
+    """The frozen cost model: a declared input of every evaluation (the pipeline reads no files)."""
+    return evaluation_cost_model()
+
+
+def panel_days(world: Any) -> tuple[str, ...]:
+    """The days of the panel's rows: the row-days a feature-cache array covers, in order."""
+    return tuple(date for _, date in sorted(world.day_dates.items()))
 
 
 @pytest.fixture(scope="module")
@@ -150,7 +172,8 @@ def outcome(world: Any, program: Any) -> Any:
             portfolio=frozen_portfolio_specification(),
             world=world,
             decision_days=DAYS,
-            cache=FeatureCache(),
+            cost_model=declared_cost_model(),
+            cache=FeatureCache(fixture_context()),
             materialize_packet_at="screened",
         )
     )
@@ -511,6 +534,7 @@ def test_c3_01_refusals(world: Any, program: Any) -> None:
                 portfolio=frozen_portfolio_specification(),
                 world=world,
                 decision_days=DAYS,
+                cost_model=declared_cost_model(),
             )
         )
     parsed = program.expression("score")
@@ -521,6 +545,7 @@ def test_c3_01_refusals(world: Any, program: Any) -> None:
                 portfolio=frozen_portfolio_specification(),
                 world=world,
                 decision_days=DAYS,
+                cost_model=declared_cost_model(),
             )
         )
     changed = refusals["changed_caps"]
@@ -532,13 +557,20 @@ def test_c3_01_refusals(world: Any, program: Any) -> None:
                 portfolio={"portfolio": "top_decile"},
                 world=world,
                 decision_days=DAYS,
+                cost_model=declared_cost_model(),
             )
         )
     loose = frozen_portfolio_specification()
     object.__setattr__(loose, "instrument_weight_max", Fraction(20, 100))
     with pytest.raises(PortfolioRuleNotFrozenError):
         evaluate_trial(
-            EvaluationRequest(program=program, portfolio=loose, world=world, decision_days=DAYS)
+            EvaluationRequest(
+                program=program,
+                portfolio=loose,
+                world=world,
+                decision_days=DAYS,
+                cost_model=declared_cost_model(),
+            )
         )
 
 
@@ -828,6 +860,7 @@ def test_c3_04_prefix_equality_is_non_vacuous(world: Any, program: Any, outcome:
             portfolio=frozen_portfolio_specification(),
             world=prefix_world,
             decision_days=DAYS[:3],
+            cost_model=declared_cost_model(),
         )
     )
     values = values_of(load_yaml("04_no_lookahead.yaml")["prefix_vs_full"])
@@ -854,6 +887,7 @@ def test_c3_04_prefix_equality_is_non_vacuous(world: Any, program: Any, outcome:
                 portfolio=frozen_portfolio_specification(),
                 world=prefix_world,
                 decision_days=DAYS[:4],
+                cost_model=declared_cost_model(),
             )
         )
 
@@ -869,6 +903,7 @@ def test_c3_04_extreme_injection(world: Any, program: Any, outcome: Any) -> None
             portfolio=frozen_portfolio_specification(),
             world=injected_world,
             decision_days=DAYS,
+            cost_model=declared_cost_model(),
         )
     )
     for index in range(3):
@@ -961,20 +996,21 @@ def test_c3_05_cache_hit_miss_and_stale_refusals(world: Any, program: Any) -> No
     rows = document["stale_key_refusals"]["rows"]
     node = next(node for node in program.nodes if node.operator == "rank")
     request = _key_request(world, program, node)
-    cache = FeatureCache()
-    first = cache.lookup(request)
+    row_days = ("2026-03-05",)
+    cache = FeatureCache(fixture_context())
+    first = cache.lookup(request, row_days=row_days)
     assert first.hit is False
     assert first.key == values_of(document["key_material"]["expected_key"])["key"]
-    cache.store(request, (((Fraction(1),),),))
-    assert cache.lookup(request).hit is True
+    cache.store(request, (((Fraction(1),),),), row_days=row_days)
+    assert cache.lookup(request, row_days=row_days).hit is True
     stale = rows["stale_universe_version"]
     with pytest.raises(StaleFeatureCacheError) as stale_error:
-        cache.lookup(request, presented_key=stale["stale_key"])
+        cache.lookup(request, row_days=row_days, presented_key=stale["stale_key"])
     assert stale_error.value.code.value == stale["error_code"]
     assert stale["stale_key"] != stale["current_key"]
     changed_mask = rows["changed_mask"]
     with pytest.raises(StaleFeatureCacheError):
-        cache.lookup(request, presented_key=changed_mask["changed_key"])
+        cache.lookup(request, row_days=row_days, presented_key=changed_mask["changed_key"])
     assert changed_mask["current_key"] == first.key
     changed_split = rows["changed_split"]
     validation_request = score_key_request(
@@ -990,9 +1026,9 @@ def test_c3_05_cache_hit_miss_and_stale_refusals(world: Any, program: Any) -> No
     assert validation_request.key() != changed_split["old_key"]
     assert validation_request.key() != first.key
     with pytest.raises(StaleFeatureCacheError):
-        cache.lookup(validation_request, presented_key=changed_split["old_key"])
+        cache.lookup(validation_request, row_days=row_days, presented_key=changed_split["old_key"])
     # the same bars read as another region are a different entry: a miss, never a hit
-    assert cache.lookup(validation_request).hit is False
+    assert cache.lookup(validation_request, row_days=row_days).hit is False
     assert changed_split["error_code"] == stale["error_code"]
 
 
@@ -1051,12 +1087,13 @@ execution: next_hour_with_delay_costs""",
 
 def test_c3_cache_hit_is_used_and_reproducible(world: Any, program: Any, outcome: Any) -> None:
     """A hit serves the stored array and the run stays bit-identical; a fresh cache recomputes."""
-    cache = FeatureCache()
+    cache = FeatureCache(fixture_context())
     request = EvaluationRequest(
         program=program,
         portfolio=frozen_portfolio_specification(),
         world=world,
         decision_days=DAYS,
+        cost_model=declared_cost_model(),
         cache=cache,
     )
     first = evaluate_trial(request)
@@ -1069,6 +1106,7 @@ def test_c3_cache_hit_is_used_and_reproducible(world: Any, program: Any, outcome
             portfolio=frozen_portfolio_specification(),
             world=world,
             decision_days=DAYS,
+            cost_model=declared_cost_model(),
         )
     )
     assert without_cache.cache_key is None
@@ -1079,27 +1117,10 @@ def test_c3_cache_hit_is_used_and_reproducible(world: Any, program: Any, outcome
 # ----------------------------------------------------------------------------- 8. parity
 def test_c3_06_engine_agreement(world: Any, program: Any, outcome: Any) -> None:
     """Engine agreement: the slow ledger's rows and the parity contract, residual zero."""
-    from aiquant.search.eval import (
-        SettlementGroup,
-        evaluation_cost_model,
-        walk_ledger,
-    )
-
     document = load_yaml("06_engine_agreement.yaml")
     events = values_of(document["side_b_ledger"]["events"])
     agreement = values_of(document["agreement"])
-    settlements: list[list[SettlementGroup]] = []
-    for record in outcome.result.day_records:
-        groups: dict[str, list[tuple[str, Fraction, Fraction, Fraction]]] = {}
-        for charge in record.funding_charges:
-            bucket = groups.setdefault(charge.instant_iso, [])
-            bucket.append((charge.instrument_id, charge.quantity, charge.mark, charge.rate))
-        settlements.append(
-            [
-                SettlementGroup(instant_iso=instant, charges=tuple(charges))
-                for instant, charges in sorted(groups.items())
-            ]
-        )
+    settlements = [_settlement_groups(record) for record in outcome.result.day_records]
     closes = [
         {
             name: world.close_day_value(name, _day_index(world, day_iso))
@@ -1110,7 +1131,7 @@ def test_c3_06_engine_agreement(world: Any, program: Any, outcome: Any) -> None:
     ledger = walk_ledger(
         days=DAYS,
         starting_wallet=Fraction(100_000),
-        cost_model=evaluation_cost_model(),
+        cost_model=declared_cost_model(),
         orders_by_day=[record.orders for record in outcome.result.day_records],
         closes_by_day=closes,
         settlements_by_day=settlements,
@@ -1143,9 +1164,147 @@ def _day_index(world: Any, day_iso: str) -> int:
     return {date: day for day, date in world.day_dates.items()}[day_iso]
 
 
+def _settlement_groups(record: Any) -> tuple[Any, ...]:
+    """One day's funding charges grouped by instant (the ledger's own event grouping)."""
+    groups: dict[str, list[tuple[str, Fraction, Fraction, Fraction]]] = {}
+    for charge in record.funding_charges:
+        groups.setdefault(charge.instant_iso, []).append(
+            (charge.instrument_id, charge.quantity, charge.mark, charge.rate)
+        )
+    return tuple(
+        SettlementGroup(instant_iso=instant, charges=tuple(charges))
+        for instant, charges in sorted(groups.items())
+    )
+
+
+def _hand_legs(decision_iso: str, weights: Mapping[str, Fraction]) -> Legs:
+    """One decision's legs, hand-built (the flip-parity case's own declared targets)."""
+    long_leg = tuple(sorted(name for name, weight in weights.items() if weight > 0))
+    short_leg = tuple(sorted(name for name, weight in weights.items() if weight < 0))
+    return Legs(
+        decision_iso=decision_iso,
+        ranked_count=len(weights),
+        per_leg=max(len(long_leg), len(short_leg)),
+        long_leg=long_leg,
+        short_leg=short_leg,
+        available=True,
+        unavailable_reason=None,
+        targets=tuple(
+            TargetOrder(instrument_id=name, target_weight=weight, computed=True, reason=None)
+            for name, weight in sorted(weights.items())
+        ),
+        instrument_excess=Fraction(0),
+        leg_excess=Fraction(0),
+        gross_excess=Fraction(0),
+        excess_to_cash=Fraction(0),
+        target_gross=sum((abs(weight) for weight in weights.values()), Fraction(0)),
+    )
+
+
+def test_c3_06_flip_parity_with_the_slow_ledger(world: Any) -> None:
+    """A sign flip: the slow ledger's re-based position and the pipeline's identity agree exactly.
+
+    The fixture's own books never flip a name (its legs turn over across names), so this case
+    declares the two days' targets directly: a name long at D4 is short at D5. The flip closes the
+    old side at the D5 fill price and opens the new side at it (D121), so the ledger's entry basis
+    after the flip is the fill price and its mark equity reproduces the pipeline's day-5
+    ``equity_end`` (the R7 identity) exactly. Against the pre-fix ledger - which inherited the old
+    side's basis for the new position - this case fails.
+    """
+    day_one, day_two = "2026-03-05", "2026-03-06"
+    flipper = IDS[0]  # AAAUSDT: long at D4, short at D5
+    run = run_account(
+        world,
+        legs_by_decision=(
+            _hand_legs(f"{day_one}T00:00:00.000Z", {flipper: Fraction(1, 2)}),
+            _hand_legs(f"{day_two}T00:00:00.000Z", {flipper: Fraction(-1, 2)}),
+        ),
+        return_days=(day_one, day_two),
+        starting_equity=Fraction(100_000),
+        cost_model=declared_cost_model(),
+        min_notional=world.terms(flipper).min_notional,
+    )
+    first, second = run.days
+    flip_order = next(order for order in second.orders if order.instrument_id == flipper)
+    assert first.held_after[flipper] > 0
+    assert second.held_after[flipper] < 0
+    assert flip_order.held_qty > 0 > flip_order.held_qty + flip_order.traded_qty
+    ledger = walk_ledger(
+        days=(day_one, day_two),
+        starting_wallet=Fraction(100_000),
+        cost_model=declared_cost_model(),
+        orders_by_day=[record.orders for record in run.days],
+        closes_by_day=[
+            {
+                name: world.close_day_value(name, _day_index(world, day_iso))
+                for name in record.held_after
+            }
+            for day_iso, record in zip((day_one, day_two), run.days, strict=True)
+        ],
+        settlements_by_day=[_settlement_groups(record) for record in run.days],
+    )
+    marks = [event for event in ledger.events if event.kind == "mark"]
+    assert len(marks) == len(run.days)
+    for event, record in zip(marks, run.days, strict=True):
+        assert event.equity == record.equity_end
+        assert dict(event.positions) == dict(record.held_after)
+    # the flip's own fact: the new side's basis is its own fill price, never the old side's basis
+    assert ledger.entries[flipper] == flip_order.fill_price
+    assert ledger.fees_cum == sum((record.costs.total for record in run.days), Fraction(0))
+    assert ledger.funding_cum == sum((record.funding_charged for record in run.days), Fraction(0))
+
+
+def test_c3_08_settlement_at_the_fill_instant_uses_the_old_book(world: Any) -> None:
+    """A settlement EXACTLY at the 01:00 fill charges the pre-fill book (settle-before-fill).
+
+    The ledger's timeline puts a settle at the fill instant before the fill at the same instant,
+    and the fast engine must charge the same book: the boundary is the PD20/D83 fill instant, not
+    the decision instant. The fixture's own settlements sit at 00:00/08:00/16:00, so this case adds
+    a boundary settlement through the real stage function with the fixture's own funding row shape.
+    """
+    boundary_row = FundingRow(
+        instrument_id=IDS[0],
+        calc_time_iso="2026-03-05T01:00:00.000Z",
+        interval_hours=8,
+        rate=Fraction(1, 100),
+        settlement_mark=Fraction(world.close_day_value(IDS[0], _day_index(world, "2026-03-05"))),
+        d86_alternative=Fraction(world.close_day_value(IDS[0], _day_index(world, "2026-03-05"))),
+    )
+
+    class BoundaryWorld:
+        """The world surface ``day_funding_charges`` reads, with one boundary settlement."""
+
+        def funding_day(self, day_iso: str) -> tuple[FundingRow, ...]:
+            assert day_iso == "2026-03-05"
+            return (boundary_row,)
+
+        def assert_settlement_mark(self, row: FundingRow) -> None:
+            assert row is boundary_row
+
+    charges = day_funding_charges(
+        BoundaryWorld(),
+        day_iso="2026-03-05",
+        decision_iso="2026-03-05T00:00:00.000Z",
+        holdings_before={IDS[0]: Fraction(100)},
+        holdings_after={},
+    )
+    assert len(charges) == 1
+    assert charges[0].book == "held_before_the_fill"
+    assert charges[0].quantity == 100
+    assert charges[0].charged == 100 * boundary_row.settlement_mark * Fraction(1, 100)
+
+
 # ----------------------------------------------------------------------------- 9. region seal
-def test_c3_region_negatives_fail_closed(world: Any) -> None:
-    """PD51: the same fixture under the real PD30 partition calendar fails closed. Per store."""
+def test_c3_region_negatives_fail_closed(
+    world: Any, program: Any, outcome: Any, tmp_path: Path
+) -> None:
+    """PD51: the same fixture under the real PD30 partition calendar fails closed. Per store.
+
+    The loader and the world's own readers are driven directly; the **feature cache** and the
+    **result-series write path** are driven through their real code (a lookup/store over a
+    holdout-dated row-day, a `store_series` write of a holdout-dated series, and a whole
+    `evaluate_trial` run carrying the misplaced cache) - never through the seal's own gate.
+    """
     real_calendar = RegionCalendar(
         discovery_end="2023-12-31",
         validation_start="2024-01-01",
@@ -1158,18 +1317,52 @@ def test_c3_region_negatives_fail_closed(world: Any) -> None:
     with pytest.raises(SealedAccessError) as load_error:
         load_world_tables(FIXTURE_DIR, context=context)
     assert load_error.value.code is RefusalCode.REGION_OUT_OF_SCOPE
-    from aiquant.holdout.seal import Store, require_in_region
-
-    for store in (
-        Store.DERIVED_DAILY_BARS,
-        Store.NORMALIZED_BARS,
-        Store.FEATURE_CACHE,
-        Store.REPORT_OUTPUTS,
-    ):
-        with pytest.raises(SealedAccessError) as error:
-            require_in_region(context, store=store, day_iso="2026-03-05")
-        assert error.value.code is RefusalCode.REGION_OUT_OF_SCOPE
-        assert store.value in str(error.value)
+    # the feature cache's own read and write paths: a holdout row-day refuses before a value moves.
+    # The lookup covers the panel's own row-days (what `evaluate_trial` passes); every one of them
+    # is holdout under the real calendar.
+    node = next(node for node in program.nodes if node.operator == "rank")
+    key_request = _key_request(world, program, node)
+    cache = FeatureCache(context)
+    with pytest.raises(SealedAccessError) as lookup_error:
+        cache.lookup(key_request, row_days=panel_days(world))
+    assert lookup_error.value.code is RefusalCode.REGION_OUT_OF_SCOPE
+    assert Store.FEATURE_CACHE.value in str(lookup_error.value)
+    with pytest.raises(SealedAccessError) as cache_store_error:
+        cache.store(key_request, (((Fraction(1),),),), row_days=("2026-03-05",))
+    assert cache_store_error.value.code is RefusalCode.REGION_OUT_OF_SCOPE
+    assert Store.FEATURE_CACHE.value in str(cache_store_error.value)
+    assert len(cache) == 0
+    # the whole pipeline with that cache: the read refuses before any array is served
+    with pytest.raises(SealedAccessError) as run_error:
+        evaluate_trial(
+            EvaluationRequest(
+                program=program,
+                portfolio=frozen_portfolio_specification(),
+                world=world,
+                decision_days=DAYS,
+                cost_model=declared_cost_model(),
+                cache=FeatureCache(context),
+            )
+        )
+    assert run_error.value.code is RefusalCode.REGION_OUT_OF_SCOPE
+    # the result-series write path: every summarised day is gated before anything is written
+    registry = Registry(tmp_path / "region-registry.sqlite")
+    store = ResultArrayStore(registry, tmp_path / "region-arrays")
+    with pytest.raises(SealedAccessError) as write_error:
+        store_series(
+            store,
+            outcome.result,
+            context=context,
+            attempt_id="attempt-holdout",
+            trial_id="trial-1",
+            campaign_id="campaign-1",
+            calendar_version="c3-fixture-1",
+            code_commit="0" * 40,
+        )
+    assert write_error.value.code is RefusalCode.REGION_OUT_OF_SCOPE
+    assert Store.REPORT_OUTPUTS.value in str(write_error.value)
+    assert not store.path_for("campaign-1", "attempt-holdout", "net_return").exists()
+    # the world's own row readers still serve the fixture's declared region ...
     for accessor in (
         lambda: world.daily_day("2026-03-05"),
         lambda: world.hourly_day("2026-03-05"),
@@ -1177,9 +1370,21 @@ def test_c3_region_negatives_fail_closed(world: Any) -> None:
         lambda: world.membership_at("2026-03-05T00:00:00.000Z"),
     ):
         assert accessor() is not None
+    # ... and the same rows under the real calendar refuse at every one of them
     holdout_world = _recontext(world, context)
-    with pytest.raises(SealedAccessError):
-        holdout_world.daily_day("2026-03-05")
+    for accessor, store in (
+        (lambda: holdout_world.daily_day("2026-03-05"), Store.DERIVED_DAILY_BARS),
+        (lambda: holdout_world.hourly_day("2026-03-05"), Store.NORMALIZED_BARS),
+        (lambda: holdout_world.funding_day("2026-03-05"), Store.NORMALIZED_BARS),
+        (
+            lambda: holdout_world.membership_at("2026-03-05T00:00:00.000Z"),
+            Store.NORMALIZED_BARS,
+        ),
+    ):
+        with pytest.raises(SealedAccessError) as error:
+            accessor()
+        assert error.value.code is RefusalCode.REGION_OUT_OF_SCOPE
+        assert store.value in str(error.value)
 
 
 def _recontext(world: Any, context: AccessContext) -> Any:
@@ -1209,6 +1414,7 @@ def test_c3_two_runs_are_bit_identical(world: Any, program: Any, outcome: Any) -
             portfolio=frozen_portfolio_specification(),
             world=world,
             decision_days=DAYS,
+            cost_model=declared_cost_model(),
             materialize_packet_at="screened",
         )
     )
@@ -1233,6 +1439,7 @@ def test_c3_summary_always_and_packet_only_when_materialized(
             portfolio=frozen_portfolio_specification(),
             world=world,
             decision_days=DAYS,
+            cost_model=declared_cost_model(),
         )
     )
     assert summary_only.result.packet is None
@@ -1250,6 +1457,7 @@ def test_c3_summary_always_and_packet_only_when_materialized(
                 portfolio=frozen_portfolio_specification(),
                 world=world,
                 decision_days=DAYS,
+                cost_model=declared_cost_model(),
                 materialize_packet_at=stage,
             )
         )
@@ -1261,6 +1469,7 @@ def test_c3_summary_always_and_packet_only_when_materialized(
                 portfolio=frozen_portfolio_specification(),
                 world=world,
                 decision_days=DAYS,
+                cost_model=declared_cost_model(),
                 materialize_packet_at="proposed",
             )
         )
@@ -1273,6 +1482,7 @@ def test_c3_series_store_round_trip(tmp_path: Path, outcome: Any) -> None:
     pointers = store_series(
         store,
         outcome.result,
+        context=fixture_context(),
         attempt_id="attempt-1",
         trial_id="trial-1",
         campaign_id="campaign-1",
@@ -1345,6 +1555,7 @@ def test_c3_label_unavailable_is_never_zero(world: Any, program: Any) -> None:
             portfolio=frozen_portfolio_specification(),
             world=world,
             decision_days=DAYS,
+            cost_model=declared_cost_model(),
             label_horizon_days=3,
         )
     )
@@ -1368,6 +1579,7 @@ def test_c3_three_day_label_matches_the_overlap_fixture(world: Any, program: Any
             portfolio=frozen_portfolio_specification(),
             world=world,
             decision_days=("2026-03-06", "2026-03-07", "2026-03-08"),
+            cost_model=declared_cost_model(),
             label_horizon_days=3,
         )
     )

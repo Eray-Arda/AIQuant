@@ -23,6 +23,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 
+from aiquant.holdout.seal import AccessContext, Store, require_in_region
 from aiquant.registry.sqlite_events import canonical_json
 from aiquant.registry.trials import ArrayPointer, ResultArrayStore, record_result_array
 from aiquant.runs.numbers import decimal_text
@@ -211,6 +212,7 @@ def store_series(
     store: ResultArrayStore,
     result: TrialResult,
     *,
+    context: AccessContext,
     attempt_id: str,
     trial_id: str,
     campaign_id: str,
@@ -219,13 +221,20 @@ def store_series(
 ) -> Mapping[str, ArrayPointer]:
     """Store the trial's daily series in C1's compressed store and return its pointers.
 
+    Every summarised day is region-gated through ``seal.require_in_region(...,
+    store=Store.REPORT_OUTPUTS)`` **before** anything is written (PD51; design section 5): a series
+    whose days lie outside the context's declared region fails closed and leaves no array behind.
+
     The store writes zstd Parquet under its own root, computes the sha256 and the row count, and
     records both in the registry's ``result_array`` table. No delete or overwrite path exists.
 
     Raises:
+        SealedAccessError: a summarised day is outside the context's declared region.
         sqlite3.IntegrityError: the pointer already exists (append-only; a correction is a new row).
         ValueError: the store refuses the array (a length mismatch or an empty series).
     """
+    for day_iso in result.series.days:
+        require_in_region(context, store=Store.REPORT_OUTPUTS, day_iso=day_iso)
     arrays = result.series.arrays()
     return record_result_array(
         store,

@@ -2,8 +2,10 @@
 
 The public surface is one entry point and the objects it consumes and produces::
 
-    from aiquant.search.eval import EvaluationRequest, evaluate_trial
-    from aiquant.search.eval import frozen_portfolio_specification, load_world_tables
+    from aiquant.search.eval import (
+        EvaluationRequest, evaluate_trial, evaluation_cost_model, FeatureCache,
+        frozen_portfolio_specification, load_world_tables,
+    )
 
     world = load_world_tables("tests/fixtures/hand/c3", context=context)
     outcome = evaluate_trial(EvaluationRequest(
@@ -11,7 +13,8 @@ The public surface is one entry point and the objects it consumes and produces::
         portfolio=frozen_portfolio_specification(),
         world=world,
         decision_days=("2026-03-05", ...),
-        cache=FeatureCache(),                # optional; keyed by the compiled keys
+        cost_model=evaluation_cost_model(),  # a declared input: the pipeline reads no files
+        cache=FeatureCache(context),         # optional; keyed by the compiled keys, region-gated
         materialize_packet_at="screened",    # the full-vs-summary split
     ))
     outcome.result.series.net_returns        # exact fractions

@@ -112,7 +112,12 @@ def test_the_removal_rule_is_exactly_the_label_and_the_embargo(parameters, layou
 
 
 def test_a_declared_feature_dependency_extends_the_purge(parameters, layout) -> None:  # type: ignore[no-untyped-def]
-    """[G p.21] "Audit feature dependencies, not only labels": the purge grows with a lookback."""
+    """[G p.21] "Audit feature dependencies, not only labels": the purge grows with a lookback.
+
+    The added rows are re-derived from the read window itself: a feature read at row ``t`` with
+    lookback ``L`` consumes rows ``t - L … t`` (R19's completed days; a ``delta(x, days=3)`` read at
+    row 5 touches row 2), so every training row whose window reaches a test segment is removed.
+    """
     plain = splits_of(parameters, layout)
     extended = splits_of(parameters, layout, feature_lookback_days=(3,))
     assert [item.removed_rows for item in plain] != [item.removed_rows for item in extended]
@@ -123,19 +128,49 @@ def test_a_declared_feature_dependency_extends_the_purge(parameters, layout) -> 
     ]
     assert grew, "at least one split's removal must grow with a declared feature lookback"
     for before, after in zip(plain, extended, strict=True):
+        test_rows = set(before.test_rows)
+        segment_rows = {row for start, end in before.segments for row in range(start, end + 1)}
+        expected_feature_purge = {
+            row
+            for row in range(1, 37)
+            if row not in test_rows and set(range(row - 3, row + 1)) & segment_rows
+        }
+        assert set(after.purge_rows) >= expected_feature_purge, before.split_id
         added = set(after.removed_rows) - set(before.removed_rows)
-        for row in added:
-            # a feature read at `row` with lookback 3 covers rows [row-2, row]: it is removed
-            # only when that window reaches into a segment
-            assert any(start <= row and row - 3 + 1 <= end for start, end in before.segments), (
-                f"{before.split_id}: {row} is not a feature dependency"
-            )
+        assert added <= expected_feature_purge, before.split_id
         assert set(before.removed_rows) <= set(after.removed_rows)
         assert_no_label_intersection(
             after,
             label_horizon_days=parameters.pilot_label_horizon_days,
             feature_lookback_days=(3,),
         )
+
+
+def test_the_boundary_feature_read_is_purged(parameters, layout) -> None:  # type: ignore[no-untyped-def]
+    """A read at ``t = end + L`` touches the segment's last row ``end``: it is purged.
+
+    A ``delta(x, days=3)`` read at row ``end + 3`` consumes row ``end`` (C2 R19's completed days),
+    so the row belongs in the removed set. The pre-fix predicate ``t - L + 1 <= end`` left exactly
+    this boundary row in training, so this case fails on it, and the fixture module's 36-row
+    calendar really produces such a row (asserted here, so the case is not vacuous).
+    """
+    lookback = 3
+    boundary_cases = 0
+    for split in splits_of(parameters, layout, feature_lookback_days=(lookback,)):
+        test_rows = set(split.test_rows)
+        removed = set(split.removed_rows)
+        for _start, end in split.segments:
+            row = end + lookback
+            if row > 36 or row in test_rows:
+                continue
+            boundary_cases += 1
+            assert row in removed, (split.split_id, end, row)
+            # the row's window really does reach the segment - by set membership, not the rule
+            segment_rows = set(range(_start, end + 1))
+            assert set(range(row - lookback, row + 1)) & segment_rows
+            # and the pre-fix predicate would have missed it
+            assert not (row - lookback + 1 <= end)
+    assert boundary_cases > 0
 
 
 def test_a_violating_removal_is_detected(parameters, layout) -> None:  # type: ignore[no-untyped-def]

@@ -22,6 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from aiquant.holdout.seal import AccessContext, Store, require_in_region
 from aiquant.search.dsl import Missing, Panel
 from aiquant.search.dsl.library import Value
 from aiquant.search.eval.cachekeys import CacheKeyComponents, CacheKeyRequest
@@ -213,13 +214,28 @@ class FeatureCache:
     """The versioned feature cache of one evaluation ([G p.7]).
 
     The cache holds node arrays keyed by the derived key together with the components they were
-    derived from. It performs **no IO**: writing a persistent cache is the caller's business, and
-    the row-level region gate for a cache read is ``seal.require_in_region(...,
-    store=FEATURE_CACHE)``, which the caller applies before handing a row to this object.
+    derived from. It performs **no file IO**, but its rows are region-scoped like every other
+    store: the cache holds the run's :class:`AccessContext` and every lookup and store gates each
+    row-day through ``seal.require_in_region(..., store=Store.FEATURE_CACHE)`` **before** a value is
+    served or written, so a cache addressed to another region fails closed rather than returning an
+    array (PD51; design section 5).
     """
 
-    def __init__(self, entries: Mapping[str, CacheEntry] | None = None) -> None:
+    def __init__(
+        self, context: AccessContext, *, entries: Mapping[str, CacheEntry] | None = None
+    ) -> None:
+        self._context = context
         self._entries: dict[str, CacheEntry] = dict(entries or {})
+
+    def _gate_rows(self, row_days: Sequence[str], *, what: str) -> None:
+        """Gate every row-day the array covers ([G p.21]; PD51), before any value is touched."""
+        if not row_days:
+            raise EvaluationInputError(
+                f"a feature-cache {what} needs the days of the rows it covers; the region gate is "
+                "per row-day and is never skipped"
+            )
+        for day_iso in row_days:
+            require_in_region(self._context, store=Store.FEATURE_CACHE, day_iso=day_iso)
 
     def __len__(self) -> int:
         """The number of cached entries."""
@@ -229,11 +245,19 @@ class FeatureCache:
         """Every key the cache holds, sorted (for a receipt or a diagnostic)."""
         return tuple(sorted(self._entries))
 
-    def lookup(self, request: CacheKeyRequest, *, presented_key: str | None = None) -> CacheLookup:
+    def lookup(
+        self,
+        request: CacheKeyRequest,
+        *,
+        row_days: Sequence[str],
+        presented_key: str | None = None,
+    ) -> CacheLookup:
         """Look one request up, refusing anything that would serve a stale feature.
 
         Args:
             request: the cache-key request; the key is derived from the request's own inputs.
+            row_days: the day of every array row the lookup covers (one per panel row), each gated
+                through ``seal.require_in_region(..., store=Store.FEATURE_CACHE)`` first.
             presented_key: the key a caller claims to read. ``None`` means "derive it yourself";
                 any other value must equal the derived key.
 
@@ -241,10 +265,13 @@ class FeatureCache:
             A hit carrying the stored values, or a miss (callers compute fresh features).
 
         Raises:
+            EvaluationInputError: no row-day was named (an ungated read is not allowed).
+            SealedAccessError: a row-day lies outside the context's declared region (fails closed).
             StaleFeatureCacheError: the presented key differs from the derived one (a superseded
                 revision's key, the `[G p.7]` "changed mask or vendor revision" case), or an entry
                 stored under the derived key records other components (a mutated cache).
         """
+        self._gate_rows(row_days, what="lookup")
         components = request.components()
         key = components.key()
         if presented_key is not None and presented_key != key:
@@ -264,13 +291,28 @@ class FeatureCache:
             )
         return CacheLookup(key=key, components=components, hit=True, values=entry.values)
 
-    def store(self, request: CacheKeyRequest, values: Sequence[Sequence[Value]]) -> CacheEntry:
+    def store(
+        self,
+        request: CacheKeyRequest,
+        values: Sequence[Sequence[Value]],
+        *,
+        row_days: Sequence[str],
+    ) -> CacheEntry:
         """Store one node array under the request's own key.
 
         Raises:
+            EvaluationInputError: no row-day was named, or a different number of row-days and rows
+                (the region gate must cover every row written).
+            SealedAccessError: a row-day lies outside the context's declared region (fails closed).
             StaleFeatureCacheError: an entry exists under the key with other components (a key must
                 describe exactly one input revision).
         """
+        self._gate_rows(row_days, what="store")
+        if len(row_days) != len(values):
+            raise EvaluationInputError(
+                f"the cache stores one row per row-day: {len(row_days)} row-days but "
+                f"{len(values)} rows"
+            )
         components = request.components()
         key = components.key()
         existing = self._entries.get(key)

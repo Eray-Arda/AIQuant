@@ -20,10 +20,11 @@ resolved in the fixture's own direction).
 5 + 2 + 3 bp decomposition is published per day and in total. No second cost model is written here.
 
 **Funding ([G p.17], D98).** ``-q * M * f`` on the position actually held at each settlement
-instant (positive ``f`` means longs pay): the 00:00 settlement at the decision instant settles on
-the previous day's book and is charged to this day, the 08:00/16:00 settlements on the day's new
-book. ``M`` is the row's published D98 settlement mark, cross-checked against the venue's mark
-series where a mark bar opens at the same instant.
+instant (positive ``f`` means longs pay): a settlement **at or before the fill instant** settles on
+the book held before the fill (the previous day's book, charged to this day's record — the same
+settle-before-fill order at equal instants the slow ledger's timeline uses, §11), a later settlement
+on the day's new book. ``M`` is the row's published D98 settlement mark, cross-checked against the
+venue's mark series where a mark bar opens at the same instant.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ from aiquant.crypto.ledger.risk import RiskLimits
 from aiquant.crypto.spec import load_frozen_crypto_spec
 from aiquant.search.eval.errors import EvaluationInputError
 from aiquant.search.eval.portfolio import FrozenPortfolioSpec, TargetOrder
-from aiquant.search.eval.world import InstrumentTerms, WorldTables
+from aiquant.search.eval.world import InstrumentTerms, WorldTables, fill_instant_text
 
 __all__ = [
     "CostBreakdown",
@@ -250,18 +251,28 @@ def day_funding_charges(
 ) -> tuple[FundingCharge, ...]:
     """Every settlement of one day, charged on the position actually held (`[G p.17]`, D98/R8).
 
-    A settlement at or before the decision instant settles on the book held **before** the fill (the
+    A settlement **at or before the fill instant** settles on the book held **before** the fill (the
     previous day's book, charged to this day's record); a later settlement settles on the day's new
-    book. Every row's D98 mark is cross-checked against the mark series before it is used.
+    book. The boundary is the PD20/D83 fill instant (the decision instant plus the declared one-hour
+    delay), which is the fast engine's own settle-before-fill rule and the slow ledger's timeline
+    order at equal instants ([G p.17]'s suggested order; design section 11). Every row's D98 mark is
+    cross-checked against the mark series before it is used.
 
     Raises:
         MissingObservationError: a settlement carries no realized row (a data gap, never a zero).
-        EvaluationInputError: the row's mark contradicts the mark series (``schema_error``).
+        EvaluationInputError: the row's mark contradicts the mark series (``schema_error``), or the
+            declared fill instant does not follow the decision instant.
     """
+    fill_instant_iso = fill_instant_text(day_iso)
+    if fill_instant_iso <= decision_iso:
+        raise EvaluationInputError(
+            f"the fill instant {fill_instant_iso} does not follow the decision instant "
+            f"{decision_iso}: PD20/D83's one-hour delay places the fill after the decision"
+        )
     charges: list[FundingCharge] = []
     for row in world.funding_day(day_iso):
         world.assert_settlement_mark(row)
-        on_old_book = row.calc_time_iso <= decision_iso
+        on_old_book = row.calc_time_iso <= fill_instant_iso
         quantity = (holdings_before if on_old_book else holdings_after).get(
             row.instrument_id, Fraction(0)
         )

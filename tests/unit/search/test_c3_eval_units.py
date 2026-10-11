@@ -14,6 +14,7 @@ from fractions import Fraction
 
 import pytest
 
+from aiquant.holdout.seal import AccessContext, Region, RegionCalendar, SealedAccessError
 from aiquant.search.dsl import CompiledProgram, Missing, MissingReason  # noqa: F401
 from aiquant.search.eval import (
     CACHE_KEY_VERSION,
@@ -221,21 +222,65 @@ def test_cost_model_comes_from_the_frozen_crypto_spec() -> None:
     assert fill.slippage_impact == Fraction(6)
 
 
+def test_the_cost_model_is_a_declared_input_with_no_disk_fallback() -> None:
+    """Purity (design section 12.1): the call must name the cost model; the pipeline reads none.
+
+    A restored default that reads ``specs/crypto_spec.yaml`` inside ``evaluate_trial`` would make
+    the run a function of the working tree rather than of its declared inputs, so the request's
+    field carries no default at all and the evaluator module constructs no cost model of its own.
+    """
+    import ast
+    import inspect
+    from dataclasses import MISSING, fields
+
+    import aiquant.search.eval.evaluate as evaluate_module
+    from aiquant.search.eval import EvaluationRequest
+
+    cost_field = next(field for field in fields(EvaluationRequest) if field.name == "cost_model")
+    assert cost_field.default is MISSING
+    assert cost_field.default_factory is MISSING
+    tree = ast.parse(inspect.getsource(evaluate_module))
+    referenced = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    referenced |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    assert "evaluation_cost_model" not in referenced
+    assert "load_frozen_crypto_spec" not in referenced
+
+
 def test_feature_cache_entry_components_must_match_the_key() -> None:
     """An entry stored under a key with other components refuses (a mutated cache)."""
     from aiquant.search.eval import CacheEntry
 
     request = _request()
     key = request.key()
-    cache = FeatureCache({key: CacheEntry(components=_components(), values=(((Fraction(1),),),))})
-    with pytest.raises(StaleFeatureCacheError):
-        cache.lookup(request)
-    good = FeatureCache(
-        {key: CacheEntry(components=request.components(), values=(((Fraction(1),),),))}
+    cache = FeatureCache(
+        _discovery_context(),
+        entries={key: CacheEntry(components=_components(), values=(((Fraction(1),),),))},
     )
-    lookup = good.lookup(request)
+    with pytest.raises(StaleFeatureCacheError):
+        cache.lookup(request, row_days=_ROW_DAYS)
+    good = FeatureCache(
+        _discovery_context(),
+        entries={key: CacheEntry(components=request.components(), values=(((Fraction(1),),),))},
+    )
+    lookup = good.lookup(request, row_days=_ROW_DAYS)
     assert lookup.hit is True
     assert lookup.values == (((Fraction(1),),),)
+
+
+#: The row-days the unit cache cases cover: the fixture's own March-2026 discovery span.
+_ROW_DAYS = ("2026-03-05",)
+
+
+def _discovery_context() -> AccessContext:
+    """The label-discovery calendar the unit cache cases read under (PD51's gate)."""
+    calendar = RegionCalendar(
+        discovery_end="2026-12-31",
+        validation_start="2027-01-01",
+        validation_end="2027-03-31",
+        holdout_start="2027-04-01",
+        holdout_end="2028-09-30",
+    )
+    return AccessContext.for_evaluator(calendar, declared_region=Region.DISCOVERY)
 
 
 def _request() -> object:
@@ -257,12 +302,36 @@ def _request() -> object:
 
 def test_feature_cache_store_key_is_idempotent_but_not_revision_blind() -> None:
     """Storing the same request twice is fine; a different revision under one key refuses."""
-    cache = FeatureCache()
+    cache = FeatureCache(_discovery_context())
     request = _request()
-    cache.store(request, (((Fraction(1),),),))
-    cache.store(request, (((Fraction(1),),),))
+    cache.store(request, (((Fraction(1),),),), row_days=_ROW_DAYS)
+    cache.store(request, (((Fraction(1),),),), row_days=_ROW_DAYS)
     assert len(cache) == 1
     assert cache.keys() == (request.key(),)
+
+
+def test_feature_cache_rows_are_region_gated() -> None:
+    """PD51: a cache read or write over a row-day outside the declared region fails closed."""
+    from aiquant.holdout.seal import Region as SealRegion
+    from aiquant.holdout.seal import RegionCalendar as SealCalendar
+
+    holdout_calendar = SealCalendar(
+        discovery_end="2023-12-31",
+        validation_start="2024-01-01",
+        validation_end="2025-03-31",
+        holdout_start="2025-04-01",
+        holdout_end="2026-09-30",
+    )
+    context = AccessContext.for_evaluator(holdout_calendar, declared_region=SealRegion.DISCOVERY)
+    cache = FeatureCache(context)
+    request = _request()
+    with pytest.raises(SealedAccessError):
+        cache.lookup(request, row_days=("2026-03-05",))
+    with pytest.raises(SealedAccessError):
+        cache.store(request, (((Fraction(1),),),), row_days=("2026-03-05",))
+    assert len(cache) == 0
+    with pytest.raises(EvaluationInputError):
+        cache.lookup(request, row_days=())
 
 
 def test_errors_carry_their_codes() -> None:

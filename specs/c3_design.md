@@ -59,14 +59,14 @@ One code path per stage; every stage is a pure function of its declared inputs.
 |---|---|---|---|
 | 1 | **Accept** | `eval/acceptance.py` | `accept_for_evaluation(candidate)` (C2, FR-4) — a compiled object passes through; a raw string, a parsed AST or any other object raises `UncompiledExpressionError` (code `UNCOMPILED_EXPRESSION`). `require_frozen_portfolio(candidate)` accepts only the frozen declaration of §4 (code `PORTFOLIO_RULE_NOT_FROZEN`); the compiled program's own `portfolio`/`gross_limit` block values must equal the frozen ones. |
 | 2 | **Read** | `eval/world.py` | `load_world_tables(directory, *, context)` reads the six declared tables **through `seal.require_in_region`**, one call per row-day per store (§5), and refuses a row outside the declared region before it enters the world. A read after loading goes through the same gate (`world.daily_day(day_iso)`, `world.hourly_at(instant)`, `world.funding_day(day_iso)`, `world.membership(decision_iso)`). |
-| 3 | **Features** | `eval/features.py` | The decision panel (`C2 Panel`) is built from the world's gated rows: one row per decision day, one column per instrument, `close` = the newest bar **strictly before** the decision instant (D86) and `eligible` from the `universe_member` row **at** the decision instant (MEMBERSHIP_AT_DECISION). A bar that is present but unusable carries its own reason (`outage`); a slot whose window begins before the panel's first row is `pre_listing`. The panel's value arrays for the compiled nodes are cached under the key of §7; a stale cache refuses. |
+| 3 | **Features** | `eval/features.py` | The decision panel (`C2 Panel`) is built from the world's gated rows: one row per decision day, one column per instrument, `close` = the newest bar **strictly before** the decision instant (D86) and `eligible` from the `universe_member` row **at** the decision instant (MEMBERSHIP_AT_DECISION). A bar that is present but unusable carries its own reason (`outage`); a slot whose window begins before the panel's first row is `pre_listing`. The panel's value arrays for the compiled nodes are cached under the key of §7; a stale cache refuses, and the **cache itself** gates every row-day it reads or writes through `seal.require_in_region(..., store=FEATURE_CACHE)` (§5; the object holds the run's context, so a cache addressed to another region fails closed). |
 | 4 | **Scores** | `eval/scores.py` | `rank`/`delta`/… are evaluated by the C2 reference engine (`dsl.library.evaluate_all`) over the panel, from the **compiled program's** own normalised expressions (`program.expression("score")` / `("mask")`); the score is in rank units (C2 R10), ties by instrument id ascending (PD5) and a missing operand skips the instrument carrying the operand's reason (PD44). The evaluator provides the fields the world declares (`close`, `eligible`, `quote_volume` plus the derived `ret_1d`); a program naming any other field refuses rather than borrowing an invented column. The **ordering key** the portfolio ranks by is the score, except that a `rank(x, universe=…)` root orders by `x` (§15 item 1). |
 | 5 | **Portfolio** | `eval/portfolio.py` | Cross-section = the instruments whose membership row at that decision is `eligible` (PB2 is the authority; the evaluator never re-decides eligibility) **and** whose score is a value (PD44 skip). Ranked descending by score, ties by instrument id ascending (PD5). `k = floor(N/5)` names per leg (PB5 E-PB5-7); the top leg carries `+0.5`, the bottom leg `-0.5`, equal within legs; the caps pipeline is the **frozen** `ledger.risk.apply_caps` (D102 order: instrument 0.10 → leg 0.5 → gross 0.98, excess to cash, no redistribution); `k = 0` ⇒ the rebalance is UNAVAILABLE and the previous book stands (the fixture's declared probe, C3-A9); the pretrade weights are the previous targets drifted by the day's returns and normalised by the book's growth (R12/PB5 §4.2.4). A name whose score is `Missing` gets **no target** and holds its position (D128); a name with a computed target of 0 exits at the next fill (D128). |
 | 6 | **Execution** | `eval/execution.py` | The fill instant is the open_time of the hourly bar that **opens one hour after the decision instant** (PD20/D83); its `open` is the fill price — the signal price (the previous close / the 23:00 bar) is never read for pricing, and a world without that bar refuses. `E_pretrade` (R6) = the previous equity + the carried book marked from the previous close to the fill. `q_target = truncate_toward_zero(w × E_pretrade / P_fill, lot_step)` (PD9); a rounded target position smaller than `min_notional` is not created; an order (`|q_target − q_held| × P_fill`) smaller than `min_notional` is dropped (position unchanged, no fee). Fees are charged on the **filled notional** of the order (R5/[G p.17], C3-A8). |
 | 7 | **Costs** | `eval/execution.py` | `ledger.costs.CostModel` (the frozen implementation, PD10) with the scenario rate; the `[G p.18]` 5 + 2 + 3 bp decomposition is published per day and in total. |
-| 8 | **Funding** | `eval/execution.py` | At each settlement instant of the day (00:00, 08:00, 16:00 — the world's rows), the charge is `q · M · f` (positive = paid away, R8/[G p.17]) on the position **held at that instant**: the 00:00 settlement at the decision instant settles on the previous day's book and is charged to this day's record; the 08:00/16:00 settlements are charged on the day's new book. `M` is the row's published D98 settlement mark; where the world also carries a mark bar opening at that instant, the two must agree (a mismatch refuses with `SCHEMA_ERROR`). |
+| 8 | **Funding** | `eval/execution.py` | At each settlement instant of the day (00:00, 08:00, 16:00 — the world's rows), the charge is `q · M · f` (positive = paid away, R8/[G p.17]) on the position **held at that instant**: a settlement **at or before the 01:00 fill instant** (the decision instant plus PD20/D83's declared one-hour delay) settles on the book held before the fill and is charged to this day's record; a later settlement (the 08:00/16:00 rows) is charged on the day's new book — the fast engine and the slow ledger's timeline (`walk_ledger`, settle-before-fill at equal instants, §11) use the same boundary, so a settlement exactly at the fill instant charges the old book. `M` is the row's published D98 settlement mark; where the world also carries a mark bar opening at that instant, the two must agree (a mismatch refuses with `SCHEMA_ERROR`). |
 | 9 | **Series** | `eval/account.py` | `equity_d = equity_{d−1} + gross_pnl_d − costs_d − funding_d` with `gross_pnl_d = Σ q_old(fill_d − close_{d−1}) + Σ q_new(close_d − fill_d)` (R7); the identity residual is asserted exactly at every day. The **no-cost** variant is an independent end-to-end walk with neither costs nor funding, hence its own equity path and its own sizing (R10); the gross line is the net path's price P&L before costs and funding. |
-| 10 | **Store** | `eval/result.py` | The net and gross daily series are written as exact decimal strings through C1's `ResultArrayStore.record(...)` (`net_return`/`gross_return` columns, zstd Parquet, pointer + sha256 + row count + calendar version) and read back through `read_result_array(...)`, so a torn array can never enter a family statistic silently. The **summary** moments are stored with every completed evaluation; the full packet only for `screened` and above (§6). |
+| 10 | **Store** | `eval/result.py` | Every summarised day is gated through `seal.require_in_region(..., store=REPORT_OUTPUTS)` **before** anything is written (`store_series`'s own gate); then the net and gross daily series are written as exact decimal strings through C1's `ResultArrayStore.record(...) (`net_return`/`gross_return` columns, zstd Parquet, pointer + sha256 + row count + calendar version) and read back through `read_result_array(...)`, so a torn array can never enter a family statistic silently. The **summary** moments are stored with every completed evaluation; the full packet only for `screened` and above (§6). |
 
 ## 4. Data contracts
 
@@ -79,7 +79,9 @@ One code path per stage; every stage is a pure function of its declared inputs.
   (`PORTFOLIO_RULE_NOT_FROZEN`) rather than being interpreted.
 * **The evaluator's request** (`EvaluationRequest`): the compiled program, the frozen portfolio object,
   the loaded world, the access context, the decision days (ISO dates; the instant is that day's
-  `00:00:00.000Z`), the return days, the cost scenario multiplier (default 1) and the feature cache.
+  `00:00:00.000Z`), the return days, **the cost model (required: `evaluation_cost_model()` is the
+  declared-input loader a caller uses; the pipeline never reads `specs/crypto_spec.yaml` itself)**,
+  the cost scenario multiplier (default 1) and the feature cache (which holds the run's context).
   The evaluator takes no other input; a prose rationale cannot change the code path [G p.27].
 * **`WorldTables`**: `daily` (instrument, day index, date, close, quote_volume, hours, close_time,
   usable, reason), `hourly` (instrument, open_time, close_time, open/high/low/close, volume,
@@ -105,8 +107,13 @@ the evaluator cannot address the sealed path at all. Every *row* read is gated s
 |---|---|---|
 | hourly bars (`crypto_bar`), `funding_event` rows, mark bars, `universe_member` | `normalized_bars` | `require_in_region(context, store=…, day_iso=…)` per row-day |
 | derived daily bars | `derived_daily_bars` | per row-day |
-| feature-cache rows | `feature_cache` | per row-day |
-| the result packet / series write | `report_outputs` | per summarised day |
+| feature-cache rows | `feature_cache` | per row-day, inside `FeatureCache.lookup`/`store` (the object holds the context; `row_days` is required) |
+| the result packet / series write | `report_outputs` | per summarised day, inside `result.store_series` before the write |
+
+Every gate runs at the **real** write/read site: the world loader and the world's readers
+(`eval/world.py`), the feature cache's own `lookup`/`store`, and `result.store_series` (the
+result-series write path) — so a store outside the declared region fails closed on the production
+code path, not only at a seal helper.
 
 The context is built only through `AccessContext.for_evaluator(calendar, declared_region=…)` (the C1
 static guard forbids direct construction outside `holdout/`). The calendar is an input: a **real** run
@@ -161,7 +168,11 @@ key      = "sha256:" + sha256(material)
 
 * `feature_cache_key(request)` derives the key from **the request's own components**; a caller cannot
   pass a key independently of the material it claims to describe.
-* `FeatureCache.lookup(request, presented_key=None)`: (1) a `presented_key` different from the derived
+* `FeatureCache(context)` — the cache carries the run's `AccessContext`; `lookup(request, *,
+  row_days, presented_key=None)` and `store(request, values, *, row_days)` gate **every** row-day of
+  the array through `seal.require_in_region(..., store=FEATURE_CACHE)` before a value moves, and a
+  `len(row_days) != len(values)` store refuses (the gate must cover every row written). The key
+  semantics below are unchanged: (1) a `presented_key` different from the derived
   key refuses `FEATURE_CACHE_STALE_KEY` — this is the `[G p.7]` sentence "reusing a cache with a changed
   mask or vendor revision must fail visibly" (the fixture's `stale_universe_version` and
   `changed_split` rows); (2) an entry stored **under the derived key** whose recorded components differ
@@ -223,7 +234,11 @@ Undefined never becomes zero, and no statistic is computed on an undefined denom
 `eval/ledger_reference.py` is the slow event ledger of the fixture's `06_engine_agreement.yaml`
 (side B): a wallet, positions with their average entry basis, cumulative realized P&L, fees, funding
 and traded notional, updated event by event (settle-before-fill, [G p.17]'s suggested order) at the
-00:00/01:00/08:00/16:00/23:59:59.999 event instants. It **shares the frozen cost and funding
+00:00/01:00/08:00/16:00/23:59:59.999 event instants; the fast engine's funding stage uses the same
+boundary, so a settlement exactly at the 01:00 fill charges the pre-fill book in both engines. A
+sign **flip** closes the old side at the trade price and opens the new side at it (D121's
+add-re-average / reduce-realize / flip-close-and-reopen), so the new position never inherits a basis
+the new side never traded at. It **shares the frozen cost and funding
 implementations** with the pipeline (`ledger.costs.CostModel.fill_cost`,
 `ledger.costs.lot_round_toward_zero`, `ledger.funding.funding_charged`) and shares **no** pipeline
 arithmetic, so a cost or funding bug cannot hide in a module both sides use and both engines must be
@@ -235,8 +250,10 @@ tolerance is therefore not needed, which is the stronger claim the hand fixture 
 ## 12. Invariants
 
 1. **Purity and determinism.** The pipeline is a pure function of `(compiled program, frozen portfolio
-   specification, the world tables, the declared region)`: no clock, no randomness, no network, no
-   file IO outside the declared fixture tables. Two runs produce identical series, packets and hashes.
+   specification, the world tables, the declared region, the declared cost model)`: no clock, no
+   randomness, no network, and **no file IO** — the cost model is a declared input (`EvaluationRequest`
+   has no default and no disk-reading fallback), so the evaluator opens no file at all. Two runs
+   produce identical series, packets and hashes.
 2. **Exact arithmetic.** Prices, quantities, weights, returns and every compared statistic are exact
    rationals; `Decimal` appears only where an irrational rendering is required (§9) and documented.
 3. **No look-ahead.** Every read is availability-gated (D86/PD19/MEMBERSHIP_AT_DECISION); prefix

@@ -27,7 +27,6 @@ from aiquant.search.dsl import (
 )
 from aiquant.search.eval.account import run_account
 from aiquant.search.eval.errors import EvaluationInputError
-from aiquant.search.eval.execution import evaluation_cost_model
 from aiquant.search.eval.features import FeatureCache, build_decision_panel, score_key_request
 from aiquant.search.eval.ic import ic_series
 from aiquant.search.eval.packet import SummaryMoments, materialize_packet, summarise
@@ -78,19 +77,22 @@ class EvaluationRequest:
 
     The evaluator takes no other input: the compiled program, the frozen portfolio object, the
     loaded world (whose own access context carries the declared region), the decision and return
-    days, the cost scenario and the feature cache.
+    days, the cost model, the cost scenario and the feature cache. The cost model is a **required
+    declared input** - the pipeline performs no file IO (design section 12.1), so a caller names the
+    frozen model it means (``evaluation_cost_model()`` is the declared-input loader) instead of the
+    pipeline silently reading ``specs/crypto_spec.yaml`` from disk.
     """
 
     program: object
     portfolio: object
     world: WorldTables
     decision_days: tuple[str, ...]
+    cost_model: CostModel
     return_days: tuple[str, ...] | None = None
     cost_multiplier: int = 1
     cache: FeatureCache | None = None
     materialize_packet_at: str | None = None
     label_horizon_days: int = 1
-    cost_model: CostModel | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,7 +148,7 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
             split=request.world.context.declared_region.value,
             spec_block=_spec_block_for_keys(),
         )
-        lookup = cache.lookup(key_request)
+        lookup = cache.lookup(key_request, row_days=build.days)
         cache_key = lookup.key
         if lookup.hit and lookup.values is not None:
             cache_hit = True
@@ -162,7 +164,7 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
             )
         else:
             rows = score_rows(score_expr, build, mask=mask_expr)
-            cache.store(key_request, rows.score)
+            cache.store(key_request, rows.score, row_days=build.days)
             scores = decision_scores_from_rows(
                 rows.score,
                 operand_rows=rows.operand,
@@ -180,14 +182,13 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
             decisions=request.decision_days,
         )
     legs = tuple(legs_of(decision, spec) for decision in scores)
-    cost_model = request.cost_model or evaluation_cost_model()
     month = request.world.terms(_first_instrument(request.world))
     run = run_account(
         request.world,
         legs_by_decision=legs,
         return_days=return_days,
         starting_equity=spec.starting_equity,
-        cost_model=cost_model,
+        cost_model=request.cost_model,
         min_notional=month.min_notional,
         cost_multiplier=request.cost_multiplier,
     )
