@@ -15,6 +15,7 @@ from typing import Any
 
 from aiquant.equity.calibration import load_frozen_calibration_spec
 from aiquant.recon import packet as pk
+from aiquant.recon.benchmarks import BENCHMARK_SPECS, load_benchmark
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PERFORMANCE = REPO_ROOT / "reports" / "runner" / "performance.json"
@@ -30,13 +31,19 @@ def _read(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _build() -> dict[str, Any]:
+def _loads() -> dict[str, Any]:
+    """The benchmark loads of this checkout: loaded where ``data/`` carries the snapshot."""
+    return {factor: load_benchmark(REPO_ROOT, factor) for factor in sorted(BENCHMARK_SPECS)}
+
+
+def _build(*, benchmarks: dict[str, Any] | None = None) -> dict[str, Any]:
     return pk.build_packet(
         _read(PERFORMANCE),
         _read(ACCOUNT),
         spec=load_frozen_calibration_spec(REPO_ROOT / "specs" / "calibration_spec.yaml"),
         accounting=_read(ACCOUNTING),
         header={"code_commit": "repro", "run_kind": "repro"},
+        benchmarks=benchmarks,
     )
 
 
@@ -73,17 +80,36 @@ def test_no_wall_clock_reaches_the_packet() -> None:
 
 
 def test_the_committed_packet_matches_a_fresh_build() -> None:
-    """The committed artifacts are what this code produces from the committed reports.
+    """The committed artifacts are what this code produces from the committed inputs.
 
     The header carries the code commit, the digest of every input file and the resolved repository
     root, all of which are properties of the CHECKOUT rather than of the reconciliation, so the
     comparison is made with the header removed: every other byte must match.
+
+    The [G p.12] comparison block consumes the benchmark snapshots, which live in the gitignored
+    ``data/raw``: when this checkout carries them the committed block is reproduced in full; when
+    it does not, the benchmark-independent part of the artifact is still reproduced exactly and
+    the fresh build's comparison block must be the honest refusal (never silently different
+    numbers).
     """
     assert (COMMITTED / "packet.json").is_file(), "make recon-packet has not been run"
     committed = dict(_read(COMMITTED / "packet.json"))
-    fresh = _build()
+    loads = _loads()
+    fresh = _build(benchmarks=loads)
     committed.pop("header")
     fresh.pop("header")
-    assert pk.canonical_json(committed) == pk.canonical_json(fresh)
+    if all(load.series is None for load in loads.values()):
+        committed.pop("comparison")
+        refused = fresh.pop("comparison")
+        assert pk.canonical_json(committed) == pk.canonical_json(fresh)
+        assert refused["status"] == "not_computable"
+        assert refused["benchmark_present"] == {
+            factor: load.present for factor, load in sorted(loads.items())
+        }
+        for member, node in refused["members"].items():
+            assert node["status"] == "not_computable", member
+            assert node["code"], member
+    else:
+        assert pk.canonical_json(committed) == pk.canonical_json(fresh)
     committed_markdown = (COMMITTED / "packet.md").read_text(encoding="utf-8")
     assert committed_markdown == pk.render_markdown(_read(COMMITTED / "packet.json"))

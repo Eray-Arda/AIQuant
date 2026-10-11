@@ -17,7 +17,12 @@ The packet is organised as labelled panels so that no number is ambiguous:
 * ``u_r8_terminal_exposure`` — the three D55 recovery scenarios side by side, no headline;
 * ``comparison`` — the [G p.12] candidate-versus-benchmark block (scatter, rolling correlation,
   ratios, regression with its bootstrap CI, cumulative spread difference, constituent overlap, the
-  ten largest disagreement months) and its refusals;
+  ten largest disagreement months) and its refusals. The block is PRESENCE-CONDITIONAL: a factor
+  whose frozen benchmark snapshot is loaded from the gitignored ``data/raw`` computes every member
+  per D55 recovery track and labelled convention through :mod:`aiquant.recon.compare`; an absent
+  snapshot refuses with ``BENCHMARK_SERIES_UNAVAILABLE`` and the searched path, a present-but-
+  unreadable one refuses with ``BENCHMARK_READ_FAILED`` and the error (never misreported as
+  absence), and nothing is ever fabricated;
 * ``review_months`` — the result-driven outliers attributed in the fixed order of
   :mod:`aiquant.recon.attribution` (a DECLARED diagnostic decomposition, never presented as a
   benchmark disagreement).
@@ -32,7 +37,7 @@ import argparse
 import hashlib
 import json
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -48,11 +53,21 @@ from aiquant.recon.attribution import (
     rank_review_months,
     small_universe_diagnostic,
 )
+from aiquant.recon.benchmarks import (
+    BENCHMARK_INPUT_ABSENT,
+    BENCHMARK_READ_FAILED,
+    BENCHMARK_SPECS,
+    BenchmarkLoad,
+    BenchmarkSeries,
+    load_benchmark,
+)
 from aiquant.runs.numbers import exact_number_json, fraction_text, sqrt_json
 from aiquant.runs.provenance import code_commit, source_digest
 from aiquant.runs.report import canonical_json, sha256_bytes, write_atomic
 
 __all__ = [
+    "BENCHMARK_INPUT_ABSENT",
+    "BENCHMARK_READ_FAILED",
     "BENCHMARK_SERIES_UNAVAILABLE",
     "MAX_FRACTION_CHARS",
     "SCHEMA",
@@ -78,15 +93,27 @@ MAX_FRACTION_CHARS: Final = 200
 
 #: The refusal of the [G p.12] comparison when the published benchmark series is not available.
 BENCHMARK_SERIES_UNAVAILABLE: Final = "BENCHMARK_SERIES_UNAVAILABLE"
-BENCHMARK_INPUT_ABSENT: Final = "BENCHMARK_INPUT_ABSENT"
 ACCOUNT_PATH_UNAVAILABLE: Final = "ACCOUNT_PATH_UNAVAILABLE"
 CONSTITUENT_SERIES_UNAVAILABLE: Final = "CONSTITUENT_SERIES_UNAVAILABLE"
+#: The bootstrap refuses when the overlap is shorter than its block or every draw degenerates.
+BOOTSTRAP_UNDEFINED_INSUFFICIENT_OBSERVATIONS: Final = (
+    "BOOTSTRAP_UNDEFINED_INSUFFICIENT_OBSERVATIONS"
+)
 
 #: The paths WP5 writes the frozen public benchmarks to (gitignored; absent in a fresh worktree).
 BENCHMARK_PATHS: Final[Mapping[str, str]] = {
-    "momentum": "data/raw/french",
-    "lowvol": "data/raw/jkp",
+    factor: spec.root for factor, spec in sorted(BENCHMARK_SPECS.items())
 }
+
+#: The members of the [G p.12] comparison, in the fixed order of the design document (section 6).
+COMPARISON_MEMBERS: Final[tuple[str, ...]] = (
+    "scatter",
+    "rolling_correlation",
+    "mean_and_volatility_ratios",
+    "regression_beta_alpha_with_uncertainty",
+    "cumulative_spread_difference",
+    "top10_disagreement_months",
+)
 
 LIMITATIONS: Final[tuple[str, ...]] = (
     "This is the reconciliation report [G p.12], not a claim of equity alpha ([G p.12]: the "
@@ -110,9 +137,13 @@ LIMITATIONS: Final[tuple[str, ...]] = (
     "diagnostic rows only: they carry the label 'fundamental-panel evidence LIMITED' (E1), they "
     "are excluded from any PIT claim, and Value is UNRESOLVED (E3) with the WP11 refusal wording. "
     "No return is computed for them anywhere in this packet.",
-    "The published benchmark series (the French momentum factor, the JKP factor) are "
-    "acquired by WP5 into the gitignored data/raw/. When they are absent, every member of the "
-    "[G p.12] comparison is refused with its reason rather than filled with a fabricated series.",
+    "The published benchmark series (the French momentum factor and the JKP low-risk theme; "
+    "specs/wp12_design.md section 9.1) are acquired by WP5 into the gitignored data/raw/. When a "
+    "snapshot is absent, every member of the [G p.12] comparison is refused with its reason and "
+    "the searched path; when it is present but unreadable, the refusal is BENCHMARK_READ_FAILED "
+    "carrying the error (never reported as absence); when it is loaded, every computable member "
+    "is computed from the frozen snapshot recorded in comparison.benchmark_inputs. A fabricated "
+    "benchmark series is forbidden and a missing month is never zero.",
 )
 
 
@@ -700,65 +731,535 @@ def _evidence(
     )
 
 
-def _comparison_block(benchmark_present: Mapping[str, bool]) -> dict[str, Any]:
-    """The [G p.12] comparison and its refusals, member by member."""
-    absent = sorted(name for name, present in benchmark_present.items() if not present)
-    reason = (
-        "the published benchmark series is not available to this run: WP5 acquires it into the "
-        f"gitignored {', '.join(BENCHMARK_PATHS[name] for name in absent)}; no benchmark file is "
-        "present in this worktree, so no difference series exists and no member of the comparison "
-        "is computable (a fabricated benchmark is forbidden)"
+def _default_benchmark_loads() -> dict[str, BenchmarkLoad]:
+    """The loads of a build that supplies no benchmark inputs: every factor is absent.
+
+    ``build_packet`` is a pure function and never touches the filesystem: the CLI reads the raw
+    zone through :func:`aiquant.recon.benchmarks.load_benchmark` and passes the loads in. A caller
+    that passes nothing gets the honest refusal, exactly as a checkout without ``data/`` does.
+    """
+    out: dict[str, BenchmarkLoad] = {}
+    for factor, spec in sorted(BENCHMARK_SPECS.items()):
+        out[factor] = BenchmarkLoad(
+            factor=factor,
+            status="absent",
+            code=BENCHMARK_INPUT_ABSENT,
+            reason=(
+                f"no benchmark series was supplied to this build: the CLI searches {spec.root} "
+                f"for {spec.archive_name} (that raw zone is gitignored; WP5 acquires it with "
+                "`make acquire-benchmarks`)"
+            ),
+            searched_root=spec.root,
+            candidate_archives=(),
+            series=None,
+        )
+    return out
+
+
+def _load_refusal(load: BenchmarkLoad) -> dict[str, Any]:
+    """The member refusal of a factor whose benchmark series is not loaded.
+
+    An absent snapshot refuses ``BENCHMARK_SERIES_UNAVAILABLE`` with the searched path; a present
+    but unreadable one refuses ``BENCHMARK_READ_FAILED`` with the error. The two are never merged.
+    """
+    code = BENCHMARK_SERIES_UNAVAILABLE if load.status == "absent" else BENCHMARK_READ_FAILED
+    return _refusal(code, load.reason)
+
+
+def _aggregate_refusal_reason(loads: Mapping[str, BenchmarkLoad]) -> str:
+    """The reason of a block where no benchmark series is loaded (never an empty join)."""
+    if not loads:
+        return (
+            "no benchmark factor is configured for this build, so no member of the [G p.12] "
+            "comparison is computable (a fabricated benchmark is forbidden)"
+        )
+    parts = [f"{factor}: {load.reason}" for factor, load in sorted(loads.items())]
+    return (
+        "no member of the [G p.12] comparison is computable: "
+        + "; ".join(parts)
+        + ". A fabricated benchmark series is forbidden and a missing month is never zero"
     )
-    members = {
-        "scatter": _refusal(BENCHMARK_SERIES_UNAVAILABLE, reason),
-        "rolling_correlation": _refusal(BENCHMARK_SERIES_UNAVAILABLE, reason),
-        "mean_and_volatility_ratios": _refusal(BENCHMARK_SERIES_UNAVAILABLE, reason),
-        "regression_beta_alpha_with_uncertainty": _refusal(BENCHMARK_SERIES_UNAVAILABLE, reason),
-        "cumulative_spread_difference": _refusal(BENCHMARK_SERIES_UNAVAILABLE, reason),
-        "constituent_overlap": _refusal(
-            CONSTITUENT_SERIES_UNAVAILABLE,
-            "the committed reports publish no held-name sets; the per-name detail is the "
-            "gitignored data/reports/runner/performance_detail.parquet, absent here (FR9: a "
-            "missing side is never 0)",
+
+
+def _bootstrap_json(candidate: Sequence[Fraction], benchmark: Sequence[Fraction]) -> dict[str, Any]:
+    """The seeded moving-block bootstrap of one comparison series (FR5, D118 (1)-(3))."""
+    try:
+        result = compare.block_bootstrap_ci(candidate, benchmark)
+    except ValueError as exc:
+        return _refusal(
+            BOOTSTRAP_UNDEFINED_INSUFFICIENT_OBSERVATIONS,
+            f"refused: {BOOTSTRAP_UNDEFINED_INSUFFICIENT_OBSERVATIONS}; {exc}",
+        )
+    lower_beta, upper_beta = result.ci_beta()
+    lower_alpha, upper_alpha = result.ci_alpha()
+    return {
+        "status": "computed",
+        "method": "moving-block bootstrap, percentile interval",
+        "level": "0.95",
+        "block_length_months": compare.BOOTSTRAP_BLOCK_LENGTH,
+        "n_resamples": result.n_resamples,
+        "n_degenerate": result.n_degenerate,
+        "n_valid": result.n_valid,
+        "index_low": result.index_low,
+        "index_median": result.index_median,
+        "index_high": result.index_high,
+        "seed": compare.BOOTSTRAP_SEED,
+        "ci_beta": {"lower": _num(lower_beta), "upper": _num(upper_beta)},
+        "ci_alpha": {"lower": _num(lower_alpha), "upper": _num(upper_alpha)},
+        "median_beta": _num(result.median_beta()),
+        "median_alpha": _num(result.median_alpha()),
+        "index_rule": "floor(q * n_valid) on the 0-based ascending valid list (D118 (1))",
+        "degenerate_rule": "a resample whose OLS is undefined is excluded and counted, never "
+        "zero-filled (D118 (3))",
+    }
+
+
+def _regression_node(
+    estimate: compare.Ols | compare.Refusal, uncertainty: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The OLS point estimate with its bootstrap uncertainty, or the refusal (FR4, FR5)."""
+    rule = (
+        "plain OLS of the candidate on the benchmark, no Newey-West in the point estimate (FR4); "
+        "the uncertainty is the seeded moving-block bootstrap (FR5, D118 (1)-(3))"
+    )
+    if isinstance(estimate, compare.Refusal):
+        return {
+            **_refusal(estimate.code, estimate.derivation),
+            "point_estimate": _refusal(estimate.code, estimate.derivation),
+            "uncertainty": dict(uncertainty),
+            "rule": rule,
+        }
+    status = "computed" if uncertainty.get("status") == "computed" else "partially_computed"
+    return {
+        "status": status,
+        "point_estimate": {"beta": _num(estimate.beta), "alpha": _num(estimate.alpha)},
+        "uncertainty": dict(uncertainty),
+        "rule": rule,
+    }
+
+
+def _series_comparison(
+    points: Sequence[TrackPoint], convention: str, benchmark: BenchmarkSeries
+) -> tuple[
+    dict[str, dict[str, Any]],
+    dict[str, Any],
+    tuple[compare.SignedSquare | compare.Refusal, compare.SignedSquare | compare.Refusal],
+]:
+    """Every member of ONE comparison series, through the fixture-pinned compare functions.
+
+    The series is one candidate track under one labelled convention against the loaded benchmark.
+    The benchmark is sliced to the overlap with the candidate's defined months; a month missing on
+    the benchmark side is recorded with its reason code and never filled (FR1, FR2, U21). Every
+    member is computed by :mod:`aiquant.recon.compare` — the same functions the hand fixtures pin
+    — so the packet adds no metric of its own.
+    """
+    candidate: dict[str, Fraction] = {}
+    for point in points:
+        value = _value_of(point, convention)
+        if value is not None:
+            candidate[point.month] = value
+    candidate_observations = {
+        month: compare.Observation(month=month, value=value, state="labelled_defined")
+        for month, value in candidate.items()
+    }
+    benchmark_observations = {month: benchmark.observation(month) for month in candidate}
+    alignment = compare.align(candidate_observations, benchmark_observations)
+    months = alignment.overlapping_months
+    candidate_values = alignment.candidate_values
+    benchmark_values = alignment.benchmark_values
+    alignment_json: dict[str, Any] = {
+        "n_candidate_defined_months": len(candidate),
+        "n_overlap": alignment.n_overlap,
+        "overlapping_months": list(months),
+        "n_skipped": len(alignment.missing_months),
+        "skipped_months": [
+            {"month": item.month, "series": item.series, "reason": item.reason}
+            for item in alignment.missing_months
+        ],
+        "rule": "the benchmark is sliced to the OVERLAP with our defined factor-months only; a "
+        "month missing on either side is SKIPPED and recorded with a reason code and never "
+        "filled (FR1, FR2, U21, D117 (a)); the candidate side's own skipped and flat months are "
+        "in the packet's alignment block",
+    }
+    if not months:
+        no_overlap = compare.Refusal(
+            compare.NO_OVERLAPPING_MONTHS,
+            f"refused: {compare.NO_OVERLAPPING_MONTHS}; the candidate track and the benchmark "
+            "series share no defined month, so no member of this comparison is computable",
+        )
+        refused_members: dict[str, dict[str, Any]] = {
+            name: _refusal(no_overlap.code, no_overlap.derivation) for name in COMPARISON_MEMBERS
+        }
+        refused_members["top10_disagreement_months"]["months"] = []
+        refused_members["top10_disagreement_months"]["n_months"] = 0
+        return refused_members, alignment_json, (no_overlap, no_overlap)
+    rolling_points, short_tail = compare.rolling_correlations(
+        months, candidate_values, benchmark_values
+    )
+    correlation_value = compare.correlation(candidate_values, benchmark_values)
+    variance_candidate = compare.sample_variance(candidate_values)
+    variance_benchmark = compare.sample_variance(benchmark_values)
+    differences = alignment.differences()
+    cumulative = compare.running_sum(differences)
+    top_selected = compare.top_disagreements(alignment, count=compare.TOP_DISAGREEMENT_COUNT)
+    top_outside = compare.months_outside_selection(alignment, count=compare.TOP_DISAGREEMENT_COUNT)
+    last_window_correlation = _as_root(rolling_points[-1].correlation) if rolling_points else None
+    members: dict[str, dict[str, Any]] = {
+        "scatter": {
+            "status": "computed",
+            "n_pairs": len(months),
+            "pairs": [
+                {"month": month, "candidate": _num(candidate_value), "benchmark": _num(bench_value)}
+                for month, candidate_value, bench_value in zip(
+                    months, candidate_values, benchmark_values, strict=True
+                )
+            ],
+            "rule": "the aligned monthly pairs (candidate, benchmark) in decimal return space; "
+            "every other member is computed from exactly these pairs (FR1)",
+        },
+        "rolling_correlation": {
+            "status": "computed",
+            "window_obs": compare.ROLLING_WINDOW_OBS,
+            "n_points": len(rolling_points),
+            "n_no_point_records": len(short_tail),
+            "points": [
+                {
+                    "point_index": point.point_index,
+                    "overlap_start": point.overlap_start,
+                    "overlap_end": point.overlap_end,
+                    "first_month": point.first_month,
+                    "last_month": point.last_month,
+                    "window_obs": point.window_obs,
+                    "mean_candidate": _num(point.mean_candidate),
+                    "mean_benchmark": _num(point.mean_benchmark),
+                    "sxx": _num(point.sxx),
+                    "syy": _num(point.syy),
+                    "sxy": _num(point.sxy),
+                    "correlation": _as_root(point.correlation),
+                }
+                for point in rolling_points
+            ],
+            "no_point_records": [
+                {"overlap_index": index, "window_obs_available": available, "last_month": month}
+                for index, available, month in short_tail
+            ],
+            "last_window_correlation": last_window_correlation,
+            "full_sample_correlation": _as_root(correlation_value),
+            "rule": "a point exists only when a full trailing window of 36 overlapping-pair "
+            "observations ends at that observation; the shorter tail is recorded, never filled "
+            "(FR3, D118 (7)); the full-sample correlation is the plain Sxy/sqrt(Sxx*Syy) over "
+            "all overlapping pairs",
+        },
+        "mean_and_volatility_ratios": {
+            "status": "computed",
+            "mean_candidate": _as_metric(compare.mean(candidate_values)),
+            "mean_benchmark": _as_metric(compare.mean(benchmark_values)),
+            "mean_ratio": _as_metric(compare.mean_ratio(candidate_values, benchmark_values)),
+            "sample_variance_candidate": _as_metric(variance_candidate),
+            "sample_variance_benchmark": _as_metric(variance_benchmark),
+            "sd_candidate": _sd_of(variance_candidate),
+            "sd_benchmark": _sd_of(variance_benchmark),
+            "vol_ratio": _as_root(compare.vol_ratio(candidate_values, benchmark_values)),
+            "rule": "sample (n-1) standard deviation; the mean ratio refuses at a zero benchmark "
+            "mean and the volatility ratio at a zero benchmark sd (FR6); never 0, never infinite",
+        },
+        "regression_beta_alpha_with_uncertainty": _regression_node(
+            compare.ols(candidate_values, benchmark_values),
+            _bootstrap_json(candidate_values, benchmark_values),
         ),
+        "cumulative_spread_difference": {
+            "status": "computed",
+            "method": "ARITHMETIC running sum of the monthly differences (FR7)",
+            "n_months": len(months),
+            "total": _num(cumulative[-1] if cumulative else None),
+            "series": [
+                {
+                    "month": month,
+                    "difference": _num(difference),
+                    "cumulative": _num(total),
+                }
+                for month, difference, total in zip(months, differences, cumulative, strict=True)
+            ],
+            "rule": "ARITHMETIC cumulative sum of the monthly differences (candidate - benchmark) "
+            "in decimal return space; a compounded variant is a diagnostic only and is not "
+            "computed here (FR7)",
+        },
         "top10_disagreement_months": {
-            **_refusal(BENCHMARK_SERIES_UNAVAILABLE, reason),
-            "months": [],
-            "n_months": 0,
+            "status": "computed",
+            "count": compare.TOP_DISAGREEMENT_COUNT,
+            "n_months": len(top_selected),
+            "months": [
+                {"rank": rank, "month": month, "difference": _num(difference)}
+                for rank, (month, difference) in enumerate(top_selected, start=1)
+            ],
+            "n_months_outside": len(top_outside),
+            "other_months": [
+                {"month": month, "difference": _num(difference)}
+                for month, difference in top_outside
+            ],
+            "rule": "|difference| descending, ties to the earlier month (FR8); the months outside "
+            "the selection are listed so a month never disappears silently",
         },
     }
+    return (
+        members,
+        alignment_json,
+        (correlation_value, compare.vol_ratio(candidate_values, benchmark_values)),
+    )
+
+
+def _aggregate_status(statuses: Iterable[str | None]) -> str:
+    """``computed`` when every status is, ``not_computable`` when none is, else partial."""
+    unique = set(statuses)
+    if unique == {"computed"}:
+        return "computed"
+    if unique - {"not_computable"}:
+        return "partially_computed"
+    return "not_computable"
+
+
+def _member_status(nodes: Mapping[str, Mapping[str, Mapping[str, Any]]]) -> str:
+    """The status of a member over its per-track, per-convention nodes."""
+    statuses = [
+        node.get("status") for per_convention in nodes.values() for node in per_convention.values()
+    ]
+    return _aggregate_status(statuses)
+
+
+def _triage_json(
+    triage_inputs: Mapping[
+        tuple[str, str, str],
+        tuple[compare.SignedSquare | compare.Refusal, compare.SignedSquare | compare.Refusal],
+    ],
+) -> dict[str, Any]:
+    """The FR10 flags of every comparison series; a single top-level flag would select one.
+
+    There is no headline candidate series (D117 (b)), so there is no single correlation either:
+    the flags are published per series (factor x track x convention) and the firing series are
+    listed in ``alerts``. The triggers are investigation triggers, never acceptance gates
+    ([G p.12], FR10); equality at a bound is not flagged.
+    """
+    per_series: dict[str, Any] = {}
+    alerts: list[dict[str, Any]] = []
+    for factor, track, convention in sorted(triage_inputs):
+        correlation_value, vol_ratio_value = triage_inputs[(factor, track, convention)]
+        flags = compare.triage_flags(correlation_value, vol_ratio_value)
+        node = {
+            "corr_below_0.7": flags.corr_below_0_7,
+            "vol_ratio_outside_0.5_2.0": flags.vol_ratio_outside_0_5_2_0,
+            "flag_status": flags.flag_status,
+        }
+        per_series.setdefault(factor, {}).setdefault(track, {})[convention] = node
+        if flags.corr_below_0_7 or flags.vol_ratio_outside_0_5_2_0:
+            alerts.append({"factor": factor, "track": track, "convention": convention, **node})
+    computed = bool(triage_inputs)
+    derivation = (
+        "the triage triggers need a candidate-vs-benchmark correlation and volatility ratio; "
+        "there is no single candidate series (no headline among the D55 tracks, D117 (b)), so no "
+        "single flag exists: every flag is published per comparison series (factor x track x "
+        "convention) and the firing series are in alerts. "
+    )
+    derivation += (
+        "The triggers are investigation triggers, never acceptance gates ([G p.12], FR10, "
+        "equality at a bound is not flagged)."
+        if computed
+        else "The benchmark series is unavailable, so both flags are null with flag_status "
+        "recorded (never a fabricated flag). The triggers are investigation triggers, never "
+        "acceptance gates ([G p.12], FR10)."
+    )
     return {
-        "status": "not_computable",
-        "code": BENCHMARK_SERIES_UNAVAILABLE,
+        "corr_below_0.7": None,
+        "vol_ratio_outside_0.5_2.0": None,
+        "flag_status": "per_series" if computed else "not_computable",
+        "is_acceptance_gate": False,
+        "thresholds": {
+            "correlation": "corr < 0.7",
+            "volatility_ratio": "outside [0.5, 2.0]",
+        },
+        "derivation": derivation,
+        "per_series": per_series,
+        "alerts": alerts,
+    }
+
+
+def _comparison_block(
+    loads: Mapping[str, BenchmarkLoad], points: Sequence[TrackPoint]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The [G p.12] comparison and its refusals, presence-conditional member by member.
+
+    A factor whose frozen benchmark snapshot is loaded computes every member per D55 recovery
+    track and labelled [G p.9] convention (no track and no convention is ever selected: D117 (b),
+    FR12). An absent snapshot refuses ``BENCHMARK_SERIES_UNAVAILABLE`` with the searched path; a
+    present-but-unreadable one refuses ``BENCHMARK_READ_FAILED`` with the error and is never
+    reported as absence. ``constituent_overlap`` is always refused: a published factor series
+    carries no held-name sets, and a missing side is never 0 (FR9).
+    """
+    ordered = {factor: loads[factor] for factor in sorted(loads)}
+    loaded_series: dict[str, BenchmarkSeries] = {}
+    for factor, load in ordered.items():
+        if load.series is not None:
+            loaded_series[factor] = load.series
+    not_loaded = {factor: load for factor, load in ordered.items() if load.series is None}
+    member_by_factor: dict[str, dict[str, Any]] = {name: {} for name in COMPARISON_MEMBERS}
+    alignment_by_factor: dict[str, Any] = {}
+    triage_inputs: dict[
+        tuple[str, str, str],
+        tuple[compare.SignedSquare | compare.Refusal, compare.SignedSquare | compare.Refusal],
+    ] = {}
+    for factor in sorted(loaded_series):
+        benchmark = loaded_series[factor]
+        factor_points = [point for point in points if point.factor == factor]
+        factor_members: dict[str, dict[str, dict[str, dict[str, Any]]]] = {
+            name: {} for name in COMPARISON_MEMBERS
+        }
+        factor_alignment: dict[str, Any] = {}
+        for track in _track_order(factor_points):
+            selected = [point for point in factor_points if point.track == track]
+            track_alignment: dict[str, Any] = {}
+            for convention in (
+                compare.CONVENTION_ECONOMIC_FACTOR_SPREAD,
+                compare.CONVENTION_FUNDED_RESEARCH_PORTFOLIO,
+            ):
+                series_members, alignment_node, triage_pair = _series_comparison(
+                    selected, convention, benchmark
+                )
+                for name in COMPARISON_MEMBERS:
+                    factor_members[name].setdefault(track, {})[convention] = series_members[name]
+                track_alignment[convention] = alignment_node
+                triage_inputs[(factor, track, convention)] = triage_pair
+            factor_alignment[track] = track_alignment
+        for name in COMPARISON_MEMBERS:
+            tracks = factor_members[name]
+            factor_node: dict[str, Any] = {
+                "status": _member_status(tracks),
+                "tracks": tracks,
+            }
+            if factor_node["status"] == "not_computable":
+                first_refusal = next(
+                    (
+                        series_node
+                        for per_convention in tracks.values()
+                        for series_node in per_convention.values()
+                        if series_node.get("code") is not None
+                    ),
+                    None,
+                )
+                if first_refusal is not None:
+                    factor_node["code"] = first_refusal["code"]
+                    factor_node["derivation"] = first_refusal["derivation"]
+            member_by_factor[name][factor] = factor_node
+        alignment_by_factor[factor] = factor_alignment
+    for factor, load in not_loaded.items():
+        for name in COMPARISON_MEMBERS:
+            member_by_factor[name][factor] = {**_load_refusal(load), "tracks": {}}
+    members: dict[str, Any] = {}
+    if loaded_series:
+        status = "computed" if not not_loaded else "partially_computed"
+        reason = (
+            f"{len(loaded_series)} of {len(ordered)} benchmark series loaded: the comparison is "
+            "computed per D55 recovery track and labelled [G p.9] convention (no headline, "
+            "D117 (b)); absent and unreadable factors keep their recorded refusals in "
+            "benchmark_inputs"
+        )
+        code: str | None = None
+        for name in COMPARISON_MEMBERS:
+            factor_nodes = member_by_factor[name]
+            node: dict[str, Any] = {
+                "status": _aggregate_status(entry["status"] for entry in factor_nodes.values()),
+                "by_factor": factor_nodes,
+            }
+            if node["status"] == "not_computable":
+                first = next(
+                    (entry for entry in factor_nodes.values() if entry.get("code") is not None),
+                    None,
+                )
+                if first is not None:
+                    node["code"] = first["code"]
+                    node["derivation"] = first["derivation"]
+            members[name] = node
+    else:
+        status = "not_computable"
+        any_failed = any(load.status == "failed" for load in not_loaded.values())
+        code = BENCHMARK_READ_FAILED if any_failed else BENCHMARK_SERIES_UNAVAILABLE
+        reason = _aggregate_refusal_reason(not_loaded)
+        for name in COMPARISON_MEMBERS:
+            members[name] = {
+                **_refusal(code, reason),
+                "by_factor": {
+                    factor: {**_load_refusal(load), "tracks": {}}
+                    for factor, load in sorted(not_loaded.items())
+                },
+            }
+        members["top10_disagreement_months"]["months"] = []
+        members["top10_disagreement_months"]["n_months"] = 0
+        members["top10_disagreement_months"]["n_months_outside"] = 0
+    members["constituent_overlap"] = {
+        **_refusal(
+            CONSTITUENT_SERIES_UNAVAILABLE,
+            "a published factor series carries no held-name sets: neither the French momentum "
+            "factor nor the JKP low-risk theme publishes constituents, and the committed reports "
+            "publish only counts and digests (the per-name detail is the gitignored "
+            "data/reports/runner/performance_detail.parquet). A missing side is not computable, "
+            "never 0 (FR9)",
+        ),
+        "by_factor": {
+            factor: {
+                **_refusal(
+                    CONSTITUENT_SERIES_UNAVAILABLE,
+                    "a published factor series carries no held-name sets (FR9): a missing side is "
+                    "never 0",
+                ),
+                "tracks": {},
+            }
+            for factor in sorted(ordered)
+        },
+    }
+    method = {
+        "comparison_series": "per factor x D55 recovery track (no headline, D117 (b), D55) x "
+        "the two labelled [G p.9] conventions (FR12): every series is compared separately and "
+        "none is selected",
+        "rolling_window_obs": compare.ROLLING_WINDOW_OBS,
+        "regression": "plain OLS of the candidate on the benchmark, no Newey-West in the point "
+        "estimate (FR4)",
+        "uncertainty": {
+            "method": "moving-block bootstrap, percentile interval",
+            "level": "0.95",
+            "block_length_months": compare.BOOTSTRAP_BLOCK_LENGTH,
+            "n_resamples": compare.BOOTSTRAP_RESAMPLES,
+            "seed": compare.BOOTSTRAP_SEED,
+            "index_rule": "floor(q * n_valid) on the 0-based ascending valid list",
+            "degenerate_resamples": "excluded and counted, never zero-filled (D118 (3))",
+        },
+        "ratios": "sample (n-1) standard deviation; the mean ratio refuses at a zero benchmark "
+        "mean (FR6)",
+        "cumulative_spread": "ARITHMETIC running sum of the monthly differences (FR7)",
+        "top10": "|difference| descending, ties to the earlier month (FR8)",
+        "units": "the French momentum file publishes percent and is converted to decimal exactly "
+        "once at load (FR11, [G p.12]); the JKP ret column publishes decimal and is read as-is "
+        "(zero conversions); the candidate numbers are the committed report's decimals. Each "
+        "series records its conversion count in comparison.benchmark_inputs",
+        "newey_west_in_point_estimate": False,
+    }
+    block: dict[str, Any] = {
+        "status": status,
+        "code": code,
         "reason": reason,
         "basis": {
             "candidate": "our reconstruction: reports/runner/performance.json, path "
-            "ACADEMIC_CLOSE_TO_CLOSE_GROSS (phase 2a)",
-            "benchmark": "the published reference factor: the French momentum factor for momentum, "
-            "the JKP factor for lowvol ([G p.5, 12])",
+            "ACADEMIC_CLOSE_TO_CLOSE_GROSS (phase 2a), read per D55 recovery track (no headline)",
+            "benchmark": "the published reference factor of each factor: the French momentum "
+            "factor for momentum and the JKP low-risk theme for lowvol ([G p.5, p.10, p.12]; "
+            "specs/wp12_design.md section 9.1); the frozen snapshot of each is recorded in "
+            "benchmark_inputs",
+            "constituents": "none published on either side (FR9): constituent_overlap refuses",
         },
-        "method": {
-            "rolling_window_obs": compare.ROLLING_WINDOW_OBS,
-            "regression": "plain OLS of the candidate on the benchmark, no Newey-West in the point "
-            "estimate (FR4)",
-            "uncertainty": {
-                "method": "moving-block bootstrap, percentile interval",
-                "level": "0.95",
-                "block_length_months": compare.BOOTSTRAP_BLOCK_LENGTH,
-                "n_resamples": compare.BOOTSTRAP_RESAMPLES,
-                "seed": compare.BOOTSTRAP_SEED,
-                "index_rule": "floor(q * n_valid) on the 0-based ascending valid list",
-                "degenerate_resamples": "excluded and counted, never zero-filled (D118 (3))",
-            },
-            "ratios": "sample (n-1) standard deviation; the mean ratio refuses at a zero benchmark "
-            "mean (FR6)",
-            "cumulative_spread": "ARITHMETIC running sum of the monthly differences (FR7)",
-            "top10": "|difference| descending, ties to the earlier month (FR8)",
-            "newey_west_in_point_estimate": False,
-        },
-        "benchmark_present": dict(sorted(benchmark_present.items())),
+        "method": method,
+        "benchmark_present": {factor: load.present for factor, load in ordered.items()},
+        "benchmark_inputs": {factor: load.describe() for factor, load in ordered.items()},
+        "alignment": alignment_by_factor,
         "members": members,
     }
+    return block, _triage_json(triage_inputs)
 
 
 def build_packet(
@@ -768,18 +1269,19 @@ def build_packet(
     spec: Any,
     accounting: Mapping[str, Any] | None = None,
     header: Mapping[str, Any],
-    benchmark_present: Mapping[str, bool] | None = None,
+    benchmarks: Mapping[str, BenchmarkLoad] | None = None,
     review_count: int = compare.TOP_DISAGREEMENT_COUNT,
 ) -> dict[str, Any]:
-    """Build the packet document (a pure function of its inputs; deterministic)."""
+    """Build the packet document (a pure function of its inputs; deterministic).
+
+    ``benchmarks`` carries the benchmark loads the caller read from the raw zone (the CLI uses
+    :func:`aiquant.recon.benchmarks.load_benchmark`). Passing nothing is the honest all-absent
+    build of a checkout without ``data/``; this function itself never touches the filesystem.
+    """
     months = factor_months(performance)
     account_index = _account_index(account)
     raises_index = _account_raises(account)
-    present = (
-        dict(benchmark_present)
-        if benchmark_present is not None
-        else dict(dict.fromkeys(BENCHMARK_PATHS, False))
-    )
+    loads = dict(benchmarks) if benchmarks is not None else _default_benchmark_loads()
     spec_tree = spec.tree
     factors = sorted({record.factor for record in months})
 
@@ -801,6 +1303,7 @@ def build_packet(
     evidences = [_evidence(record, account_index, raises_index) for record in months]
     review = rank_review_months(evidences, count=review_count)
     attributions = attribute_months(review)
+    comparison, triage = _comparison_block(loads, points)
 
     return {
         "schema": SCHEMA,
@@ -826,7 +1329,10 @@ def build_packet(
                 "FR9": "per-month Jaccard of held-name sets; a missing side is not computable",
                 "FR10": "triage triggers corr < 0.7 and vol ratio outside [0.5, 2.0]; at a "
                 "bound is not flagged",
-                "FR11": "percent to decimal exactly once (already decimals here)",
+                "FR11": "percent to decimal exactly once: the French momentum file publishes "
+                "percent and is converted at load (conversion count recorded per series in "
+                "comparison.benchmark_inputs, FR11); the JKP ret column publishes decimal and is "
+                "converted 0 times; the candidate numbers are the committed report's decimals",
                 "FR12": "both portfolio conventions labelled separately",
                 "U_R8": "the three D55 recovery scenarios side by side, no headline (D117 (b))",
             },
@@ -865,13 +1371,14 @@ def build_packet(
             "carry no return number, so no net value is published",
         ),
         "u_r8_terminal_exposure": _u_r8_block(months),
-        "comparison": _comparison_block(present),
+        "comparison": comparison,
         "review_months": {
             "basis": "a DECLARED diagnostic decomposition ([G p.12]): the outliers of "
             "the reconstruction, ordered by the U-R8 unresolved-terminal-exposure spread "
             "|spread(rho=1.0) - spread(rho=0.0)| descending, ties by earlier month then factor. It "
-            "is NOT the benchmark-disagreement ranking: that member of the comparison is refused "
-            "above and the two are never conflated",
+            "is NOT the benchmark-disagreement ranking published in "
+            "comparison.members.top10_disagreement_months; the two are separate members and are "
+            "never conflated",
             "order": list(ATTRIBUTION_ORDER),
             "count": len(attributions),
             "months": [
@@ -895,16 +1402,7 @@ def build_packet(
             ],
         },
         "matched_input_diagnostic": _diagnostic_json(),
-        "triage": {
-            "corr_below_0.7": None,
-            "vol_ratio_outside_0.5_2.0": None,
-            "flag_status": "not_computable",
-            "is_acceptance_gate": False,
-            "derivation": "the triage triggers need a candidate-vs-benchmark correlation and "
-            "volatility ratio; the benchmark series is unavailable, so both flags are null with "
-            "flag_status recorded (never a fabricated flag). The triggers are investigation "
-            "triggers, never acceptance gates ([G p.12], FR10)",
-        },
+        "triage": triage,
         "limitations": list(LIMITATIONS),
     }
 
@@ -932,6 +1430,88 @@ def _md_number(node: Mapping[str, Any] | None) -> str:
     if node.get("status") == "not_computable":
         return f"not computable ({node['code']})"
     return str(node.get("decimal"))
+
+
+def _md_cell(node: Mapping[str, Any] | None) -> str:
+    """A comparison-table cell: ``-`` when the member is absent, else the refusal or decimal."""
+    return "-" if node is None else _md_number(node)
+
+
+def _md_member(
+    members: Mapping[str, Any], member: str, factor: str, track: str, convention: str
+) -> Mapping[str, Any]:
+    """One series' node of one member, or ``{}`` when the series has no such node."""
+    node: Mapping[str, Any] = (
+        members.get(member, {})
+        .get("by_factor", {})
+        .get(factor, {})
+        .get("tracks", {})
+        .get(track, {})
+        .get(convention, {})
+    )
+    return node
+
+
+def _md_comparison_table(comparison: Mapping[str, Any]) -> list[str]:
+    """One markdown row per comparison series: the headline of every member (FR1-FR8)."""
+    members: Mapping[str, Any] = comparison["members"]
+    scatter = members["scatter"]
+    lines = [
+        "| factor | track | convention | n | rho (36-obs, last window) | rho (full) | mean ratio | "
+        "vol ratio | beta | alpha | cumulative total | largest disagreement |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for factor in sorted(scatter.get("by_factor", {})):
+        factor_node = scatter["by_factor"][factor]
+        if factor_node.get("status") != "computed":
+            lines.append(
+                f"| {factor} | - | - | not computable ({factor_node.get('code', 'n/a')}) |"
+                " - | - | - | - | - | - | - | - |"
+            )
+            continue
+        tracks = factor_node["tracks"]
+        for track in sorted(tracks, key=Fraction, reverse=True):
+            for convention in (
+                compare.CONVENTION_ECONOMIC_FACTOR_SPREAD,
+                compare.CONVENTION_FUNDED_RESEARCH_PORTFOLIO,
+            ):
+                node = tracks[track].get(convention, {})
+                rolling = _md_member(members, "rolling_correlation", factor, track, convention)
+                ratios = _md_member(
+                    members, "mean_and_volatility_ratios", factor, track, convention
+                )
+                regression = _md_member(
+                    members, "regression_beta_alpha_with_uncertainty", factor, track, convention
+                )
+                spread = _md_member(
+                    members, "cumulative_spread_difference", factor, track, convention
+                )
+                top = _md_member(members, "top10_disagreement_months", factor, track, convention)
+                point = regression.get("point_estimate") or {}
+                first = (top.get("months") or [None])[0]
+                largest = (
+                    "-"
+                    if first is None
+                    else f"{first['month']} ({_md_cell(first.get('difference'))})"
+                )
+                lines.append(
+                    "| {factor} | {track} | {convention} | {n} | {rho36} | {rho} | {mean_ratio} "
+                    "| {vol} | {beta} | {alpha} | {total} | {top} |".format(
+                        factor=factor,
+                        track=track,
+                        convention=convention,
+                        n=node.get("n_pairs", "-"),
+                        rho36=_md_cell(rolling.get("last_window_correlation")),
+                        rho=_md_cell(rolling.get("full_sample_correlation")),
+                        mean_ratio=_md_cell(ratios.get("mean_ratio")),
+                        vol=_md_cell(ratios.get("vol_ratio")),
+                        beta=_md_cell(point.get("beta")),
+                        alpha=_md_cell(point.get("alpha")),
+                        total=_md_cell(spread.get("total")),
+                        top=largest,
+                    )
+                )
+    return lines
 
 
 def render_markdown(packet: Mapping[str, Any]) -> str:
@@ -1034,19 +1614,52 @@ def render_markdown(packet: Mapping[str, Any]) -> str:
             + " |"
         )
     comparison = packet["comparison"]
+    comparison_code = comparison.get("code")
     lines += [
         "",
-        "## Comparison ([G p.12]) — refusals",
+        "## Comparison ([G p.12]) — the benchmark bridge",
         "",
-        f"- status: `{comparison['status']}` (`{comparison['code']}`)",
+        f"- status: `{comparison['status']}`"
+        + (f" (`{comparison_code}`)" if comparison_code else ""),
         f"- reason: {comparison['reason']}",
-        "",
-        "| member | status |",
-        "|---|---|",
+        f"- basis: {comparison['basis']['benchmark']}",
     ]
+    for factor in sorted(comparison["benchmark_inputs"]):
+        item = comparison["benchmark_inputs"][factor]
+        lines.append(f"- benchmark {factor}: `{item['status']}` — {item['reason']}")
+        series = item.get("series")
+        if series is not None:
+            lines.append(
+                f"  - {series['member']}: {series['months_published']} months "
+                f"({series['first_month']}..{series['last_month']}), "
+                f"{series['published_unit']}, percent->decimal conversions: "
+                f"{series['percent_to_decimal_conversions']}"
+            )
+    lines += ["", "| member | status |", "|---|---|"]
     for member in sorted(comparison["members"]):
         node = comparison["members"][member]
-        lines.append(f"| {member} | {node['status']} ({node.get('code')}) |")
+        member_code = node.get("code")
+        suffix = f" ({member_code})" if member_code else ""
+        lines.append(f"| {member} | {node['status']}{suffix} |")
+    lines += [""]
+    lines += _md_comparison_table(comparison)
+    for factor in sorted(comparison["members"]["scatter"].get("by_factor", {})):
+        node = comparison["members"]["scatter"]["by_factor"][factor]
+        if node.get("status") != "computed":
+            lines.append(f"- {factor}: no comparison series — {node.get('derivation')}")
+    triage = packet["triage"]
+    lines += [
+        "",
+        "### Triage (investigation triggers, never gates — FR10)",
+        "",
+        f"- flag_status: `{triage['flag_status']}`; firing series: {len(triage['alerts'])}",
+    ]
+    for alert in triage["alerts"]:
+        lines.append(
+            f"- {alert['factor']} / {alert['track']} / {alert['convention']}: "
+            f"corr<0.7 = {alert['corr_below_0.7']}, "
+            f"vol ratio outside [0.5, 2.0] = {alert['vol_ratio_outside_0.5_2.0']}"
+        )
     review = packet["review_months"]
     lines += [
         "",
@@ -1089,6 +1702,26 @@ def _digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _benchmark_header_inputs(loads: Mapping[str, BenchmarkLoad]) -> dict[str, Any]:
+    """The header record of the benchmark inputs: path, digest and unit convention per factor."""
+    out: dict[str, Any] = {}
+    for factor, load in sorted(loads.items()):
+        series = load.series
+        out[factor] = {
+            "status": load.status,
+            "code": load.code,
+            "archive": None if series is None else series.archive_path,
+            "sha256": None if series is None else series.archive_sha256,
+            "published_unit": None if series is None else series.spec.published_unit,
+            "percent_to_decimal_conversions": (
+                None if series is None else series.conversions_applied
+            ),
+            "first_month": None if series is None else series.first_month,
+            "last_month": None if series is None else series.last_month,
+        }
+    return out
+
+
 def write_packet_outputs(report: Mapping[str, Any], out_dir: Path) -> dict[str, str]:
     """Write ``packet.json`` and ``packet.md`` atomically; return their SHA-256 digests."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1127,9 +1760,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     account = _load_json(args.account)
     accounting = _load_json(args.accounting) if args.accounting.is_file() else None
     commit = code_commit(args.repo_root, allow_dirty=args.allow_dirty)
-    benchmark_present = {
-        name: (args.repo_root / path).exists() for name, path in sorted(BENCHMARK_PATHS.items())
-    }
+    loads = {factor: load_benchmark(args.repo_root, factor) for factor in sorted(BENCHMARK_PATHS)}
     header: dict[str, Any] = {
         "run_kind": "committed_reports",
         "generated_by": "aiquant.recon.packet",
@@ -1148,17 +1779,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "schema": account.get("schema"),
                 "code_commit": (account.get("header") or {}).get("code_commit"),
             },
+            "benchmarks": _benchmark_header_inputs(loads),
             "repo_root": args.repo_root.as_posix(),
         },
     }
     _say(f"code commit {commit}; spec {spec.sha256}")
+    for factor, load in sorted(loads.items()):
+        _say(f"benchmark {factor}: {load.status} — {load.reason}")
     packet = build_packet(
         performance,
         account,
         spec=spec,
         accounting=accounting,
         header=header,
-        benchmark_present=benchmark_present,
+        benchmarks=loads,
         review_count=args.review_count,
     )
     hashes = write_packet_outputs(packet, args.out_dir)
@@ -1166,7 +1800,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     _say(
         f"factor-months={len(months)} "
         f"u_r8_months={packet['u_r8_terminal_exposure']['month_count']} "
-        f"review_months={packet['review_months']['count']}\n"
+        f"review_months={packet['review_months']['count']} "
+        f"comparison={packet['comparison']['status']}\n"
         f"packet.json sha256={hashes['json']}\n"
         f"packet.md sha256={hashes['md']}"
     )

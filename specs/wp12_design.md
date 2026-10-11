@@ -278,9 +278,12 @@ The packet is organised as **labelled panels**, so no number is ambiguous:
 * `comparison` — the [G p.12] candidate-versus-benchmark block. This is where the scatter, the
   rolling correlation, the mean/volatility ratios, the OLS beta/alpha with its bootstrap CI, the
   cumulative spread **difference**, the constituent overlap and the ten largest disagreement months
-  live. On this worktree every member of the block is **refused** and the reason is recorded per
-  member (section 9.1): the benchmark side does not exist in the worktree, so there is no difference
-  series, and a fabricated one is forbidden.
+  live. The block is **presence-conditional** (section 9.1): with the frozen snapshot loaded from
+  the gitignored `data/raw/{french,jkp}`, every computable member is computed per D55 recovery
+  track and labelled convention through `recon/compare.py`; without it, every member is refused
+  with its reason (`BENCHMARK_SERIES_UNAVAILABLE` for an absent snapshot, `BENCHMARK_READ_FAILED`
+  for a present-but-unreadable one). `constituent_overlap` is always refused: neither side
+  publishes held-name sets (FR9).
 * `review_months` — the ten largest **result-driven** outliers of the reconstruction, attributed in
   the fixed order of section 7 from the pipeline's own evidence. This is a **declared diagnostic
   decomposition** in the sense [G p.12] allows, and its basis is stated in the document: the
@@ -307,23 +310,53 @@ number.
 
 ## 9. Escalations (the last section by rule; see also the closing list)
 
-### 9.1 ESCALATION WP12-E1 — the published benchmark series is NOT available in a worktree
+### 9.1 WP12-E1 — **RESOLVED**: the benchmark bridge (presence-conditional comparison)
 
-The brief lists "the French and JKP benchmark files under `data/raw/{french,jkp}/`" as committed
-inputs. They are **not**: `.gitignore` excludes `data/`, no worktree carries a `data/` directory, and
-the repository's own suite records the same fact — `tests/unit/adapters/test_french_hand_rows.py`
-skips with `local snapshot not present (data/ is gitignored)` (8 skips in the green baseline). The
-only French artifact in the tree is `tests/fixtures/hand/wp5/french_rows.yaml`, a ~10-row parser
-verification fixture with no monthly series over the packet's date range.
+**Resolution (the D122 gap (i) fixer; `src/aiquant/recon/benchmarks.py` + `packet._comparison_block`).**
+`.gitignore` excludes `data/`, so a worktree without the raw zone cannot compare; the packet now
+separates the cases instead of refusing everything:
 
-Consequence, implemented and labelled rather than guessed: every `comparison` member is
-`not_computable` with code `BENCHMARK_SERIES_UNAVAILABLE` (or the member's own more specific code),
-the scatter and the rolling-correlation series are absent, the mean/volatility ratios, the OLS
-beta/alpha with its bootstrap CI, the cumulative spread difference, the constituent overlap and the
-top-10 disagreement months are all refused with their reasons, and `triage` is `null` with
-`flag_status: "not_computable"`. A README-level **BENCHMARK STATUS: UNRESOLVED** is the honest input
-to WP13. The comparison block is written so that supplying a benchmark series fills it without any
-code change.
+* **Loading.** The CLI finds the frozen snapshot at
+  `data/raw/french/*/F-F_Momentum_Factor_CSV.zip` (the French momentum factor, the `momentum`
+  comparator) and `data/raw/jkp/*/[usa]_[low_risk]_[monthly]_[vw_cap].zip` (the JKP `low_risk`
+  theme, the `lowvol` comparator: [G p.10] names the external comparator as OSAP/JKP read at the
+  closest definition — `specs/wp10_conventions.md` U-L8, `docs/plan_phase0a.md` — and WP5 acquired
+  the low-risk theme for it, `specs/wp5_design.md` section 2.3). **Absent** (no archive under the
+  root): `BENCHMARK_SERIES_UNAVAILABLE` with the searched path; **present but unreadable**:
+  `BENCHMARK_READ_FAILED` with the path and the error, never reported as absence; **loaded**: every
+  computable member is computed. More than one matching snapshot refuses too ([G p.12] freezes the
+  release; the loader never guesses which archive to compare against), and the archive bytes are
+  pinned by SHA-256, checked against the snapshot manifest when the manifest records one.
+* **Layouts and units, handled exactly (FR11).** French: a prose preamble that states the
+  missing-data codes (`-99.99`/`-999`), a ``,Mom`` monthly header with strictly increasing `YYYYMM`
+  rows, an `Annual Factors:` block and a trailing `Copyright` line; the monthly values are
+  **PERCENT** (the Ken French convention: `0.57` means `+0.57 percent`) and are converted to
+  decimal **exactly once at load** (`/100` on the exact rational text; the conversion count is
+  recorded per series in `comparison.benchmark_inputs`). JKP: the header
+  `location,name,freq,weighting,n_factors,date,ret`, every row `usa,low_risk,monthly,vw_cap` with a
+  month-end date and a **DECIMAL** `ret`, read as published (zero conversions; the decimal scale is
+  the WP5-corroborated one — `specs/wp5_design.md` section 2.3: correlation 0.964, slope 0.959
+  against the French momentum factor in decimal space). No float is constructed anywhere.
+* **Alignment (FR1/FR2, U21, D117 (a)).** The benchmark is sliced to the OVERLAP with our defined
+  factor-months (the report's HOLDING months). A month missing on the benchmark side is SKIPPED and
+  recorded with a reason code from [G p.7] — `pre_listing` before the release's first month,
+  `unknown` for a gap or for the sentinel the release itself marks — and never filled; a benchmark
+  month our report does not define never enters the calendar.
+* **Series and members.** Because U-R8 withholds the headline (E7), the comparison runs per D55
+  recovery track and per labelled [G p.9] convention — nothing is selected (D117 (b), FR12). Every
+  member is computed by the fixture-pinned `recon/compare.py` functions: the scatter pairs, the
+  36-observation rolling window (FR3), the FR6 mean/volatility ratios, plain OLS with the seeded
+  moving-block bootstrap (FR4/FR5, D118 (2)), the FR7 arithmetic cumulative spread and the FR8
+  top-10 with the earlier-month tie-break. The FR10 triage flags are published per series with the
+  firing series listed in `triage.alerts` (a single top-level flag would require selecting one
+  series, which D117 (b) forbids). `constituent_overlap` stays refused with
+  `CONSTITUENT_SERIES_UNAVAILABLE`: a published factor series carries no held-name sets, and a
+  missing side is never 0 (FR9).
+* **Without `data/`** (a fresh worktree: this repository's own default) the packet keeps the honest
+  refusal this section originally documented — every member `not_computable` with
+  `BENCHMARK_SERIES_UNAVAILABLE` and the searched path, `benchmark_present` false for both factors,
+  `triage` null with `flag_status: "not_computable"`. That state is the honest input to WP13 for
+  such a checkout; nothing is fabricated and no number moves without the raw snapshot.
 
 ### 9.2 ESCALATION WP12-E2 — the net panel has no numbers (phase 2b is entirely unavailable)
 
@@ -400,10 +433,11 @@ terminal exposure, and only **4** (two per factor) publish a headline. The repor
 therefore published **per D55 recovery fraction** (`cumulative[factor][track].points`), and the packet
 reads exactly those tracks (section 8.0). Consequences for WP13 and the reader:
 
-* There is **no single candidate series** to correlate against a benchmark, so E1's refusal is a
-  consequence of both a missing input and an unresolved method reading: even with the benchmark files
-  present, a single "candidate" series would require SELECTING a D55 scenario, which D117 (b) forbids.
-  A track-wise comparison (`rho` against `rho`) is the only reading that does not select one.
+* There is **no single candidate series** to correlate against a benchmark: a single "candidate"
+  series would require SELECTING a D55 scenario, which D117 (b) forbids. The benchmark bridge
+  (section 9.1, E1 RESOLVED) therefore runs the comparison **track-wise and convention-wise**
+  (`rho` against `rho`), which is the only reading that does not select one. With the snapshot
+  absent, that reading is refused, not resolved by selection.
 * `months_with_track_gap` is 44 per factor, and the largest absolute track gap on the economic
   convention is **0.01689437028777633** (momentum, 2023-02-28's holding month). That number is the
   size of the reconciliation's own uncertainty and is published rather than hidden.
@@ -452,13 +486,17 @@ silently decided.
 | two conventions labelled separately | `tests/unit/recon/test_compare_conventions.py` — different levels, invariant ratio, mixed-denominator mutation differs; `tests/unit/recon/test_packet.py` asserts both labelled panels per factor |
 | triage flags | `tests/unit/recon/test_compare_triage.py` — the boundary readings (0.7 / 0.5 / 2.0 not flagged, −0.7 / 0.4999 / 2.0004 flagged) and `is_acceptance_gate: false` |
 | (brief) missing months preserved | `test_compare_alignment.py` and `test_packet.py` |
+| the benchmark bridge: presence-conditional comparison (section 9.1) | `tests/unit/recon/test_benchmarks.py` — the loader on real-shaped synthetic ZIPs (French percent, sentinel statement, annual block and Copyright footer; JKP decimal `ret`, month-end dates), percent→decimal exactly once with the percent series and its decimal twin identical through the fixture-pinned metrics, absent vs present-but-unreadable never merged, ambiguity and manifest-digest refusals; `test_packet.py` — absent refuses with the searched paths, unreadable refuses `BENCHMARK_READ_FAILED`, loaded computes every member and each member equals the pinned `compare` function on the packet's own pairs, the benchmark is sliced to our defined months with every skip recorded, the triage flags are per series |
 
 Also covered: the rolling window and the 35 `no_point` records (`test_compare_rolling.py`), the
 bootstrap enumeration and the fixed-seed run (`test_compare_bootstrap.py`), and the packet's claims
-and refusals (`test_packet.py`). 104 tests across the five unit files plus the four reprodu tests.
+and refusals (`test_packet.py`); the bridge's loader and presence-conditional cases
+(`test_benchmarks.py`, `test_packet.py`). 133 tests across the six unit files plus the four
+reprodu tests.
 
 Also: `make oracles` gains the wp12 manifest check and `verify_oracle.py` (house pattern, D46);
-the two-run determinism evidence is in `docs/verification_log.md` (packet.json
+the two-run determinism evidence is in `docs/verification_log.md` (the bridge pair at the fixer
+tree: packet.json `1daa8523…`, packet.md `fa237306…`; the earlier all-absent pair: packet.json
 `439cb534…`, packet.md `b488fdfe…`).
 
 ## 12. Backend and security perspectives (fullstack-guardian step 4)
@@ -487,6 +525,9 @@ the two-run determinism evidence is in `docs/verification_log.md` (packet.json
 | a rolling window is short | `no_point` with `INSUFFICIENT_OVERLAP_WINDOW_36`; never a partial value |
 | a bootstrap resample is degenerate | excluded and counted; quantiles on the valid count |
 | a constituent side is missing or both are empty | not computable with the FR9 code; never 0 |
-| the benchmark series is unavailable | the whole comparison block refused with `BENCHMARK_SERIES_UNAVAILABLE` |
+| the benchmark series is unavailable (absent snapshot) | the comparison member is refused with `BENCHMARK_SERIES_UNAVAILABLE` and the searched path |
+| the benchmark snapshot is present but unreadable | the member is refused with `BENCHMARK_READ_FAILED` and the error, never reported as absence |
+| more than one benchmark snapshot matches | refused with `BENCHMARK_READ_FAILED` ([G p.12] freezes the release; no guessing) |
+| the comparison overlap is empty, or shorter than the bootstrap block | every member refused `NO_OVERLAPPING_MONTHS`; the bootstrap refuses `BOOTSTRAP_UNDEFINED_INSUFFICIENT_OBSERVATIONS` (never a filled number) |
 | a metric is refused | the triage flag is `null` with `flag_status: "not_computable"`, `is_acceptance_gate: false` |
 | a huge exact fraction | `max_fraction_chars` publishes `fraction_chars` + `fraction_sha256` (house rule) |
