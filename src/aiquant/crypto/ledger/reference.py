@@ -792,6 +792,16 @@ def fill_arithmetic(
 ) -> tuple[Position | None, Fraction, Fraction]:
     """The [G p.17] fill arithmetic: new position, realized P&L credited, wallet cash movement.
 
+    The three cost-basis cases (the venue convention, [G p.17]'s separate "average entry/cost basis,
+    realized P&L, unrealized P&L"; the pb4 class-(iii) fixture encodes the same rule):
+
+    * **ADD** (``sign(fill) == sign(q)``, and an opening from flat): the entry is re-averaged,
+      ``entry = (|q|.entry + |dq|.price)/(|q| + |dq|)``; nothing realizes.
+    * **REDUCE** (the fill's sign opposite to ``q``, ``|dq| < |q|``): the average entry is
+      UNCHANGED and the closed lots realize ``(price - entry) x sign(q) x |dq|`` into the wallet.
+    * **FLIP** (``|dq| > |q|``): the whole old book closes at the same rule and the excess opens a
+      NEW position whose entry is the trade price.
+
     Perpetual (R-1): entering does not move the wallet; realized P&L, fees and funding do, so the
     wallet movement is ``realized - fee``. Spot: the cash pays or receives the notional, so the
     movement is ``-q.P - fee``.
@@ -812,16 +822,21 @@ def fill_arithmetic(
     new_quantity = old_quantity + fill_quantity
     realized = _F(0)
     entry = previous.entry_price
-    if old_quantity == 0 or old_quantity * new_quantity > 0:
+    if old_quantity == 0:
+        entry = fill_price  # opening a book at the trade price
+    elif _sign(fill_quantity) == _sign(old_quantity):
+        # ADD: a same-side fill re-averages the volume-weighted entry; nothing closes
         weight = abs(old_quantity) + abs(fill_quantity)
         entry = (
             abs(old_quantity) * previous.entry_price + abs(fill_quantity) * fill_price
         ) / weight
-    elif new_quantity == 0:
-        realized = (fill_price - previous.entry_price) * _sign(old_quantity) * abs(fill_quantity)
-    else:  # a position flip: the old book is closed and the new book opens at the fill price
-        realized = (fill_price - previous.entry_price) * _sign(old_quantity) * abs(old_quantity)
-        entry = fill_price
+    else:
+        # REDUCE/FLIP: an opposite-side fill closes ``min(|dq|, |q|)`` lots against the UNCHANGED
+        # average entry; a flip opens the excess as a new book at the trade price
+        closed = min(abs(fill_quantity), abs(old_quantity))
+        realized = (fill_price - previous.entry_price) * _sign(old_quantity) * closed
+        if abs(fill_quantity) > abs(old_quantity):
+            entry = fill_price
     new_position: Position | None = (
         None if new_quantity == 0 else Position(quantity=new_quantity, entry_price=entry)
     )

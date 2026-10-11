@@ -618,8 +618,14 @@ class FastLedger:
         old_position = self._position.copy()
         old_entry = self._entry.copy()
         new_position = old_position + quantities
-        # volume-weighted average entry, then realized P&L on a close or a flip, all vectorised
-        same_side = (old_position == 0.0) | (old_position * new_position > 0.0)
+        # The three [G p.17] cost-basis cases, all vectorised (the venue convention: the pb4
+        # class-(iii) fixture encodes the same rule):
+        #   ADD    (fill sign = current sign, or opening from flat): re-average the entry;
+        #   REDUCE (fill sign opposite, |dq| < |q|): entry UNCHANGED, the closed lots realize
+        #          (price - entry) x sign(q) x |dq| into the wallet;
+        #   FLIP   (|dq| > |q|): the old book closes at the same rule and the excess opens at price.
+        opening = old_position == 0.0
+        add = opening | (np.sign(old_position) * np.sign(quantities) > 0.0)
         weight = np.abs(old_position) + np.abs(quantities)
         with np.errstate(invalid="ignore", divide="ignore"):
             blended = np.asarray(
@@ -633,13 +639,17 @@ class FastLedger:
         closed = np.minimum(np.abs(quantities), np.abs(old_position))
         realized_vector = np.asarray(
             np.where(
-                (~same_side) & active,
+                active & ~add,
                 (price_vector - old_entry) * np.sign(old_position) * closed,
                 0.0,
             ),
             dtype=np.float64,
         )
-        entry_vector = np.asarray(np.where(same_side, blended, price_vector), dtype=np.float64)
+        flip = active & ~add & (np.abs(quantities) > np.abs(old_position))
+        entry_vector = np.asarray(
+            np.where(add & active, blended, np.where(flip, price_vector, old_entry)),
+            dtype=np.float64,
+        )
         entry_set_vector = np.asarray(new_position != 0.0, dtype=np.bool_)
         if self._convention is LedgerConvention.SPOT:
             wallet_delta = -float(

@@ -150,6 +150,41 @@ def flat_world(
     return MarketWorld(instruments=instruments, bars=bars, marks=marks, funding=funding)
 
 
+def stepped_world(prices: tuple[str, ...]) -> MarketWorld:
+    """A one-perp world whose AAAUSDT trade and mark series step at the hour boundaries."""
+    instrument_id = "binance_usdm:AAAUSDT"
+    bars = [
+        Bar(
+            instrument_id=instrument_id,
+            open_time_utc=hour(index),
+            close_time_utc=hour(index) + HOUR - timedelta(milliseconds=1),
+            open=Fraction(price),
+            high=Fraction(price),
+            low=Fraction(price),
+            close=Fraction(price),
+            volume=Fraction(1_000_000),
+            quote_volume=Fraction(price) * 1_000_000,
+        )
+        for index, price in enumerate(prices)
+    ]
+    marks = [
+        MarkBar(
+            instrument_id=instrument_id,
+            open_time_utc=hour(index),
+            close_time_utc=hour(index) + HOUR - timedelta(milliseconds=1),
+            mark_open=Fraction(price),
+            mark_close=Fraction(price),
+        )
+        for index, price in enumerate(prices)
+    ]
+    return MarketWorld(
+        instruments={instrument_id: make_terms("AAAUSDT")},
+        bars={instrument_id: bars},
+        marks={instrument_id: marks},
+        funding={},
+    )
+
+
 def program(**overrides: object) -> Program:
     """A minimal program over the synthetic world."""
     base: dict[str, object] = {
@@ -435,6 +470,95 @@ def test_reference_flip_and_spot_fill_arithmetic() -> None:
     assert spot_position == Position(quantity=Fraction(2), entry_price=Fraction(100))
     assert spot_realized == 0
     assert spot_wallet == Fraction(-201)
+
+
+def test_fill_cases_add_reduce_flip_through_both_engines() -> None:
+    """The three cost-basis cases of [G p.17] (the pb4 class-(iii) venue convention), both engines.
+
+    ADD (the fill's sign equals the held sign) re-averages the entry; REDUCE (opposite sign,
+    ``|dq| < |q|``) keeps the entry and realizes the closed lots; a FLIP closes the whole old book
+    at that rule and opens the excess at the trade price; a close to flat and a re-open from flat
+    pin the boundary and the flat state's entry handling (never a stale price).
+    """
+    aaa = "binance_usdm:AAAUSDT"
+    world = stepped_world(("100", "100", "200", "210", "110", "90", "80"))
+    program_ = Program(
+        program_id="add_reduce_flip",
+        start_time_utc=hour(0),
+        end_time_utc=hour(6),
+        starting_wallet=Fraction(1000),
+        fills=(
+            FixedQuantityFill(instrument_id=aaa, instant_utc=hour(1), quantity=Fraction(2)),
+            FixedQuantityFill(instrument_id=aaa, instant_utc=hour(2), quantity=Fraction(2)),
+            FixedQuantityFill(instrument_id=aaa, instant_utc=hour(3), quantity=Fraction(-1)),
+            FixedQuantityFill(instrument_id=aaa, instant_utc=hour(4), quantity=Fraction(-5)),
+            FixedQuantityFill(instrument_id=aaa, instant_utc=hour(5), quantity=Fraction(2)),
+            FixedQuantityFill(instrument_id=aaa, instant_utc=hour(6), quantity=Fraction(1)),
+        ),
+        final_mark_time_utc=hour(6),
+    )
+    reference = slow.run_program(world=world, program=program_, parameters=parameters())
+    rows = reference.events
+    assert [row.kind for row in rows] == [
+        "mark",
+        "fill",
+        "fill",
+        "fill",
+        "fill",
+        "fill",
+        "fill",
+        "mark",
+    ]
+    opening, add, reduce, flip, close, reopen = rows[1], rows[2], rows[3], rows[4], rows[5], rows[6]
+    # OPEN +2 @ 100: entry 100; fee 2 x 100 x 1/1000 = 0.20
+    assert opening.entries[aaa] == Fraction(100)
+    assert opening.wallet == Fraction(4999, 5)
+    # ADD +2 @ 200: entry (2x100 + 2x200)/4 = 150; nothing realizes
+    assert add.entries[aaa] == Fraction(150)
+    assert add.extra["realized_delta"] == 0
+    assert add.equity == Fraction(5997, 5)  # wallet 999.40 + 4 x (200 - 150)
+    # REDUCE -1 @ 210: the entry stays 150; the closed lot realizes (210 - 150) x 1 = 60
+    assert reduce.entries[aaa] == Fraction(150)
+    assert reduce.extra["realized_delta"] == Fraction(60)
+    assert reduce.equity == Fraction(123919, 100)  # wallet 1059.19 + 3 x (210 - 150)
+    # FLIP -5 @ 110: the old 3 close for (110 - 150) x 3 = -120; the excess opens at 110
+    assert flip.entries[aaa] == Fraction(110)
+    assert flip.extra["realized_delta"] == Fraction(-120)
+    assert flip.positions[aaa] == Fraction(-2)
+    assert flip.equity == Fraction(23466, 25)  # wallet 938.64, the new book is at the mark
+    # CLOSE +2 @ 90: the short 2 realize (90 - 110) x (-1) x 2 = 40; the position is dropped
+    assert close.positions == {}
+    assert close.extra["realized_delta"] == Fraction(40)
+    assert close.wallet == Fraction(48923, 50)  # 938.64 + 40 - 0.18
+    # RE-OPEN +1 @ 80 from flat: a new book at the trade price, not the stale 110
+    assert reopen.entries[aaa] == Fraction(80)
+    assert reopen.extra["realized_delta"] == 0
+    assert reopen.wallet == Fraction(48919, 50)
+    assert reference.realized_pnl_cum == Fraction(-20)
+    assert reference.fees_cum == Fraction(81, 50)
+    assert reference.final_equity == Fraction(48919, 50)
+    assert reference.final_positions == {aaa: Fraction(1)}
+    assert reference.final_entries[aaa] == Fraction(80)
+    assert all(row.residual == 0 for row in rows)
+    # the fast engine's float64 twin lands on the same numbers (float64 noise only)
+    fast = fast_engine.run_program_fast(world=world, program=program_, parameters=parameters())
+    assert fast.max_abs_residual < 1e-9
+    for expected, produced in zip(rows, fast.events, strict=True):
+        assert produced.kind == expected.kind
+        for field in ("wallet", "equity", "realized_pnl_cum", "fees_cum"):
+            assert abs(getattr(produced, field) - float(getattr(expected, field))) < 1e-9
+        for name, quantity in expected.positions.items():
+            assert abs(produced.positions[name] - float(quantity)) < 1e-9
+        for name, entry in expected.entries.items():
+            assert abs(produced.entries[name] - float(entry)) < 1e-9
+    # the production slow-vs-fast parity path passes on the reduction case
+    tolerance = ParityTolerance.from_parameters(parameters())
+    _reference, report, problems = ledger_cli.run_and_check(
+        world=world, program=program_, parameters=parameters(), tolerance=tolerance
+    )
+    assert not problems
+    assert report.passed
+    assert report.largest_single_event_residual <= report.applied_total_tolerance
 
 
 def test_reference_identity_tolerance_guard() -> None:

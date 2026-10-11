@@ -28,8 +28,9 @@ Frozen readings applied here (each cited; nothing is a local default):
 The module holds the policy only: the PB3 engines consume :class:`RiskLimits`/``carry_capital`` as
 declared inputs, and PB4 adds the trend book, the forced-close path, the class-(iii) same-hour
 ordering (D99 E-1) and the typed stress outcomes. The class-(iii) path prices its fills from the
-world's PD20 read and uses PB4's own cost-basis rule (:class:`_CollisionAccount`); the divergence
-from PB3's re-averaging engines is recorded in `specs/pb4_design.md` section 8 and escalated.
+world's PD20 read and uses PB4's own cost-basis rule (:class:`_CollisionAccount`), which is the same
+add-re-average / reduce-realize / flip-close-and-reopen convention the two PB3 engines now implement
+(the former divergence recorded in `specs/pb4_design.md` section 8 was reconciled by D113(a)).
 """
 
 from __future__ import annotations
@@ -1153,11 +1154,12 @@ class _CollisionAccount:
 
     The world's reads supply the prices (the PD20 fill-bar open and the hour's mark) and the frozen
     parameters supply the cost rate, so the case is priced on the same inputs as the ledger. The
-    cost-basis rule is PB4's own and is the one the frozen pb4 fixture declares: a fill that reduces
-    the position REALIZES ``(price - entry) * closed`` on the lots it closes and leaves the entry
-    untouched, an increase re-averages the volume-weighted entry, and a flip realizes the whole old
-    book. (PB3's engines currently re-average on a partial reduction instead; the divergence is
-    recorded in ``specs/pb4_design.md`` section 8 and escalated, and it does not touch PB3's code.)
+    cost-basis rule is the one the frozen pb4 fixture declares: a fill that reduces the position
+    REALIZES ``(price - entry) * closed`` on the lots it closes and leaves the entry untouched, an
+    increase re-averages the volume-weighted entry, and a flip realizes the whole old book. Both PB3
+    engines now implement the same rule (``reference.fill_arithmetic`` and the fast engine's
+    vectorised twin, reconciled by D113(a)); this class remains PB4's own model of the class-(iii)
+    path.
     """
 
     instrument_id: str
