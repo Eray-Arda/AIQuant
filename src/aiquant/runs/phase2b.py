@@ -37,6 +37,17 @@ fill the gap. Every other engine error propagates (the run stops).
 Determinism is a property of the output (two runs are byte-identical): no clock, no randomness and
 no iteration over an unordered set reaches the report.
 
+Memory (the account path's second constraint, after determinism): the published statistics read a
+CLOSE event, never a corporate-action event's per-asset payload, so the account calls
+``simulate(..., corporate_action_positions=False)``. The engine then records every corporate action
+with every scalar field and NO whole-book snapshot: a real account emits one corporate-action event
+per dividend and per split, and the default snapshot is O(assets) per event, i.e. O(assets^2) per
+session on a book of hundreds or thousands of names (measured: 4.5 events per session already at 888
+assets, 5.5 position entries per account asset-session). No rule and no other field changes -- the
+flag is a payload the runner never reads, so the published values are untouched. The scenario itself
+(one quote per asset per session) and the close event's whole-book snapshot are inherent to the
+engine's contract and are NOT reduced here.
+
 Escalations this module works around are listed in ``specs/runner_phase2b_design.md`` section 9;
 the most important is E-1: the YAML scenario reader accepts only integers and decimals, while the
 M08 equal-leg weight is ``1/(2k)`` / ``1/k`` and has no terminating decimal expansion for real-data
@@ -1060,7 +1071,10 @@ def run_account(
     )
     try:
         validate_scenario(scenario)
-        result = simulate(scenario, precision=precision)
+        # C02/C10: the account reads a close's whole-book snapshot; a corporate-action event's
+        # O(assets) payload is never read (see the module docstring, "Memory"), so it is not
+        # requested. The events stay RECORDED with every scalar field they carry, unchanged.
+        result = simulate(scenario, precision=precision, corporate_action_positions=False)
     except UnsupportedScenarioError as error:
         if error.code not in RECORDED_RAISE_CODES:
             raise
@@ -1928,6 +1942,11 @@ def run_phase2b(
                     identical_by_construction=not window_has_terminal,
                 )
                 statistics = compute_statistics(run, precision=precision)
+                # Release the engine's event log and the built scenario NOW, not when the next
+                # account rebinds ``run``: the log is O(assets x sessions), so keeping it alive
+                # through the next account's scenario build and simulation would add a whole
+                # stale account to the peak (the statistics carry everything the report reads).
+                del run
                 accounts.append(statistics)
                 if not window_has_terminal:
                     accounts.extend(

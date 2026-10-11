@@ -230,9 +230,19 @@ def _larger(a: N, b: N) -> N:
 class _Simulation(Generic[N]):
     """One run of the reference simulator over one validated scenario."""
 
-    def __init__(self, scenario: Scenario, arithmetic: Arithmetic[N]) -> None:
+    def __init__(
+        self,
+        scenario: Scenario,
+        arithmetic: Arithmetic[N],
+        *,
+        corporate_action_positions: bool = True,
+    ) -> None:
         self.sc = scenario
         self.ar: Arithmetic[N] = arithmetic
+        #: Attach the whole-book ``positions`` snapshot to corporate-action events (the fixture
+        #: contract). Off, a corporate-action event carries no per-asset payload at all: see
+        #: :func:`simulate`.
+        self.corporate_action_positions = corporate_action_positions
         self.zero: N = arithmetic.zero
         self.ids = scenario.asset_ids
         self.cost_rate: N = arithmetic.convert(scenario.cost_rate.total)
@@ -333,6 +343,26 @@ class _Simulation(Generic[N]):
             }
             for a in ids
         }
+
+    def _snapshot_fields(
+        self, key: str = "positions", ids: tuple[str, ...] | None = None
+    ) -> dict[str, Event]:
+        """The whole-book snapshot of a corporate-action event, as the field to splat in.
+
+        Empty under ``simulate(..., corporate_action_positions=False)``: the key is then ABSENT,
+        never an empty book, so a reader that wants the snapshot fails loudly instead of reading a
+        fabricated all-zero account. See :func:`simulate` for why a real run turns it off.
+
+        The snapshot is still COMPUTED and dropped when the payload is omitted: it values every
+        asset at the marks (C01), that arithmetic is counted in the run's "checked precision"
+        record (D21, ``result.metadata.operations`` / ``inexact_operations``), and the ledger
+        identity's rounding budget is derived from the same counters (``budget``). Dropping the
+        payload must not move a single published number, so only the STORAGE is skipped.
+        """
+        snapshot = self._snapshot(self.ids if ids is None else ids)
+        if not self.corporate_action_positions:
+            return {}
+        return {key: snapshot}
 
     def _equity_at_marks(self) -> N:
         return self.cash + sum(
@@ -478,7 +508,7 @@ class _Simulation(Generic[N]):
             shares_after=shares_after,
             valuation_price_before=price_before,
             valuation_price_after=price_after,
-            positions=self._snapshot(self.ids),
+            **self._snapshot_fields(),
             cash=self.cash,
             equity=equity,
             equity_change_vs_prior_close=equity - previous,
@@ -512,7 +542,7 @@ class _Simulation(Generic[N]):
             cash_flow=cash_flow,
             cash_before=cash_before,
             cash_after=self.cash,
-            positions=self._snapshot(self.ids),
+            **self._snapshot_fields(),
             equity_at_prior_marks=self._equity_at_marks(),
         )
         # D123(a): a zero entitlement is a genuine exact zero (C07(c)), recorded, never skipped
@@ -609,7 +639,7 @@ class _Simulation(Generic[N]):
             proceeds=proceeds,
             realized_pnl_vs_last_valid_price=realized,
             cash_after=self.cash,
-            positions=self._snapshot(self.ids),
+            **self._snapshot_fields(),
             equity=self._equity_at_marks(),
         )
         # D123(a): the zero-position event is RECORDED (SCHEMA.md 4.2, fixtures 04/05) and inert.
@@ -677,7 +707,7 @@ class _Simulation(Generic[N]):
             shares_retained=shares,
             unresolved_exposure_at_last_valid_price=shares * last_valid_price,
             cash=self.cash,
-            other_positions=self._snapshot(others),
+            **self._snapshot_fields("other_positions", others),
             scenarios=scenarios,
         )
         self.prev_equity = None  # no single headline equity from here on (C12)
@@ -1342,7 +1372,12 @@ def _require_positive_divisor(previous_equity: N, day: str) -> None:
         )
 
 
-def simulate(scenario: Scenario, *, precision: str = "exact") -> SimulationResult:
+def simulate(
+    scenario: Scenario,
+    *,
+    precision: str = "exact",
+    corporate_action_positions: bool = True,
+) -> SimulationResult:
     """Run the reference simulator over a validated scenario.
 
     Args:
@@ -1350,6 +1385,15 @@ def simulate(scenario: Scenario, *, precision: str = "exact") -> SimulationResul
         precision: ``"exact"`` (``Fraction``, default; the oracle) or ``"decimal34"`` (34-digit
             decimals with ``ROUND_HALF_EVEN``; Inexact operations are counted in
             ``result.metadata``). Event values are ``Fraction`` resp. ``Decimal``.
+        corporate_action_positions: attach the whole-book ``positions`` snapshot (C01) to the
+            corporate-action events -- the default, and the shape the hand fixtures pin.
+            ``False`` omits the payload, and only the payload: every corporate-action event stays
+            RECORDED with every other field and no rule changes. A real account emits one
+            corporate-action event per dividend and per split, so the default costs one O(assets)
+            snapshot per event, i.e. O(assets^2) entries per session on a book of ``assets``
+            names; the account-level statistics of ``runs.phase2b`` read the CLOSE snapshot only
+            (the engine itself reads a close's snapshot back in ``_attach_flat_exit_group``). The
+            key is absent, never an empty book, when the payload is omitted.
 
     Raises:
         ValueError: for an unknown ``precision``.
@@ -1362,9 +1406,17 @@ def simulate(scenario: Scenario, *, precision: str = "exact") -> SimulationResul
         decimal.InvalidOperation, decimal.DivisionByZero, decimal.Overflow: ``decimal34`` traps.
     """
     if precision == "exact":
-        return _Simulation(scenario, ExactArithmetic()).run()
+        return _Simulation(
+            scenario,
+            ExactArithmetic(),
+            corporate_action_positions=corporate_action_positions,
+        ).run()
     if precision == "decimal34":
-        return _Simulation(scenario, DecimalArithmetic()).run()
+        return _Simulation(
+            scenario,
+            DecimalArithmetic(),
+            corporate_action_positions=corporate_action_positions,
+        ).run()
     raise ValueError(f"precision must be 'exact' or 'decimal34', got {precision!r}")
 
 

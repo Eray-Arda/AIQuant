@@ -262,10 +262,20 @@ class DecimalArithmetic(Arithmetic[CheckedDecimal]):
         return CheckedDecimal(self.run.ctx.multiply(unit, inexact_operations), self.run)
 
     def unwrap(self, value: Any) -> Any:
+        """Replace every ``CheckedDecimal`` of a node by its bare ``Decimal``, IN PLACE.
+
+        A dict node is rewritten key by key instead of being rebuilt: the event log of a real
+        account holds one position entry per asset per close (millions of three-key dicts), so a
+        rebuilt copy would double the peak memory of the log and allocate that many short-lived
+        dicts. The values are only REPLACED (the key set never changes), which is safe while
+        iterating; list and tuple nodes keep their existing copy semantics.
+        """
         if isinstance(value, CheckedDecimal):
             return value.value
         if isinstance(value, dict):
-            return {k: self.unwrap(v) for k, v in value.items()}
+            for key in value:
+                value[key] = self.unwrap(value[key])
+            return value
         if isinstance(value, list | tuple):
             return [self.unwrap(v) for v in value]
         return value
