@@ -1,0 +1,120 @@
+schema_version: 1
+fixture: c4/06_primary_test
+guide_refs:
+- G p.23
+- G p.20
+plan_refs:
+- docs/plan_phase0c.md section 6 C4 (one declared family-wise primary test)
+- docs/plan_phase0c.md section 6.0 row S16
+- PD33; plan Context ambiguity 4; PD49
+spec_refs:
+- specs/search_spec.yaml primary_test (alpha_one_sided, baseline, comparison, p_value_method, multiple_testing,
+  family_definition_0c, no_switching_among_tests_or_scenarios, t2_reported_as_context_only)
+- specs/search_spec.yaml bootstrap (hypothesis_test_operation)
+description: 'The declared family-wise primary test on hand-built daily differential-return series:
+  one-sided p-values by null-centered synchronized-block resampling (the fully enumerated 49-resample
+  case of 04_bootstrap.yaml), Holm correction within the frozen family, and the reported outcome
+  for every tested hypothesis.'
+declaration:
+  primary: '[G p.23] "one declared family-wise primary test": for a frozen candidate family, daily
+    net excess performance relative to a prespecified baseline'
+  comparison: 'daily net excess = candidate daily net return - prespecified baseline daily net return
+    (PD33: the 0B equal-weight venue benchmark with lagged membership; same calendar, same frequency)'
+  alpha_one_sided: '1/20'
+  alpha_derivation: '0.05 one-sided (PD33; the C2 gate convention [G p.25])'
+  p_value_method: 'dependence-aware, null-centered block resampling ([G p.23]); the differential
+    series is centered FIRST, then resampled in synchronized calendar blocks (G p.20)'
+  multiple_testing: 'Holm within the frozen family; the family = the campaign''s candidates that
+    reach the primary test under the frozen procedure, family size m recorded before correction
+    (C0a family definition)'
+  rule_frozen_before_search: true
+  all_outcomes_reported: 'report all gate outcomes instead of switching among tests until one passes
+    ([G p.23]); the t > 2 convention is context only'
+family:
+  m: '2'
+  candidates: [aaa, bbb]
+  series_kind: 'daily net excess, 13 consecutive days (same tiny calendar as 04_bootstrap.yaml)'
+  series:
+    aaa: ['3', '3', '3', '3', '3', '3', '3', '0', '0', '0', '0', '0', '0']
+    bbb: ['1', '-1', '1', '-1', '1', '-1', '1', '-1', '1', '-1', '1', '-1', '0']
+  observed_means: {aaa: '21/13', bbb: '0'}
+  observed_means_derivation:
+  - 'aaa: sum = 7*3 = 21 -> 21/13 = 1.615384615384615'
+  - 'bbb: six +1 and six -1 plus one 0 -> sum = 0 -> 0'
+p_values:
+  enumeration: 'moving-block, n = 13, L = 7, K = 7 starts, ceil(13/7) = 2 blocks, B = K^2 = 49 resamples;
+    identical to 04_bootstrap.yaml (the differential series is centered first: z = x - mean(x))'
+  rows:
+  - candidate: aaa
+    centered_series_max_resample_mean: '18/13'
+    count_ge_observed: '0'
+    p_value: '1/50'
+    p_value_decimal: '0.02'
+    derivation: 'all 49 centered resample means <= 18/13 < 21/13 = observed mean; p = (1 + 0)/(49
+      + 1) = 1/50'
+  - candidate: bbb
+    centered_series_mean: '0'
+    count_ge_observed: '28'
+    p_value: '29/50'
+    p_value_decimal: '0.58'
+    derivation: 'bbb has observed mean 0; resampling its own (already centered) series, 28 of the
+      49 resample means are >= 0; p = (1 + 28)/(49 + 1) = 29/50. (The mean-0 series is its own centered
+      series.)'
+dependence_reporting:
+  note: 'report autocorrelation of the daily return series beside every metric and feed it to the
+    bootstrap (plan C4)'
+  lag1_autocorrelation:
+    aaa: '419/546'
+    aaa_decimal: '0.7673992673992674'
+    aaa_derivation: 'with mean 21/13: numerator sum (x_t - m)(x_{t+1} - m) = 3771/169; denominator
+      sum (x_t - m)^2 = 378/13; ratio = (3771/169)/(378/13) = 3771/(169)*(13/378) = 419/546'
+    bbb: '-11/12'
+    bbb_decimal: '-0.9166666666666666'
+    bbb_derivation: 'with mean 0: numerator = 11 terms of (1*(-1)) = -11; denominator = 12*(1) = 12'
+    note: 'aaa is strongly autocorrelated: an iid resample would understate the p-value uncertainty;
+      the block scheme (L = 7) is the dependence-aware choice (G p.20)'
+t_statistics_context:
+  note: 'the original t > 2 convention is reported as context only, never as the rule ([G p.23])'
+  rows:
+  - {candidate: aaa, t: '3.741657386773941', derivation: 'mean/(sample_sd/sqrt(13)) = (21/13)/(sqrt(63/26)/sqrt(13))
+      = (21/13)*sqrt(13)/1.5566235649883124; sample sd = sqrt(63/26) = 1.5566235649883124'}
+  - {candidate: bbb, t: '0', derivation: 'mean 0 / (sd 1) = 0'}
+holm:
+  alpha: '1/20'
+  sorted_p_values: [{candidate: aaa, p: '1/50'}, {candidate: bbb, p: '29/50'}]
+  step_down:
+  - step: '1'
+    hypothesis: aaa
+    threshold: 'alpha/m = (1/20)/2 = 1/40 = 0.025'
+    comparison: '1/50 = 0.02 <= 0.025'
+    decision: reject
+    derivation: '0.02 <= 0.025; the step-down continues'
+  - step: '2'
+    hypothesis: bbb
+    threshold: 'alpha/(m - 1) = (1/20)/1 = 1/20 = 0.05'
+    comparison: '29/50 = 0.58 > 0.05'
+    decision: not_rejected
+    derivation: 'stop: once a comparison fails, all larger p-values are not rejected'
+  adjusted_p_values:
+  - {candidate: aaa, adjusted: '1/25', adjusted_decimal: '0.04', derivation: 'min(1, m * p_(1))
+      = min(1, 2 * 1/50) = 1/25'}
+  - {candidate: bbb, adjusted: '29/50', adjusted_decimal: '0.58', derivation: 'max(adjusted_(1),
+      (m - 1) * p_(2)) = max(1/25, 1 * 29/50) = 29/50'}
+outcome:
+  rows:
+  - {candidate: aaa, primary_test_outcome: rejected, adjusted_p: '1/25', note: 'not blocked by the
+      primary test'}
+  - {candidate: bbb, primary_test_outcome: not_rejected, adjusted_p: '29/50', note: 'does not promote
+      on the primary test'}
+  scope_note: 'this fixture pins the primary-test arithmetic (null-centered block resampling + Holm)
+    only; promotion (the PD49 event frozen_for_validation) is decided by the frozen decision function
+    and is NOT asserted here.'
+  null_note: 'under a complete null (the zero-edge world) the family reaching the primary test is
+    usually empty, so the usual 0C campaign outcome is "no outcomes reported", which must be recorded
+    as such, never as a pass.'
+structural_notes:
+- 'No switching among tests or scenarios (PD33); all gate outcomes are reported ([G p.23]).'
+- 'The p-values here are valid only for the frozen selection design; under adaptive proposal, fresh
+  validation and the full-pipeline null campaign calibrate the procedure ([G p.23]).'
+- 'One t-statistic exceeds 2 as context; it changes nothing (the primary rule is the Holm-adjusted
+  one-sided p-value).'

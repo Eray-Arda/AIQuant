@@ -1,0 +1,87 @@
+schema_version: 1
+fixture: c4/05_binomial_bound
+guide_refs:
+- G p.25
+- G p.34
+plan_refs:
+- docs/plan_phase0c.md section 6.0 rows S20, S22
+- docs/plan_phase0c.md section 6 C6 (calibration/certification; the bound computed per design)
+- docs/plan_phase0c.md facts table (probe, 2026-10-11)
+- PD38; PD41
+spec_refs:
+- specs/search_spec.yaml certification (campaign_error_upper_95_max, bound_method, decided_per_design)
+- specs/search_spec.yaml nulls (campaigns_per_design, pooled_bound_role)
+description: 'The one-sided 95% binomial (Clopper-Pearson) upper bound on the campaign false-promotion
+  probability for 0, 1 and 2 failures in 100: the gate COMPUTES the bound (G p.25 "calculate the
+  bound rather than treating the whole exercise as automatically passed or failed by intuition")
+  and requires it <= 5%.'
+definition:
+  statement: 'b(k) = the p solving P(X <= k; n = 100, p) = 0.05, X ~ Binomial(100, p); equivalently
+    the 0.95 quantile of Beta(k + 1, 100 - k) (Clopper-Pearson one-sided 95% upper bound).'
+  source: '[G p.25] "Require the one-sided 95% binomial upper bound on campaign false-promotion
+    probability to be <= 5%"; the C2 ledger row [G p.34]: "Fresh-seed campaign bounds, planted-signal
+    recovery".'
+  requirement: 'bound <= 0.05 ([G p.35] campaign_error_upper_95_max = 0.05)'
+  zero_failures_note: '[G p.25]: "zero observed failures does not mean zero risk"; with zero failures
+    in 100 independent campaigns the bound is 1 - 0.05^(1/100), approximately 2.95% [G p.25].'
+rows:
+- k: 0
+  n: 100
+  exact_form: 'b(0) = 1 - 0.05^(1/100)'
+  derivation: 'P(X <= 0; p) = (1 - p)^100 = 0.05 -> 1 - p = 0.05^(1/100) = 0.9704869503929601
+    -> p = 0.0295130496070399'
+  intermediate: {ln_0_05: '-2.995732273553991', ln_over_100: '-0.02995732273553991', exp: '0.9704869503929601'}
+  bound: '0.0295130496070399'
+  bound_percent: '2.9513'
+  bound_percent_derivation: '0.0295130496070399 * 100 = 2.9513049607 -> reported 2.9513%'
+  bracket_check:
+    lower: {p: '0.0295', P_le: '0.0500672770', relation: '> 0.05'}
+    upper: {p: '0.02951305', P_le: '0.0499999980', relation: '< 0.05'}
+    note: 'the root lies in (0.0295, 0.02951305); the closed form is exact'
+  gate: {verdict: pass, derivation: '2.9513% <= 5%'}
+- k: 1
+  n: 100
+  exact_form: 'P(X <= 1; p) = (1 - p)^99 * (1 + 99p)'
+  exact_form_derivation: '(1-p)^100 + 100p(1-p)^99 = (1-p)^99[(1-p) + 100p] = (1-p)^99(1 + 99p)'
+  derivation: 'solve (1 - p)^99 * (1 + 99p) = 0.05 by bisection on the polynomial'
+  bound: '0.046559811453539'
+  bound_percent: '4.6560'
+  bound_percent_derivation: '0.046559811453539 * 100 = 4.655981145 -> reported 4.6560%'
+  bracket_check:
+    lower: {p: '0.04655', P_le: '0.0500422971', relation: '> 0.05'}
+    upper: {p: '0.04656', P_le: '0.0499991875', relation: '< 0.05'}
+    note: 'the root lies in (0.04655, 0.04656), refined to 0.04655981145'
+  gate: {verdict: pass, derivation: '4.6560% <= 5%; any observed failure additionally triggers the
+      on-failure diagnosis path, never an automatic pass or fail (plan ambiguity 10)'}
+- k: 2
+  n: 100
+  exact_form: 'P(X <= 2; p) = (1 - p)^98 * (1 + 98p + 4851 p^2)'
+  exact_form_derivation: '(1-p)^100 + 100p(1-p)^99 + 4950 p^2 (1-p)^98 = (1-p)^98[(1-p)^2 + 100p(1-p)
+    + 4950p^2] = (1-p)^98[1 + 98p + 4851p^2]; p^2 coefficient 1 - 100 + 4950 = 4851, p coefficient
+    -2 + 100 = 98'
+  derivation: 'solve (1 - p)^98 * (1 + 98p + 4851 p^2) = 0.05 by bisection on the polynomial'
+  bound: '0.0616192003960407'
+  bound_percent: '6.1619'
+  bound_percent_derivation: '0.0616192003960407 * 100 = 6.161920040 -> reported 6.1619%'
+  bracket_check:
+    lower: {p: '0.0616', P_le: '0.0500740701', relation: '> 0.05'}
+    upper: {p: '0.06162', P_le: '0.0499969175', relation: '< 0.05'}
+    note: 'the root lies in (0.0616, 0.06162), refined to 0.06161920040'
+  gate: {verdict: fail, derivation: '6.1619% > 5%: the campaign error bound fails; the on-failure
+      path applies (freeze the real search, diagnose the earliest incorrect gate, repair, recertify
+      with untouched seeds, [G p.25])'}
+plan_target_comparison:
+  targets: {k0: '2.9513', k1: '4.6560', k2: '6.1619'}
+  re_derived: {k0: '2.9513', k1: '4.6560', k2: '6.1619'}
+  verdict: 'the independent re-derivation reproduces the plan facts-table targets at 4 decimal places;
+    the re-derived decimals are 2.9513049607 / 4.6559811454 / 6.1619200396 (they round at the 5th
+    decimal to the reported 4-dp values 2.9513 / 4.6560 / 6.1619).'
+pooled_row:
+  k: 0
+  n: 400
+  bound: '0.0074613555287996'
+  bound_percent: '0.7461'
+  derivation: '1 - 0.05^(1/400) = 1 - 0.9925386444712004 = 0.0074613555287996; matches the plan
+    facts table 0.7461%'
+  role: 'reported for information only: Gate C is decided PER DESIGN (PD38); a pooled pass cannot
+    rescue a failing design.'
