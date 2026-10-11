@@ -21,6 +21,7 @@ from datetime import date, timedelta
 from fractions import Fraction
 from itertools import pairwise
 from types import MappingProxyType
+from typing import Final
 
 from aiquant.crypto.baselines.panels import BaselineInputs
 from aiquant.crypto.ledger.costs import turnover
@@ -122,6 +123,15 @@ class BenchmarkDay:
     benchmark_return: Fraction
     contributions: Mapping[str, Fraction]
     n: int
+    #: The lagged membership members that could NOT be valued on this comparison day, with their
+    #: [G p.7] reason code (no_trade/outage/...): excluded from the day's equal-weighted return,
+    #: re-normalised over the members that could be valued - never counted as a zero.
+    excluded: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def valued_n(self) -> int:
+        """The members actually valued on this day (the equal-weight denominator)."""
+        return len(self.contributions)
 
     def as_mapping(self) -> Mapping[str, object]:
         """A JSON-safe record of the day."""
@@ -130,6 +140,10 @@ class BenchmarkDay:
                 "comparison_day": self.comparison_day.isoformat(),
                 "benchmark_return": str(self.benchmark_return),
                 "n": self.n,
+                "valued_n": self.valued_n,
+                "excluded": [
+                    {"instrument_id": name, "reason_code": code} for name, code in self.excluded
+                ],
                 "contributions": {
                     name: str(value) for name, value in sorted(self.contributions.items())
                 },
@@ -233,25 +247,32 @@ def venue_benchmark(inputs: BaselineInputs, comparison_days: Sequence[date]) -> 
     for comparison_day in days:
         membership = lagged_membership(inputs, comparison_day)
         memberships.append(membership)
-        weight = membership.weight
-        contributions: dict[str, Fraction] = {}
-        gross_pnl = Fraction(0)
-        for instrument_id in membership.ids:
-            daily = _daily_return(inputs, instrument_id, comparison_day)
-            contributions[instrument_id] = weight * daily
-            gross_pnl += weight * daily
+        returns, excluded = _valued_returns(inputs, membership.ids, comparison_day)
+        if not returns:
+            # nothing in the lagged membership can be valued: the day has no benchmark return to
+            # report (a fraction of members is not an adequacy rule the design states, so a partial
+            # membership is valued and only an EMPTY valued set refuses)
+            raise InputError(
+                f"{comparison_day.isoformat()}: no member of the lagged membership "
+                f"({membership.n} ids) has usable closes, so the benchmark return cannot be "
+                "valued ([G p.14]; missing is never a zero)"
+            )
+        weight = Fraction(1, len(returns))
+        contributions = MappingProxyType({name: weight * value for name, value in returns.items()})
+        gross_pnl = sum(contributions.values(), Fraction(0))
         day_rows.append(
             BenchmarkDay(
                 comparison_day=comparison_day,
                 benchmark_return=gross_pnl,
-                contributions=MappingProxyType(contributions),
+                contributions=contributions,
                 n=membership.n,
+                excluded=tuple(sorted(excluded)),
             )
         )
         if previous_day is not None:
             drift_day = previous_day
-            growth, drifted = _drift(inputs, previous_book, drift_day)
-            target = MappingProxyType(dict.fromkeys(membership.ids, weight))
+            growth, drifted, _ = _drift(inputs, previous_book, drift_day)
+            target = MappingProxyType(dict.fromkeys(returns, weight))
             turnover_rows.append(
                 BenchmarkTurnover(
                     comparison_day=comparison_day,
@@ -261,44 +282,76 @@ def venue_benchmark(inputs: BaselineInputs, comparison_days: Sequence[date]) -> 
                     growth_factor=growth,
                 )
             )
-        previous_book = MappingProxyType(dict.fromkeys(membership.ids, weight))
+        previous_book = MappingProxyType(dict.fromkeys(returns, weight))
         previous_day = comparison_day
     return VenueBenchmark(
         memberships=tuple(memberships), days=tuple(day_rows), turnover=tuple(turnover_rows)
     )
 
 
-def _daily_return(inputs: BaselineInputs, instrument_id: str, day: date) -> Fraction:
-    """The one-day close-to-close return of a benchmark member ([G p.15]).
+#: The [G p.7] reason codes a benchmark exclusion may carry (the panels' own vocabulary).
+_REASON_CODES: Final[tuple[str, ...]] = (
+    "pre_listing",
+    "no_trade",
+    "outage",
+    "late_publication",
+    "schema_error",
+    "terminated",
+)
 
-    Raises:
-        InputError: either close is absent or unusable (an equal-weight book is never valued at an
-            invented price; [G p.14]).
+
+def _exclusion_reason(bar: object | None) -> str:
+    """The [G p.7] reason code of a member that could not be valued (never a bare failure).
+
+    A present-but-unusable bar names its own reason (the loader's staleness reason, e.g.
+    ``no_trade``); an absent bar is ``no_trade`` (no bar is published for a day the venue did not
+    trade). Anything outside the [G p.7] vocabulary is recorded as ``unknown``.
     """
-    current = inputs.daily_bar(instrument_id, day)
-    previous = inputs.daily_bar(instrument_id, day - timedelta(days=1))
-    if current is None or previous is None or not current.usable or not previous.usable:
-        raise InputError(
-            f"{instrument_id} {day.isoformat()}: the closes needed to value the benchmark are "
-            "unavailable ([G p.14])"
-        )
-    return current.close_usd / previous.close_usd - 1
+    if bar is None:
+        return "no_trade"
+    text = str(getattr(bar, "reason", "") or "")
+    for code in _REASON_CODES:
+        if code in text:
+            return code
+    return "unknown"
+
+
+def _valued_returns(
+    inputs: BaselineInputs, ids: Sequence[str], day: date
+) -> tuple[dict[str, Fraction], list[tuple[str, str]]]:
+    """The one-day close-to-close returns of the members that CAN be valued ([G p.15], [G p.14]).
+
+    A member whose close on ``day`` or on the day before is absent or unusable is excluded (with
+    its [G p.7] reason) rather than refusing the run: the PB1 archive's own holes (D106) are a
+    per-instrument fact, and the same skip-and-record discipline the baselines use applies here.
+    """
+    values: dict[str, Fraction] = {}
+    excluded: list[tuple[str, str]] = []
+    for instrument_id in ids:
+        current = inputs.daily_bar(instrument_id, day)
+        previous = inputs.daily_bar(instrument_id, day - timedelta(days=1))
+        if current is None or not current.usable:
+            excluded.append((instrument_id, _exclusion_reason(current)))
+            continue
+        if previous is None or not previous.usable or previous.close_usd == 0:
+            excluded.append((instrument_id, _exclusion_reason(previous)))
+            continue
+        values[instrument_id] = current.close_usd / previous.close_usd - 1
+    return values, excluded
 
 
 def _drift(
     inputs: BaselineInputs, weights: Mapping[str, Fraction], day: date
-) -> tuple[Fraction, Mapping[str, Fraction]]:
-    """``(growth, drifted weights)`` of a held book over one day ([G p.8])."""
-    growth = Fraction(1)
-    for instrument_id, weight in weights.items():
-        growth += weight * _daily_return(inputs, instrument_id, day)
+) -> tuple[Fraction, Mapping[str, Fraction], tuple[tuple[str, str], ...]]:
+    """``(growth, drifted weights, excluded members)`` of a held book over one day ([G p.8])."""
+    returns, excluded = _valued_returns(inputs, sorted(weights), day)
+    growth = Fraction(1) + sum(
+        (weights[name] * value for name, value in returns.items()), Fraction(0)
+    )
     if growth == 0:
         raise InputError("a benchmark book with a zero growth factor cannot be reweighted")
-    drifted = {
-        instrument_id: weight * (1 + _daily_return(inputs, instrument_id, day)) / growth
-        for instrument_id, weight in weights.items()
-    }
-    return growth, MappingProxyType(drifted)
+    drifted = {name: weights[name] * (1 + returns[name]) / growth for name in sorted(returns)}
+    return growth, MappingProxyType(drifted), tuple(sorted(excluded))
 
 
 @dataclass(frozen=True)

@@ -60,6 +60,7 @@ import yaml
 
 from aiquant.crypto.baselines import daily as daily_module
 from aiquant.crypto.baselines.panels import (
+    REASON_CODES,
     BaselineInputs,
     BaselineParameters,
     DailyBar,
@@ -1113,6 +1114,7 @@ def load_real_inputs(
     exchange_info: Path | str,
     raw_root: Path | str,
     spot_exchange_info: Path | str | None = None,
+    spot_klines_manifest: Path | str | None = None,
 ) -> RealData:
     """Build the real-data inputs and the PD27 medians from the PB1 archive and the PB2 universe.
 
@@ -1148,7 +1150,12 @@ def load_real_inputs(
         CARRY_ARMS
     )
     klines = _manifest_entries(klines_manifest, feeds=("um_klines",))
+    # the spot tape: the PB1 acquisition writes ONE manifest PER FEED DIRECTORY (klines, funding,
+    # mark, spot), so the real deployment passes it separately; a manifest that carries the
+    # ``spot_klines`` entries itself (the synthetic slices, and any merged manifest) still works
     spot_klines = _manifest_entries(klines_manifest, feeds=("spot_klines",))
+    if spot_klines_manifest is not None:
+        spot_klines = {**spot_klines, **_manifest_entries(spot_klines_manifest)}
     provider = _provider_of(klines_manifest)
     _refuse_unsourced_arms(terms, {_spot_instrument_id(symbol) for symbol in spot_klines})
     fill_hours = {day - timedelta(days=1) for day in decision_days} | set(decision_days)
@@ -1329,8 +1336,19 @@ def _parse_zip_rows(
 
 
 def _daily_rows(instrument_id: str, bars: Sequence[Any]) -> Iterable[DailyBar]:
+    """One derived daily bar per archived day, every unusable one carrying a [G p.7] code.
+
+    An incomplete day (fewer than the 24 hourly slots) is ``no_trade``: `universe_audit`'s own
+    convention ("the venue omits hours without trades"), which is also what the PB2 window reader
+    records for the same fact. ``CryptoBar.stale_reason`` is ``None`` for a merely incomplete day,
+    so it is only used when it names a real code.
+    """
     for bar in bars:
         usable = bar.is_usable if hasattr(bar, "is_usable") else bar.hours == 24
+        stale = getattr(bar, "stale_reason", None)
+        reason = None
+        if not usable:
+            reason = stale if stale in REASON_CODES else "no_trade"
         yield DailyBar(
             instrument_id=instrument_id,
             day_utc=bar.day,
@@ -1338,9 +1356,7 @@ def _daily_rows(instrument_id: str, bars: Sequence[Any]) -> Iterable[DailyBar]:
             quote_volume_usd=bar.quote_volume,
             hours_present=int(bar.hours),
             usable=bool(usable),
-            reason=None
-            if usable
-            else (bar.stale_reason if hasattr(bar, "stale_reason") else "no_trade"),
+            reason=reason,
         )
 
 
@@ -1581,6 +1597,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--mark-manifest", type=Path, default=None)
     parser.add_argument("--exchange-info", type=Path, default=None)
     parser.add_argument(
+        "--spot-klines-manifest",
+        type=Path,
+        default=None,
+        help=(
+            "the PB1 spot feed manifest (``.../pb1/spot/archive_manifest.json``): the PB1 "
+            "acquisition writes one manifest per feed directory, so the carry legs' spot tape "
+            "arrives in its own file; a klines manifest that carries spot_klines entries works too"
+        ),
+    )
+    parser.add_argument(
         "--spot-exchange-info",
         type=Path,
         default=None,
@@ -1642,6 +1668,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             exchange_info=args.exchange_info,
             raw_root=args.raw_root,
             spot_exchange_info=args.spot_exchange_info,
+            spot_klines_manifest=args.spot_klines_manifest,
         )
         data_snapshots: dict[str, Any] = {
             # the streaming loader's own bound: the row counts it materialised (a regression to a
@@ -1668,6 +1695,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             "spot_exchange_info": (
                 dict(_exchange_info_identity(args.spot_exchange_info))
                 if args.spot_exchange_info is not None
+                else None
+            ),
+            "spot_klines_manifest": (
+                dict(_manifest_identity(args.spot_klines_manifest))
+                if args.spot_klines_manifest is not None
                 else None
             ),
         }

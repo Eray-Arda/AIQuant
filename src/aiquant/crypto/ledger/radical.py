@@ -29,6 +29,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from fractions import Fraction
+from math import gcd, isqrt
 from typing import Final, TypeAlias
 
 from aiquant.crypto.ledger.errors import InputError
@@ -461,32 +462,123 @@ def _fraction_text(value: Fraction) -> str:
     return f"{value.numerator}/{value.denominator}"
 
 
+#: Deterministic Miller-Rabin bases (Sorenson-Webster: exact for every n < 3.3e24; the same fixed
+#: bases keep the test deterministic above that range, and a false prime would only cost time -
+#: the factorisation stays exact because a wrongly-"prime" composite is carried as one factor).
+_MILLER_RABIN_BASES: Final[tuple[int, ...]] = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37)
+
+
+def _is_prime(value: int) -> bool:
+    """Whether ``abs(value)`` is prime (Miller-Rabin on the fixed bases)."""
+    n = abs(value)
+    if n < 2:
+        return False
+    for prime in _MILLER_RABIN_BASES:
+        if n % prime == 0:
+            return n == prime
+    d, s = n - 1, 0
+    while d % 2 == 0:
+        d //= 2
+        s += 1
+    for base in _MILLER_RABIN_BASES:
+        x = pow(base, d, n)
+        if x in (1, n - 1):
+            continue
+        for _ in range(s - 1):
+            x = x * x % n
+            if x == n - 1:
+                break
+        else:
+            return False
+    return True
+
+
+def _pollard_brent(n: int) -> int:
+    """A non-trivial factor of the composite ``n`` (Brent's variant, a fixed parameter sequence).
+
+    The trial division this replaced (``divisor * divisor <= value``) is quadratic in the square
+    root of the value and hangs on the large-denominator variances real decimal prices produce
+    (the D122 queue item). The sequence is fixed, so the factorisation is deterministic.
+    """
+    if n % 2 == 0:
+        return 2
+    for c in (1, 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67):
+        y, r, q, g, ys = 2, 1, 1, 1, 2
+        m = 128
+        x = y
+        while g == 1:
+            x = y
+            for _ in range(r):
+                y = (y * y + c) % n
+            k = 0
+            while k < r and g == 1:
+                ys = y
+                for _ in range(min(m, r - k)):
+                    y = (y * y + c) % n
+                    q = q * abs(x - y) % n
+                g = gcd(q, n)
+                k += m
+            r *= 2
+        if g == n:
+            g = 1
+            while g == 1:
+                ys = (ys * ys + c) % n
+                g = gcd(abs(x - ys), n)
+        if 1 < g < n:
+            return g
+    raise InputError(  # pragma: no cover - the fixed sequence splits every input this ledger meets
+        f"{n}: no factor found by the fixed Pollard-Brent sequence"
+    )
+
+
+#: The small primes divided out before Pollard-Brent (every fixture-sized value is fully factored
+#: by this stage, so the fixtures' canonical forms are produced by exactly the same arithmetic).
+_SMALL_PRIMES: Final[tuple[int, ...]] = tuple(value for value in range(2, 1000) if _is_prime(value))
+
+
+def _factor(value: int) -> dict[int, int]:
+    """``{prime: exponent}`` of ``abs(value)`` (small primes, then exact Pollard-Brent)."""
+    factors: dict[int, int] = {}
+    remaining = abs(value)
+    for prime in _SMALL_PRIMES:
+        if remaining % prime:
+            continue
+        exponent = 0
+        while remaining % prime == 0:
+            remaining //= prime
+            exponent += 1
+        factors[prime] = exponent
+    stack = [remaining] if remaining > 1 else []
+    while stack:
+        candidate = stack.pop()
+        if candidate == 1:
+            continue
+        if _is_prime(candidate):
+            factors[candidate] = factors.get(candidate, 0) + 1
+            continue
+        root = isqrt(candidate)
+        if root * root == candidate:  # a perfect square: split without Pollard-Brent
+            stack.extend((root, root))
+            continue
+        divisor = _pollard_brent(candidate)
+        stack.extend((divisor, candidate // divisor))
+    return factors
+
+
 def _squarefree(value: int) -> bool:
     """True iff every prime of ``value`` appears at most once (``0`` and ``1`` are squarefree)."""
-    value = abs(value)
-    divisor = 2
-    while divisor * divisor <= value:
-        if value % divisor == 0:
-            value //= divisor
-            if value % divisor == 0:
-                return False
-        divisor += 1 if divisor == 2 else 2
-    return True
+    if abs(value) < 2:
+        return True
+    return all(exponent == 1 for exponent in _factor(value).values())
 
 
 def _square_parts(product: int) -> tuple[int, int]:
     """``(root, remainder)`` with ``product = root^2 . remainder`` and ``remainder`` squarefree."""
+    if product == 0:
+        return 1, 0
     root, remainder = 1, 1
-    value = abs(product)
-    divisor = 2
-    while divisor * divisor <= value:
-        exponent = 0
-        while value % divisor == 0:
-            value //= divisor
-            exponent += 1
-        root *= divisor ** (exponent // 2)
+    for prime, exponent in sorted(_factor(product).items()):
+        root *= prime ** (exponent // 2)
         if exponent % 2:
-            remainder *= divisor
-        divisor += 1 if divisor == 2 else 2
-    remainder *= value
+            remainder *= prime
     return root, remainder

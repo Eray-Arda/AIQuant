@@ -1185,3 +1185,54 @@ def test_fast_engine_imports_with_the_reference_poisoned() -> None:
         if saved_module is not None:
             sys.modules["aiquant.crypto.ledger.engine"] = saved_module
         importlib.reload(importlib.import_module("aiquant.crypto.ledger.engine"))
+
+
+def _naive_square_parts(product: int) -> tuple[int, int]:
+    """The superseded trial-division reference: ``product = root^2 . remainder``, squarefree."""
+    root, remainder = 1, 1
+    value = abs(product)
+    divisor = 2
+    while divisor * divisor <= value:
+        exponent = 0
+        while value % divisor == 0:
+            value //= divisor
+            exponent += 1
+        root *= divisor ** (exponent // 2)
+        if exponent % 2:
+            remainder *= divisor
+        divisor += 1 if divisor == 2 else 2
+    remainder *= value
+    return root, remainder
+
+
+def test_radical_square_parts_agree_with_the_trial_division_reference() -> None:
+    """The exact square extraction (Pollard-Brent) reproduces the naive reference bit for bit.
+
+    The trial-division loop it replaced is quadratic in the square root of the value and hung on
+    the large-denominator variances real decimal prices produce (the D122 queue item: the first
+    real pair died inside it). The fast path must not change a single canonical form, so it is
+    cross-checked exhaustively over a range and on larger structured values.
+    """
+    from aiquant.crypto.ledger.radical import _square_parts, _squarefree
+
+    for value in range(0, 4000):
+        assert _square_parts(value) == _naive_square_parts(value), value
+        reference_root, reference_remainder = _naive_square_parts(value)
+        assert reference_root * reference_root * reference_remainder == value
+        assert _squarefree(reference_remainder), value
+    structured = [
+        2**40 * 3**7 * 5**2 * 7,  # deep small-prime exponents
+        (10**9 + 7) ** 2,  # a large prime squared
+        (10**9 + 7) * (10**9 + 9),  # a large semiprime
+        (2**31 - 1) * (2**61 - 1),  # Mersenne primes
+        (10**12 + 39) ** 2 * 3,
+        2**200 * 3**101,
+    ]
+    for value in structured:
+        root, remainder = _square_parts(value)
+        assert root * root * remainder == value, value
+        assert _squarefree(remainder), value
+        # the canonical factors themselves: the expected primes by hand
+        assert _square_parts(2**40 * 3**7 * 5**2 * 7) == (2**20 * 3**3 * 5, 3 * 7)
+        assert _square_parts((10**9 + 7) ** 2) == (10**9 + 7, 1)
+        assert _square_parts(2**200 * 3**101) == (2**100 * 3**50, 3)
