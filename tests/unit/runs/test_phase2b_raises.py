@@ -202,26 +202,26 @@ def test_u23_corporate_action_in_a_flat_segment_is_recorded(
     assert recorded.decision_date is None
 
 
-def test_a_non_recorded_rejection_propagates(
+def test_a_same_day_split_and_dividend_is_supported(
     funded_plan: AccountPlan, world: RunnerWorld, parameters: Phase2bParameters
 ) -> None:
-    """C05 P8: a dividend and a split on the same day is U5, which must NOT be swallowed."""
+    """D112: a split and a dividend on the same ex-date are SUPPORTED (split first, dividend on the
+    post-split count), so the run completes; the engine's U5 raise no longer exists."""
     events = dict(world.accepted_split_events)
     events["DV1"] = (
         AcceptedSplit(effective_date=date(2024, 3, 14), factor=2, uncertain_from_date=None),
     )
     modified = dataclasses.replace(world, accepted_split_events=events)
-    with pytest.raises(UnsupportedScenarioError) as caught:
-        run_account(
-            funded_plan,
-            modified,
-            parameters,
-            multiplier=1,
-            recovery_fraction=Fraction(1),
-            precision="exact",
-        )
-    assert caught.value.code == UnsupportedCode.U5_SPLIT_AND_DIVIDEND_SAME_DAY.value
-    assert caught.value.code not in RECORDED_RAISE_CODES
+    run = run_account(
+        funded_plan,
+        modified,
+        parameters,
+        multiplier=1,
+        recovery_fraction=Fraction(1),
+        precision="exact",
+    )
+    assert run.status == STATUS_COMPLETE
+    assert all(r.code != "U5_SPLIT_AND_DIVIDEND_SAME_DAY" for r in run.raises)
 
 
 def test_a_clean_run_records_nothing(
