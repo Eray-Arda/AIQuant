@@ -316,8 +316,12 @@ tolerance is therefore not needed, which is the stronger claim the hand fixture 
 ## 15. Readings and discrepancies the implementation revealed (reported, not silently absorbed)
 
 Each item below is a place where the frozen documents did not agree with each other or with their own
-arithmetic. The implementation follows the reading named, the test asserts **both** sides of the
-discrepancy so it stays visible, and nothing was weakened:
+arithmetic. The implementation follows the reading named. Items 2–5 were **closed by the independent
+fixture author's re-derivation** (commit `feb3610`, merged `c9638fe`): the fixture cells were corrected
+to the arithmetic both sides already agreed on, so the tests assert the single corrected value and the
+old two-sided recording is gone (it pinned a claim the fixture no longer makes). Item 1 and items 6–8
+remain open readings; for those the test asserts **both** sides of the discrepancy so it stays visible,
+and nothing was weakened:
 
 1. **The ordering key of a `rank` score (a cross-fixture interaction, implemented reading).**
    `[G p.27]` and the fixture's own pipeline order the cross-section by the compiled score descending
@@ -331,33 +335,42 @@ discrepancy so it stays visible, and nothing was weakened:
    the score itself otherwise; every D4–D8 order row, the D8 long leg and the whole end-to-end trial
    reproduce. Escalated for the controller: either C2's rank tie sense or the fixture's D6/D8 order
    rows would have to change for the two to agree without this step.
-2. **`ann_mean_x365` is a double-precision rendering.** The fixture's stored string
-   (`0.86047262461337958861`) is its oracle's `"%.20g" % float(mean × 365)` output, i.e. the
-   double-precision expansion; the exact product's 20-digit decimal is `0.86047262461337954889`
-   (they differ from the 17th significant digit). The packet publishes the pinned string in
-   `annualized_mean_x365` (bit-exact reproduction) and the exact decimal in
-   `annualized_mean_x365_exact`; `packet.fixture_twenty_sig` isolates the rendering and no arithmetic
-   uses a float.
-3. **One per-leg funding cell is a typo.** `01_stages.yaml` `stage_7_funding.day_4` stores
-   `settlement_08_payment_DDD = 494347/250000` which renders `1.977388`, while the same cell's own
-   derivation states the exact product `(-102989/1000) × 96 × (-2/10000) = 1.9773888 = 308967/156250`
-   — and the fixture's own `settlement_08_payment_total` (`7488087/2500000`), the day total
-   (`3780483/1250000`) and every other row use `1.9773888`. The evaluator computes the exact product;
-   the test asserts the exact value **and** records that the stored fraction differs.
-4. **The packet's `gross_weight` display uses the starting-equity denominator.**
-   `02_end_to_end.yaml` derives it as "gross exposure / equity" but stores
-   `20065.404/100000 = 0.20065404` (the day's equity is 100268.454…, giving 0.20011682). The packet
-   stores the exact ratio the derivation states; the test asserts that the stored fixture number is
-   the gross over the *starting* equity, so the difference is visible.
-5. **The injected D7/D8 equities come from the fixture oracle's frozen books.**
-   `extreme_injection` pins `equity_D7_injected`/`equity_D8_injected`, and its oracle's `run(...,
-   closes=INJ)` reuses the `BOOK` dictionary computed from the **un-injected** closes. Under the
-   evaluator's pipeline a decision *after* the injection legitimately re-evaluates on the injected
-   data — the fixture's own sentence — so the D7 long leg moves from CCC to AAA and the later account
-   days differ from those two cells. The pinned, machine-checked rows (the D4–D6 targets and the
-   D4/D5 equities unchanged, `equity_D6_changed` equal to `101125883232073/1000000000`) all
-   reproduce; the two frozen-book cells are reported rather than asserted, and the test asserts the
-   leg change that explains them.
+2. **CLOSED (feb3610): `ann_mean_x365` is now the exact decimal; the double rendering is labelled.**
+   The fixture previously stored `"%.20g" % float(mean × 365)` (`0.86047262461337958861`) as the value.
+   The corrected fixture stores the exact 20-significant-digit product `0.86047262461337954889` under
+   `ann_mean_x365` and the IEEE-754 rendering under the labelled, display-only
+   `ann_mean_x365_float64` ("the earlier fixture revision stored this rendering under the unlabelled
+   key" — its own derivation). The packet publishes the exact decimal in `annualized_mean_x365` and in
+   `annualized_mean_x365_exact` (the two fields coincide now that the value is exact);
+   `packet.fixture_twenty_sig` reproduces the labelled `ann_mean_x365_float64` rendering and no
+   arithmetic uses a float. `test_c3_fixtures.py::test_c3_02_packet_statistics` compares both packet
+   fields as `Decimal` and checks the rendering helper against the labelled key.
+3. **CLOSED (feb3610): the per-leg funding cell is the exact product.**
+   `01_stages.yaml` `stage_7_funding.day_4.settlement_08_payment_DDD` previously stored
+   `494347/250000` (`1.977388`, the exact product truncated to six decimals) while its own derivation
+   stated `(-102989/1000) × 96 × (-2/10000) = 1.9773888 = 308967/156250`. The corrected cell stores
+   the exact fraction (the `settlement_08_payment_total` `7488087/2500000` and the day total
+   `3780483/1250000` are unchanged). `test_c3_fixtures.py::test_c3_01_funding_stage_and_boundary_settlement`
+   now asserts that single stored value against the product, the evaluator's charge and the totals
+   chain.
+4. **CLOSED (feb3610): `gross_weight` uses the day's END-equity denominator.**
+   `02_end_to_end.yaml` previously stored the starting-equity ratios (`20065.404/100000 = 0.20065404`)
+   while its derivation named "gross exposure / equity". The corrected fixture stores the exact reduced
+   fractions over the day's end equity (`d4 20065404000000/100268454693697 = 0.200116817…`), the
+   reading fixed by R13 ([G p.19] "total absolute exposure <= 1.0 times equity", [G p.20] end-equity
+   accounting; the constant starting-equity denominator is R9's labelled return-series alternative
+   only). `test_c3_fixtures.py::test_c3_02_packet_components_and_concentration` asserts each packet
+   weight equals the fixture's fraction and `gross_exposure / equity_end` exactly.
+5. **CLOSED (feb3610): the injected D7/D8 equities re-evaluate the injected world.**
+   `extreme_injection`'s two later cells previously came from the oracle's `run(..., closes=INJ)`
+   reusing the `BOOK` dictionary computed from the **un-injected** closes. The corrected oracle derives
+   each decision's legs from the closes it is given, and the fixture re-derives both cells end to end:
+   the injected D7 long leg is AAAUSDT (restating the D6 long), `equity_D7_injected =
+   101391124795617/1000000000` and `equity_D8_injected = 101670590849211/1000000000`
+   (`equity_D6_changed` is unchanged at `101125883232073/1000000000`). The evaluator's pipeline
+   reproduces both injected account days exactly, so
+   `test_c3_fixtures.py::test_c3_04_extreme_injection` asserts them (and the injected D7 long leg)
+   alongside the unchanged D4–D6 outputs; the frozen-book comparison is gone.
 6. **The prefix world's day-6 account day.** `04_no_lookahead.yaml` lists
    `equity_D6: {full: …, prefix: …, equal: 'true'}` while its own derivation says the day-6 account
    day "needs close(6) … it is outside the claim", and the oracle's prefix check is vacuous (it builds

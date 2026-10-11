@@ -702,21 +702,11 @@ def test_c4_04_enumerated_case() -> None:
         f"s{start}": Fraction(sum(series[start : start + length - 1]))
         for start in range(starts_count)
     }
+    # the corrected fixture (feb3610) stores the sums its own derivation states
+    # ("sum of X[s2] ... X[s2+5]"): {18, 18, 15, 12, 9, 6, 3}, agreeing with the multiplicity
+    # table below and with the implementation's resampling rule -- the whole map is asserted.
     stored_truncated = data["truncated_second_block_sums"]
-    assert truncated["s0"] == exact(stored_truncated["values"]["s0"])
-    assert truncated["s5"] == exact(stored_truncated["values"]["s5"])
-    assert truncated["s6"] == exact(stored_truncated["values"]["s6"])
-    # The stored mapping is short by one 3-valued row for s1..s4: it disagrees with its own
-    # derivation ('sum of X[s2] ... X[s2+5]') and with the multiplicity table, which
-    # verify_oracle.py re-derives from X exactly. The implementation follows the derivation
-    # (and the verified table); the discrepancy is recorded here, not hidden.
-    assert [
-        key
-        for key, value in stored_truncated["values"].items()
-        if truncated[key] != exact(value) and key != "s0"
-    ] == ["s1", "s2", "s3", "s4"]
-    for key in ("s1", "s2", "s3", "s4"):
-        assert truncated[key] - exact(stored_truncated["values"][key]) == 3
+    assert truncated == {key: exact(value) for key, value in stored_truncated["values"].items()}
     means: list[Fraction] = []
     for starts in itertools.product(range(starts_count), repeat=math.ceil(len(series) / length)):
         indices = resample_indices(starts, length, len(series))
