@@ -1,0 +1,15 @@
+{
+ "assumption": "one universe build per campaign, reused across that campaign's evaluations",
+ "campaigns": 400,
+ "decisions_timed": 2376,
+ "extrapolated_hours": 8.8208,
+ "extrapolated_seconds": 31754.783,
+ "note": "planning evidence for the [G p.33] Days 9-10 estimate; a published planning number, not a threshold and not a gate",
+ "seconds_full_sample": 79.386956,
+ "seconds_per_decision": {
+  "max": 3.172912,
+  "mean": 0.033412,
+  "median": 0.026609,
+  "min": 0.017294
+ }
+}

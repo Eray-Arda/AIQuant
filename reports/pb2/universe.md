@@ -11,7 +11,7 @@ Frozen starter rule ([G p.14], plan PB2, PD3-PD26) applied at every 00:00 UTC de
 - decision span: 2020-03-31 .. 2026-10-01
 - instruments: 1051
 - contract families: crypto_perpetual 769, quarterly 4, tradifi_perpetual 213, unknown 65
-- membership log sha256: `d9a4ba60fc7346628e42ff807e7b47d7ffe8b6cc14d9a20c74e0c4409892f86c`
+- membership log: `data/reports/pb2/membership_log.jsonl.gz` sha256 `e3fbe2a26791efd21127338db66696cb16ac24251b341b983e45524bd52d034a` rows 2497176
 - input exchange_info: `920ed47417d1094b924c608753e8ca0e32f2ccc343a894a674c90ac15049c44b`
 - input exchange_info_note: `snapshot binance-920ed47417d1094b (binance-um-exchangeinfo-json-current_only-v1)`
 - input funding_archive_manifest: `4f7ebe8358127d7b4ff4dcc0dca27ea9b2d5adcbeed645207cdf7f7c5c8fa7b8`
