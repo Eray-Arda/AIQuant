@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from fractions import Fraction
 from pathlib import Path
@@ -484,6 +485,58 @@ def test_benchmark_membership_and_turnover_guards(parameters: BaselineParameters
     )
     with pytest.raises(InputError):
         benchmark_module.venue_benchmark(holed, days)
+
+
+def test_benchmark_missing_close_excludes_and_records(parameters: BaselineParameters) -> None:
+    """A member with no usable close is EXCLUDED from that day and recorded, not a run-killer.
+
+    The real run died on ``binance_usdm:FILUSDT 2022-02-26: the closes needed to value the
+    benchmark are unavailable`` (the PB1 archive's own holes, D106). The skip-and-record discipline
+    applies: the valued members are equal-weighted among themselves (never 1/n with a zero), the
+    exclusion carries its [G p.7] reason, and only a day with NO valued member refuses.
+    """
+    world = tiny_world(parameters, days=8, signed=("AAAUSDT", "BBBUSDT"))
+    days = sorted(world.eligibility)[1:]
+    benchmark = benchmark_module.venue_benchmark(world, days)
+    full = benchmark.days[1]
+    assert full.valued_n == full.n == 2
+    assert full.excluded == ()
+    # drop BBBUSDT's daily bar on the comparison day: it cannot be valued, AAAUSDT can
+    holed_day = days[1]
+    daily = dict(world.daily_bars)
+    daily["binance_usdm:BBBUSDT"] = tuple(
+        bar for bar in daily["binance_usdm:BBBUSDT"] if bar.day_utc != holed_day
+    )
+    holed = replace(world, daily_bars=MappingProxyType(daily))
+    trimmed = benchmark_module.venue_benchmark(holed, days)
+    day = trimmed.days[1]
+    assert day.valued_n == 1
+    assert day.n == 2
+    assert day.excluded == (("binance_usdm:BBBUSDT", "no_trade"),)
+    assert list(day.contributions) == ["binance_usdm:AAAUSDT"]
+    # the single valued member carries the whole equal weight (1/m, not 1/n)
+    assert day.contributions["binance_usdm:AAAUSDT"] == day.benchmark_return
+    # the hole is a two-day fact (the day of the missing bar and the day after, whose previous
+    # close it is): both record the exclusion, and the day after that values both members again
+    assert trimmed.days[2].valued_n == 1
+    assert trimmed.days[2].excluded == (("binance_usdm:BBBUSDT", "no_trade"),)
+    assert trimmed.days[3].valued_n == 2
+    # a day where NO member can be valued refuses: the benchmark has no return to report
+    stripped = replace(
+        holed,
+        daily_bars=MappingProxyType(
+            {
+                name: tuple(
+                    bar
+                    for bar in bars
+                    if bar.day_utc not in (holed_day, holed_day - timedelta(days=1))
+                )
+                for name, bars in holed.daily_bars.items()
+            }
+        ),
+    )
+    with pytest.raises(InputError, match="no member of the lagged membership"):
+        benchmark_module.venue_benchmark(stripped, days)
 
 
 def test_carry_records_and_guards(parameters: BaselineParameters) -> None:

@@ -953,12 +953,24 @@ def run_benchmark(inputs: BaselineInputs, days: Sequence[date]) -> tuple[DailyBa
                 turnover_equity_usd=Fraction(1),
                 cost_scenarios=MappingProxyType(scenarios),
                 contributions=MappingProxyType(dict(day_row.contributions)),
+                # the weights are the valued members' equal weights (1/m), never 1/n with the
+                # unvalued members counted as zeros
                 signed_exposure=MappingProxyType(
                     dict.fromkeys(
-                        day_row.contributions, Fraction(1, day_row.n) if day_row.n else Fraction(0)
+                        day_row.contributions,
+                        Fraction(1, day_row.valued_n) if day_row.valued_n else Fraction(0),
                     )
                 ),
-                note=f"lagged membership n={day_row.n} (PD18)",
+                skipped=day_row.excluded,
+                note=(
+                    f"lagged membership n={day_row.n}, valued m={day_row.valued_n} (PD18)"
+                    + (
+                        f"; {len(day_row.excluded)} member(s) could not be valued and are excluded "
+                        "([G p.7]/[G p.14])"
+                        if day_row.excluded
+                        else ""
+                    )
+                ),
             )
         )
         equity = equity_end

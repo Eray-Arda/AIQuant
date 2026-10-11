@@ -1043,6 +1043,11 @@ def venue_benchmark_source(
     days = tuple(day.comparison_day for day in benchmark.days)
     returns = tuple(day.benchmark_return for day in benchmark.days)
     turnover_by_day = {item.comparison_day: item.turnover for item in benchmark.turnover}
+    missing = tuple(
+        MissingDecision(day=day.comparison_day, instrument_id=instrument_id, reason_code=code)
+        for day in benchmark.days
+        for instrument_id, code in day.excluded
+    )
     equity: list[Fraction] = []
     pnl: list[Fraction] = []
     running = Fraction(1)
@@ -1076,6 +1081,7 @@ def venue_benchmark_source(
                 for day in benchmark.days
             }
         ),
+        missing_data=missing,
     )
 
 
