@@ -15,13 +15,20 @@ The driver **composes the frozen cores** and re-implements no account rule of it
   :func:`~aiquant.crypto.baselines.trend.carry_into_fill`;
 * the xsmom runs :func:`aiquant.crypto.baselines.xsmom.xsmom_account` over the decision sequence
   (once-daily rebalance, the drifted pre-trade weights, the D102 pre-trade-equity turnover charge,
-  the min-4 suspension keeping the previous book);
+  the min-4 suspension keeping the drifted book with no trade and no charge);
 * the carry runs :func:`~aiquant.crypto.baselines.carry.carry_open`,
   :func:`~aiquant.crypto.baselines.carry.carry_close` and
   :func:`~aiquant.crypto.baselines.carry.carry_payments` (matched base quantities, both legs
   charged, D98 settlement marks);
 * the benchmark runs :func:`aiquant.crypto.baselines.venue_benchmark.venue_benchmark`
   (PD18's one-decision-lagged membership).
+
+Costs follow [G p.18] on every path: the driver charges the **actual traded notional** of each day's
+realized delta (never the full re-target notional), so ``trading_costs == rate x turnover x
+turnover_equity`` holds by construction; an order that was refused, dropped, unfilled or absent
+from the day's book is a per-instrument record with its [G p.7] reason code and changes no holdings
+(PD24: a rejected or partial order changes realized holdings; the intended weights are never
+substituted).
 
 Timing conventions: the trend record for decision day ``D`` books day ``D``'s own return - the book
 set at ``D-1`` marked from its close into ``D``'s 01:00 fill, then the book set at ``D`` marked from
@@ -38,7 +45,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from fractions import Fraction
 from itertools import pairwise
 from types import MappingProxyType
@@ -48,19 +55,21 @@ from aiquant.crypto.baselines import trend as trend_module
 from aiquant.crypto.baselines import xsmom as xsmom_module
 from aiquant.crypto.baselines.panels import BaselineInputs, fill_instant_utc
 from aiquant.crypto.baselines.venue_benchmark import VenueBenchmark, venue_benchmark
-from aiquant.crypto.ledger.costs import CostModel
+from aiquant.crypto.ledger.costs import CostModel, execution_cost
 from aiquant.crypto.ledger.errors import InputError
-from aiquant.crypto.ledger.radical import Weight
 
 __all__ = [
     "BASELINE_NAMES",
+    "CARRY_ARMS",
     "DailyBaselineRecord",
     "consecutive_days",
+    "declared_carry_arms",
     "run_all",
     "run_benchmark",
     "run_carry",
     "run_trend",
     "run_xsmom",
+    "spot_leg_matches",
 ]
 
 BASELINE_NAMES = ("trend", "xsmom", "carry", "venue_benchmark")
@@ -95,9 +104,15 @@ class DailyBaselineRecord:
     #: The pre-trade weights the turnover is measured against ([G p.8]/D102: the previous book
     #: drifted to the trade, on the equity at the trade).
     pretrade_weights: Mapping[str, Fraction] = field(default_factory=lambda: MappingProxyType({}))
-    #: The instruments this decision skipped with their [G p.7] reason code (PD22/PD24): the
+    #: The equity the turnover was measured on ([G p.18]/D102: the pre-trade equity at the trade),
+    #: so the report can reconcile ``costs == rate x turnover x equity`` by construction.
+    turnover_equity_usd: Fraction = Fraction(0)
+    #: The instruments this decision skipped with their [G p.7] reason code (PD22/PD24/PD27): the
     #: report's ``missing_data_decisions`` rows, so a skip names the instrument, never a bare day.
     skipped: tuple[tuple[str, str], ...] = ()
+    #: The [G p.7] code of a **decision-level** missing-data event (a min-4 suspension); per
+    #: instrument events ride in ``skipped``. ``None``: the note is an annotation only.
+    missing_reason: str | None = None
     note: str = ""
 
     def as_mapping(self) -> Mapping[str, object]:
@@ -118,12 +133,14 @@ class DailyBaselineRecord:
                 "pretrade_weights": {
                     name: str(value) for name, value in sorted(self.pretrade_weights.items())
                 },
+                "turnover_equity_usd": str(self.turnover_equity_usd),
                 "cost_scenarios": {
                     name: str(value) for name, value in sorted(self.cost_scenarios.items())
                 },
                 "skipped": [
                     {"instrument_id": name, "reason_code": code} for name, code in self.skipped
                 ],
+                "missing_reason": self.missing_reason,
                 "note": self.note,
             }
         )
@@ -164,18 +181,6 @@ def _medians_for_day(
     return participation_medians.get(day, MappingProxyType({}))
 
 
-def _weights_as_fractions(
-    weights: Mapping[str, Weight], parameters: object
-) -> Mapping[str, Fraction]:
-    """The target weights as exact Fractions at the declared precision (D113(b))."""
-    from aiquant.crypto.baselines.panels import BaselineParameters
-
-    if not isinstance(parameters, BaselineParameters):
-        raise InputError("the driver needs the frozen parameters")
-    precision = parameters.precision
-    return MappingProxyType({name: precision.quantize(value) for name, value in weights.items()})
-
-
 # ------------------------------------------------------------------------------------- trend
 def _trend_series(
     inputs: BaselineInputs,
@@ -204,6 +209,7 @@ def _trend_series(
         carried = (
             trend_module.carry_into_fill(inputs, previous, day) if previous is not None else None
         )
+        carried_quantities = dict(carried.quantities) if carried is not None else {}
         pre_pnl = carried.gross_pnl_usd if carried is not None else Fraction(0)
         pre_funding = (
             carried.funding_usd if (carried is not None and charge_funding) else Fraction(0)
@@ -213,7 +219,6 @@ def _trend_series(
         # zero vol with a sign) propagates and refuses the run (design section 6), never a silent
         # carry-forward of the previous book
         book = trend_module.trend_book(inputs, day)
-        targets = _weights_as_fractions(book.final_weights, parameters)
         execution = trend_module.trend_execution(
             inputs,
             book,
@@ -223,59 +228,112 @@ def _trend_series(
             participation_medians=_medians_for_day(participation_medians, day),
         )
         post = trend_module.trend_account(inputs, execution, days=1).days[0]
-        funding = pre_funding + (post.funding_usd if charge_funding else Fraction(0))
-        costs = (post.trading_costs_usd * multiplier) if charge_costs else Fraction(0)
-        gross_pnl = pre_pnl + post.gross_pnl_usd
-        equity_end = equity + gross_pnl - funding - costs
-        # the pre-trade weights are the carried quantities marked at the fill price on the equity
-        # at the trade ([G p.8], D102); turnover is sum |target - pretrade| over the union
-        pretrade: dict[str, Fraction] = {}
-        if carried is not None and equity_at_fill != 0:
-            for instrument_id, quantity in carried.quantities.items():
-                bar = inputs.hourly_bar(instrument_id, execution.fill_instant_utc)
-                if bar is None:  # pragma: no cover - carry_into_fill already refused
-                    raise InputError(f"{instrument_id}: the carried position has no fill bar")
-                pretrade[instrument_id] = quantity * bar.open_usd / equity_at_fill
-        names = set(pretrade) | set(targets)
-        turnover = sum(
-            (
-                abs(targets.get(name, Fraction(0)) - pretrade.get(name, Fraction(0)))
-                for name in names
-            ),
-            Fraction(0),
-        )
-        contributions: dict[str, Fraction] = {}
-        if carried is not None:
-            for instrument_id, value in carried.per_instrument_pnl_usd.items():
-                contributions[instrument_id] = value / starting
-        post_quantities = {
+        fill_prices = {fill.instrument_id: fill.fill_price_usd for fill in execution.fills}
+        # the day's realized book: the executed (lot-rounded) quantities; a carried position whose
+        # order was refused, dropped, unfilled or absent from today's book is NOT traded - the
+        # pre-trade position stands (PD24, [G p.17]) and is marked by the caller below
+        executed = {
             fill.instrument_id: fill.lot_rounded_quantity
             for fill in execution.fills
             if fill.lot_rounded_quantity != 0
         }
-        for instrument_id, quantity in post_quantities.items():
+        standing = {
+            instrument_id: quantity
+            for instrument_id, quantity in carried_quantities.items()
+            if instrument_id not in executed
+        }
+        standing_pnl: dict[str, Fraction] = {}
+        standing_gross = Fraction(0)
+        standing_net = Fraction(0)
+        for instrument_id, quantity in standing.items():
             close = trend_module.close_on(inputs, instrument_id, day)
-            fill_price = next(
-                fill.fill_price_usd
-                for fill in execution.fills
-                if fill.instrument_id == instrument_id
+            fill_price = fill_prices.get(instrument_id)
+            if fill_price is None:
+                # no PD20 fill bar: the standing position's own day is measured between the two
+                # real closes it has ([G p.7]: a missing bar is a recorded no_trade, never a zero)
+                fill_price = trend_module.close_on(inputs, instrument_id, day - timedelta(days=1))
+            standing_pnl[instrument_id] = quantity * (close - fill_price)
+            standing_gross += abs(quantity * close)
+            standing_net += quantity * close
+        # [G p.18]: cost = rate x the ACTUAL traded notional, i.e. the realized delta the turnover
+        # publishes (never the full re-target notional), charged on the pre-trade equity at the
+        # trade (D102); the traded delta is zero wherever nothing was executed
+        traded: dict[str, Fraction] = {}
+        for instrument_id, quantity in executed.items():
+            delta = quantity - carried_quantities.get(instrument_id, Fraction(0))
+            if delta != 0:
+                traded[instrument_id] = abs(delta) * fill_prices[instrument_id]
+        traded_notional = sum(traded.values(), Fraction(0))
+        # the pre-trade and realized weights are marked at the same fill prices, so
+        # turnover == sum |realized - pretrade| and costs == rate x turnover x equity exactly
+        pretrade: dict[str, Fraction] = {}
+        realized_weights: dict[str, Fraction] = {}
+        if equity_at_fill != 0:
+            for instrument_id, quantity in carried_quantities.items():
+                price = fill_prices.get(instrument_id)
+                if price is None:
+                    price = trend_module.close_on(inputs, instrument_id, day - timedelta(days=1))
+                pretrade[instrument_id] = quantity * price / equity_at_fill
+                if instrument_id in standing:
+                    realized_weights[instrument_id] = pretrade[instrument_id]
+            for instrument_id, quantity in executed.items():
+                realized_weights[instrument_id] = (
+                    quantity * fill_prices[instrument_id] / equity_at_fill
+                )
+        turnover = Fraction(0) if equity_at_fill == 0 else traded_notional / equity_at_fill
+        components = [
+            execution_cost(
+                model=model,
+                instrument_id=instrument_id,
+                fill_notional=notional,
+                multiplier=multiplier,
             )
-            value = quantity * (close - fill_price)
+            for instrument_id, notional in sorted(traded.items())
+        ]
+        costs = (
+            sum((item.total for item in components), Fraction(0)) if charge_costs else Fraction(0)
+        )
+        fee = sum((item.fee for item in components), Fraction(0)) if charge_costs else Fraction(0)
+        half_spread = (
+            sum((item.half_spread for item in components), Fraction(0))
+            if charge_costs
+            else Fraction(0)
+        )
+        slippage = (
+            sum((item.slippage_impact for item in components), Fraction(0))
+            if charge_costs
+            else Fraction(0)
+        )
+        funding = pre_funding + (post.funding_usd if charge_funding else Fraction(0))
+        gross_pnl = pre_pnl + post.gross_pnl_usd + sum(standing_pnl.values(), Fraction(0))
+        equity_end = equity + gross_pnl - funding - costs
+        contributions: dict[str, Fraction] = {}
+        if carried is not None:
+            for instrument_id, value in carried.per_instrument_pnl_usd.items():
+                contributions[instrument_id] = value / starting
+        for instrument_id, value in standing_pnl.items():
             contributions[instrument_id] = contributions.get(instrument_id, Fraction(0)) + (
                 value / starting
             )
-        skipped = tuple(
-            (signal.instrument_id, _reason_code(signal.skip_reason)) for signal in book.skipped
-        ) + tuple(
-            (fill.instrument_id, "unknown" if fill.refused else "no_trade")
-            for fill in execution.fills
-            if fill.refused or fill.instrument_id in execution.unfilled
-        )
+        for instrument_id, quantity in executed.items():
+            close = trend_module.close_on(inputs, instrument_id, day)
+            value = quantity * (close - fill_prices[instrument_id])
+            contributions[instrument_id] = contributions.get(instrument_id, Fraction(0)) + (
+                value / starting
+            )
+        skipped = _trend_skips(book, execution, carried)
+        noted_unfilled = set(execution.unfilled)
         notes = [
             f"{fill.instrument_id}: {fill.refused_because}"
             for fill in execution.fills
             if fill.refused
-        ] + [f"{name}: no PD20 fill bar" for name in execution.unfilled]
+        ] + [f"{name}: no PD20 fill bar" for name in execution.unfilled if name not in fill_prices]
+        notes += [
+            f"{name}: the carried position is not in today's book; it stands and is marked to the "
+            "close (no_trade)"
+            for name in sorted(standing)
+            if name not in noted_unfilled and name not in fill_prices
+        ]
         if any(fill.capped for fill in execution.fills):
             notes.append(
                 "orders capped at 0.1 % of the trailing median hourly quote volume ([G p.18], "
@@ -291,34 +349,74 @@ def _trend_series(
                 gross_pnl_usd=gross_pnl,
                 funding_usd=funding,
                 trading_costs_usd=costs,
-                fee_usd=sum((fill.fee_usd for fill in execution.fills), Fraction(0)) * multiplier
-                if charge_costs
-                else Fraction(0),
-                half_spread_usd=(
-                    sum((fill.half_spread_usd for fill in execution.fills), Fraction(0))
-                    * multiplier
-                    if charge_costs
-                    else Fraction(0)
-                ),
-                slippage_impact_usd=(
-                    sum((fill.slippage_impact_usd for fill in execution.fills), Fraction(0))
-                    * multiplier
-                    if charge_costs
-                    else Fraction(0)
-                ),
-                gross_exposure=post.gross_exposure_usd / starting,
-                net_exposure=post.net_exposure_usd / starting,
+                fee_usd=fee,
+                half_spread_usd=half_spread,
+                slippage_impact_usd=slippage,
+                gross_exposure=(post.gross_exposure_usd + standing_gross) / starting,
+                net_exposure=(post.net_exposure_usd + standing_net) / starting,
                 turnover=turnover,
                 contributions=MappingProxyType(contributions),
-                signed_exposure=MappingProxyType(dict(targets)),
-                pretrade_weights=MappingProxyType(dict(pretrade)),
+                signed_exposure=MappingProxyType(realized_weights),
+                pretrade_weights=MappingProxyType(pretrade),
+                turnover_equity_usd=equity_at_fill,
                 skipped=skipped,
                 note="; ".join(notes),
             )
         )
         equity = equity_end
-        previous = execution
+        # the book carried into tomorrow: the executed fills plus the standing positions (PD24), so
+        # a position whose order never filled is held into the next fill and never vanishes
+        if carried is not None and standing and previous is not None:
+            carried_fills = {fill.instrument_id: fill for fill in previous.fills}
+            previous = replace(
+                execution,
+                fills=tuple(execution.fills)
+                + tuple(
+                    replace(carried_fills[name], lot_rounded_quantity=quantity)
+                    for name, quantity in sorted(standing.items())
+                    if name in carried_fills
+                ),
+            )
+        else:
+            previous = execution
     return tuple(out)
+
+
+def _trend_skips(
+    book: trend_module.TrendBookResult,
+    execution: trend_module.TrendExecution,
+    carried: trend_module.TrendCarryIn | None,
+) -> tuple[tuple[str, str], ...]:
+    """Every per-instrument skip/drop of one trend decision with its [G p.7] reason code.
+
+    * a PD22 incomplete-window skip carries the signal's own reason;
+    * an order with no PD20 fill bar is unfilled, reason ``no_trade`` (design section 6);
+    * an order whose PD27 participation median is not sourced is refused, reason ``unknown``
+      (design section 6's own reading);
+    * a fill below the minimum notional after rounding is dropped, reason
+      ``min_notional_after_rounding`` (design section 6; an intended order only - a zero target
+      places no order);
+    * a carried position not executed today (absent from the book) is not traded: ``no_trade``.
+    """
+    skipped: list[tuple[str, str]] = [
+        (signal.instrument_id, _reason_code(signal.skip_reason)) for signal in book.skipped
+    ]
+    with_fill = {fill.instrument_id for fill in execution.fills}
+    skipped.extend((name, "no_trade") for name in execution.unfilled if name not in with_fill)
+    skipped.extend((fill.instrument_id, "unknown") for fill in execution.fills if fill.refused)
+    skipped.extend(
+        (fill.instrument_id, "min_notional_after_rounding")
+        for fill in execution.fills
+        if fill.dropped and fill.desired_quantity != 0
+    )
+    if carried is not None:
+        executed = {fill.instrument_id for fill in execution.fills}
+        skipped.extend(
+            (name, "no_trade")
+            for name in sorted(carried.quantities)
+            if name not in executed and name not in with_fill
+        )
+    return tuple(sorted(set(skipped)))
 
 
 def run_trend(
@@ -425,6 +523,7 @@ def run_xsmom(
                 gross_exposure=day_row.gross_exposure_usd,
                 net_exposure=day_row.net_exposure_usd,
                 turnover=day_row.turnover,
+                turnover_equity_usd=day_row.equity_start_usd * day_row.growth_factor,
                 cost_scenarios=MappingProxyType(
                     {name: values[index] for name, values in scenarios.items()}
                 ),
@@ -432,6 +531,8 @@ def run_xsmom(
                 signed_exposure=MappingProxyType(dict(day_row.target_weights)),
                 pretrade_weights=day_row.pretrade_weights,
                 skipped=skipped,
+                # a min-4 suspension is a decision-level event: nothing is traded that day
+                missing_reason="no_trade" if day_row.suspended else None,
                 note=day_row.suspension_reason or "",
             )
         )
@@ -492,9 +593,11 @@ def _carry_series(
         funding = Fraction(0)
         costs = Fraction(0)
         fee = Fraction(0)
+        traded_notional = Fraction(0)
         contributions: dict[str, Fraction] = {}
         deployed = Fraction(0)
         notes: list[str] = []
+        skips: list[tuple[str, str]] = []
         for perp_id, spot_id in sorted(arms.items()):
             day_medians = _medians_for_day(participation_medians, day)
             state = open_states.get(perp_id)
@@ -515,6 +618,18 @@ def _carry_series(
                         f"{perp_id}: refused: no PD27 trailing median hourly quote volume is "
                         "sourced, so the order is never filled uncapped"
                     )
+                    skips.append((perp_id, "unknown"))
+                    continue
+                without_bar = _legs_without_fill_bar(inputs, perp_id, spot_id, instant)
+                if without_bar:
+                    # design section 6: an order without a fill bar is unfilled (no_trade), never
+                    # filled at an invented price, and the run continues with the arm flat
+                    notes.append(
+                        f"{perp_id}: not opened: "
+                        f"{carry_module.missing_legs_text(without_bar)} has no PD20 fill bar at "
+                        f"{instant.isoformat()} (no_trade; PD24)"
+                    )
+                    skips.append((perp_id, "no_trade"))
                     continue
                 state = carry_module.carry_open(
                     inputs,
@@ -528,6 +643,7 @@ def _carry_series(
                 if charge_costs:
                     costs += state.entry_costs_usd * multiplier
                 fee += state.entry_costs_usd * multiplier if charge_costs else Fraction(0)
+                traded_notional += state.spot_notional_usd + state.perp_notional_usd
                 contributions[perp_id] = (
                     -state.entry_costs_usd * multiplier if charge_costs else Fraction(0)
                 )
@@ -539,6 +655,26 @@ def _carry_series(
                         "hourly quote volume ([G p.18], PD27); the remainder was cancelled (PD24)"
                     )
             elif not condition.condition_met and state is not None:
+                if day_medians is not None and perp_id not in day_medians:
+                    # design section 6: the order is refused, never filled uncapped; the pair
+                    # stays open (reported) and the next decision re-targets from it
+                    notes.append(
+                        f"{perp_id}: the close is refused: no PD27 trailing median hourly quote "
+                        "volume is sourced; the pair stays open (unknown)"
+                    )
+                    skips.append((perp_id, "unknown"))
+                    continue
+                without_bar = _legs_without_fill_bar(inputs, perp_id, spot_id, instant)
+                if without_bar:
+                    # [G p.16]/design section 4.3: a leg that cannot execute leaves the residual
+                    # position reported and never silently substituted; the pair stays open
+                    notes.append(
+                        f"{perp_id}: the pair stays open: "
+                        f"{carry_module.missing_legs_text(without_bar)} has no PD20 exit bar at "
+                        f"{instant.isoformat()} (no_trade; PD24)"
+                    )
+                    skips.append((perp_id, "no_trade"))
+                    continue
                 close = carry_module.carry_close(
                     inputs,
                     state,
@@ -547,6 +683,7 @@ def _carry_series(
                     participation_medians=day_medians,
                 )
                 quantity = close.closed_quantity
+                traded_notional += close.spot_exit_notional_usd + close.perp_exit_notional_usd
                 spot_pnl = quantity * (close.exit_spot_price_usd - state.spot_fill_price_usd)
                 perp_pnl = -quantity * (close.exit_perp_price_usd - state.perp_fill_price_usd)
                 gross_pnl += spot_pnl + perp_pnl
@@ -595,17 +732,28 @@ def _carry_series(
                 slippage_impact_usd=Fraction(0),
                 gross_exposure=deployed / committed,
                 net_exposure=deployed / committed,
-                turnover=Fraction(0),
+                # [G p.16]/PD16 v2: the turnover is the traded fraction of the committed capital
+                # (the same denominator as the returns); zero only when nothing was traded
+                turnover=traded_notional / committed,
+                turnover_equity_usd=committed,
                 contributions=MappingProxyType(
                     {name: value / committed for name, value in contributions.items()}
                 ),
                 signed_exposure=MappingProxyType({}),
+                skipped=tuple(sorted(set(skips))),
                 note="; ".join(notes),
             )
         )
         equity = equity_end
         previous_fill = instant
     return tuple(out)
+
+
+def _legs_without_fill_bar(
+    inputs: BaselineInputs, perp_id: str, spot_id: str, instant: datetime
+) -> list[str]:
+    """The legs of one arm with no hourly bar at the PD20 fill instant (design section 6)."""
+    return [name for name in (perp_id, spot_id) if inputs.hourly_bar(name, instant) is None]
 
 
 def run_carry(
@@ -675,6 +823,10 @@ def run_benchmark(inputs: BaselineInputs, days: Sequence[date]) -> tuple[DailyBa
         return ()
     benchmark: VenueBenchmark = venue_benchmark(inputs, comparison_days)
     multipliers = tuple(sorted(inputs.parameters_or_raise.ledger.cost_scenario_multipliers))
+    # the benchmark's own computed membership turnover ([G p.18]/design section 4.4.3; the module
+    # computes it from the drifted book - the first comparison instant has no rebalance row and is
+    # genuinely zero-traded)
+    turnover_by_day = {item.comparison_day: item.turnover for item in benchmark.turnover}
     out: list[DailyBaselineRecord] = []
     equity = Fraction(1)
     for day_row in benchmark.days:
@@ -698,7 +850,8 @@ def run_benchmark(inputs: BaselineInputs, days: Sequence[date]) -> tuple[DailyBa
                 slippage_impact_usd=Fraction(0),
                 gross_exposure=Fraction(1),
                 net_exposure=Fraction(1),
-                turnover=Fraction(0),
+                turnover=turnover_by_day.get(day_row.comparison_day, Fraction(0)),
+                turnover_equity_usd=Fraction(1),
                 cost_scenarios=MappingProxyType(scenarios),
                 contributions=MappingProxyType(dict(day_row.contributions)),
                 signed_exposure=MappingProxyType(
@@ -722,19 +875,84 @@ def run_all(
 ) -> Mapping[str, tuple[DailyBaselineRecord, ...]]:
     """Every baseline's series over the same decision days (the report's input).
 
-    ``arms`` maps a perpetual to its matched spot leg (the carry's BTC/ETH arms); without it the
-    carry is not run. ``participation_medians`` carries the PD27 trailing median hourly quote
-    volume per instrument at each decision; the real-data path always supplies it, a world without
-    an hourly volume series does not (the fixture path's declared position).
+    ``arms`` maps a perpetual to its matched spot leg (the carry's BTC/ETH arms, [G p.16]). A world
+    that **declares** an arm (a perpetual carrying exactly one spot leg) whose arm the caller
+    omitted is a refusal: the carry baseline is never silently dropped from a run whose denominators
+    still name it. ``participation_medians`` carries the PD27 trailing median hourly quote volume
+    per instrument at each decision; the real-data path always supplies it, a world without an
+    hourly volume series does not (the fixture path's declared position).
+
+    Raises:
+        InputError: the world declares a carry arm the run did not pass, or the run passes an arm
+            the world does not declare.
     """
     ordered = tuple(sorted(days))
+    declared = declared_carry_arms(inputs)
+    passed = MappingProxyType(dict(arms or {}))
+    omitted = sorted(set(declared) - set(passed))
+    if omitted:
+        raise InputError(
+            f"the world declares the carry arm(s) {omitted} but the run passed none: the carry "
+            "baseline is never silently omitted ([G p.16]; PD16 v2)"
+        )
+    undeclared = sorted(set(passed) - set(declared))
+    if undeclared:
+        raise InputError(
+            f"the run passes the carry arm(s) {undeclared}, which the world does not declare "
+            "(no matching spot leg): an arm is never invented"
+        )
     out: dict[str, tuple[DailyBaselineRecord, ...]] = {
         "trend": run_trend(inputs, ordered, participation_medians=participation_medians),
         "xsmom": run_xsmom(inputs, ordered),
         "venue_benchmark": run_benchmark(inputs, ordered),
     }
-    if arms:
+    if passed:
         out["carry"] = run_carry(
-            inputs, ordered, arms=arms, participation_medians=participation_medians
+            inputs, ordered, arms=passed, participation_medians=participation_medians
         )
+    return MappingProxyType(out)
+
+
+#: The carry arms of [G p.16] ("matched long-spot/short-perpetual positions in BTC and ETH where
+#: both histories and contract specifications exist").
+CARRY_ARMS: tuple[str, ...] = ("binance_usdm:BTCUSDT", "binance_usdm:ETHUSDT")
+
+
+def spot_leg_matches(perp_symbol: str, instrument_id: str) -> bool:
+    """True iff ``instrument_id`` is the spot leg of a perpetual with base symbol ``perp_symbol``.
+
+    The declared convention ([G p.16]'s fixture and pb3 ids) is ``...:<SYMBOL>_SPOT`` (the bare
+    ``...:<SYMBOL>`` is accepted too), matched **exactly**: a longer spot symbol never collides by
+    prefix, so a spot snapshot's thousands of instruments can never make an arm ambiguous.
+    """
+    name = instrument_id.split(":")[-1]
+    return name in (f"{perp_symbol}_SPOT", perp_symbol)
+
+
+def declared_carry_arms(inputs: BaselineInputs) -> Mapping[str, str]:
+    """The carry arms the world declares: a [G p.16] arm with exactly one matching spot leg.
+
+    An arm is ``perpetual id -> spot instrument id`` for each :data:`CARRY_ARMS` entry whose
+    perpetual terms exist and for which exactly one declared spot instrument matches the same base
+    symbol (:func:`spot_leg_matches`). A world declaring several matching spot legs is ambiguous
+    and refuses (never a guess); a world declaring none simply declares no arm (the fixture worlds
+    without a spot leg do).
+    """
+    out: dict[str, str] = {}
+    for perp_id in CARRY_ARMS:
+        terms = inputs.terms.get(perp_id)
+        if terms is None:
+            continue
+        spot = sorted(
+            name
+            for name, row in inputs.terms.items()
+            if row.is_spot and spot_leg_matches(terms.symbol, name)
+        )
+        if len(spot) > 1:
+            raise InputError(
+                f"{perp_id}: {len(spot)} spot legs match base {terms.symbol} ({spot}): the carry "
+                "arm is never guessed"
+            )
+        if len(spot) == 1:
+            out[perp_id] = spot[0]
     return MappingProxyType(out)

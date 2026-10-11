@@ -360,9 +360,10 @@ def xsmom_account(
     turnover's is the equity at the trade.
 
     A decision whose legs are unavailable (fewer than ``min_per_leg`` per leg) produces **no new
-    target**: the previous book stands, nothing is traded and no turnover is charged - a
-    liquidation would substitute an intended weight of zero, which [G p.17]/PD24 forbids - and the
-    record is flagged ``suspended`` (PB2's suspension fixture owns the existing-holdings question).
+    target**: the book held into the decision (the drifted pre-trade book) stands, nothing is
+    traded and no turnover is charged - a liquidation would substitute an intended weight of zero,
+    which [G p.17]/PD24 forbids - and the record is flagged ``suspended`` (PB2's suspension fixture
+    owns the existing-holdings question).
 
     Raises:
         InputError: the decision days are not strictly increasing, or a held position's close is
@@ -383,15 +384,17 @@ def xsmom_account(
         marked = day - timedelta(days=1)
         growth, gross_exposure, net_exposure = revalue(inputs, weights, marked)
         pretrade = drifted_weights(inputs, weights, marked)
-        # a PD16 suspension produces NO new target: the previous book stands, no order is created
-        # and no turnover is charged ([G p.17]/PD24: realized holdings are never replaced with
-        # intended weights; the fixture's own XD3 note)
+        # a PD16 suspension produces NO new target: the book HELD INTO the decision stands (the
+        # drifted pre-trade book, [G p.8]), no order is created and no turnover is charged
+        # ([G p.17]/PD24: realized holdings are never replaced with intended weights - not even the
+        # previous undrifted weights, which would substitute a target and trade the day's drift;
+        # design section 4.2.4 and the fixture's own XD3 note)
         targets: Mapping[str, Fraction]
         if decision.legs.available:
             targets = MappingProxyType(dict(decision.legs.target_weights))
             suspension_note = None
         else:
-            targets = weights
+            targets = pretrade
             suspension_note = decision.legs.suspension_reason
         trade = turnover(pretrade_weights=pretrade, target_weights=targets)
         # D102: the turnover is charged on the PRE-TRADE equity - the equity at the trade, i.e.
@@ -575,12 +578,14 @@ def scenario_returns(
         marked = day - timedelta(days=1)
         growth, _, _ = revalue(inputs, weights, marked)
         pretrade = drifted_weights(inputs, weights, marked)
-        # a suspended decision trades nothing: the previous book stands (the same reading as the
-        # primary series; a liquidation would substitute the intended weight 0, forbidden by PD24)
+        # a suspended decision trades nothing: the book held into the decision (the drifted
+        # pre-trade book) stands - the same reading as the primary series; substituting the
+        # previous undrifted weights (or the intended weight 0) would trade the day's drift,
+        # which [G p.17]/PD24 forbid
         targets = (
             MappingProxyType(dict(decision.legs.target_weights))
             if decision.legs.available
-            else weights
+            else pretrade
         )
         cost = (
             turnover_cost(

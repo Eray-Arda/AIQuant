@@ -12,13 +12,21 @@ Two modes:
    ``aiquant.crypto.universe_audit``; R-1: the baselines rank and trade the PB2 universe and never
    re-decide it), the PB1 archive (klines -> daily bars and the PD20 fill bars, fundingRate ->
    realized settlements, markPriceKlines -> the settlement marks, exchangeInfo -> the lot steps
-   and minimum notional), runs the decision-day driver for every decision (D113(b)'s 12-significant-
-   digit target precision) and writes the committed aggregates plus the gitignored detail rows.
+   and minimum notional, the spot_klines entries -> the carry legs' spot tape), runs the
+   decision-day driver for every decision (D113(b)'s 12-significant-digit target precision) and
+   writes the committed aggregates plus the gitignored detail rows.
+   The run is refused when an input that the report would otherwise read as zero is absent: the
+   klines, funding and mark manifests and the exchangeInfo snapshot are all required (missing
+   funding is not "no funding"), and a [G p.16] carry arm whose spot leg is not sourced (its spot
+   ``exchangeInfo`` metadata or its spot klines) refuses rather than shipping a three-baseline
+   packet whose denominators name the carry.
 2. ``--fixture pb5``: replays the pb5 fixture world's **inputs only** through the same API (the
    fixture manifest guard runs first), for the reproduce-and-diff check.
 
 ``--freeze`` writes ``reports/pb5/baseline_freeze.json`` ([G p.16]: the three baselines frozen -
-spec hash + code commit - before any agent search). The manifest is printed on every run.
+spec hash + code commit - before any agent search). The manifest is printed on every run and every
+run carries the source digest of ``src/aiquant``; the ``--freeze`` run additionally refuses a dirty
+source tree (a ``-dirty`` commit does not identify the code that produced the frozen numbers).
 """
 
 from __future__ import annotations
@@ -72,7 +80,8 @@ from aiquant.crypto.ledger.fixture_world import manifest_problems
 from aiquant.crypto.ledger.inputs import HOUR
 from aiquant.crypto.spec import CryptoSpec, load_frozen_crypto_spec, spec_hash
 from aiquant.engine.canonical import events_hash
-from aiquant.runs.provenance import code_commit
+from aiquant.runs.errors import RunnerError
+from aiquant.runs.provenance import code_commit, source_digest
 
 DEFAULT_SPEC_PATH = Path("specs/crypto_spec.yaml")
 DEFAULT_MEMBERSHIP_LOG = Path("data/reports/pb2/membership_log.jsonl.gz")
@@ -81,8 +90,9 @@ DEFAULT_DETAIL_DIR = Path("data/reports/pb5")
 DEFAULT_FREEZE_OUT = Path("reports/pb5/baseline_freeze.json")
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-#: The carry arms of [G p.16] (BTC and ETH: "both histories and contract specifications exist").
-CARRY_ARMS = ("binance_usdm:BTCUSDT", "binance_usdm:ETHUSDT")
+#: The carry arms of [G p.16] (BTC and ETH: "both histories and contract specifications exist");
+#: the driver owns the tuple, the CLI re-exports it for the real-data loader's keep set.
+CARRY_ARMS = daily_module.CARRY_ARMS
 
 #: The pb5 fixture's declared three-day account window (``01_trend.yaml`` ``three_day_series``).
 FIXTURE_TREND_DAYS = 3
@@ -208,17 +218,22 @@ def _run_fixture(
             [dict(decision.legs.as_mapping()) for decision in xsmom_decisions]
             + [dict(xsmom_account.as_mapping())]
         )
+        from aiquant.crypto.baselines.venue_benchmark import lagged_membership
+
         comparison_days = tuple(
             day for day in days if day - timedelta(days=1) in inputs.eligibility
         )
+        # the fixture declares only its own decision days; the benchmark's comparison instants
+        # need the day BEFORE them (PD18's lag), which the caller supplies through
+        # ``extra_eligibility``. ONLY that documented missing-lag read is skippable: a member's
+        # missing close or any other benchmark failure refuses loudly below.
         try:
-            benchmark = venue_benchmark(inputs, comparison_days)
+            for day in comparison_days:
+                lagged_membership(inputs, day)
         except InputError as error:
-            # the fixture declares only its own decision days; the benchmark's comparison instants
-            # need the day BEFORE them (PD18's lag), which the caller supplies through
-            # ``extra_eligibility``. Without it the benchmark is skipped and said so, never guessed.
-            sys.stderr.write(f"venue benchmark skipped: {error}\n")
+            sys.stderr.write(f"venue benchmark skipped (no declared lagged membership): {error}\n")
         else:
+            benchmark = venue_benchmark(inputs, comparison_days)
             sources.append(
                 venue_benchmark_source(
                     benchmark,
@@ -469,20 +484,13 @@ def _exchange_info_identity(path: Path | str) -> Mapping[str, Any]:
 
 
 def _declared_arms(inputs: BaselineInputs) -> Mapping[str, str]:
-    """The carry arms present in the world ([G p.16]: BTC and ETH only)."""
-    out: dict[str, str] = {}
-    for perp_id in CARRY_ARMS:
-        terms = inputs.terms.get(perp_id)
-        if terms is None:
-            continue
-        spot = [
-            name
-            for name, row in inputs.terms.items()
-            if row.is_spot and name.split(":")[1].startswith(terms.symbol)
-        ]
-        if len(spot) == 1:
-            out[perp_id] = spot[0]
-    return MappingProxyType(out)
+    """The carry arms present in the world ([G p.16]: BTC and ETH only).
+
+    The rule lives in :func:`aiquant.crypto.baselines.daily.declared_carry_arms`, which
+    :func:`~aiquant.crypto.baselines.daily.run_all` also applies: an arm the world declares is
+    either passed to the run or the run refuses, never silently omitted.
+    """
+    return daily_module.declared_carry_arms(inputs)
 
 
 def _source_from_records(
@@ -600,11 +608,13 @@ def _denominators(parameters: BaselineParameters) -> Mapping[str, tuple[Fraction
 def _missing_data(
     records: Sequence[daily_module.DailyBaselineRecord],
 ) -> tuple[MissingDecision, ...]:
-    """The [G p.16] missing-data decisions of a series, per instrument where one is known.
+    """The [G p.16] missing-data decisions of a series, **per instrument** where one is known.
 
-    A PD22 skip names its instrument and its [G p.7] code; a decision-level note (no book, a
-    suspended rebalance) is recorded with an empty instrument id and its own code, so a missing
-    value is never a silent zero.
+    Every per-instrument event the driver recorded (a PD22 skip, a PD24 unfilled or dropped order,
+    a PD27 refusal, a standing carried position) is a row naming its instrument and its [G p.7]
+    code; a decision-level event the record itself flags (``missing_reason``, e.g. a min-4
+    suspension) is the only empty-instrument row - an annotation is never mistaken for a missing
+    value and a missing value is never a silent zero.
     """
     out: list[MissingDecision] = []
     for record in records:
@@ -612,9 +622,9 @@ def _missing_data(
             out.append(
                 MissingDecision(day=record.day, instrument_id=instrument_id, reason_code=code)
             )
-        if record.note:
+        if record.missing_reason is not None:
             out.append(
-                MissingDecision(day=record.day, instrument_id="", reason_code=_reason(record.note))
+                MissingDecision(day=record.day, instrument_id="", reason_code=record.missing_reason)
             )
     return tuple(out)
 
@@ -654,6 +664,8 @@ def _header(
             "spec_canonical_json_sha256": spec_hash(spec.tree),
             "code_commit": commit,
             "code_commit_short": commit[:7],
+            # the exact source that produced the run: a '-dirty' commit alone does not identify it
+            "source_digest": source_digest(REPO_ROOT / "src" / "aiquant"),
             "venue": "binance_usdm (linear stablecoin-margined perpetuals; [G p.13])",
             "sample_dates": sample,
             "decision_days": len(days),
@@ -688,15 +700,23 @@ def print_freeze(
     *,
     frozen_at_utc: str,
     data_snapshots: Mapping[str, Any] | None = None,
+    allow_dirty: bool = True,
 ) -> Mapping[str, Any]:
     """Print and return the freeze manifest ([G p.16]: spec hash, commit, baseline hashes).
 
     ``data_snapshots`` carries the input identities the freeze was computed from (design section
     4.5: PB6 traces a verdict to its data snapshot ids); the fixture's fixed required key set is
-    unchanged and the identities ride beside it.
+    unchanged and the identities ride beside it - including the ``source_digest`` of the exact
+    source tree, so even a ``-dirty`` run identifies its code. ``allow_dirty=False`` refuses a
+    ``-dirty`` tree outright (the real ``--freeze`` run must pin a committed source).
+
+    Raises:
+        RunnerError: the source paths are dirty and ``allow_dirty`` is false.
     """
     spec = load_frozen_crypto_spec(spec_path)
-    commit = code_commit(REPO_ROOT, allow_dirty=True)
+    commit = code_commit(REPO_ROOT, allow_dirty=allow_dirty)
+    snapshots: dict[str, Any] = dict(data_snapshots or {})
+    snapshots["source_digest"] = source_digest(REPO_ROOT / "src" / "aiquant")
     denominators = {name: source.denominator_label for name, source in run.report.sources.items()}
     manifest = freeze_manifest(
         spec_path=str(spec_path),
@@ -710,7 +730,7 @@ def print_freeze(
             for name, digest in run.baseline_hashes.items()
         },
         denominators=denominators,
-        data_snapshots=data_snapshots,
+        data_snapshots=snapshots,
         comparators=dict(run.report.comparators),
     )
     payload = json.dumps(_jsonable(dict(manifest.as_mapping())), sort_keys=True, indent=2)
@@ -857,6 +877,7 @@ def load_real_inputs(
     mark_manifest: Path | str | None,
     exchange_info: Path | str,
     raw_root: Path | str,
+    spot_exchange_info: Path | str | None = None,
 ) -> RealData:
     """Build the real-data inputs and the PD27 medians from the PB1 archive and the PB2 universe.
 
@@ -867,8 +888,16 @@ def load_real_inputs(
     a settlement read can touch, and the hourly quote volumes feed the PD27 rolling window without
     being stored.
 
+    The carry arm's **spot leg** is built from the archive's own spot data ([G p.13]: BTC/ETH spot
+    klines for the matched legs): the ``spot_klines`` entries of the klines manifest become the spot
+    instrument's bars and the spot leg's terms come from ``spot_exchange_info`` (the venue's spot
+    ``exchangeInfo`` snapshot; the UM snapshot carries no spot rows). An arm whose spot metadata or
+    spot tape is not sourced **refuses** - the spot lot step and minimum notional are venue numbers
+    and are never invented - and the carry is never silently omitted.
+
     Raises:
-        InputError: a needed manifest, snapshot or metadata row is missing.
+        InputError: a needed manifest, snapshot or metadata row is missing, or a [G p.16] carry
+            arm declared by the perpetual universe has no sourced spot leg.
     """
     from aiquant.adapters.binance_archive import Feed, parse_funding_csv
     from aiquant.crypto.universe_audit import daily_bars_for_rows
@@ -878,11 +907,15 @@ def load_real_inputs(
     decision_instants = [_decision_instant_of(day) for day in decision_days]
     parameters = BaselineParameters.from_spec(spec, spec_path=spec_path)
     terms = _terms_from_exchange_info(exchange_info)
+    if spot_exchange_info is not None:
+        terms = list(terms) + _spot_terms_from_exchange_info(spot_exchange_info)
     keep = {instrument_id for ids in eligibility.values() for instrument_id in ids} | set(
         CARRY_ARMS
     )
-    klines = _manifest_entries(klines_manifest)
+    klines = _manifest_entries(klines_manifest, feeds=("um_klines",))
+    spot_klines = _manifest_entries(klines_manifest, feeds=("spot_klines",))
     provider = _provider_of(klines_manifest)
+    _refuse_unsourced_arms(terms, {_spot_instrument_id(symbol) for symbol in spot_klines})
     fill_hours = {day - timedelta(days=1) for day in decision_days} | set(decision_days)
     daily: list[DailyBar] = []
     hourly: list[HourlyBar] = []
@@ -904,6 +937,15 @@ def load_real_inputs(
             window.extend(_hourly_volume_rows(rows))
         for day, value in window.medians_at(decision_instants).items():
             medians[day][instrument_id] = value
+    # the carry legs' spot tape ([G p.13]: BTC/ETH spot klines only, no other spot data in 0B);
+    # the spot leg is uncapped (design section 4.3.2: the perpetual archive does not price spot
+    # volume), so no PD27 window is built for it
+    for symbol, entries in sorted(spot_klines.items()):
+        instrument_id = _spot_instrument_id(symbol)
+        for entry in entries:
+            rows = _parse_zip_rows(raw_root, provider, entry, Feed.SPOT_KLINES)
+            daily.extend(_daily_rows(instrument_id, daily_bars_for_rows(rows)))
+            hourly.extend(_fill_rows(instrument_id, rows, fill_hours))
     funding: list[FundingRow] = []
     needed_marks: dict[str, set[datetime]] = {}
     if funding_manifest is not None:
@@ -1000,7 +1042,15 @@ def _provider_of(path: Path | str) -> str:
     return manifest_provider(payload)
 
 
-def _manifest_entries(path: Path | str) -> Mapping[str, list[Mapping[str, Any]]]:
+def _manifest_entries(
+    path: Path | str, *, feeds: Sequence[str] | None = None
+) -> Mapping[str, list[Mapping[str, Any]]]:
+    """One PB1 archive manifest's entries, grouped by symbol and filtered by feed.
+
+    ``feeds`` selects the archive feeds a caller wants (a PB1 manifest covers every feed of its
+    acquisition run; an entry without a ``feed`` field is the klines feed, the manifests the small
+    synthetic worlds write).
+    """
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
     entries = payload.get("entries")
     if not isinstance(entries, list):
@@ -1009,6 +1059,8 @@ def _manifest_entries(path: Path | str) -> Mapping[str, list[Mapping[str, Any]]]
     for entry in entries:
         if not isinstance(entry, Mapping) or "symbol" not in entry:
             raise InputError(f"{path}: every entry must name a symbol")
+        if feeds is not None and str(entry.get("feed", "um_klines")) not in feeds:
+            continue
         out.setdefault(str(entry["symbol"]), []).append(entry)
     return out
 
@@ -1104,6 +1156,7 @@ def _floor_hour_ms(milliseconds: int) -> datetime:
 
 
 def _terms_from_exchange_info(path: Path | str) -> list[InstrumentTerms]:
+    """The perpetual instruments of one ``exchangeInfo`` snapshot (the UM venue snapshot)."""
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
     symbols = payload.get("symbols")
     if not isinstance(symbols, list) or not symbols:
@@ -1123,6 +1176,79 @@ def _terms_from_exchange_info(path: Path | str) -> list[InstrumentTerms]:
             )
         )
     return out
+
+
+def _spot_terms_from_exchange_info(path: Path | str) -> list[InstrumentTerms]:
+    """The spot instruments of one venue **spot** ``exchangeInfo`` snapshot ([G p.13]).
+
+    A spot row carries no ``contractType`` (the venue's spot payload) or the explicit ``SPOT``; the
+    spot instrument's id follows the fixture/design convention ``binance_spot:<SYMBOL>_SPOT`` and
+    its lot step and minimum notional come from the snapshot's own filters - never from the
+    perpetual row (a venue number is never substituted).
+    """
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    symbols = payload.get("symbols")
+    if not isinstance(symbols, list) or not symbols:
+        raise InputError(f"{path}: the spot exchangeInfo payload has no symbols")
+    out: list[InstrumentTerms] = []
+    for row in symbols:
+        if not isinstance(row, Mapping) or row.get("contractType") not in (None, "SPOT"):
+            continue
+        symbol = str(row["symbol"])
+        out.append(
+            InstrumentTerms(
+                instrument_id=_spot_instrument_id(symbol),
+                symbol=f"{symbol}_SPOT",
+                lot_step=_filter_value(row, "LOT_SIZE", "stepSize"),
+                min_notional_usd=_min_notional(row),
+                is_spot=True,
+                funding_interval_hours=None,
+            )
+        )
+    if not out:
+        raise InputError(
+            f"{path}: the snapshot declares no spot instrument (a spot exchangeInfo row carries no "
+            "contractType or the explicit SPOT); the carry legs' spot metadata is never invented"
+        )
+    return out
+
+
+def _spot_instrument_id(symbol: str) -> str:
+    """The spot leg's instrument id ([G p.16]; the fixture/pb3 convention ``..._SPOT``)."""
+    return f"binance_spot:{symbol}_SPOT"
+
+
+def _refuse_unsourced_arms(terms: Sequence[InstrumentTerms], spot_tape: set[str]) -> None:
+    """Refuse when a [G p.16] carry arm the perpetual universe declares has no sourced spot leg.
+
+    The run's denominators always name the carry; an arm that cannot be built is a loud refusal
+    naming the missing source, never a silent three-baseline packet.
+    """
+    perp_ids = {row.instrument_id for row in terms if not row.is_spot}
+    symbols = {row.instrument_id: row.symbol for row in terms if not row.is_spot}
+    for perp_id in CARRY_ARMS:
+        if perp_id not in perp_ids:
+            continue
+        symbol = symbols[perp_id]
+        spot_terms = [
+            row
+            for row in terms
+            if row.is_spot and daily_module.spot_leg_matches(symbol, row.instrument_id)
+        ]
+        problems: list[str] = []
+        if not spot_terms:
+            problems.append(
+                f"no spot instrument terms for {symbol} (pass --spot-exchange-info with the "
+                "venue's spot exchangeInfo snapshot)"
+            )
+        if _spot_instrument_id(symbol) not in spot_tape:
+            problems.append(f"no spot_klines archive entries for {symbol} in the klines manifest")
+        if problems:
+            raise InputError(
+                f"the carry arm {perp_id} cannot be built: " + "; ".join(problems) + ". The "
+                "[G p.16] carry baseline is never silently omitted and its spot metadata is never "
+                "invented."
+            )
 
 
 def _filter_value(row: Mapping[str, Any], family: str, key: str) -> Fraction:
@@ -1219,6 +1345,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--funding-manifest", type=Path, default=None)
     parser.add_argument("--mark-manifest", type=Path, default=None)
     parser.add_argument("--exchange-info", type=Path, default=None)
+    parser.add_argument(
+        "--spot-exchange-info",
+        type=Path,
+        default=None,
+        help=(
+            "the venue's SPOT exchangeInfo snapshot: the carry legs' spot lot step and minimum "
+            "notional ([G p.13]; the UM snapshot carries no spot rows and these venue numbers are "
+            "never invented)"
+        ),
+    )
     parser.add_argument("--raw-root", type=Path, default=Path("data/raw/binance-um"))
     args = parser.parse_args(argv)
 
@@ -1230,10 +1366,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     elif args.fixture is None:
         spec = load_frozen_crypto_spec(args.spec)
-        if args.klines_manifest is None or args.exchange_info is None:
+        # funding and marks are not optional: without the funding manifest the report would show
+        # ZERO funding on every day ([G p.16]'s funding is a realized cash flow), and the D98
+        # settlement marks are read from the mark manifest - a partial archive is refused
+        missing = [
+            name
+            for name, value in (
+                ("--klines-manifest", args.klines_manifest),
+                ("--exchange-info", args.exchange_info),
+                ("--funding-manifest", args.funding_manifest),
+                ("--mark-manifest", args.mark_manifest),
+            )
+            if value is None
+        ]
+        if missing:
             raise SystemExit(
-                "the real-data run needs --klines-manifest and --exchange-info; the PB5 report is "
-                "never produced from a partial archive"
+                f"the real-data run needs {', '.join(missing)}; the PB5 report is never produced "
+                "from a partial archive (missing funding would be reported as a silent zero)"
             )
         real = load_real_inputs(
             spec=spec,
@@ -1244,6 +1393,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             mark_manifest=args.mark_manifest,
             exchange_info=args.exchange_info,
             raw_root=args.raw_root,
+            spot_exchange_info=args.spot_exchange_info,
         )
         data_snapshots: dict[str, Any] = {
             # the streaming loader's own bound: the row counts it materialised (a regression to a
@@ -1267,6 +1417,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             ),
             "membership_log": dict(_membership_log_identity(args.membership_log)),
             "exchange_info": dict(_exchange_info_identity(args.exchange_info)),
+            "spot_exchange_info": (
+                dict(_exchange_info_identity(args.spot_exchange_info))
+                if args.spot_exchange_info is not None
+                else None
+            ),
         }
         run = _run_daily(
             real.inputs,
@@ -1288,9 +1443,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"report digest={run.digest}\n"
     )
     frozen_at = _utc_now_text()
-    manifest = print_freeze(
-        run, args.spec, frozen_at_utc=frozen_at, data_snapshots=run.data_snapshots
-    )
+    try:
+        # the real --freeze run must pin a committed source; every run publishes the source digest
+        manifest = print_freeze(
+            run,
+            args.spec,
+            frozen_at_utc=frozen_at,
+            data_snapshots=run.data_snapshots,
+            allow_dirty=not args.freeze,
+        )
+    except RunnerError as error:
+        raise SystemExit(str(error)) from error
     if args.freeze:
         args.freeze_out.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(_jsonable(dict(manifest)), sort_keys=True, indent=2)

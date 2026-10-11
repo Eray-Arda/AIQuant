@@ -568,11 +568,34 @@ def test_daily_driver_guards(parameters: BaselineParameters) -> None:
     )
     assert all(record.trading_costs_usd == 0 for record in capped)
     assert any(fill_capped(record) for record in capped)
-    # without a declared arm the carry is simply not run (the CLI passes the arms it found)
+    # a world that declares the [G p.16] arm (a perpetual with its spot leg) whose carry the run
+    # does not pass REFUSES: the arm is never silently omitted from a run whose denominators name
+    # it (the round-2 defect this test supersedes codified the omission)
+    spot_world = tiny_world(
+        parameters, days=120, symbols=("BTCUSDT",), signed=("AAAUSDT", "BBBUSDT"), with_spot=True
+    )
+    days = _warm_trend_days(spot_world)
+    with pytest.raises(InputError, match="declares the carry arm"):
+        daily_module.run_all(spot_world, days)
+    series = daily_module.run_all(
+        spot_world, days, arms={"binance_usdm:BTCUSDT": "binance_spot:BTCUSDT_SPOT"}
+    )
+    assert set(series) == {"trend", "xsmom", "venue_benchmark", "carry"}
+    # a world that declares no spot leg declares no arm, so its three baselines are complete ...
     no_spot = tiny_world(parameters, days=100, symbols=("BTCUSDT",), signed=("AAAUSDT", "BBBUSDT"))
-    series = daily_module.run_all(no_spot, _warm_trend_days(no_spot))
-    assert "carry" not in series
-    assert set(series) == {"trend", "xsmom", "venue_benchmark"}
+    no_spot_days = _warm_trend_days(no_spot)
+    assert set(daily_module.run_all(no_spot, no_spot_days)) == {
+        "trend",
+        "xsmom",
+        "venue_benchmark",
+    }
+    # ... and an arm the world does not declare is never invented
+    with pytest.raises(InputError, match="does not declare"):
+        daily_module.run_all(
+            no_spot,
+            no_spot_days,
+            arms={"binance_usdm:BTCUSDT": "binance_spot:BTCUSDT_SPOT"},
+        )
     del world
 
 

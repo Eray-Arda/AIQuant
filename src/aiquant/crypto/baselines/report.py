@@ -869,6 +869,9 @@ def trend_source(
 
     The per-day contributions are the executed quantities marked on the daily closes (the same
     numbers the account's gross P&L sums), so the long/short split and the account change agree.
+    The turnover is the execution day's **traded** fraction (``filled notional / denominator``,
+    [G p.18]) and zero on the days with no execution - the same basis the day's costs are charged
+    on, so ``costs == rate x turnover x denominator`` holds on this source too.
     """
     quantities = {
         fill.instrument_id: fill.lot_rounded_quantity
@@ -941,7 +944,10 @@ def trend_source(
         trading_costs_usd=tuple(day.trading_costs_usd for day in account.days),
         gross_exposure=tuple(day.gross_exposure_usd / denominator for day in account.days),
         net_exposure=tuple(day.net_exposure_usd / denominator for day in account.days),
-        turnover=tuple(Fraction(0) for _ in account.days),
+        turnover=(
+            execution.total_filled_notional_usd / denominator,
+            *(Fraction(0) for _ in account.days[1:]),
+        ),
         cost_components=MappingProxyType(components),
         cost_scenarios=account.cost_scenarios,
         contributions=MappingProxyType(contributions),
@@ -1134,7 +1140,17 @@ def carry_source(
         trading_costs_usd=(flows.costs_usd,),
         gross_exposure=(open_state.committed_capital_deployed_usd / denominator,),
         net_exposure=((open_state.spot_notional_usd - open_state.perp_notional_usd) / denominator,),
-        turnover=(Fraction(0),),
+        # the window's traded fraction: both legs' entry and exit notional over the committed
+        # capital ([G p.16]/PD16 v2 - the same denominator as the costs are charged on)
+        turnover=(
+            (
+                open_state.spot_notional_usd
+                + open_state.perp_notional_usd
+                + close_state.spot_exit_notional_usd
+                + close_state.perp_exit_notional_usd
+            )
+            / denominator,
+        ),
         contributions=MappingProxyType({day: MappingProxyType(contributions)}),
     )
 

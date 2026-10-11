@@ -205,13 +205,16 @@ crypto-ledger:
 # the FROZEN crypto spec (any other status refuses), the PB2 universe (the gitignored membership log
 # written by `make crypto-audit`; R-1: the baselines rank and trade that universe), the PB1 archive
 # (klines -> daily bars and the PD20 fill bars, fundingRate -> realized settlements, markPriceKlines
-# -> the settlement marks, exchangeInfo -> the lot steps and minimum notional) and writes the
-# committed aggregates reports/pb5/baselines.{json,md} plus the gitignored detail under
-# data/reports/pb5. Prints the [G p.16] freeze manifest on every run; --freeze also writes
-# reports/pb5/baseline_freeze.json. Run it twice: the printed baselines.json and baselines.md
-# SHA-256 values must not change.
-#   CRYPTO_BASELINES_ARGS="--klines-manifest <path> --exchange-info <json>" (required for real data;
-#   also --funding-manifest/--mark-manifest/--raw-root/--membership-log/--out-dir)
+# -> the settlement marks, exchangeInfo -> the lot steps and minimum notional, spot_klines -> the
+# carry legs' spot tape) and writes the committed aggregates reports/pb5/baselines.{json,md} plus the
+# gitignored detail under data/reports/pb5. Prints the [G p.16] freeze manifest on every run
+# (carrying the source digest); --freeze also writes reports/pb5/baseline_freeze.json and refuses a
+# dirty tree. Run it twice: the printed baselines.json and baselines.md SHA-256 values must not
+# change.
+#   CRYPTO_BASELINES_ARGS="--klines-manifest <path> --exchange-info <json> --funding-manifest <path>
+#   --mark-manifest <path> --spot-exchange-info <spot json>" (all required for real data: the PB5
+#   report is never produced from a partial archive, and a carry arm whose spot leg is unsourced
+#   refuses; also --raw-root/--membership-log/--out-dir)
 #   CRYPTO_BASELINES_ARGS="--fixture pb5" replays the hand fixtures (inputs only) instead
 crypto-baselines:
 	uv run python -m aiquant.crypto.baselines_cli $(CRYPTO_BASELINES_ARGS)
