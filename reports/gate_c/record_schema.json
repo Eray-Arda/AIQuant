@@ -1,0 +1,329 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiquant.local/reports/gate_c/record_schema.json",
+  "title": "AI Quant Gate C record (Phase 0C)",
+  "description": "Fixed by C0a so C6 only fills the record. Authority: [G p.2, 25, 34, 35, 36]; docs/plan_phase0c.md section 6 C6. The record is regenerated bit-identically from manifest.json, and bit-identity alone is NOT the acceptance: content_assertions_passed must be true.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record_type",
+    "status",
+    "spec",
+    "code_commit",
+    "seed_manifest_sha256",
+    "partition_lock",
+    "gates",
+    "certification",
+    "campaigns_reaching_primary_test",
+    "power",
+    "accounting_fixtures_verdict",
+    "structural_traps_verdict",
+    "runtime_and_cost",
+    "certified_budget",
+    "exceptions",
+    "sign_offs",
+    "limitations",
+    "s_item_evidence",
+    "determinism",
+    "enduring_rule"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "record_type": {
+      "const": "gate_c"
+    },
+    "status": {
+      "description": "The Gate C decision: proceed to Phase 1 at the certified budget, or repair and recertify.",
+      "enum": ["proceed_to_phase_1_at_certified_budget", "repair_and_recertify"]
+    },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "status", "sha256"],
+      "properties": {
+        "path": {"const": "specs/search_spec.yaml"},
+        "status": {"const": "FROZEN_v1"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "code_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "seed_manifest_sha256": {
+      "description": "SHA-256 of the frozen certification seed manifest (disjoint from the calibration block).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "partition_lock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "discovery_end",
+        "validation_start",
+        "validation_end",
+        "holdout_start",
+        "holdout_end",
+        "market_data_cutoff",
+        "first_discovery_date",
+        "coverage_evidence_digest"
+      ],
+      "properties": {
+        "discovery_end": {"type": "string"},
+        "validation_start": {"type": "string"},
+        "validation_end": {"type": "string"},
+        "holdout_start": {"type": "string"},
+        "holdout_end": {"type": "string"},
+        "market_data_cutoff": {"type": "string"},
+        "first_discovery_date": {"type": "string"},
+        "coverage_evidence_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["c1", "c2"],
+      "properties": {
+        "c1": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["required_evidence", "decision_if_missing", "verdict", "evidence"],
+          "properties": {
+            "required_evidence": {"const": "Forbidden operators and sealed-path access fail safely"},
+            "decision_if_missing": {"const": "Block all real search."},
+            "verdict": {"enum": ["pass", "fail", "missing"]},
+            "evidence": {"type": "string", "minLength": 1}
+          }
+        },
+        "c2": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["required_evidence", "decision_if_missing", "verdict", "evidence"],
+          "properties": {
+            "required_evidence": {"const": "Fresh-seed campaign bounds, planted-signal recovery"},
+            "decision_if_missing": {"const": "Repair or retain a smaller certified budget."},
+            "verdict": {"enum": ["pass", "fail", "missing"]},
+            "evidence": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    },
+    "certification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decided_per_design",
+        "pooled_reported_for_information_only",
+        "designs",
+        "pooled"
+      ],
+      "properties": {
+        "decided_per_design": {"const": true},
+        "pooled_reported_for_information_only": {"const": true},
+        "designs": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "design",
+              "campaigns",
+              "failures",
+              "bound_upper_95",
+              "bound_method",
+              "passes"
+            ],
+            "properties": {
+              "design": {
+                "enum": ["zero_edge", "broken_link", "cross_sectional", "funding"]
+              },
+              "campaigns": {"const": 100},
+              "failures": {"type": "integer", "minimum": 0, "maximum": 100},
+              "bound_upper_95": {
+                "description": "Quoted decimal string, computed not counted.",
+                "type": "string",
+                "pattern": "^0\\.[0-9]+$"
+              },
+              "bound_method": {"const": "exact_one_sided_95_clopper_pearson"},
+              "passes": {"type": "boolean"}
+            }
+          }
+        },
+        "pooled": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["campaigns", "failures", "bound_upper_95"],
+          "properties": {
+            "campaigns": {"const": 400},
+            "failures": {"type": "integer", "minimum": 0, "maximum": 400},
+            "bound_upper_95": {"type": "string", "pattern": "^0\\.[0-9]+$"}
+          }
+        }
+      }
+    },
+    "campaigns_reaching_primary_test": {
+      "description": "The number of campaigns that actually reached the primary test (published beside the counts; never omitted or hidden).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "power": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runs_per_cell", "ci_method", "pass_at_1x_merne", "cells"],
+      "properties": {
+        "runs_per_cell": {"const": 100},
+        "ci_method": {"const": "clopper_pearson"},
+        "pass_at_1x_merne": {"type": "boolean"},
+        "cells": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planted_multiple_of_merne",
+              "horizon_days",
+              "runs",
+              "recovery",
+              "ci_lower",
+              "ci_upper",
+              "pass_rule_applies"
+            ],
+            "properties": {
+              "planted_multiple_of_merne": {"enum": ["0", "0.5", "1", "2", "4"]},
+              "horizon_days": {"enum": [1, 5]},
+              "runs": {"const": 100},
+              "recovery": {"type": "string", "pattern": "^[01]\\.[0-9]+$"},
+              "ci_lower": {"type": "string", "pattern": "^[01]\\.[0-9]+$"},
+              "ci_upper": {"type": "string", "pattern": "^[01]\\.[0-9]+$"},
+              "pass_rule_applies": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    },
+    "accounting_fixtures_verdict": {
+      "enum": ["pass", "fail"]
+    },
+    "structural_traps_verdict": {
+      "enum": ["pass", "fail"]
+    },
+    "runtime_and_cost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runtime_hours", "cost_note"],
+      "properties": {
+        "runtime_hours": {"type": "number", "minimum": 0},
+        "cost_note": {"type": "string", "minLength": 1}
+      }
+    },
+    "certified_budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unique_evaluations_max",
+        "hypothesis_family_count",
+        "neighborhood_size",
+        "phase_1_relation"
+      ],
+      "properties": {
+        "unique_evaluations_max": {"type": "integer", "minimum": 1, "maximum": 1000},
+        "hypothesis_family_count": {"type": "integer", "minimum": 1},
+        "neighborhood_size": {"type": "integer", "minimum": 1},
+        "phase_1_relation": {"const": "real_search_budget_must_match_null"}
+      }
+    },
+    "exceptions": {
+      "description": "Every open exception in the [G p.34] narrow form; each appears on page one AND in the appendix (report schema fixed by C0a).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "missing_evidence",
+          "claim_prevented",
+          "work_still_permitted",
+          "fallback",
+          "closure_condition",
+          "on_page_one"
+        ],
+        "properties": {
+          "id": {"type": "string", "pattern": "^E[0-9]+$"},
+          "missing_evidence": {"type": "string", "minLength": 1},
+          "claim_prevented": {"type": "string", "minLength": 1},
+          "work_still_permitted": {"type": "string", "minLength": 1},
+          "fallback": {"type": "string", "minLength": 1},
+          "closure_condition": {"type": "string", "minLength": 1},
+          "on_page_one": {"const": true}
+        }
+      }
+    },
+    "sign_offs": {
+      "type": "array",
+      "minItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "name", "date", "checklist"],
+        "properties": {
+          "role": {
+            "enum": [
+              "data_reviewer",
+              "implementation_reviewer",
+              "statistical_reviewer",
+              "final_reviewer"
+            ]
+          },
+          "name": {"type": "string", "minLength": 1},
+          "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+          "checklist": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "limitations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sealed_historical_test_statement", "independent_review_claimed"],
+      "properties": {
+        "sealed_historical_test_statement": {
+          "const": "a sealed historical test controls project access but cannot establish that the model had no prior knowledge"
+        },
+        "independent_review_claimed": {"const": false}
+      }
+    },
+    "s_item_evidence": {
+      "description": "Per-S-item evidence mapping from docs/plan_phase0c.md section 6.0 (S1..S33): where each provision is satisfied; C6 asserts every row.",
+      "type": "object",
+      "minProperties": 33,
+      "propertyNames": {"pattern": "^S[0-9]{1,2}$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["status", "pointer"],
+        "properties": {
+          "status": {"enum": ["satisfied", "partially_satisfied_with_exception", "not_applicable"]},
+          "pointer": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "determinism": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifest_sha256", "regeneration_hash", "bit_identical", "content_assertions_passed"],
+      "properties": {
+        "manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "regeneration_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "bit_identical": {"type": "boolean"},
+        "content_assertions_passed": {"description": "Bit-identity alone is not the acceptance (plan C6).", "const": true}
+      }
+    },
+    "enduring_rule": {
+      "const": "every reported return must connect to a known data version, a permitted decision, an actual simulated holding and a recorded selection history"
+    }
+  }
+}
