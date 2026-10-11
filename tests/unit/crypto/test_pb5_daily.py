@@ -20,6 +20,9 @@ from aiquant.crypto.baselines.panels import (
     BaselineInputs,
     BaselineParameters,
     DailyBar,
+    FundingRow,
+    HourlyBar,
+    InstrumentTerms,
     TargetPrecision,
 )
 from aiquant.crypto.baselines.pb5_fixture import (
@@ -371,6 +374,159 @@ def test_trend_carried_position_without_a_fill_bar_does_not_refuse(
     )
     # it is still held on the next day (the position was never dropped, never re-invented)
     assert "binance_usdm:AAAUSDT" in records[2].pretrade_weights
+
+
+def _zero_target_world(parameters: BaselineParameters) -> BaselineInputs:
+    """A world whose third instrument's computed trend target is exactly zero on day 211.
+
+    BBBUSDT's tape is the alternating +1 % / -1/101 sawtooth (a nonzero, comparable volatility)
+    shifted by +0.5 % once at day 120: at the decision day 211 both ends of its 90-return window
+    sit on the same (shifted) level, so the computed cumulative return is exactly zero while the
+    30-day volatility stays positive - a **computed** zero target, not an E-PB5-1 flat one.
+    """
+    days = 220
+    daily: dict[str, tuple[DailyBar, ...]] = {}
+    hourly: dict[str, tuple[HourlyBar, ...]] = {}
+    funding: dict[str, tuple[FundingRow, ...]] = {}
+    terms: dict[str, InstrumentTerms] = {}
+    for symbol in ("AAAUSDT", "BBBUSDT", "CCCUSDT"):
+        close = Fraction(100)
+        bars: list[DailyBar] = []
+        hours: list[HourlyBar] = []
+        for offset in range(days):
+            if symbol == "BBBUSDT":
+                level = Fraction(101) if offset % 2 else Fraction(100)
+                close = level * (Fraction(1005, 1000) if offset >= 120 else 1)
+            else:
+                close = close * (Fraction(101, 100) if offset % 2 == 0 else Fraction(102, 100))
+            instrument_id = f"binance_usdm:{symbol}"
+            bars.append(
+                DailyBar(
+                    instrument_id,
+                    FIRST_DAY + timedelta(days=offset),
+                    close,
+                    Fraction(1_000_000),
+                    24,
+                    True,
+                )
+            )
+            hours.append(
+                HourlyBar(
+                    instrument_id,
+                    datetime.combine(FIRST_DAY + timedelta(days=offset), time(1), tzinfo=UTC),
+                    datetime.combine(
+                        FIRST_DAY + timedelta(days=offset), time(1, 59, 59), tzinfo=UTC
+                    ),
+                    open_usd=close,
+                    close_usd=close,
+                    quote_volume_usd=Fraction(1_000_000),
+                )
+            )
+            funding.setdefault(instrument_id, ())
+        for instrument_id in (f"binance_usdm:{symbol}",):
+            daily[instrument_id] = tuple(bars)
+            hourly[instrument_id] = tuple(hours)
+            funding[instrument_id] = tuple(
+                FundingRow(
+                    instrument_id,
+                    datetime.combine(FIRST_DAY + timedelta(days=offset), time(8), tzinfo=UTC),
+                    8,
+                    Fraction(1, 10_000),
+                )
+                for offset in range(days)
+            )
+            terms[instrument_id] = InstrumentTerms(
+                instrument_id, symbol, Fraction(1, 1000), Fraction(10), funding_interval_hours=8
+            )
+    eligibility = {
+        FIRST_DAY + timedelta(days=offset): (
+            "binance_usdm:AAAUSDT",
+            "binance_usdm:BBBUSDT",
+            "binance_usdm:CCCUSDT",
+        )
+        for offset in range(1, days)
+    }
+    return BaselineInputs(
+        daily_bars=MappingProxyType(daily),
+        hourly_bars=MappingProxyType(hourly),
+        funding=MappingProxyType(funding),
+        terms=MappingProxyType(terms),
+        eligibility=MappingProxyType(eligibility),
+        parameters=parameters,
+        mark_source="daily",
+    )
+
+
+def test_trend_computed_zero_target_exits(parameters: BaselineParameters) -> None:
+    """A COMPUTED zero target is FLAT: the held position is exited at the PD20 open (controller).
+
+    Distinct from the skip-holds class: an uncomputed/skipped instrument (an E-PB5-1 zero-vol
+    flat, a PD22 gap, an instrument absent from the book) HOLDS. Here BBBUSDT's computed 90-day
+    cumulative return is exactly zero while its volatility is positive, so its target is zero:
+    the whole pre-trade position is traded out, charged on the traded delta and recorded in
+    ``exits`` - and the position is not carried into the next day.
+    """
+    inputs = _zero_target_world(parameters)
+    days = (FIRST_DAY + timedelta(days=d) for d in (209, 210, 211, 212))
+    records = daily_module.run_trend(inputs, tuple(days))
+    rate = Fraction(1, 1000)
+    assert ("binance_usdm:BBBUSDT", "no_trade") not in records[1].skipped
+    # day 210: BBBUSDT is HELD (its computed target is non-zero) ...
+    assert "binance_usdm:BBBUSDT" in records[1].pretrade_weights
+    assert records[1].exits == ()
+    # ... day 211: its computed target is zero, so the position is exited
+    exited = records[2]
+    assert exited.exits == ("binance_usdm:BBBUSDT",)
+    assert "the computed target is zero; the position is exited" in exited.note
+    assert "binance_usdm:BBBUSDT" in exited.pretrade_weights  # held into the trade ...
+    assert "binance_usdm:BBBUSDT" not in exited.signed_exposure  # ... and flat after it
+    assert exited.trading_costs_usd > 0  # the exit is charged on the traded delta
+    assert exited.trading_costs_usd == (exited.turnover * exited.turnover_equity_usd * rate)
+    # an exit is not a missing value: it never appears in the missing-data records
+    assert all(
+        code != "no_trade" or name != "binance_usdm:BBBUSDT" for name, code in exited.skipped
+    )
+    # and it is not carried into the next day (the position is flat, never re-invented)
+    assert "binance_usdm:BBBUSDT" not in records[3].pretrade_weights
+    assert records[3].exits == ()
+    # every record still closes the [G p.17] identity
+    for record in records:
+        assert record.equity_end_usd == (
+            record.equity_start_usd
+            + record.gross_pnl_usd
+            - record.funding_usd
+            - record.trading_costs_usd
+        )
+
+
+def test_trend_uncomputed_absence_holds_the_position(parameters: BaselineParameters) -> None:
+    """An instrument absent from the day's book HOLDS: absence of a signal is never an exit.
+
+    BBBUSDT leaves the PB2 eligible set while the trend holds it (the universe is an input, R-1):
+    no order exists for it, so nothing is traded, the position stands with a ``no_trade`` record
+    and it is NOT an exit. (The E-PB5-1 zero-vol flat and the PD22 gap are the same class by
+    construction: ``book.flat`` zeros are excluded from the computed-zero exits, and a held
+    instrument with a missing daily close refuses at the mark by design - a stale mark is never
+    carried - so neither can reach the driver as an exit.)
+    """
+    inputs = tiny_world(parameters, days=100, signed=("AAAUSDT", "BBBUSDT", "CCCUSDT"))
+    days = warm_days(inputs)
+    target = days[1]
+    eligibility = dict(inputs.eligibility)
+    eligibility[target] = tuple(
+        name for name in eligibility[target] if name != "binance_usdm:BBBUSDT"
+    )
+    trimmed = replace(inputs, eligibility=MappingProxyType(eligibility))
+    records = daily_module.run_trend(trimmed, days[:3])
+    record = records[1]
+    assert record.exits == ()
+    assert ("binance_usdm:BBBUSDT", "no_trade") in record.skipped
+    assert "binance_usdm:BBBUSDT" in record.pretrade_weights
+    assert (
+        record.pretrade_weights["binance_usdm:BBBUSDT"]
+        == record.signed_exposure["binance_usdm:BBBUSDT"]
+    )
+    assert "binance_usdm:BBBUSDT" in records[2].pretrade_weights  # still held the next day
 
 
 def test_fixture_calendar_readers() -> None:

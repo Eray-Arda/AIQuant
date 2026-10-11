@@ -113,6 +113,10 @@ class DailyBaselineRecord:
     #: The [G p.7] code of a **decision-level** missing-data event (a min-4 suspension); per
     #: instrument events ride in ``skipped``. ``None``: the note is an annotation only.
     missing_reason: str | None = None
+    #: The instruments whose **computed** target was exactly zero and whose held position was
+    #: therefore exited at the PD20 open (the desired position is flat; costs are charged on the
+    #: traded delta). Distinct from ``skipped``: an uncomputed/skipped instrument holds.
+    exits: tuple[str, ...] = ()
     note: str = ""
 
     def as_mapping(self) -> Mapping[str, object]:
@@ -141,6 +145,7 @@ class DailyBaselineRecord:
                     {"instrument_id": name, "reason_code": code} for name, code in self.skipped
                 ],
                 "missing_reason": self.missing_reason,
+                "exits": list(self.exits),
                 "note": self.note,
             }
         )
@@ -237,10 +242,27 @@ def _trend_series(
             for fill in execution.fills
             if fill.lot_rounded_quantity != 0
         }
+        # a COMPUTED zero target means the desired position is FLAT: the instrument exits at the
+        # PD20 open (the book's targets ARE its desired positions; controller decision), while an
+        # uncomputed/skipped instrument - E-PB5-1's zero-vol flat, a PD22 gap skip, an instrument
+        # absent from the book - HOLDS its existing position: absence of a signal is never a signal
+        # to exit. An exit needs a fill bar (nothing trades without one): otherwise the position
+        # stands, recorded no_trade
+        zero_targets = {
+            instrument_id
+            for instrument_id, weight in book.final_weights.items()
+            if trend_module.weight_is_zero(weight) and instrument_id not in book.flat
+        }
+        exited = {
+            instrument_id: carried_quantities[instrument_id]
+            for instrument_id in zero_targets
+            if carried_quantities.get(instrument_id, Fraction(0)) != 0
+            and instrument_id in fill_prices
+        }
         standing = {
             instrument_id: quantity
             for instrument_id, quantity in carried_quantities.items()
-            if instrument_id not in executed
+            if instrument_id not in executed and instrument_id not in exited
         }
         standing_pnl: dict[str, Fraction] = {}
         standing_gross = Fraction(0)
@@ -263,6 +285,9 @@ def _trend_series(
             delta = quantity - carried_quantities.get(instrument_id, Fraction(0))
             if delta != 0:
                 traded[instrument_id] = abs(delta) * fill_prices[instrument_id]
+        for instrument_id, quantity in exited.items():
+            # the computed zero: the whole pre-trade position is traded out at the PD20 open
+            traded[instrument_id] = abs(quantity) * fill_prices[instrument_id]
         traded_notional = sum(traded.values(), Fraction(0))
         # the pre-trade and realized weights are marked at the same fill prices, so
         # turnover == sum |realized - pretrade| and costs == rate x turnover x equity exactly
@@ -321,7 +346,7 @@ def _trend_series(
             contributions[instrument_id] = contributions.get(instrument_id, Fraction(0)) + (
                 value / starting
             )
-        skipped = _trend_skips(book, execution, carried)
+        skipped = _trend_skips(book, execution, standing)
         noted_unfilled = set(execution.unfilled)
         notes = [
             f"{fill.instrument_id}: {fill.refused_because}"
@@ -329,10 +354,16 @@ def _trend_series(
             if fill.refused
         ] + [f"{name}: no PD20 fill bar" for name in execution.unfilled if name not in fill_prices]
         notes += [
-            f"{name}: the carried position is not in today's book; it stands and is marked to the "
-            "close (no_trade)"
+            f"{name}: the carried position is not in today's book or its order was not filled; it "
+            "stands and is marked to the close (no_trade)"
             for name in sorted(standing)
-            if name not in noted_unfilled and name not in fill_prices
+            if name not in noted_unfilled
+            and name not in fill_prices
+            and name not in {fill.instrument_id for fill in execution.fills if fill.refused}
+        ]
+        notes += [
+            f"{name}: the computed target is zero; the position is exited at the PD20 open (flat)"
+            for name in sorted(exited)
         ]
         if any(fill.capped for fill in execution.fills):
             notes.append(
@@ -360,6 +391,7 @@ def _trend_series(
                 pretrade_weights=MappingProxyType(pretrade),
                 turnover_equity_usd=equity_at_fill,
                 skipped=skipped,
+                exits=tuple(sorted(exited)),
                 note="; ".join(notes),
             )
         )
@@ -385,7 +417,7 @@ def _trend_series(
 def _trend_skips(
     book: trend_module.TrendBookResult,
     execution: trend_module.TrendExecution,
-    carried: trend_module.TrendCarryIn | None,
+    standing: Mapping[str, Fraction],
 ) -> tuple[tuple[str, str], ...]:
     """Every per-instrument skip/drop of one trend decision with its [G p.7] reason code.
 
@@ -396,26 +428,24 @@ def _trend_skips(
     * a fill below the minimum notional after rounding is dropped, reason
       ``min_notional_after_rounding`` (design section 6; an intended order only - a zero target
       places no order);
-    * a carried position not executed today (absent from the book) is not traded: ``no_trade``.
+    * a carried position that stood (an uncomputed/skipped instrument, an E-PB5-1 flat target, an
+      absent or unfillable one) is not traded: ``no_trade``. A **computed** zero target does not
+      appear here: it is an exit (``DailyBaselineRecord.exits``), not a missing value.
     """
     skipped: list[tuple[str, str]] = [
         (signal.instrument_id, _reason_code(signal.skip_reason)) for signal in book.skipped
     ]
     with_fill = {fill.instrument_id for fill in execution.fills}
+    refused = {fill.instrument_id for fill in execution.fills if fill.refused}
     skipped.extend((name, "no_trade") for name in execution.unfilled if name not in with_fill)
-    skipped.extend((fill.instrument_id, "unknown") for fill in execution.fills if fill.refused)
+    skipped.extend((name, "unknown") for name in sorted(refused))
     skipped.extend(
         (fill.instrument_id, "min_notional_after_rounding")
         for fill in execution.fills
         if fill.dropped and fill.desired_quantity != 0
     )
-    if carried is not None:
-        executed = {fill.instrument_id for fill in execution.fills}
-        skipped.extend(
-            (name, "no_trade")
-            for name in sorted(carried.quantities)
-            if name not in executed and name not in with_fill
-        )
+    named = refused | {signal.instrument_id for signal in book.skipped}
+    skipped.extend((name, "no_trade") for name in sorted(standing) if name not in named)
     return tuple(sorted(set(skipped)))
 
 
