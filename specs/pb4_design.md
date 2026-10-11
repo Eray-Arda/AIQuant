@@ -305,7 +305,11 @@ must print the same lines.
     documented collision model (`risk._CollisionAccount`), which prices its fills from the world's
     PD20 read and charges the frozen cost rate. **Escalated**: the two conventions must be reconciled
     before PB5 (whose daily rebalances reduce positions), because under PB3's rule a reduction at a
-    loss *raises* equity.
+    loss *raises* equity. **Resolved (D113(a))**: the two PB3 engines now implement the same
+    add-re-average / reduce-realize / flip-close-and-reopen convention — the pb4 06 collision case
+    reproduces through both engines (wallet 688, entry 2.50, realized -500, equity 188) and the
+    slow-vs-fast parity evidence is extended to it; `_CollisionAccount` remains PB4's own model of
+    the class-(iii) path.
 13. **ESCALATION — the general trend book's exact form.** The surd algebra represents one irrational
     radicand, so a trend window whose per-instrument daily vols are irrational *with different
     radicands* has no single-surd gross weight and `trend_book` refuses rather than rounding (the pb4

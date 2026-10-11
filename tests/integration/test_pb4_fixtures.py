@@ -40,6 +40,8 @@ from typing import Any
 import pytest
 import yaml
 
+from aiquant.crypto.ledger import engine as fast_engine
+from aiquant.crypto.ledger import reference as slow
 from aiquant.crypto.ledger import risk as risk_policy
 from aiquant.crypto.ledger.costs import (
     CostModel,
@@ -57,12 +59,20 @@ from aiquant.crypto.ledger.fixture_world import (
     load_ledger_parameters,
     manifest_problems,
 )
-from aiquant.crypto.ledger.inputs import HOUR, LedgerParameters, MarketWorld, parse_instant
+from aiquant.crypto.ledger.inputs import (
+    HOUR,
+    FixedQuantityFill,
+    LedgerParameters,
+    MarketWorld,
+    Program,
+    parse_instant,
+)
 from aiquant.crypto.ledger.parity import ParityTolerance
 from aiquant.crypto.ledger.pb4_report import pb4_fixture_report
 from aiquant.crypto.ledger.radical import Radical
 from aiquant.crypto.ledger.tolerance import ToleranceEvent, apply_residual_stream
 from aiquant.crypto.ledger_cli import main as cli_main
+from aiquant.crypto.ledger_cli import run_and_check
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "hand" / "pb4"
@@ -1049,6 +1059,66 @@ def test_class_iii_orderings(
     assert orderings.sensitivity_explained is True
     assert orderings.liquidation_price == Fraction(24, 10)
     assert orderings.label == "liquidation realism limited"
+
+
+def test_class_iii_reduction_through_the_pb3_engines(
+    world: MarketWorld, ids: Mapping[str, str], parameters: LedgerParameters
+) -> None:
+    """The venue reduction convention: the 06 collision reproduces through both PB3 engines.
+
+    The fixture's ordering-B target change (reduce +10,000 -> +5,000 at 2.40; D113(a)) must not
+    re-average the entry: wallet 688, entry 2.50, realized -500, equity 188. The re-average
+    counterfactual (wallet 1,188, entry 2.466..., equity 854.67) fails these assertions, and the
+    production slow-vs-fast parity path must pass on the same case.
+    """
+    doc = document("06_ordering_iii.yaml")
+    eee = ids["EEEUSDT"]
+    collision_hour = parse_instant("2026-08-09T04:00:00.000Z")
+    program = Program(
+        program_id="pb4_class_iii_reduction",
+        start_time_utc=parse_instant(str(doc["collision"]["decision_instant"])),
+        end_time_utc=collision_hour,
+        starting_wallet=CLASS_III_OPENING_WALLET,
+        initial_positions={eee: CLASS_III_OPENING_QUANTITY},
+        initial_entries={eee: CLASS_III_OPENING_ENTRY},
+        fills=(
+            FixedQuantityFill(
+                instrument_id=eee, instant_utc=collision_hour, quantity=Fraction(-5_000)
+            ),
+        ),
+        final_mark_time_utc=collision_hour,
+    )
+    reference = slow.run_program(world=world, program=program, parameters=parameters)
+    fill_row = reference.events[1]
+    assert fill_row.kind == "fill"
+    assert fill_row.wallet == Fraction(688)
+    assert fill_row.entries[eee] == CLASS_III_OPENING_ENTRY
+    assert fill_row.extra["realized_delta"] == Fraction(-500)
+    assert fill_row.unrealized_pnl == Fraction(-500)
+    assert fill_row.equity == 188
+    assert reference.final_wallet == 688
+    assert reference.realized_pnl_cum == -500
+    assert reference.final_equity == 188
+    assert all(event.residual == 0 for event in reference.events)
+    check_number(doc["sensitivity"]["equity_B"], reference.final_equity, where="06 pb3 equity B")
+    # the fast engine's float64 twin lands on the same numbers (float64 noise only)
+    fast = fast_engine.run_program_fast(world=world, program=program, parameters=parameters)
+    fast_fill = fast.events[1]
+    assert abs(fast_fill.wallet - 688.0) < 1e-9
+    assert abs(fast_fill.entries[eee] - float(CLASS_III_OPENING_ENTRY)) < 1e-12
+    assert abs(fast_fill.extra["realized_delta"] - (-500.0)) < 1e-9
+    assert abs(fast.final_equity - 188.0) < 1e-9
+    assert fast.max_abs_residual < 1e-9
+    # the production slow-vs-fast parity path passes on the reduction case
+    _reference, report, problems = run_and_check(
+        world=world,
+        program=program,
+        parameters=parameters,
+        tolerance=ParityTolerance.from_parameters(parameters),
+    )
+    assert not problems
+    assert report.passed
+    assert report.largest_single_event_residual <= report.applied_total_tolerance
 
 
 # ------------------------------------------------------------------------------- 07 tolerance
