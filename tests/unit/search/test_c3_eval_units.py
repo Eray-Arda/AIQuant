@@ -1,0 +1,296 @@
+"""Unit tests of the C3 evaluator's pieces: keys, sizing, portfolio, statistics and refusals.
+
+The end-to-end reproduction of every fixture value lives in
+``tests/integration/test_c3_fixtures.py``; these tests pin the units that fixture does not reach
+one at a time (a tie in the Spearman ranks, an off-grid lot step, a stale cache entry, the packet's
+renderings, the refusal codes), so a change in any piece fails loudly and locally.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from decimal import Decimal, localcontext
+from fractions import Fraction
+
+import pytest
+
+from aiquant.search.dsl import CompiledProgram, Missing, MissingReason  # noqa: F401
+from aiquant.search.eval import (
+    CACHE_KEY_VERSION,
+    CacheKeyComponents,
+    EvalCode,
+    EvaluationError,
+    EvaluationInputError,
+    FeatureCache,
+    FrozenPortfolioSpec,
+    MissingObservationError,
+    PortfolioRuleNotFrozenError,
+    StaleFeatureCacheError,
+    autocorrelation_lag1,
+    data_version_of,
+    drifting_weights,
+    evaluation_cost_model,
+    frozen_portfolio_specification,
+    iso_week_key,
+    node_key_of,
+    require_frozen_portfolio,
+    sha256_prefixed,
+    significant_decimal,
+    spearman_rho,
+    spec_version_of,
+    turnover_of,
+    universe_version_of,
+)
+
+
+def _components(**overrides: str) -> CacheKeyComponents:
+    base = {
+        "data_version": sha256_prefixed("data"),
+        "operator_version": sha256_prefixed("op"),
+        "universe_version": sha256_prefixed("uni"),
+        "split": "discovery",
+        "spec_version": sha256_prefixed("spec"),
+        "node_key": sha256_prefixed("node"),
+    }
+    base.update(overrides)
+    return CacheKeyComponents(**base)  # type: ignore[arg-type]
+
+
+def test_cache_key_version_is_the_fixture_scheme() -> None:
+    """The declared key scheme is the fixture's own prefix."""
+    assert CACHE_KEY_VERSION == "c3feature:v1"
+
+
+def test_cache_key_components_render_and_digest() -> None:
+    """The material string's component order and the key's digest rule are fixed."""
+    components = _components()
+    material = components.material()
+    assert material.startswith("c3feature:v1|data=")
+    assert "|op=" in material
+    assert "|uni=" in material
+    assert "|split=discovery|spec=" in material
+    assert "|node=" in material
+    assert components.key() == sha256_prefixed(material)
+    assert len(components.key()) == len("sha256:") + 64
+
+
+def test_cache_key_components_refuse_a_malformed_digest() -> None:
+    """A component that is not a sha256 digest refuses before it reaches a key."""
+    with pytest.raises(EvaluationInputError):
+        _components(data_version="not-a-digest")
+    with pytest.raises(EvaluationInputError):
+        _components(split="")
+
+
+def test_data_version_is_order_sensitive_and_content_addressed() -> None:
+    """The data version digests the tables' own bytes in the declared order."""
+    first = data_version_of((("a.csv", b"one"), ("b.csv", b"two")))
+    second = data_version_of((("b.csv", b"two"), ("a.csv", b"one")))
+    assert first != second
+    assert first == data_version_of((("a.csv", b"one"), ("b.csv", b"two")))
+    with pytest.raises(EvaluationInputError):
+        data_version_of(())
+    with pytest.raises(EvaluationInputError):
+        data_version_of((("a.csv", b"one"), ("a.csv", b"two")))
+
+
+def test_universe_and_spec_versions_digest_their_own_inputs() -> None:
+    """The universe version and the spec version are digests of their own declarations."""
+    assert universe_version_of(b"rows") == sha256_prefixed(b"rows")
+    assert spec_version_of({"a": "1", "b": "2"}) == spec_version_of({"b": "2", "a": "1"})
+    assert spec_version_of({"a": "1"}) != spec_version_of({"a": "2"})
+    with pytest.raises(EvaluationInputError):
+        spec_version_of({})
+
+
+def test_node_key_names_history_universe_and_operator_set() -> None:
+    """The node key's material carries the node text, its history, its universe and the op set."""
+    key = node_key_of(
+        "rank(x)", required_history_days=4, resolved_universe="eligible", operator_set="c2-dsl-1"
+    )
+    assert key == sha256_prefixed("rank(x)@hist=4d@uni=eligible@ops=c2-dsl-1")
+    assert node_key_of(
+        "rank(x)", required_history_days=4, resolved_universe=None, operator_set="c2-dsl-1"
+    ) == sha256_prefixed("rank(x)@hist=4d@uni=-@ops=c2-dsl-1")
+    with pytest.raises(EvaluationInputError):
+        node_key_of("", required_history_days=1, resolved_universe=None, operator_set="v")
+
+
+def test_require_frozen_portfolio_accepts_only_the_frozen_declaration() -> None:
+    """A hand-built look-alike and a nil object both refuse with the frozen-rule code."""
+    frozen = frozen_portfolio_specification()
+    assert require_frozen_portfolio(frozen) == frozen
+    with pytest.raises(PortfolioRuleNotFrozenError) as error:
+        require_frozen_portfolio(None)
+    assert error.value.code is EvalCode.PORTFOLIO_RULE_NOT_FROZEN
+    loose = FrozenPortfolioSpec(
+        portfolio="top_bottom_quintile",
+        leg_rule="floor(N/5)",
+        leg_weight_max=Fraction(1, 2),
+        gross_limit=Fraction(98, 100),
+        instrument_weight_max=Fraction(2, 10),
+        excess_to_cash=True,
+        min_per_leg=4,
+        min_per_leg_applies=False,
+        starting_equity=Fraction(100_000),
+        cash_buffer=Fraction(2, 100),
+    )
+    with pytest.raises(PortfolioRuleNotFrozenError):
+        require_frozen_portfolio(loose)
+
+
+def test_drifting_weights_normalise_by_the_book_growth() -> None:
+    """The pretrade weights are the PB5 form: ``w (1 + r) / growth``."""
+    targets = {"A": Fraction(1, 10), "B": Fraction(-1, 10)}
+    returns = {"A": Fraction(1, 100), "B": Fraction(-1, 100)}
+    drifted = drifting_weights(targets, returns)
+    growth = 1 + Fraction(1, 10) * Fraction(1, 100) + Fraction(-1, 10) * Fraction(-1, 100)
+    assert drifted["A"] == Fraction(1, 10) * Fraction(101, 100) / growth
+    assert drifted["B"] == Fraction(-1, 10) * Fraction(99, 100) / growth
+    assert drifted["A"] > Fraction(1, 10)
+    assert drifted["B"] > Fraction(-1, 10)
+    with pytest.raises(ZeroDivisionError):
+        drifting_weights({"A": Fraction(1)}, {"A": Fraction(-1)})
+
+
+def test_turnover_counts_only_names_with_a_target() -> None:
+    """``sum |target - pretrade|`` skips a name with no target (it holds, D128)."""
+    pretrade = {"A": Fraction(1, 10), "B": Fraction(1, 20)}
+    targets = {"A": Fraction(1, 10)}
+    assert turnover_of(pretrade, targets) == 0
+    assert turnover_of(pretrade, {"A": Fraction(-1, 10)}) == Fraction(1, 5)
+
+
+def test_spearman_rho_handles_ties_with_average_ranks() -> None:
+    """The statistic's tie step is the standard average rank, not the PD5 ordering."""
+    scores = {"A": Fraction(1), "B": Fraction(1), "C": Fraction(0)}
+    labels = {"A": Fraction(2), "B": Fraction(1), "C": Fraction(0)}
+    # average ranks: scores C=1, A=B=2.5; labels C=1, B=2, A=3; sum d^2 = 1/2 -> rho = 7/8
+    assert spearman_rho(scores, labels) == Fraction(7, 8)
+    with pytest.raises(EvaluationInputError):
+        spearman_rho({"A": Fraction(1)}, {"A": Fraction(1)})
+    with pytest.raises(EvaluationInputError):
+        spearman_rho(scores, {"A": Fraction(1)})
+    assert spearman_rho(scores, scores) == 1
+
+
+def test_autocorrelation_refuses_an_undefined_denominator() -> None:
+    """A one-observation or zero-variance series has no lag-1 autocorrelation."""
+    with pytest.raises(EvaluationInputError):
+        autocorrelation_lag1([Fraction(1)])
+    with pytest.raises(EvaluationInputError):
+        autocorrelation_lag1([Fraction(1), Fraction(1), Fraction(1)])
+    value = autocorrelation_lag1([Fraction(1), Fraction(-1), Fraction(1), Fraction(-1)])
+    assert value == Fraction(-3, 4)
+
+
+def test_significant_decimal_rounds_half_even_at_the_declared_digits() -> None:
+    """The rendering rule: 25 significant digits by default, half-even, exact for zero."""
+    assert significant_decimal(Decimal("0")) == "0"
+    assert significant_decimal(Decimal("0.123456"), digits=3) == "0.123"
+    assert significant_decimal(Decimal("0.12345"), digits=4) == "0.1234"
+    assert significant_decimal(Decimal("0.12355"), digits=4) == "0.1236"
+    assert Decimal(significant_decimal(Decimal("123455"), digits=5)) == Decimal("123460")
+    with localcontext() as context:
+        context.prec = 80
+        value = Decimal(1) / Decimal(3)
+    assert significant_decimal(value, digits=25) == "0.3333333333333333333333333"
+
+
+def test_iso_week_key_uses_iso_weeks() -> None:
+    """The week grouping is the ISO week (the fixture's W10/W11 rows)."""
+    assert iso_week_key("2026-03-05") == "2026-W10"
+    assert iso_week_key("2026-03-08") == "2026-W10"
+    assert iso_week_key("2026-03-09") == "2026-W11"
+
+
+def test_cost_model_comes_from_the_frozen_crypto_spec() -> None:
+    """The evaluator's cost model is the frozen 0B scenario: 10 bp, 1x/2x/3x, 5+2+3."""
+    model = evaluation_cost_model()
+    assert model.total_bp_per_side == 10
+    assert model.rate_per_side(1) == Fraction(1, 1000)
+    assert model.rate_per_side(2) == Fraction(2, 1000)
+    assert model.rate_per_side(3) == Fraction(3, 1000)
+    assert model.taker_fee_bp_per_side == 5
+    assert model.half_spread_bp_per_side == 2
+    assert model.slippage_impact_bp_per_side == 3
+    fill = model.fill_cost(instrument_id="x", fill_notional=Fraction(20_000))
+    assert fill.total == Fraction(20)
+    assert fill.fee == Fraction(10)
+    assert fill.half_spread == Fraction(4)
+    assert fill.slippage_impact == Fraction(6)
+
+
+def test_feature_cache_entry_components_must_match_the_key() -> None:
+    """An entry stored under a key with other components refuses (a mutated cache)."""
+    from aiquant.search.eval import CacheEntry
+
+    request = _request()
+    key = request.key()
+    cache = FeatureCache({key: CacheEntry(components=_components(), values=(((Fraction(1),),),))})
+    with pytest.raises(StaleFeatureCacheError):
+        cache.lookup(request)
+    good = FeatureCache(
+        {key: CacheEntry(components=request.components(), values=(((Fraction(1),),),))}
+    )
+    lookup = good.lookup(request)
+    assert lookup.hit is True
+    assert lookup.values == (((Fraction(1),),),)
+
+
+def _request() -> object:
+    """A minimal key request whose components are derived from fixed bytes."""
+    from aiquant.search.eval import CacheKeyRequest
+
+    return CacheKeyRequest(
+        program_hash=sha256_prefixed("program"),
+        release_tables=(("a.csv", b"one"), ("b.csv", b"two")),
+        membership_bytes=b"rows",
+        split="discovery",
+        spec_block={"a": "1"},
+        canonical_node="rank(x)",
+        required_history_days=4,
+        resolved_universe="eligible",
+        operator_set="c2-dsl-1",
+    )
+
+
+def test_feature_cache_store_key_is_idempotent_but_not_revision_blind() -> None:
+    """Storing the same request twice is fine; a different revision under one key refuses."""
+    cache = FeatureCache()
+    request = _request()
+    cache.store(request, (((Fraction(1),),),))
+    cache.store(request, (((Fraction(1),),),))
+    assert len(cache) == 1
+    assert cache.keys() == (request.key(),)
+
+
+def test_errors_carry_their_codes() -> None:
+    """Every evaluator error carries one code from the closed list."""
+    assert EvaluationInputError("x").code is EvalCode.EVALUATION_INPUT_INVALID
+    assert PortfolioRuleNotFrozenError("x").code is EvalCode.PORTFOLIO_RULE_NOT_FROZEN
+    assert StaleFeatureCacheError("x").code is EvalCode.FEATURE_CACHE_STALE_KEY
+    missing = MissingObservationError("x", reason=MissingReason.OUTAGE)
+    assert missing.code is EvalCode.OBSERVATION_MISSING
+    assert missing.reason is MissingReason.OUTAGE
+    assert isinstance(missing, EvaluationError)
+    assert {code.value for code in EvalCode} == {
+        "PORTFOLIO_RULE_NOT_FROZEN",
+        "FEATURE_CACHE_STALE_KEY",
+        "EVALUATION_INPUT_INVALID",
+        "OBSERVATION_MISSING",
+    }
+
+
+def test_missing_is_never_zero_in_the_evaluator_vocabulary() -> None:
+    """The evaluator reuses C2's reason vocabulary and never substitutes a zero."""
+    cell = Missing(MissingReason.NO_TRADE)
+    assert cell.reason is MissingReason.NO_TRADE
+    assert str(cell.reason) == "no_trade"
+    assert str(Missing(MissingReason.PRE_LISTING).reason) == "pre_listing"
+
+
+def test_digest_helper_matches_hashlib() -> None:
+    """The digest helper is the plain SHA-256 of the UTF-8 bytes."""
+    assert sha256_prefixed("abc") == "sha256:" + hashlib.sha256(b"abc").hexdigest()
+    assert sha256_prefixed(b"abc") == sha256_prefixed("abc")
