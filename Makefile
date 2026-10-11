@@ -245,10 +245,14 @@ gate-c:
 # [G p.12]: it presents the two [G p.9] portfolio conventions labelled separately, the three D55
 # recovery scenarios side by side with no headline selection (U-R8, D117 (b)), the common-date
 # alignment with every skipped month recorded and never filled (U21, D117 (a)), and the fixed-order
-# attribution of the largest result-driven outliers ([G p.12]). Where the inputs are absent -- the
-# published benchmark series and the per-name detail live in the gitignored data/ -- the packet
-# REFUSES the member with a recorded reason and never fabricates a number (D118, specs/wp12_design.md
-# section 9). Run it twice: the two printed SHA-256 must not change (determinism).
+# attribution of the largest result-driven outliers ([G p.12]). The comparison members are
+# PRESENCE-CONDITIONAL: a factor whose frozen benchmark snapshot WP5 acquired into the gitignored
+# data/raw/{french,jkp} computes every computable member through the fixture-pinned recon.compare
+# functions (per D55 recovery track and labelled convention); an absent snapshot REFUSES the member
+# with the searched path, a present-but-unreadable one refuses BENCHMARK_READ_FAILED with the error,
+# and nothing is ever fabricated (D118, specs/wp12_design.md section 9.1). The per-name detail (the
+# constituent overlap) stays refused: the committed reports publish no held-name sets. Run it
+# twice: the two printed SHA-256 must not change (determinism).
 # RECON_ARGS=--allow-dirty records '<sha>-dirty' for uncommitted code;
 # RECON_ARGS="--review-count 5" publishes a shorter attributed outlier list.
 recon-packet:
