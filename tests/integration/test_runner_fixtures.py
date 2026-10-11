@@ -956,23 +956,53 @@ _FORBIDDEN_NAMES = frozenset(
 )
 
 
+#: The ONE phase-2 module of ``aiquant.runs``: the equity ACCOUNT path through the WP3 segmented
+#: engine (runner phase 2b, ``specs/runner_phase2b_design.md``; D69, conventions C24-C28). It is the
+#: phase-2 return path BY DESIGN and it imports ``aiquant.engine``. The phase-1 structural guarantee
+#: of ``specs/runner_design.md`` section 1 is about "the phase-1 entry point
+#: (``runs.phase1.run_phase1``) and every module it imports", so the engine ban below is enforced on
+#: every OTHER module of the package, which is exactly the phase-1 set. The exemption is pinned in
+#: both directions: the listed module MUST import the engine and no other module MAY, so the set
+#: cannot grow by accident and a phase-1 module can never join it. Widening it is a phase-2 decision
+#: recorded with the work package that needs it.
+PHASE2_ENGINE_MODULES: frozenset[str] = frozenset({"phase2b.py"})
+#: The return-path names that module drives (the engine's own types and entry point, plus
+#: its own monthly panel). A new one appearing there is a phase-2 decision, not an accident.
+_PHASE2_ALLOWED_NAMES: frozenset[str] = frozenset(
+    {"TerminalEvent", "TerminalScenario", "simulate", "monthly_returns"}
+)
+
+
 def test_05_the_runner_package_has_no_return_code_path() -> None:
     package_dir = Path(runs_package.__file__).parent
     imported: set[str] = set()
+    phase1_names: set[str] = set()
+    engine_users: set[str] = set()
     for path in sorted(package_dir.glob("*.py")):
+        exempt = path.name in PHASE2_ENGINE_MODULES
+        names = imported if exempt else phase1_names
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
-                imported.update(alias.name for alias in node.names)
-                assert not (node.module or "").startswith("aiquant.engine"), path.name
+                names.update(alias.name for alias in node.names)
+                if (node.module or "").startswith("aiquant.engine"):
+                    engine_users.add(path.name)
+                    assert exempt, path.name
             elif isinstance(node, ast.Import):
-                imported.update(alias.name for alias in node.names)
-                assert not any(a.name.startswith("aiquant.engine") for a in node.names), path.name
+                names.update(alias.name for alias in node.names)
+                if any(a.name.startswith("aiquant.engine") for a in node.names):
+                    engine_users.add(path.name)
+                    assert exempt, path.name
             elif isinstance(node, ast.Name):
-                imported.add(node.id)
+                names.add(node.id)
             elif isinstance(node, ast.Attribute):
-                imported.add(node.attr)
-    assert imported.isdisjoint(_FORBIDDEN_NAMES), sorted(imported & _FORBIDDEN_NAMES)
+                names.add(node.attr)
+    # the phase-1 modules never touch the engine nor a return-path name; the exemption is exact
+    assert engine_users == set(PHASE2_ENGINE_MODULES), sorted(engine_users)
+    assert phase1_names.isdisjoint(_FORBIDDEN_NAMES), sorted(phase1_names & _FORBIDDEN_NAMES)
+    # the phase-2 module may use the engine's return-path names, and ONLY these
+    allowed = imported & _FORBIDDEN_NAMES
+    assert allowed <= _PHASE2_ALLOWED_NAMES, sorted(allowed - _PHASE2_ALLOWED_NAMES)
 
 
 def test_universe_records_are_exactly_the_fixture_securities(
