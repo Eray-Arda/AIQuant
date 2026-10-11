@@ -28,8 +28,9 @@ Design: ``specs/c1_design.md``. This module sits **on top of** :mod:`aiquant.reg
 * :func:`counts` — the four counts published **separately**, plus the informational evaluator-run
   count so the cost of retries stays visible (the ceiling is a unique-evaluation count, not a run
   counter).
-* :class:`BudgetLedger` — "budget used" and the refusal above the ceiling, which is read from the
-  search spec and is **never** a runtime argument.
+* :class:`BudgetLedger` — "budget used", the **authorization reservation** (the ceiling is charged
+  at first authorization, so several pending authorizations can never exceed it) and the refusal
+  above the ceiling, which is read from the search spec and is **never** a runtime argument.
 * :class:`CampaignReceipt` — the per-campaign reproducibility receipt.
 """
 
@@ -737,6 +738,38 @@ _RAN_SQL: Final = (
     "AND e.entity_id = a.attempt_id AND e.to_state = 'running')"
 )
 
+#: The governance state one evaluation authorization records on the **campaign** entity. The C1
+#: ``ENTITY_TYPES`` set is closed and the schema is frozen, so the reservation is an append-only
+#: campaign-scoped governance event ([G p.26] Governance: "status transitions, ..."), not a new
+#: entity type or table. The payload carries the authorized canonical hash.
+_AUTHORIZED_STATE: Final = "evaluation_authorized"
+
+
+def _evaluated_hashes(registry: Registry, campaign_id: str) -> set[str]:
+    """Distinct canonical hashes that actually ran: the attempts with a ``running`` event."""
+    rows = registry._conn.execute(
+        f"SELECT DISTINCT a.canonical_hash FROM trial_attempt a "  # noqa: S608
+        f"WHERE a.campaign_id = ? AND a.canonical_hash IS NOT NULL AND {_RAN_SQL}",
+        (campaign_id,),
+    ).fetchall()
+    return {str(row[0]) for row in rows}
+
+
+def _authorized_hashes(registry: Registry, campaign_id: str) -> set[str]:
+    """Distinct canonical hashes the ledger has authorized (reserved) for this campaign."""
+    rows = registry._conn.execute(
+        "SELECT payload_json FROM event WHERE entity_type = 'campaign' AND entity_id = ? "
+        "AND to_state = ?",
+        (campaign_id, _AUTHORIZED_STATE),
+    ).fetchall()
+    hashes: set[str] = set()
+    for row in rows:
+        payload: object = json.loads(str(row[0]))
+        canonical_hash = payload.get("canonical_hash") if isinstance(payload, Mapping) else None
+        if isinstance(canonical_hash, str):
+            hashes.add(canonical_hash)
+    return hashes
+
 
 def counts(registry: Registry, campaign_id: str) -> Counts:
     """Recount the taxonomy for one campaign from the registry alone.
@@ -847,9 +880,10 @@ class RegistryBudgetError(ValueError):
 
 @dataclass(frozen=True)
 class BudgetDecision:
-    """One budget question, answered from the spec ceiling and the distinct-hash rule (R4)."""
+    """One budget question: the counts, the projection, the ceiling and the verdict (R4)."""
 
     unique_evaluations_used: int
+    pending_authorizations: int
     requested_unique_evaluations: int
     projected: int
     ceiling: int
@@ -863,24 +897,36 @@ class BudgetDecision:
 
 
 def budget_decision(
-    *, unique_evaluations_used: int, requested_unique_evaluations: int, ceiling: int
+    *,
+    unique_evaluations_used: int,
+    pending_authorizations: int,
+    requested_unique_evaluations: int,
+    ceiling: int,
 ) -> BudgetDecision:
     """Apply the `[G p.28]` ceiling rule: refuse when the projection exceeds the ceiling.
 
-    The ceiling is inclusive (``used + requested == ceiling`` is allowed), and ``requested`` counts
-    **distinct canonical hashes** added, which is 0 for an exact duplicate (R4).
+    The ceiling is inclusive (``projected == ceiling`` is allowed) and the projection is
+    ``used + pending + requested``: distinct canonical hashes already **evaluated** (``used``),
+    already **authorized but not yet run** (``pending``), plus the incoming hash (``requested``,
+    which is 0 for an already-evaluated or already-authorized hash — an exact duplicate stays
+    free, R4). The arithmetic is monotone: pending reservations can never take the same last slot.
 
     Raises:
         ValueError: a negative count, or a non-positive ceiling.
     """
-    if unique_evaluations_used < 0 or requested_unique_evaluations < 0:
+    if (
+        unique_evaluations_used < 0
+        or pending_authorizations < 0
+        or requested_unique_evaluations < 0
+    ):
         raise ValueError("budget counts must be >= 0")
     if ceiling <= 0:
         raise ValueError(f"the ceiling must be positive, got {ceiling}")
-    projected = unique_evaluations_used + requested_unique_evaluations
+    projected = unique_evaluations_used + pending_authorizations + requested_unique_evaluations
     if projected <= ceiling:
         return BudgetDecision(
             unique_evaluations_used=unique_evaluations_used,
+            pending_authorizations=pending_authorizations,
             requested_unique_evaluations=requested_unique_evaluations,
             projected=projected,
             ceiling=ceiling,
@@ -889,6 +935,7 @@ def budget_decision(
         )
     return BudgetDecision(
         unique_evaluations_used=unique_evaluations_used,
+        pending_authorizations=pending_authorizations,
         requested_unique_evaluations=requested_unique_evaluations,
         projected=projected,
         ceiling=ceiling,
@@ -904,11 +951,15 @@ class BudgetLedger:
     is not a constructor argument, so no runtime caller can raise or lower it (plan C1 bullet:
     "the ceiling is a spec value, not a runtime argument").
 
-    The accounting is the R4 distinct-hash rule: the ceiling counts **distinct canonical hashes
-    evaluated** — hashes that recorded a ``running`` transition. A cache-hit duplicate of an
-    already-evaluated hash adds 0; a hash that was only *proposed* (no run yet) adds nothing to
-    ``used`` but is a new evaluation when authorized, and adds 1 when it runs. ``used`` and
-    ``proposed`` are published separately so the two are never conflated.
+    The accounting is the R4 distinct-hash rule with an **authorization reservation**: the ceiling
+    counts distinct canonical hashes at the moment of first **authorization** — the act immediately
+    preceding an evaluation. ``authorize(hash)`` consumes one evaluation iff the hash is neither in
+    ``used`` (it ran) nor in the pending set (it was already authorized); a cache-hit duplicate adds
+    0 either way, and a merely *proposed* hash (no authorization, no run) adds nothing until it is
+    authorized. The reservation is recorded as an append-only campaign-scoped governance event in
+    the same transaction as the decision, so several pending authorizations can never take the same
+    last slot. ``used``, ``proposed``, ``authorized`` and ``pending`` are published separately, and
+    the projection is the monotone ``used + pending + requested``.
     """
 
     def __init__(self, registry: Registry, campaign_id: str, spec: SearchSpec) -> None:
@@ -956,53 +1007,100 @@ class BudgetLedger:
         return int(row[0])
 
     @property
+    def authorized(self) -> int:
+        """Distinct canonical hashes authorized so far (the reservation log), monotone."""
+        return len(_authorized_hashes(self._registry, self._campaign_id))
+
+    @property
+    def pending(self) -> int:
+        """Authorized hashes that have not run yet: the reservations the projection adds.
+
+        An authorized hash moves from ``pending`` to ``used`` when it runs, so ``used + pending``
+        never decreases; ``authorized`` minus ``pending`` is the subset that has already run.
+        """
+        authorized = _authorized_hashes(self._registry, self._campaign_id)
+        evaluated = _evaluated_hashes(self._registry, self._campaign_id)
+        return len(authorized - evaluated)
+
+    @property
     def remaining(self) -> int:
-        """``ceiling - used``."""
-        return self._ceiling - self.used
+        """``ceiling - used - pending``: the evaluations still releasable."""
+        return self._ceiling - self.used - self.pending
 
     def _requested(self, canonical_hash: str) -> int:
-        """1 unless this exact hash is already among the evaluated hashes (then a cache hit adds 0).
+        """1 unless this exact hash is already evaluated or already authorized (then it adds 0).
 
-        Membership is the **running** set, not the proposed set: a hash that was proposed but never
-        run is a new unique evaluation when it is authorized and adds 1 when it runs.
+        Membership is the **evaluated-or-reserved** set, not the proposed set: a hash that was
+        proposed but never authorized or run is a new unique evaluation when it is authorized.
         """
-        row = self._registry._conn.execute(
-            f"SELECT 1 FROM trial_attempt a WHERE a.campaign_id = ? AND a.canonical_hash = ? "  # noqa: S608
-            f"AND {_RAN_SQL} LIMIT 1",
-            (self._campaign_id, canonical_hash),
-        ).fetchone()
-        return 0 if row is not None else 1
+        evaluated = _evaluated_hashes(self._registry, self._campaign_id)
+        if canonical_hash in evaluated:
+            return 0
+        return 0 if canonical_hash in _authorized_hashes(self._registry, self._campaign_id) else 1
 
     def decision(self, canonical_hash: str) -> BudgetDecision:
         """The decision for submitting ``canonical_hash`` now (0 added when it is a duplicate).
 
-        Both counts are read inside one transaction, so the decision is taken from a single registry
+        The counts are read inside one transaction, so the decision is taken from a single registry
         state ([G p.28] "The scheduler refuses further evaluations when the budget is exhausted").
         """
         with self._registry.transaction():
             used = self.used
+            pending = self.pending
             requested = self._requested(canonical_hash)
         return budget_decision(
             unique_evaluations_used=used,
+            pending_authorizations=pending,
             requested_unique_evaluations=requested,
             ceiling=self._ceiling,
         )
 
-    def authorize(self, canonical_hash: str) -> BudgetDecision:
-        """Return the decision, or refuse with ``BUDGET_CEILING_EXCEEDED``.
+    def authorize(self, canonical_hash: str, *, code_commit: str) -> BudgetDecision:
+        """Authorize one evaluation, recording the reservation together with the decision.
+
+        The hash consumes one evaluation iff it is neither evaluated nor already authorized; an
+        exact duplicate of either kind adds 0. The counts are read, the projection checked and the
+        governance event appended inside one transaction, so multiple pending authorizations can
+        never take the same last slot and eval 1,001 refuses at ceiling 1,000.
+
+        Args:
+            canonical_hash: the canonical hash about to be evaluated.
+            code_commit: the code commit recorded on the reservation event.
+
+        Returns:
+            The allowed decision.
 
         Raises:
-            RegistryBudgetError: the projection exceeds the ceiling.
+            RegistryBudgetError: the projection exceeds the ceiling; nothing is recorded.
         """
-        decision = self.decision(canonical_hash)
-        if not decision.allowed:
-            raise RegistryBudgetError(
-                f"the evaluation would raise the campaign's unique-evaluation count to "
-                f"{decision.projected}, above the [G p.35] ceiling {decision.ceiling} "
-                f"(used {decision.unique_evaluations_used}, distinct hashes added "
-                f"{decision.requested_unique_evaluations})",
-                RefusalCode.BUDGET_CEILING_EXCEEDED,
+        with self._registry.transaction():
+            used = self.used
+            pending = self.pending
+            requested = self._requested(canonical_hash)
+            decision = budget_decision(
+                unique_evaluations_used=used,
+                pending_authorizations=pending,
+                requested_unique_evaluations=requested,
+                ceiling=self._ceiling,
             )
+            if not decision.allowed:
+                raise RegistryBudgetError(
+                    f"the evaluation would raise the campaign's authorized count to "
+                    f"{decision.projected}, above the [G p.35] ceiling {decision.ceiling} "
+                    f"(used {decision.unique_evaluations_used}, pending "
+                    f"{decision.pending_authorizations}, distinct hashes added "
+                    f"{decision.requested_unique_evaluations})",
+                    RefusalCode.BUDGET_CEILING_EXCEEDED,
+                )
+            if requested == 1:
+                self._registry.append_event(
+                    entity_type="campaign",
+                    entity_id=self._campaign_id,
+                    from_state=None,
+                    to_state=_AUTHORIZED_STATE,
+                    payload={"canonical_hash": canonical_hash},
+                    code_commit=code_commit,
+                )
         return decision
 
 

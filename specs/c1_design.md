@@ -218,10 +218,14 @@ depth**, both layers tested independently.
   requires beside it.
 * `BudgetLedger(registry, campaign_id, spec)` — the ceiling is read from
   `spec.value("search.unique_evaluations_max")` (a `SearchSpec`, `[G p.35]`), **never** a runtime argument.
-  `authorize(canonical_hash)` refuses with `BUDGET_CEILING_EXCEEDED` when
-  `used + (0 if hash already counted else 1) > ceiling` — the R4 distinct-hash rule, which is exactly what
-  makes the "duplicate at the ceiling" row allowed and the "retry with changed inputs at the ceiling" row
-  refused.
+  `authorize(canonical_hash, code_commit=…)` charges the ceiling at the **first authorization** and refuses
+  with `BUDGET_CEILING_EXCEEDED` when `used + pending + requested > ceiling`, where `used` counts distinct
+  canonical hashes that ran, `pending` counts authorized-not-yet-run hashes, and `requested` is 1 iff the
+  hash is neither evaluated nor already authorized (0 for a cache-hit duplicate). The reservation is one
+  append-only, campaign-scoped governance event appended inside the decision's transaction, so several
+  pending authorizations can never take the same last slot; `used`, `proposed`, `authorized` and `pending`
+  are published separately. This is the R4 distinct-hash rule, which is exactly what makes the "duplicate
+  at the ceiling" row allowed and the "retry with changed inputs at the ceiling" row refused.
 * `CampaignReceipt` + `record_campaign_receipt()` — the manifest (`snapshot_ids`, `release_ids`,
   `uv_lock_sha256`, `calendar_version`, `schema_mappings_sha256`, `spec_sha256`, `code_commit`) plus the
   machine-readable decision table, hashed over its canonical JSON and stored append-only.
@@ -233,24 +237,41 @@ depth**, both layers tested independently.
 * `RegionCalendar.from_search_spec(spec)` — the four regions as date ranges from `partition.*`
   (`discovery_end`, `validation_start/end`, `holdout_start/end`), with `region_of_date()` a pure function.
   This is PD51's **row-level** seal: the region of a row is the region of its date, for **every** store.
-* `require_in_region()` — a read that names a region fails closed with `REGION_OUT_OF_SCOPE` when the row's
-  region differs. One entry point, six stores.
+* **Role-governed access** (`[G p.26]`; `ROLE_REGION_CAPABILITIES`, `require_role_region()`). The role —
+  not the declared string — decides a context's reach: the proposer holds `discovery` only (its holdout
+  information is the typed *status*, never a row), the evaluator holds the declared `discovery`/`validation`
+  data, and the final reviewer holds `holdout` only. `AccessContext.for_proposer()` /
+  `AccessContext.for_evaluator(declared_region=…)` / `AccessContext.for_final_reviewer()` are the
+  sanctioned constructors; a context whose `(role, declared_region)` pair is outside the table is
+  unconstructible, and `require_in_region()`, the four path gates and `SealedReader.expose()` re-refuse such
+  a pair even if one is forged — **regardless of the declared string**. A repo-wide AST guard keeps
+  search-side modules (`src/aiquant/` outside `holdout/`) on the constructors.
+* `require_in_region(context, store=…, day_iso=…)` — two checks, in order: the `(role, declared region)`
+  pair must be inside the `[G p.26]` role limits, then the row's own region must equal the declared region;
+  otherwise `REGION_OUT_OF_SCOPE`. One entry point, six stores.
 * The three `[G p.21]` negative paths plus the plan's fourth, each a **separate** entry point with its own
   code: `search_query()` → `SEALED_READ_REFUSED_SEARCH_QUERY`, `report_generator()` →
   `SEALED_READ_REFUSED_REPORT_GENERATOR`, `feature_cache_builder()` → `SEALED_READ_REFUSED_CACHE`,
-  `plot_cache_writer()` → `SEALED_READ_REFUSED_CACHE`. All four also refuse on a **cache embedding a
-  post-cut-off input date** (a cache inherits the region of its inputs, policy §6).
-* `SEALED_RESULTS_ROOT` — module-level `Final[Path]` outside the repository working tree; `SealedStore`
-  refuses any root that resolves inside the repo working tree (`ResolutionError`), so the boundary cannot be
-  configured away. The repo-wide AST guard scans every `.py` under `src/aiquant/` outside `aiquant/holdout/`
-  for the *name* and for the root's path literal → `SEALED_ROOT_REFERENCE`.
+  `plot_cache_writer()` → `SEALED_READ_REFUSED_CACHE`. All four refuse the sealed path for any
+  `(role, region)` pair outside the role limits (only the final reviewer's holdout context may address it,
+  and its actual sealed read goes through `SealedReader.expose()` under the freeze/receipt gates), and all
+  four also refuse a **cache embedding a post-cut-off input date** (a cache inherits the region of its
+  inputs, policy §6).
+* `SEALED_RESULTS_ROOT` — module-level `Final[Path]` outside the repository working tree. `SealedReader`
+  refuses any root inside the working tree derived from this module's own location
+  (`module_repository_root()`) **in addition to** any explicitly passed `repo_root`, so the guard is
+  unconditional and the boundary cannot be configured away (`SEALED_READ_REFUSED_SEARCH_QUERY`). The
+  repo-wide AST guard scans every `.py` under `src/aiquant/` outside `aiquant/holdout/` for the *name*
+  and for the root's path literal → `SEALED_ROOT_REFERENCE`.
 * **Typed redaction.** `ProposerContext` is a frozen dataclass whose fields are discovery-only plus
   `holdout_access_status: HoldoutAccessStatus | None` — the type admits **status values only**, so holdout
-  *performance* has no slot. `build_proposer_context(payload)` additionally refuses any key matching the
-  forbidden set (`holdout_performance`, `validation_*`, `sealed_*`, …) with
-  `PROPOSER_HOLDOUT_PERFORMANCE_REFUSED`, and `__post_init__` refuses a non-enum status.
-* **Receipt before read.** `SealedReader.expose()`: (1) role/after-freeze check; (2) one-use check per
-  `(holdout_id, freeze_id)` against `historical_holdout_uses` read from the **spec**, refusing with
+  *performance* has no slot. `build_proposer_context(payload)` refuses the forbidden set
+  (`holdout_performance`, `validation_*`, `sealed_*`, …) **recursively**: mapping keys at every depth,
+  sequence elements and formatted strings (the typed status token is exempt only in its own slot), with
+  `PROPOSER_HOLDOUT_PERFORMANCE_REFUSED`; `__post_init__` refuses a non-enum status.
+* **Receipt before read.** `SealedReader.expose()`: (1) the `(final reviewer, holdout)` pair check and the
+  after-freeze check; (2) one-use check per `(holdout_id, freeze_id)` against `historical_holdout_uses`
+  read from the **spec**, refusing with
   `HOLDOUT_USE_EXHAUSTED`; (3) read the artefact, compute `sha256` and byte count; (4) build the 11-field
   manifest and its digest; (5) append the `holdout_access` event **and** the receipt row; (6) re-read the
   receipt from the store and only then return the artefact — if the write did not land, refuse with
@@ -336,10 +357,12 @@ C3's evaluator records a completed candidate through `trials.record_attempt()` (
 specification, data/timing, provenance, results), stores its daily series with `ResultArrayStore.record()` and
 reads them back with `read_result_array()` — which is also the only path that can raise
 `ResultsUnreadableError`, so a torn array can never enter a family statistic silently. C3 names a region on
-every data access through `seal.require_in_region()` / `RegionCalendar`, and builds the packet into the
-`trial_results` group row. C6's runner asks `counts(campaign_id)` for the four `[G p.26]` counts plus the run
-count, asks `BudgetLedger` for "budget used" and for `authorize(canonical_hash)` before any evaluation (the
-ceiling read from the frozen spec, never an argument), records the per-campaign `CampaignReceipt`, and — for a
+every data access through `seal.require_in_region(context, …)` (its context built by the role-specific
+`AccessContext` constructors) / `RegionCalendar`, and builds the packet into the `trial_results` group row.
+C6's runner asks `counts(campaign_id)` for the four `[G p.26]` counts plus the run count, asks `BudgetLedger`
+for "budget used" and for `authorize(canonical_hash, code_commit=…)` before any evaluation (the ceiling read
+from the frozen spec, never an argument; an authorization reserves its slot), records the per-campaign
+`CampaignReceipt`, and — for a
 promotion event `I_b` — reads the `frozen_for_validation` count straight from the transitions the trigger
 allowed. The Gate C record's C1 row ("forbidden operators and sealed-path access fail safely") is evidenced by
 the access-control suite; C6 never needs a second access path to the sealed root.

@@ -366,6 +366,7 @@ def test_budget_rows(c1: dict[str, dict[str, Any]], tmp_path: Path) -> None:
     for row in block["rows"]:
         decision = budget_decision(
             unique_evaluations_used=row["unique_evaluations_used"],
+            pending_authorizations=0,  # the fixture's pure rows carry no reservations
             requested_unique_evaluations=row["requested_unique_evaluations"],
             ceiling=ceiling,
         )
@@ -434,18 +435,24 @@ def test_the_ceiling_refuses_one_beyond(tmp_path: Path) -> None:
         assert ledger.used == 1
         assert ledger.remaining == 0
         with pytest.raises(RegistryBudgetError) as exc:
-            ledger.authorize("b" * 64)
+            ledger.authorize("b" * 64, code_commit=COMMIT)
         assert exc.value.code is RefusalCode.BUDGET_CEILING_EXCEEDED
         # 1000 used + 1 requested is 1001 > 1000: the plan's C6 acceptance row.
         refused = budget_decision(
-            unique_evaluations_used=1000, requested_unique_evaluations=1, ceiling=1000
+            unique_evaluations_used=1000,
+            pending_authorizations=0,
+            requested_unique_evaluations=1,
+            ceiling=1000,
         )
         assert refused.projected == 1001
         assert refused.code is RefusalCode.BUDGET_CEILING_EXCEEDED
-        # A duplicate at the ceiling is allowed: 1000 + 0 <= 1000.
+        # A duplicate at the ceiling is allowed: 1000 + 0 + 0 <= 1000.
         assert ledger.decision("a" * 64).allowed
         assert budget_decision(
-            unique_evaluations_used=1000, requested_unique_evaluations=0, ceiling=1000
+            unique_evaluations_used=1000,
+            pending_authorizations=0,
+            requested_unique_evaluations=0,
+            ceiling=1000,
         ).allowed
     finally:
         registry.close()
@@ -491,16 +498,20 @@ def test_a_never_run_proposal_is_not_a_free_evaluation(tmp_path: Path) -> None:
         ledger = BudgetLedger(registry, "CAMP-C1EX", _spec_with_ceiling(1))
         assert ledger.used == 1  # only H1 ran
         assert ledger.proposed == 2  # H1 and the never-run H2 are both proposed
+        assert ledger.authorized == 0  # nothing was authorized through the ledger
+        assert ledger.pending == 0
         assert ledger.remaining == 0
         decision = ledger.decision("2" * 64)
         assert decision.requested_unique_evaluations == 1
+        assert decision.pending_authorizations == 0
         assert decision.projected == 2
         assert decision.verdict == "refused"
         assert decision.code is RefusalCode.BUDGET_CEILING_EXCEEDED
         assert not decision.allowed
         with pytest.raises(RegistryBudgetError) as exc:
-            ledger.authorize("2" * 64)
+            ledger.authorize("2" * 64, code_commit=COMMIT)
         assert exc.value.code is RefusalCode.BUDGET_CEILING_EXCEEDED
+        assert ledger.authorized == 0  # the refusal recorded no reservation
         # The never-run proposal added nothing by itself: one evaluation, one run.
         assert counts(registry, "CAMP-C1EX").unique_evaluated_specifications == 1
         assert counts(registry, "CAMP-C1EX").evaluation_runs == 1
@@ -550,6 +561,87 @@ def test_a_never_run_proposal_is_not_a_free_evaluation(tmp_path: Path) -> None:
         registry.close()
 
 
+def test_an_authorization_reserves_the_last_slot(tmp_path: Path) -> None:
+    """The authorization reservation: the ceiling is charged at first *authorization*.
+
+    At 999 used of the 1,000 ceiling: authorizing A passes and pending becomes 1; re-authorizing A
+    is free (already authorized); a second distinct hash B must then REFUSE (999 + 1 pending + 1 =
+    1,001), so two pending authorizations can never take the same last slot. Running A moves it from
+    pending to used (used 1,000, pending 0); a re-authorization of A is free again (already
+    evaluated). The reservation is durable: a fresh ledger on the same registry sees it.
+    """
+    registry = _registry(tmp_path)
+    try:
+        record_campaign(registry, campaign_id="CAMP-C1EX", code_commit=COMMIT)
+        for index in range(1, 1000):  # 999 distinct evaluated specifications
+            record_attempt(
+                registry,
+                _attempt(
+                    f"ATT-{index:04d}",
+                    trial_id=f"TR-{index:04d}",
+                    canonical_hash=f"{index:064x}",
+                    outcome="completed",
+                    return_vector=True,
+                ),
+                state_sequence=("proposed", "queued", "running", "completed"),
+                code_commit=COMMIT,
+            )
+        ledger = BudgetLedger(registry, "CAMP-C1EX", _spec())
+        assert ledger.used == 999
+        assert ledger.pending == 0
+        assert ledger.remaining == 1
+        hash_a = "a" * 64
+        hash_b = "b" * 64
+
+        first = ledger.authorize(hash_a, code_commit=COMMIT)
+        assert first.allowed
+        assert first.pending_authorizations == 0
+        assert first.requested_unique_evaluations == 1
+        assert first.projected == 1000
+        assert ledger.authorized == 1
+        assert ledger.pending == 1
+        assert ledger.remaining == 0
+        # Durable: a fresh ledger on the same registry sees the reservation.
+        assert BudgetLedger(registry, "CAMP-C1EX", _spec()).pending == 1
+
+        # Re-authorizing the already-authorized hash is free and records nothing new.
+        again = ledger.authorize(hash_a, code_commit=COMMIT)
+        assert again.requested_unique_evaluations == 0
+        assert again.projected == 1000
+        assert ledger.authorized == 1
+
+        # The second distinct hash must REFUSE: the last slot is already reserved.
+        assert ledger.decision(hash_b).projected == 1001
+        with pytest.raises(RegistryBudgetError) as exc:
+            ledger.authorize(hash_b, code_commit=COMMIT)
+        assert exc.value.code is RefusalCode.BUDGET_CEILING_EXCEEDED
+        assert ledger.pending == 1
+
+        # Run A: it moves from pending to used.
+        record_attempt(
+            registry,
+            _attempt(
+                "ATT-A",
+                trial_id="TR-A",
+                canonical_hash=hash_a,
+                outcome="completed",
+                return_vector=True,
+            ),
+            state_sequence=("proposed", "queued", "running", "completed"),
+            code_commit=COMMIT,
+        )
+        assert ledger.used == 1000
+        assert ledger.pending == 0
+        assert ledger.remaining == 0
+        reauthorized = ledger.authorize(hash_a, code_commit=COMMIT)
+        assert reauthorized.requested_unique_evaluations == 0
+        assert reauthorized.projected == 1000
+        with pytest.raises(RegistryBudgetError):
+            ledger.authorize(hash_b, code_commit=COMMIT)
+    finally:
+        registry.close()
+
+
 def test_retry_inputs_changed_at_the_ceiling_would_be_a_new_evaluation(
     c1: dict[str, dict[str, Any]], tmp_path: Path
 ) -> None:
@@ -558,6 +650,7 @@ def test_retry_inputs_changed_at_the_ceiling_would_be_a_new_evaluation(
     changed = block["retry_with_changed_inputs_at_ceiling"]
     decision = budget_decision(
         unique_evaluations_used=changed["unique_evaluations_used"],
+        pending_authorizations=0,
         requested_unique_evaluations=changed["requested_unique_evaluations"],
         ceiling=1000,
     )
@@ -638,9 +731,26 @@ def test_a_retry_that_changes_inputs_is_a_new_specification(tmp_path: Path) -> N
 
 def test_budget_decision_rejects_impossible_inputs() -> None:
     with pytest.raises(ValueError, match="must be >= 0"):
-        budget_decision(unique_evaluations_used=-1, requested_unique_evaluations=0, ceiling=1000)
+        budget_decision(
+            unique_evaluations_used=-1,
+            pending_authorizations=0,
+            requested_unique_evaluations=0,
+            ceiling=1000,
+        )
+    with pytest.raises(ValueError, match="must be >= 0"):
+        budget_decision(
+            unique_evaluations_used=0,
+            pending_authorizations=-1,
+            requested_unique_evaluations=0,
+            ceiling=1000,
+        )
     with pytest.raises(ValueError, match="must be positive"):
-        budget_decision(unique_evaluations_used=0, requested_unique_evaluations=0, ceiling=0)
+        budget_decision(
+            unique_evaluations_used=0,
+            pending_authorizations=0,
+            requested_unique_evaluations=0,
+            ceiling=0,
+        )
 
 
 def test_the_real_spec_file_has_the_ceiling() -> None:
