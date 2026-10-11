@@ -789,7 +789,8 @@ def test_production_square_root_reading_and_declared_precision_fallback() -> Non
 
     # a fixture-scale operand keeps the exact decomposition (the fixture contract)
     exact = Radical.of_square(Fraction(9, 16))
-    assert exact.rational == Fraction(3, 4) and exact.radicand == 1
+    assert exact.rational == Fraction(3, 4)
+    assert exact.radicand == 1
     surd = Radical.of_square(Fraction(2))
     assert surd.radicand == 2  # sqrt(2) stays the exact surd of the fixtures
     assert _EXACT_FACTORISATION_MAX_BITS >= 2  # the guard is above every fixture operand

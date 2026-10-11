@@ -1630,13 +1630,6 @@ def _load_extra_eligibility(path: Path | str | None) -> Mapping[date, Sequence[s
 
 def main(argv: Sequence[str] | None = None) -> int:
     """``make crypto-baselines``: the baselines, the benchmark and the report."""
-    # D129's production radicals keep the algebra closed in exact rationals, so a real report
-    # publishes fractions whose terms run past CPython's 4300-digit integer->str guard (that guard
-    # protects against untrusted input; these values are computed, never parsed). Raise the bound
-    # for the run rather than rounding a published value: the declared-precision reading is a
-    # controller matter, and the fixture path's small exact values are untouched either way.
-    if hasattr(sys, "set_int_max_str_digits"):
-        sys.set_int_max_str_digits(max(sys.get_int_max_str_digits(), 200_000))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--spec", type=Path, default=DEFAULT_SPEC_PATH)
     parser.add_argument("--fixture", default=None, help="'pb5' replays the pb5 fixture world")
@@ -1692,6 +1685,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--raw-root", type=Path, default=Path("data/raw/binance-um"))
     args = parser.parse_args(argv)
+    # D129's production radicals keep the algebra closed in exact rationals, so a real report
+    # publishes fractions whose terms run past CPython's 4300-digit integer->str guard (that guard
+    # protects against untrusted input; these values are computed, never parsed). The bound is
+    # raised for the run - never a published value rounded, that is a controller reading - and
+    # restored afterwards, so an in-process caller (the tests) sees no interpreter-wide leak.
+    previous_int_str_limit = (
+        sys.get_int_max_str_digits() if hasattr(sys, "get_int_max_str_digits") else None
+    )
+    if previous_int_str_limit is not None and previous_int_str_limit < 200_000:
+        sys.set_int_max_str_digits(200_000)
+    try:
+        return _main(args)
+    finally:
+        if previous_int_str_limit is not None:
+            sys.set_int_max_str_digits(previous_int_str_limit)
+
+
+def _main(args: argparse.Namespace) -> int:
+    """The run itself (``main`` parses, bounds and restores the int->str guard around this)."""
     if not 1 <= args.workers <= MAX_WORKERS:
         raise SystemExit(f"--workers must lie in 1..{MAX_WORKERS}, got {args.workers}")
 
