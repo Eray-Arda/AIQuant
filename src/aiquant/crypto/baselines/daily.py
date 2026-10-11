@@ -234,7 +234,12 @@ def _trend_series(
         if previous is None and all(signal.status != trend_module.IN_BOOK for signal in signals):
             out.append(_warmup_record(inputs, day, equity=equity, signals=signals))
             continue
-        book = trend_module.trend_book(inputs, day, signals=signals)
+        try:
+            book = trend_module.trend_book(inputs, day, signals=signals)
+        except InputError as error:
+            raise InputError(
+                f"{day.isoformat()}: the trend book cannot be built: {error}"
+            ) from error
         execution = trend_module.trend_execution(
             inputs,
             book,

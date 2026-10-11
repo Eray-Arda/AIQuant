@@ -493,6 +493,27 @@ def _is_prime(value: int) -> bool:
     return True
 
 
+#: The factorization's work budget (Brent iterations): a real decimal-priced variance can have
+#: hundreds of digits whose factors cannot be found in any runtime budget, and a bounded,
+#: named refusal beats a silent 20-minute spin (the first real span probe hit exactly that).
+_FACTOR_STEP_BUDGET: Final[int] = 200_000
+
+#: One mutable cell (a list) instead of a module global, so no ``global`` statement is needed.
+_FACTOR_STEPS: list[int] = [0]
+
+
+def _spend_factor_steps(steps: int, value: int) -> None:
+    """Charge factorization work against the budget and refuse loudly when it is exhausted."""
+    _FACTOR_STEPS[0] += steps
+    if _FACTOR_STEPS[0] > _FACTOR_STEP_BUDGET:
+        raise InputError(
+            f"a {len(str(value))}-digit value cannot be decomposed into square-free parts "
+            f"within the {_FACTOR_STEP_BUDGET}-step factoring budget; the exact surd form of "
+            "this variance is not computable in the run's budget (the design's exact-radical "
+            "requirement needs a decision for real decimal prices)"
+        )
+
+
 def _pollard_brent(n: int) -> int:
     """A non-trivial factor of the composite ``n`` (Brent's variant, a fixed parameter sequence).
 
@@ -516,6 +537,7 @@ def _pollard_brent(n: int) -> int:
                 for _ in range(min(m, r - k)):
                     y = (y * y + c) % n
                     q = q * abs(x - y) % n
+                _spend_factor_steps(min(m, r - k), n)
                 g = gcd(q, n)
                 k += m
             r *= 2
@@ -540,6 +562,8 @@ def _factor(value: int) -> dict[int, int]:
     """``{prime: exponent}`` of ``abs(value)`` (small primes, then exact Pollard-Brent)."""
     factors: dict[int, int] = {}
     remaining = abs(value)
+    _FACTOR_STEPS[0] = 0  # the budget is per value: one pathological number never poisons the run
+    _spend_factor_steps(1, remaining)
     for prime in _SMALL_PRIMES:
         if remaining % prime:
             continue
