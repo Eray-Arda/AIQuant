@@ -100,6 +100,16 @@ dispatcher `aiquant.engine.scenario._cross_check` — C08, then U6, U5, C25 (seg
 `PORTFOLIO_LABEL_EXPOSURE_MISMATCH`, then the terminal-event and U23 rules, in the documented order.
 No rule is re-implemented here.
 
+* **The C02 fill price comes from the release, not from the phase-1 world.**
+  `runs.real.build_real_world` reads a close-oriented subset of `simfin_equity_bar` (the phase-1
+  count path never needs an open), so `world.bars` has no `Open`; the normalized release does carry
+  it. `runs.phase2b.with_open_prices` reads the release's `(SimFinId, Date, Open)` slice and
+  left-joins it onto `world.bars` — leaving the shared builder's column set CLOSED for every
+  phase-1 call — refusing duplicate release keys, refusing a bar row with no matching release row,
+  checking the row count, and re-sorting by `(SimFinId, Date)`. The report header records the
+  release id and file digest the fill prices came from (`fill_price_source`). This was the one
+  integration gap the fixture world could not catch: the fixture supplies `Open` itself, so the
+  first real run died with "the bar frame has no Open column" at `_market_rows`.
 * `assets`: `Asset(id, "raw")` (C02, P3). Prices are the RAW contemporaneous prices:
   `raw = split-adjusted bar x cumulative_split_factor` (`equity.corporate_actions.
   reconstruct_raw_close`, D41/D45) applied to BOTH `Open` and `Close` (the engine needs the fill
@@ -232,6 +242,7 @@ accrued, period return, segment id and the execution's traded notional/costs. So
 | engine `U1_*`, `U2`, `U3`, `U4`, `U6`, `U7`, `U8`, `U9`, `U11`, `U12`, `U13`, `TERMINATED_WITHOUT_EVENT`, `DOUBLE_COUNTED_DIVIDEND`, `LedgerIdentityError` | propagate: the run stops and writes nothing (these are runner or data defects, not documented open cases) |
 | ledger residual beyond the mode's budget | `InvariantViolationError` |
 | the detail parquet cannot be written | nothing is written |
+| the release has no `Open` column, a duplicated `(SimFinId, Date)` key, or a bar row with no matching release row | `RunnerError` before any account is built (the C02 fill price is never defaulted) |
 
 ## 7. Acceptance tests
 
@@ -318,6 +329,11 @@ accrued, period return, segment id and the execution's traded notional/costs. So
   explicit four-name allow-list). Widening either set is a phase-2 decision. The orchestrator owns
   the final call on this edit; the phase-1 owner should review it.
 
+* **E-7 (fixed; recorded because the fixture world cannot see it)** the phase-1 `RunnerWorld.bars`
+  frame is close-oriented and the account path needs the execution open. The fix is additive and
+  local (`with_open_prices`); the shared builder's contract is untouched. If the shared builder ever
+  grows the column for phase 1, this function must stay the account path's single source of the fill
+  price (it drops and re-reads `Open`, so the two can never disagree).
 * **U-2, U21, U23, U26 (b)(c)(d), U-L2 and the fixture's U-1/U-3..U-9 stay unresolved.** Nothing
   here decides them.
 
