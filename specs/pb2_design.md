@@ -395,7 +395,7 @@ decision and invents no policy, SCHEMA U-B2-5).
 | Input | Source | Use |
 |---|---|---|
 | `data/reports/pb1/klines/archive_manifest.json` (and the mark/funding manifests when PB1 finishes) | PB1 | per-symbol klines/mark/funding coverage (PD26), file counts, first/last periods, and the klines entries to read |
-| the raw zone (`data/raw/binance/<snapshot_id>/...zip`) | PB1 | hourly rows -> derived daily bars (`binance_archive.parse_kline_csv` + `derive_daily_bars`; PD2/PD23/D86) |
+| the raw zone: `raw_root/<provider>/<snapshot_id>/...zip` (WP1's `SnapshotStore` layout; `binance` for every PB1 snapshot, every provider otherwise) | PB1 | hourly rows -> derived daily bars (`binance_archive.parse_kline_csv` + `derive_daily_bars`; PD2/PD23/D86) |
 | the exchangeInfo payload (snapshot id or a JSON file) | PB1 REST | identity metadata, status, onboardDate, tick/lot/min-notional, PD8 flag |
 | `data/registry.sqlite` | shared | resolving the exchangeInfo snapshot id -> raw file (read-only queries, parameterized) |
 | `specs/crypto_spec.yaml` | PB0 | every parameter (FROZEN_v2 required for a real run: `load_frozen_crypto_spec`) |
@@ -404,7 +404,11 @@ Absent inputs fail loudly: a missing exchangeInfo payload raises before any deci
 (metadata cannot be proven, and the run must not silently produce a metadata-empty universe). The
 payload is passed as `--exchange-info <json>` or resolved from the registry with
 `--exchange-info-snapshot <snapshot-id>` (`--registry`, `--raw-root`; the registry is read
-read-only). The per-feed manifests default to `<archive-root>/<klines|mark|funding>/
+read-only). `--raw-root` is the raw-zone BASE (`data/raw`), not a provider directory: the
+provider segment of a snapshot's directory is taken from the record (the registry row, or the
+PB1 manifest's `provider`; the snapshot id's prefix must agree) and joined as
+`<raw-root>/<provider>/<snapshot_id>`, exactly as ``SnapshotStore.snapshot_dir`` writes it; a
+disagreement or a provider directory passed as the base raises. The per-feed manifests default to `<archive-root>/<klines|mark|funding>/
 archive_manifest.json` and can be overridden individually with `--klines-manifest`,
 `--mark-manifest`, `--funding-manifest` (PB1's directory names are its own decision). Defaults for
 the decision span are measured, not invented: the first decision is

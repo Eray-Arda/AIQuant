@@ -269,7 +269,7 @@ def test_cli_rejects_a_non_zip_raw_file(tmp_path: Path) -> None:
     manifest_path = root / "reports" / "pb1" / "klines" / "archive_manifest.json"
     payload: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
     snapshot_id = payload["entries"][0]["snapshot_id"]
-    member = next((root / "raw" / snapshot_id).glob("*.zip"))
+    member = next((root / "raw" / "binance" / snapshot_id).glob("*.zip"))
     member.rename(member.with_suffix(".csv"))
     with pytest.raises(InstrumentError, match="expected the archive zip member"):
         _run_cli(root, exchange_info, spec, [])
@@ -280,7 +280,7 @@ def test_cli_rejects_a_multi_member_zip(tmp_path: Path) -> None:
     manifest_path = root / "reports" / "pb1" / "klines" / "archive_manifest.json"
     payload: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
     snapshot_id = payload["entries"][0]["snapshot_id"]
-    member = next((root / "raw" / snapshot_id).glob("*.zip"))
+    member = next((root / "raw" / "binance" / snapshot_id).glob("*.zip"))
     with zipfile.ZipFile(member, "a") as archive:
         archive.writestr("extra.csv", "1")
     with pytest.raises(InstrumentError, match="expected exactly one zip member"):
@@ -551,3 +551,56 @@ def test_cli_unknown_contract_type_fails_closed(tmp_path: Path) -> None:
     instruments = {row["symbol"]: row for row in report["instruments"]}
     assert instruments["AAUSDT"]["contract_type"] == "FUTURE_FAMILY"
     assert instruments["AAUSDT"]["contract_family"] == "unknown"
+
+
+def test_raw_root_resolves_under_the_provider_segment(tmp_path: Path) -> None:
+    """WP1 layout: raw/<provider>/<snapshot_id>; the provider comes from the record."""
+    from aiquant.crypto.universe_audit import (
+        _raw_file_for_snapshot,
+        _snapshot_directory,
+        manifest_provider,
+    )
+
+    snapshot_id = "binance-0123456789abcdef"
+    directory = tmp_path / "raw" / "binance" / snapshot_id
+    directory.mkdir(parents=True)
+    (directory / "BTCUSDT-1h-2024-01.zip").write_bytes(b"zip")
+    (directory / "manifest.json").write_text("{}", encoding="utf-8")
+    resolved = _raw_file_for_snapshot(tmp_path / "raw", snapshot_id, "binance")
+    assert resolved == directory / "BTCUSDT-1h-2024-01.zip"
+    assert _snapshot_directory(tmp_path / "raw", "binance", snapshot_id) == directory
+    # a provider directory passed as the base (the old assumption) fails loudly
+    with pytest.raises(InstrumentError, match="no raw directory"):
+        _raw_file_for_snapshot(tmp_path / "raw" / "binance", snapshot_id, "binance")
+    # the provider segment is required, and it must match the id prefix
+    with pytest.raises(InstrumentError, match="provider segment is required"):
+        _raw_file_for_snapshot(tmp_path / "raw", snapshot_id, "")
+    with pytest.raises(InstrumentError, match="is not the recorded provider"):
+        _raw_file_for_snapshot(tmp_path / "raw", snapshot_id, "simfin")
+    # the manifest's provider field wins; without it the ids' prefix decides; ambiguity raises
+    assert manifest_provider({"provider": "binance", "entries": []}) == "binance"
+    assert manifest_provider({"entries": [{"snapshot_id": snapshot_id}]}) == "binance"
+    with pytest.raises(InstrumentError, match="do not agree"):
+        manifest_provider({"entries": []})
+
+
+def test_cli_rejects_a_provider_directory_as_the_base(tmp_path: Path) -> None:
+    """--raw-root is the raw-zone BASE; pointing it at data/raw/binance is a loud error."""
+    root, exchange_info, spec = _cli_world(tmp_path)
+    with pytest.raises(InstrumentError, match="no raw directory"):
+        main(
+            [
+                "--spec",
+                str(spec),
+                "--archive-root",
+                str(root / "reports" / "pb1"),
+                "--raw-root",
+                str(root / "raw" / "binance"),
+                "--exchange-info",
+                str(exchange_info),
+                "--out-dir",
+                str(root / "out"),
+                "--detail-dir",
+                str(root / "detail"),
+            ]
+        )

@@ -320,22 +320,13 @@ def resolve_exchange_info_snapshot(
 ) -> tuple[Path, SourceSnapshot]:
     """Read the raw file path of an ingested ``exchangeInfo`` snapshot (read-only registry)."""
     from aiquant.registry.sqlite_events import Registry
-    from aiquant.storage.snapshot import SnapshotStore
 
     with Registry(registry_path) as registry:
         snapshot = registry.get_snapshot(snapshot_id)
         if snapshot is None:
             raise InstrumentError(f"no snapshot {snapshot_id!r} in {registry_path}")
-        store = SnapshotStore(registry, raw_root)
-        directory = store.snapshot_dir(snapshot_id)
-    if not directory.is_dir():
-        raise InstrumentError(f"{snapshot_id}: no raw directory {directory}")
-    files = [p for p in sorted(directory.iterdir()) if p.is_file() and p.name != "manifest.json"]
-    if len(files) != 1:
-        raise InstrumentError(
-            f"{snapshot_id}: expected exactly one raw file, found {[p.name for p in files]}"
-        )
-    return files[0], snapshot
+    # the provider segment is the row's own provider (WP1 layout raw/<provider>/<snapshot_id>)
+    return _raw_file_for_snapshot(raw_root, snapshot_id, snapshot.provider), snapshot
 
 
 # --- coverage (PD26) ----------------------------------------------------------------------------
@@ -913,8 +904,36 @@ def _decision_days(first_day: date, last_day: date) -> tuple[date, ...]:
     return tuple(days)
 
 
-def _raw_file_for_snapshot(raw_root: Path, snapshot_id: str) -> Path:
-    directory = raw_root / snapshot_id
+def _snapshot_directory(raw_root: Path, provider: str, snapshot_id: str) -> Path:
+    """The WP1 raw-zone directory ``raw_root/<provider>/<snapshot_id>``.
+
+    The provider segment comes from the record (the registry row, or the PB1 manifest's
+    ``provider``), never from a constant: the store writes ``raw/<source>/<snapshot_id>`` for every
+    provider (``binance``, ``simfin``, ...). The snapshot id itself carries the provider prefix
+    (``SnapshotStore.snapshot_dir`` derives the segment that way), so a disagreement is loud.
+    """
+    if not isinstance(provider, str) or not provider.strip():
+        raise InstrumentError(
+            f"{snapshot_id}: the provider segment is required (WP1 layout "
+            "raw/<provider>/<snapshot_id>)"
+        )
+    prefix = snapshot_id.rsplit("-", 1)[0] if "-" in snapshot_id else ""
+    if prefix != provider:
+        raise InstrumentError(
+            f"{snapshot_id}: the id prefix {prefix!r} is not the recorded provider {provider!r}"
+        )
+    return raw_root / provider / snapshot_id
+
+
+def _raw_file_for_snapshot(raw_root: Path, snapshot_id: str, provider: str) -> Path:
+    """The snapshot's single raw file below the provider-prefixed root."""
+    directory = _snapshot_directory(raw_root, provider, snapshot_id)
+    if not directory.is_dir():
+        raise InstrumentError(
+            f"{snapshot_id}: no raw directory {directory} (WP1 layout "
+            "raw/<provider>/<snapshot_id>; is --raw-root the raw-zone BASE rather than a "
+            "provider directory?)"
+        )
     files = [p for p in sorted(directory.iterdir()) if p.is_file() and p.name != "manifest.json"]
     if len(files) != 1:
         raise InstrumentError(
@@ -951,7 +970,9 @@ def daily_bars_for_rows(rows: Sequence[Any]) -> tuple[CryptoBar, ...]:
     return tuple(bars)
 
 
-def _iterate_symbol_bars(raw_root: Path, symbol: str, entries: Sequence[Mapping[str, Any]]) -> Any:
+def _iterate_symbol_bars(
+    raw_root: Path, symbol: str, entries: Sequence[Mapping[str, Any]], provider: str
+) -> Any:
     """A day-ascending generator of :class:`CryptoBar` for one symbol (period-sorted files)."""
     import zipfile
 
@@ -962,7 +983,7 @@ def _iterate_symbol_bars(raw_root: Path, symbol: str, entries: Sequence[Mapping[
         snapshot_id = entry.get("snapshot_id")
         if not isinstance(snapshot_id, str) or not snapshot_id:
             raise InstrumentError(f"{symbol}: a klines entry has no snapshot_id")
-        path = _raw_file_for_snapshot(raw_root, snapshot_id)
+        path = _raw_file_for_snapshot(raw_root, snapshot_id, provider)
         if path.suffix != ".zip":
             raise InstrumentError(f"{path}: expected the archive zip member")
         with zipfile.ZipFile(path) as archive:
@@ -988,6 +1009,7 @@ def _symbol_stream(
     symbol: str,
     entries: Sequence[Mapping[str, Any]],
     end_day: date,
+    provider: str,
 ) -> Any:
     """One symbol's day-ascending ``(day, symbol, bar, absent_reason)`` stream.
 
@@ -1005,7 +1027,7 @@ def _symbol_stream(
     bounds = [month_bounds(period) for period in periods]
     month_keys = {(first.year, first.month) for first, _ in bounds}
     first_day = min(first for first, _ in bounds)
-    bar_iterator = iter(_iterate_symbol_bars(raw_root, symbol, entries))
+    bar_iterator = iter(_iterate_symbol_bars(raw_root, symbol, entries, provider))
     current: CryptoBar | None = next(bar_iterator, None)
     if current is None:
         raise InstrumentError(f"{symbol}: the archive files carry no hourly rows")
@@ -1031,14 +1053,39 @@ def _merged_symbol_bars(
     symbols: Sequence[str],
     entries_by_symbol: Mapping[str, list[Mapping[str, Any]]],
     end_day: date,
+    provider: str,
 ) -> Any:
     """Day-ascending merge over the per-symbol generators (bounded memory)."""
     import heapq
 
     generators = [
-        _symbol_stream(raw_root, symbol, entries_by_symbol[symbol], end_day) for symbol in symbols
+        _symbol_stream(raw_root, symbol, entries_by_symbol[symbol], end_day, provider)
+        for symbol in symbols
     ]
     return heapq.merge(*generators, key=lambda item: item[0])
+
+
+def manifest_provider(payload: Mapping[str, Any]) -> str:
+    """The PB1 manifest's recorded provider (the WP1 raw-zone segment).
+
+    The ``provider`` field wins; without it the snapshot ids' provider prefix is used, and only
+    when every id agrees (``SnapshotStore.snapshot_dir`` derives the segment that way). Neither a
+    constant nor a guess: an ambiguous manifest raises.
+    """
+    provider = payload.get("provider")
+    if isinstance(provider, str) and provider.strip():
+        return provider
+    entries = payload.get("entries")
+    prefixes = {
+        str(entry.get("snapshot_id", "")).rsplit("-", 1)[0]
+        for entry in entries or []
+        if isinstance(entry, Mapping) and entry.get("snapshot_id")
+    }
+    if len(prefixes) == 1:
+        return prefixes.pop()
+    raise InstrumentError(
+        f"the manifest records no provider and its snapshot ids do not agree: {sorted(prefixes)}"
+    )
 
 
 def _first_archived_day(facts: ArchiveFeedFacts) -> date | None:
@@ -1238,14 +1285,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise InstrumentError(f"{exchange_path}: the payload must be a mapping")
     metadata_map = metadata_map_from_exchange_info(payload)
 
+    klines_payload = read_json_file(raw_klines_manifest)
+    if not isinstance(klines_payload, Mapping):
+        raise InstrumentError(f"{raw_klines_manifest}: the manifest must be a mapping")
+    klines_provider = manifest_provider(klines_payload)
     symbols = sorted(manifests["klines"])
     if args.max_symbols is not None:
         symbols = symbols[: args.max_symbols]
     if not symbols:
         raise InstrumentError("no measured kline symbols to screen")
     entries_by_symbol: dict[str, list[Mapping[str, Any]]] = {symbol: [] for symbol in symbols}
-    klines_payload = read_json_file(raw_klines_manifest)
-    entries = klines_payload.get("entries") if isinstance(klines_payload, Mapping) else None
+    entries = klines_payload.get("entries")
     if not isinstance(entries, list):
         raise InstrumentError(f"{raw_klines_manifest}: no entries list")
     for entry in entries:
@@ -1298,7 +1348,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             per_decision_seconds.append(time.perf_counter() - started)
 
     for day, streamed_symbol, bar, absent_reason in _merged_symbol_bars(
-        args.raw_root, streamed_symbols, entries_by_symbol, decision_days[-1] - timedelta(days=1)
+        args.raw_root,
+        streamed_symbols,
+        entries_by_symbol,
+        decision_days[-1] - timedelta(days=1),
+        klines_provider,
     ):
         _flush(day)
         streamed_id = instrument_id(streamed_symbol)
