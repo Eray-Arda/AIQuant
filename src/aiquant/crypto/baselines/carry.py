@@ -30,7 +30,7 @@ from aiquant.crypto.baselines.panels import (
     fill_instant_utc,
     settlement_mark_read,
 )
-from aiquant.crypto.ledger.costs import CostModel, execution_cost
+from aiquant.crypto.ledger.costs import BP, CostModel, execution_cost
 from aiquant.crypto.ledger.errors import InputError
 
 __all__ = [
@@ -424,7 +424,11 @@ def carry_open(
             f"{missing_legs_text(missing)}: no PD20 fill bar at {instant.isoformat()}: the carry "
             "is not opened (an unfilled leg is recorded, never an invented price; PD24)"
         )
-    budget = parameters.starting_equity_usd * parameters.carry_spot_fraction
+    # D119/R-5 (re-adopted): each leg is sized from 0.5E/(1+c) with the declared per-side cost rate
+    # before lot rounding; pb3's 05_carry.yaml and pb4's 04_stress.yaml pin the same reserve. The
+    # matched quantity is the smaller of the two legs so the base quantities match exactly.
+    reserve = 1 + model.total_bp_per_side * BP
+    budget = parameters.starting_equity_usd * parameters.carry_spot_fraction / reserve
     spot_terms = inputs.terms_of(spot_instrument_id)
     perp_terms = inputs.terms_of(instrument_id)
     spot_leg = _floor_to_lot(budget / spot_bar.open_usd, spot_terms.lot_step)
@@ -475,7 +479,7 @@ def carry_open(
         collateral_reserved_usd=collateral,
         committed_capital_deployed_usd=deployed,
         committed_capital_pd16_usd=design,
-        cash_left_usd=Fraction(2) * budget - deployed,
+        cash_left_usd=parameters.starting_equity_usd - deployed,
         spot_entry_fee_usd=spot_cost.total,
         perp_entry_fee_usd=perp_cost.total,
         precision_text=parameters.precision.text,

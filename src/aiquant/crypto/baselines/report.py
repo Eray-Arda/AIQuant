@@ -686,6 +686,9 @@ class BaselineReport:
     header: Mapping[str, Any]
     sources: Mapping[str, BaselineSource]
     packets: Mapping[str, BaselinePacket]
+    #: [G p.15]'s additional simple comparators (BTC buy-and-hold, cash), carried in the delivered
+    #: report beside the baselines so the comparators are never dead code.
+    comparators: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
     @property
     def label_set(self) -> Mapping[str, str]:
@@ -707,6 +710,7 @@ class BaselineReport:
                 "forbidden_label_absent": all(
                     "total crypto market" not in text.lower() for text in LABELS.values()
                 ),
+                "comparators": dict(self.comparators),
                 "exceptions": [dict(item) for item in EXCEPTIONS],
                 "enduring_rule": ENDURING_RULE,
             }
@@ -717,8 +721,12 @@ def baseline_report(
     *,
     header: Mapping[str, Any],
     sources: Sequence[BaselineSource],
+    comparators: Mapping[str, Any] | None = None,
 ) -> BaselineReport:
     """Assemble the report: the header, the [G p.16] fields and the [G p.20] packets.
+
+    ``comparators`` carries [G p.15]'s additional simple comparators (the BTC buy-and-hold
+    two-point return and the zero-yield cash series) so the delivered report never drops them.
 
     Raises:
         InputError: the label set carries the forbidden string ([G p.15]) or two sources share a
@@ -735,6 +743,7 @@ def baseline_report(
         header=MappingProxyType(dict(header)),
         sources=MappingProxyType(by_name),
         packets=MappingProxyType(packets),
+        comparators=MappingProxyType(dict(comparators or {})),
     )
 
 
@@ -1134,6 +1143,10 @@ class BaselineFreeze:
     cost_scenario_label: str
     annualization_convention: str
     denominators: Mapping[str, str]
+    #: The input identities the freeze was computed from (design section 4.5: PB6 traces a verdict
+    #: to its data snapshots). Optional and additive: the fixture's own required key set is the
+    #: fixed contract, and a run that knows its snapshots carries them beside it.
+    data_snapshots: Mapping[str, Any] | None = None
 
     @property
     def required_keys(self) -> tuple[str, ...]:
@@ -1169,6 +1182,11 @@ class BaselineFreeze:
                 "cost_scenario_label": self.cost_scenario_label,
                 "annualization_convention": self.annualization_convention,
                 "denominators": dict(sorted(self.denominators.items())),
+                **(
+                    {"data_snapshots": dict(self.data_snapshots)}
+                    if self.data_snapshots is not None
+                    else {}
+                ),
             }
         )
 
@@ -1183,6 +1201,7 @@ def freeze_manifest(
     frozen_at_utc: str,
     baseline_hashes: Mapping[str, tuple[str, str]],
     denominators: Mapping[str, str],
+    data_snapshots: Mapping[str, Any] | None = None,
 ) -> BaselineFreeze:
     """Build the freeze manifest ([G p.16]; ``frozen_before_search`` is always true here).
 
@@ -1218,6 +1237,9 @@ def freeze_manifest(
         ),
         annualization_convention=ANNUALIZATION,
         denominators=MappingProxyType(dict(denominators)),
+        data_snapshots=(
+            MappingProxyType(dict(data_snapshots)) if data_snapshots is not None else None
+        ),
     )
 
 
@@ -1297,6 +1319,12 @@ def render_markdown(report: BaselineReport) -> str:
         )
         lines.append(f"- missing-data decisions: {len(source.missing_data)}")
         lines.append(f"- precision: {source.precision_text}")
+        lines.append("")
+    if report.comparators:
+        lines.append("## Comparators ([G p.15]: additional simple comparators)")
+        lines.append("")
+        for name, entry in sorted(report.comparators.items()):
+            lines.append(f"- **{name}**: {json.dumps(_jsonable(entry), sort_keys=True)}")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 

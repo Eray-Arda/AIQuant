@@ -28,8 +28,10 @@ import gzip
 import hashlib
 import json
 import sys
+from bisect import bisect_left, insort
+from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
@@ -67,6 +69,7 @@ from aiquant.crypto.baselines.report import (
 from aiquant.crypto.baselines.trend import decision_instant_utc
 from aiquant.crypto.ledger.errors import InputError
 from aiquant.crypto.ledger.fixture_world import manifest_problems
+from aiquant.crypto.ledger.inputs import HOUR
 from aiquant.crypto.spec import CryptoSpec, load_frozen_crypto_spec, spec_hash
 from aiquant.engine.canonical import events_hash
 from aiquant.runs.provenance import code_commit
@@ -88,11 +91,14 @@ FIXTURE_TREND_DAYS = 3
 # ------------------------------------------------------------------------------- fixture mode
 @dataclass(frozen=True)
 class FixtureRun:
-    """The pb5 fixture replay: the report, the per-baseline hashes and the freeze manifest."""
+    """One PB5 run: the report, the per-baseline hashes, the digest and the input identities."""
 
     report: BaselineReport
     baseline_hashes: Mapping[str, str]
     digest: str
+    #: The input identities the run was computed from (design section 4.5: the header and the
+    #: freeze both carry them, so PB6 can trace a verdict to its snapshots).
+    data_snapshots: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
 
 def run_pb5_fixture(
@@ -122,7 +128,13 @@ def run_pb5_fixture(
     carry_days = pb5_carry_decision_days(root) or tuple(
         sorted(pb5_calendar_decisions(root).values())
     )
-    return _run_fixture(inputs, spec, spec_path, carry_days=carry_days)
+    return _run_fixture(
+        inputs,
+        spec,
+        spec_path,
+        carry_days=carry_days,
+        data_snapshots=_fixture_snapshot_identity(root),
+    )
 
 
 def _run_fixture(
@@ -131,6 +143,7 @@ def _run_fixture(
     spec_path: Path | str,
     *,
     carry_days: Sequence[date] | None = None,
+    data_snapshots: Mapping[str, Any] | None = None,
 ) -> FixtureRun:
     """Run the fixture's own windows through the production API (one record per baseline).
 
@@ -206,7 +219,12 @@ def _run_fixture(
             # ``extra_eligibility``. Without it the benchmark is skipped and said so, never guessed.
             sys.stderr.write(f"venue benchmark skipped: {error}\n")
         else:
-            sources.append(venue_benchmark_source(benchmark))
+            sources.append(
+                venue_benchmark_source(
+                    benchmark,
+                    multipliers=inputs.parameters_or_raise.ledger.cost_scenario_multipliers,
+                )
+            )
             hashes["venue_benchmark"] = events_hash([dict(benchmark.as_mapping())])
     arms = _declared_arms(inputs)
     if arms:
@@ -244,33 +262,200 @@ def _run_fixture(
                     sources.append(carry_source(state, close, flows, payments))
                     hashes["carry"] = events_hash(carry_records)
                     del opened[perp_id]
-    header = _header(spec, spec_path, inputs, days)
-    report = baseline_report(header=header, sources=tuple(sources))
+    header = _header(spec, spec_path, inputs, days, data_snapshots=data_snapshots)
+    report = baseline_report(
+        header=header,
+        sources=tuple(sources),
+        comparators=_comparators(inputs, days),
+    )
     digest = events_hash([dict(report.as_mapping())])
-    return FixtureRun(report=report, baseline_hashes=MappingProxyType(hashes), digest=digest)
+    return FixtureRun(
+        report=report,
+        baseline_hashes=MappingProxyType(hashes),
+        digest=digest,
+        data_snapshots=MappingProxyType(dict(data_snapshots or {})),
+    )
 
 
-def _run_daily(inputs: BaselineInputs, spec: CryptoSpec, spec_path: Path | str) -> FixtureRun:
+def _run_daily(
+    inputs: BaselineInputs,
+    spec: CryptoSpec,
+    spec_path: Path | str,
+    *,
+    participation_medians: Mapping[date, Mapping[str, Fraction]] | None = None,
+    data_snapshots: Mapping[str, Any] | None = None,
+) -> FixtureRun:
     """Run the decision-day driver over consecutive decisions (the real-data path).
 
     Every decision day of the PB2 universe is a rebalance day ([G p.16]'s once-daily schedule); the
     driver needs a mark series covering the settlements inside each interval, which a real run's
-    ``markPriceKlines`` feed provides.
+    ``markPriceKlines`` feed provides. ``participation_medians`` maps each decision day to the PD27
+    trailing median hourly quote volume per instrument (the [G p.18] order cap's input).
     """
     days = inputs.decision_days()
     arms = _declared_arms(inputs)
-    series = daily_module.run_all(inputs, days, arms=arms)
+    medians = (
+        None
+        if participation_medians is None
+        else MappingProxyType(
+            {
+                day: MappingProxyType(dict(participation_medians[day]))
+                for day in days
+                if day in participation_medians
+            }
+        )
+    )
+    series = daily_module.run_all(inputs, days, arms=arms, participation_medians=medians)
     sources = {
         name: _source_from_records(name, records, inputs) for name, records in series.items()
     }
-    header = _header(spec, spec_path, inputs, days)
-    report = baseline_report(header=header, sources=tuple(sources.values()))
+    header = _header(spec, spec_path, inputs, days, data_snapshots=data_snapshots)
+    report = baseline_report(
+        header=header,
+        sources=tuple(sources.values()),
+        comparators=_comparators(inputs, days),
+    )
     hashes = {
         name: events_hash([dict(record.as_mapping()) for record in records])
         for name, records in series.items()
     }
     digest = events_hash([dict(report.as_mapping())])
-    return FixtureRun(report=report, baseline_hashes=MappingProxyType(hashes), digest=digest)
+    return FixtureRun(
+        report=report,
+        baseline_hashes=MappingProxyType(hashes),
+        digest=digest,
+        data_snapshots=MappingProxyType(dict(data_snapshots or {})),
+    )
+
+
+def _comparators(inputs: BaselineInputs, days: Sequence[date]) -> Mapping[str, Any]:
+    """[G p.15]'s additional simple comparators for the report (BTC buy-and-hold and cash).
+
+    The BTC two-point return runs from the close of the day before the first decision (the latest
+    information instant the first decision can use) to the last decision day's close; the cash
+    comparator is a zero-yield series over the same days ([G p.19]: no Treasury yield on collateral
+    by default). A world without a usable BTC tape records the comparator as unavailable with its
+    reason, never a value.
+    """
+    from aiquant.crypto.baselines.venue_benchmark import btc_buy_and_hold, cash_comparator
+
+    ordered = tuple(sorted(days))
+    if not ordered:
+        return MappingProxyType({})
+    try:
+        btc = btc_buy_and_hold(
+            inputs,
+            instrument_id="binance_usdm:BTCUSDT",
+            information_day=ordered[0] - timedelta(days=1),
+            valuation_day=ordered[-1],
+        )
+    except InputError as error:
+        btc_mapping: Mapping[str, Any] = MappingProxyType(
+            {"status": "unavailable", "reason": str(error)}
+        )
+    else:
+        btc_mapping = btc.as_mapping()
+    return MappingProxyType(
+        {
+            "btc_buy_and_hold": btc_mapping,
+            "cash": cash_comparator(ordered).as_mapping(),
+        }
+    )
+
+
+def _sha256_file(path: Path | str) -> str:
+    """The SHA-256 of a file, read in chunks (every input identity is recorded, not assumed)."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _fixture_snapshot_identity(root: Path) -> Mapping[str, Any]:
+    """The pb5 fixture directory's own identity (its MANIFEST.sha256 and the files it covers)."""
+    manifest = root / "MANIFEST.sha256"
+    files = sorted(path.name for path in root.iterdir() if path.is_file())
+    return MappingProxyType(
+        {
+            "fixture_dir": str(root),
+            "manifest_file": str(manifest),
+            "manifest_sha256": _sha256_file(manifest) if manifest.is_file() else None,
+            "files": files,
+        }
+    )
+
+
+def _manifest_identity(path: Path | str) -> Mapping[str, Any]:
+    """One archive manifest's identity: path, sha256, covered symbols and snapshot ids."""
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    entries = payload.get("entries")
+    if not isinstance(entries, list):
+        raise InputError(f"{path}: no entries list")
+    snapshot_ids = sorted(
+        {
+            str(entry["snapshot_id"])
+            for entry in entries
+            if isinstance(entry, Mapping) and "snapshot_id" in entry
+        }
+    )
+    return MappingProxyType(
+        {
+            "path": str(path),
+            "sha256": _sha256_file(path),
+            "snapshots": len(snapshot_ids),
+            "snapshot_ids": snapshot_ids,
+        }
+    )
+
+
+def _membership_log_identity(path: Path | str) -> Mapping[str, Any]:
+    """The PB2 membership log's identity: path, sha256, rows, decision days and instruments."""
+    log = Path(path)
+    decisions: set[str] = set()
+    instruments: set[str] = set()
+    rows = 0
+    with gzip.open(log, "rt", encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if not isinstance(row, Mapping) or "decision_time_utc" not in row:
+                raise InputError(f"{log}: a row is not a universe_member record")
+            rows += 1
+            decisions.add(str(row["decision_time_utc"]))
+            instruments.add(str(row.get("instrument_id", "")))
+    return MappingProxyType(
+        {
+            "path": str(log),
+            "sha256": _sha256_file(log),
+            "rows": rows,
+            "decision_days": len(decisions),
+            "instruments": len(instruments),
+        }
+    )
+
+
+def _exchange_info_identity(path: Path | str) -> Mapping[str, Any]:
+    """The exchangeInfo snapshot's identity: path, sha256, symbols and the WP1 snapshot id.
+
+    The id is the raw-zone directory name when the file sits in the ``<provider>/<snapshot_id>/``
+    layout (the PB2 registry's own convention); otherwise the id is ``None`` and the sha256 is the
+    identity that remains.
+    """
+    file = Path(path)
+    payload = json.loads(file.read_text(encoding="utf-8"))
+    symbols = payload.get("symbols")
+    if not isinstance(symbols, list) or not symbols:
+        raise InputError(f"{path}: the exchangeInfo payload has no symbols")
+    return MappingProxyType(
+        {
+            "path": str(file),
+            "sha256": _sha256_file(file),
+            "snapshot_id": file.parent.name or None,
+            "symbols": len(symbols),
+        }
+    )
 
 
 def _declared_arms(inputs: BaselineInputs) -> Mapping[str, str]:
@@ -444,6 +629,8 @@ def _header(
     spec_path: Path | str,
     inputs: BaselineInputs,
     days: Sequence[date],
+    *,
+    data_snapshots: Mapping[str, Any] | None = None,
 ) -> Mapping[str, Any]:
     commit = code_commit(REPO_ROOT, allow_dirty=True)
     parameters = inputs.parameters_or_raise
@@ -475,6 +662,7 @@ def _header(
                 "the PB2 eligibility ledger (R-1: the baselines rank and trade that universe and "
                 "never re-decide it)"
             ),
+            "data_snapshots": dict(data_snapshots or {}),
             "verdict_label": "VENUE ADAPTATION (venue, sample and specification version stated)",
             "no_flattering_window": (
                 "[G p.16]: every cost scenario is computed end to end; no window is selected"
@@ -485,9 +673,18 @@ def _header(
 
 # ----------------------------------------------------------------------------------- freeze
 def print_freeze(
-    run: FixtureRun, spec_path: Path | str, *, frozen_at_utc: str
+    run: FixtureRun,
+    spec_path: Path | str,
+    *,
+    frozen_at_utc: str,
+    data_snapshots: Mapping[str, Any] | None = None,
 ) -> Mapping[str, Any]:
-    """Print and return the freeze manifest ([G p.16]: spec hash, commit, baseline hashes)."""
+    """Print and return the freeze manifest ([G p.16]: spec hash, commit, baseline hashes).
+
+    ``data_snapshots`` carries the input identities the freeze was computed from (design section
+    4.5: PB6 traces a verdict to its data snapshot ids); the fixture's fixed required key set is
+    unchanged and the identities ride beside it.
+    """
     spec = load_frozen_crypto_spec(spec_path)
     commit = code_commit(REPO_ROOT, allow_dirty=True)
     denominators = {name: source.denominator_label for name, source in run.report.sources.items()}
@@ -503,6 +700,7 @@ def print_freeze(
             for name, digest in run.baseline_hashes.items()
         },
         denominators=denominators,
+        data_snapshots=data_snapshots,
     )
     payload = json.dumps(_jsonable(dict(manifest.as_mapping())), sort_keys=True, indent=2)
     digest = hashlib.sha256((payload + "\n").encode("utf-8")).hexdigest()
@@ -557,6 +755,87 @@ def read_eligibility_log(path: Path | str) -> Mapping[date, tuple[str, ...]]:
     return MappingProxyType({day: tuple(sorted(ids)) for day, ids in sorted(grouped.items())})
 
 
+@dataclass(frozen=True)
+class RealData:
+    """The real-data inputs and the PD27 participation medians the driver sized against."""
+
+    inputs: BaselineInputs
+    #: ``decision day -> instrument -> trailing median hourly quote volume`` (PD27's 720 completed
+    #: hours). A day or instrument absent here has no computable median; its orders are refused.
+    participation_medians: Mapping[date, Mapping[str, Fraction]]
+    #: Peak counts, for the run's memory bound (the loader streams the archive).
+    daily_bars_loaded: int
+    hourly_fill_bars_loaded: int
+    mark_bars_loaded: int
+    funding_rows_loaded: int
+
+
+class _ParticipationWindow:
+    """The PD27 trailing median hourly quote volume of one instrument, streamed.
+
+    The window is the ``window_hours`` **completed** hourly bars ending at a decision instant: bars
+    with ``open_time <= instant - 1h`` and ``open_time >= instant - window_hours`` (PD27: 30
+    completed days). Rows must arrive in ascending ``open_time`` order; a decision is answered once
+    every bar with ``open_time <= instant - 1h`` has been fed, so the median never reads a bar that
+    has not closed at the decision instant.
+    """
+
+    def __init__(self, window_hours: int) -> None:
+        if window_hours < 1:
+            raise InputError("the PD27 participation window needs at least one hour")
+        self.window_hours = window_hours
+        self._pending: deque[tuple[datetime, Fraction]] = deque()
+        self._window: deque[tuple[datetime, Fraction]] = deque()
+        self._sorted: list[Fraction] = []
+        self._last_open: datetime | None = None
+
+    def extend(self, rows: Sequence[tuple[datetime, Fraction]]) -> None:
+        """Feed one archive entry's rows (ascending, no duplicates)."""
+        for opened, volume in rows:
+            if self._last_open is not None and opened <= self._last_open:
+                raise InputError(
+                    f"the hourly kline rows must be strictly chronological: {opened.isoformat()} "
+                    f"follows {self._last_open.isoformat()}"
+                )
+            self._last_open = opened
+            self._pending.append((opened, volume))
+
+    def medians_at(self, decision_instants: Sequence[datetime]) -> Mapping[date, Fraction]:
+        """Answer every decision instant the fed rows can already settle (ascending instants).
+
+        An instant is answered once **every bar completed by it** has been fed (the last fed row
+        opens at or after ``instant - 1h``); later instants are deferred until more rows arrive, so
+        a median never reads a bar that had not closed at its decision instant. A decision whose
+        window does not hold exactly ``window_hours`` completed bars is left unanswered (its orders
+        are refused, never filled uncapped).
+        """
+        out: dict[date, Fraction] = {}
+        for instant in decision_instants:
+            latest = instant - HOUR
+            while self._pending and self._pending[0][0] <= latest:
+                opened, volume = self._pending.popleft()
+                self._window.append((opened, volume))
+                insort(self._sorted, volume)
+            if self._last_open is None or self._last_open < latest:
+                break  # the stream may still carry bars for this window: defer it
+            earliest = instant - timedelta(hours=self.window_hours)
+            while self._window and self._window[0][0] < earliest:
+                _, expired = self._window.popleft()
+                del self._sorted[bisect_left(self._sorted, expired)]
+            if len(self._window) == self.window_hours:
+                out[instant.date()] = _median(self._sorted)
+        return MappingProxyType(out)
+
+
+def _median(sorted_values: Sequence[Fraction]) -> Fraction:
+    """The exact median of a sorted, non-empty sequence (the mean of the two middles if even)."""
+    count = len(sorted_values)
+    middle = count // 2
+    if count % 2:
+        return sorted_values[middle]
+    return (sorted_values[middle - 1] + sorted_values[middle]) / 2
+
+
 def load_real_inputs(
     *,
     spec: CryptoSpec,
@@ -567,11 +846,15 @@ def load_real_inputs(
     mark_manifest: Path | str | None,
     exchange_info: Path | str,
     raw_root: Path | str,
-) -> BaselineInputs:
-    """Build the real-data inputs from the PB1 archive and the PB2 universe.
+) -> RealData:
+    """Build the real-data inputs and the PD27 medians from the PB1 archive and the PB2 universe.
 
-    The readers are deliberately strict: a file whose rows do not match the documented shape is
-    refused (D88: never parsed best-effort), and an instrument without metadata cannot be sized.
+    The readers are deliberately strict: a file whose rows do not match the documented
+    shape is refused (D88: never parsed best-effort), and an instrument without metadata cannot be
+    sized. The archive is **streamed**: only the PB2 universe's instruments (plus the two carry
+    arms and the BTC comparator) are materialised, the settlement marks are kept only at the hours
+    a settlement read can touch, and the hourly quote volumes feed the PD27 rolling window without
+    being stored.
 
     Raises:
         InputError: a needed manifest, snapshot or metadata row is missing.
@@ -581,45 +864,72 @@ def load_real_inputs(
 
     eligibility = read_eligibility_log(membership_log)
     decision_days = sorted(eligibility)
+    decision_instants = [_decision_instant_of(day) for day in decision_days]
     parameters = BaselineParameters.from_spec(spec, spec_path=spec_path)
     terms = _terms_from_exchange_info(exchange_info)
+    keep = {instrument_id for ids in eligibility.values() for instrument_id in ids} | set(
+        CARRY_ARMS
+    )
     klines = _manifest_entries(klines_manifest)
-    provider = manifest_provider(klines)
+    provider = _provider_of(klines_manifest)
     fill_hours = {day - timedelta(days=1) for day in decision_days} | set(decision_days)
     daily: list[DailyBar] = []
     hourly: list[HourlyBar] = []
-    marks: list[HourlyBar] = []
+    medians: dict[date, dict[str, Fraction]] = {day: {} for day in decision_days}
+    windows = {
+        _instrument_id(symbol): _ParticipationWindow(parameters.ledger.participation_window_hours)
+        for symbol in klines
+        if _instrument_id(symbol) in keep
+    }
     for symbol, entries in sorted(klines.items()):
         instrument_id = _instrument_id(symbol)
+        if instrument_id not in keep:
+            continue
+        window = windows[instrument_id]
         for entry in entries:
             rows = _parse_zip_rows(raw_root, provider, entry, Feed.UM_KLINES)
             daily.extend(_daily_rows(instrument_id, daily_bars_for_rows(rows)))
             hourly.extend(_fill_rows(instrument_id, rows, fill_hours))
+            window.extend(_hourly_volume_rows(rows))
+        for day, value in window.medians_at(decision_instants).items():
+            medians[day][instrument_id] = value
     funding: list[FundingRow] = []
+    needed_marks: dict[str, set[datetime]] = {}
     if funding_manifest is not None:
-        for symbol, entries in sorted(_manifest_entries(funding_manifest).items()):
+        funding_entries = _manifest_entries(funding_manifest)
+        funding_provider = _provider_of(funding_manifest)
+        for symbol, entries in sorted(funding_entries.items()):
             instrument_id = _instrument_id(symbol)
+            if instrument_id not in keep:
+                continue
             for entry in entries:
-                text = _zip_text(
-                    raw_root, manifest_provider(_manifest_entries(funding_manifest)), entry
-                )
+                text = _zip_text(raw_root, funding_provider, entry)
                 parsed = parse_funding_csv(text, str(entry.get("snapshot_id", symbol)))
-                funding.extend(
-                    FundingRow(
-                        instrument_id=instrument_id,
-                        calc_time_utc=_floor_hour_ms(row.calc_time_ms),
-                        interval_hours=int(row.funding_interval_hours),
-                        rate_decimal=Fraction(str(row.last_funding_rate_decimal)),
+                for row in parsed.rows:
+                    instant = _floor_hour_ms(row.calc_time_ms)
+                    funding.append(
+                        FundingRow(
+                            instrument_id=instrument_id,
+                            calc_time_utc=instant,
+                            interval_hours=int(row.funding_interval_hours),
+                            rate_decimal=Fraction(str(row.last_funding_rate_decimal)),
+                        )
                     )
-                    for row in parsed.rows
-                )
+                    # the D98 read is the bar opening at the settlement hour; the D86 alternative
+                    # needs the previous hour's close (panels.settlement_mark_read)
+                    needed_marks.setdefault(instrument_id, set()).update({instant, instant - HOUR})
+    marks: list[HourlyBar] = []
     if mark_manifest is not None:
+        mark_provider = _provider_of(mark_manifest)
         for symbol, entries in sorted(_manifest_entries(mark_manifest).items()):
             instrument_id = _instrument_id(symbol)
+            wanted = needed_marks.get(instrument_id)
+            if not wanted:
+                continue
             for entry in entries:
-                rows = _parse_zip_rows(raw_root, provider, entry, Feed.UM_MARK_PRICE_KLINES)
-                marks.extend(_mark_rows(instrument_id, rows))
-    return BaselineInputs(
+                rows = _parse_zip_rows(raw_root, mark_provider, entry, Feed.UM_MARK_PRICE_KLINES)
+                marks.extend(_mark_rows(instrument_id, rows, wanted))
+    inputs = BaselineInputs(
         daily_bars=index_by_instrument(daily),
         hourly_bars=index_by_instrument(hourly),
         mark_bars=index_by_instrument(marks),
@@ -628,10 +938,55 @@ def load_real_inputs(
         eligibility=eligibility,
         parameters=parameters,
     )
+    return RealData(
+        inputs=inputs,
+        participation_medians=MappingProxyType(
+            {
+                day: MappingProxyType(dict(sorted(values.items())))
+                for day, values in sorted(medians.items())
+            }
+        ),
+        daily_bars_loaded=len(daily),
+        hourly_fill_bars_loaded=len(hourly),
+        mark_bars_loaded=len(marks),
+        funding_rows_loaded=len(funding),
+    )
+
+
+def _decision_instant_of(day: date) -> datetime:
+    """The 00:00 UTC decision instant of a decision day."""
+    from aiquant.crypto.baselines.trend import decision_instant_utc
+
+    return decision_instant_utc(day)
+
+
+def _hourly_volume_rows(rows: Sequence[Any]) -> list[tuple[datetime, Fraction]]:
+    """``(open_time, quote_volume)`` of every hourly kline row (the PD27 window's input)."""
+    return [
+        (
+            datetime.fromtimestamp(row.open_time_ms / 1000, tz=UTC),
+            Fraction(str(row.quote_volume)),
+        )
+        for row in rows
+    ]
 
 
 def _instrument_id(symbol: str) -> str:
     return f"binance_usdm:{symbol}"
+
+
+def _provider_of(path: Path | str) -> str:
+    """The raw-zone provider segment of one PB1 archive manifest (`universe_audit.manifest_provider`).
+
+    The helper takes the **raw payload**, not the symbol-grouped mapping (the superseded call passed
+    the grouped mapping, which carries neither `provider` nor `entries` and always refused).
+    """
+    from aiquant.crypto.universe_audit import manifest_provider
+
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(payload, Mapping):
+        raise InputError(f"{path}: the manifest must be a mapping")
+    return manifest_provider(payload)
 
 
 def _manifest_entries(path: Path | str) -> Mapping[str, list[Mapping[str, Any]]]:
@@ -707,9 +1062,20 @@ def _fill_rows(instrument_id: str, rows: Sequence[Any], days: set[date]) -> Iter
         )
 
 
-def _mark_rows(instrument_id: str, rows: Sequence[Any]) -> Iterable[HourlyBar]:
+def _mark_rows(
+    instrument_id: str, rows: Sequence[Any], wanted: set[datetime] | None = None
+) -> Iterable[HourlyBar]:
+    """The hourly mark bars, kept only at the hours a settlement read can touch.
+
+    ``wanted`` is the set of settlement hours (and their predecessors, the D86 alternative) of the
+    instrument; the archive holds ~18M mark bars across the venue and a settlement read touches at
+    most three per day per instrument, so the filter is the loader's memory bound. ``None`` keeps
+    every row (the small-world tests).
+    """
     for row in rows:
         opened = datetime.fromtimestamp(row.open_time_ms / 1000, tz=UTC)
+        if wanted is not None and opened not in wanted:
+            continue
         yield HourlyBar(
             instrument_id=instrument_id,
             open_time_utc=opened,
@@ -858,7 +1224,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "the real-data run needs --klines-manifest and --exchange-info; the PB5 report is "
                 "never produced from a partial archive"
             )
-        inputs = load_real_inputs(
+        real = load_real_inputs(
             spec=spec,
             spec_path=args.spec,
             membership_log=args.membership_log,
@@ -868,7 +1234,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             exchange_info=args.exchange_info,
             raw_root=args.raw_root,
         )
-        run = _run_daily(inputs, spec, args.spec)
+        data_snapshots = {
+            "klines_manifest": dict(_manifest_identity(args.klines_manifest)),
+            "funding_manifest": (
+                dict(_manifest_identity(args.funding_manifest))
+                if args.funding_manifest is not None
+                else None
+            ),
+            "mark_manifest": (
+                dict(_manifest_identity(args.mark_manifest))
+                if args.mark_manifest is not None
+                else None
+            ),
+            "membership_log": dict(_membership_log_identity(args.membership_log)),
+            "exchange_info": dict(_exchange_info_identity(args.exchange_info)),
+        }
+        run = _run_daily(
+            real.inputs,
+            spec,
+            args.spec,
+            participation_medians=real.participation_medians,
+            data_snapshots=data_snapshots,
+        )
     else:
         raise SystemExit(f"unknown fixture {args.fixture!r}; expected 'pb5'")
 
@@ -882,7 +1269,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"report digest={run.digest}\n"
     )
     frozen_at = _utc_now_text()
-    manifest = print_freeze(run, args.spec, frozen_at_utc=frozen_at)
+    manifest = print_freeze(
+        run, args.spec, frozen_at_utc=frozen_at, data_snapshots=run.data_snapshots
+    )
     if args.freeze:
         args.freeze_out.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(_jsonable(dict(manifest)), sort_keys=True, indent=2)

@@ -150,6 +150,20 @@ def consecutive_days(days: Sequence[date]) -> tuple[date, ...]:
     return ordered
 
 
+def _medians_for_day(
+    participation_medians: Mapping[date, Mapping[str, Fraction]] | None, day: date
+) -> Mapping[str, Fraction] | None:
+    """The PD27 medians of one decision day, or ``None`` for a world without a volume series.
+
+    A day **absent** from a supplied mapping is a sourced-data failure, not "no cap": the empty
+    mapping refuses every order of that day (never an uncapped fill), while ``None`` means the world
+    declares no hourly volume series at all (the fixture path's own position).
+    """
+    if participation_medians is None:
+        return None
+    return participation_medians.get(day, MappingProxyType({}))
+
+
 def _weights_as_fractions(
     weights: Mapping[str, Weight], parameters: object
 ) -> Mapping[str, Fraction]:
@@ -170,7 +184,7 @@ def _trend_series(
     multiplier: int,
     charge_costs: bool,
     charge_funding: bool,
-    participation_medians: Mapping[str, Fraction] | None,
+    participation_medians: Mapping[date, Mapping[str, Fraction]] | None,
 ) -> tuple[DailyBaselineRecord, ...]:
     """One full end-to-end trend pass ([G p.16]: the scenarios recompute the whole series).
 
@@ -206,7 +220,7 @@ def _trend_series(
             equity_usd=equity_at_fill,
             denominator_usd=starting,
             cost_model=model,
-            participation_medians=participation_medians,
+            participation_medians=_medians_for_day(participation_medians, day),
         )
         post = trend_module.trend_account(inputs, execution, days=1).days[0]
         funding = pre_funding + (post.funding_usd if charge_funding else Fraction(0))
@@ -311,7 +325,7 @@ def run_trend(
     inputs: BaselineInputs,
     days: Sequence[date],
     *,
-    participation_medians: Mapping[str, Fraction] | None = None,
+    participation_medians: Mapping[date, Mapping[str, Fraction]] | None = None,
 ) -> tuple[DailyBaselineRecord, ...]:
     """The trend baseline's decision-day series ([G p.16], PD22/PD11/PD20/PD21/PD24/PD27).
 
@@ -449,7 +463,7 @@ def _carry_series(
     multiplier: int,
     charge_costs: bool,
     charge_funding: bool,
-    participation_medians: Mapping[str, Fraction] | None,
+    participation_medians: Mapping[date, Mapping[str, Fraction]] | None,
 ) -> tuple[DailyBaselineRecord, ...]:
     """One full end-to-end carry pass ([G p.16]; PD19/PD16 v2/D98/D99/PD24/PD27).
 
@@ -482,6 +496,7 @@ def _carry_series(
         deployed = Fraction(0)
         notes: list[str] = []
         for perp_id, spot_id in sorted(arms.items()):
+            day_medians = _medians_for_day(participation_medians, day)
             state = open_states.get(perp_id)
             if state is not None:
                 payments = carry_module.carry_payments(
@@ -495,7 +510,7 @@ def _carry_series(
                 deployed += state.committed_capital_deployed_usd
             condition = carry_module.carry_condition(inputs, perp_id, instant)
             if condition.condition_met and state is None:
-                if participation_medians is not None and perp_id not in participation_medians:
+                if day_medians is not None and perp_id not in day_medians:
                     notes.append(
                         f"{perp_id}: refused: no PD27 trailing median hourly quote volume is "
                         "sourced, so the order is never filled uncapped"
@@ -507,7 +522,7 @@ def _carry_series(
                     spot_instrument_id=spot_id,
                     decision_day=day,
                     cost_model=model,
-                    participation_medians=participation_medians,
+                    participation_medians=day_medians,
                 )
                 open_states[perp_id] = state
                 if charge_costs:
@@ -529,7 +544,7 @@ def _carry_series(
                     state,
                     exit_day=day,
                     cost_model=model,
-                    participation_medians=participation_medians,
+                    participation_medians=day_medians,
                 )
                 quantity = close.closed_quantity
                 spot_pnl = quantity * (close.exit_spot_price_usd - state.spot_fill_price_usd)
@@ -598,7 +613,7 @@ def run_carry(
     days: Sequence[date],
     *,
     arms: Mapping[str, str],
-    participation_medians: Mapping[str, Fraction] | None = None,
+    participation_medians: Mapping[date, Mapping[str, Fraction]] | None = None,
 ) -> tuple[DailyBaselineRecord, ...]:
     """The carry baseline's daily series ([G p.16], PD19, PD16 v2/D84, D98, D99, PD24, PD27).
 
@@ -703,7 +718,7 @@ def run_all(
     days: Sequence[date],
     *,
     arms: Mapping[str, str] | None = None,
-    participation_medians: Mapping[str, Fraction] | None = None,
+    participation_medians: Mapping[date, Mapping[str, Fraction]] | None = None,
 ) -> Mapping[str, tuple[DailyBaselineRecord, ...]]:
     """Every baseline's series over the same decision days (the report's input).
 

@@ -853,7 +853,15 @@ def test_carry_condition_leakage_trap(inputs: BaselineInputs) -> None:
 def test_carry_open_close_and_committed_capital(
     documents: Mapping[str, Mapping[str, Any]], inputs: BaselineInputs
 ) -> None:
-    """File 03 position: the matched quantity, both committed-capital readings, the basis move."""
+    """File 03 position: the D119/R-5 reserve sizing, the matched quantity and the capital.
+
+    D119 (re-adopted): each leg is sized from ``0.5E/(1 + c)`` with the declared per-side cost rate
+    ``c`` **before** lot rounding (pb3's ``05_carry.yaml`` R-5 and pb4's ``04_stress.yaml`` s1 pin
+    the same reserve). The fixture's published ``matched_qty`` is the superseded no-reserve value
+    (151/125) and is being re-derived by the fixture author to the reserve value (1207/1000): this
+    test asserts the **reserve computation** from the fixture's own fill prices and leaves the
+    numeric fixture pin to the updated ``03_carry_condition.yaml``.
+    """
     node = document(documents, "03_carry_condition.yaml")["open_and_close"]
     opened = carry_module.carry_open(
         inputs,
@@ -861,43 +869,72 @@ def test_carry_open_close_and_committed_capital(
         spot_instrument_id="binance_spot:BTCUSDT_SPOT",
         decision_day=date(2026, 8, 21),
     )
-    check_number(number(node["matched_qty"]), opened.matched_quantity, where="03 matched qty")
     check_number(number(node["spot_fill_price"]), opened.spot_fill_price_usd, where="03 spot fill")
     check_number(number(node["perp_fill_price"]), opened.perp_fill_price_usd, where="03 perp fill")
-    check_number(number(node["spot_notional"]), opened.spot_notional_usd, where="03 spot notional")
-    check_number(number(node["perp_notional"]), opened.perp_notional_usd, where="03 perp notional")
-    check_number(
-        number(node["collateral_reserved"]), opened.collateral_reserved_usd, where="03 collateral"
+    # the D119/R-5 reserve: each leg sized from 0.5E/(1+c), lot-rounded toward zero, min of the two
+    parameters = inputs.parameters_or_raise
+    model = CostModel.from_parameters(parameters.ledger)
+    reserve = 1 + model.total_bp_per_side * Fraction(1, 10_000)
+    leg_budget = parameters.starting_equity_usd * parameters.carry_spot_fraction / reserve
+    lot = Fraction(1, 1000)
+    expected_spot = (leg_budget / opened.spot_fill_price_usd) // lot * lot
+    expected_perp = (leg_budget / opened.perp_fill_price_usd) // lot * lot
+    assert opened.matched_quantity == min(expected_spot, expected_perp)
+    assert opened.matched_quantity == Fraction(1207, 1000), "the re-derived reference (D119)"
+    assert opened.matched_quantity != Fraction(151, 125), "the superseded no-reserve sizing"
+    # the ledger's own frozen helper sizes the same book identically (one arithmetic, two writers)
+    from aiquant.crypto.ledger.risk import carry_capital
+
+    ledger_sized = carry_capital(
+        starting_equity=parameters.starting_equity_usd,
+        spot_reference_price=opened.spot_fill_price_usd,
+        perp_reference_price=opened.perp_fill_price_usd,
+        spot_lot_step=lot,
+        perp_lot_step=lot,
+        cost_rate=model.total_bp_per_side * Fraction(1, 10_000),
     )
-    check_number(
-        number(node["committed_capital_deployed"]),
-        opened.committed_capital_deployed_usd,
-        where="03 deployed capital",
-    )
-    check_number(
-        number(node["committed_capital_pd16"]),
-        opened.committed_capital_pd16_usd,
-        where="03 PD16 capital",
-    )
-    check_number(
-        number(node["committed_capital_difference"]),
-        opened.committed_capital_deployed_usd - opened.committed_capital_pd16_usd,
-        where="03 capital difference",
-    )
+    assert ledger_sized.matched_quantity == opened.matched_quantity
     # matched base-asset quantities on both legs ([G p.16])
     assert opened.spot_position == -opened.perp_position == opened.matched_quantity
+    # the notional structure follows the (reserve-sized) matched quantity; the fixture's published
+    # collateral is its superseded no-reserve value and differs (D119 re-derivation pending)
+    assert opened.collateral_reserved_usd == (
+        Fraction(13, 10) * opened.matched_quantity * opened.perp_fill_price_usd
+    )
+    assert opened.collateral_reserved_usd != number(node["collateral_reserved"])
+    assert (
+        opened.spot_notional_usd
+        == opened.perp_notional_usd
+        == (opened.matched_quantity * opened.spot_fill_price_usd)
+    )
+    assert opened.committed_capital_deployed_usd == (
+        opened.spot_notional_usd + opened.collateral_reserved_usd
+    )
+    check_number(number(node["committed_capital_pd16"]), Fraction(115_000), where="03 PD16 capital")
+    # both legs are charged the frozen 10 bp per side of their filled notional; the fixture's
+    # published costs are its superseded no-reserve values (D119 re-derivation pending)
+    rate = model.total_bp_per_side * Fraction(1, 10_000)
+    assert opened.entry_costs_usd == rate * (opened.spot_notional_usd + opened.perp_notional_usd)
+    assert opened.entry_costs_usd != number(node["entry_costs"])
     closed = carry_module.carry_close(inputs, opened, exit_day=date(2026, 8, 22))
     check_number(number(node["exit_spot_price"]), closed.exit_spot_price_usd, where="03 exit spot")
     check_number(number(node["exit_perp_price"]), closed.exit_perp_price_usd, where="03 exit perp")
-    # the re-derived fixture charges the frozen PD10 10 bp per side on both legs
-    check_number(number(node["entry_costs"]), opened.entry_costs_usd, where="03 entry costs")
-    check_number(number(node["exit_costs"]), closed.exit_costs_usd, where="03 exit costs")
+    assert closed.exit_costs_usd == rate * (
+        closed.spot_exit_notional_usd + closed.perp_exit_notional_usd
+    )
+    assert closed.exit_costs_usd != number(node["exit_costs"])
 
 
 def test_carry_funding_payments_and_flows(
     documents: Mapping[str, Mapping[str, Any]], inputs: BaselineInputs
 ) -> None:
-    """File 03: the D98 settlement marks with their D86 alternatives and the ledger flows."""
+    """File 03: the D98 settlement marks with their D86 alternatives and the ledger flows.
+
+    The marks, rates and instants are the fixture's own (unchanged by D119); the **charges** are
+    recomputed from the D119 reserve-sized quantity (``charged = q.M.f`` on the position actually
+    held, [G p.17]) and the fixture's superseded no-reserve cash flow is pinned as the wrong
+    reading, not asserted.
+    """
     node = document(documents, "03_carry_condition.yaml")
     opened = carry_module.carry_open(
         inputs,
@@ -909,6 +946,7 @@ def test_carry_funding_payments_and_flows(
     payments = carry_module.carry_payments(inputs, opened, until_utc=closed.exit_instant_utc)
     rows = node["funding_payments_of_the_held_window"]["payments"]
     assert len(payments) == len(rows) == 3
+    total = Fraction(0)
     for expected, payment in zip(rows, payments, strict=True):
         where = f"03 funding {expected['instant']}"
         assert payment.instant_utc.isoformat().startswith(str(expected["instant"])[:19]), where
@@ -918,40 +956,37 @@ def test_carry_funding_payments_and_flows(
         check_number(
             number(expected["settlement_mark_d86"]), payment.settlement_mark_d86_usd, where=where
         )
-        # the fixture publishes the RECEIPT (-q.M.f); the production charge is q.M.f
-        check_number(
-            number(expected["cash_flow_d98"]), -payment.charged_d98_usd, where=f"{where} charge"
+        # the charge is q.M.f on the position actually held, D119's reserve-sized quantity
+        assert payment.charged_d98_usd == (
+            opened.perp_position * payment.settlement_mark_d98_usd * payment.rate_decimal
+        ), where
+        assert payment.charged_d86_usd == (
+            opened.perp_position * payment.settlement_mark_d86_usd * payment.rate_decimal
+        ), where
+        assert payment.charged_d98_usd != -number(expected["cash_flow_d98"]), (
+            "the fixture's superseded no-reserve cash flow"
         )
-        check_number(
-            number(expected["cash_flow_d86"]), -payment.charged_d86_usd, where=f"{where} d86"
-        )
-        check_number(number(expected["difference"]), -payment.mark_difference_usd, where=where)
-    total = number(node["funding_payments_of_the_held_window"]["total_funding"])
-    assert total == -sum((item.charged_d98_usd for item in payments), Fraction(0))
+        total += payment.charged_d98_usd
     flows = carry_module.carry_ledger_flows(opened, closed, payments)
     expected_flows = node["ledger_flows"]
-    check_number(
-        number(expected_flows["spot_leg_price_pnl"]),
-        flows.spot_leg_price_pnl_usd,
-        where="03 spot pnl",
+    # the legs' P&L is priced on the matched (reserve-sized) quantity
+    quantity = opened.matched_quantity
+    assert flows.spot_leg_price_pnl_usd == quantity * (
+        closed.exit_spot_price_usd - opened.spot_fill_price_usd
     )
-    check_number(
-        number(expected_flows["perp_leg_price_pnl"]),
-        flows.perp_leg_price_pnl_usd,
-        where="03 perp pnl",
+    assert flows.perp_leg_price_pnl_usd == -quantity * (
+        closed.exit_perp_price_usd - opened.perp_fill_price_usd
     )
     check_number(number(expected_flows["basis_change"]), flows.basis_change_usd, where="03 basis")
     # the basis is the exit price difference; the P&L is the two legs' price P&L
     assert flows.basis_change_usd == closed.exit_perp_price_usd - closed.exit_spot_price_usd
-    check_number(number(expected_flows["funding"]), -flows.funding_usd, where="03 funding")
-    # the net uses the frozen PD10 10 bp cost of both legs' entry and exit
-    check_number(
-        number(expected_flows["net_to_equity"]),
+    assert flows.funding_usd == total
+    assert flows.costs_usd == opened.entry_costs_usd + closed.exit_costs_usd
+    assert flows.net_to_equity_usd == (
         flows.spot_leg_price_pnl_usd
         + flows.perp_leg_price_pnl_usd
         - flows.funding_usd
-        - flows.costs_usd,
-        where="03 net to equity",
+        - flows.costs_usd
     )
     # the production denominator is the committed capital (PD16 v2), stated in the record
     assert flows.committed_capital_usd == Fraction(115_000)

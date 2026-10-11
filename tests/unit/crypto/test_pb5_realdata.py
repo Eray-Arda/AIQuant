@@ -1,0 +1,325 @@
+"""The real-data path's readers: the streaming loader, the PD27 window and the input identities.
+
+The PB1 archive is not committed (``data/`` is gitignored), so these tests build a **synthetic
+archive slice** with the WP1 raw-zone layout the loader documents (manifest -> provider ->
+snapshot directory -> one zip -> one CSV), run :func:`aiquant.crypto.baselines_cli.load_real_inputs`
+over it and assert the streaming properties the review asked for: only the PB2 universe is
+materialised, the settlement marks are kept only at the hours a settlement read can touch, the PD27
+medians come from the 720 completed hourly bars without storing them, and the peak memory stays
+bounded (measured with :mod:`tracemalloc`).
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import tracemalloc
+import zipfile
+from datetime import UTC, date, datetime, timedelta
+from fractions import Fraction
+from pathlib import Path
+from types import MappingProxyType
+
+import pytest
+
+from aiquant.crypto.baselines_cli import (
+    _ParticipationWindow,
+    _exchange_info_identity,
+    _manifest_identity,
+    _median,
+    _membership_log_identity,
+    load_real_inputs,
+)
+from aiquant.crypto.ledger.errors import InputError
+from aiquant.crypto.spec import load_crypto_spec
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SPEC_PATH = REPO_ROOT / "specs" / "crypto_spec.yaml"
+PROVIDER = "binance-um-test"
+
+_HOUR_MS = 3_600_000
+#: The first archived hour (a Sunday midnight, so every UTC day has a full 24/24 set).
+FIRST_HOUR = datetime(2026, 2, 1, tzinfo=UTC)
+
+
+def _kline_csv(*, start_hour: datetime, hours: int, base: int, volume: Fraction) -> str:
+    """Headerless 1h kline rows (open_time ms, OHLC, volume, close_time ms, quote_volume, ...).
+
+    The tape alternates ``base`` and ``base x (1 + 1/25)`` on consecutive UTC days (a +/-4 %
+    two-step day return, exactly the tiny-world pattern), so every derived return is a small exact
+    fraction and the ledger's radical arithmetic stays on its fast path.
+    """
+    lines: list[str] = []
+    for offset in range(hours):
+        opened = start_hour + timedelta(hours=offset)
+        open_ms = int(opened.timestamp() * 1000)
+        close_ms = open_ms + _HOUR_MS - 1
+        day_index = offset // 24
+        price = base if day_index % 2 == 0 else base * 26 // 25
+        lines.append(f"{open_ms},{price},{price},{price},{price},1,{close_ms},{volume},1,0,0,0")
+    return "\n".join(lines) + "\n"
+
+
+def _write_snapshot(root: Path, snapshot_id: str, name: str, text: str) -> None:
+    directory = root / PROVIDER / snapshot_id
+    directory.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(directory / f"{name}.zip", "w") as archive:
+        archive.writestr(f"{name}.csv", text)
+
+
+def _write_manifest(path: Path, entries: list[dict[str, object]]) -> None:
+    path.write_text(
+        json.dumps({"provider": PROVIDER, "entries": entries}, sort_keys=True),
+        encoding="utf-8",
+    )
+
+
+def _write_membership_log(path: Path, decisions: dict[date, tuple[str, ...]]) -> None:
+    with (
+        path.open("wb") as raw,
+        gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as handle,
+    ):
+        for day, ids in decisions.items():
+            for instrument_id in (*ids, "binance_usdm:CCCUSDT"):
+                row = {
+                    "universe_id": "binance_usdm_starter_v1",
+                    "decision_time_utc": f"{day.isoformat()}T00:00:00.000Z",
+                    "instrument_id": instrument_id,
+                    "eligible": instrument_id in ids,
+                }
+                handle.write((json.dumps(row, sort_keys=True) + "\n").encode("utf-8"))
+
+
+def _write_exchange_info(path: Path) -> None:
+    symbols = []
+    for symbol in ("AAAUSDT", "BTCUSDT", "CCCUSDT"):
+        symbols.append(
+            {
+                "symbol": symbol,
+                "contractType": "PERPETUAL",
+                "filters": [
+                    {"filterType": "LOT_SIZE", "stepSize": "0.001"},
+                    {"filterType": "MIN_NOTIONAL", "notional": "10"},
+                ],
+            }
+        )
+    path.write_text(json.dumps({"symbols": symbols}), encoding="utf-8")
+
+
+def _archive(tmp_path: Path, *, hours: int = 24 * 97) -> dict[str, Path]:
+    """A synthetic archive slice: 32 days of hourly klines for three symbols, funding and marks."""
+    raw_root = tmp_path / "raw"
+    klines_manifest = tmp_path / "klines.json"
+    funding_manifest = tmp_path / "funding.json"
+    mark_manifest = tmp_path / "marks.json"
+    membership_log = tmp_path / "membership_log.jsonl.gz"
+    exchange_info = tmp_path / "exchangeInfo.json"
+    decision_days = {
+        FIRST_HOUR.date() + timedelta(days=95): (
+            "binance_usdm:AAAUSDT",
+            "binance_usdm:BTCUSDT",
+        ),
+        FIRST_HOUR.date() + timedelta(days=96): (
+            "binance_usdm:AAAUSDT",
+            "binance_usdm:BTCUSDT",
+        ),
+    }
+    _write_membership_log(membership_log, decision_days)
+    _write_exchange_info(exchange_info)
+    kline_entries: list[dict[str, object]] = []
+    for symbol, volume in (("AAAUSDT", 1000), ("BTCUSDT", 5000), ("CCCUSDT", 7)):
+        snapshot_id = f"{PROVIDER}-{symbol}-202602"
+        kline_entries.append({"symbol": symbol, "snapshot_id": snapshot_id})
+        _write_snapshot(
+            raw_root,
+            snapshot_id,
+            f"{symbol}-1h",
+            _kline_csv(
+                start_hour=FIRST_HOUR,
+                hours=hours,
+                base=100 if symbol != "BTCUSDT" else 1000,
+                volume=Fraction(volume),
+            ),
+        )
+    _write_manifest(klines_manifest, kline_entries)
+    # a settlement per day at 08:00 and one at 16:00 for the eligible instrument only
+    funding_rows: list[str] = []
+    for offset in range(hours // 24):
+        day = FIRST_HOUR + timedelta(days=offset)
+        for hour in (8, 16):
+            opened = day.replace(hour=hour)
+            funding_rows.append(f"{int(opened.timestamp() * 1000)},8,0.0001")
+    funding_snapshot = f"{PROVIDER}-AAAUSDT-funding-202602"
+    _write_snapshot(
+        raw_root, funding_snapshot, "AAAUSDT-fundingRate", "\n".join(funding_rows) + "\n"
+    )
+    _write_manifest(funding_manifest, [{"symbol": "AAAUSDT", "snapshot_id": funding_snapshot}])
+    mark_rows: list[str] = []
+    for row in funding_rows:  # one mark bar per settlement hour and its predecessor
+        open_ms = int(row.split(",")[0])
+        for stamp in (open_ms - _HOUR_MS, open_ms):
+            mark_rows.append(f"{stamp},200,201,199,200,1,{stamp + _HOUR_MS - 1},1,1,0,0,0")
+    mark_snapshot = f"{PROVIDER}-AAAUSDT-marks-202602"
+    _write_snapshot(raw_root, mark_snapshot, "AAAUSDT-markPriceKlines", "\n".join(mark_rows) + "\n")
+    _write_manifest(mark_manifest, [{"symbol": "AAAUSDT", "snapshot_id": mark_snapshot}])
+    return {
+        "raw_root": raw_root,
+        "klines_manifest": klines_manifest,
+        "funding_manifest": funding_manifest,
+        "mark_manifest": mark_manifest,
+        "membership_log": membership_log,
+        "exchange_info": exchange_info,
+    }
+
+
+def _load(tmp_path: Path, **overrides: object) -> object:
+    paths = _archive(tmp_path)
+    paths.update(overrides)  # type: ignore[arg-type]
+    return load_real_inputs(
+        spec=load_crypto_spec(SPEC_PATH),
+        spec_path=SPEC_PATH,
+        membership_log=paths["membership_log"],
+        klines_manifest=paths["klines_manifest"],
+        funding_manifest=paths["funding_manifest"],
+        mark_manifest=paths["mark_manifest"],
+        exchange_info=paths["exchange_info"],
+        raw_root=paths["raw_root"],
+    )
+
+
+def test_load_real_inputs_streams_the_universe_and_the_marks(tmp_path: Path) -> None:
+    """Only the PB2 universe is materialised; marks exist only at the settlement hours."""
+    real = _load(tmp_path)
+    inputs = real.inputs  # type: ignore[attr-defined]
+    assert set(inputs.daily_bars) == {"binance_usdm:AAAUSDT", "binance_usdm:BTCUSDT"}
+    assert "binance_usdm:CCCUSDT" not in inputs.daily_bars, "a non-universe symbol is never loaded"
+    assert set(inputs.funding) == {"binance_usdm:AAAUSDT"}
+    assert set(inputs.mark_bars) == {"binance_usdm:AAAUSDT"}
+    needed = {row.calc_time_utc for row in inputs.funding_rows("binance_usdm:AAAUSDT")} | {
+        row.calc_time_utc - timedelta(hours=1)
+        for row in inputs.funding_rows("binance_usdm:AAAUSDT")
+    }
+    loaded = {bar.open_time_utc for bar in inputs.mark_bars["binance_usdm:AAAUSDT"]}
+    assert loaded == needed, "the mark tape is filtered to the settlement hours it is read at"
+    assert real.mark_bars_loaded == len(needed)  # type: ignore[attr-defined]
+    # the daily bars are the universe's own history
+    assert len(inputs.daily_bars["binance_usdm:AAAUSDT"]) >= 96
+
+
+def test_load_real_inputs_computes_the_pd27_medians(tmp_path: Path) -> None:
+    """The PD27 medians are the 720 completed hourly quote volumes ending at the decision."""
+    real = _load(tmp_path)
+    medians = real.participation_medians  # type: ignore[attr-defined]
+    decision_days = sorted(real.inputs.eligibility)  # type: ignore[attr-defined]
+    assert decision_days, "the synthetic log declares decisions"
+    for day in decision_days:
+        assert "binance_usdm:AAAUSDT" in medians[day], day
+        # the world's quote volume is constant (1000), so the median is exactly it
+        assert medians[day]["binance_usdm:AAAUSDT"] == 1000, day
+    # a decision before the 30-day window is full has no median (the order is refused, not capped)
+    window = _ParticipationWindow(720)
+    window.extend([(FIRST_HOUR + timedelta(hours=offset), Fraction(1000)) for offset in range(720)])
+    early = FIRST_HOUR + timedelta(hours=400)
+    assert window.medians_at([early]) == {}
+    full_window_at = FIRST_HOUR + timedelta(hours=720)
+    assert window.medians_at([full_window_at]) == {full_window_at.date(): Fraction(1000)}
+
+
+def test_participation_window_reads_only_completed_hours() -> None:
+    """A bar that opens at the decision instant is NOT in the window ([G p.18] completed hours)."""
+    window = _ParticipationWindow(3)
+    start = datetime(2026, 3, 1, 0, 0, tzinfo=UTC)
+    window.extend([(start + timedelta(hours=offset), Fraction(offset)) for offset in range(5)])
+    decision = start + timedelta(hours=4)  # the bars at 01, 02, 03 are completed by 04:00
+    assert window.medians_at([decision]) == {decision.date(): Fraction(2)}
+
+
+def test_participation_window_refuses_unordered_rows() -> None:
+    """The streaming window refuses rows that are not strictly chronological (never a mis-window)."""
+    window = _ParticipationWindow(2)
+    start = datetime(2026, 3, 1, 0, 0, tzinfo=UTC)
+    window.extend([(start, Fraction(1)), (start + timedelta(hours=1), Fraction(2))])
+    with pytest.raises(InputError):
+        window.extend([(start, Fraction(3))])
+    with pytest.raises(InputError):
+        _ParticipationWindow(0)
+
+
+def test_median_is_exact_and_even_lengths_average_the_middles() -> None:
+    """The median of an even window is the exact mean of the two middles (never a float)."""
+    assert _median([Fraction(1), Fraction(2), Fraction(9)]) == 2
+    assert _median([Fraction(1), Fraction(2), Fraction(3), Fraction(10)]) == Fraction(5, 2)
+
+
+def test_load_real_inputs_peak_memory_stays_bounded(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The measured peak of the streaming load (the review's memory bound, finding 14).
+
+    The superseded loader materialised every mark bar of the archive (~18M rows venue-wide) in
+    memory; the streaming reader keeps only the universe, the settlement hours and a 720-value
+    rolling window per instrument. The measured peak over this slice is asserted against a bound
+    so a regression to a materialising reader fails loudly.
+    """
+    tracemalloc.start()
+    real = _load(tmp_path)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    with capsys.disabled():
+        print(
+            f"\nPB5 real-data slice: peak {peak / 1024 / 1024:.2f} MiB "
+            f"(daily {real.daily_bars_loaded}, fill {real.hourly_fill_bars_loaded}, "  # type: ignore[attr-defined]
+            f"marks {real.mark_bars_loaded}, funding {real.funding_rows_loaded})"  # type: ignore[attr-defined]
+        )
+    assert peak < 24 * 1024 * 1024, f"the streaming load peaked at {peak} bytes"
+
+
+def test_input_identities_record_the_snapshots_and_the_log(tmp_path: Path) -> None:
+    """The header/freeze identities: manifest sha256 + snapshot ids, log sha256, exchangeInfo."""
+    paths = _archive(tmp_path)
+    klines = _manifest_identity(paths["klines_manifest"])
+    assert set(klines["snapshot_ids"]) == {
+        f"{PROVIDER}-AAAUSDT-202602",
+        f"{PROVIDER}-BTCUSDT-202602",
+        f"{PROVIDER}-CCCUSDT-202602",
+    }
+    assert len(str(klines["sha256"])) == 64
+    log = _membership_log_identity(paths["membership_log"])
+    assert log["rows"] == 6  # two decisions x (two eligible + the ineligible universe member)
+    assert log["decision_days"] == 2
+    assert len(str(log["sha256"])) == 64
+    exchange = _exchange_info_identity(paths["exchange_info"])
+    assert exchange["symbols"] == 3
+    assert exchange["snapshot_id"] == tmp_path.name
+    with pytest.raises(InputError):
+        _exchange_info_identity(_write_empty(tmp_path))
+
+
+def _write_empty(tmp_path: Path) -> Path:
+    path = tmp_path / "empty-exchangeInfo.json"
+    path.write_text(json.dumps({"symbols": []}), encoding="utf-8")
+    return path
+
+
+def test_medians_reach_the_driver_and_a_missing_day_refuses(tmp_path: Path) -> None:
+    """The loader's medians are keyed so the driver resolves them; a missing day refuses orders.
+
+    The driver's PD27 behaviour itself is covered by the tiny-world branch tests; here the loader's
+    contract is pinned: every decision day the loader answered is resolvable by
+    ``daily._medians_for_day``, and a day it could not answer (no full 720-hour window) resolves to
+    the empty mapping, which refuses every order of that day rather than filling uncapped.
+    """
+    from aiquant.crypto.baselines import daily as daily_module
+
+    real = _load(tmp_path)
+    medians = real.participation_medians  # type: ignore[attr-defined]
+    inputs = real.inputs  # type: ignore[attr-defined]
+    days = daily_module.consecutive_days(sorted(inputs.eligibility))
+    for day in days:
+        resolved = daily_module._medians_for_day(medians, day)
+        assert resolved is not None and resolved, day
+        assert resolved["binance_usdm:AAAUSDT"] == 1000, day
+    unanswered = days[0] - timedelta(days=1)
+    assert daily_module._medians_for_day(medians, unanswered) == {}
+    # a world without a volume series (the fixture path) resolves to None: no cap is applied
+    assert daily_module._medians_for_day(None, days[0]) is None
