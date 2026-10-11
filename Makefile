@@ -192,8 +192,21 @@ crypto-ledger:
 	uv run python -m aiquant.crypto.ledger_cli --fixture pb3 $(CRYPTO_LEDGER_ARGS)
 	uv run python -m aiquant.crypto.ledger_cli --fixture pb4 $(CRYPTO_LEDGER_PB4_ARGS)
 
+# PB5: the three fixed crypto baselines (time-series trend, cross-sectional momentum, funding carry)
+# plus the equal-weight venue return benchmark with lagged membership and the baseline report. Loads
+# the FROZEN crypto spec (any other status refuses), the PB2 universe (the gitignored membership log
+# written by `make crypto-audit`; R-1: the baselines rank and trade that universe), the PB1 archive
+# (klines -> daily bars and the PD20 fill bars, fundingRate -> realized settlements, markPriceKlines
+# -> the settlement marks, exchangeInfo -> the lot steps and minimum notional) and writes the
+# committed aggregates reports/pb5/baselines.{json,md} plus the gitignored detail under
+# data/reports/pb5. Prints the [G p.16] freeze manifest on every run; --freeze also writes
+# reports/pb5/baseline_freeze.json. Run it twice: the printed baselines.json and baselines.md
+# SHA-256 values must not change.
+#   CRYPTO_BASELINES_ARGS="--klines-manifest <path> --exchange-info <json>" (required for real data;
+#   also --funding-manifest/--mark-manifest/--raw-root/--membership-log/--out-dir)
+#   CRYPTO_BASELINES_ARGS="--fixture pb5" replays the hand fixtures (inputs only) instead
 crypto-baselines:
-	@echo "not implemented yet: PB5 (three fixed crypto baselines, venue benchmark, baseline report)"; exit 2
+	uv run python -m aiquant.crypto.baselines_cli $(CRYPTO_BASELINES_ARGS)
 
 gate-b:
 	@echo "not implemented yet: PB6 (signed Gate B record and the LTW limitation note)"; exit 2
