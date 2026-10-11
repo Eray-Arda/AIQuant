@@ -14,6 +14,8 @@ from pathlib import Path
 import pytest
 
 from aiquant.registry.sqlite_events import (
+    APPEND_ONLY_TABLES,
+    EVENT_GUARD_TRIGGERS,
     SCHEMA_VERSION,
     TRIAL_INITIAL_STATE,
     TRIAL_TRANSITIONS,
@@ -337,17 +339,24 @@ def test_validate_transition_checks_first_state_unknown_states_and_other_entitie
         if first != TRIAL_INITIAL_STATE:
             with pytest.raises(InvalidTransitionError, match="first state must be 'proposed'"):
                 validate_transition("trial", None, first)
-    with pytest.raises(InvalidTransitionError, match="first state must be 'proposed'"):
+    # A to_state outside the closed vocabulary is reported as such even for a first event: the
+    # vocabulary is checked before the initial-state rule (C1; the fixture's unknown-state probes).
+    with pytest.raises(InvalidTransitionError, match="unknown state 'bogus'"):
         validate_transition("trial", None, "bogus")
-    with pytest.raises(InvalidTransitionError, match="unknown from_state 'bogus'"):
+    with pytest.raises(InvalidTransitionError, match="unknown state 'bogus'"):
         validate_transition("trial", "bogus", "queued")
-    with pytest.raises(InvalidTransitionError, match="unknown to_state 'bogus'"):
+    with pytest.raises(InvalidTransitionError, match="unknown state 'bogus'"):
         validate_transition("trial", "proposed", "bogus")
-    with pytest.raises(InvalidTransitionError, match="unknown to_state"):
+    with pytest.raises(InvalidTransitionError, match="unknown state 'bogus'"):
         validate_transition("trial", "failed", "bogus")
     # Entity types without a state machine are not validated at all.
     validate_transition("release", "anything", "goes")
     validate_transition("source_snapshot", None, "ingested")
+    validate_transition("campaign", None, "recorded")
+    # The two lifecycle types are both validated.
+    validate_transition("attempt", None, TRIAL_INITIAL_STATE)
+    with pytest.raises(InvalidTransitionError, match="first state must be 'proposed'"):
+        validate_transition("attempt", None, "running")
 
 
 def test_invalid_transition_error_is_a_value_error() -> None:
@@ -595,9 +604,10 @@ def test_reopening_is_idempotent_and_does_not_duplicate_triggers(tmp_path: Path)
         Registry(path).close()
     conn = sqlite3.connect(path)
     try:
+        guard_count = 3 * len(APPEND_ONLY_TABLES) + len(EVENT_GUARD_TRIGGERS)
         assert conn.execute(
             "SELECT count(*) FROM sqlite_master WHERE type='trigger'"
-        ).fetchone() == (12,)
+        ).fetchone() == (guard_count,)
         assert conn.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
     finally:
         conn.close()

@@ -3,7 +3,7 @@
 Plan WP1 test                                   | Test in this module
 ------------------------------------------------|------------------------------------------------
 The registry rejects UPDATE/DELETE              | test_plan_registry_rejects_update_and_delete_*
-  ... on every table                            |   (parametrized over all four tables)
+  ... on every table                            |   (parametrized over all tables)
   ... including INSERT OR REPLACE attempts      | test_plan_registry_rejects_replace_*
   ... and raw sqlite3 connections outside API   | every test here opens ``sqlite3.connect`` itself;
                                                 |   test_plan_raw_sqlite_connection_in_a_fresh_*
@@ -73,13 +73,166 @@ COLUMNS: dict[str, tuple[str, ...]] = {
         "created_at_utc",
         "code_commit",
     ),
+    # -- C1 (plan_phase0c C1 schema bullet): the six record groups, the attempt log, the result
+    # arrays, the seeded transition table, the receipts and the migration log.
+    "hypothesis": (
+        "row_id",
+        "attempt_id",
+        "trial_id",
+        "hypothesis_id",
+        "campaign_id",
+        "row_json",
+        "null_reasons_json",
+        "created_at_utc",
+        "code_commit",
+    ),
+    "trial_specification": (
+        "row_id",
+        "attempt_id",
+        "trial_id",
+        "campaign_id",
+        "canonical_hash",
+        "row_json",
+        "null_reasons_json",
+        "created_at_utc",
+        "code_commit",
+    ),
+    "trial_data_timing": (
+        "row_id",
+        "attempt_id",
+        "trial_id",
+        "campaign_id",
+        "discovery_id",
+        "validation_id",
+        "holdout_id",
+        "row_json",
+        "null_reasons_json",
+        "created_at_utc",
+        "code_commit",
+    ),
+    "search_provenance": (
+        "row_id",
+        "attempt_id",
+        "trial_id",
+        "campaign_id",
+        "proposer_policy_version",
+        "seed",
+        "row_json",
+        "null_reasons_json",
+        "created_at_utc",
+        "code_commit",
+    ),
+    "trial_results": (
+        "row_id",
+        "attempt_id",
+        "trial_id",
+        "campaign_id",
+        "row_json",
+        "null_reasons_json",
+        "created_at_utc",
+        "code_commit",
+    ),
+    "governance": (
+        "row_id",
+        "attempt_id",
+        "trial_id",
+        "campaign_id",
+        "row_json",
+        "null_reasons_json",
+        "created_at_utc",
+        "code_commit",
+    ),
+    "trial_attempt": (
+        "attempt_id",
+        "trial_id",
+        "hypothesis_id",
+        "campaign_id",
+        "canonical_hash",
+        "canonical_hash_reason_code",
+        "outcome",
+        "return_vector",
+        "evaluation_reused",
+        "reuses_evaluation_of",
+        "retry_of",
+        "predecessor_state",
+        "inputs_changed",
+        "predecessor_canonical_hash",
+        "created_at_utc",
+        "code_commit",
+    ),
+    "result_array": (
+        "array_id",
+        "attempt_id",
+        "trial_id",
+        "column_name",
+        "path",
+        "sha256",
+        "byte_count",
+        "row_count",
+        "calendar_version",
+        "created_at_utc",
+        "code_commit",
+    ),
+    "result_array_integrity": (
+        "marker_id",
+        "array_id",
+        "trial_id",
+        "code",
+        "trial_marker",
+        "recorded_sha256",
+        "observed_sha256",
+        "recorded_row_count",
+        "observed_row_count",
+        "observed_bytes",
+        "detected_at_utc",
+        "code_commit",
+    ),
+    "trial_transition_allowed": ("from_state", "to_state"),
+    "holdout_access_receipt": (
+        "access_id",
+        "access_index",
+        "holdout_id",
+        "freeze_id",
+        "artefact_path",
+        "artefact_sha256",
+        "artefact_bytes",
+        "roles_json",
+        "requested_at",
+        "written_at",
+        "manifest_json",
+        "manifest_sha256",
+        "recorded_at_utc",
+        "code_commit",
+    ),
+    "campaign_receipt": (
+        "campaign_id",
+        "snapshot_ids_json",
+        "release_ids_json",
+        "uv_lock_sha256",
+        "calendar_version",
+        "schema_mappings_sha256",
+        "spec_sha256",
+        "code_commit",
+        "decision_table_json",
+        "manifest_json",
+        "manifest_sha256",
+        "created_at_utc",
+    ),
+    "registry_migration_log": (
+        "migration_id",
+        "from_version",
+        "to_version",
+        "objects_json",
+        "applied_at_utc",
+        "code_commit",
+    ),
 }
 
 _SELECT_ALL = {
-    "source_snapshot": "SELECT * FROM source_snapshot ORDER BY rowid",
-    "release": "SELECT * FROM release ORDER BY rowid",
-    "release_input": "SELECT * FROM release_input ORDER BY rowid",
-    "event": "SELECT * FROM event ORDER BY rowid",
+    # Every append-only table of the v3 schema, in APPEND_ONLY_TABLES order, so the parametrized
+    # attacks below cover the C1 tables as well as the four 0A ones.
+    table: f"SELECT * FROM {table} ORDER BY rowid"  # noqa: S608
+    for table in APPEND_ONLY_TABLES
 }
 
 
@@ -116,6 +269,27 @@ def _release(snapshot_id: str) -> ReleaseRecord:
     )
 
 
+_CONFLICT_TARGETS: dict[str, str] = {
+    "source_snapshot": "snapshot_id",
+    "release": "release_id",
+    "release_input": "release_id, snapshot_id",
+    "event": "event_id",
+    "hypothesis": "row_id",
+    "trial_specification": "row_id",
+    "trial_data_timing": "row_id",
+    "search_provenance": "row_id",
+    "trial_results": "row_id",
+    "governance": "row_id",
+    "trial_attempt": "attempt_id",
+    "result_array": "array_id",
+    "result_array_integrity": "marker_id",
+    "trial_transition_allowed": "from_state, to_state",
+    "holdout_access_receipt": "access_id",
+    "campaign_receipt": "campaign_id",
+    "registry_migration_log": "migration_id",
+}
+
+
 @pytest.fixture(params=[True, False], ids=["wal", "rollback-journal"])
 def seeded(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
     """A registry file with at least one row in every table, closed and ready for raw access."""
@@ -134,7 +308,135 @@ def seeded(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
             payload={},
             code_commit=COMMIT,
         )
+        _seed_c1_tables(reg)
     return path
+
+
+_C1_SEED_SQL: dict[str, tuple[str, tuple[object, ...]]] = {
+    "hypothesis": (
+        "INSERT INTO hypothesis (attempt_id, hypothesis_id, campaign_id, row_json, "
+        "null_reasons_json, created_at_utc, code_commit) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ("a1", "h1", "c1", "{}", "{}", "2026-10-04T12:00:00.000000Z", COMMIT),
+    ),
+    "trial_specification": (
+        "INSERT INTO trial_specification (attempt_id, campaign_id, row_json, null_reasons_json, "
+        "created_at_utc, code_commit) VALUES (?, ?, ?, ?, ?, ?)",
+        ("a1", "c1", "{}", "{}", "2026-10-04T12:00:00.000000Z", COMMIT),
+    ),
+    "trial_data_timing": (
+        "INSERT INTO trial_data_timing (attempt_id, campaign_id, row_json, null_reasons_json, "
+        "created_at_utc, code_commit) VALUES (?, ?, ?, ?, ?, ?)",
+        ("a1", "c1", "{}", "{}", "2026-10-04T12:00:00.000000Z", COMMIT),
+    ),
+    "search_provenance": (
+        "INSERT INTO search_provenance (attempt_id, campaign_id, row_json, null_reasons_json, "
+        "created_at_utc, code_commit) VALUES (?, ?, ?, ?, ?, ?)",
+        ("a1", "c1", "{}", "{}", "2026-10-04T12:00:00.000000Z", COMMIT),
+    ),
+    "trial_results": (
+        "INSERT INTO trial_results (attempt_id, trial_id, campaign_id, row_json, "
+        "null_reasons_json, created_at_utc, code_commit) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ("a1", "t1", "c1", "{}", "{}", "2026-10-04T12:00:00.000000Z", COMMIT),
+    ),
+    "governance": (
+        "INSERT INTO governance (attempt_id, campaign_id, row_json, null_reasons_json, "
+        "created_at_utc, code_commit) VALUES (?, ?, ?, ?, ?, ?)",
+        ("a1", "c1", "{}", "{}", "2026-10-04T12:00:00.000000Z", COMMIT),
+    ),
+    "trial_attempt": (
+        "INSERT INTO trial_attempt (attempt_id, trial_id, hypothesis_id, campaign_id, "
+        "canonical_hash, outcome, return_vector, evaluation_reused, created_at_utc, code_commit) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ("a1", "t1", "h1", "c1", SHA, "completed", 0, 0, "2026-10-04T12:00:00.000000Z", COMMIT),
+    ),
+    "result_array": (
+        "INSERT INTO result_array (attempt_id, trial_id, column_name, path, sha256, byte_count, "
+        "row_count, calendar_version, created_at_utc, code_commit) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            "a1",
+            "t1",
+            "net_return",
+            "data/x.parquet",
+            SHA,
+            1,
+            1,
+            "cal-v1",
+            "2026-10-04T12:00:00.000000Z",
+            COMMIT,
+        ),
+    ),
+    "result_array_integrity": (
+        "INSERT INTO result_array_integrity (array_id, trial_id, code, trial_marker, "
+        "recorded_sha256, recorded_row_count, detected_at_utc, code_commit) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            1,
+            "t1",
+            "RESULTS_UNREADABLE",
+            "results_unreadable",
+            SHA,
+            1,
+            "2026-10-04T12:00:00.000000Z",
+            COMMIT,
+        ),
+    ),
+    "holdout_access_receipt": (
+        "INSERT INTO holdout_access_receipt (access_id, access_index, holdout_id, freeze_id, "
+        "artefact_path, artefact_sha256, artefact_bytes, roles_json, requested_at, written_at, "
+        "manifest_json, manifest_sha256, recorded_at_utc, code_commit) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            "HA-1",
+            1,
+            "H1",
+            "F1",
+            "sealed/x.csv",
+            SHA,
+            1,
+            "[]",
+            "2026-10-04T12:00:00Z",
+            "2026-10-04T12:00:00Z",
+            "{}",
+            SHA_2,
+            "2026-10-04T12:00:00.000000Z",
+            COMMIT,
+        ),
+    ),
+    "campaign_receipt": (
+        "INSERT INTO campaign_receipt (campaign_id, snapshot_ids_json, release_ids_json, "
+        "uv_lock_sha256, calendar_version, schema_mappings_sha256, spec_sha256, code_commit, "
+        "decision_table_json, manifest_json, manifest_sha256, created_at_utc) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            "c1",
+            "[]",
+            "[]",
+            SHA,
+            "cal-v1",
+            SHA,
+            SHA,
+            COMMIT,
+            "{}",
+            "{}",
+            SHA_2,
+            "2026-10-04T12:00:00.000000Z",
+        ),
+    ),
+    "registry_migration_log": (
+        "INSERT INTO registry_migration_log (from_version, to_version, objects_json, "
+        "applied_at_utc, code_commit) VALUES (?, ?, ?, ?, ?)",
+        (2, 3, "[]", "2026-10-04T12:00:00.000000Z", COMMIT),
+    ),
+}
+#: ``trial_transition_allowed`` needs no seed: the schema creation seeds its 12 rows.
+
+
+def _seed_c1_tables(reg: Registry) -> None:
+    """One row in every C1 table, so "every table has rows before attacks" still holds."""
+    for table, (statement, params) in _C1_SEED_SQL.items():
+        reg._conn.execute(statement, params)
+        assert table in APPEND_ONLY_TABLES
 
 
 def _dump(path: Path) -> dict[str, list[tuple[object, ...]]]:
@@ -220,12 +522,7 @@ def test_plan_registry_rejects_upsert_do_update_on_every_table(seeded: Path, tab
     columns = COLUMNS[table]
     placeholders = ", ".join("?" for _ in row)
     assignments = ", ".join(f"{c} = excluded.{c}" for c in columns)
-    conflict_target = {
-        "source_snapshot": "snapshot_id",
-        "release": "release_id",
-        "release_input": "release_id, snapshot_id",
-        "event": "event_id",
-    }[table]
+    conflict_target = _CONFLICT_TARGETS[table]
     conn = _raw(seeded)
     try:
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
