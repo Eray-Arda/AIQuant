@@ -8,6 +8,7 @@ rejection path is exercised: the layer refuses rather than rounding or defaultin
 
 from __future__ import annotations
 
+from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -205,8 +206,15 @@ def test_apply_caps_alternative_order_and_refusals(parameters: Any) -> None:
         risk_policy.scale_to_gross({"AAA": Fraction(0)}, Fraction(1))
     with pytest.raises(InputError, match="negative"):
         risk_policy.scale_to_gross({"AAA": Fraction(1)}, Fraction(-1))
-    with pytest.raises(InputError, match="must be rational"):
-        risk_policy.scale_to_gross({"AAA": Radical.of_square(Fraction(2))}, Fraction(1, 2))
+    # PB5 escalation 5 (fixed): an irrational gross normalises at D113(b)'s 12 significant digits
+    # instead of refusing; the exact weights (1 - sqrt(2)/2 and (sqrt(2) - 1)/2) have no finite
+    # decimal, so the record is the 12-digit rounding
+    surd = risk_policy.scale_to_gross(
+        {"AAA": Radical.of_square(Fraction(2)), "BBB": Fraction(1)}, Fraction(1, 2)
+    )
+    assert surd.weights["AAA"] == Fraction(292893218813, 10**12)
+    assert surd.weights["BBB"] == Fraction(207106781187, 10**12)
+    assert surd.gross == Fraction(1, 2)
     with pytest.raises(InputError, match="unknown book"):
         risk_policy.RiskLimits.for_book("nope", parameters)
 
@@ -224,6 +232,107 @@ def test_caps_scale_an_irrational_book_exactly(parameters: Any) -> None:
     assert capped.final.gross == Radical.scaled(square=Fraction(1, 3), factor=Fraction(3, 100))
     assert weight_compare(capped.final.gross, Fraction(0)) > 0
     assert capped.final.unallocated == weight_sum((Fraction(1), -capped.final.gross))
+
+
+def test_scale_to_gross_rational_path_is_unchanged(parameters: Any) -> None:
+    """The all-rational path keeps today's exact proportional values (same digests as before)."""
+    book = {"AAA": Fraction(12, 100), "BBB": Fraction(-8, 100), "CCC": Fraction(3, 100)}
+    scaled = risk_policy.scale_to_gross(book, Fraction(98, 100))
+    assert dict(scaled.weights) == {
+        "AAA": Fraction(294, 575),  # 0.12 x 0.98/0.23
+        "BBB": Fraction(-196, 575),
+        "CCC": Fraction(147, 1150),
+    }
+    assert (scaled.gross, scaled.net, scaled.unallocated) == (
+        Fraction(49, 50),
+        Fraction(343, 1150),
+        Fraction(1, 50),
+    )
+    for name, value in scaled.weights.items():
+        assert isinstance(value, Fraction), name
+
+
+def test_scale_to_gross_irrational_gross_records_at_the_d113b_precision() -> None:
+    """An irrational common-radicand gross normalises at D113(b)'s 12 recorded digits."""
+    raw = {
+        "AAA": Radical(Fraction(75, 7), Fraction(14)),
+        "BBB": Radical(Fraction(-1), Fraction(14)),
+    }
+    gross = risk_policy.weight_abs_sum(raw.values())
+    assert gross == Radical(Fraction(82, 7), Fraction(14))
+    scaled = risk_policy.scale_to_gross(raw, Fraction(49, 50))
+    for name, coefficient in (("AAA", Fraction(75, 7)), ("BBB", Fraction(-1))):
+        # the exact closed form of w = c.sqrt(14) x 0.98/(C.sqrt(14)) is the rational c/C x 0.98
+        exact = coefficient * Fraction(49, 50) / (Fraction(75, 7) + 1)
+        with localcontext() as context:
+            context.prec = 34
+            decimal_value = Decimal(exact.numerator) / Decimal(exact.denominator)
+            quantum = Decimal(1).scaleb(decimal_value.adjusted() - 11)
+            recorded = Fraction(decimal_value.quantize(quantum, rounding=ROUND_HALF_EVEN))
+        assert isinstance(scaled.weights[name], Fraction)
+        assert scaled.weights[name] == recorded
+    assert scaled.weights["AAA"] == Fraction(179268292683, 200000000000)
+    assert scaled.weights["BBB"] == Fraction(-418292682927, 5000000000000)
+    # the recorded gross sits one rounding unit from the target, never a refusal
+    assert abs(scaled.gross - Fraction(49, 50)) < Fraction(1, 10**10)
+
+
+def test_trend_book_normalises_the_irrational_inverse_vol_gross(parameters: Any) -> None:
+    """PB5 escalation 5: (15.sqrt(14)/14).S normalises by exact cancellation, not a refusal."""
+    signs = {"AAA": Fraction(1), "BBB": Fraction(-1)}
+    # vol_i = a_i.sqrt(14)/15 with a = 1/10 and 3/40 (the pb5 fixture's structure, S = 70/3)
+    daily_vols = {
+        "AAA": Radical.of_square(Fraction(14, 150**2)),
+        "BBB": Radical.of_square(Fraction(14, 200**2)),
+    }
+    returns = {
+        "AAA": [Fraction(3, 100), Fraction(-3, 100)] * 15,
+        "BBB": [Fraction(1, 100), Fraction(-1, 100)] * 15,
+    }
+    limits = risk_policy.RiskLimits.for_book("trend", parameters)
+    book = risk_policy.trend_book(
+        signs=signs,
+        returns=returns,
+        daily_vols=daily_vols,
+        limits=limits,
+        target_annualized=Fraction(1, 10),
+        covariance_window=30,
+    )
+    # the raw gross is (15.sqrt(14)/14) x 70/3 = 25.sqrt(14)
+    assert book.raw_gross == Radical(Fraction(25), Fraction(14))
+    assert dict(book.normalized.weights) == {
+        "AAA": Fraction(21, 50),
+        "BBB": Fraction(-14, 25),
+    }
+    assert book.normalized.gross == Fraction(49, 50)
+    # PB5's exact-division composition from the same PB4 primitives: identical to the frozen
+    # precision (and in fact exactly, because sqrt(14) cancels)
+    raw = risk_policy.inverse_vol_weights(signs=signs, daily_vols=daily_vols)
+    raw_gross = risk_policy.weight_abs_sum(raw.values())
+    composed = {
+        name: weight_scale(weight_ratio(raw[name], raw_gross), limits.gross_target)
+        for name in sorted(signs)
+    }
+    _, covariance = risk_policy.population_covariance(returns, 30)
+    variance = risk_policy.portfolio_daily_variance(composed, ("AAA", "BBB"), covariance)
+    scalar = risk_policy.vol_target_scalar(
+        daily_variance=variance, target_annualized=Fraction(1, 10)
+    )
+    composed_caps = risk_policy.apply_caps(composed, limits, vol_scalar=scalar.radical)
+    assert dict(book.caps.final.weights) == dict(composed_caps.final.weights)
+    assert book.cap_binds is True
+
+    def recorded(value: Fraction) -> Fraction:
+        with localcontext() as context:
+            context.prec = 34
+            decimal_value = Decimal(value.numerator) / Decimal(value.denominator)
+            quantum = Decimal(1).scaleb(
+                decimal_value.adjusted() - (risk_policy.WEIGHT_RECORD_SIGNIFICANT_DIGITS - 1)
+            )
+            return Fraction(decimal_value.quantize(quantum, rounding=ROUND_HALF_EVEN))
+
+    for name in sorted(signs):
+        assert recorded(book.normalized.weights[name]) == recorded(composed[name])
 
 
 def test_book_of_and_exposures(parameters: Any) -> None:

@@ -23,7 +23,27 @@ Frozen readings applied here (each cited; nothing is a local default):
 * the five [G p.19] stress scenarios are **inputs** (:class:`StressScenarioInput`), never hard-coded
   threats or frequency claims;
 * a weight may be an exact surd (:mod:`aiquant.crypto.ledger.radical`): the volatility-target
-  scalar is irrational and the pb4 fixture rules that such a value is never rounded into a fraction.
+  scalar is irrational and the pb4 fixture rules that such a value is never rounded into a fraction;
+* the "±0.5 per side" leg cap is the **cross-sectional** rule ([G p.19]: "For the cross-sectional
+  baseline, target each side at 0.5"): :meth:`RiskLimits.for_book` gives it to ``xsmom`` only. The
+  directional trend book obeys the instrument cap, the PD21 buffered gross target (0.98) and the
+  volatility scalar ([G p.16, p.19]), and carry is sized by PD16 v2's matched legs, so neither
+  carries a caps-pipeline leg cap (PB5 escalation 6, adopted);
+* normalisation to the gross target is exact for a rational gross and, for an **irrational** raw
+  inverse-vol gross (the general trend case ``(15.sqrt(14)/14).S``), is performed with a 34-digit
+  Decimal division (D53's ``Fraction(Decimal(...))`` conversion) with the resulting weights recorded
+  at D113(b)'s 12-significant-digit production precision: a book is never refused merely because its
+  scalar is irrational (PB5 escalation 5, adopted). Where the algebra cancels a common irrational
+  scalar exactly (:func:`trend_book`'s inverse-vol normalisation), that exact path is preferred;
+* the carry's traded quantity is PB3's SCHEMA R-5 reading, frozen by **D119**: each leg is sized
+  from ``0.5E`` **with the 10 bp cost reserve**, ``q = lot-rounded-down
+  min(0.5E/((1+c).spot_ref), 0.5E/((1+c).perp_ref))``, and matched at the smaller quantity, held on
+  both legs ([G p.16] "Match base-asset quantities"; the reserve makes each leg's 0.5E budget cover
+  its own fee, which the no-reserve reading does not). D99's E-2 shorthand dropped the ``(1+c)``
+  factor; D119 corrects the shorthand back to the accepted fixture values (pb3 ``matched``
+  1189/1000, pb4 333/200, two independent fixture authors). The one outstanding divergence is the
+  pb5 fixture's no-reserve ``matched_qty`` 151/125, which its author is re-deriving to 1207/1000
+  (controller-owned); ``tests/unit/crypto/test_pb3_policy.py`` pins it as the single marker.
 
 The module holds the policy only: the PB3 engines consume :class:`RiskLimits`/``carry_capital`` as
 declared inputs, and PB4 adds the trend book, the forced-close path, the class-(iii) same-hour
@@ -38,10 +58,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from enum import StrEnum
 from fractions import Fraction
 from math import isqrt
 from types import MappingProxyType
+from typing import Final
 
 from aiquant.crypto.ledger import funding as funding_math
 from aiquant.crypto.ledger.errors import InputError, MissingObservationError, ProgramError
@@ -70,6 +92,7 @@ __all__ = [
     "CAPS_ORDER",
     "CAPS_ORDER_PB4_ALTERNATIVE",
     "LIQUIDATION_REALISM_LABEL",
+    "WEIGHT_RECORD_SIGNIFICANT_DIGITS",
     "AdverseFundingScenario",
     "AdverseMoveOutcome",
     "CappedBook",
@@ -130,13 +153,27 @@ CAPS_ORDER_PB4_ALTERNATIVE: tuple[str, ...] = ("leg", "instrument", "gross")
 #: [G p.19]/PD8 label of every margin number this module publishes.
 LIQUIDATION_REALISM_LABEL = "liquidation realism limited"
 
+#: D113(b): a target weight normalised from an **irrational** gross is recorded at this many
+#: significant decimal digits (the declared production precision; every record states it). A
+#: rational gross keeps the exact proportional path and is never rounded.
+WEIGHT_RECORD_SIGNIFICANT_DIGITS: Final = 12
+
+#: Decimal working precision of the irrational-gross normalisation (D53's
+#: ``Fraction(Decimal(...))`` conversion; 34 digits leave a wide margin over the 12 recorded).
+_IRRATIONAL_GROSS_PRECISION: Final = 34
+
 
 @dataclass(frozen=True)
 class RiskLimits:
-    """The [G p.19] limits of one book, read from the frozen spec."""
+    """The [G p.19] limits of one book, read from the frozen spec.
+
+    ``leg_weight_max`` is ``None`` for a book without a caps-pipeline leg rule: the "±0.5 per side"
+    limit is the cross-sectional long-short rule ([G p.19]), the trend book is directional and carry
+    is sized by PD16 v2's matched legs.
+    """
 
     instrument_weight_max: Fraction
-    leg_weight_max: Fraction
+    leg_weight_max: Fraction | None
     gross_target: Fraction
     gross_hard_max: Fraction
     cash_buffer_fraction: Fraction
@@ -146,10 +183,15 @@ class RiskLimits:
     def for_book(cls, book: str, parameters: LedgerParameters) -> RiskLimits:
         """The limits of one book.
 
-        ``xsmom`` targets gross 1.0 (the [G p.19] long-short baseline bounds each side at 0.5);
-        ``trend`` targets the PD21 buffered 0.98; ``carry`` uses the PD16 v2 committed-capital
-        structure with gross 1.0 of the committed capital. The hard [G p.19] cap stays 1.0 either
-        way, and the PD21 buffer is a target, never a hard cap ([G p.19] allows 1.0).
+        ``xsmom`` targets gross 1.0 and bounds **each side at 0.5** — the cross-sectional
+        long-short rule ([G p.19]: "For the cross-sectional baseline, target each side at 0.5") —
+        which is the only book that carries a ``leg_weight_max``. ``trend`` targets the PD21
+        buffered 0.98 and obeys the instrument cap, the gross target and the volatility scalar
+        ([G p.16, p.19]); it is directional, so no side cap applies (``None``). ``carry`` is sized
+        by the PD16 v2 matched-leg structure (0.5E per leg, 0.65E collateral), not by a
+        caps-pipeline leg rule, so its ``leg_weight_max`` is ``None`` as well. The hard [G p.19]
+        cap stays 1.0 either way, and the PD21 buffer is a target, never a hard cap ([G p.19]
+        allows 1.0).
 
         Raises:
             InputError: an unknown book.
@@ -158,7 +200,7 @@ class RiskLimits:
             raise InputError(f"unknown book {book!r}; expected 'xsmom', 'trend' or 'carry'")
         return cls(
             instrument_weight_max=parameters.instrument_weight_max,
-            leg_weight_max=Fraction(1, 2),
+            leg_weight_max=Fraction(1, 2) if book == "xsmom" else None,
             gross_target=(parameters.target_gross_exposure_max if book == "trend" else Fraction(1)),
             gross_hard_max=parameters.gross_exposure_max,
             cash_buffer_fraction=parameters.cash_buffer_fraction,
@@ -215,6 +257,14 @@ def book_of(weights: Mapping[str, Weight]) -> WeightBook:
 def scale_to_gross(weights: Mapping[str, Weight], target_gross: Fraction) -> WeightBook:
     """Scale a book proportionally so ``sum|w| = target_gross`` (no shape change, D102).
 
+    A **rational** gross keeps the exact proportional path unchanged. An **irrational** gross (the
+    raw inverse-vol gross ``(15.sqrt(14)/14).S`` is the general trend case) is normalised through a
+    34-digit Decimal division (D53's ``Fraction(Decimal(...))`` conversion) and every resulting
+    weight is recorded at D113(b)'s :data:`WEIGHT_RECORD_SIGNIFICANT_DIGITS` production precision —
+    the book is never refused merely because its scalar is irrational (PB5 escalation 5).
+    :func:`trend_book` prefers the exact algebra that cancels a common irrational scalar first, so
+    the common inverse-vol case does not take this recording path.
+
     Raises:
         InputError: a negative target or a book that is already flat.
     """
@@ -223,8 +273,55 @@ def scale_to_gross(weights: Mapping[str, Weight], target_gross: Fraction) -> Wei
     book = book_of(weights)
     if weight_compare(book.gross, Fraction(0)) == 0:
         raise InputError("cannot scale a flat book to a gross target")
-    factor = target_gross / _as_fraction(book.gross, what="the book's gross")
-    return book.scaled(factor)
+    rational_gross = book.gross if isinstance(book.gross, Fraction) else book.gross.rational_value
+    if rational_gross is not None:
+        return book.scaled(target_gross / rational_gross)
+    factor = _irrational_scale_factor(book.gross, target_gross)
+    scaled = book.scaled(factor)
+    return book_of(
+        {
+            name: _record_weight(weight, WEIGHT_RECORD_SIGNIFICANT_DIGITS)
+            for name, weight in scaled.weights.items()
+        }
+    )
+
+
+def _weight_decimal(value: Weight) -> Decimal:
+    """``value`` at :data:`_IRRATIONAL_GROSS_PRECISION` digits (exact for a fraction)."""
+    with localcontext() as ctx:
+        ctx.prec = _IRRATIONAL_GROSS_PRECISION
+        if isinstance(value, Fraction):
+            return Decimal(value.numerator) / Decimal(value.denominator)
+        if value.coefficient == 0:
+            return Decimal(value.rational.numerator) / Decimal(value.rational.denominator)
+        coefficient = Decimal(value.coefficient.numerator) / Decimal(value.coefficient.denominator)
+        root = (Decimal(value.radicand.numerator) / Decimal(value.radicand.denominator)).sqrt()
+        rational = Decimal(value.rational.numerator) / Decimal(value.rational.denominator)
+        return rational + coefficient * root
+
+
+def _irrational_scale_factor(gross: Weight, target_gross: Fraction) -> Fraction:
+    """``target_gross / gross`` for an irrational gross, at the working precision (a Fraction)."""
+    with localcontext() as ctx:
+        ctx.prec = _IRRATIONAL_GROSS_PRECISION
+        target = Decimal(target_gross.numerator) / Decimal(target_gross.denominator)
+        return Fraction(target / _weight_decimal(gross))
+
+
+def _record_weight(value: Weight, digits: int) -> Fraction:
+    """``value`` at ``digits`` significant decimal digits as an exact :class:`Fraction`.
+
+    D113(b): the declared production precision applied before quantity sizing; ROUND_HALF_EVEN at a
+    power-of-ten quantum, decided on the value evaluated at :data:`_IRRATIONAL_GROSS_PRECISION`
+    digits (D53's Decimal conversion), never on a float.
+    """
+    with localcontext() as ctx:
+        ctx.prec = _IRRATIONAL_GROSS_PRECISION
+        decimal_value = _weight_decimal(value)
+        if decimal_value == 0:
+            return Fraction(0)
+        quantum = Decimal(1).scaleb(decimal_value.adjusted() - (digits - 1))
+        return Fraction(decimal_value.quantize(quantum, rounding=ROUND_HALF_EVEN))
 
 
 def _as_fraction(value: Weight, *, what: str) -> Fraction:
@@ -388,7 +485,15 @@ def _apply_instrument_cap(book: WeightBook, limits: RiskLimits) -> tuple[WeightB
 
 
 def _apply_leg_cap(book: WeightBook, limits: RiskLimits) -> tuple[WeightBook, Weight, Weight]:
-    """Scale a long or short leg above ``leg_weight_max`` down to it (one factor per side)."""
+    """Scale a long or short leg above ``leg_weight_max`` down to it (one factor per side).
+
+    A ``None`` cap means the book has no per-side rule ([G p.19]'s "±0.5 per side" is the
+    cross-sectional long-short rule; the trend book is directional and carry is sized by PD16 v2),
+    so the stage is a no-op: the book, zero excess and the neutral factor.
+    """
+    leg_cap = limits.leg_weight_max
+    if leg_cap is None:
+        return book, Fraction(0), Fraction(1)
     long_names = [n for n, w in book.weights.items() if weight_sign(w) > 0]
     short_names = [n for n, w in book.weights.items() if weight_sign(w) < 0]
     long_leg = weight_sum(book.weights[n] for n in long_names) if long_names else Fraction(0)
@@ -399,11 +504,11 @@ def _apply_leg_cap(book: WeightBook, limits: RiskLimits) -> tuple[WeightBook, We
     excess: Weight = Fraction(0)
     factor: Weight = Fraction(1)
     for names, leg in ((long_names, long_leg), (short_names, short_leg)):
-        if weight_compare(leg, limits.leg_weight_max) > 0:
-            side_factor = weight_ratio(limits.leg_weight_max, leg)
+        if weight_compare(leg, leg_cap) > 0:
+            side_factor = weight_ratio(leg_cap, leg)
             if weight_compare(side_factor, factor) < 0:
                 factor = side_factor
-            excess = weight_sum((excess, leg, -limits.leg_weight_max))
+            excess = weight_sum((excess, leg, -leg_cap))
             for name in names:
                 leg_capped[name] = weight_scale(leg_capped[name], side_factor)
     return book_of(leg_capped), excess, factor
@@ -605,6 +710,30 @@ def inverse_vol_weights(
     return MappingProxyType(out)
 
 
+def _normalise_inverse_vol(
+    raw: Mapping[str, Weight], raw_gross: Weight, target_gross: Fraction
+) -> WeightBook:
+    """Normalise the raw inverse-vol weights to the book's gross target (PD21/D102).
+
+    A rational raw gross takes :func:`scale_to_gross` unchanged. For an irrational gross the first
+    choice is the **exact cancellation** the inverse-vol structure admits: ``raw_i / raw_gross``
+    divides surds in canonical form, and when every ratio is rational (the general case
+    ``vol_i = a_i.sqrt(14)/15`` cancels ``sqrt(14)``, leaving ``w_i = sign_i.0.98/(a_i.S)``) the
+    weights are the exact fractions, bit-identical to the composition that divides before scaling.
+    Only when that cancellation is not cleanly expressible does the :func:`scale_to_gross`
+    D113(b) recording path (34-digit Decimal division, 12 significant digits) run.
+    """
+    if isinstance(raw_gross, Fraction) or raw_gross.rational_value is not None:
+        return scale_to_gross(raw, target_gross)
+    exact: dict[str, Fraction] = {}
+    for name, weight in raw.items():
+        ratio = weight_ratio(weight, raw_gross)
+        if isinstance(ratio, Radical):
+            return scale_to_gross(raw, target_gross)
+        exact[name] = ratio * target_gross
+    return book_of(exact)
+
+
 # ------------------------------------------------------------------------------ the trend book
 @dataclass(frozen=True)
 class TrendBook:
@@ -689,6 +818,11 @@ def trend_book(
 ) -> TrendBook:
     """Build the trend book exactly as PD22/D102 freeze it.
 
+    The raw inverse-vol weights are scaled to the book's gross target with
+    :func:`_normalise_inverse_vol`: the general irrational raw gross (``(15.sqrt(14)/14).S``) is
+    divided exactly when ``sqrt(14)`` cancels, so the book is built exactly instead of being refused
+    or recorded at the D113(b) precision; only a non-cancelling gross takes the recording path.
+
     ``returns`` are the trailing windows (one per instrument, most recent last); ``daily_vols`` may
     be supplied when the caller already computed ``sqrt`` of the window variance, otherwise they are
     derived from ``returns``. ``annualization_years`` defaults to 365 (D102; the spec's
@@ -716,7 +850,7 @@ def trend_book(
         vols = daily_vols
     raw = inverse_vol_weights(signs=signs, daily_vols=vols)
     raw_gross = weight_abs_sum(raw.values())
-    normalized = scale_to_gross(raw, limits.gross_target)
+    normalized = _normalise_inverse_vol(raw, raw_gross, limits.gross_target)
     _, covariance = population_covariance(
         {name: list(returns[name]) for name in names}, covariance_window
     )
@@ -1868,9 +2002,11 @@ def carry_capital(
 ) -> CarryCapital:
     """Size the matched two-leg carry ([G p.16], PD16 v2/D84, D99/R-5).
 
-    Each leg is sized from ``0.5E`` with the cost reserve (``0.5E/((1+c).P)``), lot-rounded toward
-    zero (PD9), and the traded quantity is the **smaller** of the two so the base-asset quantities
-    match exactly ([G p.16] "Match base-asset quantities"; D99). The unallocated remainder stays
+    Each leg is sized from ``0.5E`` **with the cost reserve** — ``0.5E/((1+c).P)``, the PB3 SCHEMA
+    R-5 reading frozen by D119 — lot-rounded toward zero (PD9), and the traded quantity is the
+    **smaller** of the two so the base-asset quantities match exactly ([G p.16] "Match base-asset
+    quantities"; D99 E-2's shorthand dropped the ``(1+c)`` factor and D119 corrects it). The
+    reserve is what makes each leg's 0.5E budget cover its own fee. The unallocated remainder stays
     cash. The derivative collateral budget is ``1.3 x the short leg's notional`` (PD16) and is never
     netted against the spot account; the budget totals ``1.15E`` with no borrowed capital.
     """
@@ -1880,6 +2016,8 @@ def carry_capital(
         if price <= 0:
             raise InputError("carry reference prices must be positive")
     legacy = starting_equity / 2
+    # PB3 SCHEMA R-5, frozen by D119: size each leg at 0.5E/((1+c).P) with the 10 bp cost reserve,
+    # then match at the smaller lot-rounded leg (D99 E-2's shorthand dropped the (1+c) factor).
     spot_quantity = _floor_to_lot(legacy / (1 + cost_rate) / spot_reference_price, spot_lot_step)
     perp_quantity = _floor_to_lot(legacy / (1 + cost_rate) / perp_reference_price, perp_lot_step)
     matched = min(spot_quantity, perp_quantity)
@@ -1952,11 +2090,19 @@ def adverse_move(
 
 
 def _floor_to_lot(quantity: Fraction, lot_step: Fraction) -> Fraction:
-    """Round a positive quantity toward zero to the lot step (PD9)."""
+    """Round a signed quantity **toward zero** to the lot step (PD9, "never over-trade").
+
+    Python's floor division rounds a negative quantity *away from* zero (``-1.2`` lots -> ``-2``);
+    PD9 truncates toward zero (``-1.2`` -> ``-1``, ``-0.7`` -> ``0``), which is what
+    :func:`aiquant.crypto.ledger.costs.lot_round_toward_zero` and the fast engine's
+    ``_truncate_to_lot`` implement (PB5 escalation 2 fix). The carry legs here are positive
+    magnitudes, so no carry value changes.
+    """
     if lot_step <= 0:
         raise InputError("a lot step must be positive")
-    steps = quantity // lot_step
-    return steps * lot_step
+    steps = abs(quantity) // lot_step
+    scaled = steps * lot_step
+    return scaled if quantity >= 0 else -scaled
 
 
 @dataclass(frozen=True)
