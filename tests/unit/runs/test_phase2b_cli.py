@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import subprocess
 from pathlib import Path
@@ -227,11 +228,20 @@ def test_cli_real_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     from aiquant.runs import real as real_module
 
     inputs = phase2b_module.load_account_fixture_inputs(_tiny_fixture(tmp_path / "fixture"))
-    world = phase2b_module.synthetic_account_world(inputs)
+    built = phase2b_module.synthetic_account_world(inputs)
+    # the phase-1 world is close-oriented: the account path reads the release's Open itself
+    world = dataclasses.replace(built, bars=built.bars.drop("Open"))
+    bars_path = tmp_path / "normalized" / "simfin_equity_bar.parquet"
+    bars_path.parent.mkdir(parents=True, exist_ok=True)
+    (
+        built.bars.select("SimFinId", "Date", "Open", "Close", "Volume", "Dividend")
+        .with_columns(pl.lit("TICK").alias("Ticker"), pl.lit("ok").alias("quote_status"))
+        .write_parquet(bars_path)
+    )
     releases = real_module.ReleaseSet(
         version="v1-unit",
         release_ids={table: f"{table}@v1-unit" for table in real_module.TABLES},
-        paths={},
+        paths=dict.fromkeys(real_module.TABLES, bars_path),
         sha256=dict.fromkeys(real_module.TABLES, "ab" * 32),
         input_snapshot_ids=dict.fromkeys(real_module.TABLES, ("snap-1",)),
         run_manifest_data_version="dataset-v1",
@@ -271,6 +281,9 @@ def test_cli_real_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert header["wp8_cross_check"] == {"status": "matched"}
     assert len(header["sec_submissions_index_sha256"]) == 64
     assert header["account"]["precision"] == "decimal34"
+    assert header["fill_price_source"]["table"] == "simfin_equity_bar@v1-unit"
+    assert header["fill_price_source"]["column"] == "Open"
+    assert header["fill_price_source"]["sha256"] == "ab" * 32
     assert report["accounts"][0]["precision"] == "decimal34"
     assert report["accounts"][0]["status"] == "complete"
     assert report["summary"]["runs"] == 36

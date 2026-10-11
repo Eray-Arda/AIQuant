@@ -139,6 +139,7 @@ __all__ = [
     "synthetic_account_world",
     "to_fraction",
     "validate_scenario",
+    "with_open_prices",
     "write_outputs",
 ]
 
@@ -546,6 +547,54 @@ def plan_accounts(
     )
 
 
+#: The release columns the C02 fill price needs, on top of the phase-1 world's close-oriented set.
+_OPEN_RELEASE_COLUMNS: Final = ("SimFinId", "Date", "Open")
+
+
+def with_open_prices(world: RunnerWorld, bar_release_path: Path) -> RunnerWorld:
+    """Return ``world`` with the release's ``Open`` column attached (the C02 fill price).
+
+    ``runs.real.build_real_world`` reads a close-oriented subset of ``simfin_equity_bar``: the
+    phase-1 count path never needs an open, so the frame the ACCOUNT path receives has no ``Open``
+    and C02 ("the fill price is the raw open of the execution session") cannot be honoured. The
+    normalized release DOES carry the column (``Open``, with ``High``, ``Low``, ``Close``,
+    ``Adj. Close``, ...). The release's ``(SimFinId, Date, Open)`` slice is therefore left-joined
+    onto ``world.bars`` HERE rather than by widening the shared builder: the phase-1 frame keeps its
+    exact column set for every phase-1 call, and only this package asks for the open.
+
+    Every phase-1 column and row is preserved: the join is driven by ``world.bars``, the duplicate
+    keys are refused, and a bar row without a matching release row is refused. An ``Open`` column
+    already present on ``world.bars`` is dropped first, so the release is always the single source
+    of the fill price and the function is idempotent.
+
+    Raises:
+        RunnerError: the release has no ``Open`` column, it has duplicate ``(SimFinId, Date)`` keys,
+            or a bar row has no matching release row.
+    """
+    base = world.bars.drop("Open") if "Open" in world.bars.columns else world.bars
+    try:
+        release = pl.read_parquet(bar_release_path, columns=list(_OPEN_RELEASE_COLUMNS))
+    except (pl.exceptions.ColumnNotFoundError, pl.exceptions.ComputeError, OSError) as exc:
+        raise RunnerError(
+            f"{bar_release_path}: cannot read the C02 fill price columns "
+            f"{list(_OPEN_RELEASE_COLUMNS)} from the release ({type(exc).__name__}: {exc})"
+        ) from exc
+    keys = list(_OPEN_RELEASE_COLUMNS[:2])
+    if release.select(pl.struct("SimFinId", "Date").is_duplicated().any()).item():
+        raise RunnerError(f"{bar_release_path}: duplicate (SimFinId, Date) keys in the release")
+    unmatched = base.join(release.select(keys), on=keys, how="anti")
+    if unmatched.height:
+        first = unmatched.select("security_id", "Date").head(1).rows()[0]
+        raise RunnerError(
+            f"{unmatched.height} bar row(s) have no row in {bar_release_path} "
+            f"(first {first[0]} on {first[1]}): the C02 fill price is not defaulted"
+        )
+    # ``keys`` are unique on both sides and the duplicate and anti-join checks above passed, so
+    # this left join is one-to-one and cannot add or drop a row.
+    joined = base.join(release, on=keys, how="left").sort(keys)
+    return replace(world, bars=joined)
+
+
 # ---------------------------------------------------------------------------------------------
 # Market data -> the engine's typed scenario input
 # ---------------------------------------------------------------------------------------------
@@ -571,10 +620,8 @@ class _MarketRow:
     dividend_usd: Fraction | None
 
 
-def _exact_usd(value: float | int | None) -> Fraction:
+def _exact_usd(value: float | int) -> Fraction:
     """The vendor's decimal of a float64 price (D53: ``Fraction(Decimal(repr(x)))``)."""
-    if value is None:
-        raise InvariantViolationError("a usable bar without a price")
     return Fraction(Decimal(repr(float(value))))
 
 
@@ -2218,6 +2265,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             registry_path=args.registry,
             raw_root=args.raw_root,
         )
+        # C02: the fill price is the raw OPEN of the execution session, which the phase-1 world's
+        # close-oriented bar frame does not carry; the release does (see with_open_prices).
+        world = with_open_prices(world, releases.paths["simfin_equity_bar"])
         decision_dates = tuple(decision_dates_for(world))
         precision = PRECISION_REAL
         header = {
@@ -2230,6 +2280,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             },
             "run_manifest_data_version": releases.run_manifest_data_version,
             "sec_submissions_index_sha256": sha256_file(args.sec_index)[0],
+            "fill_price_source": {
+                "table": releases.release_ids["simfin_equity_bar"],
+                "sha256": releases.sha256["simfin_equity_bar"],
+                "column": "Open",
+                "rule": "raw = Open x cumulative_split_factor at the C02 execution open",
+            },
             **sec_facts,
             "decision_dates": [day.isoformat() for day in decision_dates],
         }
