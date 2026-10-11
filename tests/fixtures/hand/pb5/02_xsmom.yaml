@@ -54,6 +54,7 @@ decisions:
   - binance_usdm:TTTUSDT
   - binance_usdm:BTCUSDT
   - binance_usdm:ETHUSDT
+  - binance_usdm:WWWUSDT
   skipped_pd22:
   - binance_usdm:HHHUSDT
   - binance_usdm:RRRUSDT
@@ -190,10 +191,18 @@ decisions:
   - rank: 12
     instrument_id: binance_usdm:DDDUSDT
     symbol: DDDUSDT
-    cumulative_30d: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 80..109 minus 1 = '}
+    cumulative_30d: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: 'compounded: every one of the 30 returns of days 80..109 is exactly 0, so the product is the empty product 1 and the
+        cumulative return is exactly 0'}
     arithmetic_sum_30d: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: arithmetic sum of the same 30 returns = 0}
     nonzero_return_days: []
   - rank: 13
+    instrument_id: binance_usdm:WWWUSDT
+    symbol: WWWUSDT
+    cumulative_30d: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: 'compounded: every one of the 30 returns of days 80..109 is exactly 0, so the product is the empty product 1 and the
+        cumulative return is exactly 0'}
+    arithmetic_sum_30d: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: arithmetic sum of the same 30 returns = 0}
+    nonzero_return_days: []
+  - rank: 14
     instrument_id: binance_usdm:PPPUSDT
     symbol: PPPUSDT
     cumulative_30d: {fraction: -1/1600, decimal: '-0.000625', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 80..109 minus 1 = (1+1/40) * (1-1/40)'}
@@ -205,7 +214,7 @@ decisions:
     - day: 104
       date: '2026-08-13'
       return_: {fraction: -1/40, decimal: '-0.025', decimal_is_exact: true, derivation: declared one-day return of day 104}
-  - rank: 14
+  - rank: 15
     instrument_id: binance_usdm:FFFUSDT
     symbol: FFFUSDT
     cumulative_30d: {fraction: -1199/16000, decimal: '-0.0749375', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 80..109 minus 1 = (1-1/20) * (1-1/20) * (1+1/40)'}
@@ -220,7 +229,7 @@ decisions:
     - day: 102
       date: '2026-08-11'
       return_: {fraction: 1/40, decimal: '0.025', decimal_is_exact: true, derivation: declared one-day return of day 102}
-  - rank: 15
+  - rank: 16
     instrument_id: binance_usdm:GGGUSDT
     symbol: GGGUSDT
     cumulative_30d: {fraction: -1609/16000, decimal: '-0.1005625', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 80..109 minus 1 = (1+1/40) * (1-1/40) * (1-1/10)'}
@@ -235,7 +244,7 @@ decisions:
     - day: 109
       date: '2026-08-18'
       return_: {fraction: -1/10, decimal: '-0.1', decimal_is_exact: true, derivation: declared one-day return of day 109}
-  - rank: 16
+  - rank: 17
     instrument_id: binance_usdm:BTCUSDT
     symbol: BTCUSDT
     cumulative_30d: {fraction: -33/320, decimal: '-0.103125', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 80..109 minus 1 = (1+1/40) * (1-1/8)'}
@@ -247,7 +256,7 @@ decisions:
     - day: 107
       date: '2026-08-16'
       return_: {fraction: -1/8, decimal: '-0.125', decimal_is_exact: true, derivation: declared one-day return of day 107}
-  - rank: 17
+  - rank: 18
     instrument_id: binance_usdm:EEEUSDT
     symbol: EEEUSDT
     cumulative_30d: {fraction: -33/320, decimal: '-0.103125', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 80..109 minus 1 = (1+1/40) * (1-1/8)'}
@@ -259,7 +268,7 @@ decisions:
     - day: 109
       date: '2026-08-18'
       return_: {fraction: -1/8, decimal: '-0.125', decimal_is_exact: true, derivation: declared one-day return of day 109}
-  - rank: 18
+  - rank: 19
     instrument_id: binance_usdm:BBBUSDT
     symbol: BBBUSDT
     cumulative_30d: {fraction: -231/1600, decimal: '-0.144375', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 80..109 minus 1 = (1-3/40) * (1-3/40)'}
@@ -271,7 +280,7 @@ decisions:
     - day: 94
       date: '2026-08-03'
       return_: {fraction: -3/40, decimal: '-0.075', decimal_is_exact: true, derivation: declared one-day return of day 94}
-  - rank: 19
+  - rank: 20
     instrument_id: binance_usdm:ETHUSDT
     symbol: ETHUSDT
     cumulative_30d: {fraction: -15/64, decimal: '-0.234375', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 80..109 minus 1 = (1-1/8) * (1-1/8)'}
@@ -283,7 +292,7 @@ decisions:
     - day: 94
       date: '2026-08-03'
       return_: {fraction: -1/8, decimal: '-0.125', decimal_is_exact: true, derivation: declared one-day return of day 94}
-  - rank: 20
+  - rank: 21
     instrument_id: binance_usdm:AAAUSDT
     symbol: AAAUSDT
     cumulative_30d: {fraction: -271/1000, decimal: '-0.271', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 80..109 minus 1 = (1-1/10) * (1-1/10) * (1-1/10)'}
@@ -300,7 +309,8 @@ decisions:
       return_: {fraction: -1/10, decimal: '-0.1', decimal_is_exact: true, derivation: declared one-day return of day 109}
   legs:
     rule: +0.5 to the top quintile, -0.5 to the bottom quintile, equal within legs ([G p.16])
-    quintile_size: {fraction: '4', decimal: '4', decimal_is_exact: true, derivation: 'a quintile is a fifth of the ranked set: round/floor/ceil(20/5) = 4 (the same under every reading)'}
+    quintile_size: {fraction: '4', decimal: '4', decimal_is_exact: true, derivation: 'a quintile is a fifth of the ranked set: floor(21/5) = 4 (the fixture''s pinned floor reading, E-PB5-7; ceil(21/5) =
+        5 would change the legs, so the floor is the declared convention, not a coincidence)'}
     top_leg:
     - binance_usdm:CCCUSDT
     - binance_usdm:QQQUSDT
@@ -345,6 +355,7 @@ decisions:
   - binance_usdm:TTTUSDT
   - binance_usdm:BTCUSDT
   - binance_usdm:ETHUSDT
+  - binance_usdm:WWWUSDT
   skipped_pd22:
   - binance_usdm:HHHUSDT
   ranking:
@@ -492,10 +503,18 @@ decisions:
   - rank: 13
     instrument_id: binance_usdm:DDDUSDT
     symbol: DDDUSDT
-    cumulative_30d: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 81..110 minus 1 = '}
+    cumulative_30d: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: 'compounded: every one of the 30 returns of days 81..110 is exactly 0, so the product is the empty product 1 and the
+        cumulative return is exactly 0'}
     arithmetic_sum_30d: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: arithmetic sum of the same 30 returns = 0}
     nonzero_return_days: []
   - rank: 14
+    instrument_id: binance_usdm:WWWUSDT
+    symbol: WWWUSDT
+    cumulative_30d: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: 'compounded: every one of the 30 returns of days 81..110 is exactly 0, so the product is the empty product 1 and the
+        cumulative return is exactly 0'}
+    arithmetic_sum_30d: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: arithmetic sum of the same 30 returns = 0}
+    nonzero_return_days: []
+  - rank: 15
     instrument_id: binance_usdm:FFFUSDT
     symbol: FFFUSDT
     cumulative_30d: {fraction: -1199/16000, decimal: '-0.0749375', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 81..110 minus 1 = (1-1/20) * (1-1/20) * (1+1/40)'}
@@ -510,7 +529,7 @@ decisions:
     - day: 102
       date: '2026-08-11'
       return_: {fraction: 1/40, decimal: '0.025', decimal_is_exact: true, derivation: declared one-day return of day 102}
-  - rank: 15
+  - rank: 16
     instrument_id: binance_usdm:ETHUSDT
     symbol: ETHUSDT
     cumulative_30d: {fraction: -13/160, decimal: '-0.08125', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 81..110 minus 1 = (1-1/8) * (1-1/8) * (1+1/5)'}
@@ -525,7 +544,7 @@ decisions:
     - day: 110
       date: '2026-08-19'
       return_: {fraction: 1/5, decimal: '0.2', decimal_is_exact: true, derivation: declared one-day return of day 110}
-  - rank: 16
+  - rank: 17
     instrument_id: binance_usdm:GGGUSDT
     symbol: GGGUSDT
     cumulative_30d: {fraction: -1609/16000, decimal: '-0.1005625', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 81..110 minus 1 = (1+1/40) * (1-1/40) * (1-1/10)'}
@@ -540,7 +559,7 @@ decisions:
     - day: 109
       date: '2026-08-18'
       return_: {fraction: -1/10, decimal: '-0.1', decimal_is_exact: true, derivation: declared one-day return of day 109}
-  - rank: 17
+  - rank: 18
     instrument_id: binance_usdm:BTCUSDT
     symbol: BTCUSDT
     cumulative_30d: {fraction: -33/320, decimal: '-0.103125', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 81..110 minus 1 = (1+1/40) * (1-1/8)'}
@@ -552,7 +571,7 @@ decisions:
     - day: 107
       date: '2026-08-16'
       return_: {fraction: -1/8, decimal: '-0.125', decimal_is_exact: true, derivation: declared one-day return of day 107}
-  - rank: 18
+  - rank: 19
     instrument_id: binance_usdm:EEEUSDT
     symbol: EEEUSDT
     cumulative_30d: {fraction: -33/320, decimal: '-0.103125', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 81..110 minus 1 = (1+1/40) * (1-1/8)'}
@@ -564,7 +583,7 @@ decisions:
     - day: 109
       date: '2026-08-18'
       return_: {fraction: -1/8, decimal: '-0.125', decimal_is_exact: true, derivation: declared one-day return of day 109}
-  - rank: 19
+  - rank: 20
     instrument_id: binance_usdm:BBBUSDT
     symbol: BBBUSDT
     cumulative_30d: {fraction: -231/1600, decimal: '-0.144375', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 81..110 minus 1 = (1-3/40) * (1-3/40)'}
@@ -576,7 +595,7 @@ decisions:
     - day: 94
       date: '2026-08-03'
       return_: {fraction: -3/40, decimal: '-0.075', decimal_is_exact: true, derivation: declared one-day return of day 94}
-  - rank: 20
+  - rank: 21
     instrument_id: binance_usdm:AAAUSDT
     symbol: AAAUSDT
     cumulative_30d: {fraction: -271/1000, decimal: '-0.271', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 81..110 minus 1 = (1-1/10) * (1-1/10) * (1-1/10)'}
@@ -593,7 +612,8 @@ decisions:
       return_: {fraction: -1/10, decimal: '-0.1', decimal_is_exact: true, derivation: declared one-day return of day 109}
   legs:
     rule: +0.5 to the top quintile, -0.5 to the bottom quintile, equal within legs ([G p.16])
-    quintile_size: {fraction: '4', decimal: '4', decimal_is_exact: true, derivation: 'a quintile is a fifth of the ranked set: round/floor/ceil(20/5) = 4 (the same under every reading)'}
+    quintile_size: {fraction: '4', decimal: '4', decimal_is_exact: true, derivation: 'a quintile is a fifth of the ranked set: floor(21/5) = 4 (the fixture''s pinned floor reading, E-PB5-7; ceil(21/5) =
+        5 would change the legs, so the floor is the declared convention, not a coincidence)'}
     top_leg:
     - binance_usdm:LLLUSDT
     - binance_usdm:CCCUSDT
@@ -751,7 +771,8 @@ decisions:
   - rank: 10
     instrument_id: binance_usdm:DDDUSDT
     symbol: DDDUSDT
-    cumulative_30d: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: 'compounded: the product over the 30 returns of days 82..111 minus 1 = '}
+    cumulative_30d: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: 'compounded: every one of the 30 returns of days 82..111 is exactly 0, so the product is the empty product 1 and the
+        cumulative return is exactly 0'}
     arithmetic_sum_30d: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: arithmetic sum of the same 30 returns = 0}
     nonzero_return_days: []
   - rank: 11
@@ -822,7 +843,7 @@ decisions:
       return_: {fraction: -1/10, decimal: '-0.1', decimal_is_exact: true, derivation: declared one-day return of day 109}
   legs:
     rule: +0.5 to the top quintile, -0.5 to the bottom quintile, equal within legs ([G p.16])
-    quintile_size: {fraction: '3', decimal: '3', decimal_is_exact: true, derivation: 'a quintile is a fifth of the ranked set: round/floor/ceil(20/5) = 4 (the same under every reading)'}
+    quintile_size: {fraction: '3', decimal: '3', decimal_is_exact: true, derivation: 'a quintile is a fifth of the ranked set: floor(15/5) = 3 (the fixture''s pinned floor reading, E-PB5-7)'}
     top_leg:
     - binance_usdm:LLLUSDT
     - binance_usdm:CCCUSDT
@@ -859,6 +880,15 @@ tie_break:
     - SSSUSDT
     note: 'PD5: equal values are ordered by the instrument id ascending (code point); the first member takes the lower rank'
   - decision: XD1
+    value: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: the exactly equal 30-day cumulative return}
+    members:
+    - binance_usdm:DDDUSDT
+    - binance_usdm:WWWUSDT
+    order_by_id:
+    - DDDUSDT
+    - WWWUSDT
+    note: 'PD5: equal values are ordered by the instrument id ascending (code point); the first member takes the lower rank'
+  - decision: XD1
     value: {fraction: -33/320, decimal: '-0.103125', decimal_is_exact: true, derivation: the exactly equal 30-day cumulative return}
     members:
     - binance_usdm:BTCUSDT
@@ -886,6 +916,15 @@ tie_break:
     - SSSUSDT
     note: 'PD5: equal values are ordered by the instrument id ascending (code point); the first member takes the lower rank'
   - decision: XD2
+    value: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: the exactly equal 30-day cumulative return}
+    members:
+    - binance_usdm:DDDUSDT
+    - binance_usdm:WWWUSDT
+    order_by_id:
+    - DDDUSDT
+    - WWWUSDT
+    note: 'PD5: equal values are ordered by the instrument id ascending (code point); the first member takes the lower rank'
+  - decision: XD2
     value: {fraction: -33/320, decimal: '-0.103125', decimal_is_exact: true, derivation: the exactly equal 30-day cumulative return}
     members:
     - binance_usdm:BTCUSDT
@@ -896,8 +935,8 @@ tie_break:
     note: 'PD5: equal values are ordered by the instrument id ascending (code point); the first member takes the lower rank'
   boundary_ties:
   - decision: XD1
-    note: 'the rank-4/5 tie is load-bearing: JJJUSDT takes rank 4 (top leg, +0.125) and NNNUSDT rank 5 (no leg); the rank-16/17 tie decides the short side: EEEUSDT takes rank 16 and BTCUSDT rank 17 (bottom
-      leg, -0.125)'
+    note: 'the rank-4/5 tie is load-bearing: JJJUSDT takes rank 4 (top leg, +0.125) and NNNUSDT rank 5 (no leg); the rank-17/18 tie decides the bottom-leg cut with N = 21: BTCUSDT takes rank 17 (no leg)
+      and EEEUSDT rank 18 (bottom leg, -0.125) under the PD5 id-ascending tie-break'
   - decision: XD2
     note: 'JJJUSDT/NNNUSDT tie again at the rank-4/5 boundary: the candidate book follows the same rule'
 suspension_case:
@@ -961,10 +1000,10 @@ two_day_sequence:
   - binance_usdm:ETHUSDT
   - binance_usdm:JJJUSDT
   turnover: {fraction: 43/78, decimal: '0.551282051282051', decimal_is_exact: false, derivation: 'sum over the union of the names of |target - pretrade| (entrants and exits included, [G p.15])'}
-  cost_at_1x: {fraction: 43/7800, decimal: '0.00551282051282051', decimal_is_exact: false, derivation: 'turnover * 10 bp on the 1.0 starting-equity denominator (PD10, [G p.16] deducts fees AND funding;
-      the funding booking is PB3''s ledger)'}
-  cost_at_2x: {fraction: 43/3900, decimal: '0.0110256410256410', decimal_is_exact: false, derivation: 2x scenario}
-  cost_at_3x: {fraction: 43/2600, decimal: '0.0165384615384615', decimal_is_exact: false, derivation: 3x scenario}
+  cost_at_1x: {fraction: 43/78000, decimal: '0.000551282051282051', decimal_is_exact: false, derivation: 'turnover * 10 bp per side = 43/78 * 1/1000 on the 1.0 starting-equity denominator (PD10, [G p.16]
+      deducts fees AND funding; the funding booking is PB3''s ledger)'}
+  cost_at_2x: {fraction: 43/39000, decimal: '0.00110256410256410', decimal_is_exact: false, derivation: '2x: the 1x cost doubled = 2 * 43/78000 (PD10 scenario multiple)'}
+  cost_at_3x: {fraction: 43/26000, decimal: '0.00165384615384615', decimal_is_exact: false, derivation: '3x: the 1x cost tripled = 3 * 43/78000 (PD10 scenario multiple)'}
   no_cost_variant:
     note: '[G p.16] ''retain a no-cost output for arithmetic comparison'': the same book, turnover and returns WITHOUT the cost deduction'
     turnover: {fraction: 43/78, decimal: '0.551282051282051', decimal_is_exact: false, derivation: the same turnover}

@@ -42,7 +42,7 @@ baseline_manifest:
   spec_path: $/specs/crypto_spec.yaml
   spec_status: FROZEN_v1 (D105; the loader refuses any other status for a real-data run)
   spec_file_sha256:
-    captured_at_authoring: 2799d9f72666620456ef8197244466c5ce3a40330792746a39c2525215fca337
+    captured_at_authoring: 87deca830e17dd22eb09da9d9b718bd81feeb8adf982b3c148fe048fe7ec050c
     note: 'captured from specs/crypto_spec.yaml at fixture-authoring time as a RECORD, not an assertion: a later spec version changes this value and the run records the new one ([G p.9] a change needs a
       new version and a written reason)'
   spec_canonical_json_sha256:
@@ -210,5 +210,6 @@ escalations:
     vs -40.2404)'
 - id: E-PB5-7
   title: the quintile size when N is not a multiple of five
-  text: the fixture keeps the ranked count at 20 (quintile 4) and 15 (quintile 3) at every decision of this sequence, where floor/ceil/round agree, so no convention is invented; a real run with another
-    N must freeze a rule
+  text: 'the 2026-10-11 re-derivation added WWWUSDT to the XD1/XD2 rankings, so the ranked count is 21 there (not 20): floor(21/5) = 4 per leg, while ceil(21/5) = 5 would change the legs and the costs.  The
+    fixture therefore PINS the floor reading floor(0.2N) (the builder''s frozen reading) rather than relying on the three readings agreeing; XD3 keeps N = 15 where floor/ceil/round all give 3.  A real run
+    with another N must freeze the same rule'

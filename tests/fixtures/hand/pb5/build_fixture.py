@@ -202,6 +202,8 @@ HOURLY_VOLUME["ETHUSDT"] = F(7000000)
 HOURLY_VOLUME.update({"BTCUSDT_SPOT": F(9000000), "ETHUSDT_SPOT": F(7000000)})
 STARTING_EQUITY = F(100000)
 TREND_RATE = F(1, 10000)
+COST_RATE = F(10, 10000)        # PD10: taker 5 bp + half-spread 2 bp + impact 3 bp = 10 bp per side of
+                                # fill notional = 0.001 at 1x (the 2x/3x scenarios are exact multiples)
 BASE_PRICE = F(1000)
 
 # BTC / ETH carry-window prices (days <= 111 flat, so the trend/xsmom windows are unaffected)
@@ -1024,8 +1026,9 @@ def _two_asset_case():
 
 def order_qty(iid, kind, val):
     """The lot-rounded signed quantity of the trend book's order at the PD20 fill price.
-    The target weight may be irrational, so the floor is taken from the exact value at 160-digit
-    precision; the distance to the nearest lot boundary is published (never ambiguous here)."""
+    The target weight may be irrational, so the value is TRUNCATED TOWARD ZERO (PD9: never
+    over-trade) from the exact value at 160-digit precision; the distance to the nearest lot
+    boundary is published (never ambiguous here)."""
     f = fill_price_of(iid)
     if kind == "cap":
         w_exact = Decimal(F(val).numerator) / Decimal(F(val).denominator)
@@ -1036,7 +1039,7 @@ def order_qty(iid, kind, val):
         w_form = f"{frac_str(c)}*sqrt({frac_str(r)})"
     desired = w_exact * dfrac(STARTING_EQUITY) / dfrac(f)
     n = int((desired / Decimal(LOT_STEP.numerator) * Decimal(LOT_STEP.denominator)).to_integral_value(
-        rounding="ROUND_FLOOR"))
+        rounding="ROUND_DOWN"))     # ROUND_DOWN truncates toward zero (PD9's 'never over-trade')
     q = F(n) * LOT_STEP
     boundary = abs((desired * Decimal(LOT_STEP.denominator) / Decimal(LOT_STEP.numerator)) - Decimal(n))
     return dict(q=q, n=n, desired=desired, w_form=w_form, fill=f, boundary=boundary)
@@ -1059,12 +1062,14 @@ def _execution_block(tf):
             desired_qty=dict(decimal=sig25(o["desired"]), decimal_is_exact=False,
                              exact_form=f"({o['w_form']})*100000/{frac_str(f)}",
                              derivation="desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published"),
-            lot_rounded_qty=n_num(o["q"], f"floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is {o['n']}"),
+            lot_rounded_qty=n_num(o["q"], f"truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer is {o['n']}"),
             lot_boundary_margin=dict(decimal=sig25(o["boundary"]), decimal_is_exact=False,
                                      exact_form=f"|desired/0.001 - {o['n']}|",
-                                     derivation="distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)"),
+                                     derivation="distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)"),
             filled_notional=n_num(notional, "filled notional = |lot-rounded q| * fill price"),
-            fee=n_num(notional * F(10, 1000), "10 bp of the filled notional (PD10; fees on filled notional only, PD9)"),
+            fee=n_num(notional * COST_RATE,
+                      f"10 bp per side of the filled notional = {frac_str(COST_RATE)} * {frac_str(notional)} "
+                      f"(PD10 taker 5 bp + half-spread 2 bp + impact 3 bp; fees on filled notional only, PD9)"),
             min_notional_test=dict(passed=bool(notional >= MIN_NOTIONAL), minimum=frac_str(MIN_NOTIONAL),
                                    note="the minimum is tested AFTER rounding (PD9)"),
             participation_cap_test=dict(passed=bool(notional <= HOURLY_VOLUME[i] * F(1, 1000)),
@@ -1078,7 +1083,7 @@ def _execution_block(tf):
         p99 = price_of(i, 99)
         desired = (o["desired"] * dfrac(o["fill"])) / dfrac(p99)
         n = int((desired / Decimal(LOT_STEP.numerator) * Decimal(LOT_STEP.denominator)).to_integral_value(
-            rounding="ROUND_FLOOR"))
+            rounding="ROUND_DOWN"))     # toward zero (PD9)
         alt += abs(F(n) * LOT_STEP * p99)
     return dict(
         rule="PD20/D83: the fill instant is the open of the first hourly bar that OPENS one hour after the decision instant; no fill may occur at the signal price",
@@ -1107,7 +1112,8 @@ def _three_day_series(tf):
     for i in sorted(tf["final"]):
         kind, val = tf["final"][i]
         q[i] = order_qty(i, kind, val)["q"]
-    costs_day100 = sum(abs(q[i]) * fill_price_of(i) for i in q) * F(10, 1000)
+    entry_notional = sum(abs(q[i]) * fill_price_of(i) for i in q)
+    costs_day100 = entry_notional * COST_RATE
     rows, equity = [], STARTING_EQUITY
     for day in HOLD_DAYS:
         pnl, funding = F(0), F(0)
@@ -1126,7 +1132,7 @@ def _three_day_series(tf):
                          else "the previous day's close to this day's close"),
             gross_pnl=n_num(pnl, "sum over the book of q_i*(P_t - P_{t-1}) with P = the daily trade closes ([G p.17])"),
             funding=n_num(funding, "sum over the day's settlement hours of q_i*M_i*f_i (positive = paid away; the mark is the day's close, R-6). The 00:00 settlement of day 100 precedes the fill and is EXCLUDED (the position did not exist)"),
-            trading_costs=n_num(costs, "the day-100 entry: 0.001 * sum|q_i|*fill price at the 1x scenario (PD10); days 101/102 do not trade"),
+            trading_costs=n_num(costs, f"the day-100 entry: 10 bp = {frac_str(COST_RATE)} = 0.001 per side x sum|q_i|*fill price = {frac_str(entry_notional)} at the 1x scenario (PD10); days 101/102 do not trade"),
             equity_start=n_num(equity, "the previous day's closing equity; day 100 starts at the PD21 starting equity 100,000"),
             equity_end=n_num(eq_end, "equity_start + gross_pnl - funding - trading_costs (the [G p.17] ledger identity on this book)"),
             daily_net_return=n_num((eq_end - equity) / STARTING_EQUITY,
@@ -1141,7 +1147,7 @@ def _three_day_series(tf):
               "field shapes are in 05_manifest_and_report.yaml"),
         starting_equity=n_num(STARTING_EQUITY, "PD21 starting equity (a level only: every reported series is a return)"),
         quantities=[dict(instrument_id=f"binance_usdm:{i}", symbol=i,
-                         lot_rounded_qty=n_num(q[i], "lot-rounded toward zero to 0.001 (PD9)"),
+                         lot_rounded_qty=n_num(q[i], "lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)"),
                          fill_price=n_num(fill_price_of(i), "the 01:00 open of day 100 (PD20)"),
                          filled_notional=n_num(abs(q[i]) * fill_price_of(i), "|q|*fill price"),
                          side=("long" if q[i] > 0 else "short"))
@@ -1149,9 +1155,9 @@ def _three_day_series(tf):
         days=rows,
         cost_scenarios=dict(
             note="[G p.16] the 1x/2x/3x execution-cost scenarios without selecting the most flattering window; the book does not re-trade, so only the entry cost scales",
-            x1=n_num(costs_day100, "1x: the entry cost as computed above"),
-            x2=n_num(2 * costs_day100, "2x: the entry cost doubled (PD10)"),
-            x3=n_num(3 * costs_day100, "3x: the entry cost tripled (PD10)"),
+            x1=n_num(costs_day100, f"1x: the day-100 entry cost = 10 bp per side x {frac_str(entry_notional)} of filled notional"),
+            x2=n_num(2 * costs_day100, f"2x: the 1x entry cost doubled = 2 * {frac_str(costs_day100)} (PD10 scenario multiple)"),
+            x3=n_num(3 * costs_day100, f"3x: the 1x entry cost tripled = 3 * {frac_str(costs_day100)} (PD10 scenario multiple)"),
         ),
     )
 
@@ -1173,20 +1179,24 @@ def _realized_vol(tf, tb):
             if radi is None and radj is None:
                 P += ci * cj * sigma
             elif radi is None:
-                Q += ci * cj * radj * sigma
+                Q += ci * cj * sigma                     # (capped 0.10) * (c_j*sqrt(radj)) * sigma
                 R = radj
             elif radj is None:
-                Q += cj * ci * radi * sigma
+                Q += cj * ci * sigma                     # mirrored mixed pair
                 R = radi
             else:
                 P += ci * cj * radi * sigma
                 R = radi
     d = dfrac(P) + dfrac(Q) * dfrac(R).sqrt()
-    return dict(decimal=sig25((d * 365).sqrt()), decimal_is_exact=False,
+    dec = sig25((d * 365).sqrt())
+    return dict(decimal=dec, decimal_is_exact=False,
                 exact_form=f"sqrt( ({frac_str(P)} + {frac_str(Q)}*sqrt({frac_str(R)})) * 365 )",
-                derivation=("realized sigma_ann of the final book = sqrt(w_final' Sigma w_final * 365); a capped "
-                            "weight is rational while the rest carry sqrt(radicand), so the quadratic form is a "
-                            "two-term surd (SCHEMA.md E-PB5-3) published at 25 digits with its exact form"))
+                derivation=(f"realized sigma_ann of the final book = sqrt(w_final' Sigma w_final * 365) with "
+                            f"w_final' Sigma w_final = {frac_str(P)} + {frac_str(Q)}*sqrt({frac_str(R)}) (the capped "
+                            f"EEEUSDT weight is rational while the rest carry sqrt({frac_str(R)}), so the quadratic "
+                            f"form is a two-term surd, SCHEMA.md E-PB5-3); the annualized volatility is a DECIMAL "
+                            f"(returns are decimals; D102's sqrt(365)): sqrt(({frac_str(P)} + "
+                            f"{frac_str(Q)}*sqrt({frac_str(R)}))*365) = {dec}"))
 
 # ==================================================================================================
 # D. cross-sectional momentum ([G p.16]) and the carry condition ([G p.16], PD19)
@@ -1212,8 +1222,11 @@ def xsmom_union_value(iid, lo, hi):
 
 
 UNIVERSES = {
-    "XD1": (XD1, [i for i in BASELINE_IDS], ("HHHUSDT", "RRRUSDT")),
-    "XD2": (XD2, [i for i in BASELINE_IDS if i != "PPPUSDT"], ("HHHUSDT",)),
+    # the eligible set per decision is the 00_inputs universe (the PB2 ledger's output); WWWUSDT is
+    # eligible at XD1/XD2 with a complete window, so it is RANKED (value 0, never in a leg) -- the
+    # 2026-10-11 re-derivation added it back after the first release had dropped it here.
+    "XD1": (XD1, [i for i in ALL_IDS], ("HHHUSDT", "RRRUSDT")),
+    "XD2": (XD2, [i for i in ALL_IDS if i != "PPPUSDT"], ("HHHUSDT",)),
     "XD3": (XD3, [i for i in XD3_IDS], ()),
 }
 
@@ -1239,12 +1252,14 @@ def xsmom_rows(nm, rk):
     rows = []
     for pos, i in enumerate(rk["ranked"], 1):
         v, u = rk["vals"][i]
+        factors = " * ".join(f"(1{'+' if x > 0 else '-'}{frac_str(abs(x))})"
+                             for _, x in xsmom_steps(i) if lo <= _ <= hi)
+        terms = " + ".join(frac_str(x) for _, x in xsmom_steps(i) if lo <= _ <= hi)
         rows.append(dict(rank=pos, instrument_id=f"binance_usdm:{i}", symbol=i,
-                         cumulative_30d=n_num(v, f"compounded: the product over the 30 returns of days {lo}..{hi} minus 1 = "
-                                                 + " * ".join(f"(1{'+' if x > 0 else '-'}{frac_str(abs(x))})"
-                                                              for _, x in xsmom_steps(i) if lo <= _ <= hi)),
-                         arithmetic_sum_30d=n_num(u, f"arithmetic sum of the same 30 returns = "
-                                                     + (" + ".join(frac_str(x) for _, x in xsmom_steps(i) if lo <= _ <= hi) or "0")),
+                         cumulative_30d=n_num(v, (f"compounded: the product over the 30 returns of days {lo}..{hi} minus 1 = {factors}"
+                                                  if factors else
+                                                  f"compounded: every one of the 30 returns of days {lo}..{hi} is exactly 0, so the product is the empty product 1 and the cumulative return is exactly 0")),
+                         arithmetic_sum_30d=n_num(u, f"arithmetic sum of the same 30 returns = " + (terms or "0")),
                          nonzero_return_days=[dict(day=d, date=date_iso(d),
                                                    return_=n_num(x, f"declared one-day return of day {d}"))
                                               for d, x in sorted(xsmom_steps(i)) if lo <= d <= hi]))
@@ -1279,7 +1294,7 @@ def write_file02():
         tgt2[i] = lg2["weights_bottom"]
     names = sorted(set(pretrade) | set(tgt2))
     turnover = sum(abs(tgt2.get(i, F(0)) - pretrade.get(i, F(0))) for i in names)
-    cost1x = turnover * F(10, 1000)
+    cost1x = turnover * COST_RATE
     tie_groups = []
     for rk in (rk1, rk2):
         seen = {}
@@ -1316,7 +1331,11 @@ def write_file02():
                  ranking=xsmom_rows(nm, rk),
                  legs=dict(
                      rule="+0.5 to the top quintile, -0.5 to the bottom quintile, equal within legs ([G p.16])",
-                     quintile_size=n_num(F(lg["quintile_size"]), "a quintile is a fifth of the ranked set: round/floor/ceil(20/5) = 4 (the same under every reading)"),
+                     quintile_size=n_num(F(lg["quintile_size"]),
+                                         f"a quintile is a fifth of the ranked set: floor({lg['n_ranked']}/5) = {lg['quintile_size']} "
+                                         f"(the fixture's pinned floor reading, E-PB5-7"
+                                         + (f"; ceil({lg['n_ranked']}/5) = {(lg['n_ranked'] + 4) // 5} would change the legs, so the floor is the "
+                                            f"declared convention, not a coincidence" if lg["n_ranked"] % 5 else "") + ")"),
                      top_leg=[f"binance_usdm:{i}" for i in lg["top"]],
                      bottom_leg=[f"binance_usdm:{i}" for i in lg["bottom"]],
                      target_weight_top=n_num(lg["weights_top"], "0.5 / 4 (equal within the leg)"),
@@ -1328,7 +1347,7 @@ def write_file02():
                  )) for nm, rk, lg in (("XD1", rk1, lg1), ("XD2", rk2, lg2), ("XD3", rk3, lg3))],
         tie_break=dict(rule="PD5: equal values are ordered by the instrument id ascending (code point); the cut/ranking is applied AFTER the tie-break",
                        groups=tie_groups,
-                       boundary_ties=[dict(decision="XD1", note="the rank-4/5 tie is load-bearing: JJJUSDT takes rank 4 (top leg, +0.125) and NNNUSDT rank 5 (no leg); the rank-16/17 tie decides the short side: EEEUSDT takes rank 16 and BTCUSDT rank 17 (bottom leg, -0.125)"),
+                       boundary_ties=[dict(decision="XD1", note="the rank-4/5 tie is load-bearing: JJJUSDT takes rank 4 (top leg, +0.125) and NNNUSDT rank 5 (no leg); the rank-17/18 tie decides the bottom-leg cut with N = 21: BTCUSDT takes rank 17 (no leg) and EEEUSDT rank 18 (bottom leg, -0.125) under the PD5 id-ascending tie-break"),
                                       dict(decision="XD2", note="JJJUSDT/NNNUSDT tie again at the rank-4/5 boundary: the candidate book follows the same rule")]),
         suspension_case=dict(
             decision="XD3", day=XD3, instant=day_iso(XD3),
@@ -1354,8 +1373,9 @@ def write_file02():
             entrants=[f"binance_usdm:{i}" for i in sorted(set(tgt2) - set(w1))],
             exits=[f"binance_usdm:{i}" for i in sorted(set(w1) - set(tgt2))],
             turnover=n_num(turnover, "sum over the union of the names of |target - pretrade| (entrants and exits included, [G p.15])"),
-            cost_at_1x=n_num(cost1x, "turnover * 10 bp on the 1.0 starting-equity denominator (PD10, [G p.16] deducts fees AND funding; the funding booking is PB3's ledger)"),
-            cost_at_2x=n_num(2 * cost1x, "2x scenario"), cost_at_3x=n_num(3 * cost1x, "3x scenario"),
+            cost_at_1x=n_num(cost1x, f"turnover * 10 bp per side = {frac_str(turnover)} * {frac_str(COST_RATE)} on the 1.0 starting-equity denominator (PD10, [G p.16] deducts fees AND funding; the funding booking is PB3's ledger)"),
+            cost_at_2x=n_num(2 * cost1x, f"2x: the 1x cost doubled = 2 * {frac_str(cost1x)} (PD10 scenario multiple)"),
+            cost_at_3x=n_num(3 * cost1x, f"3x: the 1x cost tripled = 3 * {frac_str(cost1x)} (PD10 scenario multiple)"),
             no_cost_variant=dict(note="[G p.16] 'retain a no-cost output for arithmetic comparison': the same book, turnover and returns WITHOUT the cost deduction",
                                  turnover=n_num(turnover, "the same turnover"),
                                  cost=n_num(F(0), "no cost: the arithmetic comparison output"),
@@ -1428,8 +1448,8 @@ def write_file03():
                                   difference=n_num(flow - alt_flow, "the mark-convention difference (PB3's class-(ii) fixture owns the rule)")))
     spot_pnl = q * (exit_spot - spot_px)
     perp_pnl = (-q) * (exit_perp - perp_px)
-    cost_entry = (spot_notional + perp_notional) * F(10, 1000)
-    cost_exit = (q * exit_spot + q * exit_perp) * F(10, 1000)
+    cost_entry = (spot_notional + perp_notional) * COST_RATE
+    cost_exit = (q * exit_spot + q * exit_perp) * COST_RATE
     net = spot_pnl + perp_pnl + total_funding - cost_entry - cost_exit
     doc = dict(
         schema_version=1, fixture="pb5/03_carry_condition",
@@ -1497,11 +1517,11 @@ def write_file03():
             committed_capital_difference=n_num(committed_deployed - F(115, 100) * STARTING_EQUITY,
                                                "the deployed figure differs from 1.15E by the unallocated lot remainder; the return denominator is an ESCALATION (SCHEMA.md E-PB5-4): PD16 v2 fixes 1.15E, the PB3 fixture (D99 E-2) reports the deployed figure"),
             cash_left=n_num(STARTING_EQUITY - spot_notional - F(13, 10) * perp_notional, "the unallocated remainder stays cash (no borrowed capital)"),
-            entry_costs=n_num(cost_entry, "10 bp of EACH leg's filled notional ([G p.16] charge both execution legs)"),
+            entry_costs=n_num(cost_entry, f"10 bp per side of EACH leg's entry notional = {frac_str(COST_RATE)} * {frac_str(spot_notional + perp_notional)} ([G p.16] charge both execution legs; PD10)"),
             exit_instant=iso(hour_open_ms(CD2, FILL_HOUR)),
             exit_spot_price=n_num(exit_spot, "the 01:00 open of the BTC spot series on day 113"),
             exit_perp_price=n_num(exit_perp, "the 01:00 open of the BTC perp series on day 113"),
-            exit_costs=n_num(cost_exit, "10 bp of each leg's exit notional"),
+            exit_costs=n_num(cost_exit, f"10 bp per side of each leg's exit notional = {frac_str(COST_RATE)} * {frac_str(q * exit_spot + q * exit_perp)}"),
         ),
         funding_payments_of_the_held_window=dict(
             holding_window=[iso(hour_open_ms(CD1, FILL_HOUR)), iso(hour_open_ms(CD2, FILL_HOUR))],
@@ -1516,7 +1536,7 @@ def write_file03():
             perp_leg_price_pnl=n_num(perp_pnl, "short perp: (-q)*(exit - entry)"),
             basis_change=n_num((exit_perp - exit_spot) - (perp_px - spot_px), "the basis moved from 0.00 at entry to (perp - spot) at exit; [G p.16] basis changes flow through the ledger"),
             funding=n_num(total_funding, "the funding of the held window (above)"),
-            costs=n_num(cost_entry + cost_exit, "entry + exit execution costs"),
+            costs=n_num(cost_entry + cost_exit, f"entry + exit execution costs = {frac_str(cost_entry)} + {frac_str(cost_exit)}"),
             net_to_equity=n_num(net, "spot price P&L + perp price P&L + funding - costs: [G p.16]'s research framing is financing and limits to arbitrage, NOT a constant yield, and this world's basis move makes the pair lose money"),
             research_framing_note=("[G p.16]: cash-and-carry is not a guaranteed funding yield ([G p.3]); the fixture reports the actual funding events and the capital committed to both legs"),
         ),
@@ -1806,8 +1826,11 @@ def write_file05():
                        "as a labelled alternative, and designs the world so the DECISION agrees under both (CD1 open, CD2 close, CD3 "
                        "no position).  The two readings differ numerically (e.g. CD2: -0.0008 vs -40.2404)")),
             dict(id="E-PB5-7", title="the quintile size when N is not a multiple of five",
-                 text=("the fixture keeps the ranked count at 20 (quintile 4) and 15 (quintile 3) at every decision of this sequence, "
-                       "where floor/ceil/round agree, so no convention is invented; a real run with another N must freeze a rule")),
+                 text=("the 2026-10-11 re-derivation added WWWUSDT to the XD1/XD2 rankings, so the ranked count is 21 there "
+                       "(not 20): floor(21/5) = 4 per leg, while ceil(21/5) = 5 would change the legs and the costs.  The fixture "
+                       "therefore PINS the floor reading floor(0.2N) (the builder's frozen reading) rather than relying on the "
+                       "three readings agreeing; XD3 keeps N = 15 where floor/ceil/round all give 3.  A real run with another N "
+                       "must freeze the same rule")),
         ],
     )
     write_yaml("05_manifest_and_report.yaml", doc)
@@ -1832,7 +1855,7 @@ def main():
     print("  04_comparators.yaml, 05_manifest_and_report.yaml")
     print(f"  trend book: {len(tb['mem'])} members, {len(tf['capped_ids'])} capped, S = {tb['S']}")
     print(f"  sigma_daily = {tb['sigma_daily'][0]}*sqrt({tb['sigma_daily'][1]}), k = {sb['k_coeff']}*sqrt({sb['k_rad']})")
-    print("  02: ranked 20 at XD1/XD2, 15 at XD3 (the min-4 suspension)")
+    print("  02: ranked 21 at XD1/XD2 (WWWUSDT value 0 included), 15 at XD3 (the min-4 suspension)")
     print("  03: CD1 +6/10000 (open), CD2 -8/10000 (close), CD3 exactly 0 (no position)")
 
 

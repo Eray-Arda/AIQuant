@@ -979,11 +979,12 @@ final:
     decimal_is_exact: true
     derivation: PD21 target gross 0.98 with the 2% cash buffer; the realized gross is BELOW it, so no gross scale is applied and no cap is violated
   realized_annualized_vol:
-    decimal: '8.066018886620685126417328'
+    decimal: '0.09759048440246350564287194'
     decimal_is_exact: false
-    exact_form: sqrt( (21071293/856728000000 + 31/60000*sqrt(118990)) * 365 )
-    derivation: realized sigma_ann of the final book = sqrt(w_final' Sigma w_final * 365); a capped weight is rational while the rest carry sqrt(radicand), so the quadratic form is a two-term surd (SCHEMA.md
-      E-PB5-3) published at 25 digits with its exact form
+    exact_form: sqrt( (21071293/856728000000 + 31/7139400000*sqrt(118990)) * 365 )
+    derivation: 'realized sigma_ann of the final book = sqrt(w_final'' Sigma w_final * 365) with w_final'' Sigma w_final = 21071293/856728000000 + 31/7139400000*sqrt(118990) (the capped EEEUSDT weight is
+      rational while the rest carry sqrt(118990), so the quadratic form is a two-term surd, SCHEMA.md E-PB5-3); the annualized volatility is a DECIMAL (returns are decimals; D102''s sqrt(365)): sqrt((21071293/856728000000
+      + 31/7139400000*sqrt(118990))*365) = 0.09759048440246350564287194'
 two_asset_case:
   note: the same rule as tests/fixtures/hand/pb4 02_risk_limits.yaml b5 (and b4), applied to this world's T-step structure; it isolates the arithmetic on a two-name book
   instrument_a:
@@ -1029,14 +1030,16 @@ execution:
       decimal_is_exact: false
       exact_form: (-3/47596*sqrt(118990))*100000/56133/100
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: -1937/500, decimal: '-3.874', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is -3874}
+    lot_rounded_qty: {fraction: -3873/1000, decimal: '-3.873', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact
+        integer is -3873'}
     lot_boundary_margin:
-      decimal: '0.6407640197844153598637093'
+      decimal: '0.3592359802155846401362907'
       decimal_is_exact: false
-      exact_form: '|desired/0.001 - -3874|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
-    filled_notional: {fraction: 108729621/50000, decimal: '2174.59242', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 108729621/5000000, decimal: '21.7459242', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+      exact_form: '|desired/0.001 - -3873|'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
+    filled_notional: {fraction: 217403109/100000, decimal: '2174.03109', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
+    fee: {fraction: 217403109/100000000, decimal: '2.17403109', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 217403109/100000 (PD10 taker 5 bp + half-spread 2 bp
+        + impact 3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1055,14 +1058,16 @@ execution:
       decimal_is_exact: false
       exact_form: (-1/11899*sqrt(118990))*100000/406593/800
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: -713/125, decimal: '-5.704', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is -5704}
+    lot_rounded_qty: {fraction: -5703/1000, decimal: '-5.703', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact
+        integer is -5703'}
     lot_boundary_margin:
-      decimal: '0.06119814746923401423319066'
+      decimal: '0.9388018525307659857668093'
       decimal_is_exact: false
-      exact_form: '|desired/0.001 - -5704|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
-    filled_notional: {fraction: 289900809/100000, decimal: '2899.00809', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 289900809/10000000, decimal: '28.9900809', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+      exact_form: '|desired/0.001 - -5703|'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
+    filled_notional: {fraction: 2318799879/800000, decimal: '2898.49984875', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
+    fee: {fraction: 2318799879/800000000, decimal: '2.89849984875', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 2318799879/800000 (PD10 taker 5 bp + half-spread
+        2 bp + impact 3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1081,14 +1086,16 @@ execution:
       decimal_is_exact: false
       exact_form: (-3/23798*sqrt(118990))*100000/178695/4
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: -49/500, decimal: '-0.098', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is -98}
+    lot_rounded_qty: {fraction: -97/1000, decimal: '-0.097', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer
+        is -97'}
     lot_boundary_margin:
-      decimal: '0.6617313329293191582955224'
+      decimal: '0.3382686670706808417044776'
       decimal_is_exact: false
-      exact_form: '|desired/0.001 - -98|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
-    filled_notional: {fraction: 1751211/400, decimal: '4378.0275', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 1751211/40000, decimal: '43.780275', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+      exact_form: '|desired/0.001 - -97|'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
+    filled_notional: {fraction: 3466683/800, decimal: '4333.35375', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
+    fee: {fraction: 3466683/800000, decimal: '4.33335375', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 3466683/800 (PD10 taker 5 bp + half-spread 2 bp + impact
+        3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1107,14 +1114,16 @@ execution:
       decimal_is_exact: false
       exact_form: (3/59495*sqrt(118990))*100000/120285/64
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: 37/40, decimal: '0.925', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is 925}
+    lot_rounded_qty: {fraction: 37/40, decimal: '0.925', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer
+        is 925'}
     lot_boundary_margin:
       decimal: '0.4746334502061770233498977'
       decimal_is_exact: false
       exact_form: '|desired/0.001 - 925|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
     filled_notional: {fraction: 890109/512, decimal: '1738.494140625', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 890109/51200, decimal: '17.38494140625', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+    fee: {fraction: 890109/512000, decimal: '1.738494140625', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 890109/512 (PD10 taker 5 bp + half-spread 2 bp + impact
+        3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1133,14 +1142,16 @@ execution:
       decimal_is_exact: false
       exact_form: (0*sqrt(118990))*100000/990
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is 0}
+    lot_rounded_qty: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer is
+        0'}
     lot_boundary_margin:
       decimal: '0'
       decimal_is_exact: false
       exact_form: '|desired/0.001 - 0|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
     filled_notional: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+    fee: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 0 (PD10 taker 5 bp + half-spread 2 bp + impact 3 bp; fees on filled notional
+        only, PD9)'}
     min_notional_test:
       passed: false
       minimum: '10'
@@ -1159,14 +1170,16 @@ execution:
       decimal_is_exact: false
       exact_form: (1/10)*100000/14939397/12800
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: 8567/1000, decimal: '8.567', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is 8567}
+    lot_rounded_qty: {fraction: 8567/1000, decimal: '8.567', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer
+        is 8567'}
     lot_boundary_margin:
       decimal: '0.9495631584059249513216631'
       decimal_is_exact: false
       exact_form: '|desired/0.001 - 8567|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
     filled_notional: {fraction: 127985814099/12800000, decimal: '9998.891726484375', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 127985814099/1280000000, decimal: '99.98891726484375', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+    fee: {fraction: 127985814099/12800000000, decimal: '9.998891726484375', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 127985814099/12800000 (PD10 taker 5 bp +
+        half-spread 2 bp + impact 3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1185,14 +1198,16 @@ execution:
       decimal_is_exact: false
       exact_form: (-3/59495*sqrt(118990))*100000/72765/32
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: -153/200, decimal: '-0.765', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is -765}
+    lot_rounded_qty: {fraction: -191/250, decimal: '-0.764', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer
+        is -764'}
     lot_boundary_margin:
-      decimal: '0.06688459727856797049651311'
+      decimal: '0.9331154027214320295034869'
       decimal_is_exact: false
-      exact_form: '|desired/0.001 - -765|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
-    filled_notional: {fraction: 2226609/1280, decimal: '1739.53828125', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 2226609/128000, decimal: '17.3953828125', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+      exact_form: '|desired/0.001 - -764|'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
+    filled_notional: {fraction: 2779623/1600, decimal: '1737.264375', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
+    fee: {fraction: 2779623/1600000, decimal: '1.737264375', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 2779623/1600 (PD10 taker 5 bp + half-spread 2 bp + impact
+        3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1211,14 +1226,16 @@ execution:
       decimal_is_exact: false
       exact_form: (-3/23798*sqrt(118990))*100000/393129/800
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: -8849/1000, decimal: '-8.849', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is -8849}
+    lot_rounded_qty: {fraction: -1106/125, decimal: '-8.848', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact
+        integer is -8848'}
     lot_boundary_margin:
-      decimal: '0.06648481175628711777475977'
+      decimal: '0.9335151882437128822252402'
       decimal_is_exact: false
-      exact_form: '|desired/0.001 - -8849|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
-    filled_notional: {fraction: 3478798521/800000, decimal: '4348.49815125', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 3478798521/80000000, decimal: '43.4849815125', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+      exact_form: '|desired/0.001 - -8848|'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
+    filled_notional: {fraction: 217400337/50000, decimal: '4348.00674', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
+    fee: {fraction: 217400337/50000000, decimal: '4.34800674', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 217400337/50000 (PD10 taker 5 bp + half-spread 2 bp +
+        impact 3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1237,14 +1254,16 @@ execution:
       decimal_is_exact: false
       exact_form: (3/11899*sqrt(118990))*100000/499257/320
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: 2787/500, decimal: '5.574', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is 5574}
+    lot_rounded_qty: {fraction: 2787/500, decimal: '5.574', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer
+        is 5574'}
     lot_boundary_margin:
       decimal: '0.3192526373215600008433756'
       decimal_is_exact: false
       exact_form: '|desired/0.001 - 5574|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
     filled_notional: {fraction: 1391429259/160000, decimal: '8696.43286875', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 1391429259/16000000, decimal: '86.9643286875', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+    fee: {fraction: 1391429259/160000000, decimal: '8.69643286875', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 1391429259/160000 (PD10 taker 5 bp + half-spread
+        2 bp + impact 3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1263,14 +1282,16 @@ execution:
       decimal_is_exact: false
       exact_form: (-1/11899*sqrt(118990))*100000/549153/640
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: -3379/1000, decimal: '-3.379', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is -3379}
+    lot_rounded_qty: {fraction: -1689/500, decimal: '-3.378', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact
+        integer is -3378'}
     lot_boundary_margin:
-      decimal: '0.4419817258563034572137320'
+      decimal: '0.5580182741436965427862680'
       decimal_is_exact: false
-      exact_form: '|desired/0.001 - -3379|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
-    filled_notional: {fraction: 1855587987/640000, decimal: '2899.3562296875', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 1855587987/64000000, decimal: '28.993562296875', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+      exact_form: '|desired/0.001 - -3378|'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
+    filled_notional: {fraction: 927519417/320000, decimal: '2898.498178125', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
+    fee: {fraction: 927519417/320000000, decimal: '2.898498178125', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 927519417/320000 (PD10 taker 5 bp + half-spread
+        2 bp + impact 3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1289,14 +1310,16 @@ execution:
       decimal_is_exact: false
       exact_form: (3/23798*sqrt(118990))*100000/1266111/800
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: 2747/1000, decimal: '2.747', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is 2747}
+    lot_rounded_qty: {fraction: 2747/1000, decimal: '2.747', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer
+        is 2747'}
     lot_boundary_margin:
       decimal: '0.6045811879361782668947087'
       decimal_is_exact: false
       exact_form: '|desired/0.001 - 2747|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
     filled_notional: {fraction: 3478006917/800000, decimal: '4347.50864625', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 3478006917/80000000, decimal: '43.4750864625', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+    fee: {fraction: 3478006917/800000000, decimal: '4.34750864625', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 3478006917/800000 (PD10 taker 5 bp + half-spread
+        2 bp + impact 3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1315,14 +1338,16 @@ execution:
       decimal_is_exact: false
       exact_form: (3/47596*sqrt(118990))*100000/83853/50
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: 162/125, decimal: '1.296', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is 1296}
+    lot_rounded_qty: {fraction: 162/125, decimal: '1.296', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer
+        is 1296'}
     lot_boundary_margin:
       decimal: '0.4549508859399270902935518'
       decimal_is_exact: false
       exact_form: '|desired/0.001 - 1296|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
     filled_notional: {fraction: 6792093/3125, decimal: '2173.46976', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 6792093/312500, decimal: '21.7346976', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+    fee: {fraction: 6792093/3125000, decimal: '2.17346976', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 6792093/3125 (PD10 taker 5 bp + half-spread 2 bp + impact
+        3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1341,14 +1366,16 @@ execution:
       decimal_is_exact: false
       exact_form: (3/11899*sqrt(118990))*100000/4493313/3200
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: 6193/1000, decimal: '6.193', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is 6193}
+    lot_rounded_qty: {fraction: 6193/1000, decimal: '6.193', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer
+        is 6193'}
     lot_boundary_margin:
       decimal: '0.6880584859128444453815284'
       decimal_is_exact: false
       exact_form: '|desired/0.001 - 6193|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
     filled_notional: {fraction: 27827087409/3200000, decimal: '8695.9648153125', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 27827087409/320000000, decimal: '86.959648153125', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+    fee: {fraction: 27827087409/3200000000, decimal: '8.6959648153125', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 27827087409/3200000 (PD10 taker 5 bp + half-spread
+        2 bp + impact 3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1367,14 +1394,16 @@ execution:
       decimal_is_exact: false
       exact_form: (1/11899*sqrt(118990))*100000/5308479/3200
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: 1747/1000, decimal: '1.747', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is 1747}
+    lot_rounded_qty: {fraction: 1747/1000, decimal: '1.747', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer
+        is 1747'}
     lot_boundary_margin:
       decimal: '0.5300094521432913152342766'
       decimal_is_exact: false
       exact_form: '|desired/0.001 - 1747|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
     filled_notional: {fraction: 9273912813/3200000, decimal: '2898.0977540625', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 9273912813/320000000, decimal: '28.980977540625', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+    fee: {fraction: 9273912813/3200000000, decimal: '2.8980977540625', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 9273912813/3200000 (PD10 taker 5 bp + half-spread
+        2 bp + impact 3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1393,14 +1422,16 @@ execution:
       decimal_is_exact: false
       exact_form: (3/47596*sqrt(118990))*100000/155727/100
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: 349/250, decimal: '1.396', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is 1396}
+    lot_rounded_qty: {fraction: 349/250, decimal: '1.396', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer
+        is 1396'}
     lot_boundary_margin:
       decimal: '0.1822548002429984049315174'
       decimal_is_exact: false
       exact_form: '|desired/0.001 - 1396|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
     filled_notional: {fraction: 54348723/25000, decimal: '2173.94892', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 54348723/2500000, decimal: '21.7394892', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+    fee: {fraction: 54348723/25000000, decimal: '2.17394892', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 54348723/25000 (PD10 taker 5 bp + half-spread 2 bp + impact
+        3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1419,14 +1450,16 @@ execution:
       decimal_is_exact: false
       exact_form: (-3/11899*sqrt(118990))*100000/5872581/8000
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: -1481/125, decimal: '-11.848', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is -11848}
+    lot_rounded_qty: {fraction: -11847/1000, decimal: '-11.847', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact
+        integer is -11847'}
     lot_boundary_margin:
-      decimal: '0.4924598147252031034520376'
+      decimal: '0.5075401852747968965479624'
       decimal_is_exact: false
-      exact_form: '|desired/0.001 - -11848|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
-    filled_notional: {fraction: 8697292461/1000000, decimal: '8697.292461', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 8697292461/100000000, decimal: '86.97292461', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+      exact_form: '|desired/0.001 - -11847|'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
+    filled_notional: {fraction: 69572467107/8000000, decimal: '8696.558388375', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
+    fee: {fraction: 69572467107/8000000000, decimal: '8.696558388375', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 69572467107/8000000 (PD10 taker 5 bp + half-spread
+        2 bp + impact 3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1445,14 +1478,16 @@ execution:
       decimal_is_exact: false
       exact_form: (3/47596*sqrt(118990))*100000/35937/20
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: 121/100, decimal: '1.21', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is 1210}
+    lot_rounded_qty: {fraction: 121/100, decimal: '1.21', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer
+        is 1210'}
     lot_boundary_margin:
       decimal: '0.02462082687726528427398171'
       decimal_is_exact: false
       exact_form: '|desired/0.001 - 1210|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
     filled_notional: {fraction: 4348377/2000, decimal: '2174.1885', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 4348377/200000, decimal: '21.741885', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+    fee: {fraction: 4348377/2000000, decimal: '2.1741885', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 4348377/2000 (PD10 taker 5 bp + half-spread 2 bp + impact
+        3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1471,14 +1506,16 @@ execution:
       decimal_is_exact: false
       exact_form: (3/11899*sqrt(118990))*100000/166419/128
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: 6689/1000, decimal: '6.689', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is 6689}
+    lot_rounded_qty: {fraction: 6689/1000, decimal: '6.689', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer
+        is 6689'}
     lot_boundary_margin:
       decimal: '0.1831031647858720010120507'
       decimal_is_exact: false
       exact_form: '|desired/0.001 - 6689|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
     filled_notional: {fraction: 1113176691/128000, decimal: '8696.6928984375', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 1113176691/12800000, decimal: '86.966928984375', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+    fee: {fraction: 1113176691/128000000, decimal: '8.6966928984375', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 1113176691/128000 (PD10 taker 5 bp + half-spread
+        2 bp + impact 3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1497,14 +1534,16 @@ execution:
       decimal_is_exact: false
       exact_form: (1/11899*sqrt(118990))*100000/406593/400
       derivation: desired q = w*E/f (E = 100,000, PD21); w may be irrational, so the exact form is published
-    lot_rounded_qty: {fraction: 2851/1000, decimal: '2.851', decimal_is_exact: true, derivation: floor toward zero of the desired quantity to the 0.001 lot step (PD9); the exact integer is 2851}
+    lot_rounded_qty: {fraction: 2851/1000, decimal: '2.851', decimal_is_exact: true, derivation: 'truncated toward zero of the desired quantity to the 0.001 lot step (PD9, never over-trade); the exact integer
+        is 2851'}
     lot_boundary_margin:
       decimal: '0.9694009262653829928834047'
       decimal_is_exact: false
       exact_form: '|desired/0.001 - 2851|'
-      derivation: 'distance from the exact desired quantity to the nearest lot multiple, at 160-digit precision (far from 0: the floor is not ambiguous)'
+      derivation: 'distance from the exact desired quantity to the chosen lot multiple, at 160-digit precision (far from 0: the truncation is not ambiguous)'
     filled_notional: {fraction: 1159196643/400000, decimal: '2897.9916075', decimal_is_exact: true, derivation: filled notional = |lot-rounded q| * fill price}
-    fee: {fraction: 1159196643/40000000, decimal: '28.979916075', decimal_is_exact: true, derivation: '10 bp of the filled notional (PD10; fees on filled notional only, PD9)'}
+    fee: {fraction: 1159196643/400000000, decimal: '2.8979916075', decimal_is_exact: true, derivation: '10 bp per side of the filled notional = 1/1000 * 1159196643/400000 (PD10 taker 5 bp + half-spread
+        2 bp + impact 3 bp; fees on filled notional only, PD9)'}
     min_notional_test:
       passed: true
       minimum: '10'
@@ -1513,23 +1552,23 @@ execution:
       passed: true
       cap: {fraction: '40000', decimal: '40000', decimal_is_exact: true, derivation: '0.001 x the trailing 30-day median hourly quote volume ([G p.18], PD27)'}
       note: the world's hourly volume is constant so the median equals it; the binding case is PB4 03_capacity_impact.yaml
-  total_filled_notional: {fraction: 5224191665319/64000000, decimal: '81627.994770609375', decimal_is_exact: true, derivation: sum over the book of |lot-rounded q| * fill price (the day-100 traded notional)}
+  total_filled_notional: {fraction: 5220985216491/64000000, decimal: '81577.894007671875', decimal_is_exact: true, derivation: sum over the book of |lot-rounded q| * fill price (the day-100 traded notional)}
   zero_latency_alternative:
     note: 'the FORBIDDEN alternative (a fill at the 00:00 decision price, PD20): the same target sized on each name''s day-99 close.  The notional is nearly price-invariant, so the delay''s value sits in
       the EXECUTED QUANTITY: the same target notional buys about 1% more units at the PD20 fill price, and the per-name difference is published'
-    total_notional: {fraction: 5224306231/64000, decimal: '81629.784859375', decimal_is_exact: true, derivation: sum over the book of |lot-rounded q(decision price)| * decision price}
+    total_notional: {fraction: 26105336969/320000, decimal: '81579.178028125', decimal_is_exact: true, derivation: sum over the book of |lot-rounded q(decision price)| * decision price}
     quantity_effect:
     - instrument_id: binance_usdm:AAAUSDT
       symbol: AAAUSDT
-      q_at_the_decision_price: {fraction: -1937/500, decimal: '-3.874', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
+      q_at_the_decision_price: {fraction: -3873/1000, decimal: '-3.873', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
       note: the PD20 quantity is the lot-rounded quantity at the 01:00 open (see the fills above)
     - instrument_id: binance_usdm:BBBUSDT
       symbol: BBBUSDT
-      q_at_the_decision_price: {fraction: -713/125, decimal: '-5.704', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
+      q_at_the_decision_price: {fraction: -5703/1000, decimal: '-5.703', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
       note: the PD20 quantity is the lot-rounded quantity at the 01:00 open (see the fills above)
     - instrument_id: binance_usdm:BTCUSDT
       symbol: BTCUSDT
-      q_at_the_decision_price: {fraction: -49/500, decimal: '-0.098', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
+      q_at_the_decision_price: {fraction: -97/1000, decimal: '-0.097', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
       note: the PD20 quantity is the lot-rounded quantity at the 01:00 open (see the fills above)
     - instrument_id: binance_usdm:CCCUSDT
       symbol: CCCUSDT
@@ -1545,11 +1584,11 @@ execution:
       note: the PD20 quantity is the lot-rounded quantity at the 01:00 open (see the fills above)
     - instrument_id: binance_usdm:ETHUSDT
       symbol: ETHUSDT
-      q_at_the_decision_price: {fraction: -153/200, decimal: '-0.765', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
+      q_at_the_decision_price: {fraction: -191/250, decimal: '-0.764', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
       note: the PD20 quantity is the lot-rounded quantity at the 01:00 open (see the fills above)
     - instrument_id: binance_usdm:FFFUSDT
       symbol: FFFUSDT
-      q_at_the_decision_price: {fraction: -8849/1000, decimal: '-8.849', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
+      q_at_the_decision_price: {fraction: -1106/125, decimal: '-8.848', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
       note: the PD20 quantity is the lot-rounded quantity at the 01:00 open (see the fills above)
     - instrument_id: binance_usdm:IIIUSDT
       symbol: IIIUSDT
@@ -1557,7 +1596,7 @@ execution:
       note: the PD20 quantity is the lot-rounded quantity at the 01:00 open (see the fills above)
     - instrument_id: binance_usdm:JJJUSDT
       symbol: JJJUSDT
-      q_at_the_decision_price: {fraction: -3379/1000, decimal: '-3.379', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
+      q_at_the_decision_price: {fraction: -1689/500, decimal: '-3.378', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
       note: the PD20 quantity is the lot-rounded quantity at the 01:00 open (see the fills above)
     - instrument_id: binance_usdm:KKKUSDT
       symbol: KKKUSDT
@@ -1581,7 +1620,7 @@ execution:
       note: the PD20 quantity is the lot-rounded quantity at the 01:00 open (see the fills above)
     - instrument_id: binance_usdm:PPPUSDT
       symbol: PPPUSDT
-      q_at_the_decision_price: {fraction: -1481/125, decimal: '-11.848', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
+      q_at_the_decision_price: {fraction: -11847/1000, decimal: '-11.847', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
       note: the PD20 quantity is the lot-rounded quantity at the 01:00 open (see the fills above)
     - instrument_id: binance_usdm:QQQUSDT
       symbol: QQQUSDT
@@ -1595,7 +1634,7 @@ execution:
       symbol: TTTUSDT
       q_at_the_decision_price: {fraction: 2851/1000, decimal: '2.851', decimal_is_exact: true, derivation: lot-rounded at the day-99 close}
       note: the PD20 quantity is the lot-rounded quantity at the 01:00 open (see the fills above)
-    difference_vs_pd20: {fraction: -114565681/64000000, decimal: '-1.790088765625', decimal_is_exact: true, derivation: 'the PD20 fill notional minus the zero-latency notional (small: the target notional
+    difference_vs_pd20: {fraction: -82177309/64000000, decimal: '-1.284020453125', decimal_is_exact: true, derivation: 'the PD20 fill notional minus the zero-latency notional (small: the target notional
         is nearly price-invariant)'}
 three_day_series:
   note: 'the trend book''s first three days after the TD decision: the fill and the fees on day 100, funding on the real 8h schedule, and the daily net account return on the 1.0 denominator; the report''s
@@ -1604,115 +1643,115 @@ three_day_series:
   quantities:
   - instrument_id: binance_usdm:AAAUSDT
     symbol: AAAUSDT
-    lot_rounded_qty: {fraction: -1937/500, decimal: '-3.874', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: -3873/1000, decimal: '-3.873', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 56133/100, decimal: '561.33', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
-    filled_notional: {fraction: 108729621/50000, decimal: '2174.59242', decimal_is_exact: true, derivation: '|q|*fill price'}
+    filled_notional: {fraction: 217403109/100000, decimal: '2174.03109', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: short
   - instrument_id: binance_usdm:BBBUSDT
     symbol: BBBUSDT
-    lot_rounded_qty: {fraction: -713/125, decimal: '-5.704', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: -5703/1000, decimal: '-5.703', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 406593/800, decimal: '508.24125', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
-    filled_notional: {fraction: 289900809/100000, decimal: '2899.00809', decimal_is_exact: true, derivation: '|q|*fill price'}
+    filled_notional: {fraction: 2318799879/800000, decimal: '2898.49984875', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: short
   - instrument_id: binance_usdm:BTCUSDT
     symbol: BTCUSDT
-    lot_rounded_qty: {fraction: -49/500, decimal: '-0.098', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: -97/1000, decimal: '-0.097', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 178695/4, decimal: '44673.75', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
-    filled_notional: {fraction: 1751211/400, decimal: '4378.0275', decimal_is_exact: true, derivation: '|q|*fill price'}
+    filled_notional: {fraction: 3466683/800, decimal: '4333.35375', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: short
   - instrument_id: binance_usdm:CCCUSDT
     symbol: CCCUSDT
-    lot_rounded_qty: {fraction: 37/40, decimal: '0.925', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: 37/40, decimal: '0.925', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 120285/64, decimal: '1879.453125', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
     filled_notional: {fraction: 890109/512, decimal: '1738.494140625', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: long
   - instrument_id: binance_usdm:DDDUSDT
     symbol: DDDUSDT
-    lot_rounded_qty: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: '990', decimal: '990', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
     filled_notional: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: short
   - instrument_id: binance_usdm:EEEUSDT
     symbol: EEEUSDT
-    lot_rounded_qty: {fraction: 8567/1000, decimal: '8.567', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: 8567/1000, decimal: '8.567', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 14939397/12800, decimal: '1167.140390625', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
     filled_notional: {fraction: 127985814099/12800000, decimal: '9998.891726484375', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: long
   - instrument_id: binance_usdm:ETHUSDT
     symbol: ETHUSDT
-    lot_rounded_qty: {fraction: -153/200, decimal: '-0.765', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: -191/250, decimal: '-0.764', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 72765/32, decimal: '2273.90625', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
-    filled_notional: {fraction: 2226609/1280, decimal: '1739.53828125', decimal_is_exact: true, derivation: '|q|*fill price'}
+    filled_notional: {fraction: 2779623/1600, decimal: '1737.264375', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: short
   - instrument_id: binance_usdm:FFFUSDT
     symbol: FFFUSDT
-    lot_rounded_qty: {fraction: -8849/1000, decimal: '-8.849', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: -1106/125, decimal: '-8.848', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 393129/800, decimal: '491.41125', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
-    filled_notional: {fraction: 3478798521/800000, decimal: '4348.49815125', decimal_is_exact: true, derivation: '|q|*fill price'}
+    filled_notional: {fraction: 217400337/50000, decimal: '4348.00674', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: short
   - instrument_id: binance_usdm:IIIUSDT
     symbol: IIIUSDT
-    lot_rounded_qty: {fraction: 2787/500, decimal: '5.574', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: 2787/500, decimal: '5.574', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 499257/320, decimal: '1560.178125', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
     filled_notional: {fraction: 1391429259/160000, decimal: '8696.43286875', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: long
   - instrument_id: binance_usdm:JJJUSDT
     symbol: JJJUSDT
-    lot_rounded_qty: {fraction: -3379/1000, decimal: '-3.379', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: -1689/500, decimal: '-3.378', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 549153/640, decimal: '858.0515625', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
-    filled_notional: {fraction: 1855587987/640000, decimal: '2899.3562296875', decimal_is_exact: true, derivation: '|q|*fill price'}
+    filled_notional: {fraction: 927519417/320000, decimal: '2898.498178125', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: short
   - instrument_id: binance_usdm:KKKUSDT
     symbol: KKKUSDT
-    lot_rounded_qty: {fraction: 2747/1000, decimal: '2.747', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: 2747/1000, decimal: '2.747', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 1266111/800, decimal: '1582.63875', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
     filled_notional: {fraction: 3478006917/800000, decimal: '4347.50864625', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: long
   - instrument_id: binance_usdm:LLLUSDT
     symbol: LLLUSDT
-    lot_rounded_qty: {fraction: 162/125, decimal: '1.296', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: 162/125, decimal: '1.296', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 83853/50, decimal: '1677.06', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
     filled_notional: {fraction: 6792093/3125, decimal: '2173.46976', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: long
   - instrument_id: binance_usdm:MMMUSDT
     symbol: MMMUSDT
-    lot_rounded_qty: {fraction: 6193/1000, decimal: '6.193', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: 6193/1000, decimal: '6.193', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 4493313/3200, decimal: '1404.1603125', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
     filled_notional: {fraction: 27827087409/3200000, decimal: '8695.9648153125', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: long
   - instrument_id: binance_usdm:NNNUSDT
     symbol: NNNUSDT
-    lot_rounded_qty: {fraction: 1747/1000, decimal: '1.747', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: 1747/1000, decimal: '1.747', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 5308479/3200, decimal: '1658.8996875', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
     filled_notional: {fraction: 9273912813/3200000, decimal: '2898.0977540625', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: long
   - instrument_id: binance_usdm:OOOUSDT
     symbol: OOOUSDT
-    lot_rounded_qty: {fraction: 349/250, decimal: '1.396', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: 349/250, decimal: '1.396', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 155727/100, decimal: '1557.27', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
     filled_notional: {fraction: 54348723/25000, decimal: '2173.94892', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: long
   - instrument_id: binance_usdm:PPPUSDT
     symbol: PPPUSDT
-    lot_rounded_qty: {fraction: -1481/125, decimal: '-11.848', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: -11847/1000, decimal: '-11.847', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 5872581/8000, decimal: '734.072625', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
-    filled_notional: {fraction: 8697292461/1000000, decimal: '8697.292461', decimal_is_exact: true, derivation: '|q|*fill price'}
+    filled_notional: {fraction: 69572467107/8000000, decimal: '8696.558388375', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: short
   - instrument_id: binance_usdm:QQQUSDT
     symbol: QQQUSDT
-    lot_rounded_qty: {fraction: 121/100, decimal: '1.21', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: 121/100, decimal: '1.21', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 35937/20, decimal: '1796.85', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
     filled_notional: {fraction: 4348377/2000, decimal: '2174.1885', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: long
   - instrument_id: binance_usdm:SSSUSDT
     symbol: SSSUSDT
-    lot_rounded_qty: {fraction: 6689/1000, decimal: '6.689', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: 6689/1000, decimal: '6.689', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 166419/128, decimal: '1300.1484375', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
     filled_notional: {fraction: 1113176691/128000, decimal: '8696.6928984375', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: long
   - instrument_id: binance_usdm:TTTUSDT
     symbol: TTTUSDT
-    lot_rounded_qty: {fraction: 2851/1000, decimal: '2.851', decimal_is_exact: true, derivation: lot-rounded toward zero to 0.001 (PD9)}
+    lot_rounded_qty: {fraction: 2851/1000, decimal: '2.851', decimal_is_exact: true, derivation: 'lot-rounded toward zero (truncated) to 0.001 (PD9, never over-trade)'}
     fill_price: {fraction: 406593/400, decimal: '1016.4825', decimal_is_exact: true, derivation: 'the 01:00 open of day 100 (PD20)'}
     filled_notional: {fraction: 1159196643/400000, decimal: '2897.9916075', decimal_is_exact: true, derivation: '|q|*fill price'}
     side: long
@@ -1720,50 +1759,52 @@ three_day_series:
   - day: 100
     date: '2026-08-09'
     price_basis: fills at the 01:00 open of the day; marked at the day's close
-    gross_pnl: {fraction: 17684278629/64000000, decimal: '276.316853578125', decimal_is_exact: true, derivation: 'sum over the book of q_i*(P_t - P_{t-1}) with P = the daily trade closes ([G p.17])'}
-    funding: {fraction: 17684278629/3200000000, decimal: '5.5263370715625', decimal_is_exact: true, derivation: 'sum over the day''s settlement hours of q_i*M_i*f_i (positive = paid away; the mark is the
+    gross_pnl: {fraction: 17716667001/64000000, decimal: '276.822921890625', decimal_is_exact: true, derivation: 'sum over the book of q_i*(P_t - P_{t-1}) with P = the daily trade closes ([G p.17])'}
+    funding: {fraction: 17716667001/3200000000, decimal: '5.5364584378125', decimal_is_exact: true, derivation: 'sum over the day''s settlement hours of q_i*M_i*f_i (positive = paid away; the mark is the
         day''s close, R-6). The 00:00 settlement of day 100 precedes the fill and is EXCLUDED (the position did not exist)'}
-    trading_costs: {fraction: 5224191665319/6400000000, decimal: '816.27994770609375', decimal_is_exact: true, derivation: 'the day-100 entry: 0.001 * sum|q_i|*fill price at the 1x scenario (PD10); days
-        101/102 do not trade'}
+    trading_costs: {fraction: 5220985216491/64000000000, decimal: '81.577894007671875', decimal_is_exact: true, derivation: 'the day-100 entry: 10 bp = 1/1000 = 0.001 per side x sum|q_i|*fill price = 5220985216491/64000000
+        at the 1x scenario (PD10); days 101/102 do not trade'}
     equity_start: {fraction: '100000', decimal: '100000', decimal_is_exact: true, derivation: 'the previous day''s closing equity; day 100 starts at the PD21 starting equity 100,000'}
-    equity_end: {fraction: 636508867640323/6400000000, decimal: '99454.51056880046875', decimal_is_exact: true, derivation: 'equity_start + gross_pnl - funding - trading_costs (the [G p.17] ledger identity
+    equity_end: {fraction: 6412141348444489/64000000000, decimal: '100189.708569445140625', decimal_is_exact: true, derivation: 'equity_start + gross_pnl - funding - trading_costs (the [G p.17] ledger identity
         on this book)'}
-    daily_net_return: {fraction: -3491132359677/640000000000000, decimal: '-0.0054548943119953125', decimal_is_exact: true, derivation: '[G p.16] daily net account return on the constant 1.0 starting-equity
+    daily_net_return: {fraction: 12141348444489/6400000000000000, decimal: '0.00189708569445140625', decimal_is_exact: true, derivation: '[G p.16] daily net account return on the constant 1.0 starting-equity
         denominator (reading R-9)'}
-    net_exposure: {fraction: 17684278629/640000, decimal: '27631.6853578125', decimal_is_exact: true, derivation: sum q_i*close_i at the day's close}
-    gross_exposure: {fraction: 52769612781/640000, decimal: '82452.5199703125', decimal_is_exact: true, derivation: 'sum |q_i*close_i| at the day''s close ([G p.19] realized exposure reported)'}
+    net_exposure: {fraction: 17716667001/640000, decimal: '27682.2921890625', decimal_is_exact: true, derivation: sum q_i*close_i at the day's close}
+    gross_exposure: {fraction: 52737224409/640000, decimal: '82401.9131390625', decimal_is_exact: true, derivation: 'sum |q_i*close_i| at the day''s close ([G p.19] realized exposure reported)'}
   - day: 101
     date: '2026-08-10'
     price_basis: the previous day's close to this day's close
-    gross_pnl: {fraction: 24732871689/25600000, decimal: '966.1278003515625', decimal_is_exact: true, derivation: 'sum over the book of q_i*(P_t - P_{t-1}) with P = the daily trade closes ([G p.17])'}
-    funding: {fraction: 2196312050547/256000000000, decimal: '8.57934394744921875', decimal_is_exact: true, derivation: 'sum over the day''s settlement hours of q_i*M_i*f_i (positive = paid away; the mark
+    gross_pnl: {fraction: 24733346241/25600000, decimal: '966.1463375390625', decimal_is_exact: true, derivation: 'sum over the book of q_i*(P_t - P_{t-1}) with P = the daily trade closes ([G p.17])'}
+    funding: {fraction: 2200200078843/256000000000, decimal: '8.59453155798046875', decimal_is_exact: true, derivation: 'sum over the day''s settlement hours of q_i*M_i*f_i (positive = paid away; the mark
         is the day''s close, R-6). The 00:00 settlement of day 100 precedes the fill and is EXCLUDED (the position did not exist)'}
-    trading_costs: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: 'the day-100 entry: 0.001 * sum|q_i|*fill price at the 1x scenario (PD10); days 101/102 do not trade'}
-    equity_start: {fraction: 636508867640323/6400000000, decimal: '99454.51056880046875', decimal_is_exact: true, derivation: 'the previous day''s closing equity; day 100 starts at the PD21 starting equity
-        100,000'}
-    equity_end: {fraction: 25705487110452373/256000000000, decimal: '100412.05902520458203125', decimal_is_exact: true, derivation: 'equity_start + gross_pnl - funding - trading_costs (the [G p.17] ledger
+    trading_costs: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: 'the day-100 entry: 10 bp = 1/1000 = 0.001 per side x sum|q_i|*fill price = 5220985216491/64000000 at the 1x scenario
+        (PD10); days 101/102 do not trade'}
+    equity_start: {fraction: 6412141348444489/64000000000, decimal: '100189.708569445140625', decimal_is_exact: true, derivation: 'the previous day''s closing equity; day 100 starts at the PD21 starting
+        equity 100,000'}
+    equity_end: {fraction: 25893698656109113/256000000000, decimal: '101147.26037542622265625', decimal_is_exact: true, derivation: 'equity_start + gross_pnl - funding - trading_costs (the [G p.17] ledger
         identity on this book)'}
-    daily_net_return: {fraction: 245132404839453/25600000000000000, decimal: '0.0095754845640411328125', decimal_is_exact: true, derivation: '[G p.16] daily net account return on the constant 1.0 starting-equity
+    daily_net_return: {fraction: 245133262331157/25600000000000000, decimal: '0.0095755180598108203125', decimal_is_exact: true, derivation: '[G p.16] daily net account return on the constant 1.0 starting-equity
         denominator (reading R-9)'}
-    net_exposure: {fraction: 732104016849/25600000, decimal: '28597.8131581640625', decimal_is_exact: true, derivation: sum q_i*close_i at the day's close}
-    gross_exposure: {fraction: 2146762367121/25600000, decimal: '83857.9049656640625', decimal_is_exact: true, derivation: 'sum |q_i*close_i| at the day''s close ([G p.19] realized exposure reported)'}
+    net_exposure: {fraction: 733400026281/25600000, decimal: '28648.4385266015625', decimal_is_exact: true, derivation: sum q_i*close_i at the day's close}
+    gross_exposure: {fraction: 2145466357689/25600000, decimal: '83807.2795972265625', decimal_is_exact: true, derivation: 'sum |q_i*close_i| at the day''s close ([G p.19] realized exposure reported)'}
   - day: 102
     date: '2026-08-11'
     price_basis: the previous day's close to this day's close
-    gross_pnl: {fraction: -35139379/320000, decimal: '-109.810559375', decimal_is_exact: true, derivation: 'sum over the book of q_i*(P_t - P_{t-1}) with P = the daily trade closes ([G p.17])'}
-    funding: {fraction: 2187878599587/256000000000, decimal: '8.54640077963671875', decimal_is_exact: true, derivation: 'sum over the day''s settlement hours of q_i*M_i*f_i (positive = paid away; the mark
+    gross_pnl: {fraction: -2195963/20000, decimal: '-109.79815', decimal_is_exact: true, derivation: 'sum over the book of q_i*(P_t - P_{t-1}) with P = the daily trade closes ([G p.17])'}
+    funding: {fraction: 2191767580923/256000000000, decimal: '8.56159211298046875', decimal_is_exact: true, derivation: 'sum over the day''s settlement hours of q_i*M_i*f_i (positive = paid away; the mark
         is the day''s close, R-6). The 00:00 settlement of day 100 precedes the fill and is EXCLUDED (the position did not exist)'}
-    trading_costs: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: 'the day-100 entry: 0.001 * sum|q_i|*fill price at the 1x scenario (PD10); days 101/102 do not trade'}
-    equity_start: {fraction: 25705487110452373/256000000000, decimal: '100412.05902520458203125', decimal_is_exact: true, derivation: 'the previous day''s closing equity; day 100 starts at the PD21 starting
+    trading_costs: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: 'the day-100 entry: 10 bp = 1/1000 = 0.001 per side x sum|q_i|*fill price = 5220985216491/64000000 at the 1x scenario
+        (PD10); days 101/102 do not trade'}
+    equity_start: {fraction: 25893698656109113/256000000000, decimal: '101147.26037542622265625', decimal_is_exact: true, derivation: 'the previous day''s closing equity; day 100 starts at the PD21 starting
         equity 100,000'}
-    equity_end: {fraction: 12837593864326393/128000000000, decimal: '100293.7020650499453125', decimal_is_exact: true, derivation: 'equity_start + gross_pnl - funding - trading_costs (the [G p.17] ledger
+    equity_end: {fraction: 2586339856212819/25600000000, decimal: '101028.9006333132421875', decimal_is_exact: true, derivation: 'equity_start + gross_pnl - funding - trading_costs (the [G p.17] ledger
         identity on this book)'}
-    daily_net_return: {fraction: -30299381799587/25600000000000000, decimal: '-0.0011835696015463671875', decimal_is_exact: true, derivation: '[G p.16] daily net account return on the constant 1.0 starting-equity
+    daily_net_return: {fraction: -30300093980923/25600000000000000, decimal: '-0.0011835974211298046875', decimal_is_exact: true, derivation: '[G p.16] daily net account return on the constant 1.0 starting-equity
         denominator (reading R-9)'}
-    net_exposure: {fraction: 729292866529/25600000, decimal: '28488.0025987890625', decimal_is_exact: true, derivation: sum q_i*close_i at the day's close}
-    gross_exposure: {fraction: 2149573517441/25600000, decimal: '83967.7155250390625', decimal_is_exact: true, derivation: 'sum |q_i*close_i| at the day''s close ([G p.19] realized exposure reported)'}
+    net_exposure: {fraction: 730589193641/25600000, decimal: '28538.6403766015625', decimal_is_exact: true, derivation: sum q_i*close_i at the day's close}
+    gross_exposure: {fraction: 2148277190329/25600000, decimal: '83917.0777472265625', decimal_is_exact: true, derivation: 'sum |q_i*close_i| at the day''s close ([G p.19] realized exposure reported)'}
   cost_scenarios:
     note: '[G p.16] the 1x/2x/3x execution-cost scenarios without selecting the most flattering window; the book does not re-trade, so only the entry cost scales'
-    x1: {fraction: 5224191665319/6400000000, decimal: '816.27994770609375', decimal_is_exact: true, derivation: '1x: the entry cost as computed above'}
-    x2: {fraction: 5224191665319/3200000000, decimal: '1632.5598954121875', decimal_is_exact: true, derivation: '2x: the entry cost doubled (PD10)'}
-    x3: {fraction: 15672574995957/6400000000, decimal: '2448.83984311828125', decimal_is_exact: true, derivation: '3x: the entry cost tripled (PD10)'}
+    x1: {fraction: 5220985216491/64000000000, decimal: '81.577894007671875', decimal_is_exact: true, derivation: '1x: the day-100 entry cost = 10 bp per side x 5220985216491/64000000 of filled notional'}
+    x2: {fraction: 5220985216491/32000000000, decimal: '163.15578801534375', decimal_is_exact: true, derivation: '2x: the 1x entry cost doubled = 2 * 5220985216491/64000000000 (PD10 scenario multiple)'}
+    x3: {fraction: 15662955649473/64000000000, decimal: '244.733682023015625', decimal_is_exact: true, derivation: '3x: the 1x entry cost tripled = 3 * 5220985216491/64000000000 (PD10 scenario multiple)'}
