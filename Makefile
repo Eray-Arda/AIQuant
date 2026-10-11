@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec nulls calibrate gate-c
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec nulls calibrate gate-c recon-packet
 
 check: lint format-check typecheck oracles test
 
@@ -27,6 +27,7 @@ oracles:
 	cd tests/fixtures/hand/wp11 && sha256sum -c --quiet MANIFEST.sha256
 	cd tests/fixtures/hand/pb4 && sha256sum -c --quiet MANIFEST.sha256
 	cd tests/fixtures/hand/pb5 && sha256sum -c --quiet MANIFEST.sha256
+	cd tests/fixtures/hand/wp12 && sha256sum -c --quiet MANIFEST.sha256
 	uv run python tests/fixtures/hand/wp3/verify_derivations.py
 	uv run python tests/fixtures/hand/wp7/verify_oracle.py
 	uv run python tests/fixtures/hand/wp9/verify_oracle.py
@@ -40,6 +41,7 @@ oracles:
 	uv run python tests/fixtures/hand/wp11/verify_oracle.py
 	uv run python tests/fixtures/hand/pb4/verify_oracle.py
 	uv run python tests/fixtures/hand/pb5/verify_oracle.py
+	uv run python tests/fixtures/hand/wp12/verify_oracle.py
 
 test:
 	uv run pytest -q
@@ -229,10 +231,26 @@ calibrate:
 
 gate-c:
 	@echo "not implemented yet: C6 (signed Gate C record into reports/gate_c per reports/gate_c/record_schema.json)"; exit 2
+# WP12 (Gate A3): the equity reconciliation packet. Reads the COMMITTED runner reports
+# (reports/runner/performance.json, reports/runner/account_performance.json), the WP11
+# accounting-factor report for the definition table's LIMITED/E3 diagnostic rows, and the FROZEN
+# calibration spec (D66: refused otherwise); writes reports/wp12/packet.{json,md} (committed
+# aggregates) and prints their SHA-256. The packet is the reconciliation report, NOT an alpha claim
+# [G p.12]: it presents the two [G p.9] portfolio conventions labelled separately, the three D55
+# recovery scenarios side by side with no headline selection (U-R8, D117 (b)), the common-date
+# alignment with every skipped month recorded and never filled (U21, D117 (a)), and the fixed-order
+# attribution of the largest result-driven outliers ([G p.12]). Where the inputs are absent -- the
+# published benchmark series and the per-name detail live in the gitignored data/ -- the packet
+# REFUSES the member with a recorded reason and never fabricates a number (D118, specs/wp12_design.md
+# section 9). Run it twice: the two printed SHA-256 must not change (determinism).
+# RECON_ARGS=--allow-dirty records '<sha>-dirty' for uncommitted code;
+# RECON_ARGS="--review-count 5" publishes a shorter attributed outlier list.
+recon-packet:
+	uv run python -m aiquant.recon.packet $(RECON_ARGS)
 
 # The targets below are deliberate stubs: they exit 2 and never fake success.
 acquire:
 	@echo "not implemented yet; SimFin: make acquire-simfin; public benchmarks: make acquire-benchmarks"; exit 2
 
 gate-a:
-	@echo "not implemented yet: WP12/WP13 (reconciliation packet and Gate A record)"; exit 2
+	@echo "not implemented yet: WP13 (the signed Gate A record); the WP12 reconciliation packet is 'make recon-packet'"; exit 2
