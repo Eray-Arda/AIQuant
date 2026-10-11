@@ -779,22 +779,31 @@ def test_cli_fixture_with_extra_universe(tmp_path: Path) -> None:
 
 
 def test_report_module_sources_from_the_driver(parameters: BaselineParameters) -> None:
-    """The driver's records map onto a report source, including the cost decomposition."""
+    """The driver's records map onto a report source with the [G p.16] scenario fields filled."""
     inputs = _tiny_world(
         parameters, days=100, symbols=("AAAUSDT", "BBBUSDT"), signed=("AAAUSDT", "BBBUSDT")
     )
     days = _warm_days(inputs)
-    daily_module.run_trend(inputs, days)
-    source = report_module.trend_source  # the fixture path's builder needs an execution
-    assert source is not None
+    trend_records = daily_module.run_trend(inputs, days)
+    trend_source = _source_from_records("trend", trend_records, inputs)
+    # [G p.16]'s 1x/2x/3x and no-cost outputs ride in the delivered source, never empty
+    assert set(trend_source.cost_scenarios) >= {"x1", "x2", "x3"}
+    assert trend_source.cost_scenarios["x1"] == trend_source.net_returns
+    assert trend_source.no_cost_returns == tuple(record.no_cost_return for record in trend_records)
+    assert trend_source.cost_scenarios["x2"] != trend_source.cost_scenarios["x1"]
+    # the account equity path reconciles with the source's own P&L flows (the packet reads it)
+    assert trend_source.equity_usd == tuple(r.equity_end_usd for r in trend_records)
+    assert trend_source.starting_equity_usd == parameters.starting_equity_usd
     xsmom_records = daily_module.run_xsmom(inputs, days)
     source_from_driver = _source_from_records("xsmom", xsmom_records, inputs)
     assert source_from_driver.name == "xsmom"
     assert len(source_from_driver.days) == len(days)
     assert set(source_from_driver.cost_components) == set(days)
+    assert set(source_from_driver.cost_scenarios) >= {"x1", "x2", "x3"}
     packet = report_module.baseline_packet(source_from_driver)
     assert packet.n_days == len(days)
     assert packet.denominator_usd == parameters.starting_equity_usd
+    assert packet.cumulative_equity_usd == source_from_driver.equity_usd[-1]
 
 
 def _source_from_records(

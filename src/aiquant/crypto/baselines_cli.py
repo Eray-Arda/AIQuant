@@ -860,7 +860,7 @@ def load_real_inputs(
         InputError: a needed manifest, snapshot or metadata row is missing.
     """
     from aiquant.adapters.binance_archive import Feed, parse_funding_csv
-    from aiquant.crypto.universe_audit import daily_bars_for_rows, manifest_provider
+    from aiquant.crypto.universe_audit import daily_bars_for_rows
 
     eligibility = read_eligibility_log(membership_log)
     decision_days = sorted(eligibility)
@@ -976,7 +976,7 @@ def _instrument_id(symbol: str) -> str:
 
 
 def _provider_of(path: Path | str) -> str:
-    """The raw-zone provider segment of one PB1 archive manifest (`universe_audit.manifest_provider`).
+    """The raw-zone provider segment of a PB1 manifest (`universe_audit.manifest_provider`).
 
     The helper takes the **raw payload**, not the symbol-grouped mapping (the superseded call passed
     the grouped mapping, which carries neither `provider` nor `entries` and always refused).
@@ -1234,7 +1234,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             exchange_info=args.exchange_info,
             raw_root=args.raw_root,
         )
-        data_snapshots = {
+        data_snapshots: dict[str, Any] = {
+            # the streaming loader's own bound: the row counts it materialised (a regression to a
+            # materialising reader shows up here and in the peak-memory test's guard)
+            "loaded": {
+                "daily_bars": real.daily_bars_loaded,
+                "hourly_fill_bars": real.hourly_fill_bars_loaded,
+                "mark_bars": real.mark_bars_loaded,
+                "funding_rows": real.funding_rows_loaded,
+            },
             "klines_manifest": dict(_manifest_identity(args.klines_manifest)),
             "funding_manifest": (
                 dict(_manifest_identity(args.funding_manifest))

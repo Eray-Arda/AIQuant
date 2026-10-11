@@ -258,3 +258,253 @@ def test_empty_eligibility_and_unsorted_days(parameters: BaselineParameters) -> 
             parameters=parameters,
         )
     assert BaselineInputs(daily_bars=MappingProxyType({})).decision_days() == ()
+
+
+# ------------------------------------------------------------------ the settlement boundary (12)
+def _boundary_world(parameters: BaselineParameters) -> BaselineInputs:
+    """A world whose settlements sit exactly at the PD20 fill instant (01:00) and at 08:00.
+
+    Two instruments with the tiny world's alternating tape; each carries one settlement at exactly
+    01:00 (the fill instant) and one at 08:00 on every day.
+    """
+    from aiquant.crypto.baselines.panels import FundingRow, HourlyBar, InstrumentTerms
+
+    ids = ("binance_usdm:AAAUSDT", "binance_usdm:BBBUSDT")
+    daily: dict[str, list[DailyBar]] = {}
+    hourly: dict[str, list[HourlyBar]] = {}
+    funding: dict[str, list[FundingRow]] = {}
+    terms: dict[str, InstrumentTerms] = {}
+    days = 100
+    for symbol_index, instrument_id in enumerate(ids):
+        close = Fraction(100)
+        bars: list[DailyBar] = []
+        hours: list[HourlyBar] = []
+        rows: list[FundingRow] = []
+        for offset in range(days):
+            close = close * (Fraction(101, 100) if offset % 2 == 0 else Fraction(102, 100))
+            day = FIRST_DAY + timedelta(days=offset)
+            bars.append(
+                DailyBar(
+                    instrument_id=instrument_id,
+                    day_utc=day,
+                    close_usd=close,
+                    quote_volume_usd=Fraction(1_000_000),
+                    hours_present=24,
+                    usable=True,
+                )
+            )
+            for hour in (1, 8):
+                hours.append(
+                    HourlyBar(
+                        instrument_id=instrument_id,
+                        open_time_utc=datetime.combine(day, time(hour), tzinfo=UTC),
+                        close_time_utc=datetime.combine(day, time(hour, 59, 59), tzinfo=UTC),
+                        open_usd=close,
+                        close_usd=close,
+                        quote_volume_usd=Fraction(1_000_000),
+                    )
+                )
+                rows.append(
+                    FundingRow(
+                        instrument_id=instrument_id,
+                        calc_time_utc=datetime.combine(day, time(hour), tzinfo=UTC),
+                        interval_hours=8,
+                        rate_decimal=Fraction(1, 10_000),
+                    )
+                )
+        daily[instrument_id] = bars
+        hourly[instrument_id] = hours
+        funding[instrument_id] = rows
+        terms[instrument_id] = InstrumentTerms(
+            instrument_id=instrument_id,
+            symbol=instrument_id.split(":")[1],
+            lot_step=Fraction(1, 1000),
+            min_notional_usd=Fraction(10),
+            funding_interval_hours=8,
+        )
+        del symbol_index
+    eligibility = {FIRST_DAY + timedelta(days=offset): ids for offset in range(1, days)}
+    return BaselineInputs(
+        daily_bars=MappingProxyType(daily),
+        hourly_bars=MappingProxyType(hourly),
+        funding=MappingProxyType(funding),
+        terms=MappingProxyType(terms),
+        eligibility=MappingProxyType(eligibility),
+        parameters=parameters,
+        mark_source="daily",
+    )
+
+
+def test_settlement_at_the_fill_instant_settles_before_the_fill(
+    parameters: BaselineParameters,
+) -> None:
+    """A settlement exactly at the 01:00 fill settles on the position held BEFORE it ([G p.17]).
+
+    On the entry day the position does not exist before the fill, so the 01:00 settlement is not
+    charged there; on the following day the same settlement is charged to the book carried into the
+    fill (the driver's ``carry_into_fill``) at that day's settlement mark. Every settlement is
+    charged exactly once, on the position actually held.
+    """
+    inputs = _boundary_world(parameters)
+    days = warm_days(inputs)
+    book = trend_module.trend_book(inputs, days[0])
+    execution = trend_module.trend_execution(inputs, book)
+    entry = trend_module.trend_account(inputs, execution, days=1).days[0]
+    quantities = {
+        fill.instrument_id: fill.lot_rounded_quantity
+        for fill in execution.fills
+        if fill.lot_rounded_quantity != 0
+    }
+    assert quantities, "the boundary world's book carries positions"
+    # the entry day books the 08:00 settlement only: the 01:00 one precedes the position
+    day0 = days[0]
+    expected_0800 = sum(
+        (
+            quantity * inputs.daily_bar(instrument_id, day0).close_usd * Fraction(1, 10_000)
+            for instrument_id, quantity in quantities.items()
+        ),
+        Fraction(0),
+    )
+    assert entry.funding_usd == expected_0800
+    # the next day's carry-in charges the same book's 01:00 settlement at day 1's mark
+    day1 = days[1]
+    expected_0100 = sum(
+        (
+            quantity * inputs.daily_bar(instrument_id, day1).close_usd * Fraction(1, 10_000)
+            for instrument_id, quantity in quantities.items()
+        ),
+        Fraction(0),
+    )
+    carried = trend_module.carry_into_fill(inputs, execution, day1)
+    assert carried.funding_usd == expected_0100
+    assert carried.fill_instant_utc.hour == 1
+    # and the day-1 post-fill account charges only its 08:00 settlement
+    next_execution = trend_module.trend_execution(inputs, trend_module.trend_book(inputs, day1))
+    next_entry = trend_module.trend_account(inputs, next_execution, days=1).days[0]
+    assert next_entry.funding_usd == sum(
+        (
+            fill.lot_rounded_quantity
+            * inputs.daily_bar(fill.instrument_id, day1).close_usd
+            * Fraction(1, 10_000)
+            for fill in next_execution.fills
+            if fill.lot_rounded_quantity != 0
+        ),
+        Fraction(0),
+    )
+
+
+def test_carry_payment_at_the_closing_fill_belongs_to_the_pair(
+    parameters: BaselineParameters,
+) -> None:
+    """A settlement exactly at the closing fill settles on the pair still held ([G p.17])."""
+    from aiquant.crypto.baselines.panels import FundingRow, HourlyBar, InstrumentTerms
+
+    decision_day = FIRST_DAY + timedelta(days=10)
+    instrument_id = "binance_usdm:BTCUSDT"
+    spot_id = "binance_spot:BTCUSDT_SPOT"
+    close = Fraction(100)
+    bars: list[HourlyBar] = []
+    rows: list[FundingRow] = []
+    for offset in range(15):
+        day = FIRST_DAY + timedelta(days=offset)
+        close = close * (Fraction(101, 100) if offset % 2 == 0 else Fraction(102, 100))
+        for hour in (1, 8):
+            bars.append(
+                HourlyBar(
+                    instrument_id=instrument_id,
+                    open_time_utc=datetime.combine(day, time(hour), tzinfo=UTC),
+                    close_time_utc=datetime.combine(day, time(hour, 59, 59), tzinfo=UTC),
+                    open_usd=close,
+                    close_usd=close,
+                    quote_volume_usd=Fraction(1_000_000),
+                )
+            )
+            rows.append(
+                FundingRow(
+                    instrument_id=instrument_id,
+                    calc_time_utc=datetime.combine(day, time(hour), tzinfo=UTC),
+                    interval_hours=8,
+                    rate_decimal=Fraction(1, 10_000),
+                )
+            )
+    daily = {
+        instrument_id: tuple(
+            DailyBar(
+                instrument_id=instrument_id,
+                day_utc=FIRST_DAY + timedelta(days=offset),
+                close_usd=close,
+                quote_volume_usd=Fraction(1_000_000),
+                hours_present=24,
+                usable=True,
+            )
+            for offset in range(15)
+        ),
+        spot_id: tuple(
+            DailyBar(
+                instrument_id=spot_id,
+                day_utc=FIRST_DAY + timedelta(days=offset),
+                close_usd=Fraction(100),
+                quote_volume_usd=Fraction(1_000_000),
+                hours_present=24,
+                usable=True,
+            )
+            for offset in range(15)
+        ),
+    }
+    hourly = {
+        instrument_id: tuple(bars),
+        spot_id: tuple(
+            HourlyBar(
+                instrument_id=spot_id,
+                open_time_utc=bar.open_time_utc,
+                close_time_utc=bar.close_time_utc,
+                open_usd=bar.open_usd,
+                close_usd=bar.close_usd,
+                quote_volume_usd=bar.quote_volume_usd,
+            )
+            for bar in bars
+        ),
+    }
+    terms = {
+        instrument_id: InstrumentTerms(
+            instrument_id=instrument_id,
+            symbol="BTCUSDT",
+            lot_step=Fraction(1, 1000),
+            min_notional_usd=Fraction(10),
+            funding_interval_hours=8,
+        ),
+        spot_id: InstrumentTerms(
+            instrument_id=spot_id,
+            symbol="BTCUSDT_SPOT",
+            lot_step=Fraction(1, 1000),
+            min_notional_usd=Fraction(10),
+            is_spot=True,
+        ),
+    }
+    inputs = BaselineInputs(
+        daily_bars=MappingProxyType(daily),
+        hourly_bars=MappingProxyType(hourly),
+        funding=MappingProxyType({instrument_id: tuple(rows)}),
+        terms=MappingProxyType(terms),
+        eligibility=MappingProxyType(
+            {FIRST_DAY + timedelta(days=offset): (instrument_id,) for offset in range(1, 15)}
+        ),
+        parameters=parameters,
+        mark_source="daily",
+    )
+    opened = carry_module.carry_open(
+        inputs,
+        instrument_id=instrument_id,
+        spot_instrument_id=spot_id,
+        decision_day=decision_day,
+    )
+    closed = carry_module.carry_close(inputs, opened, exit_day=decision_day + timedelta(days=1))
+    payments = carry_module.carry_payments(inputs, opened, until_utc=closed.exit_instant_utc)
+    instants = [payment.instant_utc for payment in payments]
+    # the entry day's 01:00 settlement (the opening fill) is never charged to the pair ...
+    assert opened.fill_instant_utc not in instants
+    # ... while the closing day's 01:00 settlement IS (it settles before the closing fill)
+    assert closed.exit_instant_utc in instants
+    # and no settlement at 08:00 of the closing day is charged
+    assert closed.exit_instant_utc.replace(hour=8) not in instants
+    assert len(instants) == len(set(instants))

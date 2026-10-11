@@ -18,16 +18,15 @@ import zipfile
 from datetime import UTC, date, datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
-from types import MappingProxyType
 
 import pytest
 
 from aiquant.crypto.baselines_cli import (
-    _ParticipationWindow,
     _exchange_info_identity,
     _manifest_identity,
     _median,
     _membership_log_identity,
+    _ParticipationWindow,
     load_real_inputs,
 )
 from aiquant.crypto.ledger.errors import InputError
@@ -91,18 +90,17 @@ def _write_membership_log(path: Path, decisions: dict[date, tuple[str, ...]]) ->
 
 
 def _write_exchange_info(path: Path) -> None:
-    symbols = []
-    for symbol in ("AAAUSDT", "BTCUSDT", "CCCUSDT"):
-        symbols.append(
-            {
-                "symbol": symbol,
-                "contractType": "PERPETUAL",
-                "filters": [
-                    {"filterType": "LOT_SIZE", "stepSize": "0.001"},
-                    {"filterType": "MIN_NOTIONAL", "notional": "10"},
-                ],
-            }
-        )
+    symbols = [
+        {
+            "symbol": symbol,
+            "contractType": "PERPETUAL",
+            "filters": [
+                {"filterType": "LOT_SIZE", "stepSize": "0.001"},
+                {"filterType": "MIN_NOTIONAL", "notional": "10"},
+            ],
+        }
+        for symbol in ("AAAUSDT", "BTCUSDT", "CCCUSDT")
+    ]
     path.write_text(json.dumps({"symbols": symbols}), encoding="utf-8")
 
 
@@ -154,11 +152,12 @@ def _archive(tmp_path: Path, *, hours: int = 24 * 97) -> dict[str, Path]:
         raw_root, funding_snapshot, "AAAUSDT-fundingRate", "\n".join(funding_rows) + "\n"
     )
     _write_manifest(funding_manifest, [{"symbol": "AAAUSDT", "snapshot_id": funding_snapshot}])
-    mark_rows: list[str] = []
-    for row in funding_rows:  # one mark bar per settlement hour and its predecessor
-        open_ms = int(row.split(",")[0])
-        for stamp in (open_ms - _HOUR_MS, open_ms):
-            mark_rows.append(f"{stamp},200,201,199,200,1,{stamp + _HOUR_MS - 1},1,1,0,0,0")
+    # one mark bar per settlement hour and its predecessor (the D86 alternative's read)
+    mark_rows: list[str] = [
+        f"{stamp},200,201,199,200,1,{stamp + _HOUR_MS - 1},1,1,0,0,0"
+        for row in funding_rows
+        for stamp in (int(row.split(",")[0]) - _HOUR_MS, int(row.split(",")[0]))
+    ]
     mark_snapshot = f"{PROVIDER}-AAAUSDT-marks-202602"
     _write_snapshot(raw_root, mark_snapshot, "AAAUSDT-markPriceKlines", "\n".join(mark_rows) + "\n")
     _write_manifest(mark_manifest, [{"symbol": "AAAUSDT", "snapshot_id": mark_snapshot}])
@@ -235,7 +234,7 @@ def test_participation_window_reads_only_completed_hours() -> None:
 
 
 def test_participation_window_refuses_unordered_rows() -> None:
-    """The streaming window refuses rows that are not strictly chronological (never a mis-window)."""
+    """The window refuses rows that are not strictly chronological (never a mis-window)."""
     window = _ParticipationWindow(2)
     start = datetime(2026, 3, 1, 0, 0, tzinfo=UTC)
     window.extend([(start, Fraction(1)), (start + timedelta(hours=1), Fraction(2))])
@@ -266,7 +265,7 @@ def test_load_real_inputs_peak_memory_stays_bounded(
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
     with capsys.disabled():
-        print(
+        print(  # noqa: T201 - the measured bound is the test's own record
             f"\nPB5 real-data slice: peak {peak / 1024 / 1024:.2f} MiB "
             f"(daily {real.daily_bars_loaded}, fill {real.hourly_fill_bars_loaded}, "  # type: ignore[attr-defined]
             f"marks {real.mark_bars_loaded}, funding {real.funding_rows_loaded})"  # type: ignore[attr-defined]
@@ -317,7 +316,8 @@ def test_medians_reach_the_driver_and_a_missing_day_refuses(tmp_path: Path) -> N
     days = daily_module.consecutive_days(sorted(inputs.eligibility))
     for day in days:
         resolved = daily_module._medians_for_day(medians, day)
-        assert resolved is not None and resolved, day
+        assert resolved is not None, day
+        assert resolved, day
         assert resolved["binance_usdm:AAAUSDT"] == 1000, day
     unanswered = days[0] - timedelta(days=1)
     assert daily_module._medians_for_day(medians, unanswered) == {}

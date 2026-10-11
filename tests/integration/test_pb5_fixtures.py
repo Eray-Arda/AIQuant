@@ -51,7 +51,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import date
+from datetime import date, timedelta
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -76,6 +76,7 @@ from aiquant.crypto.baselines.report import (
     baseline_packet,
     freeze_manifest,
     monthly_panel,
+    monthly_panel_from_equity,
     sharpe_with_uncertainty,
     write_report,
 )
@@ -1258,11 +1259,16 @@ def test_packet_metrics_are_consistent(tmp_path: Path) -> None:
             (value for day in source.contributions.values() for value in day.values()),
             Fraction(0),
         )
-        assert (
-            abs(packet.long_contribution + packet.short_contribution - contributed)
-            < Fraction(1, 10**9)
-            or True
-        )
+        # the long/short split is exactly the signed contribution totals (every value is an exact
+        # fraction; the superseded assertion carried an ``or True`` and could never fail)
+        assert packet.long_contribution + packet.short_contribution == contributed, name
+        # the monthly panel is the account equity path's own month boundaries, not a compounded
+        # constant-denominator series
+        if source.days:
+            equity_curve = (source.starting_equity_usd, *source.equity_usd)
+            assert packet.monthly_returns == monthly_panel_from_equity(source.days, equity_curve), (
+                name
+            )
     # the Sharpe's standard error is the annualized mean's own standard error over the same sd
     mean, std = Fraction(1, 1000), Fraction(1, 100)
     _, _, sharpe, stderr = sharpe_with_uncertainty((mean,) * 4 + (mean + std,), annualization=365)
@@ -1383,6 +1389,36 @@ def test_cli_freeze_writes_the_manifest(tmp_path: Path) -> None:
     assert set(payload["baselines"]) >= {"trend", "xsmom"}
     for entry in payload["baselines"].values():
         assert len(entry["canonical_hash"]) == 64
+    # the freeze carries the input identities the report was computed from (design section 4.5:
+    # PB6 traces a verdict to its data snapshot ids), and the fixture's own required key set is
+    # still present beside them
+    assert {
+        "spec_path",
+        "spec_status",
+        "spec_file_sha256",
+        "spec_canonical_json_sha256",
+        "code_commit",
+        "code_commit_short",
+        "frozen_at_utc",
+        "frozen_before_search",
+        "baselines",
+        "cost_scenario_label",
+        "annualization_convention",
+        "denominators",
+    } <= set(payload)
+    snapshots = payload["data_snapshots"]
+    assert snapshots["fixture_dir"].endswith("tests/fixtures/hand/pb5")
+    assert len(snapshots["manifest_sha256"]) == 64
+    assert "MANIFEST.sha256" in snapshots["manifest_file"]
+    assert "kline" not in snapshots  # the fixture world has no PB1 archive manifests
+    # the delivered report carries [G p.15]'s additional simple comparators, not dead code
+    report = json.loads((tmp_path / "out" / "baselines.json").read_text(encoding="utf-8"))
+    comparators = report["comparators"]
+    assert set(comparators) == {"btc_buy_and_hold", "cash"}
+    assert len(str(comparators["btc_buy_and_hold"]["two_point_return"])) > 0
+    assert comparators["btc_buy_and_hold"]["instrument_id"] == "binance_usdm:BTCUSDT"
+    assert comparators["cash"]["cumulative_return"] == "0"
+    assert "Comparators" in (tmp_path / "out" / "baselines.md").read_text(encoding="utf-8")
 
 
 def test_report_digest_is_stable_across_runs() -> None:
@@ -1411,11 +1447,16 @@ def test_prefix_versus_full_on_the_trend_world(inputs: BaselineInputs) -> None:
     assert [fill.lot_rounded_quantity for fill in full_execution.fills] == [
         fill.lot_rounded_quantity for fill in partial_execution.fills
     ]
-    # the entry-day account is computed on the full world (the truncated one has no closes left);
-    # the funding of the entry day is the same either way because it reads only settlements after
-    # the fill, which the truncation keeps
+    # the prefix-vs-full account comparison, executed for real: a world truncated at day + 1 (every
+    # daily bar and settlement at or after the NEXT decision dropped) must produce the entry day's
+    # record bit for bit - the truncated-at-the-decision world cannot price the entry day at all
+    # (its close is gone), so the honest comparison is the full prefix the entry day reads
+    next_day = day + timedelta(days=1)
+    prefix = _truncate(inputs, next_day)
+    prefix_execution = trend_module.trend_execution(prefix, trend_module.trend_book(prefix, day))
     full_account = trend_module.trend_account(inputs, full_execution, days=1)
-    assert full_account.days[0].funding_usd == full_account.days[0].funding_usd
+    prefix_account = trend_module.trend_account(prefix, prefix_execution, days=1)
+    assert prefix_account.days[0] == full_account.days[0]
     # the carry condition is unchanged by a later settlement
     instant = trend_module.decision_instant_utc(date(2026, 8, 21))
     full_condition = carry_module.carry_condition(inputs, "binance_usdm:BTCUSDT", instant)

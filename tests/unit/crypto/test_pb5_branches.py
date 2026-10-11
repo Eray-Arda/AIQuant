@@ -564,7 +564,7 @@ def test_daily_driver_guards(parameters: BaselineParameters) -> None:
     capped = daily_module.run_trend(
         warm,
         warm_days,
-        participation_medians=MappingProxyType({day: zero_volume for day in warm_days}),
+        participation_medians=MappingProxyType(dict.fromkeys(warm_days, zero_volume)),
     )
     assert all(record.trading_costs_usd == 0 for record in capped)
     assert any(fill_capped(record) for record in capped)
