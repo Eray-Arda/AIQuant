@@ -1,0 +1,168 @@
+# C1 hand fixture -- the [G p.26] count taxonomy on a small worked registry state, the canonical-hash
+# dedup rule (a duplicate reuses a cached evaluation but still counts as an attempt; a one-token change
+# is a new specification) and the [G p.28] budget ceiling.
+# The specification strings and their digests are in 00_inputs.yaml spec_canonical_strings; this file
+# only references them, so a digest can never be stated twice and drift.
+# Independent re-derivation: verify_oracle.py re-serializes the specification objects (its own canonical
+# JSON serializer), recomputes both digests, and recounts the four counts from the attempt table.
+schema_version: 1
+fixture: c1/04_counts_and_budget
+guide_refs:
+- '[G p.26] "Exact duplicates can reuse a cached evaluation, but every attempt remains in the log."'
+- '[G p.26] "Two formulas yielding identical returns on one historical sample are not necessarily mathematically equivalent; retain semantic deduplication separately from return clustering."'
+- '[G p.26] "Failed compilation contributes to attempted-search accounting but has no return vector; report attempt, unique evaluation and statistically analyzable trial counts separately."'
+- '[G p.26] "Give every distinct executable specification a trial_id and canonical hash."'
+- '[G p.28] "Use 20 hypothesis proposals, at most five declared variants each, plus a fixed neighborhood study, with a hard total ceiling of 1,000 unique evaluations ... The scheduler refuses further evaluations when the budget is exhausted. Record rejected, duplicate and failed proposals as well as valid runs."'
+- '[G p.35] search block: unique_evaluations_max: 1000'
+sources: [docs/plan_phase0c.md C1 (counts published separately; budget accounting), docs/search_protocol.md section 9]
+canonicalisation:
+  rule: 'the canonical hash of a specification is sha256 over the canonical JSON of the specification object (00_inputs.yaml digest_rules) encoded UTF-8, lowercase hex.'
+  digest_algorithm: sha256 over canonical JSON / UTF-8
+  specification_object_fields: [cost_model, expression, parameters, portfolio_rule, universe]
+  derivation: >-
+    [G p.26] "Give every distinct executable specification a trial_id and canonical hash" plus
+    "Canonicalization should normalize commutative operations where safe and resolve constants/units":
+    the normalization is the canonical JSON of the specification object (sorted keys, no whitespace, inner
+    objects resolved in place); the digest is sha256 of those bytes.
+  specs:
+  - {spec: S1, canonical_json: '{"cost_model":"pd42_1x","expression":"zscore(rank(mom_30d,1d),1d)","parameters":{"window":21},"portfolio_rule":"top_n=10","universe":"pb2_eligible"}',
+     bytes: 148, sha256: 837417f9c27f3fadab965b1427b23b047ecb68c95c5e58efe27c3c330b488e5d,
+     derivation: 'defined in 00_inputs.yaml spec_canonical_strings.S1; 148 bytes; sha256 pinned there and recomputed here by the oracle.'}
+  - {spec: S2, canonical_json: '{"cost_model":"pd42_1x","expression":"zscore(rank(mom_30d,1d),1d)","parameters":{"window":20},"portfolio_rule":"top_n=10","universe":"pb2_eligible"}',
+     bytes: 148, sha256: 8b5ea3dd04e2635bce2899e8ad8da9ce1beb757e3ec8428fdf755ce0d670f9b8,
+     derivation: 'S2 = S1 with exactly one character changed (window 21 -> 20 at index 91); the digest differs, so S2 is a distinct specification.'}
+  - {spec: S3, canonical_json: '{"cost_model":"pd42_1x","expression":"zscore(rank(mom_30d,1d),1d)","parameters":{"window":21},"portfolio_rule":"top_n=5","universe":"pb2_eligible"}',
+     bytes: 147, sha256: 2af75a886672d347c0201afb296dd28a2e3f68f9ff919a889332682454118b06,
+     derivation: 'S3 = S1 with the portfolio rule changed (top_n=10 -> top_n=5, one character fewer); 147 bytes.'}
+  one_token_change_assertion:
+    pair: [S1, S2]
+    differing_char_index: 91
+    differing_char_count: 1
+    digest_changed: true
+    digest_common_prefix_chars: 1
+    derivation: >-
+      the two canonical strings are 148 bytes each and differ at exactly one 0-based index (91: "1" vs "0").
+      Their sha256 digests differ from the second hex character on (837417f9... vs 8b5ea3dd...: the common
+      prefix is 1 character, "8"), so a one-token change produces a new canonical hash; plan C1 acceptance:
+      "a one-token change produces a new trial id and a new canonical hash".
+worked_registry_state:
+  campaign_id: CAMP-C1EX
+  world: zero_edge
+  note: 'illustrative registry state; ids are disjoint from the record-group example (ATT-001/TR-001) so the two examples cannot be confused.'
+  attempts:
+  - {attempt_id: ATT-101, trial_id: TR-101, spec: S1, canonical_hash: 837417f9c27f3fadab965b1427b23b047ecb68c95c5e58efe27c3c330b488e5d,
+     state_sequence: [proposed, queued, running, completed, rejected], outcome: rejected,
+     return_vector: true, evaluation_reused: false, predecessor: null,
+     derivation: 'the sequence is a path in the 01_state_machine.yaml allowed edges: null->proposed, proposed->queued, queued->running, running->completed, completed->rejected (rejected at the screening stage, the other alternative of stage 4).'}
+  - {attempt_id: ATT-102, trial_id: TR-101, spec: S1, canonical_hash: 837417f9c27f3fadab965b1427b23b047ecb68c95c5e58efe27c3c330b488e5d,
+     state_sequence: [proposed, duplicate], outcome: duplicate, return_vector: false, evaluation_reused: true,
+     reuses_evaluation_of: TR-101, predecessor: null,
+     derivation: '[G p.26] "Exact duplicates can reuse a cached evaluation, but every attempt remains in the log": the canonical hash equals ATT-101, so no new evaluation runs and no vector of its own exists; the attempt is still a logged row.'}
+  - {attempt_id: ATT-103, trial_id: TR-103, spec: S2, canonical_hash: 8b5ea3dd04e2635bce2899e8ad8da9ce1beb757e3ec8428fdf755ce0d670f9b8,
+     state_sequence: [proposed, queued, running, completed], outcome: completed, return_vector: true,
+     evaluation_reused: false, predecessor: null,
+     derivation: 'S2 differs from S1 in one character, so it is a distinct specification with a distinct hash and a distinct trial id; it ran a new evaluation.'}
+  - {attempt_id: ATT-104, trial_id: TR-104, spec: S3, canonical_hash: 2af75a886672d347c0201afb296dd28a2e3f68f9ff919a889332682454118b06,
+     state_sequence: [proposed, queued, running, failed], outcome: failed, return_vector: false,
+     evaluation_reused: false, predecessor: null,
+     derivation: 'the evaluation failed, so no return vector exists; the failed row stays in the log ([G p.26] "Do not overwrite a failed run with a successful retry").'}
+  - {attempt_id: ATT-105, trial_id: null, spec: null, canonical_hash: null,
+     canonical_hash_reason_code: compilation_failed, state_sequence: [proposed, invalid], outcome: invalid,
+     return_vector: false, evaluation_reused: false, predecessor: null,
+     derivation: 'compilation refused the proposal, so it has no canonical specification, no trial id and no return vector; [G p.26] "Failed compilation contributes to attempted-search accounting but has no return vector".'}
+  - attempt_id: ATT-106
+    trial_id: TR-106
+    spec: S3
+    canonical_hash: 2af75a886672d347c0201afb296dd28a2e3f68f9ff919a889332682454118b06
+    state_sequence: [proposed, queued, running, completed]
+    outcome: completed
+    return_vector: true
+    evaluation_reused: false
+    predecessor: ATT-104
+    retry_of: ATT-104
+    predecessor_state: failed
+    inputs_changed: false
+    predecessor_canonical_hash: 2af75a886672d347c0201afb296dd28a2e3f68f9ff919a889332682454118b06
+    derivation: >-
+      [G p.26] "A retry links to its predecessor and declares whether inputs changed": ATT-106 links to
+      ATT-104, declares inputs_changed false and its canonical hash equals the predecessor hash, so the
+      declaration is consistent (01_state_machine.yaml retry_rules row 2). It re-ran because the
+      predecessor failed and left no cached result, but its specification is not new, so it adds no
+      unique evaluation.
+  - {attempt_id: ATT-107, trial_id: TR-103, spec: S2, canonical_hash: 8b5ea3dd04e2635bce2899e8ad8da9ce1beb757e3ec8428fdf755ce0d670f9b8,
+     state_sequence: [proposed, duplicate], outcome: duplicate, return_vector: false, evaluation_reused: true,
+     reuses_evaluation_of: TR-103, predecessor: null,
+     derivation: 'exact duplicate of ATT-103: the cached evaluation is reused, the attempt is logged, and no new unique evaluation is consumed.'}
+  attempt_count: 7
+  attempt_count_derivation: 'ATT-101 .. ATT-107 = 7 rows; every attempt stays in the log ([G p.26]).'
+counts:
+  attempts: 7
+  attempts_derivation: '7 attempt rows, duplicates and the failed and invalid attempts included ([G p.26] "every attempt remains in the log"; [G p.28] "Record rejected, duplicate and failed proposals as well as valid runs").'
+  unique_evaluated_specifications: 3
+  unique_evaluated_specifications_derivation: >-
+    distinct canonical hashes among the evaluated attempts = {S1: 837417f9..., S2: 8b5ea3dd..., S3:
+    2af75a88...} = 3. ATT-102 and ATT-107 are exact duplicates (cached reuse, no new evaluation), ATT-106
+    repeats S3, ATT-105 never compiled. 3 distinct specifications.
+  statistically_analyzable_trials: 3
+  statistically_analyzable_trials_derivation: >-
+    evaluated trials that own a stored return vector = TR-101 (S1), TR-103 (S2), TR-106 (S3) = 3.
+    ATT-104 failed without a vector; ATT-102 and ATT-107 are duplicates that only point at a cached
+    vector; ATT-105 never ran. 3.
+  campaigns: 1
+  campaigns_derivation: 'one campaign row (CAMP-C1EX) above the hypothesis [G p.26] "keep ... a campaign_id above the search".'
+  evaluation_runs_informational: 4
+  evaluation_runs_informational_derivation: >-
+    evaluator runs actually executed = TR-101, TR-103, TR-104 (failed), TR-106 = 4; the duplicates
+    ATT-102 and ATT-107 reused the cache and ATT-105 never compiled. This count is published beside the
+    unique-evaluation count so the cost of retries stays visible (reading; SCHEMA.md section 6 item 4).
+  published_separately: [attempts, unique_evaluated_specifications, statistically_analyzable_trials, campaigns]
+  published_separately_source: 'docs/plan_phase0c.md C1: "Counts published separately: attempts, unique evaluated specifications, statistically analyzable trials, campaigns [G p.26]"; specs/search_spec.yaml registry.counts_reported_separately.'
+  inequality_check:
+    attempts_gte_unique_evaluations: true
+    unique_evaluations_gte_analyzable: true
+    derivation: '7 >= 3 >= 3; each count is a subset relation: analyzable trials are evaluated trials with a vector, evaluated trials are a subset of the distinct specifications, and all of them are attempts.'
+dedup_rules:
+- {case: identical_canonical_hash, example: 'ATT-102 vs ATT-101 (S1)',
+   expected: {reuses_cached_evaluation: true, new_unique_evaluation: false, attempt_logged: true, new_trial_id: false},
+   code: null,
+   derivation: '[G p.26] "Exact duplicates can reuse a cached evaluation, but every attempt remains in the log"; plan C1 acceptance: "Duplicate submissions with identical canonical hashes reuse the cached evaluation and still appear as separate attempts".'}
+- {case: one_token_change, example: 'S2 vs S1 (window 21 -> 20)',
+   expected: {reuses_cached_evaluation: false, new_unique_evaluation: true, attempt_logged: true, new_trial_id: true},
+   code: null,
+   derivation: 'the canonical hashes differ (837417f9... vs 8b5ea3dd...), so the specifications are distinct: a new trial id and a new canonical hash ([G p.26] traceability; plan C1 acceptance).'}
+- {case: identical_returns_on_one_sample_different_formulas, example: 'two distinct canonical hashes whose net series happened to match on the discovery sample',
+   expected: {reuses_cached_evaluation: false, semantic_dedup: separate_from_return_clustering, attempt_logged: true},
+   code: null,
+   derivation: '[G p.26] "Two formulas yielding identical returns on one historical sample are not necessarily mathematically equivalent; retain semantic deduplication separately from return clustering" -- equality of returns never collapses two distinct canonical hashes.'}
+- case: retry_with_unchanged_inputs_after_failure
+  example: 'ATT-106 vs ATT-104 (S3)'
+  expected: {reuses_cached_evaluation: false, new_unique_evaluation: false, attempt_logged: true, reran: true}
+  code: null
+  derivation: >-
+    the predecessor failed and left no cached result, so the retry re-runs (evaluation_runs +1) while its
+    canonical hash is already counted (unique evaluations +0). Reading: the [G p.35] ceiling is
+    unique_evaluations_max, not a run counter; the run count is published separately above. SCHEMA.md
+    section 6 item 4.
+- {case: failed_compilation, example: 'ATT-105',
+   expected: {reuses_cached_evaluation: false, new_unique_evaluation: false, attempt_logged: true, return_vector: false},
+   code: null,
+   derivation: '[G p.26] "Failed compilation contributes to attempted-search accounting but has no return vector".'}
+budget:
+  ceiling_source: '[G p.35] search.unique_evaluations_max: 1000; [G p.28] "The scheduler refuses further evaluations when the budget is exhausted." The ceiling is a spec value, not a runtime argument (docs/plan_phase0c.md C1 budget accounting).'
+  ceiling: 1000
+  ceiling_derivation: '[G p.35] search.unique_evaluations_max: 1000, transcribed verbatim (specs/search_spec.yaml); not a computed value.'
+  rows:
+  - {case: below_ceiling, unique_evaluations_used: 3, requested_unique_evaluations: 1, projected: 4,
+     verdict: allowed, code: null, derivation: '3 + 1 = 4 <= 1000.'}
+  - {case: exactly_at_ceiling, unique_evaluations_used: 999, requested_unique_evaluations: 1, projected: 1000,
+     verdict: allowed, code: null, derivation: '999 + 1 = 1000 <= 1000 (the ceiling is inclusive).'}
+  - {case: one_beyond_ceiling, unique_evaluations_used: 1000, requested_unique_evaluations: 1, projected: 1001,
+     verdict: refused, code: BUDGET_CEILING_EXCEEDED, derivation: '1000 + 1 = 1001 > 1000, so the scheduler refuses (plan C6 acceptance: "evaluation 1,001 refuses").'}
+  - {case: duplicate_at_ceiling, unique_evaluations_used: 1000, requested_unique_evaluations: 0, projected: 1000,
+     verdict: allowed, code: null,
+     derivation: 'an exact duplicate of an already-evaluated specification reuses the cache and adds 0 unique evaluations, so 1000 + 0 = 1000 <= 1000; reading, SCHEMA.md section 6 item 4.'}
+  - {case: retry_with_changed_inputs_at_ceiling, unique_evaluations_used: 1000, requested_unique_evaluations: 1,
+     projected: 1001, verdict: refused, code: BUDGET_CEILING_EXCEEDED,
+     derivation: 'a retry that declares inputs changed carries a new canonical hash, so it is a new unique evaluation: 1000 + 1 = 1001 > 1000.'}
+  budget_used_after_worked_state: 3
+  budget_used_derivation: 'the worked state consumed 3 of the campaign 1,000 unique evaluations; remaining = 1000 - 3 = 997.'

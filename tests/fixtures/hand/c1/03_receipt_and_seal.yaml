@@ -1,0 +1,153 @@
+# C1 hand fixture -- the sealed boundary, the holdout-access receipt and its one-use rule.
+# The receipt is sha256 over a canonical JSON manifest (digest rules in 00_inputs.yaml): roles,
+# timestamps and the artefact sha256. Recorded, not cryptographically signed (docs/plan_phase0c.md C1).
+# The artefact is a SYNTHETIC holdout: 0C never reads a real holdout ([G p.24], plan section 11).
+# Independent re-derivation: verify_oracle.py rebuilds the manifest from its parts with its own
+# canonical-JSON serializer, recomputes the artefact digest from the exact bytes, and re-derives the
+# one-use arithmetic.
+schema_version: 1
+fixture: c1/03_receipt_and_seal
+guide_refs:
+- '[G p.21] "Store a one-time access receipt when results are exposed. Access-control tests should verify that search queries, report generators and caches cannot fetch sealed returns."'
+- '[G p.7] "Give holdout files a separate storage boundary unavailable to the search worker."'
+- '[G p.26] "Limit access by role even in a solo project: the proposer reads permitted discovery summaries; the evaluator reads declared data; the final reviewer can inspect sealed results only after freeze. The registry may display holdout access status to the proposer, but not holdout performance. Hidden screenshots, notebooks and cached plots can leak as readily as a database query."'
+- '[G p.35] search block: historical_holdout_uses: 1'
+- '[G p.24] "Use synthetic holdouts here; never consume the real sealed market holdout to debug the tests."'
+sources: [docs/search_protocol.md sections (b) and (h), specs/search_spec.yaml region_scoping.*,
+          docs/plan_phase0c.md C1 (seal bullet), docs/future_info_access_policy.md sections 5-7,
+          docs/charter_phase0c.md section 6]
+sealed_artefact:
+  artefact_id: sealed-results-store/CAMP-C1EX/daily_net_returns
+  path: sealed/synthetic/CAMP-C1EX/daily_net_returns.csv
+  store: sealed_results_store
+  store_location: 'outside the repository working tree (PD51; specs/search_spec.yaml region_scoping.sealed_region)'
+  region: holdout
+  holdout_id: HOLD-SYN-1
+  row_count: 8
+  bytes: 179
+  sha256: 662f1b5d3e32aa44b5ab26d9586eec88060e320c66fbd8aabb41e08b1e673b06
+  content_exact: "date,net_return\n2025-04-01,-0.001234\n2025-04-02,0.000321\n2025-04-03,0.000987\n2025-04-04,-0.000456\n2025-04-07,0.001111\n2025-04-08,0.000222\n2025-04-09,-0.000333\n2025-04-10,0.000444\n"
+  derivation: >-
+    bytes: header "date,net_return" = 15 characters; eight data rows "YYYY-MM-DD,<decimal>" =
+    20+19+19+20+19+19+20+19 = 155 characters; nine line ends = 9; 15 + 155 + 9 = 179 bytes (ASCII, so
+    characters = bytes). row_count = 8 data rows (the header is not a row). sha256 of the 179 UTF-8 bytes
+    = 662f1b5d3e32aa44b5ab26d9586eec88060e320c66fbd8aabb41e08b1e673b06 (the oracle recomputes both from
+    content_exact). Every date falls inside the [G p.21] holdout window 2025-04-01..2026-09-30, which is
+    why the artefact is sealed (PD51 row-level seal).
+receipt_manifest:
+  # The manifest as a mapping: the canonical JSON below is the serializer output of THIS mapping
+  # (sorted keys, no whitespace). The pinned hash is over the canonical JSON, not over the YAML.
+  access_id: HA-0001
+  access_index: 1
+  artefact_bytes: 179
+  artefact_path: sealed/synthetic/CAMP-C1EX/daily_net_returns.csv
+  artefact_sha256: 662f1b5d3e32aa44b5ab26d9586eec88060e320c66fbd8aabb41e08b1e673b06
+  freeze_id: FRZ-0001
+  holdout_id: HOLD-SYN-1
+  requested_at: '2026-10-11T09:00:00Z'
+  roles: ['data_reviewer:rev-1', 'final_reviewer:rev-1']
+  schema_version: 1
+  written_at: '2026-10-11T09:00:00Z'
+  canonical_json: '{"access_id":"HA-0001","access_index":1,"artefact_bytes":179,"artefact_path":"sealed/synthetic/CAMP-C1EX/daily_net_returns.csv","artefact_sha256":"662f1b5d3e32aa44b5ab26d9586eec88060e320c66fbd8aabb41e08b1e673b06","freeze_id":"FRZ-0001","holdout_id":"HOLD-SYN-1","requested_at":"2026-10-11T09:00:00Z","roles":["data_reviewer:rev-1","final_reviewer:rev-1"],"schema_version":1,"written_at":"2026-10-11T09:00:00Z"}'
+  canonical_bytes: 410
+  manifest_sha256: e35908c34ec5248b2082a130623f409b5b0d011ebcc725d3ad7885b5665d5b20
+  derivation: >-
+    keys sorted by code point: access_id, access_index, artefact_bytes, artefact_path, artefact_sha256,
+    freeze_id, holdout_id, requested_at, roles, schema_version, written_at; separators (",", ":") with no
+    whitespace; the roles array keeps its (sorted) order. The canonical string is 410 bytes and its
+    sha256 is e35908c34ec5248b2082a130623f409b5b0d011ebcc725d3ad7885b5665d5b20. The oracle rebuilds this
+    from receipt_manifest (minus the three derived fields), so a drift in any field breaks the hash.
+receipt_protocol:
+  signature_status: 'recorded, not cryptographically signed (docs/plan_phase0c.md C1: the receipt is HMAC/sha256 over manifest, roles, timestamps and artefact hashes).'
+  manifest_field_count: 11
+  manifest_field_count_derivation: 'access_id, access_index, artefact_bytes, artefact_path, artefact_sha256, freeze_id, holdout_id, requested_at, roles, schema_version, written_at = 11 fields; every one of them is inside the hashed canonical JSON.'
+  ordering_rule: >-
+    the append-only holdout_access event and the receipt are written BEFORE any read is returned
+    (docs/search_protocol.md section (h) item 3; [G p.21]). A read that would be returned without a
+    receipt refuses with RECEIPT_NOT_WRITTEN.
+  one_use_rule: >-
+    historical_holdout_uses: 1 ([G p.35]): the historical holdout has exactly one use per freeze. The
+    fixture counts uses per (holdout_id, freeze_id) pair: use 1 under FRZ-0001 exhausts the pair, a second
+    access under the same freeze raises, and a NEW freeze starts a new pair with one use available.
+    Reading (SCHEMA.md section 6 item 5): [G p.35] gives the count, not the reset rule.
+  uses_available_per_pair: 1
+  uses_available_derivation: '1 pair = 1 use ([G p.35] historical_holdout_uses: 1); after the first use, remaining = 1 - 1 = 0.'
+  rows:
+  - {step: 1, action: request_sealed_read, role: final_reviewer, freeze_id: FRZ-0001, access_index: 1,
+     artifact_region: holdout, expected: allowed, code: null, receipt_written: true, holdout_access_events: 1,
+     uses_used_after: 1, uses_remaining_after: 0, read_returned: true}
+  - {step: 2, action: request_sealed_read, role: final_reviewer, freeze_id: FRZ-0001, access_index: 2,
+     expected: refused, code: HOLDOUT_USE_EXHAUSTED, receipt_written: false, holdout_access_events: 1,
+     uses_used_after: 1, uses_remaining_after: 0, read_returned: false}
+  - {step: 3, action: request_sealed_read, role: final_reviewer, freeze_id: FRZ-0002, access_index: 1,
+     expected: allowed, code: null, receipt_written: true, holdout_access_events: 2, uses_used_after: 1,
+     uses_remaining_after: 0, read_returned: true}
+  - {step: 4, action: request_read_before_receipt_write, role: final_reviewer, freeze_id: FRZ-0002,
+     expected: refused, code: RECEIPT_NOT_WRITTEN, receipt_written: false, holdout_access_events: 2,
+     read_returned: false}
+  frame_derivation: >-
+    step 1: one access under the first freeze -> exactly one holdout_access event and one receipt, written
+    before the read; the pair is now exhausted (1 - 1 = 0). step 2: the same freeze -> refused, no receipt
+    written and the event count stays 1, so "exactly one receipt per access" holds. step 3: a new freeze
+    (FRZ-0002) -> a new pair with 1 use available; allowed, second holdout_access event. step 4: the
+    ordering rule -> the read cannot be returned while the receipt does not exist.
+  counters:
+    receipt_count_after_step_1: 1
+    receipt_count_after_step_2: 1
+    receipt_count_after_step_3: 2
+    derivation: 'one receipt per allowed access: 1, +0 for the refused second access, +1 for the new-freeze access -> 1, 1, 2.'
+negative_access_paths:
+# The three [G p.21] negative paths, each a separate refusal.
+- {path_name: search_queries, requested_target: sealed/synthetic/CAMP-C1EX/daily_net_returns.csv,
+   declared_region: discovery, expected: refused, code: SEALED_READ_REFUSED_SEARCH_QUERY, receipt_written: false,
+   derivation: '[G p.21] "Access-control tests should verify that search queries ... cannot fetch sealed returns"; the query names a sealed path, so it fails closed before any read.'}
+- {path_name: report_generators, requested_target: sealed/synthetic/CAMP-C1EX/daily_net_returns.csv,
+   declared_region: discovery, expected: refused, code: SEALED_READ_REFUSED_REPORT_GENERATOR, receipt_written: false,
+   derivation: '[G p.21] "... report generators ... cannot fetch sealed returns"; specs/search_spec.yaml region_scoping.access_control_negative_paths = [search_queries, report_generators, caches].'}
+- {path_name: caches, requested_target: cached/synthetic/CAMP-C1EX/feature_summary.json,
+   embedded_input_date: '2025-04-02', declared_region: discovery, expected: refused, code: SEALED_READ_REFUSED_CACHE,
+   receipt_written: false,
+   derivation: '[G p.21] "... and caches cannot fetch sealed returns"; [G p.26] "Hidden screenshots, notebooks and cached plots can leak as readily as a database query". A cache whose inputs include a holdout date inherits the region of its inputs (docs/future_info_access_policy.md section 6), so reading it from a discovery context fails closed.'}
+per_store_region_tests:
+# PD51: the seal is the holdout rows of every real store; a discovery-region read of a post-discovery
+# date fails closed for each store (plan C1 acceptance lists the four separately).
+- {store: raw_archive, requested_date: '2025-04-01', requested_region: discovery, date_region: holdout,
+   expected: refused, code: REGION_OUT_OF_SCOPE}
+- {store: normalized_bars, requested_date: '2025-04-01', requested_region: discovery, date_region: holdout,
+   expected: refused, code: REGION_OUT_OF_SCOPE}
+- {store: derived_daily_bars, requested_date: '2025-04-01', requested_region: discovery, date_region: holdout,
+   expected: refused, code: REGION_OUT_OF_SCOPE}
+- {store: feature_cache, requested_date: '2025-04-01', requested_region: discovery, date_region: holdout,
+   expected: refused, code: REGION_OUT_OF_SCOPE}
+per_store_derivation: >-
+  2025-04-01 is the first day of the [G p.21] holdout window 2025-04-01..2026-09-30 (PD30), so all four
+  stores hold it as holdout rows; a read that declares the discovery region is out of scope for each one
+  (4 separate negative tests, one per store).
+role_visibility:
+- {role: proposer, request: holdout_access_status, expected: allowed, code: null, receipt_written: false,
+   derivation: '[G p.26] "The registry may display holdout access status to the proposer"; a status query reads the governance counter only, never a sealed row, so no receipt is written.'}
+- {role: proposer, request: holdout_performance, expected: refused, code: PROPOSER_HOLDOUT_PERFORMANCE_REFUSED,
+   receipt_written: false,
+   derivation: '[G p.26] "... but not holdout performance"; docs/search_protocol.md section (b): proposer-context objects are typed with a redaction rule, so a validation/holdout field cannot reach them.'}
+- {role: evaluator, request: declared_data_read, expected: allowed, code: null, receipt_written: false,
+   derivation: '[G p.26] "the evaluator reads declared data"; a declared (non-sealed) read needs no receipt, but every read still names a region (PD51).'}
+- {role: final_reviewer, request: sealed_results, condition: after_freeze, expected: allowed, code: null,
+   receipt_written: true,
+   derivation: '[G p.26] "the final reviewer can inspect sealed results only after freeze"; the receipt row of receipt_protocol steps 1 and 3.'}
+- {role: final_reviewer, request: sealed_results, condition: before_freeze, expected: refused,
+   code: HOLDOUT_USE_EXHAUSTED, receipt_written: false,
+   derivation: 'same regime as receipt_protocol step 2: no use is available for a second access without a new freeze; before the first freeze the same pair has no use assigned.'}
+threat_list:
+- {threat: hidden_screenshots, rule: 'a screenshot of a sealed plot is data under the same rules; it cannot be produced from a sealed read without the receipt of that read.'}
+- {threat: notebooks, rule: 'a notebook cell that addresses the sealed path fails closed exactly like the cache row above.'}
+- {threat: cached_plots, rule: 'a cached plot embedding a holdout date inherits the region of its inputs (negative_access_paths caches row).'}
+- {threat: ad_hoc_queries, rule: 'a raw ad-hoc query through the search-context connection is a search query (negative_access_paths search_queries row).'}
+threat_list_source: '[G p.26]; specs/search_spec.yaml region_scoping.threat_list.'
+static_guard:
+  rule: 'a repo-wide AST/static test asserts no module outside holdout/ references the sealed-results root (PD51; docs/search_protocol.md section (h) item 4).'
+  expected: enforced
+  code_on_violation: SEALED_ROOT_REFERENCE
+  note: 'the code is the fixture-local label for the static guard failure; SCHEMA.md section 4 lists it.'
+zero_c_scope:
+  real_holdout_uses_in_0c: 0
+  derivation: 'specs/search_spec.yaml region_scoping.real_holdout_uses_in_0c = 0; docs/plan_phase0c.md section 11: 0C implements the seal and the receipt without ever reading the real holdout. The receipt above documents a SYNTHETIC holdout access (holdout_id HOLD-SYN-1).'
