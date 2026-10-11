@@ -1,0 +1,206 @@
+schema_version: 1
+fixture: c4/02_pbo
+guide_refs:
+- G p.22
+plan_refs:
+- docs/plan_phase0c.md section 6 C4 (PBO)
+- docs/plan_phase0c.md section 6.0 row S12
+- PD34; plan Context ambiguity 1
+spec_refs:
+- specs/search_spec.yaml pbo (blocks, half_splits, expand_blocks, tie_rule, unavailable_never_zero,
+  warning_gate)
+description: 'The Bailey et al. PBO on hand-built 8-block family matrices: a matrix with a known
+  overfitting pattern and ties (PBO = 1), a clean family (PBO = 0), the conservative tie handling
+  and its mutation reference, and every unavailable case as an explicit refusal.'
+procedure_transcription:
+  source: 'G p.22: "The Bailey et al. procedure uses a matrix of candidate returns, splits time blocks
+    into complementary halves, selects the best in one half and examines its rank in the other. The
+    proportion of poor out-of-sample ranks diagnoses backtest overfitting for that selection procedure."'
+  blocks: 8
+  half_splits: 'C(8,4) = 70'
+  selection: 'the best candidate in the in-sample half by the frozen selection metric; for this fixture
+    the metric is the half''s mean block value (ranking by the sum of the half''s four block values
+    gives the same order).'
+  tie_break: 'equal metric -> the lexicographically smaller canonical trial id wins in BOTH halves (PD34).'
+  rank_rule: 'the selected candidate''s OOS rank r: rank 1 = best OOS in the family, average rank over
+    the tie group (r = n_strictly_better + (t + 1)/2 where t is the tie-group size including the
+    selected candidate); this is the conservative reading of "count ties at the median conservatively"
+    (G p.22): a tie group straddling the median counts on the overfit side.'
+  omega: 'omega = r / (N + 1) with N = 4 family members'
+  overfit_event: 'omega >= 1/2 (this is "a poor out-of-sample rank": at or below the OOS median);
+    PBO = (number of the 70 splits with an overfit event) / 70. Some presentations orient the rank
+    the other way and write PBO = P(lambda < 0); the value is the same, only the sign label differs.'
+  warning_gate: 'PBO > 0.20 is a proposed warning gate, not a universal theorem (G p.22); low PBO
+    does not prove tradability and does not rule out a common bias affecting every candidate.'
+  unavailable_never_zero: 'an incomplete matrix or inadequate overlap reports PBO unavailable (null
+    with a reason), never 0 (G p.22).'
+units_note: 'one unit = +0.01 of mean daily net return in that block; the metric is unit-free in
+  rank comparisons'
+cases:
+- id: pbo_overfitting_pattern
+  kind: pbo
+  source: hand-built matrix with a known overfitting pattern
+  matrix:
+    blocks: [blk_1, blk_2, blk_3, blk_4, blk_5, blk_6, blk_7, blk_8]
+    candidates:
+      aaa: ['+1', '+1', '+1', '+1', '-1', '-1', '-1', '-1']
+      bbb: ['+1', '+1', '-1', '-1', '+1', '+1', '-1', '-1']
+      ccc: ['+1', '-1', '+1', '-1', '+1', '-1', '+1', '-1']
+      ddd: ['+1', '+1', '-1', '-1', '-1', '-1', '+1', '+1']
+    design_note: 'every candidate has four +1 and four -1 blocks, so for every half-split the OOS
+      half value of a candidate is the negative of its IS half value (anti-symmetry); the candidates
+      are pairwise anti-correlated, which is the known overfitting pattern: the in-sample winner
+      is the out-of-sample loser.'
+  expected:
+    overfit_events: '70'
+    half_splits: '70'
+    pbo: '1'
+    pbo_decimal: '1.0'
+    derivation: 'anti-symmetry makes the selected candidate always tied at the OOS minimum (its
+      OOS value = -(the IS maximum)); with ties counted at the median conservatively every one of
+      the 70 splits is an overfit event; 70/70 = 1.'
+    warning_gate_reading: '1 > 0.20: the family''s promotion is blocked under the protocol (diagnostic).'
+  exemplar_splits:
+  - is_blocks: [blk_1, blk_2, blk_3, blk_4]
+    is_values: {aaa: '+4', bbb: '0', ccc: '0', ddd: '0'}
+    selected: aaa
+    oos_values: {aaa: '-4', bbb: '0', ccc: '0', ddd: '0'}
+    n_strictly_better: '3'
+    tie_group_size: '1'
+    rank: '4'
+    omega: '4/5'
+    overfit: true
+    derivation: 'IS aaa = +1+1+1+1 = +4 (unique max); OOS aaa = -4 is strictly worst; rank = 3
+      + (1+1)/2 = 4; omega = 4/5 >= 1/2.'
+  - is_blocks: [blk_1, blk_2, blk_3, blk_5]
+    is_values: {aaa: '+2', bbb: '+2', ccc: '+2', ddd: '0'}
+    selected: aaa
+    oos_values: {aaa: '-2', bbb: '-2', ccc: '-2', ddd: '0'}
+    n_strictly_better: '1'
+    tie_group_size: '3'
+    rank: '3'
+    omega: '3/5'
+    overfit: true
+    derivation: 'IS aaa = 1+1+1-1 = +2; bbb = 1+1-1+1 = +2; ccc = 1-1+1+1 = +2; ddd = 1+1-1-1
+      = 0 -> three-way tie at the max; the lexicographically smaller id aaa wins in BOTH halves
+      (PD34); OOS: aaa = bbb = ccc = -2, ddd = 0, so exactly one candidate (ddd) is strictly better:
+      rank = 1 + (3+1)/2 = 3; omega = 3/5.'
+  - is_blocks: [blk_1, blk_2, blk_5, blk_6]
+    is_values: {aaa: '0', bbb: '+4', ccc: '0', ddd: '0'}
+    selected: bbb
+    oos_values: {aaa: '0', bbb: '-4', ccc: '0', ddd: '0'}
+    n_strictly_better: '3'
+    tie_group_size: '1'
+    rank: '4'
+    omega: '4/5'
+    overfit: true
+    derivation: 'IS bbb = 1+1+1+1 = +4 (unique max); OOS bbb = -4 strictly worst; rank = 4; omega
+      = 4/5.'
+  - is_blocks: [blk_1, blk_3, blk_6, blk_8]
+    is_values: {aaa: '0', bbb: '0', ccc: '0', ddd: '0'}
+    selected: aaa
+    oos_values: {aaa: '0', bbb: '0', ccc: '0', ddd: '0'}
+    n_strictly_better: '0'
+    tie_group_size: '4'
+    rank: '5/2'
+    omega: '1/2'
+    overfit: true
+    derivation: 'all four candidates tie at IS 0: aaa = 1+1-1-1, bbb = 1-1+1-1, ccc = 1+1-1-1,
+      ddd = 1-1-1+1; aaa wins by lex in both halves; OOS all 0: rank = (4+1)/2 = 5/2; omega = 1/2
+      = exactly the median -> counted at the median conservatively -> overfit event.'
+  signature_table:
+    columns: [is_sums_sorted, tie_group_size_at_max, split_count, n_strictly_better, rank, omega,
+      overfit_count]
+    authority: 'an exhaustive enumeration of all 70 half-splits; every row is hand-recheckable by
+      selecting one split of the signature and applying the rank rule'
+    rows:
+    - {is_sums_sorted: '(-4, 0, 0, 0)', tie_group_size_at_max: '3', split_count: '4', n_strictly_better: '1', rank: '3', omega: '3/5', overfit_count: '4'}
+    - {is_sums_sorted: '(-2, -2, -2, 0)', tie_group_size_at_max: '1', split_count: '3', n_strictly_better: '3', rank: '4', omega: '4/5', overfit_count: '3'}
+    - {is_sums_sorted: '(-2, -2, 0, 0)', tie_group_size_at_max: '2', split_count: '6', n_strictly_better: '2', rank: '7/2', omega: '7/10', overfit_count: '6'}
+    - {is_sums_sorted: '(-2, -2, 0, 2)', tie_group_size_at_max: '1', split_count: '9', n_strictly_better: '3', rank: '4', omega: '4/5', overfit_count: '9'}
+    - {is_sums_sorted: '(-2, 0, 0, 0)', tie_group_size_at_max: '3', split_count: '4', n_strictly_better: '1', rank: '3', omega: '3/5', overfit_count: '4'}
+    - {is_sums_sorted: '(-2, 0, 0, 2)', tie_group_size_at_max: '1', split_count: '12', n_strictly_better: '3', rank: '4', omega: '4/5', overfit_count: '12'}
+    - {is_sums_sorted: '(-2, 0, 2, 2)', tie_group_size_at_max: '2', split_count: '9', n_strictly_better: '2', rank: '7/2', omega: '7/10', overfit_count: '9'}
+    - {is_sums_sorted: '(0, 0, 0, 0)', tie_group_size_at_max: '4', split_count: '6', n_strictly_better: '0', rank: '5/2', omega: '1/2', overfit_count: '6'}
+    - {is_sums_sorted: '(0, 0, 0, 2)', tie_group_size_at_max: '1', split_count: '4', n_strictly_better: '3', rank: '4', omega: '4/5', overfit_count: '4'}
+    - {is_sums_sorted: '(0, 0, 0, 4)', tie_group_size_at_max: '1', split_count: '4', n_strictly_better: '3', rank: '4', omega: '4/5', overfit_count: '4'}
+    - {is_sums_sorted: '(0, 0, 2, 2)', tie_group_size_at_max: '2', split_count: '6', n_strictly_better: '2', rank: '7/2', omega: '7/10', overfit_count: '6'}
+    - {is_sums_sorted: '(0, 2, 2, 2)', tie_group_size_at_max: '3', split_count: '3', n_strictly_better: '1', rank: '3', omega: '3/5', overfit_count: '3'}
+    totals:
+      split_count_sum: '4+3+6+9+4+12+9+6+4+4+6+3 = 70'
+      overfit_count_sum: '4+3+6+9+4+12+9+6+4+4+6+3 = 70'
+      pbo: '70/70 = 1'
+  mutation_reference:
+    rule: 'non-conservative first-rank tie handling: rank = n_strictly_better + 1 (no average rank);
+      a median tie (omega = 1/2) is then never produced and is not counted as an event'
+    pbo: '53/70'
+    pbo_decimal: '0.757142857142857'
+    note: 'mutation reference only: it is NOT the frozen rule (PD34 says ties are counted at the
+      median conservatively). It shows the conservative choice is load-bearing on this matrix.'
+- id: pbo_clean_family
+  kind: pbo
+  source: 'control case: a family with persistent, correctly ranked differences'
+  matrix:
+    blocks: [blk_1, blk_2, blk_3, blk_4, blk_5, blk_6, blk_7, blk_8]
+    candidates:
+      aaa: ['+2', '+2', '+2', '+2', '+2', '+2', '+2', '+2']
+      bbb: ['+1', '+1', '+1', '+1', '+1', '+1', '+1', '+1']
+      ccc: ['+1', '+1', '+1', '+1', '+1', '+1', '+1', '+1']
+      ddd: ['0', '0', '0', '0', '0', '0', '0', '0']
+  expected:
+    overfit_events: '0'
+    half_splits: '70'
+    pbo: '0'
+    pbo_decimal: '0.0'
+    warning_gate_reading: '0 <= 0.20: below the warning gate (diagnostic only; it does not prove
+      tradability, G p.22).'
+    derivation: 'aaa = +2 is the unique IS max in all 70 splits and the unique OOS max (rank 1,
+      omega = 1/5 < 1/2) in all of them; bbb/ccc tie at +1 and ddd at 0, never selected.'
+  exemplar_splits:
+  - is_blocks: [blk_1, blk_2, blk_3, blk_4]
+    selected: aaa
+    n_strictly_better: '0'
+    tie_group_size: '1'
+    rank: '1'
+    omega: '1/5'
+    overfit: false
+    derivation: 'IS aaa = +2 ; OOS aaa = +2 ; rank 1 of 4; omega = 1/5.'
+unavailable:
+- id: matrix_incomplete
+  kind: pbo
+  inputs:
+    description: 'the family matrix has a candidate with no stored return vector (failed before
+      evaluation)'
+    missing_cell: {candidate: ddd, blocks: [blk_6]}
+  expected: {value: null, reason: matrix_incomplete}
+  derivation: 'G p.22 "Use a complete preregistered family matrix"; a candidate without a return
+    vector cannot be placed in the matrix and is counted and published separately (plan ambiguity
+    1: "including failed variants" = every completed evaluation with a stored return vector); PBO
+    is unavailable, never 0.'
+- id: common_calendar_below_8_blocks
+  kind: pbo
+  inputs:
+    description: 'the common valid calendar of the family intersects to 5 blocks'
+    common_blocks: '5'
+  expected: {value: null, reason: common_calendar_below_8_blocks}
+  derivation: 'C(5,2) = 10 half-splits of 2-block halves are not the frozen 8-block plan; the 8-block
+    plan cannot be formed on the common calendar, so PBO is unavailable.'
+- id: insufficient_common_overlap
+  kind: pbo
+  inputs:
+    description: '8 blocks exist but the family members overlap the common calendar in fewer than
+      the planned rows per block (inadequate sample overlap)'
+    overlap_fraction: '0.62'
+  expected: {value: null, reason: insufficient_common_overlap}
+  derivation: 'G p.22 "If the matrix is incomplete or sample overlap is inadequate, report PBO as
+    unavailable, not zero."'
+rules:
+- id: expansion_to_16_blocks
+  source: PD34; G p.22
+  rule: 'expand to 16 blocks (12,870 half-splits) only when every block spans >= 90 calendar days'
+  example: {block_span_days: '60', decision: 'stay at 8 blocks', half_splits: '70'}
+  derivation: '60 < 90: the 16-block expansion is refused; the 8-block value is reported.'
+- id: same_code_in_null_campaigns
+  source: G p.22
+  rule: 'Null campaigns must exercise the same selection and split code.'
+  kind: structural_statement

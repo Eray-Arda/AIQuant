@@ -1,0 +1,276 @@
+schema_version: 1
+fixture: c4/01_psr_dsr
+guide_refs:
+- G p.23
+plan_refs:
+- docs/plan_phase0c.md section 6 C4 (PSR/DSR transcribed exactly; facts-table seeds)
+- docs/plan_phase0c.md section 6.0 rows S13, S14, S15
+- PD36
+- docs/plan_phase0c.md facts table (probe, 2026-10-11)
+spec_refs:
+- specs/search_spec.yaml dsr (headline_n, clustering_thresholds, diagnostic_gate)
+description: PSR and DSR, formula-for-formula; the facts-table seeds re-derived independently; a
+  non-normal case; the single-trial declared-benchmark case; every undefined case as a refusal row.
+formula_transcription:
+  psr: 'PSR(s0) = Phi( (s - s0) * sqrt(T - 1) / sqrt(1 - g3*s + (g4 - 1)*s*s/4) )'
+  dsr_reference: 's0 = sd(trial Sharpes) * [ (1 - gamma)*PhiInv(1 - 1/N) + gamma*PhiInv(1 - 1/(N*e)) ]'
+  gamma: '0.5772156649'
+  constraints: 'gamma = 0.5772156649; null mean assumed zero; N > 1'
+  same_frequency: 'Use the same frequency for all terms ([G p.23]).'
+  declared_benchmark: 'With one fixed trial use the declared benchmark Sharpe directly rather than
+    the extreme-value approximation ([G p.23]).'
+definitions:
+  s: per-period Sharpe (the frozen frequency, [G p.23] same-frequency rule)
+  T: observation count
+  g3: skewness of the return series
+  g4: ordinary kurtosis of the return series (normal = 3)
+  s0: the reference Sharpe
+  D: 'the PSR denominator radicand: D = 1 - g3*s + (g4 - 1)*s*s/4'
+  Phi: standard normal CDF; PhiInv its inverse
+trial_sharpe_distribution_assumption:
+  statement: 's0 depends on the trial family ONLY through sd(trial Sharpes) and N; no distributional
+    shape is needed to evaluate the seed. The extreme-value motivation of the DSR reference (Bailey/Lopez
+    de Prado) assumes a distribution of trial Sharpes whose scale is sd; the fixture pins the facts-table
+    probe (sd = 1/5, N = 100) and records the Gaussian trial-Sharpe family with sd = 1/5 as the stated
+    assumption only where a distribution must be named. Any family with sample sd 1/5 gives the same
+    s0 = 0.5061205786402277.'
+  reads: [G p.23]
+refusal_reasons:
+  closed_list:
+  - zero_variance
+  - too_few_observations
+  - unstable_moments
+  - invalid_denominator
+  - dsr_requires_n_gt_1
+  - missing_input
+  authority: 'the four named categories are [G p.23] verbatim (zero variance, too few observations,
+    unstable moments, invalid denominator); dsr_requires_n_gt_1 is the [G p.23] constraint N > 1;
+    missing_input is the [G p.23] rule "A missing result must not become a passing probability" (the
+    [G p.7] data reason codes do not cover a statistic input).'
+  boundary_readings:
+  - id: too_few_observations_boundary
+    reading: 'T < 4 refuses (a kurtosis g4 cannot be estimated below 4 observations; the T >= 4
+      convention implemented here is the fixture author''s reading of "too few observations").
+      T = 4 is the first defined row. T = 1 also degenerates by construction (sqrt(T-1) = 0 forces
+      PSR = 1/2 for every s, which is not a probability of skill).'
+    status: needs ratification
+  - id: unstable_moments_g4_lt_1
+    reading: 'g4 < 1 refuses as an impossible moment (Cauchy-Schwarz gives g4 = m4/m2^2 >= 1 for
+      every finite-variance distribution); it is not a denominator failure.'
+    status: needs ratification
+cases:
+- id: psr_seed_facts_table
+  kind: psr
+  source: plan_phase0c facts table (probe 2026-10-11); G p.23
+  inputs: {s: '1/10', T: '252', g3: '0', g4: '3', s0: '0'}
+  intermediates:
+  - name: D
+    value: '201/200'
+    derivation: 'D = 1 - g3*s + (g4-1)*s*s/4 = 1 - 0 + (3-1)*(1/10)*(1/10)/4 = 1 + 2/400 = 1 + 1/200 = 201/200'
+  - name: sqrt_D
+    value: {decimal: '1.002496882788171', decimal_is_exact: false}
+    derivation: 'sqrt(201/200); 201/200 = 1.005 exactly'
+  - name: sqrt_T_minus_1
+    value: {decimal: '15.84297951775486', decimal_is_exact: false}
+    derivation: 'sqrt(252 - 1) = sqrt(251)'
+  - name: z
+    value: {decimal: '1.5803519980722478', decimal_is_exact: false}
+    derivation: '(s - s0)*sqrt(T-1)/sqrt(D) = (1/10)*15.84297951775486/1.002496882788171'
+  expected:
+    value: {decimal: '0.9429868610243622', decimal_is_exact: false}
+    digits_reported: '0.9429868610'
+    facts_table_value: '0.9429868610'
+    matches_facts_table: true
+    derivation: 'PSR(0) = Phi(1.5803519980722478) = 0.9429868610243622; re-derived independently
+      (own Phi via math.erf + bisection for PhiInv); agrees with the facts table to all 10 reported
+      digits.'
+- id: dsr_reference_seed_facts_table
+  kind: dsr_reference
+  source: plan_phase0c facts table (probe 2026-10-11); G p.23
+  inputs: {sd_trial_sharpes: '1/5', N: '100', gamma: '0.5772156649'}
+  intermediates:
+  - name: p1
+    value: '99/100'
+    derivation: '1 - 1/N = 1 - 1/100 = 99/100'
+  - name: z1
+    value: {decimal: '2.326347874040838', decimal_is_exact: false}
+    derivation: 'PhiInv(99/100); Phi(2.326347874040838) = 0.99 (re-derived by bisection)'
+  - name: p2
+    value: {decimal: '0.9963212055882856', decimal_is_exact: false}
+    derivation: '1 - 1/(N*e) = 1 - 1/(100*2.718281828459045235) = 1 - 1/271.8281828459045'
+  - name: z2
+    value: {decimal: '2.6802104449668835', decimal_is_exact: false}
+    derivation: 'PhiInv(0.9963212055882856)'
+  - name: bracket
+    value: {decimal: '2.530602893201139', decimal_is_exact: false}
+    derivation: '(1 - gamma)*z1 + gamma*z2 = 0.4227843351*2.326347874040838 + 0.5772156649*2.6802104449668835'
+  expected:
+    value: {decimal: '0.5061205786402277', decimal_is_exact: false}
+    digits_reported: '0.5061205786'
+    facts_table_value: '0.5061205786'
+    matches_facts_table: true
+    derivation: 's0 = sd(bracket) = (1/5)*2.530602893201139 = 0.5061205786402277; agrees with the
+      facts table to all 10 reported digits. Assumption note: only the scale sd = 1/5 is used; see
+      trial_sharpe_distribution_assumption.'
+- id: dsr_value_seed_trial
+  kind: dsr
+  source: 'G p.23; the selected trial is not pinned by the facts table and is pinned here to the
+    PSR seed trial (reading, needs ratification)'
+  inputs: {s: '1/10', T: '252', g3: '0', g4: '3', sd_trial_sharpes: '1/5', N: '100', gamma: '0.5772156649'}
+  intermediates:
+  - name: s0
+    value: {decimal: '0.5061205786402277', decimal_is_exact: false}
+    derivation: 'from case dsr_reference_seed_facts_table'
+  - name: z
+    value: {decimal: '-6.418134679123413', decimal_is_exact: false}
+    derivation: '(0.1 - 0.5061205786402277)*sqrt(251)/sqrt(1.005) = (-0.4061205786402277)*15.84297951775486/1.002496882788171'
+  expected:
+    value: {decimal: '6.897710180808758e-11', decimal_is_exact: false}
+    derivation: 'DSR = Phi(-6.418134679123413) = 6.897710180808758e-11: the seed trial (s = 0.1)
+      does not clear the selection-adjusted reference (s0 = 0.5061205786).'
+- id: non_normal_case
+  kind: psr
+  source: G p.23 (g3 != 0, g4 != 3)
+  inputs: {s: '3/20', T: '500', g3: '-1/2', g4: '9/2', s0: '1/5'}
+  intermediates:
+  - name: D
+    value: '17515/16000'
+    derivation: 'D = 1 - (-1/2)*(3/20) + (9/2 - 1)*(3/20)*(3/20)/4 = 1 + 3/40 + (7/2)*(9/400)/4 = 1 + 3/40 + 63/3200 = (3200 + 240 + 63)/3200 = 3503/3200 = 1.0946875 = 17515/16000'
+  - name: sqrt_D
+    value: {decimal: '1.0462731478920788', decimal_is_exact: false}
+    derivation: 'sqrt(17515/16000)'
+  - name: z
+    value: {decimal: '-1.067517977914924', decimal_is_exact: false}
+    derivation: '(3/20 - 1/5)*sqrt(499)/1.0462731478920788 = (-1/20)*22.338307903688676/1.0462731478920788'
+  expected:
+    value: {decimal: '0.142868999927917', decimal_is_exact: false}
+    derivation: 'PSR(1/5) = Phi(-1.067517977914924)'
+- id: non_normal_case_reference_zero
+  kind: psr
+  source: G p.23
+  inputs: {s: '3/20', T: '500', g3: '-1/2', g4: '9/2', s0: '0'}
+  intermediates:
+  - name: z
+    value: {decimal: '3.202553933744771', decimal_is_exact: false}
+    derivation: '(3/20)*22.338307903688676/1.0462731478920788 with the same D = 17515/16000'
+  expected:
+    value: {decimal: '0.999318926045815', decimal_is_exact: false}
+    derivation: 'PSR(0) = Phi(3.202553933744771); the negative skew and fat tail change the value
+      relative to the normal seed at comparable s and T.'
+- id: single_trial_declared_benchmark
+  kind: psr_declared_benchmark
+  source: 'G p.23 "With one fixed trial use the declared benchmark Sharpe directly"; plan ambiguity 5'
+  inputs: {s: '1/10', T: '252', g3: '0', g4: '3', s0_declared_benchmark: '1/20'}
+  intermediates:
+  - name: s0
+    value: '1/20'
+    derivation: 'the declared benchmark Sharpe directly (the 0B equal-weight venue benchmark with
+      lagged membership, PD33, computed on the same calendar and the same frequency); no extreme-value
+      terms, no N, no PhiInv'
+  - name: z
+    value: {decimal: '0.7901759990361239', decimal_is_exact: false}
+    derivation: '(1/10 - 1/20)*sqrt(251)/sqrt(1.005) = (1/20)*15.84297951775486/1.002496882788171'
+  expected:
+    value: {decimal: '0.785287504647226', decimal_is_exact: false}
+    derivation: 'PSR(1/20) = Phi(0.7901759990361239)'
+- id: too_few_observations_boundary_defined
+  kind: psr
+  source: 'fixture boundary reading (see refusal_reasons.boundary_readings)'
+  inputs: {s: '1/10', T: '4', g3: '0', g4: '3', s0: '0'}
+  intermediates:
+  - name: z
+    value: {decimal: '0.17277368511627203', decimal_is_exact: false}
+    derivation: '(1/10)*sqrt(3)/sqrt(1.005)'
+  expected:
+    value: {decimal: '0.568585338906906', decimal_is_exact: false}
+    derivation: 'PSR(0) = Phi(0.17277368511627203); T = 4 is the first defined observation count.'
+dsr_sensitivity:
+  source: 'PD36; [G p.23] "Report DSR sensitivity using raw unique trials and a justified effective-trial
+    range"; the mutation check that the diagnostic moves with N (plan C4 acceptance)'
+  formula_inputs: {sd_trial_sharpes: '1/5', gamma: '0.5772156649'}
+  rows:
+  - N: 2
+    z1: {decimal: '0.0000000000', decimal_is_exact: false}
+    z2: {decimal: '0.9004525966', decimal_is_exact: false}
+    s0: {decimal: '0.1039510689', decimal_is_exact: false}
+    derivation: 'z1 = PhiInv(1/2) = 0 exactly; z2 = PhiInv(1 - 1/(2e)) = PhiInv(0.8160602794) = 0.9004525966;
+      s0 = (1/5)*(0.4227843351*0 + 0.5772156649*0.9004525966) = 0.1039510689'
+  - N: 10
+    z1: {decimal: '1.2815515655', decimal_is_exact: false}
+    z2: {decimal: '1.7892417646', decimal_is_exact: false}
+    s0: {decimal: '0.3149196603', decimal_is_exact: false}
+    derivation: 'z1 = PhiInv(9/10); z2 = PhiInv(1 - 1/(10e)) = PhiInv(0.9632120588); s0 = (1/5)*(0.4227843351*1.2815515655
+      + 0.5772156649*1.7892417646)'
+  - N: 100
+    z1: {decimal: '2.3263478740', decimal_is_exact: false}
+    z2: {decimal: '2.6802104450', decimal_is_exact: false}
+    s0: {decimal: '0.5061205786', decimal_is_exact: false}
+    derivation: 'the facts-table seed (digits as reported in the facts table)'
+  - N: 1000
+    z1: {decimal: '3.0902323062', decimal_is_exact: false}
+    z2: {decimal: '3.3758953911', decimal_is_exact: false}
+    s0: {decimal: '0.6510243027', decimal_is_exact: false}
+    derivation: 'z1 = PhiInv(999/1000); z2 = PhiInv(1 - 1/(1000e)); s0 = (1/5)*(0.4227843351*3.0902323062
+      + 0.5772156649*3.3758953911)'
+  note: 's0 is monotone in N (0.1040 -> 0.3149 -> 0.5061 -> 0.6510): the diagnostic is live, not
+    decorative. The headline N = unique evaluated specifications and the clustering curve are PD36
+    spec values, not fixture numbers.'
+refusals:
+- id: zero_variance_constant_series
+  kind: psr
+  inputs: {per_period_returns: '252 values, all equal (0.001)'}
+  expected: {value: null, reason: zero_variance}
+  derivation: 'sample sd = 0; s = mean/sd = 0.001/0 is undefined; [G p.23] "zero variance" refuses.'
+- id: zero_variance_family_dispersion
+  kind: dsr_reference
+  inputs: {sd_trial_sharpes: '0', N: '100'}
+  expected: {value: null, reason: zero_variance}
+  derivation: 'sd = 0 makes the selection-adjusted reference collapse to s0 = 0 for every N; the
+    family has no trial-Sharpe dispersion to adjust for and the reference is undefined as a selection
+    adjustment.'
+- id: too_few_observations_T1
+  kind: psr
+  inputs: {s: '1/10', T: '1', g3: '0', g4: '3', s0: '0'}
+  expected: {value: null, reason: too_few_observations}
+  derivation: 'sqrt(T - 1) = sqrt(0) = 0 forces PSR = Phi(0) = 1/2 for every s: a constant, not a
+    probability of skill.'
+- id: too_few_observations_T3
+  kind: psr
+  inputs: {s: '1/10', T: '3', g3: '0', g4: '3', s0: '0'}
+  expected: {value: null, reason: too_few_observations}
+  derivation: 'T = 3 < 4: no kurtosis g4 is estimable from 3 observations (reading; T = 4 is the
+    first defined row).'
+- id: unstable_moments_impossible_kurtosis
+  kind: psr
+  inputs: {s: '1/2', T: '252', g3: '0', g4: '1/2', s0: '0'}
+  expected: {value: null, reason: unstable_moments}
+  derivation: 'ordinary kurtosis satisfies g4 = m4/m2^2 >= 1 for every finite-variance distribution
+    (Cauchy-Schwarz); g4 = 1/2 is impossible, so no distribution generated the moments.'
+- id: invalid_denominator_negative
+  kind: psr
+  inputs: {s: '1/2', T: '252', g3: '4', g4: '3', s0: '0'}
+  expected: {value: null, reason: invalid_denominator}
+  derivation: 'D = 1 - 4*(1/2) + (3-1)*(1/2)*(1/2)/4 = 1 - 2 + 1/8 = -7/8 < 0; the square root of
+    a negative number is undefined.'
+- id: invalid_denominator_zero
+  kind: psr
+  inputs: {s: '1', T: '252', g3: '3/2', g4: '3', s0: '0'}
+  expected: {value: null, reason: invalid_denominator}
+  derivation: 'D = 1 - (3/2)*1 + (3-1)*1*1/4 = 1 - 1.5 + 0.5 = 0; division by sqrt(0) is undefined.'
+- id: dsr_requires_n_gt_1
+  kind: dsr_reference
+  inputs: {sd_trial_sharpes: '1/5', N: '1'}
+  expected: {value: null, reason: dsr_requires_n_gt_1}
+  derivation: '[G p.23] states N > 1; with one fixed trial the declared-benchmark variant is used
+    instead (case single_trial_declared_benchmark). PhiInv(1 - 1/1) = PhiInv(0) is also undefined.'
+- id: dsr_requires_n_gt_1_N0
+  kind: dsr_reference
+  inputs: {sd_trial_sharpes: '1/5', N: '0'}
+  expected: {value: null, reason: dsr_requires_n_gt_1}
+  derivation: 'N = 0 is not a trial family; 1 - 1/N is undefined.'
+- id: missing_input
+  kind: psr
+  inputs: {per_period_returns: null}
+  expected: {value: null, reason: missing_input}
+  derivation: '[G p.23] "A missing result must not become a passing probability": with no return
+    series no Sharpe exists; the value is null with a reason, never 0 and never a pass.'

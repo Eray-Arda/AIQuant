@@ -1,0 +1,223 @@
+schema_version: 1
+fixture: c4/04_bootstrap
+guide_refs:
+- G p.20
+- G p.23
+plan_refs:
+- docs/plan_phase0c.md section 6 C4 (block bootstrap, two distinct functions)
+- docs/plan_phase0c.md section 6.0 row S4
+- PD37
+spec_refs:
+- specs/search_spec.yaml bootstrap (block_lengths_days, diagnostic_repetitions, finalist_repetitions,
+  hypothesis_test_operation, confidence_interval_operation, seed_logged, mc_standard_error_printed,
+  resampled_paths_are_not_new_years, synchronized_calendar_blocks)
+description: 'Moving-block bootstrap on synchronized calendar blocks of a daily-return matrix: an
+  exactly enumerable tiny case (n = 13, L = 7, every one of the 49 resamples listed) pinning the
+  null-centered p-value operation and the observed-process percentile CI, the synchronized 2-series
+  mechanics on a second tiny matrix, and the Monte-Carlo standard error.'
+frozen_parameters:
+  block_lengths_days: [7, 14, 30]
+  diagnostic_repetitions: '1000'
+  finalist_repetitions: '10000'
+  seed_logged: true
+  method: 'moving-block (G p.20 allows a stationary or moving-block bootstrap; PD37 pins moving-block)'
+  synchronized_calendar_blocks: true
+  longer_lived_signals_note: 'G p.20: "Longer-lived signals may need longer blocks"; PD37: the nearest
+    block length above the candidate''s holding horizon when it exceeds 30 days.'
+  two_operations: 'G p.20: "For hypothesis testing, impose the null by centering the relevant differential-return
+    process before resampling; for a confidence interval, bootstrap the observed process with the
+    chosen interval method. Those are different operations."'
+algorithm_semantics:
+  authority: 'the fixture author''s reading of [G p.20] and PD37; C4''s bootstrap is a DIFFERENT
+    procedure from the WP12 monthly reconciliation bootstrap (D118) and pins its own semantics here.'
+  moving_block: 'K = n - L + 1 possible block start positions (0-based); each resample draws ceil(n/L)
+    blocks, one randrange(K) call per block; the drawn blocks are concatenated in draw order and
+    truncated to n rows.'
+  synchronization: 'for a daily-return matrix (columns = strategies), ONE block-start sequence is
+    drawn per resample and applied to EVERY column; each column''s statistic is computed on the
+    same resampled rows, so contemporaneous cross-strategy dependence is preserved.'
+  rng: 'stdlib random.Random(seed); draws in resample order (b = 1..B) then block order; the seed
+    is logged per campaign (PD37). Any engine with different RNG semantics must reproduce the recorded
+    outputs, not merely its own.'
+  statistic_tiny_case: 'the mean of the resampled series'
+  hypothesis_test:
+    steps:
+    - 'center the differential-return process FIRST: z = x - mean(x) (subtract the sample mean)'
+    - 'resample z with the moving-block scheme above'
+    - 'p = (1 + count(resampled mean >= observed mean)) / (B + 1)'
+    reading_note: 'the add-one estimator is chosen so a finite B can never report p = 0; [G] does
+      not fix the estimator (reading, needs ratification). The counts are stored, so the plain-frequency
+      alternative p = count/B can be recomputed (mutation reference below).'
+  confidence_interval:
+    steps:
+    - 'resample the OBSERVED process (no centering)'
+    - 'percentile method: ascending list of the valid resampled statistics; lower = index floor(q_low
+      * n_valid), upper = index floor(q_high * n_valid), 0-based'
+    level: '0.95'
+    q_low: '0.025'
+    q_high: '0.975'
+    degenerate: 'a resample whose statistic is undefined is excluded and counted; the quantile indexes
+      use the valid count (no degenerate resample occurs in this fixture)'
+    method_recording: 'percentile recorded; BCa not used at 1,000 reps (PD37)'
+enumerated_case:
+  id: tiny_13_day
+  calendar: '13 consecutive daily rows (r0..r12), one decision per day'
+  block_length: '7'
+  K: '13 - 7 + 1 = 7 block start positions'
+  blocks_per_resample: 'ceil(13/7) = 2'
+  resamples: 'K^2 = 49 (each start pair (s1, s2), resample = rows s1..s1+6 then s2..s2+6, truncated
+    to 13 rows)'
+  series:
+    name: 'X (differential-return series of one primary candidate, units arbitrary and stated: the
+      arithmetic is unit-free)'
+    values: ['3', '3', '3', '3', '3', '3', '3', '0', '0', '0', '0', '0', '0']
+    observed_mean: '21/13'
+    observed_mean_derivation: 'sum = 7*3 = 21; mean = 21/13 = 1.615384615...'
+  block_sums:
+    derivation: 'block starting at s has sum X[s] + ... + X[s+6]'
+    values: {s0: '21', s1: '18', s2: '15', s3: '12', s4: '9', s5: '6', s6: '3'}
+  truncated_second_block_sums:
+    derivation: 'the second block is truncated to 6 rows (total 13): sum of X[s2] ... X[s2+5]'
+    values: {s0: '18', s1: '15', s2: '12', s3: '9', s4: '6', s5: '6', s6: '3'}
+  resample_mean_multiplicity_table:
+    derivation: 'resample mean = (block sum at s1 + truncated second-block sum at s2) / 13; the table
+      lists the 49 resamples by distinct value'
+    rows:
+    - {value: '6/13', count: '1', starts: ['(6, 6)'], example: '(3+3)/13'}
+    - {value: '9/13', count: '2', starts: ['(5, 6)', '(6, 5)'], example: '(3+6)/13'}
+    - {value: '12/13', count: '3', starts: ['(4, 6)', '(5, 5)', '(6, 4)'], example: '(3+9)/13'}
+    - {value: '15/13', count: '4', starts: ['(3, 6)', '(4, 5)', '(5, 4)', '(6, 3)'], example: '(3+12)/13'}
+    - {value: '18/13', count: '5', starts: ['(2, 6)', '(3, 5)', '(4, 4)', '(5, 3)', '(6, 2)'], example: '(3+15)/13'}
+    - {value: '21/13', count: '7', starts: ['(1, 6)', '(2, 5)', '(3, 4)', '(4, 3)', '(5, 2)', '(6, 0)', '(6, 1)'], example: '(6+15)/13'}
+    - {value: '24/13', count: '7', starts: ['(0, 6)', '(1, 5)', '(2, 4)', '(3, 3)', '(4, 2)', '(5, 0)', '(5, 1)'], example: '(9+15)/13'}
+    - {value: '27/13', count: '6', starts: ['(0, 5)', '(1, 4)', '(2, 3)', '(3, 2)', '(4, 0)', '(4, 1)'], example: '(12+15)/13'}
+    - {value: '30/13', count: '5', starts: ['(0, 4)', '(1, 3)', '(2, 2)', '(3, 0)', '(3, 1)'], example: '(15+15)/13'}
+    - {value: '33/13', count: '4', starts: ['(0, 3)', '(1, 2)', '(2, 0)', '(2, 1)'], example: '(15+18)/13'}
+    - {value: '36/13', count: '3', starts: ['(0, 2)', '(1, 0)', '(1, 1)'], example: '(18+18)/13'}
+    - {value: '3', count: '2', starts: ['(0, 0)', '(0, 1)'], example: '(21+18)/13 = 39/13'}
+    exact_total: '1+2+3+4+5+7+7+6+5+4+3+2 = 49'
+    note: 'verify_oracle.py recomputes the full 49-row enumeration from X and the block rule; the
+      starts lists are the fixture''s own recorded enumeration.'
+  distribution:
+    expectation: '165/91'
+    expectation_derivation: 'sum of value*count = (6*1 + 9*2 + 12*3 + 15*4 + 18*5 + 21*7 + 24*7
+      + 27*6 + 30*5 + 33*4 + 36*3 + 39*2)/13 = (6+18+36+60+90+147+168+162+150+132+108+78)/13 = 1155/13;
+      E = (1155/13)/49 = 1155/637 = 165/91'
+    variance: '3204/8281'
+    variance_derivation: 'var = sum count*(value - 165/91)^2 / 49; value - E for each row times its
+      count, summed = 3204*49/8281/49 = 3204/8281'
+    sd: {decimal: '0.6220207339817541', decimal_is_exact: false}
+    sd_exact_square: '3204/8281'
+  hypothesis_test_case:
+    operation: hypothesis_test
+    centered_series: 'z = X - 21/13: seven rows 18/13 and six rows -21/13'
+    centered_block_sums: {s0: '126/13', s1: '87/13', s2: '48/13', s3: '9/13', s4: '-30/13', s5: '-69/13', s6: '-108/13'}
+    centered_truncated_sums: {s0: '108/13', s1: '69/13', s2: '30/13', s3: '-9/13', s4: '-48/13', s5: '-87/13', s6: '-87/13'}
+    max_resample_mean: '18/13'
+    max_derivation: 'max block sum 126/13 (s1 = 0) + max truncated sum 108/13 (s2 = 0) = 234/13;
+      /13 = 18/13 = 1.384615384615385 < observed mean 21/13'
+    count_ge_observed: '0'
+    p_value: '1/50'
+    p_value_decimal: '0.02'
+    p_value_derivation: '(1 + 0)/(49 + 1) = 1/50; every one of the 49 centered resample means is
+      <= 18/13 < 21/13'
+    mutation_reference:
+      rule: 'plain frequency p = count/B = 0/49 = 0'
+      note: 'mutation reference only: the frozen reading is the add-one estimator; the plain frequency
+        would report p = 0 from 49 resamples.'
+    dependence_awareness: 'the resampled means are spread by the block structure; the observed series
+      has lag-1 autocorrelation 419/546 (see 06_primary_test.yaml), which an iid resample would ignore'
+  confidence_interval_case:
+    operation: confidence_interval
+    sorted_values_note: 'the 49 resample means above, sorted ascending'
+    lower_index: 'floor(0.025 * 49) = floor(1.225) = 1'
+    upper_index: 'floor(0.975 * 49) = floor(47.775) = 47'
+    lower: '9/13'
+    upper: '3'
+    lower_decimal: '0.6923076923076923'
+    upper_decimal: '3.0'
+    derivation: '0-based ascending list: index 1 = 9/13; index 47 = 39/13 = 3; interval contains
+      the observed mean 21/13 = 1.615384615'
+    analytic_reference:
+      sample_sd: {decimal: '1.5566235649883124', decimal_is_exact: false}
+      sample_sd_exact_square: '63/26'
+      sample_sd_derivation: 'sum (x - 21/13)^2 = 7*(18/13)^2 + 6*(21/13)^2 = (2268 + 2646)/169 = 4914/169;
+        sample variance (n-1 = 12) = 4914/2028 = 819/338 = 63/26; sd = sqrt(63/26)'
+      clt_interval: ['0.7691944063757394', '2.4615748243934914']
+      clt_derivation: 'iid reference: 21/13 +/- 1.96 * sqrt(63/26) / sqrt(13); 1.96 = 49/25;
+        half width = 1.96 * 1.5566235649883124 / 3.6055512754639893 = 0.846190209008876'
+      acceptance_band:
+        rule: 'the block-bootstrap percentile CI must contain the iid CLT interval and have width
+          at most 3x the CLT width (positive dependence must widen, never narrow, the interval)'
+        block_ci_width: '30/13'
+        block_ci_width_derivation: 'upper - lower = 39/13 - 9/13 = 30/13 = 2.30769230769231'
+        clt_width: '1.692380418017752'
+        ratio: '1.363577764859308'
+        verdict: 'contains the CLT interval: yes; ratio <= 3: yes'
+mc_standard_error:
+  formula: 'mc_se = sqrt(p * (1 - p) / B)'
+  source: 'G p.20: "At p = 0.01 and 10,000 independent bootstrap draws, Monte Carlo standard error
+    is about 0.001. This quantifies simulation error, not errors in the bootstrap model."'
+  rows:
+  - {p: '1/100', B: '10000', mc_se: {decimal: '0.0009949874', decimal_is_exact: false}, derivation: 'sqrt(0.01*0.99/10000) = sqrt(0.0099/10000) = 0.000994987... = about 0.001'}
+  - {p: '1/100', B: '1000', mc_se: {decimal: '0.0031464265', decimal_is_exact: false}, derivation: 'sqrt(0.0099/1000) = 0.003146426...'}
+  - {p: '1/20', B: '1000', mc_se: {decimal: '0.0068920244', decimal_is_exact: false}, derivation: 'sqrt(0.05*0.95/1000) = 0.006892024...'}
+  printed_with_every_p_value: true
+synchronized_matrix_case:
+  calendar: '6 consecutive daily rows (r0..r5)'
+  block_length: '3'
+  K: '6 - 3 + 1 = 4'
+  blocks_per_resample: 'ceil(6/3) = 2'
+  resamples: '4^2 = 16 start pairs'
+  columns:
+    A: ['1', '2', '3', '4', '5', '6']
+    B: ['10', '20', '30', '40', '50', '60']
+    note: 'B = 10*A here so every hand-check is a scalar multiple; the mechanics, not the values,
+      are the subject'
+  block_table:
+    derivation: 'block start s contains rows s, s+1, s+2'
+    rows:
+    - {start: '0', rows: [r0, r1, r2]}
+    - {start: '1', rows: [r1, r2, r3]}
+    - {start: '2', rows: [r2, r3, r4]}
+    - {start: '3', rows: [r3, r4, r5]}
+  resample_table:
+    statistic: 'per-column mean of the resampled 6 rows'
+    rows:
+    - {starts: [0, 0], rows: [r0, r1, r2, r0, r1, r2], mean_A: '2', mean_B: '20'}
+    - {starts: [0, 1], rows: [r0, r1, r2, r1, r2, r3], mean_A: '5/2', mean_B: '25'}
+    - {starts: [0, 2], rows: [r0, r1, r2, r2, r3, r4], mean_A: '3', mean_B: '30'}
+    - {starts: [0, 3], rows: [r0, r1, r2, r3, r4, r5], mean_A: '7/2', mean_B: '35'}
+    - {starts: [1, 0], rows: [r1, r2, r3, r0, r1, r2], mean_A: '5/2', mean_B: '25'}
+    - {starts: [1, 1], rows: [r1, r2, r3, r1, r2, r3], mean_A: '3', mean_B: '30'}
+    - {starts: [1, 2], rows: [r1, r2, r3, r2, r3, r4], mean_A: '7/2', mean_B: '35'}
+    - {starts: [1, 3], rows: [r1, r2, r3, r3, r4, r5], mean_A: '4', mean_B: '40'}
+    - {starts: [2, 0], rows: [r2, r3, r4, r0, r1, r2], mean_A: '3', mean_B: '30'}
+    - {starts: [2, 1], rows: [r2, r3, r4, r1, r2, r3], mean_A: '7/2', mean_B: '35'}
+    - {starts: [2, 2], rows: [r2, r3, r4, r2, r3, r4], mean_A: '4', mean_B: '40'}
+    - {starts: [2, 3], rows: [r2, r3, r4, r3, r4, r5], mean_A: '9/2', mean_B: '45'}
+    - {starts: [3, 0], rows: [r3, r4, r5, r0, r1, r2], mean_A: '7/2', mean_B: '35'}
+    - {starts: [3, 1], rows: [r3, r4, r5, r1, r2, r3], mean_A: '4', mean_B: '40'}
+    - {starts: [3, 2], rows: [r3, r4, r5, r2, r3, r4], mean_A: '9/2', mean_B: '45'}
+    - {starts: [3, 3], rows: [r3, r4, r5, r3, r4, r5], mean_A: '5', mean_B: '50'}
+    worked_derivation:
+    - 'starts (2, 3): rows r2, r3, r4, r3, r4, r5; A values 3, 4, 5, 4, 5, 6 -> sum 27 -> mean
+      27/6 = 9/2'
+    - 'rows are IDENTICAL for both columns in every resample: one block-start draw sequence per
+      resample, applied to every column (synchronization), which is what preserves contemporaneous
+      cross-strategy dependence'
+documentation_notes:
+- 'Never treat many resampled paths as many new years of economic history (G p.20).'
+- 'The two operations are different: hypothesis tests center the differential process first; confidence
+  intervals resample the observed process (G p.20; plan C4 requires them separately tested).'
+- 'The seed is logged per campaign (PD37), so two runs on identical inputs reproduce identical p-values
+  and interval endpoints.'
+ambiguity_notes:
+- id: longer_block_length_grid
+  note: 'PD37: "block lengths 7/14/30 days, and the nearest length above the candidate''s holding
+    horizon when it exceeds 30 days" does not name the grid from which "nearest above" is taken
+    for horizons > 30 days. No value is invented here; recorded as a spec ambiguity (needs ratification
+    before any >30-day-horizon campaign).'
+- id: p_value_estimator
+  note: 'the add-one estimator p = (1 + count)/(B + 1) is the fixture reading; count/B is stored
+    as the mutation reference.'
