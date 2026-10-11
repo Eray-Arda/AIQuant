@@ -1115,6 +1115,7 @@ def load_real_inputs(
     raw_root: Path | str,
     spot_exchange_info: Path | str | None = None,
     spot_klines_manifest: Path | str | None = None,
+    universe_report: Path | str | None = None,
 ) -> RealData:
     """Build the real-data inputs and the PD27 medians from the PB1 archive and the PB2 universe.
 
@@ -1149,6 +1150,24 @@ def load_real_inputs(
     keep = {instrument_id for ids in eligibility.values() for instrument_id in ids} | set(
         CARRY_ARMS
     )
+    # D129(c)/D110: the PB2 ledger RETAINS delisted instruments through its archive-derived
+    # metadata tier while the live UM snapshot no longer carries them; the baselines rank and
+    # trade the PB2 universe (R-1), so a needed symbol the snapshot lacks takes its declared
+    # lot step and minimum notional from the committed universe report. A symbol in neither tier
+    # still refuses, typed and named.
+    needed = {instrument_id for ids in eligibility.values() for instrument_id in ids}
+    have = {row.instrument_id for row in terms}
+    absent = sorted(needed - have)
+    if absent:
+        derived = _derived_terms(universe_report, absent) if universe_report is not None else []
+        terms = list(terms) + list(derived)
+        still = sorted(set(absent) - {row.instrument_id for row in derived})
+        if still:
+            raise InputError(
+                f"no instrument terms for {still}: neither the exchangeInfo snapshot nor the "
+                "committed PB2 universe report carries them, and a venue number is never invented "
+                "(R-1, D129(c))"
+            )
     klines = _manifest_entries(klines_manifest, feeds=("um_klines",))
     # the spot tape: the PB1 acquisition writes ONE manifest PER FEED DIRECTORY (klines, funding,
     # mark, spot), so the real deployment passes it separately; a manifest that carries the
@@ -1464,6 +1483,35 @@ def _spot_terms_from_exchange_info(path: Path | str) -> list[InstrumentTerms]:
     return out
 
 
+def _derived_terms(path: Path | str, absent: Sequence[str]) -> list[InstrumentTerms]:
+    """The archive-derived metadata tier of the committed PB2 universe report (D129(c), D110).
+
+    The report publishes, per instrument, the ``lot_step`` and ``min_notional`` PB2 derived from
+    the archive when the live venue snapshot no longer carries the symbol (a delisted instrument
+    the ledger retains). Only the symbols the run needs are read.
+    """
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    rows = payload.get("instruments")
+    if not isinstance(rows, list):
+        raise InputError(f"{path}: the PB2 universe report has no instruments list")
+    wanted = set(absent)
+    out: list[InstrumentTerms] = []
+    for row in rows:
+        if not isinstance(row, Mapping) or str(row.get("instrument_id")) not in wanted:
+            continue
+        instrument_id = str(row["instrument_id"])
+        out.append(
+            InstrumentTerms(
+                instrument_id=instrument_id,
+                symbol=instrument_id.split(":")[-1],
+                lot_step=Fraction(str(row["lot_step"])),
+                min_notional_usd=Fraction(str(row["min_notional"])),
+                funding_interval_hours=None,
+            )
+        )
+    return out
+
+
 def _spot_instrument_id(symbol: str) -> str:
     """The spot leg's instrument id ([G p.16]; the fixture/pb3 convention ``..._SPOT``)."""
     return f"binance_spot:{symbol}_SPOT"
@@ -1582,6 +1630,13 @@ def _load_extra_eligibility(path: Path | str | None) -> Mapping[date, Sequence[s
 
 def main(argv: Sequence[str] | None = None) -> int:
     """``make crypto-baselines``: the baselines, the benchmark and the report."""
+    # D129's production radicals keep the algebra closed in exact rationals, so a real report
+    # publishes fractions whose terms run past CPython's 4300-digit integer->str guard (that guard
+    # protects against untrusted input; these values are computed, never parsed). Raise the bound
+    # for the run rather than rounding a published value: the declared-precision reading is a
+    # controller matter, and the fixture path's small exact values are untouched either way.
+    if hasattr(sys, "set_int_max_str_digits"):
+        sys.set_int_max_str_digits(max(sys.get_int_max_str_digits(), 200_000))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--spec", type=Path, default=DEFAULT_SPEC_PATH)
     parser.add_argument("--fixture", default=None, help="'pb5' replays the pb5 fixture world")
@@ -1596,6 +1651,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--funding-manifest", type=Path, default=None)
     parser.add_argument("--mark-manifest", type=Path, default=None)
     parser.add_argument("--exchange-info", type=Path, default=None)
+    parser.add_argument(
+        "--universe-report",
+        type=Path,
+        default=Path("reports/pb2/universe.json"),
+        help=(
+            "the committed PB2 universe report: the archive-derived metadata tier for delisted "
+            "instruments the PB2 ledger retains while the live snapshot does not (D110, D129(c))"
+        ),
+    )
     parser.add_argument(
         "--spot-klines-manifest",
         type=Path,
@@ -1669,6 +1733,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raw_root=args.raw_root,
             spot_exchange_info=args.spot_exchange_info,
             spot_klines_manifest=args.spot_klines_manifest,
+            universe_report=args.universe_report,
         )
         data_snapshots: dict[str, Any] = {
             # the streaming loader's own bound: the row counts it materialised (a regression to a

@@ -31,7 +31,7 @@ import yaml
 
 from aiquant.crypto.ledger.errors import InputError
 from aiquant.crypto.ledger.inputs import HOUR, LedgerParameters, floor_to_hour, format_instant
-from aiquant.crypto.ledger.radical import Radical
+from aiquant.crypto.ledger.radical import Radical, square_root_reading
 from aiquant.crypto.spec import DEFAULT_SPEC_PATH, CryptoSpec
 from aiquant.storage.reasons import MissingReason
 
@@ -128,10 +128,12 @@ class TargetPrecision:
                 f"an irrational weight's quantity sizing is evaluated at {EXACT_SIZING_DIGITS} "
                 "significant decimal digits (the fixture path, D113(b))"
             )
+        # the production record also states the radical selection (radical.square_root_reading,
+        # D129): a real archive's variances are beyond exact factorisation, a fixture's are not
         return (
             f"exact arithmetic where the algebra permits, rounded to {self.significant_digits} "
             "significant decimal digits before quantity sizing (declared engineering precision, "
-            "D113(b))"
+            f"D113(b)); {square_root_reading()}"
         )
 
     def quantize(self, value: Fraction | Radical) -> Fraction:
