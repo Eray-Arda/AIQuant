@@ -29,6 +29,8 @@ oracles:
 	cd tests/fixtures/hand/pb5 && sha256sum -c --quiet MANIFEST.sha256
 	cd tests/fixtures/hand/wp12 && sha256sum -c --quiet MANIFEST.sha256
 	uv run python tests/fixtures/hand/wp3/verify_derivations.py
+	cd tests/fixtures/hand/wp3_u23 && sha256sum -c --quiet MANIFEST.sha256
+	uv run python tests/fixtures/hand/wp3_u23/verify_oracle.py
 	uv run python tests/fixtures/hand/wp7/verify_oracle.py
 	uv run python tests/fixtures/hand/wp9/verify_oracle.py
 	uv run python tests/fixtures/hand/wp10/verify_oracle.py
