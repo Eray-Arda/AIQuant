@@ -976,15 +976,12 @@ def _cross_check(scenario: Scenario) -> None:
                 "accepts only raw prices (C02)",
                 f"inputs.assets[{asset.id}]",
             )
-    split_keys = {(s.asset, s.effective_date) for s in scenario.splits}
-    for dividend in scenario.dividends:
-        if (dividend.asset, dividend.ex_date) in split_keys:
-            raise _unsupported(
-                UnsupportedCode.U5_SPLIT_AND_DIVIDEND_SAME_DAY,
-                f"{dividend.asset} has a split and a dividend on {dividend.ex_date}: whether the "
-                "dividend is per pre- or post-split share is unspecified",
-                "inputs.dividends",
-            )
+    # U5 (same-day split and dividend) is resolved by controller decision D112 and implemented by
+    # both engines: the split applies FIRST and the dividend is paid on the post-split count at
+    # the vendor's post-split amount (fixture 19, conventions v1.4). The other U5 limbs (pay-date,
+    # withholding, stock, special and in-kind dividends, spin-offs) remain key-level rejections
+    # under ``U5_DIVIDEND_VARIANT``, and reverse or fractional split ratios under
+    # ``U9_REVERSE_OR_FRACTIONAL_SPLIT``.
     if scenario.segmented:
         _check_segments(scenario)
     else:

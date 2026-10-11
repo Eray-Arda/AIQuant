@@ -15,7 +15,8 @@ strings. The simulator reads only the validated :class:`~aiquant.engine.scenario
 
 Processing order inside one listed session (C01):
 
-1. corporate actions: splits, then dividends, then terminal events;
+1. corporate actions: splits, then dividends (D112: a same-day dividend is paid on the
+   post-split count), then terminal events;
 2. execution, if the session is the next listed one after a decision date (v1.3: or the retry of
    an unfilled flat exit, C28);
 3. close: marks, borrow, equity, period return, ledger identity.
@@ -388,7 +389,13 @@ class _Simulation(Generic[N]):
     # ------------------------------------------------------------------ step 1: corporate actions
 
     def _corporate_actions(self, session: Session) -> None:
-        """C01 step 1: splits, then dividends, then terminal events, each in input order."""
+        """C01 step 1: splits, then dividends, then terminal events, each in input order.
+
+        The split-first order is load-bearing for a same-day split and dividend (U5, resolved by
+        controller decision D112, conventions v1.4): the split restates the share count and the
+        valuation price, and the dividend then pays per POST-SPLIT share on the post-split count at
+        the vendor's post-split amount (D45, D56; fixture 19).
+        """
         for split in self.sc.splits:
             if split.effective_date == session.date:
                 self._apply_split(session.date, split)
@@ -433,7 +440,11 @@ class _Simulation(Generic[N]):
         )
 
     def _apply_dividend(self, day: str, dividend: Dividend) -> None:
-        """C07: ex-date credit on the shares held at the previous close; shorts pay."""
+        """C07: ex-date credit on the shares held at the previous close; shorts pay.
+
+        On a same-day split the shares read here are already post-split (splits run first, D112),
+        so the dividend is paid per post-split share on the post-split count.
+        """
         asset = dividend.asset
         amount = self._n(dividend.amount_per_share)
         entitled = self.shares[asset]

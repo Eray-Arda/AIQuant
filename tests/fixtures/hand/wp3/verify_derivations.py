@@ -18,6 +18,11 @@ For every fixture file this checks, with exact fractions.Fraction arithmetic:
      holds a short position and `inputs.borrow_data_provenance` is absent/null (C17);
   7. TERMINATED_WITHOUT_EVENT rejections (C23): the stated trigger is a held or targeted asset
      with a terminated quote and no terminal_events entry with effective_date <= that session.
+  8. U5 same-day split and dividend (fixture 19, controller decision D112): the split applies FIRST,
+     the dividend is paid per POST-SPLIT share on the post-split count, and the event-day and
+     holding-period total returns are re-derived from the inputs on the post-split adjusted basis
+     and cross-checked against the fixture's own check blocks (`split_dividend_same_day_checks`,
+     `holding_period_across_event_check`). Triggered by the input pattern itself.
 Exit status 0 only if every check of every file passes.
 """
 
@@ -358,6 +363,8 @@ def verify_ok_doc(doc, counter):
                     f"{path}: adjusted price != price / ratio",
                 )
                 shares[a] = val(ev["shares_after"])
+                # U5/D112: the split restates the prior-close count on the post-split basis, so a
+                # same-day dividend is entitled on the POST-SPLIT count (fixture 19, D112).
                 start_shares[a] = shares[a]
                 valpx[a] = val(ev["valuation_price_after"])
                 check(val(ev["cash"]) == cash, f"{path}: cash changed by split")
@@ -1602,6 +1609,161 @@ def verify_file(path):  # re-bound again: D72 documents (execution_kind) get the
     ):
         return verify_unfilled_exit_doc(doc, path)
     return _verify_file_v13(path)
+
+
+# ================================= U5 additions (same-day split and dividend; decision D112)
+# New code only (appended; no existing check changes). Fixture 19 resolves U5: the split applies
+# FIRST (share count x F, price / F) and the same-day dividend, which the vendor stores on the
+# split-adjusted (post-split) basis (D45, D56), is paid per POST-SPLIT share on the post-split
+# count. The v1 structural checks already derive that entitlement, because the split branch
+# restates the prior-close count in `start_shares` when it applies the split; the functions below
+# re-derive every number of such a day independently FROM THE INPUTS (prior close, ratio, amount
+# per share, event-day close) and cross-check the fixture's own check blocks:
+#   `split_dividend_same_day_checks` on the event-day close and one `holding_period_across_event_check`
+# (the academic (P_end + sum D)/P_start - 1 over the period that spans the event, both bases).
+# Trigger: at least one (asset, date) carrying BOTH a split and a dividend; no version key needed.
+
+
+def u5_same_day_pairs(ins):
+    """(asset, date) pairs that carry BOTH a split and a dividend."""
+    div_keys = {(d["asset"], d["ex_date"]) for d in ins["dividends"]}
+    split_keys = {(s["asset"], s["effective_date"]) for s in ins["splits"]}
+    return sorted(div_keys & split_keys)
+
+
+def _derivation_texts(obj):
+    if isinstance(obj, dict):
+        if "value" in obj and "derivation" in obj:
+            yield obj["derivation"]
+            return
+        for v in obj.values():
+            yield from _derivation_texts(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _derivation_texts(v)
+
+
+def verify_u5_same_day(doc):
+    """D112: independent re-derivation of a same-day split+dividend day (fixture 19)."""
+    ins, exp = doc["inputs"], doc["expected"]
+    pairs = u5_same_day_pairs(ins)
+    check(pairs != [], "a U5 document needs a same-day split and dividend pair")
+    sdates = [s["date"] for s in ins["sessions"]]
+    quotes = {s["date"]: s["quotes"] for s in ins["sessions"]}
+    ratio_of = {
+        (s["asset"], s["effective_date"]): s["ratio_new_shares_per_old"] for s in ins["splits"]
+    }
+    amount_of = {(d["asset"], d["ex_date"]): d["amount_per_share"] for d in ins["dividends"]}
+    events = exp["events"]
+    closes = {e["session"]: e for e in events if e["type"] == "close"}
+    for a, d in pairs:
+        r, div = ratio_of[(a, d)], amount_of[(a, d)]
+        i = sdates.index(d)
+        check(i > 0, f"{a} {d}: a split+dividend day needs a prior listed session")
+        p_pre = quotes[sdates[i - 1]][a]["close"]
+        c_end = quotes[d][a]["close"]
+        check(p_pre is not None and c_end is not None, f"{a} {d}: prior and event-day close exist")
+        adj_start = p_pre / r  # D112: the prior close restated on the post-split basis
+        tr_adjusted = (c_end + div) / adj_start - 1  # day formula, post-split basis
+        tr_pre_units = (r * c_end + r * div) / p_pre - 1  # same return in pre-split units
+        check(
+            tr_adjusted == tr_pre_units,
+            f"{a} {d}: the post-split basis and the pre-split units must give the same return",
+        )
+        session_events = [e for e in events if e.get("session") == d]
+        split_ev = [e for e in session_events if e.get("subtype") == "split" and e.get("asset") == a]
+        div_ev = [
+            e for e in session_events if e.get("subtype") == "dividend" and e.get("asset") == a
+        ]
+        check(
+            len(split_ev) == 1 and len(div_ev) == 1,
+            f"{a} {d}: exactly one split event and one dividend event",
+        )
+        check(
+            session_events.index(split_ev[0]) < session_events.index(div_ev[0]),
+            f"{a} {d}: the split must apply FIRST (D112)",
+        )
+        sp, dv = split_ev[0], div_ev[0]
+        check(
+            val(sp["valuation_price_after"]) == adj_start,
+            f"{a} {d}: the split reference price is the prior close / F",
+        )
+        n_pre = val(sp["shares_before"])
+        check(val(sp["shares_after"]) == n_pre * r, f"{a} {d}: share count x F")
+        n_post = val(dv["entitled_shares"])
+        check(n_post == n_pre * r, f"{a} {d}: the dividend is entitled on the POST-SPLIT count")
+        check(val(dv["cash_flow"]) == n_post * div, f"{a} {d}: cash flow = post-split count x D")
+        # the fixture's own re-derivation of the day, cross-checked against the recomputed values
+        blocks = {b["asset"]: b for b in closes[d].get("split_dividend_same_day_checks", [])}
+        check(a in blocks, f"{a} {d}: the event-day close must carry the D112 check block")
+        b = blocks[a]
+        check(b["ratio_new_shares_per_old"] == r, f"{a} {d}: ratio echo")
+        check(b["prior_close_pre_split"] == p_pre, f"{a} {d}: prior close echo")
+        check(b["ex_date_close_post_split"] == c_end, f"{a} {d}: event-day close echo")
+        check(b["dividend_per_share_post_split"] == div, f"{a} {d}: amount per share echo")
+        check(val(b["prior_close_post_split"]) == adj_start, f"{a} {d}: post-split prior close")
+        check(val(b["entitled_shares_post_split"]) == n_post, f"{a} {d}: post-split entitlement")
+        check(val(b["dividend_cash"]) == n_post * div, f"{a} {d}: dividend cash")
+        check(
+            val(b["day_total_return_adjusted_basis"]) == tr_adjusted,
+            f"{a} {d}: day total return on the post-split adjusted basis",
+        )
+        check(
+            val(b["day_total_return_pre_split_units"]) == tr_pre_units,
+            f"{a} {d}: the same day total return in pre-split units",
+        )
+        check(b["formulas_agree"] is True, f"{a} {d}: the two ways must agree")
+    # the academic holding-period formula over the period that spans the event, recomputed from the
+    # inputs for every declared asset: start price restated by every split in the period, dividends
+    # ex in the period summed on the post-split basis (D56, D112)
+    holders = [e for e in events if "holding_period_across_event_check" in e]
+    check(len(holders) == 1, "exactly one holding_period_across_event_check block")
+    hp = holders[0]["holding_period_across_event_check"]
+    s0, s1 = hp["start_session"], hp["end_session"]
+    check(
+        s0 in sdates and s1 in sdates and sdates.index(s0) < sdates.index(s1),
+        "the declared holding period must be an ordered pair of listed sessions",
+    )
+    spans_a_split = False
+    for a, node in hp["returns"].items():
+        p0, p1 = quotes[s0][a]["close"], quotes[s1][a]["close"]
+        check(p0 is not None and p1 is not None, f"{a}: holding-period closes exist")
+        factor = Fraction(1)
+        for s in ins["splits"]:
+            if s["asset"] == a and s0 < s["effective_date"] <= s1:
+                factor *= s["ratio_new_shares_per_old"]
+        divsum = sum(
+            (
+                d["amount_per_share"]
+                for d in ins["dividends"]
+                if d["asset"] == a and s0 < d["ex_date"] <= s1
+            ),
+            ZERO,
+        )
+        want = (p1 + divsum) / (p0 / factor) - 1
+        check(
+            val(node) == want,
+            f"{a}: holding-period return (P_end + sum D)/P_start - 1 on the adjusted basis "
+            f"({val(node)} != {want})",
+        )
+        spans_a_split = spans_a_split or factor != 1
+    check(spans_a_split, "the declared holding period must span a split for this check to bind")
+    texts = list(_derivation_texts(exp))
+    check(any("D112" in t for t in texts), "the in-file derivations must cite the D112 authority")
+    check(any("U5" in t for t in texts), "the in-file derivations must name the U5 resolution")
+
+
+_verify_file_u5 = verify_file
+
+
+def verify_file(path):  # re-bound: a same-day split+dividend document gets the U5 checks
+    with open(path) as f:
+        doc = yaml.load(f, Loader=Loader)  # noqa: S506 - Loader subclasses SafeLoader
+    if doc["expected"]["outcome"] == "ok" and u5_same_day_pairs(doc["inputs"]):
+        n = _verify_file_u5(path)  # every existing check first (structural + version-specific)
+        verify_u5_same_day(doc)
+        return n
+    return _verify_file_u5(path)
 
 
 def write(text):

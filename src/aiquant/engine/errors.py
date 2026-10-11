@@ -38,7 +38,8 @@ class UnsupportedCode(StrEnum):
     U4_ACTION_AFTER_UNRESOLVED_TERMINAL = "U4_ACTION_AFTER_UNRESOLVED_TERMINAL"
     U4_MULTIPLE_UNRESOLVED_TERMINALS = "U4_MULTIPLE_UNRESOLVED_TERMINALS"
     U4_UNRESOLVED_SHORT_POSITION = "U4_UNRESOLVED_SHORT_POSITION"
-    U5_SPLIT_AND_DIVIDEND_SAME_DAY = "U5_SPLIT_AND_DIVIDEND_SAME_DAY"
+    #: U5 same-day split and dividend is RESOLVED (D112, conventions v1.4) and implemented by both
+    #: engines; only the remaining U5 limbs (pay-date, withholding, stock, special, in-kind) raise.
     U5_DIVIDEND_VARIANT = "U5_DIVIDEND_VARIANT"
     U6_NON_RAW_PRICE_BASIS = "U6_NON_RAW_PRICE_BASIS"
     U7_CASH_INTEREST = "U7_CASH_INTEREST"

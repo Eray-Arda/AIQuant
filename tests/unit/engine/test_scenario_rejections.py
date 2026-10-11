@@ -437,14 +437,9 @@ UNSUPPORTED_CASES: list[tuple[str, Mutator, UnsupportedCode]] = [
     ),
     ("U4_action", _action_after_unresolved, UnsupportedCode.U4_ACTION_AFTER_UNRESOLVED_TERMINAL),
     ("U4_multiple", _two_unresolved, UnsupportedCode.U4_MULTIPLE_UNRESOLVED_TERMINALS),
-    (
-        "U5_same_day",
-        lambda d, b: (
-            _inputs(d)["splits"].append(split(b)),
-            _inputs(d)["dividends"].append(_dividend(b)),
-        ),
-        UnsupportedCode.U5_SPLIT_AND_DIVIDEND_SAME_DAY,
-    ),
+    # U5 same-day split+dividend is RESOLVED (D112, conventions v1.4) and computed by both engines;
+    # the remaining U5 limbs still raise. See test_u5_same_day_split_and_dividend.py for the
+    # positive order/entitlement test and the combination that still raises.
     (
         "U5_pay_date",
         lambda d, b: _inputs(d)["dividends"].append(_dividend(b, pay_date="2024-02-05")),
