@@ -5,12 +5,16 @@ calibration spec (D66: refused otherwise), resolves the release ids and verifies
 (D35), builds the world (SEC security types, identifier map, split evidence), runs phase 1 (counts
 and signal distributions first, [G p.10]) and then phase 2a on the same world, and writes
 
-* ``reports/runner/performance.json`` and ``.md`` (committed aggregates: the per-name academic
-  holding returns, ``R_high``, ``R_low``, the economic factor spread, the funded research portfolio,
-  the three D55 recovery cases of a terminal exposure, the cumulative series and the D79 (b)
-  holding flags with the kept returns; the header stores the release ids, the file digests, the
-  code commit, the spec SHA-256 and status, the decision dates and the counts);
-* nothing else: no cost, borrow or account number is computed here (that is phase 2b).
+* ``reports/runner/performance.json`` and ``.md``: the committed AGGREGATE summary (per factor and
+  decision date: the leg counts, ``R_high``, ``R_low``, the economic factor spread, the funded
+  research portfolio, the three D55 recovery cases of a terminal exposure, the cumulative series,
+  the D79 (b) holding flags with the kept return, the stale/terminal counts and the header
+  provenance: release ids, file digests, code commit, spec SHA-256 and status, decision dates);
+* ``data/reports/runner/performance_detail.parquet`` (gitignored, like every ``data/`` output): one
+  row per leg name with its exact start/end prices, dividends, holding return and derivation; the
+  committed header references it by path, SHA-256 and row count. The per-name detail never goes
+  into the committed report;
+* no cost, borrow or account number is computed here (that is phase 2b).
 
 Run it twice: the printed SHA-256 of the report files must not change (determinism). Nothing here
 touches the network, ``.env`` or a secret; a failed run writes nothing.
@@ -66,6 +70,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--spec", type=Path, default=DEFAULT_SPEC_PATH)
     parser.add_argument("--wp8-report", type=Path, default=Path("reports/wp8/universe_counts.json"))
     parser.add_argument("--out-dir", type=Path, default=Path("reports/runner"))
+    parser.add_argument("--detail-dir", type=Path, default=Path("data/reports/runner"))
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument(
         "--allow-dirty",
@@ -123,7 +128,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "phase1_stages": list(phase1.stages),
     }
     hashes = write_performance_outputs(
-        result, header, args.out_dir, max_fraction_chars=MAX_FRACTION_CHARS
+        result, header, args.out_dir, args.detail_dir, max_fraction_chars=MAX_FRACTION_CHARS
     )
     counts = performance_counts(result)
     _say(
@@ -135,7 +140,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"beyond_data_months={counts['total_months_holding_month_beyond_data']} "
         f"elapsed={time.monotonic() - started:.1f}s\n"
         f"performance.json sha256={hashes['json']}\n"
-        f"performance.md sha256={hashes['md']}"
+        f"performance.md sha256={hashes['md']}\n"
+        f"performance_detail.parquet sha256={hashes['detail']}"
     )
     return 0
 

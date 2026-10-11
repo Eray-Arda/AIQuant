@@ -9,6 +9,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+import polars as pl
 import pytest
 
 from aiquant.equity.calibration import (
@@ -17,10 +18,12 @@ from aiquant.equity.calibration import (
     load_frozen_calibration_spec,
 )
 from aiquant.equity.returns import total_return
+from aiquant.factors.months import month_label
 from aiquant.factors.portfolios import TERMINAL_RECOVERY_FRACTIONS
 from aiquant.runs.errors import InvariantViolationError, RunnerError
 from aiquant.runs.histories import BarRow
 from aiquant.runs.holding import HoldingFlagRecord, HoldingMonthEvents, HoldingPairRecord
+from aiquant.runs.numbers import fraction_text
 from aiquant.runs.phase1 import Phase1Parameters, run_phase1
 from aiquant.runs.phase2a import (
     KIND_REGULAR,
@@ -28,6 +31,8 @@ from aiquant.runs.phase2a import (
     MONTH_STATUS_AVAILABLE,
     MONTH_STATUS_BEYOND_DATA,
     MONTH_STATUS_MISSING,
+    PERFORMANCE_DETAIL_NAME,
+    PERFORMANCE_DETAIL_SCHEMA,
     PHASE2A_STAGES,
     HoldingSeries,
     Phase2aParameters,
@@ -37,6 +42,8 @@ from aiquant.runs.phase2a import (
     holding_return_decimal,
     leg_mean_decimal,
     no_account_path_keys,
+    performance_detail_frame,
+    performance_detail_rows,
     recovery_return_decimal,
     render_performance_markdown,
     run_phase2a,
@@ -583,22 +590,95 @@ def test_the_account_key_scan_finds_a_planted_key() -> None:
 def test_write_outputs_are_byte_identical_on_two_runs(
     world_and_phase1: tuple[RunnerWorld, Any], parameters: Phase2aParameters, tmp_path: Path
 ) -> None:
+    """Two runs give byte-identical committed aggregates AND a byte-identical detail parquet."""
     world, phase1 = world_and_phase1
     result = run_phase2a(world, phase1, parameters)
-    first = write_performance_outputs(result, {}, tmp_path / "one", max_fraction_chars=None)
-    second = write_performance_outputs(result, {}, tmp_path / "two", max_fraction_chars=None)
+    detail_dir = tmp_path / "detail"  # one path: the committed header references it
+    first = write_performance_outputs(
+        result, {}, tmp_path / "one", detail_dir, max_fraction_chars=None
+    )
+    detail_bytes = (detail_dir / PERFORMANCE_DETAIL_NAME).read_bytes()
+    second = write_performance_outputs(
+        result, {}, tmp_path / "two", detail_dir, max_fraction_chars=None
+    )
     assert first == second
-    assert (tmp_path / "one" / "performance.json").read_bytes() == (
-        tmp_path / "two" / "performance.json"
-    ).read_bytes()
-    assert (tmp_path / "one" / "performance.md").read_bytes() == (
-        tmp_path / "two" / "performance.md"
-    ).read_bytes()
+    for name in ("performance.json", "performance.md"):
+        assert (tmp_path / "one" / name).read_bytes() == (tmp_path / "two" / name).read_bytes()
+    assert (detail_dir / PERFORMANCE_DETAIL_NAME).read_bytes() == detail_bytes
     document = json.loads((tmp_path / "one" / "performance.json").read_text("utf-8"))
     assert document["cumulative"]["momentum"][0]["recovery_fraction"] == "1.0"
+    detail = pl.read_parquet(detail_dir / PERFORMANCE_DETAIL_NAME)
+    reference = document["header"]["detail"]
+    assert reference["path"] == (detail_dir / PERFORMANCE_DETAIL_NAME).as_posix()
+    assert reference["sha256"] == first["detail"]
+    assert reference["rows"] == detail.height
+    assert reference["columns"] == list(PERFORMANCE_DETAIL_SCHEMA)
+    assert detail.height == sum(len(month.members) for month in result.months)
     markdown = (tmp_path / "one" / "performance.md").read_text("utf-8")
     assert "Flagged cases" in markdown
     assert "none: no leg name" in markdown
+
+
+def test_the_committed_summary_carries_no_per_name_return_and_the_detail_does(
+    world_and_phase1: tuple[RunnerWorld, Any], parameters: Phase2aParameters
+) -> None:
+    """The committed report is a summary; every per-name value lives in the detail rows."""
+    world, phase1 = world_and_phase1
+    result = run_phase2a(world, phase1, parameters)
+    report = build_performance_report(result, {})
+    for month, document in zip(result.months, report["months"], strict=True):
+        assert "members" not in document
+        assert "winners" not in document
+        assert "losers" not in document
+        if month.status == MONTH_STATUS_MISSING:
+            assert document["winner_count"] is None  # no legs exist: never 0
+            assert document["loser_count"] is None
+        else:
+            assert document["winner_count"] == len(month.winners)
+            assert document["loser_count"] == len(month.losers)
+        assert len(month_label(month.formation_month)) == len(document["formation_month"])
+    rows = performance_detail_rows(result)
+    assert len(rows) == sum(len(month.members) for month in result.months)
+    expected_keys = sorted(
+        (month.decision_date.isoformat(), month.factor, member.security_id)
+        for month in result.months
+        for member in month.members
+    )
+    assert [
+        (row["decision_date"], row["factor"], row["security_id"]) for row in rows
+    ] == expected_keys
+    by_name = {(row["decision_date"], row["factor"], row["security_id"]): row for row in rows}
+    for month in result.months:
+        for member in month.members:
+            row = by_name[(month.decision_date.isoformat(), month.factor, member.security_id)]
+            assert row["leg"] == member.leg
+            assert row["kind"] == member.kind
+            assert row["start_close_usd"] == fraction_text(member.start_close_usd)
+            assert row["holding_return"] == (
+                None
+                if member.holding_return_decimal is None
+                else fraction_text(member.holding_return_decimal)
+            )
+            assert row["weight_funded"] == fraction_text(member.weight_funded)
+            for case in member.recovery_cases:
+                assert row[f"recovery_return_{case.label}"] == fraction_text(case.return_decimal)
+            flagged = {record.security_id for record in (month.flagged_names or ())}
+            assert row["holding_flagged"] == (member.security_id in flagged)
+            if member.kind == KIND_REGULAR:
+                assert "P_end" in row["derivation"]
+            elif member.kind == KIND_STALE_MARK:
+                assert "P_last" in row["derivation"]
+            else:
+                assert row["derivation"].startswith("terminal event")
+            if member.recovery_cases:
+                for case in member.recovery_cases:
+                    assert fraction_text(case.return_decimal) in row["derivation"]
+            else:
+                assert member.holding_return_decimal is not None
+                assert fraction_text(member.holding_return_decimal) in row["derivation"]
+    frame = performance_detail_frame(result)
+    assert frame.height == len(rows)
+    assert frame.columns == list(PERFORMANCE_DETAIL_SCHEMA)
 
 
 def test_the_markdown_renders_a_flagged_case(
@@ -656,6 +736,8 @@ def _cli_args(tmp_path: Path, out: str) -> list[str]:
         str(tmp_path / "no-wp8.json"),
         "--out-dir",
         str(tmp_path / out),
+        "--detail-dir",
+        str(tmp_path / "out" / "detail"),  # one gitignored detail zone for both runs
         "--repo-root",
         str(REPO_ROOT),
         "--allow-dirty",
@@ -692,7 +774,7 @@ def test_the_cli_writes_the_two_report_files_twice_with_identical_hashes(
     assert performance_cli.main(_cli_args(tmp_path, "two")) == 0
     second = capsys.readouterr().out
     hashes = [line for line in first.splitlines() if "sha256=" in line]
-    assert len(hashes) == 2
+    assert len(hashes) == 3  # performance.json, performance.md and the detail parquet
     assert hashes == [line for line in second.splitlines() if "sha256=" in line]
     assert (tmp_path / "one" / "performance.json").read_bytes() == (
         tmp_path / "two" / "performance.json"
@@ -704,6 +786,13 @@ def test_the_cli_writes_the_two_report_files_twice_with_identical_hashes(
     assert header["calibration_spec"]["status"] == "FROZEN_v2"
     assert header["calibration_spec_sha256"] == header["calibration_spec"]["sha256"]
     assert header["wp8_cross_check"]["status"] == "skipped"
+    # the committed report references the gitignored per-name detail by path, digest and rows
+    detail = pl.read_parquet(tmp_path / "out" / "detail" / PERFORMANCE_DETAIL_NAME)
+    assert header["detail"]["rows"] == detail.height > 0
+    expected_path = (tmp_path / "out" / "detail" / PERFORMANCE_DETAIL_NAME).as_posix()
+    assert header["detail"]["path"] == expected_path
+    assert header["detail"]["sha256"] in hashes[-1]
+    assert "holding_return" in detail.columns
     assert header["phase1_stages"] == [
         "universe",
         "gate",

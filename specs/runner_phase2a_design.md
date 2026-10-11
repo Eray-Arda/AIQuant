@@ -138,13 +138,22 @@ label, `no_cost_statement`, export first/last date, decision dates (first, last,
 `recovery_scenarios` (the frozen fractions), the phase-1 stages of the run, and the computed counts:
 `stale_marks`, `terminal_events`, `holding_flags` (leg names and months), `months_missing_unavailable_rebalance`,
 `months_holding_month_beyond_data` (with the decision dates per factor). Then `scope`, `limitations`,
-`months` (one entry per factor-date: status, counts, legs, every member return, the three recovery
-cases, the flags), `cumulative` (the tracks per factor) and `flagged_cases` (every D79 (b) holding
-flag with the pair(s) and the kept return, D79 (c)).
+`months` (one entry per factor-date: status, the leg counts, the aggregates, the three recovery
+cases, the affected names/weights and the flags), `cumulative` (the tracks per factor) and
+`flagged_cases` (every D79 (b) holding flag with the pair(s) and the kept return, D79 (c)).
+
+The committed report is a SUMMARY (the 0A pattern): the per-name academic holding returns and their
+inputs (start/end prices, dividends, the exact derivation) are NOT in it. They are written to the
+gitignored zone, `data/reports/runner/performance_detail.parquet` (one row per leg name and
+factor-month, explicit schema, exact fraction text), and the committed header references that file
+by `path`, `sha256`, `rows` and `columns`. The first real commit of this report was 68.9 MB because
+the per-name records were inlined; the summary keeps the committed aggregates well under 1 MB.
 
 Exact numbers are `{fraction, decimal, decimal_is_exact}`; with `max_fraction_chars` set (the CLI
 uses 200) a longer fraction is published as `{decimal, fraction_chars, fraction_sha256}` — the
-fixtures use no limit so every value is comparable exactly.
+fixtures use no limit so every value is comparable exactly. The member values of the detail are
+ratios of two 2-decimal prices and a dividend, so their fraction text is short by construction and
+is published as text; the routing of `runs/numbers.py` guards the (unbounded) cumulative values.
 
 ## 5. Behaviour (per factor, per decision date)
 
@@ -279,7 +288,8 @@ for the orchestrator (final report) and does not change any month value.
 | stale-mark and terminal handling (D68/D78 U-R5/U-R6, D55, D76) | `test_stale_mark_uses_the_last_valid_close`, `test_terminal_month_has_no_headline_and_three_scenarios` |
 | missing-month handling (D63): no value, never zero, never carried, comparison skips | `test_missing_months_are_never_zero_and_skipped_in_the_series` |
 | flagged months/names (D79 (b)/(c)): none in the fixture world, every case listed when present | `test_no_holding_flags_in_the_fixture_world`, `test_a_flagged_holding_month_keeps_its_return` |
-| two-run hash equality | `test_two_runs_are_byte_identical` (report JSON and markdown bytes) |
+| two-run hash equality | `test_two_runs_are_byte_identical` (the report JSON and markdown bytes AND the detail parquet bytes) |
+| the committed summary carries no per-name return; the gitignored detail carries every member | `test_the_committed_summary_is_small_and_the_detail_carries_every_member`, `test_the_committed_summary_carries_no_per_name_return_and_the_detail_does`, `test_write_outputs_are_byte_identical_on_two_runs` (the header's path/SHA-256/rows reference) |
 | no look-ahead (perturb after the holding month end) | `test_perturbation_after_the_holding_month_end_changes_nothing` |
 | unit test per new helper | `tests/unit/runs/test_phase2a.py` (identity with `equity.returns.total_return`, recovery cases, means, windows, parameters, cumulative, report, invariants, and the D65/D104 usable-0.00 close cases: the value is computed, never raised, while a zero-OHLC row stays missing) |
 | the phase-1 entry point does not import this module | `tests/unit/runs/test_phase2a_module.py::test_phase1_closure_does_not_reach_phase_2a` (import closure + forbidden identifiers) |

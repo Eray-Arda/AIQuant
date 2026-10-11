@@ -44,6 +44,8 @@ from aiquant.runs.phase2a import (
     MONTH_STATUS_AVAILABLE,
     MONTH_STATUS_BEYOND_DATA,
     MONTH_STATUS_MISSING,
+    PERFORMANCE_DETAIL_NAME,
+    PERFORMANCE_DETAIL_SCHEMA,
     PHASE2A_STAGES,
     FactorMonthPerformance,
     NameHoldingReturn,
@@ -51,9 +53,12 @@ from aiquant.runs.phase2a import (
     Phase2aResult,
     build_performance_report,
     no_account_path_keys,
+    performance_detail_frame,
+    performance_detail_rows,
     run_phase2a,
     write_performance_outputs,
 )
+from aiquant.runs.report import canonical_json
 from aiquant.runs.results import Phase1Result
 from aiquant.runs.synthetic import BarRecord, FixtureInputs, load_fixture_inputs, synthetic_world
 from aiquant.runs.world import RunnerWorld
@@ -640,17 +645,21 @@ def test_two_runs_are_byte_identical(
     result: Phase2aResult,
     tmp_path: Path,
 ) -> None:
+    """The committed pair AND the gitignored detail parquet are byte-identical on two runs."""
     again = run_phase2a(world, phase1, parameters)
     assert again == result
-    one = write_performance_outputs(result, {}, tmp_path / "one", max_fraction_chars=None)
-    two = write_performance_outputs(again, {}, tmp_path / "two", max_fraction_chars=None)
+    detail_dir = tmp_path / "detail"
+    one = write_performance_outputs(
+        result, {}, tmp_path / "one", detail_dir, max_fraction_chars=None
+    )
+    detail_bytes = (detail_dir / PERFORMANCE_DETAIL_NAME).read_bytes()
+    two = write_performance_outputs(
+        again, {}, tmp_path / "two", detail_dir, max_fraction_chars=None
+    )
     assert one == two
-    assert (tmp_path / "one" / "performance.json").read_bytes() == (
-        tmp_path / "two" / "performance.json"
-    ).read_bytes()
-    assert (tmp_path / "one" / "performance.md").read_bytes() == (
-        tmp_path / "two" / "performance.md"
-    ).read_bytes()
+    for name in ("performance.json", "performance.md"):
+        assert (tmp_path / "one" / name).read_bytes() == (tmp_path / "two" / name).read_bytes()
+    assert (detail_dir / PERFORMANCE_DETAIL_NAME).read_bytes() == detail_bytes
 
 
 # --------------------------------------------------------------------------- no look-ahead
@@ -734,6 +743,39 @@ def test_report_header_and_counts(result: Phase2aResult, parameters: Phase2aPara
     assert report["schema"] == "runner_phase2a_performance_v1"
     assert len(report["months"]) == 8
     assert report["flagged_cases"] == []
+    # the committed report is a SUMMARY: per-name records live in the gitignored detail only
+    for document in report["months"]:
+        assert "members" not in document
+        assert "winners" not in document
+        assert "losers" not in document
+        assert document["winner_count"] is not None or document["status"] == "MISSING"
+
+
+def test_the_committed_summary_is_small_and_the_detail_carries_every_member(
+    result: Phase2aResult,
+) -> None:
+    """The split: a small committed summary, every per-name value in the gitignored parquet."""
+    report = build_performance_report(result, {})
+    assert len(canonical_json(report).encode("utf-8")) < 200_000  # a summary, not the 68.9 MB shape
+    frame = performance_detail_frame(result)
+    assert frame.height == sum(len(month.members) for month in result.months) == 240
+    assert list(frame.columns) == list(PERFORMANCE_DETAIL_SCHEMA)
+    for document in report["months"]:
+        assert "members" not in document
+        assert "winners" not in document
+        assert "losers" not in document
+        assert document["holding_flag"]["month_flag"] is None
+        assert document["holding_flag"]["flagged_names"] == []
+    rows = performance_detail_rows(result)
+    assert {row["kind"] for row in rows} == {"regular", "stale_mark", "terminal"}
+    assert all(row["holding_return"] is not None for row in rows if row["kind"] != "terminal")
+    terminal = [row for row in rows if row["kind"] == "terminal"]
+    assert len(terminal) == 4  # momentum and low-vol at D1 (TRM1) and at D4 (TRM2)
+    for row in terminal:
+        assert row["holding_return"] is None  # D55: no headline value
+        assert row["last_valid_session"] is not None
+        for label in ("1.0", "0.7", "0.0"):
+            assert row[f"recovery_return_{label}"] is not None
 
 
 def test_report_marks_the_holding_month_status_of_every_month(result: Phase2aResult) -> None:

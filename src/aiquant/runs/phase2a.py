@@ -39,6 +39,7 @@ account path with costs is phase 2b. :func:`no_account_path_keys` scans a report
 from __future__ import annotations
 
 import bisect
+import io
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -47,6 +48,8 @@ from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, Final
+
+import polars as pl
 
 from aiquant.calendar.nyse import CalendarBoundsError
 from aiquant.equity.calibration import CalibrationSpec, require_frozen
@@ -66,7 +69,7 @@ from aiquant.runs.holding import (
     HoldingFlagRecord,
     HoldingMonthEvents,
 )
-from aiquant.runs.numbers import exact_number_json
+from aiquant.runs.numbers import exact_number_json, fraction_text
 from aiquant.runs.phase1 import PHASE1_STAGES
 from aiquant.runs.report import canonical_json, sha256_bytes, write_atomic
 from aiquant.runs.results import (
@@ -85,6 +88,8 @@ __all__ = [
     "MONTH_STATUS_AVAILABLE",
     "MONTH_STATUS_BEYOND_DATA",
     "MONTH_STATUS_MISSING",
+    "PERFORMANCE_DETAIL_NAME",
+    "PERFORMANCE_DETAIL_SCHEMA",
     "PHASE2A_STAGES",
     "REPORT_SCHEMA",
     "AffectedWeight",
@@ -101,6 +106,8 @@ __all__ = [
     "holding_return_decimal",
     "leg_mean_decimal",
     "no_account_path_keys",
+    "performance_detail_frame",
+    "performance_detail_rows",
     "recovery_return_decimal",
     "render_performance_markdown",
     "run_phase2a",
@@ -111,6 +118,9 @@ __all__ = [
 PHASE2A_STAGES: Final = ("holding_leg_returns", "leg_aggregates", "cumulative_series")
 #: The report schema id (a different document from the phase-1 counts report).
 REPORT_SCHEMA: Final = "runner_phase2a_performance_v1"
+
+#: File name of the per-name detail inside the gitignored detail directory of a phase-2a run.
+PERFORMANCE_DETAIL_NAME: Final = "performance_detail.parquet"
 
 MONTH_STATUS_AVAILABLE: Final = "available"
 #: The no-factor-return label of the fixture vocabulary (file 05: ``status: MISSING``): an
@@ -1091,35 +1101,115 @@ def _num(value: Fraction | None, limit: int | None) -> dict[str, Any] | None:
     return None if value is None else exact_number_json(value, max_fraction_chars=limit)
 
 
-def _member_json(member: NameHoldingReturn, limit: int | None) -> dict[str, Any]:
-    out: dict[str, Any] = {
-        "id": member.security_id,
-        "leg": member.leg,
-        "kind": member.kind,
-        "start_close_usd": exact_number_json(member.start_close_usd, max_fraction_chars=limit),
-        "weight_economic": exact_number_json(member.weight_economic, max_fraction_chars=limit),
-        "weight_funded": exact_number_json(member.weight_funded, max_fraction_chars=limit),
-    }
+def _optional_fraction_text(value: Fraction | None) -> str | None:
+    return None if value is None else fraction_text(value)
+
+
+def _member_derivation(member: NameHoldingReturn) -> str:
+    """The arithmetic of one member, step by step, in exact text (never a rounded value)."""
+    start = fraction_text(member.start_close_usd)
     if member.kind == KIND_REGULAR:
-        out["end_close_usd"] = _num(member.end_close_usd, limit)
-        out["dividends_usd"] = _num(member.dividends_usd, limit)
-    else:
-        out["last_valid_session"] = (
-            None if member.last_valid_session is None else member.last_valid_session.isoformat()
+        end = fraction_text(member.end_close_usd or Fraction(0))
+        dividends = fraction_text(member.dividends_usd or Fraction(0))
+        result = fraction_text(member.holding_return_decimal or Fraction(0))
+        return f"(P_end + D)/P_start - 1 = ({end} + {dividends})/{start} - 1 = {result}"
+    last = fraction_text(member.last_valid_close_usd or Fraction(0))
+    before = fraction_text(member.dividends_before_usd or Fraction(0))
+    if member.kind == KIND_STALE_MARK:
+        result = fraction_text(member.holding_return_decimal or Fraction(0))
+        return (
+            f"stale mark, last valid close {member.last_valid_session}: "
+            f"(P_last + D)/P_start - 1 = ({last} + {before})/{start} - 1 = {result}"
         )
-        out["last_valid_close_usd"] = _num(member.last_valid_close_usd, limit)
-        out["dividends_before_usd"] = _num(member.dividends_before_usd, limit)
-    if member.recovery_cases:
-        out["recovery_cases"] = [
-            {
-                "recovery_fraction": case.label,
-                "holding_return": _num(case.return_decimal, limit),
+    cases = "; ".join(
+        f"rho = {case.label}: ({case.label} x {last} + {before})/{start} - 1 = "
+        f"{fraction_text(case.return_decimal)}"
+        for case in member.recovery_cases
+    )
+    return (
+        f"terminal event, last valid close {member.last_valid_session} (D55: no headline value): "
+        f"{cases}"
+    )
+
+
+def performance_detail_rows(result: Phase2aResult) -> list[dict[str, Any]]:
+    """One row per leg name and factor-month: the per-name academic holding return (exact text).
+
+    This is the gitignored detail the committed report only summarises (the committed JSON stays a
+    summary: per-name prices and returns live in ``data/reports/runner/`` only). Exact values are
+    published as their fraction text (a member return is a ratio of two 2-decimal prices and a
+    dividend, so its text is short by construction); no float appears anywhere.
+    """
+    rows: list[dict[str, Any]] = []
+    for month in result.months:
+        flagged = {record.security_id for record in (month.flagged_names or ())}
+        for member in month.members:
+            cases = {
+                case.label: fraction_text(case.return_decimal) for case in member.recovery_cases
             }
-            for case in member.recovery_cases
-        ]
-    else:
-        out["holding_return"] = _num(member.holding_return_decimal, limit)
-    return out
+            rows.append(
+                {
+                    "decision_date": month.decision_date.isoformat(),
+                    "factor": month.factor,
+                    "formation_month": month_label(month.formation_month),
+                    "holding_month": month_label(month.holding_month),
+                    "security_id": member.security_id,
+                    "leg": member.leg,
+                    "kind": member.kind,
+                    "start_close_usd": fraction_text(member.start_close_usd),
+                    "end_close_usd": _optional_fraction_text(member.end_close_usd),
+                    "dividends_usd": _optional_fraction_text(member.dividends_usd),
+                    "holding_return": _optional_fraction_text(member.holding_return_decimal),
+                    "last_valid_session": (
+                        None
+                        if member.last_valid_session is None
+                        else member.last_valid_session.isoformat()
+                    ),
+                    "last_valid_close_usd": _optional_fraction_text(member.last_valid_close_usd),
+                    "dividends_before_usd": _optional_fraction_text(member.dividends_before_usd),
+                    "recovery_return_1.0": cases.get("1.0"),
+                    "recovery_return_0.7": cases.get("0.7"),
+                    "recovery_return_0.0": cases.get("0.0"),
+                    "weight_economic": fraction_text(member.weight_economic),
+                    "weight_funded": fraction_text(member.weight_funded),
+                    "holding_flagged": member.security_id in flagged,
+                    "derivation": _member_derivation(member),
+                }
+            )
+    rows.sort(key=lambda row: (row["decision_date"], row["factor"], row["security_id"]))
+    return rows
+
+
+PERFORMANCE_DETAIL_SCHEMA: Final = {
+    "decision_date": pl.Utf8,
+    "factor": pl.Utf8,
+    "formation_month": pl.Utf8,
+    "holding_month": pl.Utf8,
+    "security_id": pl.Utf8,
+    "leg": pl.Utf8,
+    "kind": pl.Utf8,
+    "start_close_usd": pl.Utf8,
+    "end_close_usd": pl.Utf8,
+    "dividends_usd": pl.Utf8,
+    "holding_return": pl.Utf8,
+    "last_valid_session": pl.Utf8,
+    "last_valid_close_usd": pl.Utf8,
+    "dividends_before_usd": pl.Utf8,
+    "recovery_return_1.0": pl.Utf8,
+    "recovery_return_0.7": pl.Utf8,
+    "recovery_return_0.0": pl.Utf8,
+    "weight_economic": pl.Utf8,
+    "weight_funded": pl.Utf8,
+    "holding_flagged": pl.Boolean,
+    "derivation": pl.Utf8,
+}
+
+
+def performance_detail_frame(result: Phase2aResult) -> pl.DataFrame:
+    """The per-name detail as a typed frame (explicit schema), sorted by (date, factor, id)."""
+    return pl.DataFrame(performance_detail_rows(result), schema=PERFORMANCE_DETAIL_SCHEMA).sort(
+        ["decision_date", "factor", "security_id"]
+    )
 
 
 def _flag_json(record: HoldingFlagRecord, limit: int | None) -> dict[str, Any]:
@@ -1149,8 +1239,10 @@ def _month_json(month: FactorMonthPerformance, limit: int | None) -> dict[str, A
         "reason_code": month.reason_code,
         "details": list(month.details),
         "leg_size": month.leg_size,
-        "winners": list(month.winners),
-        "losers": list(month.losers),
+        # The committed report is a SUMMARY: the leg names' count here, the per-name holding
+        # returns and prices in the gitignored detail parquet (referenced by the header).
+        "winner_count": None if month.status == MONTH_STATUS_MISSING else len(month.winners),
+        "loser_count": None if month.status == MONTH_STATUS_MISSING else len(month.losers),
         "holding_month_status": month.holding_status,
         "stale_mark_count": None if month.stale_mark_ids is None else len(month.stale_mark_ids),
         "stale_mark_ids": None if month.stale_mark_ids is None else list(month.stale_mark_ids),
@@ -1172,7 +1264,6 @@ def _month_json(month: FactorMonthPerformance, limit: int | None) -> dict[str, A
                 _flag_json(record, limit) for record in (month.non_leg_flagged_names or ())
             ],
         },
-        "members": [_member_json(member, limit) for member in month.members],
         "recovery_cases": [
             {
                 "recovery_fraction": case.label,
@@ -1314,6 +1405,10 @@ LIMITATIONS: Final = (
     "whether flagged months are compared with or without the flag is WP12's (D79, D81).",
     "Every number is exact (Fraction, D53); the decimals are display strings derived from them, "
     "and a fraction longer than the published limit is replaced by its length and SHA-256.",
+    "This committed report is a SUMMARY (per factor and decision date). The per-name academic "
+    "holding returns with their start/end prices, dividends and derivations are in the gitignored "
+    "detail parquet named by the header (path, SHA-256, row count, columns) under data/; that file "
+    "is not committed.",
 )
 
 
@@ -1470,17 +1565,44 @@ def write_performance_outputs(
     result: Phase2aResult,
     header: Mapping[str, Any],
     out_dir: Path,
+    detail_dir: Path,
     *,
     max_fraction_chars: int | None = 200,
 ) -> dict[str, str]:
-    """Build both artifacts in memory first, then write them atomically; returns their SHA-256.
+    """Build every artifact in memory first, then write them; returns their SHA-256.
 
-    The report goes to ``<out_dir>/performance.json`` and ``.md`` (committed aggregates). Nothing is
-    written if building any artifact fails.
+    The committed aggregates go to ``<out_dir>/performance.json`` and ``.md`` (a summary: the
+    per-name holding returns and prices are NOT in it), the per-name detail to
+    ``<detail_dir>/performance_detail.parquet`` (gitignored, like every ``data/`` output). The
+    committed header references the detail by path, SHA-256 and row count, so the summary stays
+    verifiable against it. Nothing is written if building any artifact fails.
     """
-    report = build_performance_report(result, header, max_fraction_chars=max_fraction_chars)
+    frame = performance_detail_frame(result)
+    buffer = io.BytesIO()
+    frame.write_parquet(buffer)
+    detail_bytes = buffer.getvalue()
+    detail_path = detail_dir / PERFORMANCE_DETAIL_NAME
+    full_header: dict[str, Any] = {
+        **header,
+        "detail": {
+            "path": detail_path.as_posix(),
+            "sha256": sha256_bytes(detail_bytes),
+            "rows": frame.height,
+            "columns": list(PERFORMANCE_DETAIL_SCHEMA),
+            "note": (
+                "per-name academic holding returns (exact fraction text) and their inputs; the "
+                "committed report carries the aggregates only"
+            ),
+        },
+    }
+    report = build_performance_report(result, full_header, max_fraction_chars=max_fraction_chars)
     json_bytes = canonical_json(report).encode("utf-8")
     md_bytes = render_performance_markdown(report).encode("utf-8")
+    write_atomic(detail_path, detail_bytes)
     write_atomic(out_dir / "performance.json", json_bytes)
     write_atomic(out_dir / "performance.md", md_bytes)
-    return {"json": sha256_bytes(json_bytes), "md": sha256_bytes(md_bytes)}
+    return {
+        "json": sha256_bytes(json_bytes),
+        "md": sha256_bytes(md_bytes),
+        "detail": sha256_bytes(detail_bytes),
+    }
