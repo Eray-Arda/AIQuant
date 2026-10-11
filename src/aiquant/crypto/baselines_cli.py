@@ -742,7 +742,13 @@ def _min_notional(row: Mapping[str, Any]) -> Fraction:
 
 
 def _write_detail(run: FixtureRun, detail_dir: Path | str) -> tuple[str, int]:
-    """Write the gitignored per-day detail rows (deterministic gzip) and return its digest+rows."""
+    """Write the gitignored per-day **per-instrument** detail rows (deterministic gzip).
+
+    One row per baseline, day and instrument, carrying that instrument's signed contribution and its
+    signed target/exposure on the baseline's denominator (the aggregate report keeps only the
+    summaries, [G p.32]'s storage discipline: high-resolution detail lives in the gitignored zone).
+    Returns the file's SHA-256 and its row count for the printed header.
+    """
     directory = Path(detail_dir)
     directory.mkdir(parents=True, exist_ok=True)
     rows = 0
@@ -753,17 +759,28 @@ def _write_detail(run: FixtureRun, detail_dir: Path | str) -> tuple[str, int]:
     ):
         for name, source in sorted(run.report.sources.items()):
             for record in source.days:
-                line = json.dumps(
-                    {
-                        "baseline": name,
-                        "day": record.isoformat(),
-                        "eligible_count": source.eligible_counts.get(record),
-                    },
-                    sort_keys=True,
-                    ensure_ascii=False,
-                )
-                handle.write((line + "\n").encode("utf-8"))
-                rows += 1
+                contributions = source.contributions.get(record, {})
+                exposures = source.signed_exposure.get(record, {})
+                instruments = sorted(set(contributions) | set(exposures))
+                if not instruments:
+                    instruments = [""]
+                for instrument_id in instruments:
+                    value = contributions.get(instrument_id)
+                    exposure = exposures.get(instrument_id)
+                    line = json.dumps(
+                        {
+                            "baseline": name,
+                            "day": record.isoformat(),
+                            "instrument_id": instrument_id,
+                            "contribution": None if value is None else str(value),
+                            "signed_exposure": None if exposure is None else str(exposure),
+                            "eligible_count": source.eligible_counts.get(record),
+                        },
+                        sort_keys=True,
+                        ensure_ascii=False,
+                    )
+                    handle.write((line + "\n").encode("utf-8"))
+                    rows += 1
     return hashlib.sha256(path.read_bytes()).hexdigest(), rows
 
 
