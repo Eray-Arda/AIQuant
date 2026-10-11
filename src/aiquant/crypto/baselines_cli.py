@@ -32,10 +32,20 @@ source tree (a ``-dirty`` commit does not identify the code that produced the fr
 from __future__ import annotations
 
 import argparse
+import contextlib
+import dataclasses
+import gc
 import gzip
 import hashlib
 import json
+import os
+import pickle
+import resource
+import signal
 import sys
+import tempfile
+import time
+import traceback
 from bisect import bisect_left, insort
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
@@ -309,6 +319,7 @@ def _run_daily(
     *,
     participation_medians: Mapping[date, Mapping[str, Fraction]] | None = None,
     data_snapshots: Mapping[str, Any] | None = None,
+    workers: int = 1,
 ) -> FixtureRun:
     """Run the decision-day driver over consecutive decisions (the real-data path).
 
@@ -316,6 +327,13 @@ def _run_daily(
     driver needs a mark series covering the settlements inside each interval, which a real run's
     ``markPriceKlines`` feed provides. ``participation_medians`` maps each decision day to the PD27
     trailing median hourly quote volume per instrument (the [G p.18] order cap's input).
+
+    ``workers`` > 1 runs the independent books (trend, xsmom, the venue benchmark and - when the
+    world declares it - the carry) **concurrently in forked children** after the archive has been
+    loaded: the children share the loaded inputs copy-on-write, each writes its book's report
+    source and hash to a private temp file, and the parent assembles the report in the fixed
+    ``[BASELINE_REPORT_ORDER]`` with the same bytes as the serial path. ``workers == 1`` is exactly
+    today's serial path (the books run through ``run_all`` in one process).
     """
     days = inputs.decision_days()
     arms = _declared_arms(inputs)
@@ -330,20 +348,18 @@ def _run_daily(
             }
         )
     )
-    series = daily_module.run_all(inputs, days, arms=arms, participation_medians=medians)
-    sources = {
-        name: _source_from_records(name, records, inputs) for name, records in series.items()
-    }
+    if workers > 1:
+        sources, hashes = _run_books_forked(
+            inputs, days, arms=arms, medians=medians, workers=workers
+        )
+    else:
+        sources, hashes = _run_books_serial(inputs, days, arms=arms, medians=medians)
     header = _header(spec, spec_path, inputs, days, data_snapshots=data_snapshots)
     report = baseline_report(
         header=header,
         sources=tuple(sources.values()),
         comparators=_comparators(inputs, days),
     )
-    hashes = {
-        name: events_hash([dict(record.as_mapping()) for record in records])
-        for name, records in series.items()
-    }
     digest = events_hash([dict(report.as_mapping())])
     return FixtureRun(
         report=report,
@@ -351,6 +367,225 @@ def _run_daily(
         digest=digest,
         data_snapshots=MappingProxyType(dict(data_snapshots or {})),
     )
+
+
+# ------------------------------------------------------------------ the fork-parallel book pool
+#: The real path's independent books in the report's order: ``run_all``'s insertion order is
+#: trend, xsmom, venue_benchmark (the carry joins last when the world declares it), and the
+#: parent assembles its sources in exactly this order whatever order the workers finished in.
+BASELINE_REPORT_ORDER: tuple[str, ...] = ("trend", "xsmom", "venue_benchmark", "carry")
+
+#: The ``--workers`` default and bound. The full run's archive is ~2.5-3.5 GB and the children add
+#: their own book's structures over the shared archive (measured 17-39 MiB per child on a small
+#: slice; the real books scale with the universe), so the default stays conservative on this
+#: 16 GB host - the controller's guarded through-run decides whether more workers pay.
+DEFAULT_WORKERS = 3
+MAX_WORKERS = 8
+
+
+def _book_names(arms: Mapping[str, str]) -> tuple[str, ...]:
+    """The books this world runs, in the report's order (the carry only when declared)."""
+    return tuple(name for name in BASELINE_REPORT_ORDER if name != "carry" or arms)
+
+
+def _fork_safe() -> bool:
+    """True iff no known fork-hostile library is initialised in this process.
+
+    polars 1.44's thread pool cannot be re-initialised in a forked child and a polars call there
+    hangs uninterruptibly (measured on the account path); the PB5 CLI imports no polars (a test
+    asserts it), and this guard keeps a future import from turning the pool into a deadlock.
+    """
+    return "polars" not in sys.modules
+
+
+def _run_book(
+    name: str,
+    inputs: BaselineInputs,
+    days: Sequence[date],
+    *,
+    arms: Mapping[str, str],
+    medians: Mapping[date, Mapping[str, Fraction]] | None,
+) -> tuple[BaselineSource, str]:
+    """One book's series, its report source and its canonical hash (the unit of parallel work).
+
+    The book functions are the same ones ``run_all`` calls, one book at a time; they read the
+    loaded inputs only, so the four books share no state and their order is irrelevant.
+    """
+    if name == "trend":
+        records = daily_module.run_trend(inputs, days, participation_medians=medians)
+    elif name == "xsmom":
+        records = daily_module.run_xsmom(inputs, days)
+    elif name == "venue_benchmark":
+        records = daily_module.run_benchmark(inputs, days)
+    elif name == "carry":
+        records = daily_module.run_carry(inputs, days, arms=arms, participation_medians=medians)
+    else:  # pragma: no cover - the book list is a constant
+        raise InputError(f"unknown baseline {name!r}")
+    source = _source_from_records(name, records, inputs)
+    digest = events_hash([dict(record.as_mapping()) for record in records])
+    return source, digest
+
+
+def _run_books_serial(
+    inputs: BaselineInputs,
+    days: Sequence[date],
+    *,
+    arms: Mapping[str, str],
+    medians: Mapping[date, Mapping[str, Fraction]] | None,
+) -> tuple[dict[str, BaselineSource], dict[str, str]]:
+    """Today's path: every book through ``run_all`` in this process (``--workers 1``)."""
+    series = daily_module.run_all(inputs, days, arms=arms, participation_medians=medians)
+    sources = {
+        name: _source_from_records(name, records, inputs) for name, records in series.items()
+    }
+    hashes = {
+        name: events_hash([dict(record.as_mapping()) for record in records])
+        for name, records in series.items()
+    }
+    return sources, hashes
+
+
+def _plain_value(value: Any) -> Any:
+    """A picklable copy of one source field (``MappingProxyType`` cannot be pickled)."""
+    if isinstance(value, Mapping):
+        return {key: _plain_value(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return tuple(_plain_value(item) for item in value)
+    return value
+
+
+def _source_payload(source: BaselineSource) -> dict[str, Any]:
+    """The source's fields as a plain, picklable mapping (exact ``Fraction`` values preserved)."""
+    return {
+        field.name: _plain_value(getattr(source, field.name))
+        for field in dataclasses.fields(source)
+    }
+
+
+def _max_rss_bytes() -> int:
+    """This process's peak RSS in bytes (``ru_maxrss`` is KiB on Linux and bytes on macOS)."""
+    value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return int(value) if sys.platform == "darwin" else int(value) * 1024
+
+
+def _book_child(
+    name: str,
+    path: Path,
+    inputs: BaselineInputs,
+    days: Sequence[date],
+    *,
+    arms: Mapping[str, str],
+    medians: Mapping[date, Mapping[str, Fraction]] | None,
+) -> None:
+    """The forked child: one book, written to its private temp file. Never returns.
+
+    The child reads the parent's already-loaded ``inputs`` (copy-on-write shared: the archive is
+    never rebuilt or pickled) and ``os._exit``s, so the parent's buffers and atexit handlers are
+    untouched and a failing book can never flush a half-written result.
+    """
+    try:
+        source, digest = _run_book(name, inputs, days, arms=arms, medians=medians)
+        payload = {
+            "name": name,
+            "source": _source_payload(source),
+            "hash": digest,
+            "peak_rss_bytes": _max_rss_bytes(),
+        }
+        with path.open("wb") as handle:
+            pickle.dump(payload, handle, protocol=pickle.HIGHEST_PROTOCOL)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:  # re-raised (with this traceback) by the parent
+        with contextlib.suppress(OSError):  # pragma: no cover - a full disk must not hide it
+            path.with_suffix(".error").write_text(traceback.format_exc(), encoding="utf-8")
+        os._exit(1)
+    os._exit(0)  # pragma: no cover - os._exit never returns
+
+
+def _run_books_forked(
+    inputs: BaselineInputs,
+    days: Sequence[date],
+    *,
+    arms: Mapping[str, str],
+    medians: Mapping[date, Mapping[str, Fraction]] | None,
+    workers: int,
+) -> tuple[dict[str, BaselineSource], dict[str, str]]:
+    """Run the independent books concurrently in forked children over the shared archive.
+
+    The pool is at most ``workers`` children and at most one child per book; a child's result is
+    read back in the fixed :data:`BASELINE_REPORT_ORDER`, so the parent's report, detail rows and
+    freeze are byte-identical to the serial path. A child that fails aborts the run with its own
+    traceback: a book is never silently missing.
+
+    Raises:
+        InputError: a book's worker failed, or a book's payload is unreadable.
+    """
+    arms = daily_module.check_carry_arms(inputs, arms)  # the same rule run_all applies
+    names = _book_names(arms)
+    if len(names) < 2 or workers < 2:
+        return _run_books_serial(inputs, days, arms=arms, medians=medians)
+    if not _fork_safe():
+        # polars 1.44's thread pool cannot be re-initialised after fork (its own documentation,
+        # no reset API) and a polars call in such a child hangs uninterruptibly inside Rust. The
+        # PB5 path imports no polars at all, but a future import must never turn a fast run into a
+        # deadlock: fall back to the serial order and say so.
+        sys.stderr.write(
+            "polars is initialised in this process: the fork pool is skipped (a forked child's "
+            "polars thread pool cannot be re-initialised) and the books run serially\n"
+        )
+        return _run_books_serial(inputs, days, arms=arms, medians=medians)
+    # keep the loaded archive in the permanent generation: the cyclic GC never touches (and so
+    # never copies) the shared pages in the children (the fork COW discipline)
+    gc.freeze()
+    pending = list(names)
+    running: dict[int, str] = {}
+    payloads: dict[str, Mapping[str, Any]] = {}
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="pb5-book-pool-") as directory:
+        root = Path(directory)
+        while pending or running:
+            while pending and len(running) < min(workers, len(names)):
+                name = pending.pop(0)
+                result_path = root / f"{name}.pickle"
+                pid = os.fork()
+                if pid == 0:  # pragma: no cover - the child never returns
+                    _book_child(name, result_path, inputs, days, arms=arms, medians=medians)
+                running[pid] = name
+            pid, status = os.waitpid(-1, 0)
+            name = running.pop(pid)
+            code = os.waitstatus_to_exitcode(status)
+            if code != 0:
+                _abort_workers(running)
+                error_path = root / f"{name}.error"
+                detail = (
+                    error_path.read_text(encoding="utf-8")
+                    if error_path.is_file()
+                    else f"the worker exited with status {code} and left no traceback"
+                )
+                raise InputError(f"the {name} book failed in its worker process:\n{detail}")
+            with (root / f"{name}.pickle").open("rb") as handle:
+                # our own child's file in a private temp dir: never external input (S301)
+                payloads[name] = pickle.load(handle)  # noqa: S301
+    sources = {name: BaselineSource(**dict(payloads[name]["source"])) for name in names}
+    hashes = {name: str(payloads[name]["hash"]) for name in names}
+    peaks = ", ".join(
+        f"{name}={int(payloads[name]['peak_rss_bytes']) // (1024 * 1024)} MiB" for name in names
+    )
+    sys.stderr.write(
+        f"book workers={min(workers, len(names))} in {time.monotonic() - started:.1f}s "
+        f"(per-worker peak RSS: {peaks})\n"
+    )
+    return sources, hashes
+
+
+def _abort_workers(running: Mapping[int, str]) -> None:
+    """Stop and reap the workers still running after one of them failed (never leave a zombie)."""
+    for pid in list(running):
+        with contextlib.suppress(ProcessLookupError):  # pragma: no cover - already gone
+            os.kill(pid, signal.SIGTERM)
+    for pid in list(running):
+        with contextlib.suppress(ChildProcessError):  # pragma: no cover - already reaped
+            os.waitpid(pid, 0)
 
 
 def _comparators(inputs: BaselineInputs, days: Sequence[date]) -> Mapping[str, Any]:
@@ -1355,8 +1590,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             "never invented)"
         ),
     )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=DEFAULT_WORKERS,
+        help=(
+            "the fork pool for the independent books in the real path (trend, xsmom, benchmark, "
+            f"carry): 1 = the serial path, up to {MAX_WORKERS}; the archive is loaded once and "
+            "shared copy-on-write, never rebuilt"
+        ),
+    )
     parser.add_argument("--raw-root", type=Path, default=Path("data/raw/binance-um"))
     args = parser.parse_args(argv)
+    if not 1 <= args.workers <= MAX_WORKERS:
+        raise SystemExit(f"--workers must lie in 1..{MAX_WORKERS}, got {args.workers}")
 
     if args.fixture == "pb5":
         run = run_pb5_fixture(
@@ -1384,6 +1631,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"the real-data run needs {', '.join(missing)}; the PB5 report is never produced "
                 "from a partial archive (missing funding would be reported as a silent zero)"
             )
+        load_started = time.monotonic()
         real = load_real_inputs(
             spec=spec,
             spec_path=args.spec,
@@ -1423,12 +1671,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 else None
             ),
         }
+        load_seconds = time.monotonic() - load_started
+        books_started = time.monotonic()
         run = _run_daily(
             real.inputs,
             spec,
             args.spec,
             participation_medians=real.participation_medians,
             data_snapshots=data_snapshots,
+            workers=args.workers,
+        )
+        sys.stderr.write(
+            f"load={load_seconds:.1f}s books+report={time.monotonic() - books_started:.1f}s "
+            f"workers={args.workers}\n"
         )
     else:
         raise SystemExit(f"unknown fixture {args.fixture!r}; expected 'pb5'")
