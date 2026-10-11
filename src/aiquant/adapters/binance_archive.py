@@ -2182,6 +2182,29 @@ def _row_of(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
     return value
 
 
+def _metadata_evidence(registry_path: Path) -> list[dict[str, object]]:
+    """The ``current_only`` snapshots the report cites as metadata evidence (exchangeInfo).
+
+    [G p.14] forbids proving the historical universe from today's exchange-info, so the row is
+    recorded as current-only evidence with its snapshot id, digest and coverage note.
+    """
+    evidence: list[dict[str, object]] = []
+    with Registry(registry_path) as registry:
+        for snapshot in registry.list_snapshots(PROVIDER):
+            if CURRENT_ONLY_FLAG not in snapshot.schema_version:
+                continue
+            evidence.append(
+                {
+                    "snapshot_id": snapshot.snapshot_id,
+                    "sha256": snapshot.sha256,
+                    "fetched_at_utc": snapshot.fetched_at,
+                    "schema_version": snapshot.schema_version,
+                    "coverage": snapshot.coverage,
+                }
+            )
+    return evidence
+
+
 def _run_matrix(args: argparse.Namespace, commit: str) -> int:
     """Merge the matrix reports named by ``--matrix-input`` into ``--matrix-out``."""
     inputs = list(args.matrix_input or [])
@@ -2205,6 +2228,7 @@ def _run_matrix(args: argparse.Namespace, commit: str) -> int:
     except ParseError as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 2
+    merged["metadata_evidence"] = _metadata_evidence(args.registry)
     digest = write_canonical_json(args.matrix_out, merged)
     out(f"matrix_out={args.matrix_out} sha256={digest}\n")
     feeds = _row_of(merged, "feeds")
