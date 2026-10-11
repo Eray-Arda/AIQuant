@@ -1,0 +1,137 @@
+schema_version: 1
+fixture: wp12/05_portfolio_conventions
+guide_refs:
+- G p.9
+- G p.12
+conditional_on:
+- FR12
+description: ECONOMIC_FACTOR_SPREAD (gross 2) and FUNDED_RESEARCH_PORTFOLIO (gross 1) from the same legs, labelled separately;
+  a case where the two conventions give different numbers
+legs:
+  months: &id001
+  - 2024-01
+  - 2024-02
+  - 2024-03
+  R_high:
+  - fraction: 3/50
+    decimal: '0.06'
+    decimal_is_exact: true
+  - fraction: -3/100
+    decimal: '-0.03'
+    decimal_is_exact: true
+  - fraction: 3/100
+    decimal: '0.03'
+    decimal_is_exact: true
+  R_low:
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  derivation: unit long and unit short leg returns [G p.9]
+conventions:
+  ECONOMIC_FACTOR_SPREAD:
+    months: *id001
+    returns:
+    - fraction: 3/50
+      decimal: '0.06'
+      decimal_is_exact: true
+    - fraction: -3/100
+      decimal: '-0.03'
+      decimal_is_exact: true
+    - fraction: 3/100
+      decimal: '0.03'
+      decimal_is_exact: true
+    mean:
+      fraction: 1/50
+      decimal: '0.02'
+      decimal_is_exact: true
+    mean_derivation: sum(3/50)/3 = 1/50
+    sd_sample_n_minus_1:
+      exact_square: 21/10000
+      decimal: '0.04582575694955840006588047'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+      sign: positive
+    cumulative_arithmetic_sum:
+      fraction: 3/50
+      decimal: '0.06'
+      decimal_is_exact: true
+    return_to_volatility_ratio:
+      value:
+        exact_square: 4/21
+        decimal: '0.4364357804719847625321950'
+        decimal_is_exact: false
+        decimal_significant_digits: 25
+        sign: positive
+      derivation: mean/sd from the SAME series (the economic one)
+    label: ECONOMIC_FACTOR_SPREAD
+    gross_exposure: 2
+    definition: unit long minus unit short; return R_high - R_low [G p.9]; a published-factor comparison series, not a deployable
+      account return
+  FUNDED_RESEARCH_PORTFOLIO:
+    months: *id001
+    returns:
+    - fraction: 3/100
+      decimal: '0.03'
+      decimal_is_exact: true
+    - fraction: -3/200
+      decimal: '-0.015'
+      decimal_is_exact: true
+    - fraction: 3/200
+      decimal: '0.015'
+      decimal_is_exact: true
+    mean:
+      fraction: 1/100
+      decimal: '0.01'
+      decimal_is_exact: true
+    mean_derivation: sum(3/100)/3 = 1/100
+    sd_sample_n_minus_1:
+      exact_square: 21/40000
+      decimal: '0.02291287847477920003294024'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+      sign: positive
+    cumulative_arithmetic_sum:
+      fraction: 3/100
+      decimal: '0.03'
+      decimal_is_exact: true
+    return_to_volatility_ratio:
+      value:
+        exact_square: 4/21
+        decimal: '0.4364357804719847625321950'
+        decimal_is_exact: false
+        decimal_significant_digits: 25
+        sign: positive
+      derivation: mean/sd from the SAME series (the funded one)
+    label: FUNDED_RESEARCH_PORTFOLIO
+    gross_exposure: 1
+    definition: allocate +0.5 and -0.5 of starting equity; return 0.5*(R_high - R_low) [G p.9]; the denominator must stay
+      consistent across Sharpe, drawdown and turnover reports
+convention_difference_case:
+  monthly_levels_differ: true
+  example_month: 2024-01
+  economic_return:
+    fraction: 3/50
+    decimal: '0.06'
+    decimal_is_exact: true
+  funded_return:
+    fraction: 3/100
+    decimal: '0.03'
+    decimal_is_exact: true
+  derivation: 3/50 - 0 = 3/50 vs half of it = 3/100
+denominator_consistency:
+  ratio_equal_under_leverage: true
+  funded_mean_over_economic_sd_mutation:
+    exact_square: 1/21
+    decimal: '0.2182178902359923812660975'
+    decimal_is_exact: false
+    decimal_significant_digits: 25
+    sign: positive
+  derivation: the ratio's denominator is the SAME series' sd; funding halves both the mean and the sd, so the ratio is invariant,
+    while mixing the funded mean with the economic sd (the mutation) would inflate it by 2x; both conventions are kept under
+    separate labels

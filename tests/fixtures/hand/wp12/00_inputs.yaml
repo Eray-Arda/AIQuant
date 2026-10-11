@@ -1,0 +1,1514 @@
+schema_version: 1
+fixture: wp12/00_inputs
+guide_refs:
+- G p.9
+- G p.12
+- G p.34
+plan_refs:
+- docs/plan_phase0a.md WP12
+- docs/plan_phase0a.md WP13 (consumer)
+conditional_on:
+- FR1
+- FR2
+- FR3
+- FR4
+- FR5
+- FR6
+- FR7
+- FR8
+- FR9
+- FR10
+- FR11
+- FR12
+description: 'WP12 equity reconciliation packet inputs (Gate A3 [G p.12]): synthetic monthly decimal returns, labelled segments,
+  missing/null months, constituent sets, legs and the frozen readings. All values fictional; no vendor data, no src/.'
+frozen_readings:
+- id: FR1
+  text: 'Frequency: monthly decimal returns; all comparisons on the OVERLAPPING months of both series only.'
+  value: monthly decimal returns; overlapping months only
+  derivation: 'proposed default — frozen by controller, user review pending. Frequency: monthly decimal returns; all comparisons
+    on the OVERLAPPING months of both series only.'
+- id: FR2
+  text: 'U21 reading: comparisons are computed on LABELLED segments only; a month where either series is undefined is SKIPPED
+    and recorded in a missing-months table (never filled); flat/unlabelled months are reported separately and never enter
+    a metric.'
+  value: labelled months only; missing months skipped and recorded; flat/unlabelled reported separately
+  derivation: 'proposed default — frozen by controller, user review pending. U21 reading: comparisons are computed on LABELLED
+    segments only; a month where either series is undefined is SKIPPED and recorded in a missing-months table (never filled);
+    flat/unlabelled months are reported separately and never enter a metric.'
+- id: FR3
+  text: 'Rolling correlation: trailing window of the last 36 overlapping-pair monthly observations; all 36 required; obs-indexed
+    (not calendar-locked); a shorter tail produces no point and is recorded as such.'
+  value: window = 36 overlapping-pair observations, all required, obs-indexed
+  derivation: 'proposed default — frozen by controller, user review pending. Rolling correlation: trailing window of the
+    last 36 overlapping-pair monthly observations; all 36 required; obs-indexed (not calendar-locked); a shorter tail produces
+    no point and is recorded as such.'
+- id: FR4
+  text: 'Point estimates: plain OLS alpha/beta of the candidate series on the benchmark, monthly; no Newey-West in the point
+    estimate.'
+  value: plain OLS, beta = Sxy/Sxx, alpha = mean_y - beta*mean_x
+  derivation: 'proposed default — frozen by controller, user review pending. Point estimates: plain OLS alpha/beta of the
+    candidate series on the benchmark, monthly; no Newey-West in the point estimate.'
+- id: FR5
+  text: 'Uncertainty: moving-block bootstrap, block length 6 months, 10000 resamples, seeded (the seed is a recorded input).'
+  value: block length 6; B = 10000; seed = 20261012 (recorded input)
+  derivation: 'proposed default — frozen by controller, user review pending. Uncertainty: moving-block bootstrap, block
+    length 6 months, 10000 resamples, seeded (the seed is a recorded input).'
+- id: FR6
+  text: 'Ratios: mean ratio = candidate mean / benchmark mean (undefined if the benchmark mean is 0); volatility ratio uses
+    the sample (n-1) standard deviation (house convention, e.g. D79).'
+  value: sample (n-1) sd; mean ratio undefined at a zero benchmark mean
+  derivation: 'proposed default — frozen by controller, user review pending. Ratios: mean ratio = candidate mean / benchmark
+    mean (undefined if the benchmark mean is 0); volatility ratio uses the sample (n-1) standard deviation (house convention,
+    e.g. D79).'
+- id: FR7
+  text: 'Cumulative spread: ARITHMETIC cumulative sum of the monthly differences (candidate - benchmark) in decimal return
+    space; a compounded variant is a diagnostic only.'
+  value: arithmetic running sum of candidate minus benchmark
+  derivation: 'proposed default — frozen by controller, user review pending. Cumulative spread: ARITHMETIC cumulative sum
+    of the monthly differences (candidate - benchmark) in decimal return space; a compounded variant is a diagnostic only.'
+- id: FR8
+  text: 'Top-10 disagreement months: rank by |difference| descending, deterministic tie-break by earlier date first; a tie
+    case is included.'
+  value: '|diff| descending, earlier month first on ties'
+  derivation: 'proposed default — frozen by controller, user review pending. Top-10 disagreement months: rank by |difference|
+    descending, deterministic tie-break by earlier date first; a tie case is included.'
+- id: FR9
+  text: 'Constituent overlap: Jaccard of held-name sets per overlapping month where both sides publish constituents; one
+    side missing => not computable, never 0.'
+  value: Jaccard; missing side is not computable
+  derivation: 'proposed default — frozen by controller, user review pending. Constituent overlap: Jaccard of held-name sets
+    per overlapping month where both sides publish constituents; one side missing => not computable, never 0.'
+- id: FR10
+  text: 'Triage alerts: correlation < 0.7 and volatility ratio outside [0.5, 2.0] are investigation triggers flagged in
+    the output, never acceptance gates.'
+  value: 'triggers: corr < 0.7; vol ratio outside [0.5, 2.0]; not gates'
+  derivation: 'proposed default — frozen by controller, user review pending. Triage alerts: correlation < 0.7 and volatility
+    ratio outside [0.5, 2.0] are investigation triggers flagged in the output, never acceptance gates.'
+- id: FR11
+  text: 'Unit discipline: inputs are decimals; a percent-form input is converted to decimal exactly once.'
+  value: one percent->decimal conversion, exactly once
+  derivation: 'proposed default — frozen by controller, user review pending. Unit discipline: inputs are decimals; a percent-form
+    input is converted to decimal exactly once.'
+- id: FR12
+  text: 'Both portfolio conventions appear labelled separately: ECONOMIC_FACTOR_SPREAD (gross 2) and FUNDED_RESEARCH_PORTFOLIO
+    (gross 1, consistent denominator per [G p.9]); a case shows the two conventions giving different numbers from the same
+    legs.'
+  value: ECONOMIC_FACTOR_SPREAD gross 2; FUNDED_RESEARCH_PORTFOLIO gross 1; labelled separately
+  derivation: 'proposed default — frozen by controller, user review pending. Both portfolio conventions appear labelled
+    separately: ECONOMIC_FACTOR_SPREAD (gross 2) and FUNDED_RESEARCH_PORTFOLIO (gross 1, consistent denominator per [G p.9]);
+    a case shows the two conventions giving different numbers from the same legs.'
+constants:
+  overlap_rule: comparisons are computed on the OVERLAPPING months of both series only; a month where either series is undefined
+    is skipped and recorded, never filled
+  rolling:
+    window_obs: 36
+    requires_all_obs: true
+    indexing: trailing window of the last 36 overlapping-pair monthly observations, obs-indexed, not calendar-locked
+    short_tail: no point is produced and the month is recorded with no_point status
+  ols:
+    method: plain OLS of the candidate on the benchmark, monthly
+    beta: Sxy/Sxx
+    alpha: mean(candidate) - beta*mean(benchmark)
+    newey_west_in_point_estimate: false
+  bootstrap:
+    method: moving-block bootstrap
+    block_length: 6
+    n_resamples: 10000
+    seed: 20261012
+    rng: stdlib random.Random (Mersenne Twister); one rng.randrange(K) call per block draw, draws in resample order (b =
+      1..B) then block order; K = n - block_length + 1
+    ci:
+      level: 0.95
+      method: percentile
+      index_rule: idx = floor(q * n_valid) on the 0-based ascending sorted list of VALID resample statistics
+      lower_q: 0.025
+      upper_q: 0.975
+    degenerate_resample: a resample whose OLS is undefined (constant benchmark block pair) is excluded and counted, never
+      zero-filled
+    block_layout: n_blocks = ceil(n / block_length); the final block is truncated to n observations
+  mean_ratio: mean(candidate)/mean(benchmark); refused when the benchmark mean is 0
+  vol_ratio: sample (n-1) sd(candidate)/sample (n-1) sd(benchmark); refused when the benchmark sd is 0 (house convention,
+    e.g. D79 L06)
+  cumulative_spread: ARITHMETIC cumulative sum of the monthly (candidate - benchmark) decimal differences
+  top10: rank by |difference| descending; deterministic tie-break by earlier month first
+  constituent_overlap: Jaccard of held-name sets per overlapping month where both sides publish constituents; a missing
+    or both-empty pair is not computable, never 0
+  triage:
+    corr_below: 0.7
+    vol_ratio_outside:
+    - 0.5
+    - 2.0
+    acceptance_gate: false
+    note: investigation triggers, not acceptance thresholds [G p.12]
+  unit_rule: inputs are decimals; a percent-form input is converted to decimal exactly once
+  portfolio_conventions:
+    ECONOMIC_FACTOR_SPREAD: unit long minus unit short, gross exposure 2
+    FUNDED_RESEARCH_PORTFOLIO: half each leg, gross exposure 1, denominator consistent across ratios [G p.9]
+  derivation: proposed default — frozen by controller, user review pending. All twelve readings are recorded inputs of this
+    fixture.
+main_series:
+  months: 2023-01 .. 2024-03 (15 calendar months)
+  candidate:
+    label_rule: momentum_account; 2023-01 unlabelled (no segment before the first execution); 2023-07 FLAT_UNAVAILABLE
+    months:
+      2023-01:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        state: unlabelled
+        label: null
+      2023-02:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: momentum_account
+      2023-03:
+        value:
+          fraction: -3/100
+          decimal: '-0.03'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: momentum_account
+      2023-04:
+        value:
+          fraction: 1/20
+          decimal: '0.05'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: momentum_account
+      2023-05:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: momentum_account
+      2023-06:
+        value:
+          fraction: 1/25
+          decimal: '0.04'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: momentum_account
+      2023-07:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        state: flat
+        label: FLAT_UNAVAILABLE
+      2023-08:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: momentum_account
+      2023-09:
+        value:
+          fraction: 3/100
+          decimal: '0.03'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: momentum_account
+      2023-10:
+        value: null
+        reason: late_publication
+        state: missing
+        label: momentum_account
+      2023-11:
+        value:
+          fraction: -1/20
+          decimal: '-0.05'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: momentum_account
+      2023-12:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: momentum_account
+      2024-01:
+        value:
+          fraction: 3/50
+          decimal: '0.06'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: momentum_account
+      2024-02:
+        value:
+          fraction: -1/25
+          decimal: '-0.04'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: momentum_account
+      2024-03:
+        value:
+          fraction: -1/25
+          decimal: '-0.04'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: momentum_account
+    derivation: synthetic decimal monthly returns (hundredths); missing months carry a reason code and null, never 0
+  benchmark:
+    label_rule: benchmark_momentum (always labelled)
+    months:
+      2023-01:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: benchmark_momentum
+      2023-02:
+        value:
+          fraction: 3/100
+          decimal: '0.03'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: benchmark_momentum
+      2023-03:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: benchmark_momentum
+      2023-04:
+        value:
+          fraction: 1/25
+          decimal: '0.04'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: benchmark_momentum
+      2023-05:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: benchmark_momentum
+      2023-06:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: benchmark_momentum
+      2023-07:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: benchmark_momentum
+      2023-08:
+        value:
+          fraction: -3/100
+          decimal: '-0.03'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: benchmark_momentum
+      2023-09:
+        value:
+          fraction: 3/50
+          decimal: '0.06'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: benchmark_momentum
+      2023-10:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: benchmark_momentum
+      2023-11:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: benchmark_momentum
+      2023-12:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: benchmark_momentum
+      2024-01:
+        value: null
+        reason: outage
+        state: missing
+        label: benchmark_momentum
+      2024-02:
+        value:
+          fraction: 1/20
+          decimal: '0.05'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: benchmark_momentum
+      2024-03:
+        value:
+          fraction: -3/50
+          decimal: '-0.06'
+          decimal_is_exact: true
+        reason: null
+        state: labelled_defined
+        label: benchmark_momentum
+    derivation: synthetic benchmark decimal monthly returns (hundredths)
+  derivation: candidate 2023-10 late_publication and 2024-03 no_trade; benchmark 2024-01 outage
+long_series:
+  months: 2019-01 .. 2022-06 (42 calendar months)
+  candidate:
+    months:
+      2019-01:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2019-02:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2019-03:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2019-04:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2019-05:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2019-06:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2019-07:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2019-08:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2019-09:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2019-10:
+        value: null
+        reason: no_trade
+        label: lowvol_account
+      2019-11:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2019-12:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2020-01:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2020-02:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2020-03:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2020-04:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2020-05:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2020-06:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2020-07:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2020-08:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2020-09:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2020-10:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2020-11:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2020-12:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2021-01:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2021-02:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2021-03:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2021-04:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2021-05:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2021-06:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2021-07:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2021-08:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2021-09:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2021-10:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2021-11:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2021-12:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2022-01:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2022-02:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2022-03:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2022-04:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2022-05:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+      2022-06:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: lowvol_account
+    derivation: cycle of five exact hundredth returns [1/100, 2/100, -1/100, -2/100, 0] assigned by CALENDAR month index;
+      the missing month keeps no candidate value
+  benchmark:
+    months:
+      2019-01:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2019-02:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2019-03:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2019-04:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2019-05:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2019-06:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2019-07:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2019-08:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2019-09:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2019-10:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2019-11:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2019-12:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2020-01:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2020-02:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2020-03:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2020-04:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2020-05:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2020-06:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2020-07:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2020-08:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2020-09:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2020-10:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2020-11:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2020-12:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2021-01:
+        value: null
+        reason: outage
+        label: benchmark_lowvol
+      2021-02:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2021-03:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2021-04:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2021-05:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2021-06:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2021-07:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2021-08:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2021-09:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2021-10:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2021-11:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2021-12:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2022-01:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2022-02:
+        value:
+          fraction: -1/50
+          decimal: '-0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2022-03:
+        value:
+          fraction: 1/100
+          decimal: '0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2022-04:
+        value:
+          fraction: '0'
+          decimal: '0'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2022-05:
+        value:
+          fraction: 1/50
+          decimal: '0.02'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+      2022-06:
+        value:
+          fraction: -1/100
+          decimal: '-0.01'
+          decimal_is_exact: true
+        reason: null
+        label: benchmark_lowvol
+    derivation: cycle of five exact hundredth returns [2/100, -1/100, -2/100, 1/100, 0] assigned by CALENDAR month index;
+      the missing month keeps no benchmark value
+  missing_months:
+  - month: 2019-10
+    series: candidate
+    reason: no_trade
+  - month: 2021-01
+    series: benchmark
+    reason: outage
+  derivation: two missing months force the 36-observation window to end later than the 36th calendar month
+no_overlap_case:
+  candidate_months:
+    2020-01:
+      value:
+        fraction: 1/100
+        decimal: '0.01'
+        decimal_is_exact: true
+      label: momentum_account
+    2020-02:
+      value:
+        fraction: 1/50
+        decimal: '0.02'
+        decimal_is_exact: true
+      label: momentum_account
+    2020-03:
+      value:
+        fraction: 3/100
+        decimal: '0.03'
+        decimal_is_exact: true
+      label: momentum_account
+  benchmark_months:
+    2020-07:
+      value:
+        fraction: 1/50
+        decimal: '0.02'
+        decimal_is_exact: true
+      label: benchmark_momentum
+    2020-08:
+      value:
+        fraction: 1/100
+        decimal: '0.01'
+        decimal_is_exact: true
+      label: benchmark_momentum
+    2020-09:
+      value:
+        fraction: 1/25
+        decimal: '0.04'
+        decimal_is_exact: true
+      label: benchmark_momentum
+  derivation: 'disjoint month sets: zero overlapping months; every metric is refused, never 0'
+bootstrap_case:
+  months:
+  - 2020-01
+  - 2020-02
+  - 2020-03
+  - 2020-04
+  - 2020-05
+  - 2020-06
+  - 2020-07
+  - 2020-08
+  - 2020-09
+  - 2020-10
+  - 2020-11
+  - 2020-12
+  benchmark:
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 3/100
+    decimal: '0.03'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  candidate:
+  - fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 3/100
+    decimal: '0.03'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  - fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  - fraction: 1/20
+    decimal: '0.05'
+    decimal_is_exact: true
+  - fraction: -1/100
+    decimal: '-0.01'
+    decimal_is_exact: true
+  - fraction: 1/25
+    decimal: '0.04'
+    decimal_is_exact: true
+  - fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  - fraction: 3/100
+    decimal: '0.03'
+    decimal_is_exact: true
+  derivation: 12 monthly observations; benchmark months 1..7 are constant 1/100 so the blocks starting at overlap positions
+    0 and 1 make the resample OLS undefined (a pinned degenerate case)
+unit_case:
+  months:
+  - 2022-01
+  - 2022-02
+  - 2022-03
+  - 2022-04
+  - 2022-05
+  percent_form:
+    unit: percent
+    values:
+    - fraction: 5/2
+      decimal: '2.5'
+      decimal_is_exact: true
+    - fraction: '-1'
+      decimal: '-1'
+      decimal_is_exact: true
+    - fraction: 1/2
+      decimal: '0.5'
+      decimal_is_exact: true
+    - fraction: '1'
+      decimal: '1'
+      decimal_is_exact: true
+    - fraction: 1/8
+      decimal: '0.125'
+      decimal_is_exact: true
+  decimal_twin:
+    unit: decimal
+    values:
+    - fraction: 1/40
+      decimal: '0.025'
+      decimal_is_exact: true
+    - fraction: -1/100
+      decimal: '-0.01'
+      decimal_is_exact: true
+    - fraction: 1/200
+      decimal: '0.005'
+      decimal_is_exact: true
+    - fraction: 1/100
+      decimal: '0.01'
+      decimal_is_exact: true
+    - fraction: 1/800
+      decimal: '0.00125'
+      decimal_is_exact: true
+  benchmark:
+    unit: decimal
+    values:
+    - fraction: 1/50
+      decimal: '0.02'
+      decimal_is_exact: true
+    - fraction: 1/100
+      decimal: '0.01'
+      decimal_is_exact: true
+    - fraction: '0'
+      decimal: '0'
+      decimal_is_exact: true
+    - fraction: -1/100
+      decimal: '-0.01'
+      decimal_is_exact: true
+    - fraction: 1/100
+      decimal: '0.01'
+      decimal_is_exact: true
+  derivation: the percent series is the twin multiplied by 100; one conversion divides by 100 exactly once
+legs_case:
+  months:
+  - 2024-01
+  - 2024-02
+  - 2024-03
+  R_high:
+  - fraction: 3/50
+    decimal: '0.06'
+    decimal_is_exact: true
+  - fraction: -3/100
+    decimal: '-0.03'
+    decimal_is_exact: true
+  - fraction: 3/100
+    decimal: '0.03'
+    decimal_is_exact: true
+  R_low:
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  derivation: unit long and unit short leg returns; ECONOMIC_FACTOR_SPREAD keeps the 1:-1 exposure (gross 2, G p.9), FUNDED_RESEARCH_PORTFOLIO
+    allocates +0.5/-0.5 (gross 1) and its return is 0.5*(R_high - R_low)
+constituents_case:
+  months:
+    2024-01:
+      candidate:
+      - S01
+      - S02
+      - S03
+      benchmark:
+      - S02
+      - S03
+      - S04
+      benchmark_missing_reason: null
+    2024-02:
+      candidate:
+      - S01
+      - S02
+      benchmark:
+      - S03
+      - S04
+      benchmark_missing_reason: null
+    2024-03:
+      candidate:
+      - S01
+      - S02
+      - S03
+      benchmark:
+      - S01
+      - S02
+      - S03
+      benchmark_missing_reason: null
+    2024-04:
+      candidate:
+      - S01
+      - S02
+      benchmark: null
+      benchmark_missing_reason: outage
+    2024-05:
+      candidate: []
+      benchmark:
+      - S01
+      benchmark_missing_reason: null
+    2024-06:
+      candidate: []
+      benchmark: []
+      benchmark_missing_reason: null
+    2024-07:
+      candidate:
+      - S01
+      benchmark: []
+      benchmark_missing_reason: null
+  derivation: fictional held-name sets; 2024-04 benchmark constituents unavailable (outage); 2024-06 both sides empty (Jaccard
+    0/0)
+boundary_cases:
+- id: CORR_AT_0.7
+  case: 'correlation exactly 0.7 (equality is NOT flagged: the trigger is corr < 0.7)'
+  benchmark:
+  - fraction: '-2'
+    decimal: '-2'
+    decimal_is_exact: true
+  - fraction: '-1'
+    decimal: '-1'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+  - fraction: '2'
+    decimal: '2'
+    decimal_is_exact: true
+  candidate:
+  - fraction: '-2'
+    decimal: '-2'
+    decimal_is_exact: true
+  - fraction: '-1'
+    decimal: '-1'
+    decimal_is_exact: true
+  - fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+  - fraction: '2'
+    decimal: '2'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  derivation: 'correlation exactly 0.7 (equality is NOT flagged: the trigger is corr < 0.7)'
+- id: CORR_AT_MINUS_0.7
+  case: 'correlation exactly -0.7 (flagged: -0.7 < 0.7)'
+  benchmark:
+  - fraction: '-2'
+    decimal: '-2'
+    decimal_is_exact: true
+  - fraction: '-1'
+    decimal: '-1'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+  - fraction: '2'
+    decimal: '2'
+    decimal_is_exact: true
+  candidate:
+  - fraction: '2'
+    decimal: '2'
+    decimal_is_exact: true
+  - fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+  - fraction: '-1'
+    decimal: '-1'
+    decimal_is_exact: true
+  - fraction: '-2'
+    decimal: '-2'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  derivation: 'correlation exactly -0.7 (flagged: -0.7 < 0.7)'
+- id: VOL_RATIO_AT_0.5
+  case: 'sample sd ratio exactly 0.5 (equality is NOT flagged: outside means < 0.5 or > 2.0)'
+  benchmark:
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: 1/4
+    decimal: '0.25'
+    decimal_is_exact: true
+  - fraction: 1/2
+    decimal: '0.5'
+    decimal_is_exact: true
+  candidate:
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: 1/8
+    decimal: '0.125'
+    decimal_is_exact: true
+  - fraction: 1/4
+    decimal: '0.25'
+    decimal_is_exact: true
+  derivation: 'sample sd ratio exactly 0.5 (equality is NOT flagged: outside means < 0.5 or > 2.0)'
+- id: VOL_RATIO_BELOW
+  case: sample sd ratio 0.4999 (flagged)
+  benchmark:
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: 1/4
+    decimal: '0.25'
+    decimal_is_exact: true
+  - fraction: 1/2
+    decimal: '0.5'
+    decimal_is_exact: true
+  candidate:
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: 4999/40000
+    decimal: '0.124975'
+    decimal_is_exact: true
+  - fraction: 4999/20000
+    decimal: '0.24995'
+    decimal_is_exact: true
+  derivation: sample sd ratio 0.4999 (flagged)
+- id: VOL_RATIO_AT_2.0
+  case: sample sd ratio exactly 2.0 (equality is NOT flagged)
+  benchmark:
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: 1/4
+    decimal: '0.25'
+    decimal_is_exact: true
+  - fraction: 1/2
+    decimal: '0.5'
+    decimal_is_exact: true
+  candidate:
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: 1/2
+    decimal: '0.5'
+    decimal_is_exact: true
+  - fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+  derivation: sample sd ratio exactly 2.0 (equality is NOT flagged)
+- id: VOL_RATIO_ABOVE
+  case: sample sd ratio 2.0004 (flagged)
+  benchmark:
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: 1/4
+    decimal: '0.25'
+    decimal_is_exact: true
+  - fraction: 1/2
+    decimal: '0.5'
+    decimal_is_exact: true
+  candidate:
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: 5001/10000
+    decimal: '0.5001'
+    decimal_is_exact: true
+  - fraction: 5001/5000
+    decimal: '1.0002'
+    decimal_is_exact: true
+  derivation: sample sd ratio 2.0004 (flagged)
+- id: TRIAGE_POSITIVE
+  case: 'both triggers fire: corr = 1/sqrt(5) < 0.7 and sd ratio = sqrt(5) > 2.0'
+  benchmark:
+  - fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  - fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  candidate:
+  - fraction: 7/100
+    decimal: '0.07'
+    decimal_is_exact: true
+  - fraction: 3/100
+    decimal: '0.03'
+    decimal_is_exact: true
+  - fraction: 1/20
+    decimal: '0.05'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  derivation: 'both triggers fire: corr = 1/sqrt(5) < 0.7 and sd ratio = sqrt(5) > 2.0'
+- id: MEAN_RATIO_BENCHMARK_MEAN_ZERO
+  case: 'benchmark mean exactly 0: mean ratio refused, vol ratio and correlation defined'
+  benchmark:
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: -1/100
+    decimal: '-0.01'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  candidate:
+  - fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  derivation: 'benchmark mean exactly 0: mean ratio refused, vol ratio and correlation defined'
+- id: VOL_RATIO_BENCHMARK_SD_ZERO
+  case: 'benchmark sd exactly 0: vol ratio refused, mean ratio defined'
+  benchmark:
+  - fraction: 1/10
+    decimal: '0.1'
+    decimal_is_exact: true
+  - fraction: 1/10
+    decimal: '0.1'
+    decimal_is_exact: true
+  - fraction: 1/10
+    decimal: '0.1'
+    decimal_is_exact: true
+  candidate:
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: 1/20
+    decimal: '0.05'
+    decimal_is_exact: true
+  - fraction: 1/10
+    decimal: '0.1'
+    decimal_is_exact: true
+  derivation: 'benchmark sd exactly 0: vol ratio refused, mean ratio defined'
+- id: SINGLE_OVERLAP
+  case: 'one overlapping month: mean ratio 1/2; vol ratio, correlation, beta and alpha refused'
+  benchmark:
+  - fraction: 1/25
+    decimal: '0.04'
+    decimal_is_exact: true
+  candidate:
+  - fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  derivation: 'one overlapping month: mean ratio 1/2; vol ratio, correlation, beta and alpha refused'

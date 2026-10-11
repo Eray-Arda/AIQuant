@@ -1,0 +1,1229 @@
+schema_version: 1
+fixture: wp12/04_bootstrap
+guide_refs:
+- G p.12
+conditional_on:
+- FR4
+- FR5
+description: 'the exact block-bootstrap CI algorithm pinned two ways: an exhaustive small case (all resamples written out)
+  and a fixed-seed 10000-resample case with recorded outputs'
+frozen_inputs:
+  block_length: 6
+  n_resamples: 10000
+  seed: 20261012
+  rng: stdlib random.Random (Mersenne Twister)
+  ci:
+    level: 0.95
+    method: percentile
+    lower_q: 0.025
+    upper_q: 0.975
+    index_rule: idx = floor(q * n_valid), 0-based, ascending sorted valid statistics
+  derivation: proposed default — frozen by controller, user review pending. block length 6 months, 10000 resamples, seeded
+data:
+  months:
+  - 2020-01
+  - 2020-02
+  - 2020-03
+  - 2020-04
+  - 2020-05
+  - 2020-06
+  - 2020-07
+  - 2020-08
+  - 2020-09
+  - 2020-10
+  - 2020-11
+  - 2020-12
+  benchmark:
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 3/100
+    decimal: '0.03'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  candidate:
+  - fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  - fraction: '0'
+    decimal: '0'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 3/100
+    decimal: '0.03'
+    decimal_is_exact: true
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  - fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  - fraction: 1/20
+    decimal: '0.05'
+    decimal_is_exact: true
+  - fraction: -1/100
+    decimal: '-0.01'
+    decimal_is_exact: true
+  - fraction: 1/25
+    decimal: '0.04'
+    decimal_is_exact: true
+  - fraction: 1/50
+    decimal: '0.02'
+    decimal_is_exact: true
+  - fraction: 3/100
+    decimal: '0.03'
+    decimal_is_exact: true
+  derivation: 12 monthly observations; benchmark obs 1..7 constant at 1/100
+point_estimates:
+  beta:
+    fraction: 18/17
+    decimal: '1.05882352941176'
+    decimal_is_exact: false
+  alpha:
+    fraction: 13/1700
+    decimal: '0.00764705882352941'
+    decimal_is_exact: false
+  derivation: plain OLS on the 12 observations (no Newey-West in the point estimate)
+enumerated_case:
+  resamples:
+  - resample: 1
+    blocks_zero_based:
+    - 0
+    - 0
+    status: degenerate
+    derivation: blocks of length 6 starting at obs 0 and 0, concatenated (n = 12)
+    refusal: OLS_UNDEFINED_BENCHMARK_VARIANCE_ZERO
+  - resample: 2
+    blocks_zero_based:
+    - 0
+    - 1
+    status: degenerate
+    derivation: blocks of length 6 starting at obs 0 and 1, concatenated (n = 12)
+    refusal: OLS_UNDEFINED_BENCHMARK_VARIANCE_ZERO
+  - resample: 3
+    blocks_zero_based:
+    - 0
+    - 2
+    status: valid
+    derivation: blocks of length 6 starting at obs 0 and 2, concatenated (n = 12)
+    beta:
+      fraction: 37/11
+      decimal: '3.36363636363636'
+      decimal_is_exact: false
+    alpha:
+      fraction: -19/1100
+      decimal: '-0.0172727272727273'
+      decimal_is_exact: false
+  - resample: 4
+    blocks_zero_based:
+    - 0
+    - 3
+    status: valid
+    derivation: blocks of length 6 starting at obs 0 and 3, concatenated (n = 12)
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: -1/80
+      decimal: '-0.0125'
+      decimal_is_exact: true
+  - resample: 5
+    blocks_zero_based:
+    - 0
+    - 4
+    status: valid
+    derivation: blocks of length 6 starting at obs 0 and 4, concatenated (n = 12)
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: -7/600
+      decimal: '-0.0116666666666667'
+      decimal_is_exact: false
+  - resample: 6
+    blocks_zero_based:
+    - 0
+    - 5
+    status: valid
+    derivation: blocks of length 6 starting at obs 0 and 5, concatenated (n = 12)
+    beta:
+      fraction: 37/34
+      decimal: '1.08823529411765'
+      decimal_is_exact: false
+    alpha:
+      fraction: 11/1700
+      decimal: '0.00647058823529412'
+      decimal_is_exact: false
+  - resample: 7
+    blocks_zero_based:
+    - 0
+    - 6
+    status: valid
+    derivation: blocks of length 6 starting at obs 0 and 6, concatenated (n = 12)
+    beta:
+      fraction: 18/17
+      decimal: '1.05882352941176'
+      decimal_is_exact: false
+    alpha:
+      fraction: 13/1700
+      decimal: '0.00764705882352941'
+      decimal_is_exact: false
+  - resample: 8
+    blocks_zero_based:
+    - 1
+    - 0
+    status: degenerate
+    derivation: blocks of length 6 starting at obs 1 and 0, concatenated (n = 12)
+    refusal: OLS_UNDEFINED_BENCHMARK_VARIANCE_ZERO
+  - resample: 9
+    blocks_zero_based:
+    - 1
+    - 1
+    status: degenerate
+    derivation: blocks of length 6 starting at obs 1 and 1, concatenated (n = 12)
+    refusal: OLS_UNDEFINED_BENCHMARK_VARIANCE_ZERO
+  - resample: 10
+    blocks_zero_based:
+    - 1
+    - 2
+    status: valid
+    derivation: blocks of length 6 starting at obs 1 and 2, concatenated (n = 12)
+    beta:
+      fraction: 37/11
+      decimal: '3.36363636363636'
+      decimal_is_exact: false
+    alpha:
+      fraction: -19/1100
+      decimal: '-0.0172727272727273'
+      decimal_is_exact: false
+  - resample: 11
+    blocks_zero_based:
+    - 1
+    - 3
+    status: valid
+    derivation: blocks of length 6 starting at obs 1 and 3, concatenated (n = 12)
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: -1/80
+      decimal: '-0.0125'
+      decimal_is_exact: true
+  - resample: 12
+    blocks_zero_based:
+    - 1
+    - 4
+    status: valid
+    derivation: blocks of length 6 starting at obs 1 and 4, concatenated (n = 12)
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: -7/600
+      decimal: '-0.0116666666666667'
+      decimal_is_exact: false
+  - resample: 13
+    blocks_zero_based:
+    - 1
+    - 5
+    status: valid
+    derivation: blocks of length 6 starting at obs 1 and 5, concatenated (n = 12)
+    beta:
+      fraction: 37/34
+      decimal: '1.08823529411765'
+      decimal_is_exact: false
+    alpha:
+      fraction: 11/1700
+      decimal: '0.00647058823529412'
+      decimal_is_exact: false
+  - resample: 14
+    blocks_zero_based:
+    - 1
+    - 6
+    status: valid
+    derivation: blocks of length 6 starting at obs 1 and 6, concatenated (n = 12)
+    beta:
+      fraction: 18/17
+      decimal: '1.05882352941176'
+      decimal_is_exact: false
+    alpha:
+      fraction: 13/1700
+      decimal: '0.00764705882352941'
+      decimal_is_exact: false
+  - resample: 15
+    blocks_zero_based:
+    - 2
+    - 0
+    status: valid
+    derivation: blocks of length 6 starting at obs 2 and 0, concatenated (n = 12)
+    beta:
+      fraction: 37/11
+      decimal: '3.36363636363636'
+      decimal_is_exact: false
+    alpha:
+      fraction: -19/1100
+      decimal: '-0.0172727272727273'
+      decimal_is_exact: false
+  - resample: 16
+    blocks_zero_based:
+    - 2
+    - 1
+    status: valid
+    derivation: blocks of length 6 starting at obs 2 and 1, concatenated (n = 12)
+    beta:
+      fraction: 37/11
+      decimal: '3.36363636363636'
+      decimal_is_exact: false
+    alpha:
+      fraction: -19/1100
+      decimal: '-0.0172727272727273'
+      decimal_is_exact: false
+  - resample: 17
+    blocks_zero_based:
+    - 2
+    - 2
+    status: valid
+    derivation: blocks of length 6 starting at obs 2 and 2, concatenated (n = 12)
+    beta:
+      fraction: 16/5
+      decimal: '3.2'
+      decimal_is_exact: true
+    alpha:
+      fraction: -7/500
+      decimal: '-0.014'
+      decimal_is_exact: true
+  - resample: 18
+    blocks_zero_based:
+    - 2
+    - 3
+    status: valid
+    derivation: blocks of length 6 starting at obs 2 and 3, concatenated (n = 12)
+    beta:
+      fraction: 106/35
+      decimal: '3.02857142857143'
+      decimal_is_exact: false
+    alpha:
+      fraction: -39/3500
+      decimal: '-0.0111428571428571'
+      decimal_is_exact: false
+  - resample: 19
+    blocks_zero_based:
+    - 2
+    - 4
+    status: valid
+    derivation: blocks of length 6 starting at obs 2 and 4, concatenated (n = 12)
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: -1/100
+      decimal: '-0.01'
+      decimal_is_exact: true
+  - resample: 20
+    blocks_zero_based:
+    - 2
+    - 5
+    status: valid
+    derivation: blocks of length 6 starting at obs 2 and 5, concatenated (n = 12)
+    beta:
+      fraction: 32/25
+      decimal: '1.28'
+      decimal_is_exact: true
+    alpha:
+      fraction: 11/1500
+      decimal: '0.00733333333333333'
+      decimal_is_exact: false
+  - resample: 21
+    blocks_zero_based:
+    - 2
+    - 6
+    status: valid
+    derivation: blocks of length 6 starting at obs 2 and 6, concatenated (n = 12)
+    beta:
+      fraction: 31/25
+      decimal: '1.24'
+      decimal_is_exact: true
+    alpha:
+      fraction: 13/1500
+      decimal: '0.00866666666666667'
+      decimal_is_exact: false
+  - resample: 22
+    blocks_zero_based:
+    - 3
+    - 0
+    status: valid
+    derivation: blocks of length 6 starting at obs 3 and 0, concatenated (n = 12)
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: -1/80
+      decimal: '-0.0125'
+      decimal_is_exact: true
+  - resample: 23
+    blocks_zero_based:
+    - 3
+    - 1
+    status: valid
+    derivation: blocks of length 6 starting at obs 3 and 1, concatenated (n = 12)
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: -1/80
+      decimal: '-0.0125'
+      decimal_is_exact: true
+  - resample: 24
+    blocks_zero_based:
+    - 3
+    - 2
+    status: valid
+    derivation: blocks of length 6 starting at obs 3 and 2, concatenated (n = 12)
+    beta:
+      fraction: 106/35
+      decimal: '3.02857142857143'
+      decimal_is_exact: false
+    alpha:
+      fraction: -39/3500
+      decimal: '-0.0111428571428571'
+      decimal_is_exact: false
+  - resample: 25
+    blocks_zero_based:
+    - 3
+    - 3
+    status: valid
+    derivation: blocks of length 6 starting at obs 3 and 3, concatenated (n = 12)
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: -1/100
+      decimal: '-0.01'
+      decimal_is_exact: true
+  - resample: 26
+    blocks_zero_based:
+    - 3
+    - 4
+    status: valid
+    derivation: blocks of length 6 starting at obs 3 and 4, concatenated (n = 12)
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: -11/1200
+      decimal: '-0.00916666666666667'
+      decimal_is_exact: false
+  - resample: 27
+    blocks_zero_based:
+    - 3
+    - 5
+    status: valid
+    derivation: blocks of length 6 starting at obs 3 and 5, concatenated (n = 12)
+    beta:
+      fraction: 35/23
+      decimal: '1.52173913043478'
+      decimal_is_exact: false
+    alpha:
+      fraction: 9/2300
+      decimal: '0.00391304347826087'
+      decimal_is_exact: false
+  - resample: 28
+    blocks_zero_based:
+    - 3
+    - 6
+    status: valid
+    derivation: blocks of length 6 starting at obs 3 and 6, concatenated (n = 12)
+    beta:
+      fraction: 3/2
+      decimal: '1.5'
+      decimal_is_exact: true
+    alpha:
+      fraction: 1/200
+      decimal: '0.005'
+      decimal_is_exact: true
+  - resample: 29
+    blocks_zero_based:
+    - 4
+    - 0
+    status: valid
+    derivation: blocks of length 6 starting at obs 4 and 0, concatenated (n = 12)
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: -7/600
+      decimal: '-0.0116666666666667'
+      decimal_is_exact: false
+  - resample: 30
+    blocks_zero_based:
+    - 4
+    - 1
+    status: valid
+    derivation: blocks of length 6 starting at obs 4 and 1, concatenated (n = 12)
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: -7/600
+      decimal: '-0.0116666666666667'
+      decimal_is_exact: false
+  - resample: 31
+    blocks_zero_based:
+    - 4
+    - 2
+    status: valid
+    derivation: blocks of length 6 starting at obs 4 and 2, concatenated (n = 12)
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: -1/100
+      decimal: '-0.01'
+      decimal_is_exact: true
+  - resample: 32
+    blocks_zero_based:
+    - 4
+    - 3
+    status: valid
+    derivation: blocks of length 6 starting at obs 4 and 3, concatenated (n = 12)
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: -11/1200
+      decimal: '-0.00916666666666667'
+      decimal_is_exact: false
+  - resample: 33
+    blocks_zero_based:
+    - 4
+    - 4
+    status: valid
+    derivation: blocks of length 6 starting at obs 4 and 4, concatenated (n = 12)
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: -1/120
+      decimal: '-0.00833333333333333'
+      decimal_is_exact: false
+  - resample: 34
+    blocks_zero_based:
+    - 4
+    - 5
+    status: valid
+    derivation: blocks of length 6 starting at obs 4 and 5, concatenated (n = 12)
+    beta:
+      fraction: 3/2
+      decimal: '1.5'
+      decimal_is_exact: true
+    alpha:
+      fraction: 1/200
+      decimal: '0.005'
+      decimal_is_exact: true
+  - resample: 35
+    blocks_zero_based:
+    - 4
+    - 6
+    status: valid
+    derivation: blocks of length 6 starting at obs 4 and 6, concatenated (n = 12)
+    beta:
+      fraction: 34/23
+      decimal: '1.47826086956522'
+      decimal_is_exact: false
+    alpha:
+      fraction: 7/1150
+      decimal: '0.00608695652173913'
+      decimal_is_exact: false
+  - resample: 36
+    blocks_zero_based:
+    - 5
+    - 0
+    status: valid
+    derivation: blocks of length 6 starting at obs 5 and 0, concatenated (n = 12)
+    beta:
+      fraction: 37/34
+      decimal: '1.08823529411765'
+      decimal_is_exact: false
+    alpha:
+      fraction: 11/1700
+      decimal: '0.00647058823529412'
+      decimal_is_exact: false
+  - resample: 37
+    blocks_zero_based:
+    - 5
+    - 1
+    status: valid
+    derivation: blocks of length 6 starting at obs 5 and 1, concatenated (n = 12)
+    beta:
+      fraction: 37/34
+      decimal: '1.08823529411765'
+      decimal_is_exact: false
+    alpha:
+      fraction: 11/1700
+      decimal: '0.00647058823529412'
+      decimal_is_exact: false
+  - resample: 38
+    blocks_zero_based:
+    - 5
+    - 2
+    status: valid
+    derivation: blocks of length 6 starting at obs 5 and 2, concatenated (n = 12)
+    beta:
+      fraction: 32/25
+      decimal: '1.28'
+      decimal_is_exact: true
+    alpha:
+      fraction: 11/1500
+      decimal: '0.00733333333333333'
+      decimal_is_exact: false
+  - resample: 39
+    blocks_zero_based:
+    - 5
+    - 3
+    status: valid
+    derivation: blocks of length 6 starting at obs 5 and 3, concatenated (n = 12)
+    beta:
+      fraction: 35/23
+      decimal: '1.52173913043478'
+      decimal_is_exact: false
+    alpha:
+      fraction: 9/2300
+      decimal: '0.00391304347826087'
+      decimal_is_exact: false
+  - resample: 40
+    blocks_zero_based:
+    - 5
+    - 4
+    status: valid
+    derivation: blocks of length 6 starting at obs 5 and 4, concatenated (n = 12)
+    beta:
+      fraction: 3/2
+      decimal: '1.5'
+      decimal_is_exact: true
+    alpha:
+      fraction: 1/200
+      decimal: '0.005'
+      decimal_is_exact: true
+  - resample: 41
+    blocks_zero_based:
+    - 5
+    - 5
+    status: valid
+    derivation: blocks of length 6 starting at obs 5 and 5, concatenated (n = 12)
+    beta:
+      fraction: '1'
+      decimal: '1'
+      decimal_is_exact: true
+    alpha:
+      fraction: 1/100
+      decimal: '0.01'
+      decimal_is_exact: true
+  - resample: 42
+    blocks_zero_based:
+    - 5
+    - 6
+    status: valid
+    derivation: blocks of length 6 starting at obs 5 and 6, concatenated (n = 12)
+    beta:
+      fraction: 31/32
+      decimal: '0.96875'
+      decimal_is_exact: true
+    alpha:
+      fraction: 9/800
+      decimal: '0.01125'
+      decimal_is_exact: true
+  - resample: 43
+    blocks_zero_based:
+    - 6
+    - 0
+    status: valid
+    derivation: blocks of length 6 starting at obs 6 and 0, concatenated (n = 12)
+    beta:
+      fraction: 18/17
+      decimal: '1.05882352941176'
+      decimal_is_exact: false
+    alpha:
+      fraction: 13/1700
+      decimal: '0.00764705882352941'
+      decimal_is_exact: false
+  - resample: 44
+    blocks_zero_based:
+    - 6
+    - 1
+    status: valid
+    derivation: blocks of length 6 starting at obs 6 and 1, concatenated (n = 12)
+    beta:
+      fraction: 18/17
+      decimal: '1.05882352941176'
+      decimal_is_exact: false
+    alpha:
+      fraction: 13/1700
+      decimal: '0.00764705882352941'
+      decimal_is_exact: false
+  - resample: 45
+    blocks_zero_based:
+    - 6
+    - 2
+    status: valid
+    derivation: blocks of length 6 starting at obs 6 and 2, concatenated (n = 12)
+    beta:
+      fraction: 31/25
+      decimal: '1.24'
+      decimal_is_exact: true
+    alpha:
+      fraction: 13/1500
+      decimal: '0.00866666666666667'
+      decimal_is_exact: false
+  - resample: 46
+    blocks_zero_based:
+    - 6
+    - 3
+    status: valid
+    derivation: blocks of length 6 starting at obs 6 and 3, concatenated (n = 12)
+    beta:
+      fraction: 3/2
+      decimal: '1.5'
+      decimal_is_exact: true
+    alpha:
+      fraction: 1/200
+      decimal: '0.005'
+      decimal_is_exact: true
+  - resample: 47
+    blocks_zero_based:
+    - 6
+    - 4
+    status: valid
+    derivation: blocks of length 6 starting at obs 6 and 4, concatenated (n = 12)
+    beta:
+      fraction: 34/23
+      decimal: '1.47826086956522'
+      decimal_is_exact: false
+    alpha:
+      fraction: 7/1150
+      decimal: '0.00608695652173913'
+      decimal_is_exact: false
+  - resample: 48
+    blocks_zero_based:
+    - 6
+    - 5
+    status: valid
+    derivation: blocks of length 6 starting at obs 6 and 5, concatenated (n = 12)
+    beta:
+      fraction: 31/32
+      decimal: '0.96875'
+      decimal_is_exact: true
+    alpha:
+      fraction: 9/800
+      decimal: '0.01125'
+      decimal_is_exact: true
+  - resample: 49
+    blocks_zero_based:
+    - 6
+    - 6
+    status: valid
+    derivation: blocks of length 6 starting at obs 6 and 6, concatenated (n = 12)
+    beta:
+      fraction: 15/16
+      decimal: '0.9375'
+      decimal_is_exact: true
+    alpha:
+      fraction: 1/80
+      decimal: '0.0125'
+      decimal_is_exact: true
+  n_resamples: 49
+  n_valid: 45
+  n_degenerate: 4
+  sorted_beta:
+  - fraction: 15/16
+    decimal: '0.9375'
+    decimal_is_exact: true
+  - fraction: 31/32
+    decimal: '0.96875'
+    decimal_is_exact: true
+  - fraction: 31/32
+    decimal: '0.96875'
+    decimal_is_exact: true
+  - fraction: '1'
+    decimal: '1'
+    decimal_is_exact: true
+  - fraction: 18/17
+    decimal: '1.05882352941176'
+    decimal_is_exact: false
+  - fraction: 18/17
+    decimal: '1.05882352941176'
+    decimal_is_exact: false
+  - fraction: 18/17
+    decimal: '1.05882352941176'
+    decimal_is_exact: false
+  - fraction: 18/17
+    decimal: '1.05882352941176'
+    decimal_is_exact: false
+  - fraction: 37/34
+    decimal: '1.08823529411765'
+    decimal_is_exact: false
+  - fraction: 37/34
+    decimal: '1.08823529411765'
+    decimal_is_exact: false
+  - fraction: 37/34
+    decimal: '1.08823529411765'
+    decimal_is_exact: false
+  - fraction: 37/34
+    decimal: '1.08823529411765'
+    decimal_is_exact: false
+  - fraction: 31/25
+    decimal: '1.24'
+    decimal_is_exact: true
+  - fraction: 31/25
+    decimal: '1.24'
+    decimal_is_exact: true
+  - fraction: 32/25
+    decimal: '1.28'
+    decimal_is_exact: true
+  - fraction: 32/25
+    decimal: '1.28'
+    decimal_is_exact: true
+  - fraction: 34/23
+    decimal: '1.47826086956522'
+    decimal_is_exact: false
+  - fraction: 34/23
+    decimal: '1.47826086956522'
+    decimal_is_exact: false
+  - fraction: 3/2
+    decimal: '1.5'
+    decimal_is_exact: true
+  - fraction: 3/2
+    decimal: '1.5'
+    decimal_is_exact: true
+  - fraction: 3/2
+    decimal: '1.5'
+    decimal_is_exact: true
+  - fraction: 3/2
+    decimal: '1.5'
+    decimal_is_exact: true
+  - fraction: 35/23
+    decimal: '1.52173913043478'
+    decimal_is_exact: false
+  - fraction: 35/23
+    decimal: '1.52173913043478'
+    decimal_is_exact: false
+  - fraction: '3'
+    decimal: '3'
+    decimal_is_exact: true
+  - fraction: '3'
+    decimal: '3'
+    decimal_is_exact: true
+  - fraction: '3'
+    decimal: '3'
+    decimal_is_exact: true
+  - fraction: '3'
+    decimal: '3'
+    decimal_is_exact: true
+  - fraction: '3'
+    decimal: '3'
+    decimal_is_exact: true
+  - fraction: '3'
+    decimal: '3'
+    decimal_is_exact: true
+  - fraction: '3'
+    decimal: '3'
+    decimal_is_exact: true
+  - fraction: '3'
+    decimal: '3'
+    decimal_is_exact: true
+  - fraction: '3'
+    decimal: '3'
+    decimal_is_exact: true
+  - fraction: '3'
+    decimal: '3'
+    decimal_is_exact: true
+  - fraction: '3'
+    decimal: '3'
+    decimal_is_exact: true
+  - fraction: '3'
+    decimal: '3'
+    decimal_is_exact: true
+  - fraction: '3'
+    decimal: '3'
+    decimal_is_exact: true
+  - fraction: '3'
+    decimal: '3'
+    decimal_is_exact: true
+  - fraction: 106/35
+    decimal: '3.02857142857143'
+    decimal_is_exact: false
+  - fraction: 106/35
+    decimal: '3.02857142857143'
+    decimal_is_exact: false
+  - fraction: 16/5
+    decimal: '3.2'
+    decimal_is_exact: true
+  - fraction: 37/11
+    decimal: '3.36363636363636'
+    decimal_is_exact: false
+  - fraction: 37/11
+    decimal: '3.36363636363636'
+    decimal_is_exact: false
+  - fraction: 37/11
+    decimal: '3.36363636363636'
+    decimal_is_exact: false
+  - fraction: 37/11
+    decimal: '3.36363636363636'
+    decimal_is_exact: false
+  sorted_alpha:
+  - fraction: -19/1100
+    decimal: '-0.0172727272727273'
+    decimal_is_exact: false
+  - fraction: -19/1100
+    decimal: '-0.0172727272727273'
+    decimal_is_exact: false
+  - fraction: -19/1100
+    decimal: '-0.0172727272727273'
+    decimal_is_exact: false
+  - fraction: -19/1100
+    decimal: '-0.0172727272727273'
+    decimal_is_exact: false
+  - fraction: -7/500
+    decimal: '-0.014'
+    decimal_is_exact: true
+  - fraction: -1/80
+    decimal: '-0.0125'
+    decimal_is_exact: true
+  - fraction: -1/80
+    decimal: '-0.0125'
+    decimal_is_exact: true
+  - fraction: -1/80
+    decimal: '-0.0125'
+    decimal_is_exact: true
+  - fraction: -1/80
+    decimal: '-0.0125'
+    decimal_is_exact: true
+  - fraction: -7/600
+    decimal: '-0.0116666666666667'
+    decimal_is_exact: false
+  - fraction: -7/600
+    decimal: '-0.0116666666666667'
+    decimal_is_exact: false
+  - fraction: -7/600
+    decimal: '-0.0116666666666667'
+    decimal_is_exact: false
+  - fraction: -7/600
+    decimal: '-0.0116666666666667'
+    decimal_is_exact: false
+  - fraction: -39/3500
+    decimal: '-0.0111428571428571'
+    decimal_is_exact: false
+  - fraction: -39/3500
+    decimal: '-0.0111428571428571'
+    decimal_is_exact: false
+  - fraction: -1/100
+    decimal: '-0.01'
+    decimal_is_exact: true
+  - fraction: -1/100
+    decimal: '-0.01'
+    decimal_is_exact: true
+  - fraction: -1/100
+    decimal: '-0.01'
+    decimal_is_exact: true
+  - fraction: -11/1200
+    decimal: '-0.00916666666666667'
+    decimal_is_exact: false
+  - fraction: -11/1200
+    decimal: '-0.00916666666666667'
+    decimal_is_exact: false
+  - fraction: -1/120
+    decimal: '-0.00833333333333333'
+    decimal_is_exact: false
+  - fraction: 9/2300
+    decimal: '0.00391304347826087'
+    decimal_is_exact: false
+  - fraction: 9/2300
+    decimal: '0.00391304347826087'
+    decimal_is_exact: false
+  - fraction: 1/200
+    decimal: '0.005'
+    decimal_is_exact: true
+  - fraction: 1/200
+    decimal: '0.005'
+    decimal_is_exact: true
+  - fraction: 1/200
+    decimal: '0.005'
+    decimal_is_exact: true
+  - fraction: 1/200
+    decimal: '0.005'
+    decimal_is_exact: true
+  - fraction: 7/1150
+    decimal: '0.00608695652173913'
+    decimal_is_exact: false
+  - fraction: 7/1150
+    decimal: '0.00608695652173913'
+    decimal_is_exact: false
+  - fraction: 11/1700
+    decimal: '0.00647058823529412'
+    decimal_is_exact: false
+  - fraction: 11/1700
+    decimal: '0.00647058823529412'
+    decimal_is_exact: false
+  - fraction: 11/1700
+    decimal: '0.00647058823529412'
+    decimal_is_exact: false
+  - fraction: 11/1700
+    decimal: '0.00647058823529412'
+    decimal_is_exact: false
+  - fraction: 11/1500
+    decimal: '0.00733333333333333'
+    decimal_is_exact: false
+  - fraction: 11/1500
+    decimal: '0.00733333333333333'
+    decimal_is_exact: false
+  - fraction: 13/1700
+    decimal: '0.00764705882352941'
+    decimal_is_exact: false
+  - fraction: 13/1700
+    decimal: '0.00764705882352941'
+    decimal_is_exact: false
+  - fraction: 13/1700
+    decimal: '0.00764705882352941'
+    decimal_is_exact: false
+  - fraction: 13/1700
+    decimal: '0.00764705882352941'
+    decimal_is_exact: false
+  - fraction: 13/1500
+    decimal: '0.00866666666666667'
+    decimal_is_exact: false
+  - fraction: 13/1500
+    decimal: '0.00866666666666667'
+    decimal_is_exact: false
+  - fraction: 1/100
+    decimal: '0.01'
+    decimal_is_exact: true
+  - fraction: 9/800
+    decimal: '0.01125'
+    decimal_is_exact: true
+  - fraction: 9/800
+    decimal: '0.01125'
+    decimal_is_exact: true
+  - fraction: 1/80
+    decimal: '0.0125'
+    decimal_is_exact: true
+  index_low: 1
+  index_median: 22
+  index_high: 43
+  ci_beta:
+    low:
+      fraction: 31/32
+      decimal: '0.96875'
+      decimal_is_exact: true
+    high:
+      fraction: 37/11
+      decimal: '3.36363636363636'
+      decimal_is_exact: false
+  ci_alpha:
+    low:
+      fraction: -19/1100
+      decimal: '-0.0172727272727273'
+      decimal_is_exact: false
+    high:
+      fraction: 9/800
+      decimal: '0.01125'
+      decimal_is_exact: true
+  median_beta:
+    fraction: 35/23
+    decimal: '1.52173913043478'
+    decimal_is_exact: false
+  median_alpha:
+    fraction: 9/2300
+    decimal: '0.00391304347826087'
+    decimal_is_exact: false
+  derivation: 'exhaustive enumeration of all 7x7 = 49 ordered block pairs (all resamples written out so a human can re-enumerate);
+    4 degenerate resamples (both blocks constant in the benchmark) are excluded and counted; quantile indices on the 45
+    VALID statistics: floor(0.025*45) = 1, floor(0.5*45) = 22, floor(0.975*45) = 43'
+fixed_seed_case:
+  seed: 20261012
+  n_resamples: 10000
+  n_valid: 9219
+  n_degenerate: 781
+  rng_semantics: stdlib random.Random(seed); one rng.randrange(K) per block draw, resample order then block order; K = 7
+  first_10_block_start_draws:
+  - 3
+  - 0
+  - 6
+  - 0
+  - 0
+  - 0
+  - 4
+  - 6
+  - 6
+  - 4
+  quantiles:
+  - q: '0.025'
+    index: 230
+    beta:
+      fraction: 31/32
+      decimal: '0.96875'
+      decimal_is_exact: true
+    alpha:
+      fraction: -19/1100
+      decimal: '-0.0172727272727273'
+      decimal_is_exact: false
+    derivation: floor(0.025*9219) = 230
+  - q: '0.05'
+    index: 460
+    beta:
+      fraction: 31/32
+      decimal: '0.96875'
+      decimal_is_exact: true
+    alpha:
+      fraction: -19/1100
+      decimal: '-0.0172727272727273'
+      decimal_is_exact: false
+    derivation: floor(0.05*9219) = 460
+  - q: '0.25'
+    index: 2304
+    beta:
+      fraction: 37/34
+      decimal: '1.08823529411765'
+      decimal_is_exact: false
+    alpha:
+      fraction: -7/600
+      decimal: '-0.0116666666666667'
+      decimal_is_exact: false
+    derivation: floor(0.25*9219) = 2304
+  - q: '0.5'
+    index: 4609
+    beta:
+      fraction: 35/23
+      decimal: '1.52173913043478'
+      decimal_is_exact: false
+    alpha:
+      fraction: 9/2300
+      decimal: '0.00391304347826087'
+      decimal_is_exact: false
+    derivation: floor(0.5*9219) = 4609
+  - q: '0.75'
+    index: 6914
+    beta:
+      fraction: '3'
+      decimal: '3'
+      decimal_is_exact: true
+    alpha:
+      fraction: 11/1500
+      decimal: '0.00733333333333333'
+      decimal_is_exact: false
+    derivation: floor(0.75*9219) = 6914
+  - q: '0.95'
+    index: 8758
+    beta:
+      fraction: 37/11
+      decimal: '3.36363636363636'
+      decimal_is_exact: false
+    alpha:
+      fraction: 9/800
+      decimal: '0.01125'
+      decimal_is_exact: true
+    derivation: floor(0.95*9219) = 8758
+  - q: '0.975'
+    index: 8988
+    beta:
+      fraction: 37/11
+      decimal: '3.36363636363636'
+      decimal_is_exact: false
+    alpha:
+      fraction: 9/800
+      decimal: '0.01125'
+      decimal_is_exact: true
+    derivation: floor(0.975*9219) = 8988
+  ci_beta:
+    low:
+      fraction: 31/32
+      decimal: '0.96875'
+      decimal_is_exact: true
+    high:
+      fraction: 37/11
+      decimal: '3.36363636363636'
+      decimal_is_exact: false
+  ci_alpha:
+    low:
+      fraction: -19/1100
+      decimal: '-0.0172727272727273'
+      decimal_is_exact: false
+    high:
+      fraction: 9/800
+      decimal: '0.01125'
+      decimal_is_exact: true
+  min_beta:
+    fraction: 15/16
+    decimal: '0.9375'
+    decimal_is_exact: true
+  max_beta:
+    fraction: 37/11
+    decimal: '3.36363636363636'
+    decimal_is_exact: false
+  min_alpha:
+    fraction: -19/1100
+    decimal: '-0.0172727272727273'
+    decimal_is_exact: false
+  max_alpha:
+    fraction: 1/80
+    decimal: '0.0125'
+    decimal_is_exact: true
+  derivation: 'fixed-seed case: seed 20261012, B = 10000; 781 degenerate resamples excluded and counted; quantile indices
+    on the 9219 valid statistics; the first 10 block-start draws are recorded so the frozen RNG stream can be checked'
+geometry:
+- n_observations: 12
+  block_length: 6
+  n_blocks: 2
+  last_block_obs: 6
+  derivation: ceil(12/6) = 2 blocks; the last block keeps 6 observations after truncation to n = 12
+- n_observations: 11
+  block_length: 6
+  n_blocks: 2
+  last_block_obs: 5
+  derivation: ceil(11/6) = 2 blocks; the last block keeps 5 observations after truncation to n = 11
