@@ -709,10 +709,11 @@ _PARAMETER_PATHS: Final = {
 class LedgerParameters:
     """The frozen spec's numbers that the ledger uses, each with its dotted spec path.
 
-    ``from_spec`` is the only place where the crypto spec's values enter the ledger; it refuses a
-    spec that is not ``FROZEN_v1`` through :func:`aiquant.crypto.spec.load_frozen_crypto_spec` at
-    call site and records the canonical spec SHA-256 on the run. No value here is a default of this
-    module.
+        ``from_spec`` is the only place where the crypto spec's values enter the ledger; it refuses a
+        spec that is not the loader's frozen status (``FROZEN_v2`` since D110) through
+    :func:`aiquant.crypto.spec.load_frozen_crypto_spec` at
+        call site and records the canonical spec SHA-256 on the run. No value here is a default of this
+        module.
     """
 
     starting_equity_usd: Fraction

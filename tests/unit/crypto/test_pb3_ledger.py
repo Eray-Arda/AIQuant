@@ -462,7 +462,7 @@ def test_ledger_parameters_from_the_frozen_spec() -> None:
     assert params.participation_window_hours == 720
     assert params.small_fixture_cash_abs_usd == Fraction(1, 100)
     assert params.parity_total_cap_bp == Fraction(1)
-    assert params.spec_status == "FROZEN_v1"
+    assert params.spec_status == "FROZEN_v2"
     assert len(params.spec_sha256) == 64
     assert params.impact_scenario_coefficients_y == (Fraction(1, 2), Fraction(1), Fraction(2))
     assert params.citation_paths["total_bp_per_side"] == "costs.total_bp_per_side"
