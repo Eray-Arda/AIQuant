@@ -1,0 +1,155 @@
+# AI Quant Phase 0C work package C2 (the DSL: typed grammar and compiler) hand fixtures.
+# Generated once by the independent fixture author from docs/plan_phase0c.md section 6 C2, section 7,
+# specs/search_spec.yaml (DRAFT_v1) and [G pp.26-27]; never edited by hand to make a test pass.
+# Schema and every applied reading: tests/fixtures/hand/c2/SCHEMA.md
+# [G] = docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf (physical page = footer "N / 39")
+# Every expected number carries a `derivations` entry of the same shape, showing the arithmetic.
+# Fictional instruments (A..D) and synthetic round numbers. No vendor data.
+schema_version: 1
+fixture: c2/03_rejections
+purpose: 'One fixture per rejection class: ''the reject list'' [G p.27] plus the limits of [G p.35], each refused with a typed error and a code (C2 acceptance).'
+code_convention: Every refusal carries exactly one SCREAMING_SNAKE_CASE code and a machine-readable `detail`. The closed list is in SCHEMA.md section 5.
+expected_error_envelope:
+  fields:
+  - code
+  - class
+  - detail
+  - node (the offending sub-expression)
+  - refused_at (parse | type_check | limit_check)
+  rule: The compiler refuses the whole compilation unit; no partial compiled object is produced and nothing is cached.
+classes:
+- id: R01
+  cls: invalid arithmetic
+  code: INVALID_ARITHMETIC_UNIT_MISMATCH
+  src: 'score: dollar_volume + ret_1d'
+  gline: '[G p.27]: ''Reject invalid arithmetic such as adding dollar volume to a return unless a valid normalization produces compatible units.'''
+  why: '`dollar_volume` has type volume (unit USD) and `ret_1d` has type return (a dimensionless ratio). `+` requires identical operand types (typing rule T2), so the units are incompatible and no normalization is present.'
+  detail: left type volume, right type return, operator +
+  accepted_counterpart:
+    source: 'score: zscore(dollar_volume, universe=eligible) + zscore(ret_1d, universe=eligible)'
+    why: 'zscore maps both operands to dimensionless_score, so the addition is between identical types (D + D -> D): ''a valid normalization produces compatible units'' [G p.27].'
+    result_type: dimensionless_score
+- id: R02
+  cls: negative shift
+  code: NEGATIVE_SHIFT
+  src: 'score: lag(ret_1d, -1)'
+  gline: '[G p.27]: ''Reject negative shifts, centered rolling windows, unrestricted code execution, filesystem/network access and future-dependent field joins.'''
+  why: A shift of -1 reads the value at t+1, which is not observable at the decision instant. lag requires an integer argument >= 0.
+  detail: lag argument -1 < 0
+- id: R03
+  cls: centered rolling window
+  code: CENTERED_ROLLING_WINDOW
+  src: 'score: trailing_mean(close, days=3, center=true)'
+  gline: '[G p.27]: ''Reject negative shifts, centered rolling windows, ...'''
+  why: A centered window at t uses observations after t (here t, t+1 and t-1 centred on t), which the decision instant cannot see. Rolling windows are strictly trailing.
+  detail: center=true on a trailing window
+- id: R04
+  cls: unrestricted code execution
+  code: UNRESTRICTED_CODE_EXECUTION
+  src: 'score: eval("__import__(''os'').system(''ls'')")'
+  gline: '[G p.27]: ''Reject ... unrestricted code execution ...'''
+  why: The grammar has no production for executable code. Any host-language call, import, lambda, attribute access or statement separator outside the frozen operator set is refused at parse time.
+  detail: host-language construct eval(...)
+- id: R05a
+  cls: filesystem access
+  code: FILESYSTEM_OR_NETWORK_ACCESS
+  src: 'score: read_csv("/etc/passwd")'
+  gline: '[G p.27]: ''Reject ... filesystem/network access ...''; [G p.7] the data contract is tables, not files'
+  why: A DSL node may read only declared fields from the declared tables. There is no filesystem surface.
+  detail: surface filesystem, call read_csv
+- id: R05b
+  cls: network access
+  code: FILESYSTEM_OR_NETWORK_ACCESS
+  src: 'score: http_get("https://example.com/prices")'
+  gline: '[G p.27]: ''Reject ... filesystem/network access ...'''
+  why: A DSL node may read only declared fields whose available_at is in the past; network retrieval at compile or evaluation time is refused.
+  detail: surface network, call http_get with a URL literal
+- id: R06
+  cls: future-dependent join
+  code: FUTURE_DEPENDENT_JOIN
+  src: 'mask: join(funding_event, on=decision_day, direction=forward) > 0'
+  gline: '[G p.27]: ''Reject ... future-dependent field joins.'''
+  why: A forward (as-of-next) join binds the row that follows the decision instant, so the value is not observable at the decision. Joins must be backward-only and every joined field must satisfy D86 (close_time < the decision instant).
+  detail: join direction forward
+- id: R07
+  cls: depth-5 expression
+  code: EXPRESSION_DEPTH_EXCEEDED
+  src: 'score: sign(clip(zscore(delta(close, days=30), universe=eligible), -3, 3))'
+  gline: '[G p.27]: ''Restrict windows to an explicit grid and expression depth to four.''; [G p.35] expression_depth_max = 4'
+  why: Depth 5 exceeds the frozen limit of 4.
+  detail: path sign(1) -> clip(2) -> zscore(3) -> delta(4) -> close(5) = 5 > 4
+  accepted_counterpart:
+    source: 'score: clip(zscore(delta(close, days=30), universe=eligible), -3, 3)'
+    why: depth 4 = the boundary, accepted
+    path: clip(1) -> zscore(2) -> delta(3) -> close(4) = 4
+- id: R08
+  cls: window not on the PD43 grid
+  code: WINDOW_NOT_ON_GRID
+  src: 'score: trailing_mean(close, days=45)'
+  gline: '[G p.27]: ''Restrict windows to an explicit grid.''; PD43 grid {1,2,3,5,7,10,14,21,30,60,90,180,365} completed days'
+  why: 45 completed days is not a member of the frozen grid, so the window has no declared meaning for the search.
+  detail: days=45 not in the PD43 grid; the nearest grid members are 30 and 60
+  boundary_cases:
+  - days: 30
+    on_grid: true
+  - days: 365
+    on_grid: true
+  - days: 45
+    on_grid: false
+- id: R09
+  cls: third tunable parameter
+  code: TOO_MANY_TUNABLE_PARAMETERS
+  src: 'mask: close > cap AND funding_rate > min_rate AND ret_1d > entry_threshold'
+  gline: '[G p.27]: ''Use at most two tunable economic parameters in the pilot.''; [G p.35] tunable_parameters_max = 2'
+  why: Three declared economic parameters (cap, min_rate, entry_threshold) exceed the frozen limit of two. Windows and block keys do not count.
+  detail: declared parameters = 3 (cap, min_rate, entry_threshold) > 2
+  accepted_counterpart:
+    source: 'mask: close > cap AND funding_rate > min_rate'
+    why: 2 declared parameters = the boundary, accepted
+- id: R10
+  cls: cross-sectional node without a universe argument
+  code: MISSING_CROSS_SECTIONAL_UNIVERSE
+  src: rank(delta(close, days=30))
+  gline: '[G p.27]: ''Cross-sectional operators must use the time-specific eligible universe.'''
+  why: The fragment is compiled WITHOUT a strategy block, so no eligible-universe binding is in scope; the compiler cannot name the time-specific universe for the node and refuses rather than silently using the full panel.
+  detail: cross-sectional node rank, no universe argument, no enclosing strategy block
+  contrast:
+    note: The [G p.27] example compiles because its strategy block binds the eligible universe; the omission there is resolved to universe=eligible and recorded in 02_example_dsl.validation_report.cross_sectional_resolution. Reading R11; ambiguity C2-A2.
+- id: R11
+  cls: cross-sectional node on a universe that is not the eligible set
+  code: CROSS_SECTIONAL_UNIVERSE_NOT_ELIGIBLE
+  src: 'score: rank(close, universe=all_panel)'
+  gline: '[G p.27]: ''Cross-sectional operators must use the time-specific eligible universe.'' (never the full panel)'
+  why: '`all_panel` is the full panel, which includes instruments that are not in the `universe_member` row for that decision; [G p.27] forbids it.'
+  detail: universe argument all_panel, not eligible
+- id: R12
+  cls: a calendar duration silently converted into a row count
+  code: WINDOW_UNIT_NOT_EXPLICIT
+  src: 'score: trailing_mean(close, 3)'
+  gline: '[G p.27]: ''Rolling windows distinguish calendar duration from row count. A 30-day feature cannot silently become 30 observed bars when data are missing. Specify warm-up, minimum observations and gap tolerance.''; C2 rejections list: ''rolling windows that would silently convert a calendar duration into a row count'''
+  why: A bare integer 3 does not say whether it means three completed days or three observed rows; with a gap the two differ. The unit must be explicit (days=3) or the window declared with warm-up, minimum observations and gap tolerance.
+  detail: window literal 3 with no unit keyword and no declared warm-up/min_observations/gap_tolerance
+  accepted_counterpart:
+    source: 'score: trailing_mean(close, days=3)'
+    why: explicit completed-days unit; 3 is on the PD43 grid; the 0B PD3 complete-window rule is the default for frozen windows
+class_codes:
+- CENTERED_ROLLING_WINDOW
+- CROSS_SECTIONAL_UNIVERSE_NOT_ELIGIBLE
+- EXPRESSION_DEPTH_EXCEEDED
+- FILESYSTEM_OR_NETWORK_ACCESS
+- FUTURE_DEPENDENT_JOIN
+- INVALID_ARITHMETIC_UNIT_MISMATCH
+- MISSING_CROSS_SECTIONAL_UNIVERSE
+- NEGATIVE_SHIFT
+- TOO_MANY_TUNABLE_PARAMETERS
+- UNRESTRICTED_CODE_EXECUTION
+- WINDOW_NOT_ON_GRID
+- WINDOW_UNIT_NOT_EXPLICIT
+class_count: 12
+row_count: 13
+coverage_check:
+  guide_sentence_1: Reject invalid arithmetic such as adding dollar volume to a return ... -> R01
+  guide_sentence_2: Reject negative shifts -> R02; centered rolling windows -> R03; unrestricted code execution -> R04; filesystem/network access -> R05a/R05b; future-dependent field joins -> R06
+  guide_sentence_3: Restrict windows to an explicit grid -> R08; expression depth to four -> R07; at most two tunable economic parameters -> R09
+  guide_sentence_4: Cross-sectional operators must use the time-specific eligible universe -> R10 (no universe in scope) and R11 (a universe that is not the eligible set)
+  plan_rejection: rolling windows that would silently convert a calendar duration into a row count -> R12

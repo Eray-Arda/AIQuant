@@ -1,0 +1,243 @@
+# AI Quant Phase 0C work package C2 (the DSL: typed grammar and compiler) hand fixtures.
+# Generated once by the independent fixture author from docs/plan_phase0c.md section 6 C2, section 7,
+# specs/search_spec.yaml (DRAFT_v1) and [G pp.26-27]; never edited by hand to make a test pass.
+# Schema and every applied reading: tests/fixtures/hand/c2/SCHEMA.md
+# [G] = docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf (physical page = footer "N / 39")
+# Every expected number carries a `derivations` entry of the same shape, showing the arithmetic step by step.
+# Fictional instruments and synthetic round numbers. No vendor data.
+schema_version: 1
+fixture: c2/04_future_dependence
+purpose: '[G p.27] ''Make future dependence testable'': prefix evaluation, injected extremes after the decision, and later-listed-asset invariance on hand-built panels.'
+panel:
+  base_panel: 01_reference_library.panel.fields (instruments A, B, C; five 00:00 UTC decisions t0..t4)
+  primary_expression: zscore(delta(close, days=1), universe=eligible)
+case_A_prefix_equality:
+  rule: '[G p.27]: ''Evaluate an expression on a prefix of the dataset, then on the full dataset. Outputs for the prefix must match.'''
+  expression: zscore(delta(close, days=1), universe=eligible)
+  prefix_cut_decision_index: 2
+  prefix_panel: decisions t0..t2 only (the first three rows of close); no row after t2 is visible to the prefix compile
+  full_panel_values:
+  - - null
+    - null
+    - null
+  - - '-1'
+    - '0'
+    - '1'
+  - - '1'
+    - '0'
+    - '-1'
+  - - '1'
+    - '0'
+    - '-1'
+  - - '1'
+    - '0'
+    - '-1'
+  prefix_panel_values:
+  - - null
+    - null
+    - null
+  - - '-1'
+    - '0'
+    - '1'
+  - - '1'
+    - '0'
+    - '-1'
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  rows_compared:
+  - 0
+  - 1
+  - 2
+  rows_equal:
+  - true
+  - true
+  - true
+  rows_beyond_the_cut:
+  - 3
+  - 4
+  expected: for every t <= 2 and every asset, the prefix value equals the full-panel value by exact rational equality
+  derivation:
+    t0: delta cannot be formed at t0 on either panel (no bar before t0) -> null with reason pre_listing on both sides
+    t1: delta = (10, 15, 20); mean = (10+15+20)/3 = 15; SSD = (10-15)^2+(15-15)^2+(20-15)^2 = 50; var = 50/(3-1) = 25; sd = 5; z = (-1, 0, +1) on both panels
+    t2: delta = (22, 0, -22); mean = 0; SSD = 484+0+484 = 968; var = 968/2 = 484; sd = 22; z = (+1, 0, -1) on both panels
+    why: every node is rolling-trailing or cross-sectional within a single decision instant, so no output at t <= 2 depends on any row after t2
+case_B_later_listed_asset_invariance:
+  rule: '[G p.27]: ''For a cross-sectional operator, adding a later-listed asset must not change earlier ranks.'''
+  expression: rank(close, universe=eligible)
+  reading: A later-listed asset is absent from the time-specific eligible universe at every earlier decision, so it is not a member of the earlier cross-sections (reading R15 in SCHEMA.md; the 0B analogue is PB2 design section 2.7 / [G p.27] 'a later-listed instrument does not change earlier ranks').
+  base_panel_universe:
+    A: listed from t0
+    B: listed from t0
+    C: listed from t0
+  added_asset:
+    id: D
+    first_valid_decision_index: 2
+    reason_code_before_it: pre_listing
+    closes:
+      t2: 100
+      t3: 100
+      t4: 100
+  base_ranks_three_assets: &id001
+  - - '0'
+    - 1/2
+    - '1'
+  - - '0'
+    - 1/2
+    - '1'
+  - - '0'
+    - 1/2
+    - '1'
+  - - '1'
+    - 1/2
+    - '0'
+  - - '1'
+    - 1/2
+    - '0'
+  extended_ranks_four_assets:
+  - - '0'
+    - 1/2
+    - '1'
+    - null
+  - - '0'
+    - 1/2
+    - '1'
+    - null
+  - - 1/3
+    - 2/3
+    - '1'
+    - '0'
+  - - '1'
+    - 2/3
+    - 1/3
+    - '0'
+  - - '1'
+    - 2/3
+    - '0'
+    - 1/3
+  extended_derivations:
+  - 'cross-section t0: A(100) < B(150) < C(200) ; N=3 ; rank = (position-1)/(N-1)'
+  - 'cross-section t1: A(110) < B(165) < C(220) ; N=3 ; rank = (position-1)/(N-1)'
+  - 'cross-section t2: D(100) < A(132) < B(165) < C(198) ; N=4 ; rank = (position-1)/(N-1)'
+  - 'cross-section t3: D(100) < C(132) < B(165) < A(198) ; N=4 ; rank = (position-1)/(N-1)'
+  - 'cross-section t4: C(66) < D(100) < B(165) < A(264) ; N=4 ; rank = (position-1)/(N-1)'
+  rows_compared:
+  - 0
+  - 1
+  rows_equal:
+  - true
+  - true
+  rows_where_D_is_in_the_universe:
+  - 2
+  - 3
+  - 4
+  expected: ranks at t0 and t1 are identical with and without D; at t2..t4 D is eligible and the ranks legitimately change
+  derivation:
+    t0: 'universe {A,B,C}: 100 < 150 < 200 -> A=0, B=1/2, C=1 on both panels'
+    t1: 'universe {A,B,C}: 110 < 165 < 220 -> A=0, B=1/2, C=1 on both panels'
+    t2: base 132 < 165 < 198 -> A=0, B=1/2, C=1; extended universe {A,B,C,D} with D=100 -> D(100) < A(132) < B(165) < C(198) -> D=0, A=1/3, B=2/3, C=1 (N went 3 -> 4, so positions rescale)
+case_C_injected_extreme_after_the_decision:
+  rule: '[G p.27]: ''Inject extreme values after the decision and repeat.'''
+  cut_decision_index: 3
+  injection: close of instrument C at decision t4 is replaced by 1000000 (baseline 66); no earlier row changes
+  expressions:
+  - source: rank(close, universe=eligible)
+    baseline_values: *id001
+    variant_values:
+    - - '0'
+      - 1/2
+      - '1'
+    - - '0'
+      - 1/2
+      - '1'
+    - - '0'
+      - 1/2
+      - '1'
+    - - '1'
+      - 1/2
+      - '0'
+    - - 1/2
+      - '0'
+      - '1'
+    rows_compared:
+    - 0
+    - 1
+    - 2
+    - 3
+    rows_equal:
+    - true
+    - true
+    - true
+    - true
+    rows_expected_to_differ:
+    - 4
+    derivation:
+      t0..t3: 'no node at t0..t3 reads the t4 row: every rolling window ends at its own decision and every cross-sectional node is within one decision instant'
+      t4: baseline ascending C(66) < B(165) < A(264) -> C=0, B=1/2, A=1; variant B(165) < A(264) < C(1000000) -> B=0, A=1/2, C=1
+  - source: zscore(delta(close, days=1), universe=eligible)
+    baseline_values:
+    - - null
+      - null
+      - null
+    - - '-1'
+      - '0'
+      - '1'
+    - - '1'
+      - '0'
+      - '-1'
+    - - '1'
+      - '0'
+      - '-1'
+    - - '1'
+      - '0'
+      - '-1'
+    variant_values:
+    - - null
+      - null
+      - null
+    - - '-1'
+      - '0'
+      - '1'
+    - - '1'
+      - '0'
+      - '-1'
+    - - '1'
+      - '0'
+      - '-1'
+    - - exact_square: 249868017424/749752522869
+        sign: negative
+        decimal: '-0.5772931011370834200908369968'
+        decimal_is_exact: false
+        decimal_significant_digits: 25
+      - exact_square: 249967001089/749752522869
+        sign: negative
+        decimal: '-0.5774074353553421829214022518'
+        decimal_is_exact: false
+        decimal_significant_digits: 25
+      - exact_square: 999670027225/749752522869
+        sign: positive
+        decimal: '1.154700536492425603012239249'
+        decimal_is_exact: false
+        decimal_significant_digits: 25
+    rows_compared:
+    - 0
+    - 1
+    - 2
+    - 3
+    rows_equal:
+    - true
+    - true
+    - true
+    - true
+    rows_expected_to_differ:
+    - 4
+    derivation:
+      t4: delta = (66, 0, 1000000-132=999868); mean = (66+0+999868)/3 = 999934/3; the cross-sectional sd changes, so all three t4 z-scores change
+  mutation_note: A correct implementation must NOT change any row 0..3. An implementation that forward-fills, centres a window, or ranks on the full panel will move at least one earlier row and fail this case.
+case_D_learned_scaler_fold:
+  rule: '[G p.27]: ''For a learned scaler, fit only within the permitted training segment and store its parameters as part of that fold.'''
+  status: NOT fixtured as an array here
+  reason: '0C''s frozen formulas are declared in the canonical specification rather than fitted (docs/plan_phase0c.md Context ambiguity 8: parameter values are declared in the canonical specification and are part of the trial identity). C2''s contribution is the compile-time obligation: a scaler node must carry a fold id and a training-segment interval, and the compiled object stores the fitted parameters under that fold. The numeric regression itself is C4''s CPCV split-membership fixture (plan section 6 C4) and C3''s pipeline-level prefix test.'

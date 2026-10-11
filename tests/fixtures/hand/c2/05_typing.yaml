@@ -1,0 +1,302 @@
+# AI Quant Phase 0C work package C2 (the DSL: typed grammar and compiler) hand fixtures.
+# Generated once by the independent fixture author from docs/plan_phase0c.md section 6 C2, section 7,
+# specs/search_spec.yaml (DRAFT_v1) and [G pp.26-27]; never edited by hand to make a test pass.
+# Schema and every applied reading: tests/fixtures/hand/c2/SCHEMA.md
+# [G] = docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf (physical page = footer "N / 39")
+# Every expected number carries a `derivations` entry of the same shape, showing the arithmetic step by step.
+# Fictional instruments and synthetic round numbers. No vendor data.
+schema_version: 1
+fixture: c2/05_typing
+purpose: '[G p.27] ''Assign every node a type (price, return, volume, rate, Boolean mask or dimensionless score) ... Reject invalid arithmetic.'' One row per ordered pair of the six types, hand-enumerated.'
+type_set:
+- price
+- return
+- volume
+- rate
+- boolean_mask
+- dimensionless_score
+type_set_source: '[G p.27] typed-grammar sentence, verbatim: ''price, return, volume, rate, Boolean mask or dimensionless score'''
+field_types:
+  close: price
+  ret_1d: return
+  quote_volume: volume
+  funding_rate: rate
+  eligible: boolean_mask
+  sign(ret_1d): dimensionless_score (an operator output, not a field)
+rules:
+  T1: 'Closed set: every node has exactly one of the six types.'
+  T2: '`+` and `-` require identical operand types; the result is that type. A Boolean mask is never accepted.'
+  T3: '`*` and `/`: if one operand is dimensionless_score the result takes the other operand''s type; if both operands share the same numeric type T in {price, return, volume, rate} then `/` yields dimensionless_score and `*` is refused (T^2 is not in the set); mixed numeric types are refused.'
+  T4: '`<`, `<=`, `>`, `>=`, `==` require identical operand types and yield boolean_mask.'
+  T5: '`AND`, `OR`, `NOT` accept and yield boolean_mask only.'
+  T6: lag, trailing_mean, trailing_sd, delta and clip preserve the operand type; sign, rank and zscore yield dimensionless_score.
+  T7: 'Numeric literals are unit-polymorphic: a literal adopts the other operand''s type during unit resolution (canonicalisation rule CR5); a literal against a literal is dimensionless_score. This is why `ret_1d < 0` and `quote_volume > 1500` type-check.'
+  T8: boolean_mask never participates in arithmetic.
+  rule_status: The six-type set and the refusal obligation are [G p.27]. Rules T2-T8 are the fixture author's reading of that sentence; they are the minimum needed to decide every ordered pair and are listed for ratification in SCHEMA.md section 6 (reading R16).
+pair_matrix:
+  row_count: 21
+  note: C(6,2) = 15 mixed pairs plus 6 same-type pairs = 21 rows; each row carries the pass case (null when the pair has no legal composition) and exactly one refusal case with its typed error.
+  rows:
+  - pair_id: TP01
+    left_type: price
+    right_type: price
+    verdict_family: same-type
+    pass_case:
+      expression: delta(close, days=1)
+      operator: '-'
+      result_type: price
+      derivation: subtracting two prices yields a price difference, which the closed type set carries as `price`
+    refuse_case:
+      expression: close * close
+      operator: '*'
+      error_code: TYPE_SQUARED_UNIT_NOT_IN_SET
+      error_detail: price*price would have unit USD^2, which is not one of the six node types
+  - pair_id: TP02
+    left_type: price
+    right_type: return
+    verdict_family: mixed
+    pass_case: null
+    refuse_case:
+      expression: close + ret_1d
+      operator: +
+      error_code: TYPE_INCOMPATIBLE_ADDITIVE
+      error_detail: 'price (USD) vs return (dimensionless ratio): `+` requires identical operand types (T2)'
+  - pair_id: TP03
+    left_type: price
+    right_type: volume
+    verdict_family: mixed
+    pass_case: null
+    refuse_case:
+      expression: close + quote_volume
+      operator: +
+      error_code: TYPE_INCOMPATIBLE_ADDITIVE
+      error_detail: 'price (USD) vs volume (USD of quote turnover): the units are both USD but the node types differ, and no normalization is present'
+  - pair_id: TP04
+    left_type: price
+    right_type: rate
+    verdict_family: mixed
+    pass_case: null
+    refuse_case:
+      expression: close + funding_rate
+      operator: +
+      error_code: TYPE_INCOMPATIBLE_ADDITIVE
+      error_detail: price vs a per-settlement funding rate
+  - pair_id: TP05
+    left_type: price
+    right_type: boolean_mask
+    verdict_family: mixed
+    pass_case: null
+    refuse_case:
+      expression: close + eligible
+      operator: +
+      error_code: TYPE_INCOMPATIBLE_ADDITIVE
+      error_detail: a Boolean mask never participates in arithmetic (T8)
+  - pair_id: TP06
+    left_type: price
+    right_type: dimensionless_score
+    verdict_family: mixed
+    pass_case:
+      expression: close * sign(ret_1d)
+      operator: '*'
+      result_type: price
+      derivation: scaling a price by a dimensionless score preserves the price type (T3)
+    refuse_case:
+      expression: close + sign(ret_1d)
+      operator: +
+      error_code: TYPE_INCOMPATIBLE_ADDITIVE
+      error_detail: a dimensionless score cannot be added to a price; multiply or divide to scale instead
+  - pair_id: TP07
+    left_type: return
+    right_type: return
+    verdict_family: same-type
+    pass_case:
+      expression: delta(ret_1d, days=1)
+      operator: '-'
+      result_type: return
+      derivation: a difference of two returns is again a return; also ret_1d/ret_1d would yield dimensionless_score (T3)
+    refuse_case:
+      expression: ret_1d * ret_1d
+      operator: '*'
+      error_code: TYPE_SQUARED_UNIT_NOT_IN_SET
+      error_detail: return*return is not in the closed type set; use `/` for a ratio instead
+  - pair_id: TP08
+    left_type: return
+    right_type: volume
+    verdict_family: mixed
+    pass_case: null
+    refuse_case:
+      expression: ret_1d + quote_volume
+      operator: +
+      error_code: TYPE_INCOMPATIBLE_ADDITIVE
+      error_detail: this is the [G p.27] dollar-volume-plus-return pair with the operands in the other order; refused identically
+  - pair_id: TP09
+    left_type: return
+    right_type: rate
+    verdict_family: mixed
+    pass_case: null
+    refuse_case:
+      expression: ret_1d + funding_rate
+      operator: +
+      error_code: TYPE_INCOMPATIBLE_ADDITIVE
+      error_detail: a realized funding rate is a rate, not a return
+  - pair_id: TP10
+    left_type: return
+    right_type: boolean_mask
+    verdict_family: mixed
+    pass_case: null
+    refuse_case:
+      expression: ret_1d + eligible
+      operator: +
+      error_code: TYPE_INCOMPATIBLE_ADDITIVE
+      error_detail: a Boolean mask is not a numeric operand
+  - pair_id: TP11
+    left_type: return
+    right_type: dimensionless_score
+    verdict_family: mixed
+    pass_case:
+      expression: ret_1d / sign(ret_1d)
+      operator: /
+      result_type: return
+      derivation: dividing by a dimensionless score preserves the return type (T3); the division is defined only where sign != 0, so the zero cells are invalid output (PD44)
+    refuse_case:
+      expression: ret_1d + sign(ret_1d)
+      operator: +
+      error_code: TYPE_INCOMPATIBLE_ADDITIVE
+      error_detail: a return and a dimensionless score are different types under T2
+  - pair_id: TP12
+    left_type: volume
+    right_type: volume
+    verdict_family: same-type
+    pass_case:
+      expression: delta(quote_volume, days=1)
+      operator: '-'
+      result_type: volume
+      derivation: a difference of two volumes is a volume
+    refuse_case:
+      expression: quote_volume * quote_volume
+      operator: '*'
+      error_code: TYPE_SQUARED_UNIT_NOT_IN_SET
+      error_detail: volume*volume would be USD^2
+  - pair_id: TP13
+    left_type: volume
+    right_type: rate
+    verdict_family: mixed
+    pass_case: null
+    refuse_case:
+      expression: quote_volume > funding_rate
+      operator: '>'
+      error_code: TYPE_INCOMPATIBLE_COMPARISON
+      error_detail: comparisons require identical operand types (T4), so a volume cannot be compared with a funding rate
+  - pair_id: TP14
+    left_type: volume
+    right_type: boolean_mask
+    verdict_family: mixed
+    pass_case: null
+    refuse_case:
+      expression: quote_volume + eligible
+      operator: +
+      error_code: TYPE_INCOMPATIBLE_ADDITIVE
+      error_detail: a Boolean mask is not a numeric operand
+  - pair_id: TP15
+    left_type: volume
+    right_type: dimensionless_score
+    verdict_family: mixed
+    pass_case:
+      expression: quote_volume / sign(ret_1d)
+      operator: /
+      result_type: volume
+      derivation: dividing by a dimensionless score preserves the volume type (T3)
+    refuse_case:
+      expression: quote_volume + sign(ret_1d)
+      operator: +
+      error_code: TYPE_INCOMPATIBLE_ADDITIVE
+      error_detail: volume and dimensionless_score are different types under T2
+  - pair_id: TP16
+    left_type: rate
+    right_type: rate
+    verdict_family: same-type
+    pass_case:
+      expression: delta(funding_rate, days=1)
+      operator: '-'
+      result_type: rate
+      derivation: a difference of two rates is a rate
+    refuse_case:
+      expression: funding_rate * funding_rate
+      operator: '*'
+      error_code: TYPE_SQUARED_UNIT_NOT_IN_SET
+      error_detail: rate*rate is not in the closed type set
+  - pair_id: TP17
+    left_type: rate
+    right_type: boolean_mask
+    verdict_family: mixed
+    pass_case: null
+    refuse_case:
+      expression: funding_rate + eligible
+      operator: +
+      error_code: TYPE_INCOMPATIBLE_ADDITIVE
+      error_detail: a Boolean mask is not a numeric operand
+  - pair_id: TP18
+    left_type: rate
+    right_type: dimensionless_score
+    verdict_family: mixed
+    pass_case:
+      expression: funding_rate / sign(ret_1d)
+      operator: /
+      result_type: rate
+      derivation: dividing by a dimensionless score preserves the rate type (T3)
+    refuse_case:
+      expression: funding_rate + sign(ret_1d)
+      operator: +
+      error_code: TYPE_INCOMPATIBLE_ADDITIVE
+      error_detail: rate and dimensionless_score are different types under T2
+  - pair_id: TP19
+    left_type: boolean_mask
+    right_type: boolean_mask
+    verdict_family: same-type
+    pass_case:
+      expression: AND(eligible, ret_1d > 0)
+      operator: AND
+      result_type: boolean_mask
+      derivation: AND of two Boolean masks yields a Boolean mask (T5)
+    refuse_case:
+      expression: eligible + eligible
+      operator: +
+      error_code: TYPE_INCOMPATIBLE_ADDITIVE
+      error_detail: a Boolean mask never participates in arithmetic (T8); combining masks is AND/OR/NOT
+  - pair_id: TP20
+    left_type: boolean_mask
+    right_type: dimensionless_score
+    verdict_family: mixed
+    pass_case: null
+    refuse_case:
+      expression: AND(eligible, sign(ret_1d))
+      operator: AND
+      error_code: TYPE_REQUIRES_BOOLEAN_MASK
+      error_detail: AND requires two Boolean masks; a dimensionless score is not one (T5)
+  - pair_id: TP21
+    left_type: dimensionless_score
+    right_type: dimensionless_score
+    verdict_family: same-type
+    pass_case:
+      expression: sign(ret_1d) + zscore(close, universe=eligible)
+      operator: +
+      result_type: dimensionless_score
+      derivation: the sum of two dimensionless scores is a dimensionless score (T2); this is the composition [G p.27] allows for 'a valid normalization produces compatible units'
+    refuse_case:
+      expression: sign(ret_1d) * sign(ret_1d)
+      operator: '*'
+      error_code: TYPE_SQUARED_UNIT_NOT_IN_SET
+      error_detail: dimensionless*dimensionless has no defined unit in the closed set
+error_codes:
+  TYPE_INCOMPATIBLE_ADDITIVE: '`+`/`-` between different types, or arithmetic on a boolean_mask (T2, T8)'
+  TYPE_INCOMPATIBLE_COMPARISON: a comparison between different types (T4)
+  TYPE_SQUARED_UNIT_NOT_IN_SET: '`*` between two operands of the same numeric type (T3)'
+  TYPE_REQUIRES_BOOLEAN_MASK: AND/OR/NOT with a non-Boolean operand (T5)
+counts:
+  rows: 21
+  rows_with_a_pass_case: 10
+  rows_with_a_refusal_case: 21
+  mixed_pairs: 15
+  same_type_pairs: 6
+  distinct_refusal_codes: 4
+cross_reference: The [G p.27] dollar-volume example is fixture 03_rejections R01 (INVALID_ARITHMETIC_UNIT_MISMATCH); this file covers the same incompatibility through the full ordered pair table (TP03/TP08).

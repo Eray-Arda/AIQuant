@@ -1,0 +1,1300 @@
+# AI Quant Phase 0C work package C2 (the DSL: typed grammar and compiler) hand fixtures.
+# Generated once by the independent fixture author from docs/plan_phase0c.md section 6 C2, section 7,
+# specs/search_spec.yaml (DRAFT_v1) and [G pp.26-27]; never edited by hand to make a test pass.
+# Schema and every applied reading: tests/fixtures/hand/c2/SCHEMA.md
+# [G] = docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf (physical page = footer "N / 39")
+# Every expected number carries a `derivations` entry of the same shape, showing the arithmetic.
+# Fictional instruments (A..D) and synthetic round numbers. No vendor data.
+schema_version: 1
+fixture: c2/01_reference_library
+purpose: '[G p.27] ''Keep a library of reference expressions with manually verified output arrays so operator changes cannot silently alter previous research.'''
+authority:
+- '[G p.27] (physical page 27 of 39)'
+- docs/plan_phase0c.md section 6 C2 (Reference library, Operators, Compilation output)
+- specs/search_spec.yaml dsl_limits (PD43 window grid), missing_score (PD44)
+panel:
+  note: Fictional instruments A, B, C in listing order; five consecutive 00:00 UTC decision instants; synthetic round numbers. Decisions are crypto UTC days, so consecutive calendar days are valid.
+  decision_days:
+  - '2024-01-08'
+  - '2024-01-09'
+  - '2024-01-10'
+  - '2024-01-11'
+  - '2024-01-12'
+  last_available_bar_day_per_decision:
+  - '2024-01-07'
+  - '2024-01-08'
+  - '2024-01-09'
+  - '2024-01-10'
+  - '2024-01-11'
+  available_at_rule: 'D86: a derived UTC daily bar of day d is available at decision instant t iff its close_time (dT23:59:59.999Z) < t; for a 00:00 UTC decision the last available bar is the previous UTC day.'
+  missing_rule: A field value absent at a decision is null with a [G p.7] reason code; missing is never zero, and a missing operand propagates (PD44).
+  fields:
+    close:
+      type: price
+      unit: USD
+      source_table: crypto_bar.close (derived UTC daily bar, PD23)
+      available_at: close_time < the decision instant
+      values:
+      - - '100'
+        - '150'
+        - '200'
+      - - '110'
+        - '165'
+        - '220'
+      - - '132'
+        - '165'
+        - '198'
+      - - '198'
+        - '165'
+        - '132'
+      - - '264'
+        - '165'
+        - '66'
+    ret_1d:
+      type: return
+      unit: dimensionless ratio
+      source_table: derived from crypto_bar.close
+      available_at: the later of close(d) and close(d-1)
+      values:
+      - - null
+        - null
+        - null
+      - - 1/10
+        - 1/10
+        - 1/10
+      - - 1/5
+        - '0'
+        - -1/10
+      - - 1/2
+        - '0'
+        - -1/3
+      - - 1/3
+        - '0'
+        - -1/2
+      expected_reason_codes:
+      - - pre_listing
+        - pre_listing
+        - pre_listing
+      - - null
+        - null
+        - null
+      - - null
+        - null
+        - null
+      - - null
+        - null
+        - null
+      - - null
+        - null
+        - null
+    quote_volume:
+      type: volume
+      unit: USD (quote)
+      source_table: crypto_bar.quote_volume
+      available_at: close_time < the decision instant
+      values:
+      - - '1000'
+        - '2000'
+        - '500'
+      - - '2000'
+        - '2000'
+        - '1500'
+      - - '3000'
+        - '1000'
+        - '1500'
+      - - '1500'
+        - '2500'
+        - '500'
+      - - '2500'
+        - '500'
+        - '1000'
+    funding_rate:
+      type: rate
+      unit: decimal per settlement
+      source_table: funding_event.realized_rate
+      available_at: 'the settlement instant (PD19: calc_time strictly before the decision instant)'
+      values:
+      - - 1/10000
+        - 1/5000
+        - -1/10000
+      - - 1/5000
+        - -1/10000
+        - 3/10000
+      - - -1/10000
+        - 3/10000
+        - 1/5000
+      - - 3/10000
+        - 1/10000
+        - -1/5000
+      - - 1/10000
+        - -1/5000
+        - 1/10000
+    eligible:
+      type: boolean_mask
+      unit: none
+      source_table: universe_member (PB2 membership ledger)
+      available_at: the decision instant itself
+      values:
+      - - '1'
+        - '1'
+        - '1'
+      - - '1'
+        - '1'
+        - '1'
+      - - '1'
+        - '1'
+        - '1'
+      - - '1'
+        - '1'
+        - '1'
+      - - '1'
+        - '1'
+        - '1'
+expressions:
+- id: RL01
+  source: close
+  note: The field itself, type price [G p.27 field list].
+  output_type: price
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - '100'
+    - '150'
+    - '200'
+  - - '110'
+    - '165'
+    - '220'
+  - - '132'
+    - '165'
+    - '198'
+  - - '198'
+    - '165'
+    - '132'
+  - - '264'
+    - '165'
+    - '66'
+  expected_reason_codes:
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - 100 [close, decision t0, A]
+    - 150 [close, decision t0, B]
+    - 200 [close, decision t0, C]
+  - - 110 [close, decision t1, A]
+    - 165 [close, decision t1, B]
+    - 220 [close, decision t1, C]
+  - - 132 [close, decision t2, A]
+    - 165 [close, decision t2, B]
+    - 198 [close, decision t2, C]
+  - - 198 [close, decision t3, A]
+    - 165 [close, decision t3, B]
+    - 132 [close, decision t3, C]
+  - - 264 [close, decision t4, A]
+    - 165 [close, decision t4, B]
+    - 66 [close, decision t4, C]
+- id: RL02
+  source: lag(ret_1d, 1)
+  note: '[G p.27] lag. One-decision shift of the lagged-return field.'
+  output_type: return
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - 1/10
+    - 1/10
+    - 1/10
+  - - 1/5
+    - '0'
+    - -1/10
+  - - 1/2
+    - '0'
+    - -1/3
+  expected_reason_codes:
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - t=0 - lag 1 = -1 < 0 -> missing, reason pre_listing
+    - t=0 - lag 1 = -1 < 0 -> missing, reason pre_listing
+    - t=0 - lag 1 = -1 < 0 -> missing, reason pre_listing
+  - - no daily bar before decision t0 for A -> missing, reason pre_listing; source at t0 missing
+    - no daily bar before decision t0 for B -> missing, reason pre_listing; source at t0 missing
+    - no daily bar before decision t0 for C -> missing, reason pre_listing; source at t0 missing
+  - - 110/100 - 1 = 1/10 [close t1 A / close t0 A - 1] lagged 1 -> t2
+    - 165/150 - 1 = 1/10 [close t1 B / close t0 B - 1] lagged 1 -> t2
+    - 220/200 - 1 = 1/10 [close t1 C / close t0 C - 1] lagged 1 -> t2
+  - - 132/110 - 1 = 1/5 [close t2 A / close t1 A - 1] lagged 1 -> t3
+    - 165/165 - 1 = 0 [close t2 B / close t1 B - 1] lagged 1 -> t3
+    - 198/220 - 1 = -1/10 [close t2 C / close t1 C - 1] lagged 1 -> t3
+  - - 198/132 - 1 = 1/2 [close t3 A / close t2 A - 1] lagged 1 -> t4
+    - 165/165 - 1 = 0 [close t3 B / close t2 B - 1] lagged 1 -> t4
+    - 132/198 - 1 = -1/3 [close t3 C / close t2 C - 1] lagged 1 -> t4
+- id: RL03
+  source: delta(close, days=1)
+  note: '[G p.27] delta. close(t) - close(t-1); unit resolution keeps type price.'
+  output_type: price
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - null
+    - null
+    - null
+  - - '10'
+    - '15'
+    - '20'
+  - - '22'
+    - '0'
+    - '-22'
+  - - '66'
+    - '0'
+    - '-66'
+  - - '66'
+    - '0'
+    - '-66'
+  expected_reason_codes:
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - t=0 - window 1 = -1 < 0 -> missing, reason pre_listing
+    - t=0 - window 1 = -1 < 0 -> missing, reason pre_listing
+    - t=0 - window 1 = -1 < 0 -> missing, reason pre_listing
+  - - 110 [t1] - 100 [t0] = 10
+    - 165 [t1] - 150 [t0] = 15
+    - 220 [t1] - 200 [t0] = 20
+  - - 132 [t2] - 110 [t1] = 22
+    - 165 [t2] - 165 [t1] = 0
+    - 198 [t2] - 220 [t1] = -22
+  - - 198 [t3] - 132 [t2] = 66
+    - 165 [t3] - 165 [t2] = 0
+    - 132 [t3] - 198 [t2] = -66
+  - - 264 [t4] - 198 [t3] = 66
+    - 165 [t4] - 165 [t3] = 0
+    - 66 [t4] - 132 [t3] = -66
+- id: RL04
+  source: trailing_mean(close, days=2)
+  note: '[G p.27] trailing mean over the two completed days ending at the decision.'
+  output_type: price
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - null
+    - null
+    - null
+  - - '105'
+    - 315/2
+    - '210'
+  - - '121'
+    - '165'
+    - '209'
+  - - '165'
+    - '165'
+    - '165'
+  - - '231'
+    - '165'
+    - '99'
+  expected_reason_codes:
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - window t-1..t0 starts before the panel -> missing, reason pre_listing
+    - window t-1..t0 starts before the panel -> missing, reason pre_listing
+    - window t-1..t0 starts before the panel -> missing, reason pre_listing
+  - - (100 + 110) / 2 = 210/2 = 105
+    - (150 + 165) / 2 = 315/2 = 315/2
+    - (200 + 220) / 2 = 420/2 = 210
+  - - (110 + 132) / 2 = 242/2 = 121
+    - (165 + 165) / 2 = 330/2 = 165
+    - (220 + 198) / 2 = 418/2 = 209
+  - - (132 + 198) / 2 = 330/2 = 165
+    - (165 + 165) / 2 = 330/2 = 165
+    - (198 + 132) / 2 = 330/2 = 165
+  - - (198 + 264) / 2 = 462/2 = 231
+    - (165 + 165) / 2 = 330/2 = 165
+    - (132 + 66) / 2 = 198/2 = 99
+- id: RL05
+  source: trailing_sd(close, days=2)
+  note: '[G p.27] trailing std, sample divisor (w-1). Irrational cells carry the exact variance.'
+  output_type: price
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - null
+    - null
+    - null
+  - - exact_square: '50'
+      decimal: '7.071067811865475244008443621'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+    - exact_square: 225/2
+      decimal: '10.60660171779821286601266543'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+    - exact_square: '200'
+      decimal: '14.14213562373095048801688724'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+  - - exact_square: '242'
+      decimal: '15.55634918610404553681857597'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+    - '0'
+    - exact_square: '242'
+      decimal: '15.55634918610404553681857597'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+  - - exact_square: '2178'
+      decimal: '46.66904755831213661045572790'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+    - '0'
+    - exact_square: '2178'
+      decimal: '46.66904755831213661045572790'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+  - - exact_square: '2178'
+      decimal: '46.66904755831213661045572790'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+    - '0'
+    - exact_square: '2178'
+      decimal: '46.66904755831213661045572790'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+  expected_reason_codes:
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - window t-1..t0 starts before the panel -> missing, reason pre_listing
+    - window t-1..t0 starts before the panel -> missing, reason pre_listing
+    - window t-1..t0 starts before the panel -> missing, reason pre_listing
+  - - mean = (100 + 110)/2 = 105; SSD = (100 - 105)^2 + (110 - 105)^2 = 50; var = SSD/(2-1) = 50; sd = sqrt(50) = sqrt(50)
+    - mean = (150 + 165)/2 = 315/2; SSD = (150 - 315/2)^2 + (165 - 315/2)^2 = 225/2; var = SSD/(2-1) = 225/2; sd = sqrt(225/2) = sqrt(225/2)
+    - mean = (200 + 220)/2 = 210; SSD = (200 - 210)^2 + (220 - 210)^2 = 200; var = SSD/(2-1) = 200; sd = sqrt(200) = sqrt(200)
+  - - mean = (110 + 132)/2 = 121; SSD = (110 - 121)^2 + (132 - 121)^2 = 242; var = SSD/(2-1) = 242; sd = sqrt(242) = sqrt(242)
+    - mean = (165 + 165)/2 = 165; SSD = (165 - 165)^2 + (165 - 165)^2 = 0; var = SSD/(2-1) = 0; sd = sqrt(0) = 0
+    - mean = (220 + 198)/2 = 209; SSD = (220 - 209)^2 + (198 - 209)^2 = 242; var = SSD/(2-1) = 242; sd = sqrt(242) = sqrt(242)
+  - - mean = (132 + 198)/2 = 165; SSD = (132 - 165)^2 + (198 - 165)^2 = 2178; var = SSD/(2-1) = 2178; sd = sqrt(2178) = sqrt(2178)
+    - mean = (165 + 165)/2 = 165; SSD = (165 - 165)^2 + (165 - 165)^2 = 0; var = SSD/(2-1) = 0; sd = sqrt(0) = 0
+    - mean = (198 + 132)/2 = 165; SSD = (198 - 165)^2 + (132 - 165)^2 = 2178; var = SSD/(2-1) = 2178; sd = sqrt(2178) = sqrt(2178)
+  - - mean = (198 + 264)/2 = 231; SSD = (198 - 231)^2 + (264 - 231)^2 = 2178; var = SSD/(2-1) = 2178; sd = sqrt(2178) = sqrt(2178)
+    - mean = (165 + 165)/2 = 165; SSD = (165 - 165)^2 + (165 - 165)^2 = 0; var = SSD/(2-1) = 0; sd = sqrt(0) = 0
+    - mean = (132 + 66)/2 = 99; SSD = (132 - 99)^2 + (66 - 99)^2 = 2178; var = SSD/(2-1) = 2178; sd = sqrt(2178) = sqrt(2178)
+- id: RL06
+  source: trailing_sd(close, days=3)
+  note: '[G p.27] trailing std at w=3: mixes an exact cell (t4, var 4356) with surds.'
+  output_type: price
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - exact_square: '268'
+      decimal: '16.37070554374489993990740745'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+    - exact_square: '75'
+      decimal: '8.660254037844386467637231708'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+    - exact_square: '148'
+      decimal: '12.16552506059643937799936849'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+  - - exact_square: 6292/3
+      decimal: '45.79665198825492017621054955'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+    - '0'
+    - exact_square: 6292/3
+      decimal: '45.79665198825492017621054955'
+      decimal_is_exact: false
+      decimal_significant_digits: 25
+  - - '66'
+    - '0'
+    - '66'
+  expected_reason_codes:
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - window t-2..t0 starts before the panel -> missing, reason pre_listing
+    - window t-2..t0 starts before the panel -> missing, reason pre_listing
+    - window t-2..t0 starts before the panel -> missing, reason pre_listing
+  - - window t-1..t1 starts before the panel -> missing, reason pre_listing
+    - window t-1..t1 starts before the panel -> missing, reason pre_listing
+    - window t-1..t1 starts before the panel -> missing, reason pre_listing
+  - - mean = (100 + 110 + 132)/3 = 114; SSD = (100 - 114)^2 + (110 - 114)^2 + (132 - 114)^2 = 536; var = SSD/(3-1) = 268; sd = sqrt(268) = sqrt(268)
+    - mean = (150 + 165 + 165)/3 = 160; SSD = (150 - 160)^2 + (165 - 160)^2 + (165 - 160)^2 = 150; var = SSD/(3-1) = 75; sd = sqrt(75) = sqrt(75)
+    - mean = (200 + 220 + 198)/3 = 206; SSD = (200 - 206)^2 + (220 - 206)^2 + (198 - 206)^2 = 296; var = SSD/(3-1) = 148; sd = sqrt(148) = sqrt(148)
+  - - mean = (110 + 132 + 198)/3 = 440/3; SSD = (110 - 440/3)^2 + (132 - 440/3)^2 + (198 - 440/3)^2 = 12584/3; var = SSD/(3-1) = 6292/3; sd = sqrt(6292/3) = sqrt(6292/3)
+    - mean = (165 + 165 + 165)/3 = 165; SSD = (165 - 165)^2 + (165 - 165)^2 + (165 - 165)^2 = 0; var = SSD/(3-1) = 0; sd = sqrt(0) = 0
+    - mean = (220 + 198 + 132)/3 = 550/3; SSD = (220 - 550/3)^2 + (198 - 550/3)^2 + (132 - 550/3)^2 = 12584/3; var = SSD/(3-1) = 6292/3; sd = sqrt(6292/3) = sqrt(6292/3)
+  - - mean = (132 + 198 + 264)/3 = 198; SSD = (132 - 198)^2 + (198 - 198)^2 + (264 - 198)^2 = 8712; var = SSD/(3-1) = 4356; sd = sqrt(4356) = 66
+    - mean = (165 + 165 + 165)/3 = 165; SSD = (165 - 165)^2 + (165 - 165)^2 + (165 - 165)^2 = 0; var = SSD/(3-1) = 0; sd = sqrt(0) = 0
+    - mean = (198 + 132 + 66)/3 = 132; SSD = (198 - 132)^2 + (132 - 132)^2 + (66 - 132)^2 = 8712; var = SSD/(3-1) = 4356; sd = sqrt(4356) = 66
+- id: RL07
+  source: rank(close, universe=eligible)
+  note: '[G p.27] rank over the time-specific eligible universe; output (position-1)/(N-1), ties by asset id ascending (0B PD5).'
+  output_type: dimensionless_score
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - '0'
+    - 1/2
+    - '1'
+  - - '0'
+    - 1/2
+    - '1'
+  - - '0'
+    - 1/2
+    - '1'
+  - - '1'
+    - 1/2
+    - '0'
+  - - '1'
+    - 1/2
+    - '0'
+  expected_reason_codes:
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - cross-section t0 over universe=eligible = {A=100, B=150, C=200}; N=3; A is position 1 of 3 ascending (ties by id ascending); rank = (1-1)/(3-1) = 0
+    - cross-section t0 over universe=eligible = {A=100, B=150, C=200}; N=3; B is position 2 of 3 ascending (ties by id ascending); rank = (2-1)/(3-1) = 1/2
+    - cross-section t0 over universe=eligible = {A=100, B=150, C=200}; N=3; C is position 3 of 3 ascending (ties by id ascending); rank = (3-1)/(3-1) = 1
+  - - cross-section t1 over universe=eligible = {A=110, B=165, C=220}; N=3; A is position 1 of 3 ascending (ties by id ascending); rank = (1-1)/(3-1) = 0
+    - cross-section t1 over universe=eligible = {A=110, B=165, C=220}; N=3; B is position 2 of 3 ascending (ties by id ascending); rank = (2-1)/(3-1) = 1/2
+    - cross-section t1 over universe=eligible = {A=110, B=165, C=220}; N=3; C is position 3 of 3 ascending (ties by id ascending); rank = (3-1)/(3-1) = 1
+  - - cross-section t2 over universe=eligible = {A=132, B=165, C=198}; N=3; A is position 1 of 3 ascending (ties by id ascending); rank = (1-1)/(3-1) = 0
+    - cross-section t2 over universe=eligible = {A=132, B=165, C=198}; N=3; B is position 2 of 3 ascending (ties by id ascending); rank = (2-1)/(3-1) = 1/2
+    - cross-section t2 over universe=eligible = {A=132, B=165, C=198}; N=3; C is position 3 of 3 ascending (ties by id ascending); rank = (3-1)/(3-1) = 1
+  - - cross-section t3 over universe=eligible = {C=132, B=165, A=198}; N=3; A is position 3 of 3 ascending (ties by id ascending); rank = (3-1)/(3-1) = 1
+    - cross-section t3 over universe=eligible = {C=132, B=165, A=198}; N=3; B is position 2 of 3 ascending (ties by id ascending); rank = (2-1)/(3-1) = 1/2
+    - cross-section t3 over universe=eligible = {C=132, B=165, A=198}; N=3; C is position 1 of 3 ascending (ties by id ascending); rank = (1-1)/(3-1) = 0
+  - - cross-section t4 over universe=eligible = {C=66, B=165, A=264}; N=3; A is position 3 of 3 ascending (ties by id ascending); rank = (3-1)/(3-1) = 1
+    - cross-section t4 over universe=eligible = {C=66, B=165, A=264}; N=3; B is position 2 of 3 ascending (ties by id ascending); rank = (2-1)/(3-1) = 1/2
+    - cross-section t4 over universe=eligible = {C=66, B=165, A=264}; N=3; C is position 1 of 3 ascending (ties by id ascending); rank = (1-1)/(3-1) = 0
+- id: RL08
+  source: zscore(close, universe=eligible)
+  note: '[G p.27] cross-sectional zscore, sample divisor (N-1), over the eligible universe.'
+  output_type: dimensionless_score
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - '-1'
+    - '0'
+    - '1'
+  - - '-1'
+    - '0'
+    - '1'
+  - - '-1'
+    - '0'
+    - '1'
+  - - '1'
+    - '0'
+    - '-1'
+  - - '1'
+    - '0'
+    - '-1'
+  expected_reason_codes:
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - mean = (100 + 150 + 200)/3 = 150; SSD = 5000; var = SSD/(3-1) = 2500; sd = 50; z = (100 - 150) / 50 = -1
+    - mean = (100 + 150 + 200)/3 = 150; SSD = 5000; var = SSD/(3-1) = 2500; sd = 50; z = (150 - 150) / 50 = 0
+    - mean = (100 + 150 + 200)/3 = 150; SSD = 5000; var = SSD/(3-1) = 2500; sd = 50; z = (200 - 150) / 50 = 1
+  - - mean = (110 + 165 + 220)/3 = 165; SSD = 6050; var = SSD/(3-1) = 3025; sd = 55; z = (110 - 165) / 55 = -1
+    - mean = (110 + 165 + 220)/3 = 165; SSD = 6050; var = SSD/(3-1) = 3025; sd = 55; z = (165 - 165) / 55 = 0
+    - mean = (110 + 165 + 220)/3 = 165; SSD = 6050; var = SSD/(3-1) = 3025; sd = 55; z = (220 - 165) / 55 = 1
+  - - mean = (132 + 165 + 198)/3 = 165; SSD = 2178; var = SSD/(3-1) = 1089; sd = 33; z = (132 - 165) / 33 = -1
+    - mean = (132 + 165 + 198)/3 = 165; SSD = 2178; var = SSD/(3-1) = 1089; sd = 33; z = (165 - 165) / 33 = 0
+    - mean = (132 + 165 + 198)/3 = 165; SSD = 2178; var = SSD/(3-1) = 1089; sd = 33; z = (198 - 165) / 33 = 1
+  - - mean = (198 + 165 + 132)/3 = 165; SSD = 2178; var = SSD/(3-1) = 1089; sd = 33; z = (198 - 165) / 33 = 1
+    - mean = (198 + 165 + 132)/3 = 165; SSD = 2178; var = SSD/(3-1) = 1089; sd = 33; z = (165 - 165) / 33 = 0
+    - mean = (198 + 165 + 132)/3 = 165; SSD = 2178; var = SSD/(3-1) = 1089; sd = 33; z = (132 - 165) / 33 = -1
+  - - mean = (264 + 165 + 66)/3 = 165; SSD = 19602; var = SSD/(3-1) = 9801; sd = 99; z = (264 - 165) / 99 = 1
+    - mean = (264 + 165 + 66)/3 = 165; SSD = 19602; var = SSD/(3-1) = 9801; sd = 99; z = (165 - 165) / 99 = 0
+    - mean = (264 + 165 + 66)/3 = 165; SSD = 19602; var = SSD/(3-1) = 9801; sd = 99; z = (66 - 165) / 99 = -1
+- id: RL09
+  source: sign(ret_1d)
+  note: '[G p.27] sign. -1 / 0 / +1; output is dimensionless.'
+  output_type: dimensionless_score
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - null
+    - null
+    - null
+  - - '1'
+    - '1'
+    - '1'
+  - - '1'
+    - '0'
+    - '-1'
+  - - '1'
+    - '0'
+    - '-1'
+  - - '1'
+    - '0'
+    - '-1'
+  expected_reason_codes:
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - 'operand missing: no daily bar before decision t0 for A -> missing, reason pre_listing'
+    - 'operand missing: no daily bar before decision t0 for B -> missing, reason pre_listing'
+    - 'operand missing: no daily bar before decision t0 for C -> missing, reason pre_listing'
+  - - sign(1/10) = 1
+    - sign(1/10) = 1
+    - sign(1/10) = 1
+  - - sign(1/5) = 1
+    - sign(0) = 0
+    - sign(-1/10) = -1
+  - - sign(1/2) = 1
+    - sign(0) = 0
+    - sign(-1/3) = -1
+  - - sign(1/3) = 1
+    - sign(0) = 0
+    - sign(-1/2) = -1
+- id: RL10
+  source: clip(ret_1d, -1/10, 1/4)
+  note: '[G p.27] clip; the literals adopt the operand type (unit resolution, [G p.26]).'
+  output_type: return
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - null
+    - null
+    - null
+  - - 1/10
+    - 1/10
+    - 1/10
+  - - 1/5
+    - '0'
+    - -1/10
+  - - 1/4
+    - '0'
+    - -1/10
+  - - 1/4
+    - '0'
+    - -1/10
+  expected_reason_codes:
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - 'operand missing: no daily bar before decision t0 for A -> missing, reason pre_listing'
+    - 'operand missing: no daily bar before decision t0 for B -> missing, reason pre_listing'
+    - 'operand missing: no daily bar before decision t0 for C -> missing, reason pre_listing'
+  - - clip(1/10, -1/10, 1/4) = 1/10
+    - clip(1/10, -1/10, 1/4) = 1/10
+    - clip(1/10, -1/10, 1/4) = 1/10
+  - - clip(1/5, -1/10, 1/4) = 1/5
+    - clip(0, -1/10, 1/4) = 0
+    - clip(-1/10, -1/10, 1/4) = -1/10
+  - - clip(1/2, -1/10, 1/4) = 1/4
+    - clip(0, -1/10, 1/4) = 0
+    - clip(-1/3, -1/10, 1/4) = -1/10
+  - - clip(1/3, -1/10, 1/4) = 1/4
+    - clip(0, -1/10, 1/4) = 0
+    - clip(-1/2, -1/10, 1/4) = -1/10
+- id: RL11
+  source: ret_1d < 0
+  note: '[G p.27] comparison; yields a Boolean mask.'
+  output_type: boolean_mask
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - null
+    - null
+    - null
+  - - false
+    - false
+    - false
+  - - false
+    - false
+    - true
+  - - false
+    - false
+    - true
+  - - false
+    - false
+    - true
+  expected_reason_codes:
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - 'operand missing: no daily bar before decision t0 for A -> missing, reason pre_listing'
+    - 'operand missing: no daily bar before decision t0 for B -> missing, reason pre_listing'
+    - 'operand missing: no daily bar before decision t0 for C -> missing, reason pre_listing'
+  - - 1/10 < 0 -> false
+    - 1/10 < 0 -> false
+    - 1/10 < 0 -> false
+  - - 1/5 < 0 -> false
+    - 0 < 0 -> false
+    - -1/10 < 0 -> true
+  - - 1/2 < 0 -> false
+    - 0 < 0 -> false
+    - -1/3 < 0 -> true
+  - - 1/3 < 0 -> false
+    - 0 < 0 -> false
+    - -1/2 < 0 -> true
+- id: RL12
+  source: ret_1d <= 0
+  note: '[G p.27] comparison.'
+  output_type: boolean_mask
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - null
+    - null
+    - null
+  - - false
+    - false
+    - false
+  - - false
+    - true
+    - true
+  - - false
+    - true
+    - true
+  - - false
+    - true
+    - true
+  expected_reason_codes:
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - 'operand missing: no daily bar before decision t0 for A -> missing, reason pre_listing'
+    - 'operand missing: no daily bar before decision t0 for B -> missing, reason pre_listing'
+    - 'operand missing: no daily bar before decision t0 for C -> missing, reason pre_listing'
+  - - 1/10 <= 0 -> false
+    - 1/10 <= 0 -> false
+    - 1/10 <= 0 -> false
+  - - 1/5 <= 0 -> false
+    - 0 <= 0 -> true
+    - -1/10 <= 0 -> true
+  - - 1/2 <= 0 -> false
+    - 0 <= 0 -> true
+    - -1/3 <= 0 -> true
+  - - 1/3 <= 0 -> false
+    - 0 <= 0 -> true
+    - -1/2 <= 0 -> true
+- id: RL13
+  source: ret_1d > 1/5
+  note: '[G p.27] comparison.'
+  output_type: boolean_mask
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - null
+    - null
+    - null
+  - - false
+    - false
+    - false
+  - - false
+    - false
+    - false
+  - - true
+    - false
+    - false
+  - - true
+    - false
+    - false
+  expected_reason_codes:
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - 'operand missing: no daily bar before decision t0 for A -> missing, reason pre_listing'
+    - 'operand missing: no daily bar before decision t0 for B -> missing, reason pre_listing'
+    - 'operand missing: no daily bar before decision t0 for C -> missing, reason pre_listing'
+  - - 1/10 > 1/5 -> false
+    - 1/10 > 1/5 -> false
+    - 1/10 > 1/5 -> false
+  - - 1/5 > 1/5 -> false
+    - 0 > 1/5 -> false
+    - -1/10 > 1/5 -> false
+  - - 1/2 > 1/5 -> true
+    - 0 > 1/5 -> false
+    - -1/3 > 1/5 -> false
+  - - 1/3 > 1/5 -> true
+    - 0 > 1/5 -> false
+    - -1/2 > 1/5 -> false
+- id: RL14
+  source: ret_1d >= 1/5
+  note: '[G p.27] comparison.'
+  output_type: boolean_mask
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - null
+    - null
+    - null
+  - - false
+    - false
+    - false
+  - - true
+    - false
+    - false
+  - - true
+    - false
+    - false
+  - - true
+    - false
+    - false
+  expected_reason_codes:
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - 'operand missing: no daily bar before decision t0 for A -> missing, reason pre_listing'
+    - 'operand missing: no daily bar before decision t0 for B -> missing, reason pre_listing'
+    - 'operand missing: no daily bar before decision t0 for C -> missing, reason pre_listing'
+  - - 1/10 >= 1/5 -> false
+    - 1/10 >= 1/5 -> false
+    - 1/10 >= 1/5 -> false
+  - - 1/5 >= 1/5 -> true
+    - 0 >= 1/5 -> false
+    - -1/10 >= 1/5 -> false
+  - - 1/2 >= 1/5 -> true
+    - 0 >= 1/5 -> false
+    - -1/3 >= 1/5 -> false
+  - - 1/3 >= 1/5 -> true
+    - 0 >= 1/5 -> false
+    - -1/2 >= 1/5 -> false
+- id: RL15
+  source: ret_1d == 0
+  note: '[G p.27] comparison; exact equality on the rational value.'
+  output_type: boolean_mask
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - null
+    - null
+    - null
+  - - false
+    - false
+    - false
+  - - false
+    - true
+    - false
+  - - false
+    - true
+    - false
+  - - false
+    - true
+    - false
+  expected_reason_codes:
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - 'operand missing: no daily bar before decision t0 for A -> missing, reason pre_listing'
+    - 'operand missing: no daily bar before decision t0 for B -> missing, reason pre_listing'
+    - 'operand missing: no daily bar before decision t0 for C -> missing, reason pre_listing'
+  - - 1/10 == 0 -> false
+    - 1/10 == 0 -> false
+    - 1/10 == 0 -> false
+  - - 1/5 == 0 -> false
+    - 0 == 0 -> true
+    - -1/10 == 0 -> false
+  - - 1/2 == 0 -> false
+    - 0 == 0 -> true
+    - -1/3 == 0 -> false
+  - - 1/3 == 0 -> false
+    - 0 == 0 -> true
+    - -1/2 == 0 -> false
+- id: RL16
+  source: quote_volume > 1500
+  note: '[G p.27] comparison on the volume field; the literal resolves to the volume type.'
+  output_type: boolean_mask
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - false
+    - true
+    - false
+  - - true
+    - true
+    - false
+  - - true
+    - false
+    - false
+  - - false
+    - true
+    - false
+  - - true
+    - false
+    - false
+  expected_reason_codes:
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - 1000 > 1500 -> false
+    - 2000 > 1500 -> true
+    - 500 > 1500 -> false
+  - - 2000 > 1500 -> true
+    - 2000 > 1500 -> true
+    - 1500 > 1500 -> false
+  - - 3000 > 1500 -> true
+    - 1000 > 1500 -> false
+    - 1500 > 1500 -> false
+  - - 1500 > 1500 -> false
+    - 2500 > 1500 -> true
+    - 500 > 1500 -> false
+  - - 2500 > 1500 -> true
+    - 500 > 1500 -> false
+    - 1000 > 1500 -> false
+- id: RL17
+  source: AND(ret_1d > 1/5, quote_volume > 1500)
+  note: '[G p.27] AND. Missing operands propagate as unknown (Kleene, reading R7 in SCHEMA.md).'
+  output_type: boolean_mask
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - false
+    - null
+    - false
+  - - false
+    - false
+    - false
+  - - false
+    - false
+    - false
+  - - false
+    - false
+    - false
+  - - true
+    - false
+    - false
+  expected_reason_codes:
+  - - null
+    - pre_listing
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - 'AND(operand missing: no daily bar before decision t0 for A -> missing, reason pre_listing, 1000 > 1500 -> false) -> false'
+    - 'AND(operand missing: no daily bar before decision t0 for B -> missing, reason pre_listing, 2000 > 1500 -> true) -> unknown (Kleene)'
+    - 'AND(operand missing: no daily bar before decision t0 for C -> missing, reason pre_listing, 500 > 1500 -> false) -> false'
+  - - AND(1/10 > 1/5 -> false, 2000 > 1500 -> true) -> false
+    - AND(1/10 > 1/5 -> false, 2000 > 1500 -> true) -> false
+    - AND(1/10 > 1/5 -> false, 1500 > 1500 -> false) -> false
+  - - AND(1/5 > 1/5 -> false, 3000 > 1500 -> true) -> false
+    - AND(0 > 1/5 -> false, 1000 > 1500 -> false) -> false
+    - AND(-1/10 > 1/5 -> false, 1500 > 1500 -> false) -> false
+  - - AND(1/2 > 1/5 -> true, 1500 > 1500 -> false) -> false
+    - AND(0 > 1/5 -> false, 2500 > 1500 -> true) -> false
+    - AND(-1/3 > 1/5 -> false, 500 > 1500 -> false) -> false
+  - - AND(1/3 > 1/5 -> true, 2500 > 1500 -> true) -> true
+    - AND(0 > 1/5 -> false, 500 > 1500 -> false) -> false
+    - AND(-1/2 > 1/5 -> false, 1000 > 1500 -> false) -> false
+- id: RL18
+  source: OR(ret_1d < 0, quote_volume < 1000)
+  note: '[G p.27] OR.'
+  output_type: boolean_mask
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - null
+    - null
+    - true
+  - - false
+    - false
+    - false
+  - - false
+    - false
+    - true
+  - - false
+    - false
+    - true
+  - - false
+    - true
+    - true
+  expected_reason_codes:
+  - - pre_listing
+    - pre_listing
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - 'OR(operand missing: no daily bar before decision t0 for A -> missing, reason pre_listing, 1000 < 1000 -> false) -> unknown (Kleene)'
+    - 'OR(operand missing: no daily bar before decision t0 for B -> missing, reason pre_listing, 2000 < 1000 -> false) -> unknown (Kleene)'
+    - 'OR(operand missing: no daily bar before decision t0 for C -> missing, reason pre_listing, 500 < 1000 -> true) -> true'
+  - - OR(1/10 < 0 -> false, 2000 < 1000 -> false) -> false
+    - OR(1/10 < 0 -> false, 2000 < 1000 -> false) -> false
+    - OR(1/10 < 0 -> false, 1500 < 1000 -> false) -> false
+  - - OR(1/5 < 0 -> false, 3000 < 1000 -> false) -> false
+    - OR(0 < 0 -> false, 1000 < 1000 -> false) -> false
+    - OR(-1/10 < 0 -> true, 1500 < 1000 -> false) -> true
+  - - OR(1/2 < 0 -> false, 1500 < 1000 -> false) -> false
+    - OR(0 < 0 -> false, 2500 < 1000 -> false) -> false
+    - OR(-1/3 < 0 -> true, 500 < 1000 -> true) -> true
+  - - OR(1/3 < 0 -> false, 2500 < 1000 -> false) -> false
+    - OR(0 < 0 -> false, 500 < 1000 -> true) -> true
+    - OR(-1/2 < 0 -> true, 1000 < 1000 -> false) -> true
+- id: RL19
+  source: NOT(ret_1d > 1/5)
+  note: '[G p.27] NOT.'
+  output_type: boolean_mask
+  shape: 5 decisions x 3 assets, order [A, B, C]
+  expected_values:
+  - - null
+    - null
+    - null
+  - - true
+    - true
+    - true
+  - - true
+    - true
+    - true
+  - - false
+    - true
+    - true
+  - - false
+    - true
+    - true
+  expected_reason_codes:
+  - - pre_listing
+    - pre_listing
+    - pre_listing
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  - - null
+    - null
+    - null
+  derivations:
+  - - 'NOT(operand missing: no daily bar before decision t0 for A -> missing, reason pre_listing) -> unknown (Kleene)'
+    - 'NOT(operand missing: no daily bar before decision t0 for B -> missing, reason pre_listing) -> unknown (Kleene)'
+    - 'NOT(operand missing: no daily bar before decision t0 for C -> missing, reason pre_listing) -> unknown (Kleene)'
+  - - NOT(false) -> true
+    - NOT(false) -> true
+    - NOT(false) -> true
+  - - NOT(false) -> true
+    - NOT(false) -> true
+    - NOT(false) -> true
+  - - NOT(true) -> false
+    - NOT(false) -> true
+    - NOT(false) -> true
+  - - NOT(true) -> false
+    - NOT(false) -> true
+    - NOT(false) -> true
+strategy_block_worked:
+  note: The six [G p.27] strategy-block keys, worked on the same panel. score and mask are the only two keys that carry an output array.
+  keys:
+    strategy:
+      role: trial identity
+      value: c2_reference_block_v1
+    score:
+      role: ordering expression; must be an ordered type
+      source: rank(close, universe=eligible)
+      output_type: dimensionless_score
+      expected_values:
+      - - '0'
+        - 1/2
+        - '1'
+      - - '0'
+        - 1/2
+        - '1'
+      - - '0'
+        - 1/2
+        - '1'
+      - - '1'
+        - 1/2
+        - '0'
+      - - '1'
+        - 1/2
+        - '0'
+      derivations:
+      - - cross-section t0 over universe=eligible = {A=100, B=150, C=200}; N=3; A is position 1 of 3 ascending (ties by id ascending); rank = (1-1)/(3-1) = 0
+        - cross-section t0 over universe=eligible = {A=100, B=150, C=200}; N=3; B is position 2 of 3 ascending (ties by id ascending); rank = (2-1)/(3-1) = 1/2
+        - cross-section t0 over universe=eligible = {A=100, B=150, C=200}; N=3; C is position 3 of 3 ascending (ties by id ascending); rank = (3-1)/(3-1) = 1
+      - - cross-section t1 over universe=eligible = {A=110, B=165, C=220}; N=3; A is position 1 of 3 ascending (ties by id ascending); rank = (1-1)/(3-1) = 0
+        - cross-section t1 over universe=eligible = {A=110, B=165, C=220}; N=3; B is position 2 of 3 ascending (ties by id ascending); rank = (2-1)/(3-1) = 1/2
+        - cross-section t1 over universe=eligible = {A=110, B=165, C=220}; N=3; C is position 3 of 3 ascending (ties by id ascending); rank = (3-1)/(3-1) = 1
+      - - cross-section t2 over universe=eligible = {A=132, B=165, C=198}; N=3; A is position 1 of 3 ascending (ties by id ascending); rank = (1-1)/(3-1) = 0
+        - cross-section t2 over universe=eligible = {A=132, B=165, C=198}; N=3; B is position 2 of 3 ascending (ties by id ascending); rank = (2-1)/(3-1) = 1/2
+        - cross-section t2 over universe=eligible = {A=132, B=165, C=198}; N=3; C is position 3 of 3 ascending (ties by id ascending); rank = (3-1)/(3-1) = 1
+      - - cross-section t3 over universe=eligible = {C=132, B=165, A=198}; N=3; A is position 3 of 3 ascending (ties by id ascending); rank = (3-1)/(3-1) = 1
+        - cross-section t3 over universe=eligible = {C=132, B=165, A=198}; N=3; B is position 2 of 3 ascending (ties by id ascending); rank = (2-1)/(3-1) = 1/2
+        - cross-section t3 over universe=eligible = {C=132, B=165, A=198}; N=3; C is position 1 of 3 ascending (ties by id ascending); rank = (1-1)/(3-1) = 0
+      - - cross-section t4 over universe=eligible = {C=66, B=165, A=264}; N=3; A is position 3 of 3 ascending (ties by id ascending); rank = (3-1)/(3-1) = 1
+        - cross-section t4 over universe=eligible = {C=66, B=165, A=264}; N=3; B is position 2 of 3 ascending (ties by id ascending); rank = (2-1)/(3-1) = 1/2
+        - cross-section t4 over universe=eligible = {C=66, B=165, A=264}; N=3; C is position 1 of 3 ascending (ties by id ascending); rank = (1-1)/(3-1) = 0
+    mask:
+      role: Boolean gate on the cross-section
+      source: AND(eligible, ret_1d > -1/2)
+      output_type: boolean_mask
+      expected_values:
+      - - null
+        - null
+        - null
+      - - true
+        - true
+        - true
+      - - true
+        - true
+        - true
+      - - true
+        - true
+        - true
+      - - true
+        - true
+        - false
+      derivations:
+      - - 'AND(true [eligible, decision t0, A: universe_member row present], operand missing: no daily bar before decision t0 for A -> missing, reason pre_listing) -> unknown (Kleene)'
+        - 'AND(true [eligible, decision t0, B: universe_member row present], operand missing: no daily bar before decision t0 for B -> missing, reason pre_listing) -> unknown (Kleene)'
+        - 'AND(true [eligible, decision t0, C: universe_member row present], operand missing: no daily bar before decision t0 for C -> missing, reason pre_listing) -> unknown (Kleene)'
+      - - 'AND(true [eligible, decision t1, A: universe_member row present], 1/10 > -1/2 -> true) -> true'
+        - 'AND(true [eligible, decision t1, B: universe_member row present], 1/10 > -1/2 -> true) -> true'
+        - 'AND(true [eligible, decision t1, C: universe_member row present], 1/10 > -1/2 -> true) -> true'
+      - - 'AND(true [eligible, decision t2, A: universe_member row present], 1/5 > -1/2 -> true) -> true'
+        - 'AND(true [eligible, decision t2, B: universe_member row present], 0 > -1/2 -> true) -> true'
+        - 'AND(true [eligible, decision t2, C: universe_member row present], -1/10 > -1/2 -> true) -> true'
+      - - 'AND(true [eligible, decision t3, A: universe_member row present], 1/2 > -1/2 -> true) -> true'
+        - 'AND(true [eligible, decision t3, B: universe_member row present], 0 > -1/2 -> true) -> true'
+        - 'AND(true [eligible, decision t3, C: universe_member row present], -1/3 > -1/2 -> true) -> true'
+      - - 'AND(true [eligible, decision t4, A: universe_member row present], 1/3 > -1/2 -> true) -> true'
+        - 'AND(true [eligible, decision t4, B: universe_member row present], 0 > -1/2 -> true) -> true'
+        - 'AND(true [eligible, decision t4, C: universe_member row present], -1/2 > -1/2 -> false) -> false'
+    portfolio:
+      role: portfolio rule; the evaluator accepts only the frozen specification [G p.27]
+      value: top_bottom_quintile
+    gross_limit:
+      role: dimensionless cap on sum |w|
+      value: '1.0'
+    decision:
+      role: decision instant
+      value: daily_00_UTC
+    execution:
+      role: execution convention
+      value: next_hour_with_delay_costs
+  worked_derivation:
+    mask:
+      inner: ret_1d > -1/2 is true at every present cell except t4 C, where -1/2 > -1/2 is false
+      outer: AND(eligible=true, x) = x; at t0 the inner value is missing (pre_listing), so the Kleene AND of true with unknown is unknown
+rejection_and_absence_rules_demonstrated:
+- w = 1 (delta) and w = 2,3 (trailing) are all on the PD43 grid
+- cross-section t0 of ret_1d is empty because the field is missing pre_listing; no rank or zscore is produced there
+- division by zero yields invalid output, never an extreme rank [G p.27] - see 05_typing and SCHEMA.md R9
