@@ -1094,6 +1094,16 @@ def _parse_zip_rows(
 
 
 def _daily_rows(instrument_id: str, bars: Sequence[Any]) -> Iterable[DailyBar]:
+    """Map derived daily bars onto the driver's contract, keeping every bar's reason.
+
+    A bar is usable iff it is complete (24/24 hours) with a positive close (PD2/PD23); an unusable
+    bar carries a [G p.7] code and never a silent zero. The bar's own ``stale_reason`` wins when it
+    has one; otherwise an incomplete UTC day is ``no_trade`` - the venue omits the hours without
+    trades ([G p.14]'s classification, the same rule ``universe_audit`` applies to a row-less day
+    inside an archived month, and the reason the fixture CSV loader defaults to). The real archive
+    carries such days (the BTC/ETH spot tape's 2018-06-26 has 14 hours, snapshot
+    ``binance-20894cb34d1049cb``), so the fallback is a real path, not a corner.
+    """
     for bar in bars:
         usable = bar.is_usable if hasattr(bar, "is_usable") else bar.hours == 24
         yield DailyBar(
@@ -1103,9 +1113,7 @@ def _daily_rows(instrument_id: str, bars: Sequence[Any]) -> Iterable[DailyBar]:
             quote_volume_usd=bar.quote_volume,
             hours_present=int(bar.hours),
             usable=bool(usable),
-            reason=None
-            if usable
-            else (bar.stale_reason if hasattr(bar, "stale_reason") else "no_trade"),
+            reason=None if usable else (getattr(bar, "stale_reason", None) or "no_trade"),
         )
 
 
