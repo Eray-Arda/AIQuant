@@ -135,7 +135,7 @@ def test_report_with_a_fractional_turnover_and_no_detail_hash() -> None:
     spec = load_crypto_spec(SPEC_PATH)
     params = EligibilityParameters.from_spec(spec)
     report = build_report(_two_instrument_run(params))
-    assert report["header"]["dataset"]["membership_log_sha256"] is None
+    assert report["header"]["dataset"]["membership_log"]["sha256"] is None
     assert [entry["eligible"] for entry in report["series"]["eligible_counts"]] == [2, 1]
     turnover = report["series"]["rank_turnover"]
     assert len(turnover) == 1
@@ -220,12 +220,7 @@ def test_cli_screens_a_symbol_without_files(tmp_path: Path) -> None:
     report = json.loads((root / "out" / "universe.json").read_text(encoding="utf-8"))
     first = report["per_decision"][0]
     assert first["counts"]["instruments_screened"] == 3
-    record = (
-        next(row for row in first["membership"] if row["instrument_id"] == "binance_usdm:CCUSDT")
-        if any(row["instrument_id"] == "binance_usdm:CCUSDT" for row in first["membership"])
-        else None
-    )
-    assert record is None  # not eligible
+    assert "binance_usdm:CCUSDT" not in first["membership_ids_by_rank"]  # not eligible
     coverage = {row["instrument_id"]: row for row in report["coverage"]}
     assert coverage["binance_usdm:CCUSDT"]["klines"] is False
     assert coverage["binance_usdm:CCUSDT"]["klines_files"] == 0
@@ -501,7 +496,7 @@ def test_cli_excludes_a_tradifi_contract_family(tmp_path: Path) -> None:
     }
     first = report["per_decision"][0]
     assert first["counts"]["by_primary_reason"] == {"non_crypto_contract_type": 1}
-    assert first["eligible_ids"] == ["binance_usdm:AAUSDT"]
+    assert first["membership_ids_by_rank"] == ["binance_usdm:AAUSDT"]
     instruments = {row["symbol"]: row for row in report["instruments"]}
     assert instruments["BBUSDT"]["contract_family"] == "tradifi_perpetual"
     assert instruments["BBUSDT"]["contract_family_reason"] == "non_crypto_contract_type"
@@ -604,3 +599,104 @@ def test_cli_rejects_a_provider_directory_as_the_base(tmp_path: Path) -> None:
                 str(root / "detail"),
             ]
         )
+
+
+def test_summary_report_size_stays_small_at_real_scale(tmp_path: Path) -> None:
+    """Size discipline: the committed summary is a small per-decision block.
+
+    Measured on a 1,050-instrument world (the real archive scale) with one fully populated
+    decision: the per-decision block stays under the documented bound, so the real 2,376-decision
+    report stays in the single-digit-MB range instead of the 276 MB full-detail shape (the
+    per-instrument detail lives in the gitignored membership log).
+    """
+    from datetime import UTC, date, datetime, timedelta
+    from fractions import Fraction
+
+    from aiquant.crypto.eligibility import (
+        CoverageFlags,
+        CryptoBar,
+        EligibilityParameters,
+        InstrumentSpec,
+        run_decisions,
+    )
+    from aiquant.crypto.instruments import SymbolMetadata, build_instrument, split_base_quote
+    from aiquant.crypto.spec import load_crypto_spec
+    from aiquant.crypto.universe_audit import UniverseRun, build_report, coverage_summaries
+
+    spec = load_crypto_spec(REPO_ROOT / "specs" / "crypto_spec.yaml")
+    params = EligibilityParameters.from_spec(spec)
+    start = date(2023, 10, 1)
+    cutoff = date(2024, 1, 30)
+    specs: list[InstrumentSpec] = []
+    streams: dict[str, tuple[CryptoBar, ...]] = {}
+    for index in range(1_050):
+        symbol = f"S{index:04d}USDT"
+        base, _ = split_base_quote(symbol)
+        metadata = SymbolMetadata(
+            symbol=symbol,
+            base_asset=base,
+            quote_asset="USDT",
+            settlement_currency="USDT",
+            contract_type="PERPETUAL",
+            tick_size=Fraction("0.01"),
+            lot_step=Fraction(1),
+            onboard_date_utc=datetime(2023, 9, 1, tzinfo=UTC),
+            status="TRADING",
+            margin_type="linear",
+            multiplier=1,
+        )
+        record = build_instrument(
+            symbol,
+            metadata,
+            stablecoin_list=params.stablecoin_list,
+            leveraged_pattern_list=params.leveraged_pattern_list,
+            evidence_pointer="size test",
+        )
+        specs.append(
+            InstrumentSpec(
+                record=record,
+                metadata=metadata,
+                coverage=CoverageFlags(klines=True, marks=True, funding=True),
+            )
+        )
+        streams[record.instrument_id] = tuple(
+            CryptoBar(
+                day=start + timedelta(days=offset),
+                close=Fraction(100),
+                quote_volume=Fraction(10_000_000 + index * 1000),
+                hours=24,
+            )
+            for offset in range((cutoff - start).days + 1)
+        )
+    result = run_decisions(
+        params,
+        tuple(specs),
+        streams,
+        (date(2024, 1, 31),),
+        in_scope_quote_assets=params.stablecoin_list,
+    )
+    run = UniverseRun(
+        ledgers=result.decisions,
+        instruments=tuple(specs),
+        coverage=coverage_summaries(tuple(specs), {}),
+        parameters=params,
+        spec_text={"path": "x", "status": "FROZEN_v2", "sha256": "0" * 64},
+        detail_path="membership_log.jsonl.gz",
+        detail_sha256="0" * 64,
+        detail_rows=len(specs),
+    )
+    report = build_report(run)
+    decision_block = len(json.dumps(report["per_decision"][0]))
+    # measured 2,378 B per decision at this scale; the bound leaves room for longer symbols
+    assert decision_block < 4_000, f"per-decision block grew to {decision_block} B"
+    # the bulk fields are gone from the summary
+    block = report["per_decision"][0]
+    assert "excluded_notional" in block
+    assert "contributors" not in block["excluded_notional"]
+    assert "order_sensitive_ids" not in block
+    assert "order_sensitive_count" in block["counts"]
+    assert block["membership_ids_by_rank"], "the eligible set must stay in the summary"
+    assert isinstance(block["membership_ids_by_rank"][0], str)
+    # the fixture-scale report is far below the committed-file budget
+    total = len(json.dumps(report, sort_keys=True, indent=1, ensure_ascii=False))
+    assert total < 3_000_000  # ~1.05k instruments + 1 decision; the real scale ~8 MB

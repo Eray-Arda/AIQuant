@@ -12,8 +12,14 @@ point-in-time or ledger tests to preserve an arbitrary calendar milestone").
 
 Artefacts written by :func:`main` (``make crypto-audit``):
 
-* ``reports/pb2/universe.json`` and ``reports/pb2/universe.md`` - the committed aggregates. They
-  contain no wall-clock value and no random input, so two runs on the same registry and specs are
+* ``reports/pb2/universe.json`` and ``reports/pb2/universe.md`` - the committed aggregates, kept
+  SMALL: per decision the counts, the eligible set as ids in PD5 lagged-rank order, the benchmark
+  state, the bias-diagnostic counts, the PD14 total with the not-computable counts, the turnover
+  and the PD22/PD17 rows; the static prose lives once in the header. The per-instrument detail goes
+  to the gitignored membership log (above). Measured at the real scale (1,050 instruments) the
+  per-decision block is ~2.4 KB (bound: 4 KB in the tests), so a 2,376-decision report is single-
+  digit MB rather than the 276 MB full-detail shape the first real run produced. They contain no
+  wall-clock value and no random input, so two runs on the same registry and specs are
   byte-identical (the CLI prints both SHA-256 values). ``reports/pb2/universe_runtime.json`` holds
   the measured timings of the run and the [G p.33] extrapolation: a MEASUREMENT, deliberately kept
   out of the deterministic pair (the same split PB1 uses for its ``entries`` hash).
@@ -415,7 +421,11 @@ class UniverseRun:
     inputs: Mapping[str, str] = field(default_factory=dict)
     survivor_status: Mapping[str, str] = field(default_factory=dict)
     survivor_basis: str = ""
+    #: The gitignored per-instrument detail artifact (file name, SHA-256, row count) that carries
+    #: the per-decision detail the committed summary drops.
+    detail_path: str | None = None
     detail_sha256: str | None = None
+    detail_rows: int | None = None
 
 
 def _fraction_text(value: Fraction) -> str:
@@ -454,25 +464,24 @@ def _stop_json(stop: EntryStop) -> dict[str, Any]:
 
 
 def _decision_json(ledger: DecisionLedger, survivor_ids: frozenset[str]) -> dict[str, Any]:
-    records = {record.instrument_id: record for record in ledger.records}
+    """The SUMMARY row of one decision (the committed artefact stays small).
+
+    The per-instrument per-decision detail (the excluded-notional contributors with their medians,
+    the order-sensitive ids and the per-instrument membership evidence) lives in the gitignored
+    membership log (``data/reports/pb2/membership_log.jsonl.gz``, referenced by path, SHA-256 and
+    row count in the report header). The summary keeps the counts, the eligible set in PD5
+    lagged-rank order (``membership``: the auditor's "why was this instrument tradable on this
+    date" row, position = rank), the benchmark state, the bias-diagnostic counts, the turnover,
+    the PD14 total with the not-computable counts and the PD22 skips.
+    """
     survivors = sorted(
         instrument_id for instrument_id in ledger.eligible_ids if instrument_id in survivor_ids
     )
-    eligible_membership: list[dict[str, Any]] = []
-    for member_id in ledger.eligible_ids:
-        record = records[member_id]
-        median = record.window.median
-        eligible_membership.append(
-            {
-                "instrument_id": member_id,
-                "lagged_liquidity_rank": record.lagged_liquidity_rank,
-                "observed_usable_daily_bars": record.observed_usable_daily_bars,
-                "median_daily_quote_volume_usd": (
-                    _fraction_text(median) if median is not None else None
-                ),
-                "supporting_information_cutoff_day": ledger.cutoff_day.isoformat(),
-            }
-        )
+    by_rank = {row.instrument_id: row.rank for row in ledger.ranked}
+    missing_ranks = [iid for iid in ledger.eligible_ids if iid not in by_rank]
+    if missing_ranks:
+        raise InstrumentError(f"an eligible instrument is not ranked: {missing_ranks[:3]}")
+    ranked_ids = sorted(ledger.eligible_ids, key=lambda iid: by_rank[iid])
     return {
         "decision_time_utc": ledger.decision_utc.isoformat().replace("+00:00", "Z"),
         "decision_day": ledger.decision_day.isoformat(),
@@ -486,6 +495,7 @@ def _decision_json(ledger: DecisionLedger, survivor_ids: frozenset[str]) -> dict
             ),
             "excluded_by_the_top_50_cut": len(ledger.cut_ids),
             "not_computable_median_count": ledger.not_computable.count,
+            "order_sensitive_count": len(ledger.order_sensitive),
             "by_primary_reason": dict(ledger.by_primary_reason),
             "failing_reason_incidence": dict(ledger.failing_reason_incidence),
             "eligible_by_metadata_source": {
@@ -495,30 +505,18 @@ def _decision_json(ledger: DecisionLedger, survivor_ids: frozenset[str]) -> dict
         "benchmark": {
             "status": ledger.benchmark_status,
             "reason": ledger.suspension_reason,
-            "single_instrument_trend": "continues",
-            "existing_holdings_reported_separately": True,
         },
-        "eligible_ids": list(ledger.eligible_ids),
-        "membership": eligible_membership,
+        "membership_ids_by_rank": ranked_ids,
         "excluded_notional": {
             "value_usd": _fraction_text(ledger.excluded_notional),
-            "contributors": [
-                {"instrument_id": iid, "median_daily_quote_volume_usd": _fraction_text(median)}
-                for iid, median in ledger.excluded_notional_contributions
-            ],
+            "contributor_count": len(ledger.excluded_notional_contributions),
             "not_computable": {
                 "count": ledger.not_computable.count,
                 "by_reason_code": {
-                    k: list(v) for k, v in ledger.not_computable.by_reason_code.items()
+                    k: len(v) for k, v in ledger.not_computable.by_reason_code.items()
                 },
-                "by_cause": {k: list(v) for k, v in ledger.not_computable.by_cause.items()},
+                "by_cause": {k: len(v) for k, v in ledger.not_computable.by_cause.items()},
             },
-            "definition": (
-                "PD14 v2: sum over instruments failing the starter rule of their 30-day median "
-                "daily quote volume; an instrument without a computable median, or from an "
-                "excluded archive family, is a separate reason-coded not-computable series and is "
-                "never zero-filled; top-50-cut instruments contribute"
-            ),
         },
         "turnover": _turnover_json(ledger.turnover),
         "entry_stops": [_stop_json(stop) for stop in ledger.entry_stops],
@@ -527,23 +525,13 @@ def _decision_json(ledger: DecisionLedger, survivor_ids: frozenset[str]) -> dict
             "xsmom_signal_skipped_ids": list(ledger.xsmom_signal_skipped_ids),
             "trend_warmup_closes": 91,
             "xsmom_warmup_closes": 31,
-            "rule": (
-                "an eligible instrument whose signal window is incomplete is SKIPPED for that "
-                "decision, not ineligible; it stays in the eligible universe and in the benchmark "
-                "membership (PD22)"
-            ),
         },
-        "order_sensitive_ids": list(ledger.order_sensitive),
         "bias_diagnostic": {
             "survivor_eligible_count": len(survivors),
             "reconstructed_eligible_count": ledger.eligible_count,
-            "survivor_eligible_ids": survivors,
             "delisted_with_archive_metadata_retained": len(
                 ledger.eligible_by_metadata_source.get(str(MetadataSource.ARCHIVE_DERIVED), ())
             ),
-            "eligible_by_metadata_source": {
-                source: list(ids) for source, ids in ledger.eligible_by_metadata_source.items()
-            },
             "label": "diagnostic_only",
         },
     }
@@ -614,7 +602,21 @@ def build_report(run: UniverseRun) -> dict[str, Any]:
                 "first_decision_day": ledgers[0].decision_day.isoformat(),
                 "last_decision_day": ledgers[-1].decision_day.isoformat(),
                 "instruments": len(run.instruments),
-                "membership_log_sha256": run.detail_sha256,
+                "membership_log": {
+                    "file": run.detail_path,
+                    "default_directory": str(DEFAULT_DETAIL_DIR),
+                    "sha256": run.detail_sha256,
+                    "rows": run.detail_rows,
+                    "note": (
+                        "gitignored per-instrument per-decision detail: one row per (decision, "
+                        "screened instrument) with eligibility, lagged rank, observed usable days, "
+                        "the 30-day median, every failing reason, the order-sensitive flag and the "
+                        "not-computable flag/reason; the committed summary keeps the counts and "
+                        "the rank-ordered eligible set only. The file name is published (not the "
+                        "--detail-dir path) so the committed pair stays byte-identical for any "
+                        "detail directory."
+                    ),
+                },
             },
             "runtime_estimate": {
                 "campaigns": CERTIFICATION_CAMPAIGNS,
@@ -625,6 +627,31 @@ def build_report(run: UniverseRun) -> dict[str, Any]:
                 ),
                 "measured_timings": "reports/pb2/universe_runtime.json",
             },
+        },
+        "definitions": {
+            "membership_ids_by_rank": (
+                "the eligible set as instrument ids in PD5 lagged-rank order (position = rank, "
+                "1-based); the per-instrument medians, observed-day counts, failing reasons, the "
+                "order-sensitive flag and the excluded-notional contributors are in the "
+                "membership log (header.dataset.membership_log)"
+            ),
+            "excluded_notional": (
+                "PD14 v2: sum over instruments failing the starter rule of their 30-day median "
+                "daily quote volume; an instrument without a computable median, or from an "
+                "excluded archive family, is a separate reason-coded not-computable count and is "
+                "never zero-filled; top-50-cut instruments contribute; the contributor medians "
+                "are in the membership log"
+            ),
+            "benchmark": (
+                "[G p.14]: with fewer than min_qualifying_contracts eligible the cross-sectional "
+                "benchmark is suspended for that decision, single-instrument trend tests continue, "
+                "and the existing holdings are reported separately from the new-entry question"
+            ),
+            "pd22_warmup": (
+                "an eligible instrument whose signal window is incomplete is SKIPPED for that "
+                "decision, not ineligible; it stays in the eligible universe and in the benchmark "
+                "membership (PD22)"
+            ),
         },
         "bias_diagnostic": {
             "label": "diagnostic_only",
@@ -785,8 +812,13 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         "- contract families: "
         + ", ".join(f"{key} {value}" for key, value in sorted(families.items()))
     )
-    if dataset.get("membership_log_sha256"):
-        lines.append(f"- membership log sha256: `{dataset['membership_log_sha256']}`")
+    membership_log = dataset.get("membership_log") or {}
+    if membership_log.get("sha256"):
+        lines.append(
+            f"- membership log: `{membership_log.get('default_directory')}/"
+            f"{membership_log.get('file')}` sha256 `{membership_log.get('sha256')}` "
+            f"rows {membership_log.get('rows')}"
+        )
     lines.extend(f"- input {key}: `{header['inputs'][key]}`" for key in sorted(header["inputs"]))
     lines.append("")
     lines.append("## Per decision")
@@ -1215,20 +1247,48 @@ def build_instrument_specs(
     return tuple(specs)
 
 
-def _write_membership_log(path: Path, ledgers: Sequence[DecisionLedger]) -> str:
-    """Write the gzipped JSONL membership log deterministically (mtime 0, no filename)."""
+def membership_log_rows(ledger: DecisionLedger) -> list[dict[str, Any]]:
+    """The per-instrument detail rows of one decision (the gitignored membership log).
+
+    One row per screened instrument with eligibility, lagged rank, every failing reason, the
+    not-computable flag/reason, the order-sensitive flag, the observed usable days and the 30-day
+    median used by the PD14 excluded-notional series - i.e. everything the committed summary
+    drops.
+    """
+    records = {record.instrument_id: record for record in ledger.records}
+    rows: list[dict[str, Any]] = []
+    for row in ledger.membership_rows():
+        record = records[str(row["instrument_id"])]
+        median = record.window.median
+        enriched = dict(row)
+        enriched["order_sensitive"] = len(record.failing_reasons) > 1
+        enriched["median_daily_quote_volume_usd"] = (
+            _fraction_text(median) if median is not None else None
+        )
+        enriched["observed_usable_daily_bars"] = record.observed_usable_daily_bars
+        rows.append(enriched)
+    return rows
+
+
+def _write_membership_log(path: Path, ledgers: Sequence[DecisionLedger]) -> tuple[str, int]:
+    """Write the gzipped JSONL membership log deterministically (mtime 0, no filename).
+
+    Returns the SHA-256 of the file and its row count (both go into the committed header).
+    """
     import gzip
 
     path.parent.mkdir(parents=True, exist_ok=True)
+    rows_written = 0
     with (
         path.open("wb") as raw,
         gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as handle,
     ):
         for ledger in ledgers:
-            for row in ledger.membership_rows():
+            for row in membership_log_rows(ledger):
                 line = json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n"
                 handle.write(line.encode("utf-8"))
-    return sha256_file(path)
+                rows_written += 1
+    return sha256_file(path), rows_written
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1362,7 +1422,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             engine.observe_absent(day, streamed_id, absent_reason or MissingReason.UNKNOWN.value)
     _flush(date.max)
 
-    detail_sha = _write_membership_log(args.detail_dir / "membership_log.jsonl.gz", ledgers)
+    detail_file = args.detail_dir / "membership_log.jsonl.gz"
+    detail_sha, detail_rows = _write_membership_log(detail_file, ledgers)
+    # the committed header names the FILE (not the --detail-dir path): the summary stays
+    # byte-identical for any detail directory
     survivor_status = {
         symbol: (metadata.status or "UNKNOWN") for symbol, metadata in metadata_map.items()
     }
@@ -1394,7 +1457,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             "instruments whose exchangeInfo status is TRADING at the snapshot's fetch time "
             "(current-value evidence; [G p.14])"
         ),
+        detail_path=detail_file.name,
         detail_sha256=detail_sha,
+        detail_rows=detail_rows,
     )
     report = build_report(run)
     json_hash, md_hash = write_report(report, args.out_dir)
