@@ -1,0 +1,584 @@
+# AI Quant Phase 0C work package C3 hand fixtures -- the pipeline stages, one at a time.
+# World, parameters, readings and the frozen portfolio specification: 00_inputs.yaml and SCHEMA.md.
+# Every value is exact and sits under a derivation. No project code was read or imported.
+schema_version: 1
+fixture: c3/01_stages
+purpose: 'one tiny instrument-day (or decision) per pipeline stage with hand arithmetic, so a builder
+  can check each acceptance bullet of plan section 6 C3 stage by stage before the end-to-end trial'
+
+stage_1_daily_bars:
+  purpose: 'PD2/PD23: a daily bar is the UTC day aggregated from hourly bars; it is USABLE iff it has a
+    complete 24/24 hourly set and a close > 0; a zero-volume day is stale with reason no_trade (a genuine
+    zero return), a missing hour is a gap'
+  derivation_case:
+    instrument_id: binance_usdm:AAAUSDT
+    day: 3
+    date: '2026-03-04'
+    hourly_bars: bars_hourly.csv rows kind=derivation_day (24 rows, 00:00..23:00 UTC)
+    values:
+      open: '104.104'
+      high: '106'
+      low: '104.104'
+      close: '106'
+      hours: '24'
+      quote_volume: '19200000'
+      usable: 'true'
+      reason: null
+    derivations:
+      open: 'the 00:00 bar''s open; the intraday path is flat at 104.104 for hours 00..11 then flat at
+        106 for hours 12..23 (bars_hourly.csv)'
+      high: 'max over the 24 hourly highs = max(104.104, 106) = 106'
+      low: 'min over the 24 hourly lows = min(104.104, 106) = 104.104'
+      close: 'the LAST hourly bar''s close = the 23:00 bar''s close = 106 (PD2/PD23: the daily close
+        carries its last hourly bar''s close_time and close)'
+      hours: '24 hourly bars 00:00..23:00, each covering one hour -> 24/24'
+      quote_volume: '24 hourly bars x 800,000 = 19,200,000'
+      usable: 'PD23: 24/24 hours AND close 106 > 0 -> usable'
+      reason: 'nothing is missing: the bar is usable, so its reason is null (missing is never zero, and a
+        present bar is never given a missing code)'
+    daily_return_from_bars:
+      values:
+        ret_3: '2/104'
+      derivations:
+        ret_3: 'close(3)/close(2) - 1 = 106/104 - 1 = 2/104 (bars_daily.csv AAAUSDT day 2 close 104)'
+  classification_probes:
+    note: 'bars_daily_probes.csv: three declared one-row probes for the PD23/PD3 classification'
+    values:
+      GGGUSDT: {hours: '24', quote_volume: '1000000', close: '106', usable: 'true', reason: null}
+      HHHUSDT: {hours: '23', quote_volume: '1000000', close: '106', usable: 'false', reason: outage}
+      IIIUSDT: {hours: '24', quote_volume: '0', close: '106', usable: 'true', reason: no_trade}
+    derivations:
+      GGGUSDT: '24/24 hours, close 106 > 0, positive volume -> usable'
+      HHHUSDT: 'one hourly bar is missing (23/24) -> a GAP: PD23 says a day with a missing/failed hour is
+        handled by PD3; the bar is not usable and the reason code is outage'
+      IIIUSDT: 'PD23: a bar whose hourly volume sums to zero is STALE with reason no_trade (its return
+        counts as a genuine zero in the signal, the 0A D64 reading); the slot is present, so the bar is
+        not a gap -- a stale bar and a missing bar are different facts'
+  gap_effect_on_a_feature_window:
+    note: '[G p.27] "Specify warm-up, minimum observations and gap tolerance"; PD3''s complete-window rule
+      is the default for frozen windows'
+    values:
+      window_slots: '3 (delta(close, days=3d))'
+      slots_present: '2'
+      node_output: null
+      null_reason: outage
+      universe_member_at_the_same_decision: 'true'
+      consequence: 'skipped for that decision, NOT universe-excluded'
+    derivations:
+      window_slots: 'the delta window needs the closes of days t-3..t at a day-t decision: 3 return slots
+        (4 closes)'
+      slots_present: 'the day-5 bar of the affected instrument is the 23-of-24 gap (probe HHHUSDT) inside
+        the day-6 decision''s window -> one of the 3 slots is unusable'
+      node_output: 'PD3: every slot of a frozen window must be present and usable, so the node has no
+        value; a missing value is never promoted (PD44)'
+      null_reason: 'the reason code of the bar that failed (PD44: the operand''s reason code is carried)'
+      universe_member_at_the_same_decision: 'the PB2 gate is a different layer: the instrument is still
+        eligible in universe_member.csv, so this is a SKIP, not an exclusion (PD22/PD44, c2 R14)'
+      consequence: 'PD22: an incomplete signal window leaves the instrument skipped for that decision and
+        it stays in the eligible universe; with the skipped name the cross-section is N = 4 and the leg
+        rule floor(4/5) = 0 leaves both legs empty -> the rebalance is UNAVAILABLE for that decision and
+        the previous book stands (no new target, nothing traded)'
+
+stage_2_feature:
+  purpose: '[G p.27] the compiled expression''s feature leaf: the only operator below the score is
+    delta(close, days=3d), hand-evaluated per the c2 SCHEMA (R5/R3)'
+  decision: D5
+  decision_instant: '2026-03-06T00:00:00.000Z'
+  window_slots:
+    values:
+      slots: 'days 1,2,3,4'
+      newest_available_bar: day 4
+      newest_bar_close_time: '2026-03-05T23:59:59.999Z'
+      strictly_before_decision: 'true'
+    derivations:
+      slots: 'delta(x, days=3d) = x(t) - x(t-3); at the day-5 decision t is the most recent completed
+        day = day 4, so the two closes read are day 4 and day 1'
+      newest_available_bar: 'D86/PD6: the 00:00 decision on day 5 sees the days 0..4 bars; the day-4 bar
+        closes at 2026-03-05T23:59:59.999Z'
+      newest_bar_close_time: 'the last millisecond of day 4 (D86)'
+      strictly_before_decision: '2026-03-05T23:59:59.999Z < 2026-03-06T00:00:00.000Z -> the strict test
+        holds; an equal-to-t close_time would NOT be available (D86) and the day-5 bar (close_time
+        2026-03-06T23:59:59.999Z) is refused'
+  feature_values:
+    all_instruments:
+      values:
+        binance_usdm:AAAUSDT: '6'
+        binance_usdm:BBBUSDT: '5'
+        binance_usdm:CCCUSDT: '1'
+        binance_usdm:DDDUSDT: '-3'
+        binance_usdm:EEEUSDT: '3/2'
+      derivations:
+        binance_usdm:AAAUSDT: 'close(4) - close(1) = 108 - 102 = 6 (bars_daily.csv)'
+        binance_usdm:BBBUSDT: 'close(4) - close(1) = 106 - 101 = 5'
+        binance_usdm:CCCUSDT: 'close(4) - close(1) = 104 - 103 = 1'
+        binance_usdm:DDDUSDT: 'close(4) - close(1) = 96 - 99 = -3'
+        binance_usdm:EEEUSDT: 'close(4) - close(1) = 102 - 100.5 = 3/2'
+  pre_listing_probe:
+    note: 'c2 R3: a window whose slots begin before the panel''s first row produces null with reason
+      pre_listing'
+    values:
+      decision: D4
+      window_slots: 'days 0,1,2,3'
+      slot_before_the_panel: 'none'
+      feature: 'close(3) - close(0) = 106 - 100 = 6'
+      pre_listing_case_at_D3: null
+      pre_listing_reason: pre_listing
+    derivations:
+      decision: 'at the day-4 decision the newest completed day is day 3, so the window reads days 3 and 0'
+      window_slots: 'close(3) and close(0) are both present in the 9-day panel -> the D4 feature is
+        computable'
+      slot_before_the_panel: 'day 0 is the panel''s first row, so nothing precedes it'
+      feature: 'close(3) - close(0) = 106 - 100 = 6'
+      pre_listing_case_at_D3: 'had the same expression been evaluated at a day-3 decision, the window
+        would need close(-1) (a slot before the first row); the node would then be null -- see the reason
+        on the next key -- and would not be zero'
+      pre_listing_reason: 'c2 R3: a window whose slots begin before the panel''s first row carries reason
+        pre_listing'
+
+stage_3_score:
+  purpose: '[G p.27] "Cross-sectional operators must use the time-specific eligible universe"; the score
+    is the compiled rank node''s output in rank units (c2 R10); ties break by instrument id ascending
+    (PD5) and a missing operand SKIPS the instrument carrying the operand''s reason code (PD44)'
+  decisions:
+    D4:
+      values:
+        deltas: {'binance_usdm:AAAUSDT': '6', 'binance_usdm:BBBUSDT': '4', 'binance_usdm:CCCUSDT': '3', 'binance_usdm:DDDUSDT': '-3', 'binance_usdm:EEEUSDT': '3/2'}
+        order: [binance_usdm:AAAUSDT, binance_usdm:BBBUSDT, binance_usdm:CCCUSDT, binance_usdm:EEEUSDT, binance_usdm:DDDUSDT]
+        rank_values: {'binance_usdm:AAAUSDT': '1', 'binance_usdm:BBBUSDT': '3/4', 'binance_usdm:CCCUSDT': '1/2', 'binance_usdm:EEEUSDT': '1/4', 'binance_usdm:DDDUSDT': '0'}
+        ties: 'none at D4'
+      derivations:
+        deltas: 'close(3) - close(0) per instrument from bars_daily.csv'
+        order: 'descending delta, ties by instrument id ascending (PD5): 6 > 4 > 3 > 3/2 > -3'
+        rank_values: 'R10 ascending: (position-1)/(N-1) with N=5, positions DDD 1, EEE 2, CCC 3, BBB 4,
+          AAA 5 -> 0, 1/4, 1/2, 3/4, 1'
+        ties: 'every delta is distinct at D4'
+    D5:
+      values:
+        deltas: {'binance_usdm:AAAUSDT': '6', 'binance_usdm:BBBUSDT': '5', 'binance_usdm:CCCUSDT': '1', 'binance_usdm:DDDUSDT': '-3', 'binance_usdm:EEEUSDT': '3/2'}
+        order: [binance_usdm:AAAUSDT, binance_usdm:BBBUSDT, binance_usdm:EEEUSDT, binance_usdm:CCCUSDT, binance_usdm:DDDUSDT]
+        rank_values: {'binance_usdm:AAAUSDT': '1', 'binance_usdm:BBBUSDT': '3/4', 'binance_usdm:EEEUSDT': '1/2', 'binance_usdm:CCCUSDT': '1/4', 'binance_usdm:DDDUSDT': '0'}
+        ties: 'none at D5'
+      derivations:
+        deltas: 'close(4) - close(1) per instrument'
+        order: '6 > 5 > 3/2 > 1 > -3 (ties by id ascending, none needed)'
+        rank_values: 'R10 ascending over N=5: DDD 0, CCC 1/4, EEE 1/2, BBB 3/4, AAA 1'
+        ties: 'every delta is distinct at D5'
+    D6:
+      values:
+        deltas: {'binance_usdm:AAAUSDT': '6', 'binance_usdm:BBBUSDT': '5', 'binance_usdm:CCCUSDT': '5', 'binance_usdm:DDDUSDT': '-3', 'binance_usdm:EEEUSDT': '3/2'}
+        order: [binance_usdm:AAAUSDT, binance_usdm:BBBUSDT, binance_usdm:CCCUSDT, binance_usdm:EEEUSDT, binance_usdm:DDDUSDT]
+        tie_group: 'BBBUSDT and CCCUSDT both at 5'
+        tie_resolution: 'binance_usdm:BBBUSDT before binance_usdm:CCCUSDT ("binance_usdm:B" < "binance_usdm:C", byte order)'
+      derivations:
+        deltas: 'close(5) - close(2) per instrument'
+        order: '6 > 5 = 5 > 3/2 > -3; the tied pair is ordered by id ascending (PD5)'
+        tie_group: 'AAA 6, BBB 5, CCC 5, DDD -3, EEE 3/2 -> the rank-2/3 boundary is a tie'
+        tie_resolution: 'PD5: a liquidity/score tie is broken by instrument id ascending, compared as
+          code points (c2 R10 says the same for the rank operator); this tie does not reach a leg at D6,
+          the D8 tie does (stage 4)'
+    D7:
+      values:
+        deltas: {'binance_usdm:AAAUSDT': '6', 'binance_usdm:BBBUSDT': '4', 'binance_usdm:CCCUSDT': '7', 'binance_usdm:DDDUSDT': '-3', 'binance_usdm:EEEUSDT': '3/2'}
+        order: [binance_usdm:CCCUSDT, binance_usdm:AAAUSDT, binance_usdm:BBBUSDT, binance_usdm:EEEUSDT, binance_usdm:DDDUSDT]
+        rank_values: {'binance_usdm:CCCUSDT': '1', 'binance_usdm:AAAUSDT': '3/4', 'binance_usdm:BBBUSDT': '1/2', 'binance_usdm:EEEUSDT': '1/4', 'binance_usdm:DDDUSDT': '0'}
+      derivations:
+        deltas: 'close(6) - close(3) per instrument'
+        order: '7 > 6 > 4 > 3/2 > -3 -> CCCUSDT takes rank 1 and the long leg changes from AAAUSDT'
+        rank_values: 'R10 ascending over N=5: DDD 0, EEE 1/4, BBB 1/2, AAA 3/4, CCC 1'
+    D8:
+      values:
+        deltas: {'binance_usdm:AAAUSDT': '6', 'binance_usdm:BBBUSDT': '4', 'binance_usdm:CCCUSDT': '6', 'binance_usdm:DDDUSDT': '-3', 'binance_usdm:EEEUSDT': '3/2'}
+        order: [binance_usdm:AAAUSDT, binance_usdm:CCCUSDT, binance_usdm:BBBUSDT, binance_usdm:EEEUSDT, binance_usdm:DDDUSDT]
+        tie_group: 'AAAUSDT and CCCUSDT both at 6 -- the LOAD-BEARING tie'
+        tie_resolution: 'binance_usdm:AAAUSDT before binance_usdm:CCCUSDT'
+        counterfactual: 'under the reversed id order CCCUSDT would be rank 1 and the long leg would be
+          CCCUSDT, with different fills, quantities and costs'
+      derivations:
+        deltas: 'close(7) - close(4) per instrument'
+        order: '6 = 6 > 4 > 3/2 > -3; the tie at the TOP decides which instrument takes the +0.5 long leg'
+        tie_group: 'AAA 6 and CCC 6 -- the only tie in this world that reaches a leg'
+        tie_resolution: 'PD5/c2 R10 id ascending: "binance_usdm:AAAUSDT" < "binance_usdm:CCCUSDT"'
+        counterfactual: 'recorded so a test can assert the tie-break is load-bearing rather than
+          cosmetic'
+  missing_score_skip:
+    note: 'PD44 / [G p.27] "Missing signals exclude the affected instrument under a fixed rule ... never
+      promoted into a rank"'
+    values:
+      decision: D6-with-the-day-5-gap
+      skipped_instrument: binance_usdm:BBBUSDT
+      skip_reason: outage
+      cross_section_size: '4'
+      universe_exclusion: 'false'
+      book_effect: 'the previous book stands, nothing is traded'
+    derivations:
+      decision: 'a probe on a variant world whose BBBUSDT day-5 bar is the 23-of-24 gap (the HHHUSDT
+        classification applied to BBBUSDT: bars_daily_probes.csv HHHUSDT row)'
+      skipped_instrument: 'its day-5 close is inside the D6 delta window'
+      skip_reason: 'the operand''s own reason code is carried (PD44/c2 R10)'
+      cross_section_size: '5 eligible names minus the 1 skipped name = 4 ranked names'
+      universe_exclusion: 'PD44: a missing score SKIPS the instrument for that decision; it is not a
+        universe exclusion (the universe_member.csv row is untouched)'
+      book_effect: 'floor(4/5) = 0 names per leg with no min-1 rule -> the rebalance is UNAVAILABLE; the
+        previous target stands and turnover is 0 (the PB5 xsmom suspension behaviour)'
+
+stage_4_portfolio:
+  purpose: '[G p.19] the legs, the weights, the gross limit and the instrument cap; the frozen
+    specification is 00_inputs.yaml frozen_portfolio_specification'
+  legs:
+    values:
+      D4: {long: binance_usdm:AAAUSDT, short: binance_usdm:DDDUSDT, k_per_leg: '1', n_ranked: '5'}
+      D5: {long: binance_usdm:AAAUSDT, short: binance_usdm:DDDUSDT, k_per_leg: '1', n_ranked: '5'}
+      D6: {long: binance_usdm:AAAUSDT, short: binance_usdm:DDDUSDT, k_per_leg: '1', n_ranked: '5'}
+      D7: {long: binance_usdm:CCCUSDT, short: binance_usdm:DDDUSDT, k_per_leg: '1', n_ranked: '5'}
+      D8: {long: binance_usdm:AAAUSDT, short: binance_usdm:DDDUSDT, k_per_leg: '1', n_ranked: '5'}
+    derivations:
+      D4: 'k = floor(N/5) = floor(5/5) = 1 name per leg; the top-ranked instrument by stage 3 takes the
+        long leg (AAAUSDT) and the bottom-ranked the short leg (DDDUSDT, delta -3)'
+      D5: 'same N and rule; AAAUSDT rank 1 and DDDUSDT rank 5 (delta -3)'
+      D6: 'same N and rule; AAAUSDT rank 1 (6) and DDDUSDT rank 5 (-3); the BBB/CCC tie at 5 does not
+        reach a leg'
+      D7: 'CCCUSDT (7) takes rank 1 -> the long leg changes; DDDUSDT stays the bottom leg'
+      D8: 'the top tie (AAA 6, CCC 6) is resolved by id ascending -> AAAUSDT is the long leg; DDDUSDT
+        remains the short leg'
+  weights_and_caps:
+    values:
+      raw_long_weight: '1/2'
+      raw_short_weight: '-1/2'
+      after_instrument_cap_long: '1/10'
+      after_instrument_cap_short: '-1/10'
+      cap_excess_long: '2/5'
+      cap_excess_short: '2/5'
+      total_excess_to_cash: '4/5'
+      realized_target_gross: '1/5'
+      gross_limit: '0.98'
+      gross_scaling_applied: 'false'
+      cash_weight: '4/5'
+    derivations:
+      raw_long_weight: 'the top leg carries +0.5 in total, equal within legs; with k = 1 the single name
+        carries the whole +0.5'
+      raw_short_weight: 'the bottom leg carries -0.5 in total ([G p.19] "+/-0.5 per side")'
+      after_instrument_cap_long: '[G p.19] "Cap each instrument at 10 % of equity": min(5/10, 1/10) =
+        1/10'
+      after_instrument_cap_short: 'max(-5/10, -1/10) = -1/10 (the cap binds on the absolute weight)'
+      cap_excess_long: '5/10 - 1/10 = 4/10 = 2/5 removed from the long name'
+      cap_excess_short: 'the short name loses the same 2/5 of equity in absolute terms'
+      total_excess_to_cash: '2/5 + 2/5 = 4/5 -- [G p.19] "Unallocated weight remains cash": the excess
+        is NOT redistributed to the other name'
+      realized_target_gross: '|1/10| + |-1/10| = 1/5 = 0.20, well below the 0.98 gross limit'
+      gross_limit: 'PD21: the 2 % buffer keeps a funded book from costing its way into a deficit'
+      gross_scaling_applied: 'the PB4/PB5 caps order scales to gross <= 0.98 only if the scaled book
+        exceeds it; 0.20 < 0.98, so no gross scaling fires'
+      cash_weight: '1 - 1/5 = 4/5 of equity earns nothing and costs nothing (a cash leg; no Treasury
+        yield by default, [G p.19])'
+  pd5_liquidity_tie:
+    purpose: 'PD5: the eligibility/liquidity ranking (30-day median daily quote volume descending, then
+      instrument id ascending) -- the tie-break is load-bearing for the published lagged rank'
+    values:
+      medians: {'binance_usdm:EEEUSDT': '28800000', 'binance_usdm:BBBUSDT': '24000000', 'binance_usdm:AAAUSDT': '19200000', 'binance_usdm:CCCUSDT': '12000000', 'binance_usdm:DDDUSDT': '12000000', 'binance_usdm:FFFUSDT': '8000000'}
+      order: [binance_usdm:EEEUSDT, binance_usdm:BBBUSDT, binance_usdm:AAAUSDT, binance_usdm:CCCUSDT, binance_usdm:DDDUSDT]
+      lagged_rank: {'binance_usdm:EEEUSDT': '1', 'binance_usdm:BBBUSDT': '2', 'binance_usdm:AAAUSDT': '3', 'binance_usdm:CCCUSDT': '4', 'binance_usdm:DDDUSDT': '5'}
+      tie_group: 'CCCUSDT and DDDUSDT both at 12,000,000'
+      tie_resolution: 'binance_usdm:CCCUSDT before binance_usdm:DDDUSDT (id ascending)'
+      cut_probe: 'with a declared top-4 cut, DDDUSDT would be excluded with reason outside_top_50 and
+        the top-4 set would be EEE/BBB/AAA/CCC'
+      threshold_probe: 'FFFUSDT at 8,000,000 < 10,000,000 -> below_median_daily_quote_volume (the PB2
+        gate exclusion, present in universe_member.csv at every decision)'
+    derivations:
+      medians: 'the PB2 gate''s 30-day trailing median daily quote volume per instrument; this fixture''s
+        daily quote volumes are constant per instrument, so the 30-day median equals that constant (PD4:
+        even-count median = the mean of the two middle ordered values = the constant)'
+      order: 'descending median, ties by instrument id ascending (PD5)'
+      lagged_rank: 'the published rank: EEE 1, BBB 2, AAA 3, CCC 4, DDD 5'
+      tie_group: 'the 12,000,000 pair is the only tie'
+      tie_resolution: 'code-point comparison of the instrument ids: "binance_usdm:CCCUSDT" <
+        "binance_usdm:DDDUSDT"'
+      cut_probe: 'the real spec cut is max_contracts = 50 and cannot bind on 6 instruments, so the cut
+        is demonstrated with a declared top-4 probe; DDDUSDT is the loser of the tie and would leave the
+        eligible set -- the tie-break is therefore load-bearing, not cosmetic'
+      threshold_probe: 'the inclusive reading of the [G p.14] threshold (plan ambiguity 2): >=
+        10,000,000 passes, 8,000,000 fails'
+
+stage_5_execution:
+  purpose: 'PD20/D83: the fill is the OPEN of the first hourly bar that opens one hour after the
+    decision; no fill can occur at the signal price'
+  decision: D4
+  values:
+    signal_price: '106'
+    fill_instant: '2026-03-05T01:00:00.000Z'
+    fill_price_long: '53053/500'
+    fill_price_short: '97097/1000'
+    zero_latency_price: '106'
+    zero_latency_alternative: 'refused: no fill at the signal price'
+  derivations:
+    signal_price: 'the day-3 close = the price at the 2026-03-05T00:00:00.000Z decision (the forbidden
+      fill price)'
+    fill_instant: 'the first hourly bar opening 1 hour after the 00:00 decision opens at 01:00 (PD20/D83)'
+    fill_price_long: 'the 01:00 bar''s open of AAAUSDT = close(day 3) x 1001/1000 = 106 x 1001/1000 =
+      106106/1000 = 53053/500 (bars_hourly.csv kind=fill_bar)'
+    fill_price_short: 'the 01:00 bar''s open of DDDUSDT = 97 x 1001/1000 = 97097/1000'
+    zero_latency_price: 'the same value as the signal price: a zero-latency fill would use the day-3
+      close, which [G p.17] ("the next hourly open is a coarse research execution proxy, not a guaranteed
+      attainable fill for a zero-latency computation") and PD20 forbid'
+    zero_latency_alternative: 'published only to show the difference the convention makes: a zero-latency
+      long of 5000000/53053 units at 106 would trade 10000.00 of notional against the fixture''s
+      9999.95997 at the 01:00 open'
+
+stage_6_costs_and_rounding:
+  purpose: 'PD9 rounding (toward zero, lot step, min notional after rounding) and PD10/[G p.18] costs
+    (10 bp per side of FILLED notional, published by component)'
+  decision: D4
+  values:
+    equity_pretrade: '100000'
+    desired_qty_long: '5000000/53053'
+    lot_rounded_qty_long: '18849/200'
+    lot_rounding_margin_long: '4003/10610600'
+    desired_qty_short: '-10000000/97097'
+    lot_rounded_qty_short: '-102989/1000'
+    lot_rounding_margin_short: '77067/97097000'
+    filled_notional_long: '999995997/100000'
+    filled_notional_short: '9999922933/1000000'
+    traded_notional_total: '19999882903/1000000'
+    cost_total: '19999882903/1000000000'
+    cost_taker_5bp: '19999882903/2000000000'
+    cost_half_spread_2bp: '19999882903/5000000000'
+    cost_impact_3bp: '59999648709/10000000000'
+    over_trade_check: 'long: 94.245 <= 94.2453772642... ; short: -102.989 >= -102.9897937114...'
+  derivations:
+    equity_pretrade: 'before the first fill the book is flat, so the trade equity is the PD21 starting
+      equity 100,000 (R6: current equity = the pre-trade equity)'
+    desired_qty_long: 'q_desired = w x E_pretrade / P_fill = (1/10) x 100000 / (53053/500) =
+      5000000/53053 = 94.2453772642... (R5, [G p.17] "Calculate desired quantities from current equity,
+      target weights, reference prices and multipliers")'
+    lot_rounded_qty_long: 'PD9: 94.2453772642... truncated TOWARD ZERO to the 0.001 lot step -> 94.245 =
+      18849/200 (never over-trade)'
+    lot_rounding_margin_long: '94.2453772642... - 94.245 = 0.0003772642... = 4003/10610600 units left
+      untraded'
+    desired_qty_short: '( -1/10 ) x 100000 / (97097/1000) = -10000000/97097 = -102.9897937114...'
+    lot_rounded_qty_short: '-102.9897937114... truncated toward zero -> -102.989 = -102989/1000 (toward
+      zero, NOT the floor away from zero: the pb5 re-derivation D115(4))'
+    lot_rounding_margin_short: '|-102.9897937114...| - 102.989 = 0.0007937114... = 77067/97097000'
+    filled_notional_long: '|q| x P_fill = 94.245 x 106.106 = 9999.95997 = 999995997/100000'
+    filled_notional_short: '|q| x P_fill = 102.989 x 97.097 = 9999.922933 = 9999922933/1000000'
+    traded_notional_total: '9999.95997 + 9999.922933 = 19999.882903 = 19999882903/1000000'
+    cost_total: '10 bp of the filled notional = 19999.882903 x 0.001 = 19.999882903 =
+      19999882903/1000000000 ([G p.17] "Charge fees on filled notional"; [G p.18] turnover is charged on
+      what actually traded)'
+    cost_taker_5bp: 'the [G p.18] decomposition 5 + 2 + 3 bp: the taker-fee component = 5 bp = half the
+      total: 19999.882903 x 0.0005 = 9.9999414515'
+    cost_half_spread_2bp: '2 bp = 2/10 of the total: 19999.882903 x 0.0002 = 3.99997658'
+    cost_impact_3bp: '3 bp = 3/10 of the total: 19999.882903 x 0.0003 = 5.99996487'
+    over_trade_check: 'PD9''s "never over-trade" invariant holds on both legs: the traded quantity never
+      exceeds the desired quantity in absolute value'
+  min_notional_probe:
+    note: 'PD9: the minimum notional is tested AFTER rounding and a residual below it is dropped (no
+      order, no fee); declared probe with explicit inputs'
+    values:
+      target_weight_long: '1/10000'
+      equity: '100000'
+      fill_price: '100'
+      desired_qty: '1/10'
+      lot_rounded_qty: '1/10'
+      filled_notional: '10'
+      min_notional: '10'
+      outcome: 'order placed (notional 10 >= 10)'
+      dropped_case_notional: '9.999'
+      dropped_case_outcome: 'dropped: no order, no fee, the residual is never promoted to a trade'
+    derivations:
+      target_weight_long: 'a declared tiny target weight for the probe'
+      equity: 'the PD21 starting equity'
+      fill_price: 'a declared probe price'
+      desired_qty: '(1/10000) x 100000 / 100 = 1/10'
+      lot_rounded_qty: '1/10 is exactly on the 0.001 lot grid -> unchanged'
+      filled_notional: '0.1 x 100 = 10'
+      min_notional: 'the fixture metadata row'
+      outcome: 'the boundary passes at equality: the minimum-notional test is >= min_notional'
+      dropped_case_notional: 'one lot step less: 0.099 x 100 = 9.9 (the probe''s dropped case)'
+      dropped_case_outcome: 'PD9: "a residual below the minimum is dropped" -- no order is created, so
+        no fee is charged and the position is unchanged'
+
+stage_7_funding:
+  purpose: '[G p.17] "At a funding event with signed rate f and settlement mark M, the position''s cash
+    flow is -q times M times f, charged on the position actually held at settlement, not the next
+    target"; D98 fixes M as the OPEN of the hourly mark bar at the settlement instant'
+  day_4:
+    values:
+      q_long: '18849/200'
+      q_short: '-102989/1000'
+      settlement_00_mark: null
+      settlement_00_payment: '0'
+      settlement_00_reason: no_position_at_that_instant
+      settlement_08_rate_AAA: '1/10000'
+      settlement_08_rate_DDD: '-2/10000'
+      settlement_08_mark: {'binance_usdm:AAAUSDT': '108', 'binance_usdm:DDDUSDT': '96'}
+      settlement_08_payment_AAA: '508923/500000'
+      settlement_08_payment_DDD: '494347/250000'
+      settlement_08_payment_total: '7488087/2500000'
+      settlement_16_rate_AAA: '1/10000'
+      settlement_16_rate_DDD: '1/10000'
+      settlement_16_mark: {'binance_usdm:AAAUSDT': '108', 'binance_usdm:DDDUSDT': '96'}
+      settlement_16_payment_AAA: '508923/500000'
+      settlement_16_payment_DDD: '-0.9886944'
+      settlement_16_payment_total: '72879/2500000'
+      day_funding_total: '3780483/1250000'
+      d86_alternative_total: '3.031673375'
+    derivations:
+      q_long: 'the day-4 long quantity after the lot rounding (stage 6)'
+      q_short: 'the day-4 short quantity after the lot rounding (stage 6)'
+      settlement_00_mark: 'no mark is used: the book was flat before the 01:00 fill'
+      settlement_00_payment: 'nothing is held at 00:00 of day 4 (the first fill is at 01:00), so no
+        funding is charged; the number is exactly 0 with the reason below -- an unheld instant, not a
+        missing value'
+      settlement_00_reason: 'the reason a funding contribution is absent at this instant: the position
+        did not exist'
+      settlement_08_rate_AAA: 'funding.csv AAAUSDT 2026-03-05T08:00:00.000Z rate'
+      settlement_08_rate_DDD: 'funding.csv DDDUSDT 2026-03-05T08:00:00.000Z rate (-2 bp)'
+      settlement_08_mark: 'D98: the OPEN of the hourly mark bar at 08:00 on day 5, per instrument = the
+        day-4 close (AAAUSDT 108, DDDUSDT 96) -- hourly_mark_bars.csv; the D86 alternative would be the
+        same mark + 1/4'
+      settlement_08_payment_AAA: 'q x M x f = (18849/200) x 108 x (1/10000) = 1.017846 -> charged as
+        1.017846 = 508923/500000 PAID AWAY (charging positive = paid away; [G p.17] "positive f means
+        longs pay", and the cash flow is -q x M x f)'
+      settlement_08_payment_DDD: '(-102989/1000) x 96 x (-2/10000) = +1.9773888 -> charged as 1.9773888
+        = 494347/250000 PAID AWAY: with a NEGATIVE rate the short pays and the long would receive'
+      settlement_08_payment_total: '1.017846 + 1.9773888 = 2.9952348 = 7488087/2500000'
+      settlement_16_rate_AAA: 'funding.csv AAAUSDT 2026-03-05T16:00:00.000Z rate'
+      settlement_16_rate_DDD: 'funding.csv DDDUSDT 2026-03-05T16:00:00.000Z rate (+1 bp)'
+      settlement_16_mark: 'the 16:00 mark = the day-4 close per instrument (D98), 108 / 96'
+      settlement_16_payment_AAA: '(18849/200) x 108 x (1/10000) = 1.017846 -> 1.017846 paid away'
+      settlement_16_payment_DDD: '(-102989/1000) x 96 x (1/10000) = -0.9886944 -> 0.9886944 RECEIVED
+        (a credit, hence the negative charged amount)'
+      settlement_16_payment_total: '1.017846 - 0.9886944 = 0.0291516 = 72879/2500000'
+      day_funding_total: 'the day''s two settlements on the day-4 book are ADDED with their own marks
+        and rates ([G p.18] "Several settlements in a day must be added using their actual rates and
+        notionals"): 2.9952348 + 0.0291516 = 3.0243864 = 3780483/1250000 (positive = paid away)'
+      d86_alternative_total: 'the same day under the labelled D86 reading (mark = the close of the
+        preceding hourly mark bar = the D98 mark + 1/4, so AAAUSDT 108.25 and DDDUSDT 96.25):
+        08:00 = 94.245 x 108.25 x 1/10000 + 102.989 x 96.25 x 2/10000 = 1.020202125 + 1.98253825 =
+        3.002740375; 16:00 = 94.245 x 108.25 x 1/10000 - 102.989 x 96.25 x 1/10000 = 1.020202125 -
+        0.991269125 = 0.028933; total 3.031673375. The day''s funding moves by 3.031673375 - 3.0243864 =
+        0.007286975, which is why D98 (not D86) is the convention every value here uses'
+  boundary_settlement:
+    note: 'the 00:00 settlement at the decision instant: it settles on the OLD book and is charged to
+      that day''s record; it is NOT a decision input (04_no_lookahead.yaml asserts the refusal)'
+    values:
+      instant: '2026-03-09T00:00:00.000Z'
+      decision: D8
+      book_it_settles_on: 'the day-7 book (CCCUSDT long 91581/1000, DDDUSDT short -10717/100)'
+      rates: {'binance_usdm:AAAUSDT': '3/10000', 'binance_usdm:BBBUSDT': '1/10000', 'binance_usdm:CCCUSDT': '2/10000', 'binance_usdm:DDDUSDT': '-1/10000', 'binance_usdm:EEEUSDT': '0'}
+      payment_AAA: '0'
+      payment_CCC: '1007391/500000'
+      payment_DDD: '9970403/5000000'
+      payment_total: '3011463/1000000'
+    derivations:
+      instant: 'funding.csv AAAUSDT 2026-03-09T00:00:00.000Z'
+      decision: 'the same instant is the D8 decision instant'
+      book_it_settles_on: 'at 00:00 of day 8 the day-8 fill has not happened (it is at 01:00), so the
+        positions held are the day-7 book (R8/[G p.17] "the position actually held at settlement, not
+        the next target")'
+      rates: 'funding.csv rows at 2026-03-09T00:00:00.000Z (the only non-zero 00:00 rates in this world)'
+      payment_AAA: 'AAAUSDT is not held at 00:00 of day 8 -> 0 (a genuine zero: the rate is non-zero but
+        the quantity is 0)'
+      payment_CCC: '-(91581/1000) x 110 x (2/10000) = -2.014782 -> 2.014782 paid away = 1007391/500000'
+      payment_DDD: '-(-10717/100) x 93 x (-1/10000) = -0.996681 -> 0.996681 paid away = 9970403/5000000'
+      payment_total: '2.014782 + 0.996681 = 3.011463 = 3011463/1000000 charged to the day-8 record on
+        the day-7 book'
+
+stage_8_daily_series:
+  purpose: 'the day-4 walk-through of the series; the full five-day series and the packet are in
+    02_end_to_end.yaml'
+  day_4:
+    values:
+      equity_start: '100000'
+      gross_pnl: '291478963/1000000'
+      funding_charged: '3780483/1250000'
+      costs: '19999882903/1000000000'
+      equity_end: '100268454693697/1000000000'
+      net_delta: '268454693697/1000000000'
+      net_return_equity_ratio: '268454693697/100000000000000'
+      net_return_constant_denominator: '268454693697/100000000000000'
+      gross_return: '291478963/100000000000'
+      no_cost_return: '291478963/100000000000'
+      identity_residual: '0'
+    derivations:
+      equity_start: 'the PD21 starting equity'
+      gross_pnl: 'the price P&L of the day-4 book: q_long x (close(4) - fill(4)) + q_short x (close(4) -
+        fill(4)) = (18849/200) x (108 - 106.106) + (-102989/1000) x (96 - 97.097) = 178.50003 + 112.978933
+        = 291.478963'
+      funding_charged: 'stage 7''s day-4 total (positive = paid away)'
+      costs: 'stage 6''s day-4 total'
+      equity_end: 'equity_start + gross_pnl - costs - funding = 100000 + 291.478963 - 19.999882903 -
+        3.0243864 = 100268.454693697 (R7)'
+      net_delta: '291.478963 - 19.999882903 - 3.0243864 = 268.454693697'
+      net_return_equity_ratio: '[G p.20] end equity / prior equity - 1 = 100268.454693697/100000 - 1 =
+        268454693697/100000000000000 = 0.00268454693697'
+      net_return_constant_denominator: 'the PB5 xsmom alternative: delta equity / 1.0 starting equity =
+        268.454693697/100000 -- identical here because equity_start IS 100000 on the first day'
+      gross_return: 'gross_pnl/equity_start = 291.478963/100000'
+      no_cost_return: 'the no-cost path has neither costs nor funding and no prior book, so its first
+        day equals the gross return: 291.478963/100000 (R10)'
+      identity_residual: 'equity_end - (equity_start + gross_pnl - costs - funding) = 0 exactly
+        ([G p.17] reconciliation at every event)'
+
+d128_exit_vs_hold:
+  purpose: 'D128: a COMPUTED zero target means flat and EXITS at the next fill; an UNCOMPUTED (skipped)
+    name holds its realised position -- absence of a signal is never a signal to exit'
+  values:
+    computed_zero_case:
+      instrument: binance_usdm:AAAUSDT
+      day: D-probe
+      score: '0'
+      target_weight: '0'
+      action: 'exit at the next fill under PD20 (the position is closed; costs are charged on the traded
+        delta; the exit is recorded)'
+    uncomputed_case:
+      instrument: binance_usdm:AAAUSDT
+      day: D-probe
+      score: null
+      score_reason: outage
+      target_weight: null
+      action: 'HOLD the existing position; nothing is traded and no target is created (PD22/D128)'
+  derivations:
+    computed_zero_case: 'the compiled expression returned a VALUE of exactly 0 (rank position 1 of N
+      with a flat score, or a mask that selects it with a zero score): the baseline''s own rule says no
+      conviction, so the target is 0 and the book trades to flat at the next PD20 fill'
+    uncomputed_case: 'the operand bar was missing (reason outage), so the node produced NO value: PD44
+      skips the instrument rather than assigning it a score, and D128 holds the position -- the two
+      cases must not be collapsed into one code path'
+
+refusals:
+  purpose: 'plan section 6 C3 acceptance: the evaluator refuses an uncompiled expression and a portfolio
+    rule that is not the frozen one'
+  rows:
+    uncompiled_expression:
+      input: 'rank(delta(close, days=3d), universe=eligible)'
+      kind: raw_string
+      expected: 'refused'
+      code: UNCOMPILED_EXPRESSION
+      guide: '[G p.27] "The evaluator accepts only this compiled object and the frozen portfolio
+        specification"; c2 design FR-4 (the acceptance guard carries its own API-contract code, not a
+        member of the closed 18-code compilation list)'
+      derivation: 'a raw string is not a CompiledProgram: no canonical hash, no node set, no cache key,
+        so the evaluator cannot name what it evaluated'
+    parsed_ast_only:
+      input: 'the parsed expression tree without compilation'
+      kind: parsed_ast
+      expected: 'refused'
+      code: UNCOMPILED_EXPRESSION
+      guide: 'c2 design FR-4'
+      derivation: 'c2 5.1: compile_source returns a frozen hashable CompiledProgram; anything else is
+        refused by accept_for_evaluation'
+    non_frozen_portfolio:
+      input: 'portfolio: top_decile'
+      expected: 'refused'
+      code: PORTFOLIO_RULE_NOT_FROZEN
+      guide: '[G p.27] "the frozen portfolio specification"'
+      derivation: 'the frozen specification declares top_bottom_quintile with the leg rule and caps in
+        00_inputs.yaml; any other value changes the construction and is refused rather than
+        interpreted (a prose rationale never changes the code path, [G p.27])'
+    changed_caps:
+      input: 'instrument_weight_max: 0.20'
+      expected: 'refused'
+      code: PORTFOLIO_RULE_NOT_FROZEN
+      guide: '[G p.19] "Cap each instrument at 10 % of equity"'
+      derivation: 'the cap is part of the frozen portfolio object; loosening it silently would change
+        every book in the world'

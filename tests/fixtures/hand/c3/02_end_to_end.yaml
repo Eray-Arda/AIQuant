@@ -1,0 +1,471 @@
+# AI Quant Phase 0C work package C3 hand fixtures -- one end-to-end trial (5 instruments x 5 days)
+# and the complete [G p.20] minimum result packet. World, readings and the frozen portfolio
+# specification: 00_inputs.yaml and SCHEMA.md. Every value is exact and sits under a derivation.
+schema_version: 1
+fixture: c3/02_end_to_end
+purpose: 'hand-computed daily net return series over 5 instruments and 5 decision days, with every
+  multiplication shown, plus the [G p.20] minimum result packet (one field null with a reason)'
+guide_page_20_verbatim: 'Report cumulative equity, maximum drawdown and duration, worst day/week, daily
+  mean and standard deviation, Sharpe with uncertainty, gross/net exposure, turnover, costs by
+  component, funding contribution and monthly return panels. Include long-only and short-only
+  contributions so market direction cannot hide a failing leg.'
+
+trial:
+  decisions: [D4, D5, D6, D7, D8]
+  return_days: [4, 5, 6, 7, 8]
+  ranked_cross_section_size: '5'
+  instruments: 5
+  starting_equity: '100000'
+  denominator: '[G p.20] end equity / prior equity - 1 (R9); the constant-1.0-starting-equity
+    denominator is published beside it as the labelled PB5 alternative'
+
+books:
+  values:
+    D4: {'binance_usdm:AAAUSDT': '18849/200', 'binance_usdm:DDDUSDT': '-102989/1000'}
+    D5: {'binance_usdm:AAAUSDT': '23187/250', 'binance_usdm:DDDUSDT': '-52171/500'}
+    D6: {'binance_usdm:AAAUSDT': '45661/500', 'binance_usdm:DDDUSDT': '-52871/500'}
+    D7: {'binance_usdm:CCCUSDT': '91581/1000', 'binance_usdm:DDDUSDT': '-10717/100'}
+    D8: {'binance_usdm:AAAUSDT': '44221/500', 'binance_usdm:DDDUSDT': '-108413/1000'}
+  derivations:
+    D4: 'long AAAUSDT +0.10 capped target at the 01:00 fill 106.106: q = 0.1 x 100000 / 106.106 =
+      94.245377... truncated to 94.245; short DDDUSDT -0.10 at 97.097: -10000000/97097 =
+      -102.989793... truncated to -102.989'
+    D5: 'pre-trade equity 100268.746209697 (the day-4 book carried from the day-4 close 108/96 into the
+      day-5 opens 108.108/96.096): 0.1 x 100268.746209697/108.108 = 92.748682... -> 92.748; short
+      -104.342268... -> -104.342'
+    D6: 'pre-trade equity 100555.550487133: 0.1 x that / 110.11 = 91.322813... -> 91.322; short
+      -105.742205... -> -105.742'
+    D7: 'the long leg changes to CCCUSDT (score 7): pre-trade equity 100840.895135673; 0.1 x /110.11 =
+      91.581959... -> 91.581; the DDDUSDT short restates to -107.170377... -> -107.170'
+    D8: 'the top tie (AAA 6, CCC 6) is resolved by id ascending, so the long leg returns to AAAUSDT:
+      pre-trade equity 100925.207895967; 0.1 x /114.114 = 88.442441... -> 88.442; short
+      -108.413315... -> -108.413'
+
+events:
+  note: 'one record per return day: the decision, the fill, the funding settlements, the close mark and
+    the resulting account; holdings, cash, traded notional and equity appear at every event ([G p.8])'
+  days:
+    values:
+      d4:
+        pretrade_equity: '100000'
+        q_long: '18849/200'
+        q_short: '-102989/1000'
+        traded_notional: '19999882903/1000000'
+        costs: '19999882903/1000000000'
+        funding_charged: '3780483/1250000'
+        gross_pnl: '291478963/1000000'
+        unrealized_pnl: '291478963/1000000'
+        cash_wallet: '99976.975730697'
+        equity: '100268454693697/1000000000'
+        gross_exposure: '20065.404'
+        net_exposure: '291.516'
+        turnover: '1/5'
+      d5:
+        pretrade_equity: '100268.746209697'
+        q_long: '23187/250'
+        q_short: '-52171/500'
+        traded_notional: '72963891/250000'
+        costs: '72963891/250000000'
+        funding_charged: '606341/200000'
+        gross_pnl: '72532391/250000'
+        unrealized_pnl: '9057439/31250'
+        cash_wallet: '100265.422649133'
+        equity: '100555260697133/1000000000'
+        gross_exposure: '20114.77'
+        net_exposure: '289.79'
+        turnover: '15/5156'
+      d6:
+        pretrade_equity: '100555.550487133'
+        q_long: '45661/500'
+        q_short: '-52871/500'
+        traded_notional: '14507493/50000'
+        costs: '14507493/50000000'
+        funding_charged: '7598969/2500000'
+        gross_pnl: '14433793/50000'
+        unrealized_pnl: '28838607/100000'
+        cash_wallet: '100552.220749673'
+        equity: '100840606819673/1000000000'
+        gross_exposure: '20167.812'
+        net_exposure: '288.316'
+        turnover: '5/1733'
+      d7:
+        pretrade_equity: '100840.895135673'
+        q_long: '91581/1000'
+        q_short: '-10717/100'
+        traded_notional: '10228321103/500000'
+        costs: '10228321103/500000000'
+        funding_charged: '1003107/400000'
+        gross_pnl: '53729193/500000'
+        unrealized_pnl: '10717007/100000'
+        cash_wallet: '100817.930725967'
+        equity: '100925100795967/1000000000'
+        gross_exposure: '20040.72'
+        net_exposure: '107.1'
+        turnover: '1063/5240'
+      d8:
+        pretrade_equity: '100925.207895967'
+        q_long: '44221/500'
+        q_short: '-108413/1000'
+        traded_notional: '20292168897/1000000'
+        costs: '20292168897/1000000000'
+        funding_charged: '6060717/1000000'
+        gross_pnl: '285404121/1000000'
+        unrealized_pnl: '285297021/1000000'
+        cash_wallet: '100898.85501007'
+        equity: '10118415203107/100000000'
+        gross_exposure: '20233.268'
+        net_exposure: '285.276'
+        turnover: '946/4705'
+    derivations:
+      d4:
+        pretrade_equity: 'the flat book at the PD21 starting equity (R6)'
+        q_long: 'stage 6 of 01_stages.yaml'
+        q_short: 'stage 6 of 01_stages.yaml'
+        traded_notional: '9999.95997 + 9999.922933 = 19999.882903'
+        costs: '10 bp x 19999.882903 = 19.999882903'
+        funding_charged: 'stage 7 of 01_stages.yaml (08:00 and 16:00 on the day-4 book; the 00:00
+          settlement finds no position)'
+        gross_pnl: 'q_long x (close - fill) + q_short x (close - fill) = 94.245 x (108 - 106.106) +
+          (-102.989) x (96 - 97.097) = 178.50003 + 112.978933 = 291.478963'
+        unrealized_pnl: 'the first day has no carried position, so the whole day''s gross P&L is
+          unrealized from the day-4 basis'
+        cash_wallet: 'equity - unrealized = 100268.454693697 - 291.478963 = 99976.975730697 (the
+          collateral wallet; fees and funding are already debited)'
+        equity: '100000 + 291.478963 - 19.999882903 - 3.0243864'
+        gross_exposure: '|94.245 x 108| + |-102.989 x 96| = 10178.46 + 9886.944 = 20065.404'
+        net_exposure: '94.245 x 108 - 102.989 x 96 = 10178.46 - 9886.944 = 291.516'
+        turnover: '|0.10 - 0| + |-0.10 - 0| = 0.2 ([G p.18]; the book started flat)'
+      d5:
+        pretrade_equity: '100268.454693697 + the carry leg of the day-4 book marked from the day-4 close
+          into the day-5 fills = 94.245 x (108.108 - 108) + (-102.989) x (96.096 - 96) = 10.17846 -
+          9.886944 = 0.291516 -> 100268.746209697'
+        q_long: '0.1 x 100268.746209697 / 108.108 = 92.748682... truncated toward zero -> 92.748'
+        q_short: 'the same rule on the short leg -> -104.342'
+        traded_notional: '|92.748 - 94.245| x 108.108 + |-104.342 + 102.989| x 96.096 = 1.497 x 108.108 +
+          1.353 x 96.096 = 161.837676 + 130.017888 = 291.855564'
+        costs: '10 bp x 291.855564 = 0.291855564'
+        funding_charged: '08:00 and 16:00 on the day-5 book plus the 00:00 settlement (rate 0) on the
+          day-4 book = 0 + 3.031705'
+        gross_pnl: 'carry leg 0.291516 + post-fill leg (92.748 x (110 - 108.108) + (-104.342) x (95 -
+          96.096)) = 0.291516 + (175.479216 + 114.358832) = 0.291516 + 289.838048 = 290.129564'
+        unrealized_pnl: '92.748 x 1.892 + 104.342 x 1.096 = 175.479216 + 114.358832 = 289.838048 (the
+          short term is positive because the short''s price fell from 96.096 to 95)'
+        cash_wallet: '100555.260697133 - 289.838048 = 100265.422649133'
+        equity: '100268.454693697 + 290.129564 - 0.291855564 - 3.031705'
+        gross_exposure: '|92.748 x 110| + |-104.342 x 95| = 10202.28 + 9912.49 = 20114.77'
+        net_exposure: '10202.28 - 9912.49 = 289.79'
+        turnover: 'the previous target weights drifted by the day''s returns and normalised by the
+          book''s growth: |0.10 - 2619/25780| + |-0.10 + 636/6445| = 15/5156 (the drift correction only)'
+      d6:
+        pretrade_equity: '100555.260697133 + 92.748 x (110.11 - 110) + (-104.342) x (95.095 - 95) =
+          100555.260697133 + 10.202280 - 9.912490 = 100555.550487133'
+        q_long: '0.1 x 100555.550487133 / 110.11 = 91.322813... -> 91.322'
+        q_short: '-105.742205... -> -105.742'
+        traded_notional: '|91.322 - 92.748| x 110.11 + |-105.742 + 104.342| x 95.095 = 1.426 x 110.11 +
+          1.4 x 95.095 = 157.016860 + 133.133 = 290.149860'
+        costs: '10 bp x 290.149860 = 0.29014986'
+        funding_charged: '0 (00:00) + 3.0395876 (08:00 and 16:00 on the day-6 book)'
+        gross_pnl: 'carry leg = 92.748 x (110.11 - 110) + (-104.342) x (95.095 - 95) = 10.202280 -
+          9.912490 = 0.289790; post-fill leg = 91.322 x (112 - 110.11) + (-105.742) x (94 - 95.095) =
+          172.598580 + 115.787490 = 288.386070; total 288.675860'
+        unrealized_pnl: '91.322 x 1.89 + 105.742 x 1.095 = 172.598580 + 115.787490 = 288.386070'
+        cash_wallet: '100840.606819673 - 288.386070 = 100552.220749673'
+        equity: '100555.260697133 + 288.675860 - 0.29014986 - 3.0395876'
+        gross_exposure: '|91.322 x 112| + |-105.742 x 94| = 10228.064 + 9939.748 = 20167.812'
+        net_exposure: '10228.064 - 9939.748 = 288.316'
+        turnover: 'the drift correction of the unchanged targets = 5/1733'
+      d7:
+        pretrade_equity: '100840.606819673 + 91.322 x (112.112 - 112) + (-105.742) x (94.094 - 94) =
+          100840.606819673 + 10.228064 - 9.939748 = 100840.895135673'
+        q_long: 'the long leg changes to CCCUSDT: 0.1 x 100840.895135673 / 110.11 = 91.581959... ->
+          91.581'
+        q_short: '-107.170377... -> -107.170'
+        traded_notional: 'the exited AAAUSDT long (|0 - 91.322| x 112.112), the new CCCUSDT long
+          (91.581 x 110.11) and the DDDUSDT restatement (|-107.170 + 105.742| x 94.094) =
+          10238.292064 + 10083.983910 + 134.366232 = 20456.642206'
+        costs: '10 bp x 20456.642206 = 20.456642206'
+        funding_charged: '0 (00:00) + 1.5110865 (CCCUSDT 08:00 and 16:00) + 0.996681 (DDDUSDT) =
+          2.5077675'
+        gross_pnl: 'carry leg = 91.322 x (112.112 - 112) + (-105.742) x (94.094 - 94) = 10.228064 -
+          9.939748 = 0.288316; post-fill leg = 91.581 x (110 - 110.11) + (-107.170) x (93 - 94.094) =
+          -10.073910 + 117.243980 = 107.170070; total 107.458386'
+        unrealized_pnl: '91.581 x (-0.11) + 107.170 x 1.094 = -10.073910 + 117.243980 = 107.170070'
+        cash_wallet: '100925.100795967 - 107.170070 = 100817.930725967'
+        equity: '100840.606819673 + 107.458386 - 20.456642206 - 2.5077675'
+        gross_exposure: '|91.581 x 110| + |-107.170 x 93| = 10073.91 + 9966.81 = 20040.72'
+        net_exposure: '10073.91 - 9966.81 = 107.1'
+        turnover: 'the long-leg change and the short restatement = 1063/5240'
+      d8:
+        pretrade_equity: '100925.100795967 + the carry leg of the day-7 book marked from the day-7 close
+          into the day-8 fills = 91.581 x (110.11 - 110) + (-107.170) x (93.093 - 93) = 10.073910 -
+          9.966810 = 0.107100 -> 100925.207895967'
+        q_long: 'the top tie (AAA 6, CCC 6) goes to AAAUSDT: 0.1 x 100925.207895967 / 114.114 =
+          88.442441... -> 88.442'
+        q_short: '-108.413315... -> -108.413'
+        traded_notional: 'the exited CCCUSDT long (91.581 x 110.11), the new AAAUSDT long (88.442 x
+          114.114) and the DDDUSDT restatement (1.243 x 93.093) = 10083.983910 + 10092.470388 +
+          115.714599 = 20292.168897'
+        costs: '10 bp x 20292.168897 = 20.292168897'
+        funding_charged: 'the 00:00 settlement on the day-7 book (3.011463) + 08:00 and 16:00 on the
+          day-8 book (2.0518544 + 2.014782 + 1.9940806) = 3.011463 + 3.049254 = 6.060717'
+        gross_pnl: 'carry leg = 91.581 x (110.11 - 110) + (-107.170) x (93.093 - 93) = 10.073910 -
+          9.966810 = 0.107100; post-fill leg = 88.442 x (116 - 114.114) + (-108.413) x (92 - 93.093) =
+          166.801612 + 118.495409 = 285.297021; total 285.404121'
+        unrealized_pnl: '88.442 x (116 - 114.114) + (-108.413) x (92 - 93.093) = 166.801612 + 118.495409
+          = 285.297021'
+        cash_wallet: '101184.15203107 - 285.297021 = 100898.85501007'
+        equity: '100925.100795967 + 285.404121 - 20.292168897 - 6.060717'
+        gross_exposure: '|88.442 x 116| + |-108.413 x 92| = 10259.272 + 9974.0 = 20233.268'
+        net_exposure: '10259.272 - 9973.996 = 285.276'
+        turnover: 'the long-leg change back and the short restatement = 946/4705'
+
+series:
+  net:
+    values:
+      d4: '268454693697/100000000000000'
+      d5: '286806003436/100268454693697'
+      d6: '285346122540/100555260697133'
+      d7: '12070568042/14405800974239'
+      d8: '259051235103/100925100795967'
+      equity_path: ['100268454693697/1000000000', '100555260697133/1000000000',
+                    '100840606819673/1000000000', '100925100795967/1000000000', '10118415203107/100000000']
+      decimals: ['0.00268454693697', '0.00286038120675', '0.00283770456723', '0.00083789634908',
+                  '0.00256676716753']
+    derivations:
+      d4: '100268454693697/1000000000 / 100000 - 1 = 268454693697/100000000000000'
+      d5: '100555260697133/1000000000 / (100268454693697/1000000000) - 1 = 286806003436/100268454693697'
+      d6: '100840606819673/1000000000 / (100555260697133/1000000000) - 1 = 285346122540/100555260697133'
+      d7: '100925100795967/1000000000 / (100840606819673/1000000000) - 1 = 12070568042/14405800974239'
+      d8: '10118415203107/100000000 / (100925100795967/1000000000) - 1 = 259051235103/100925100795967'
+      equity_path: 'equity_start + gross - costs - funding on each day, carried forward'
+      decimals: 'the same values as terminating decimals to 14 decimal places (display only; compare on
+        the fractions)'
+  gross:
+    note: 'the price P&L line of the NET path ([G p.20] "gross ... exposure" uses the marked exposure;
+      this line is the pre-cost, pre-funding numerator)'
+    values:
+      d4: '291478963/1000000'
+      d5: '72532391/250000'
+      d6: '14433793/50000'
+      d7: '53729193/500000'
+      d8: '285404121/1000000'
+      total: '631573447/500000'
+    derivations:
+      d4: 'the day-4 gross_pnl above'
+      d5: 'the day-5 gross_pnl above'
+      d6: 'the day-6 gross_pnl above'
+      d7: 'the day-7 gross_pnl above'
+      d8: 'the day-8 gross_pnl above'
+      total: '1263.146894 = 291.478963 + 290.129564 + 288.675860 + 107.458386 + 285.404121'
+  no_cost:
+    note: 'R10/[G p.16]: an independent end-to-end path with NEITHER costs NOR funding, hence its own
+      equity path and its own sizing (the targets are the same; the quantities differ slightly because
+      the equity feeding the sizing differs)'
+    values:
+      d4: '291478963/100000000000'
+      d5: '290195600/100291478963'
+      d6: '288750815/100581674563'
+      d7: '53745232/50435212689'
+      d8: '142776641/50488957921'
+      equity_path: ['100291478963/1000000', '100581674563/1000000', '50435212689/500000',
+                    '50488957921/500000', '25315867281/250000']
+    derivations:
+      d4: '100291.478963/100000 - 1 = 291478963/100000000000 (the first day has no costs and no funding,
+        so it equals the net path''s gross return)'
+      d5: '100581674563/1000000 / (100291478963/1000000) - 1'
+      d6: '50435212689/500000 / (100581674563/1000000) - 1'
+      d7: '50488957921/500000 / (50435212689/500000) - 1'
+      d8: '25315867281/250000 / (50488957921/500000) - 1'
+      equity_path: 'the same walk with costs = 0 and funding = 0 at every day: 100000 + the day''s gross
+        P&L, carried forward (each day''s sizes are re-derived from this path''s own pre-trade equity)'
+
+packet:
+  purpose: 'the [G p.20] minimum result packet; a fixture proves every field exists and that an
+    undefined field is null with a reason'
+  cumulative_equity:
+    values: {value: '10118415203107/100000000', decimal: '101184.15203107'}
+    derivations: {value: 'the day-8 net equity above', decimal: '101184.15203107 = 101184 + 15203107/100000000'}
+  cumulative_return:
+    values: {value: '118415203107/10000000000000', decimal: '0.0118415203107'}
+    derivations: {value: '101184.15203107/100000 - 1', decimal: 'a 1.18415203107 % cumulative net return'}
+  max_drawdown:
+    values: {depth: '0', duration_days: null, duration_null_reason: no_drawdown_interval, peak_days: '0'}
+    derivations:
+      depth: 'the running peak is the first value 100000 every day: peak_d = max(100000, equity_1..d);
+        drawdown_d = equity_d/peak_d - 1 = 0.002684..., 0.002860..., 0.002837..., 0.000838...,
+        0.002567..., all > 0, so the minimum is exactly 0 -- a genuine zero, not a missing value'
+      duration_days: 'a duration needs a drawdown interval (a peak, a trough and a recovery); with no
+        negative drawdown the duration does not exist and is null rather than 0 -- this is the
+        "missing is never zero" field of this packet'
+      duration_null_reason: 'the named reason: the equity path never falls below a running peak, so
+        there is no interval to measure; a 0 would claim a measured drawdown of zero length'
+      peak_days: 'no day is a drawdown peak'
+  worst_day:
+    values: {day: '7', value: '12070568042/14405800974239', decimal: '0.00083789634908'}
+    derivations: {day: 'the minimum of the five net returns is the day-7 return', value: '12070568042/14405800974239
+        (the smallest of the series above)', decimal: '0.000837896349087777059...'}
+  worst_week:
+    values:
+      weeks: {'2026-W10': '925100795967/100000000000000', '2026-W11': '259051235103/100925100795967'}
+      worst: {'week': '2026-W11', value: '259051235103/100925100795967', decimal: '0.00256676716753'}
+    derivations:
+      weeks: 'ISO weeks (Monday to Sunday): W10 covers 2026-03-05..2026-03-08 (days 4..7) and W11 covers
+        2026-03-09 (day 8); the week return is the cumulative net return over the week''s days =
+        equity(last day of the week)/equity(last day before the week) - 1 -> W10 = 100925.100795967/
+        100000 - 1 and W11 = 101184.15203107/100925.100795967 - 1'
+      worst: 'W11 0.00256676716753 < W10 0.00925100795967, so the worst WEEK is W11'
+  daily_mean:
+    values: {fraction: '17279052264639652719907147788989519401847473087058311674471800208461/7329523213393589149870918633238851317527273952864441606500000000000000',
+             decimal_25sig: '0.002357459245516108353119029', ann_mean_x365: '0.86047262461337958861'}
+    derivations:
+      fraction: 'the arithmetic mean of the five net returns = (268454693697/100000000000000 +
+        286806003436/100268454693697 + 285346122540/100555260697133 + 12070568042/14405800974239 +
+        259051235103/100925100795967)/5; the exact fraction has 139 characters'
+      decimal_25sig: 'the same value to 25 significant digits (decimal arithmetic, ROUND_HALF_EVEN)'
+      ann_mean_x365: '[G p.20] crypto annualisation: daily mean x 365 = 0.002357459245516108353... x 365 =
+        0.86047262461337958861; reported with the sample length (5 days) and the frequency convention
+        (once-daily) beside it'
+  daily_sd:
+    values: {decimal_25sig: '0.0008578218970815718097536003',
+             exact_variance: {decimal_15sig: '7.3585840711262678E-7', fraction_digest: 'sha256:4df1413d226cecccae8a90f8672000450c776b48f846dda9a13e33299f8ec040', fraction_chars: '274'},
+             divisor: 'n-1 (sample), n = 5'}
+    derivations:
+      decimal_25sig: 'the sample variance = sum((r_i - mean)^2)/(5-1) exactly; the standard deviation is
+        its square root, computed at 80-digit decimal precision and rounded to 25 significant digits'
+      exact_variance: 'the exact variance is a rational whose string is 274 characters (> the 200-character
+        house limit), so the >200-character rule applies: a 15-significant-digit decimal plus the SHA-256
+        of the exact fraction string, which verify_oracle.py recomputes from its own exact arithmetic'
+      divisor: 'the sample divisor n-1 ([G p.20] standard deviation of the daily series; the same
+        convention as the fixture''s own statistics)'
+  sharpe:
+    values: {value_25sig: '52.50413378219033963399289', frequency_convention: 'daily returns, sqrt(365)',
+             uncertainty: null, uncertainty_null_reason: block_bootstrap_block_exceeds_sample,
+             sample_length_days: '5', autocorrelation_lag1: {decimal_25sig: '-0.2180426341993828852611183',
+             fraction_digest: 'sha256:325e4ac7650be4d15e6f4b88354399f422daa463b036791ce1f3e86266a297d4', fraction_chars: '270'}}
+    derivations:
+      value_25sig: 'Sharpe = mean/sd x sqrt(365) = 0.002357459245516108353119029 /
+        0.0008578218970815718097536003 x 19.104973174542797... = 52.50413378219033963399289; per-period
+        Sharpe = mean/sd = 2.748183320...'
+      frequency_convention: '[G p.20] "Volatility scales by the square root only as a descriptive
+        convention"; the crypto annualisation is daily mean x 365 for the mean (see daily_mean)'
+      uncertainty: 'null: the [G p.20] bootstrap needs synchronized blocks of at least the shortest
+        block length, and PD37''s smallest moving-block length is 7 days against a 5-day series, so no
+        resample exists; a 0 or a fabricated interval would misstate an uncertainty that was never
+        computed'
+      uncertainty_null_reason: 'the named reason (PD37 block lengths 7/14/30 days > 5 observations)'
+      sample_length_days: 'the daily series spans 2026-03-05..2026-03-09 inclusive = 5 return days'
+      autocorrelation_lag1: '[G p.20] "Report sample length, autocorrelation and the frequency convention
+        beside the metric": lag-1 autocorrelation of the five net returns = -0.2180426341993828852611183
+        (exact fraction string 270 characters; digest given); negative and large in magnitude, which is
+        itself a warning that a 5-day sample cannot support an annualised Sharpe claim'
+  exposures:
+    values:
+      gross: {'4': '20065.404', '5': '20114.77', '6': '20167.812', '7': '20040.72', '8': '20233.268'}
+      net: {'4': '291.516', '5': '289.79', '6': '288.316', '7': '107.1', '8': '285.276'}
+      gross_weight: {'4': '0.20065404', '5': '0.2011477', '6': '0.20167812', '7': '0.2004072', '8': '0.20233268'}
+    derivations:
+      gross: 'sum of |q_i x close(d)| per event record above ([G p.19] realized exposure reported)'
+      net: 'sum of q_i x close(d): small and positive, never claimed to be beta-neutral ([G p.19] "do
+        not confuse dollar neutrality with beta neutrality")'
+      gross_weight: 'gross exposure / equity: 20065.404/100268.454693697 = 0.20065404, ..., 20233.268/
+        101184.15203107 = 0.20233268 -- every day close to the 0.20 target gross because the cap binds'
+  turnover:
+    values:
+      daily: {'4': '1/5', '5': '15/5156', '6': '5/1733', '7': '1063/5240', '8': '946/4705'}
+      total: {'fraction': '6715875175233/11014692833080', decimal_15sig: '0.609719696863763'}
+    derivations:
+      daily: '[G p.18] turnover = sum |target_weight - pretrade_weight| per event record above'
+      total: '1/5 + 15/5156 + 5/1733 + 1063/5240 + 946/4705 = 0.6097196968637629...; the two leg-change
+        days (7 and 8, each ~0.20) dominate the three drift days (0.0029 each)'
+  costs_by_component:
+    values:
+      total: '6133069943/100000000'
+      taker_5bp: '6133069943/200000000'
+      half_spread_2bp: '6133069943/500000000'
+      impact_3bp: '18399209829/1000000000'
+      per_day: {'4': '19999882903/1000000000', '5': '72963891/250000000', '6': '14507493/50000000', '7': '10228321103/500000000', '8': '20292168897/1000000000'}
+    derivations:
+      total: 'the sum of the five daily costs = 19.999882903 + 0.291855564 + 0.29014986 + 20.456642206 +
+        20.292168897 = 61.33069943'
+      taker_5bp: '[G p.18] 5 bp of the filled notional per side = half of the 10 bp total: 61.33069943 x
+        1/2 = 30.665349715'
+      half_spread_2bp: '2 bp = 1/5 of the total: 61.33069943 x 1/5 = 12.266139886'
+      impact_3bp: '3 bp = 3/10 of the total: 61.33069943 x 3/10 = 18.399209829'
+      per_day: 'the traded notional of each day x 10 bp (see the event records)'
+  funding_contribution:
+    values:
+      total: '35328327/2000000'
+      per_day: {'4': '3780483/1250000', '5': '606341/200000', '6': '7598969/2500000', '7': '1003107/400000', '8': '6060717/1000000'}
+      per_instrument: {'binance_usdm:AAAUSDT': '10217019/1250000', 'binance_usdm:CCCUSDT': '7051737/2000000', 'binance_usdm:DDDUSDT': '29823399/5000000', 'binance_usdm:BBBUSDT': null, 'binance_usdm:EEEUSDT': null}
+      null_reasons: {'binance_usdm:BBBUSDT': no_position, 'binance_usdm:EEEUSDT': no_position}
+      sign_note: 'positive = paid away ([G p.17] cash flow = -q x M x f)'
+    derivations:
+      total: '3.0243864 + 3.031705 + 3.0395876 + 2.5077675 + 6.060717 = 17.6641635 = 35328327/2000000'
+      per_day: 'each day''s settlements summed at their own marks and rates ([G p.18])'
+      per_instrument: 'AAAUSDT 2.035692 + 2.040456 + 2.0456128 + 2.0518544 = 8.1736152 = 10217019/1250000;
+        CCCUSDT 1.5110865 + 2.014782 + 0.488914 = 3.5255865 = 7051737/2000000; DDDUSDT 0.9886944 +
+        0.991249 + 0.9939748 + 0.996681 + 1.9940806 = 5.9646798 = 29823399/5000000'
+      null_reasons: 'BBBUSDT and EEEUSDT are eligible but never selected into a leg, so they never hold
+        a position: their funding contribution is UNDEFINED (null with reason no_position), not 0 -- a 0
+        would claim a measured zero payment on a position that never existed ([G p.7] missing is never
+        zero; escalation C3-A4)'
+      sign_note: 'the total is a cost of 17.6641635 over the five days'
+  instrument_concentration:
+    values:
+      max_abs_weight: '1/10'
+      hhi: '1/50'
+      hhi_definition: 'sum of squared target weights (the two legs at +/-0.10)'
+      per_name: {'binance_usdm:AAAUSDT': '1/10', 'binance_usdm:CCCUSDT': '1/10', 'binance_usdm:DDDUSDT': '-1/10'}
+    derivations:
+      max_abs_weight: 'the binding instrument cap itself: every selected name sits at exactly 0.10'
+      hhi: '(1/10)^2 + (-1/10)^2 = 1/100 + 1/100 = 1/50 = 0.02 (the two non-zero targets; the other
+        three names carry 0)'
+      per_name: 'the target weights of the three names that were ever selected (AAAUSDT days 4-6 and 8,
+        CCCUSDT days 7-8, DDDUSDT every day)'
+      hhi_definition: 'sum of squared target weights (the two legs at +/-0.10): a declared definition of
+        the concentration measure used here, so the number has one meaning'
+  monthly_return_panel:
+    values: {'2026-03': {'fraction': '118415203107/10000000000000', decimal: '0.0118415203107'}}
+    derivations: {'2026-03': 'the whole 5-day series lies inside March 2026, so the month''s compounded
+        net return is the cumulative return itself: 101184.15203107/100000 - 1'}
+  long_only_contribution:
+    values:
+      per_day: {'4': '17850003/100000', '5': '46414419/250000', '6': '9140043/50000', '7': '77077/500000', '8': '88437761/500000'}
+      d7_composition: 'the exited long AAAUSDT (carry leg 10.228064 = 319627/31250) plus the new long
+        CCCUSDT (post-fill leg -10.073910 = -1007391/100000) = 0.154154'
+      d8_composition: 'the new long AAAUSDT (post-fill leg 166.801612 = 41700403/250000) plus the exited
+        long CCCUSDT (carry leg 10.073910 = 1007391/100000) = 176.875522'
+      total: '361994121/500000'
+    derivations:
+      per_day: 'the gross P&L of the LONG SIDE per day, summed over every long position held during that
+        day (a leg change makes two appear in one day): day 4 94.245 x (108 - 106.106) = 178.50003; day
+        5 carry 10.178460 + post-fill 175.479216 = 185.657676; day 6 carry 10.202280 + post-fill
+        172.598580 = 182.80086; day 7 10.228064 - 10.073910 = 0.154154; day 8 166.801612 + 10.073910 =
+        176.875522'
+      d7_composition: 'attributing by SIDE, not by the day''s selected name: AAAUSDT was long and is
+        exited at the day-7 fill (its carry leg is long-side P&L), while CCCUSDT is the day-7 long leg'
+      d8_composition: 'the mirror case: the CCCUSDT long is exited at the day-8 fill and AAAUSDT re-enters'
+      total: '178.50003 + 185.657676 + 182.80086 + 0.154154 + 176.875522 = 723.988242 =
+        361994121/500000'
+  short_only_contribution:
+    values:
+      per_day: {'4': '112978933/1000000', '5': '6529493/62500', '6': '847/8', '7': '13413029/125000', '8': '108528599/1000000'}
+      total: '134789663/250000'
+    derivations:
+      per_day: 'the gross P&L of the short side (DDDUSDT) per day = its carry leg plus its post-fill leg:
+        day 4 the sign-free form -102.989 x (96 - 97.097) = 112.978933; day 5 114.358832 - 9.886944 =
+        104.471888; day 6 115.787490 - 9.912490 = 105.875; day 7 117.243980 - 9.939748 = 107.304232;
+        day 8 118.495409 - 9.966810 = 108.528599 (each carry term is a LOSS on the short because the
+        price rose into the fill, each post-fill term a gain because it fell afterwards)'
+      total: '112.978933 + 104.471888 + 105.875 + 107.304232 + 108.528599 = 539.158652 =
+        134789663/250000; long + short = 723.988242 + 539.158652 = 1263.146894 = the total gross P&L,
+        so market direction cannot hide a failing leg ([G p.20])'
+
+null_fields_of_the_packet:
+  note: 'the acceptance clause "an undefined field is null with a reason" -- this fixture has three, each
+    with its own named reason; none is a zero'
+  rows:
+    - {field: 'max_drawdown.duration_days', value: null, reason: no_drawdown_interval}
+    - {field: 'sharpe.uncertainty', value: null, reason: block_bootstrap_block_exceeds_sample}
+    - {field: 'funding_contribution.per_instrument[binance_usdm:BBBUSDT]', value: null, reason: no_position}
+    - {field: 'funding_contribution.per_instrument[binance_usdm:EEEUSDT]', value: null, reason: no_position}

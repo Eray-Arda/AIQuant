@@ -1,0 +1,165 @@
+# AI Quant Phase 0C work package C3 hand fixtures -- engine agreement (plan section 6 C3: "on one frozen
+# reference expression, the evaluator's daily account returns equal the PB3/PB4 ledger's daily account
+# returns on the same bars, fills and costs"; [G p.19] "Run the fixed baselines on identical bars and
+# fills in a slow event reference and the fast engine").
+# Schema, world and readings: SCHEMA.md and 00_inputs.yaml. Every value sits under a derivation.
+schema_version: 1
+fixture: c3/06_engine_agreement
+purpose: 'one frozen c2 expression evaluated by the hand-coded evaluator pipeline (side A) and by a
+  PB3/PB4-style event ledger (side B) on the SAME bars, fills and costs; 2 instruments x 3 days, to the
+  same daily series'
+
+setup:
+  reference_expression: 'strategy: c3_xs_delta3_v1 / score: rank(delta(close, days=3d), universe=eligible)
+    / mask: eligible (the compiled program of 00_inputs.yaml, canonical hash
+    sha256:e831c8c8e65...)'
+  instruments: [binance_usdm:AAAUSDT, binance_usdm:DDDUSDT]
+  days: [4, 5, 6]
+  bars: 'bars_daily.csv days 0..6 for the two instruments, with the 01:00 fill prices of
+    bars_hourly.csv (the only price at which anything trades)'
+  costs: 'PD10 10 bp of the filled notional per side, booked wholly as the taker component (the fixture''s
+    [G p.18] 5+2+3 split is published in 02_end_to_end.yaml; here the split is held constant on both
+    sides so it cannot create a difference)'
+  funding: 'the D98 settlement marks of funding.csv at 00:00, 08:00 and 16:00'
+  rounding: 'PD9 toward zero to the 0.001 lot step, the minimum-notional test after rounding'
+
+side_a_evaluator:
+  note: 'the pipeline of plan section 6 C3: features -> score -> portfolio -> execution -> costs ->
+    funding -> the daily net return series (the day-4..6 rows of 02_end_to_end.yaml)'
+  values:
+    equity_D4: '100268454693697/1000000000'
+    equity_D5: '100555260697133/1000000000'
+    equity_D6: '100840606819673/1000000000'
+    q_D4: {'binance_usdm:AAAUSDT': '18849/200', 'binance_usdm:DDDUSDT': '-102989/1000'}
+    q_D5: {'binance_usdm:AAAUSDT': '23187/250', 'binance_usdm:DDDUSDT': '-52171/500'}
+    q_D6: {'binance_usdm:AAAUSDT': '45661/500', 'binance_usdm:DDDUSDT': '-52871/500'}
+    traded_notional_D4: '19999882903/1000000'
+    traded_notional_D5: '72963891/250000'
+    traded_notional_D6: '14507493/50000'
+  derivations:
+    equity_D4: '100000 + gross 291.478963 - costs 19.999882903 - funding 3.0243864 (02_end_to_end.yaml)'
+    equity_D5: '100268.454693697 + 290.129564 - 0.291855564 - 3.031705'
+    equity_D6: '100555.260697133 + 288.675860 - 0.29014986 - 3.0395876'
+    q_D4: 'the lot-rounded targets of the day-4 decision'
+    q_D5: 'the lot-rounded targets of the day-5 decision'
+    q_D6: 'the lot-rounded targets of the day-6 decision'
+    traded_notional_D4: 'the fills of the two legs at the day-4 01:00 opens'
+    traded_notional_D5: 'the drift-correcting fills at the day-5 01:00 opens'
+    traded_notional_D6: 'the drift-correcting fills at the day-6 01:00 opens'
+
+side_b_ledger:
+  note: 'the PB3/PB4-style slow event ledger on the same bars and fills: every event carries positions,
+    the collateral wallet, unrealized P&L, cumulative fees, cumulative funding, cumulative realized P&L,
+    cumulative traded notional and equity ([G p.17] "Deliver a worked ledger spanning at least two
+    rebalances ... Maintain cash/collateral, positions, average entry or cost basis, realized P&L,
+    unrealized P&L, fees, funding and account equity separately")'
+  events:
+    values:
+      'D4 00:00': {positions: {}, wallet: '100000', unrealized: '0', equity: '100000', fees_cum: '0', funding_cum: '0', realized_cum: '0', traded_cum: '0', kind: settle}
+      'D4 01:00': {positions: {'binance_usdm:AAAUSDT': '18849/200', 'binance_usdm:DDDUSDT': '-102989/1000'}, wallet: '99980.000117097', unrealized: '0', equity: '99980.000117097', fees_cum: '19999882903/1000000000', funding_cum: '0', realized_cum: '0', traded_cum: '19999882903/1000000', kind: fill}
+      'D4 08:00': {wallet: '99977.004882297', funding_cum: '7488087/2500000', kind: settle}
+      'D4 16:00': {wallet: '99976.975730697', funding_cum: '3780483/1250000', kind: settle}
+      'D4 23:59:59.999': {positions: {'binance_usdm:AAAUSDT': '18849/200', 'binance_usdm:DDDUSDT': '-102989/1000'}, unrealized: '291478963/1000000', wallet: '99976.975730697', equity: '100268454693697/1000000000', kind: mark}
+      'D5 00:00': {wallet: '99976.975730697', funding_cum: '3780483/1250000', kind: settle}
+      'D5 01:00': {positions: {'binance_usdm:AAAUSDT': '23187/250', 'binance_usdm:DDDUSDT': '-52171/500'}, wallet: '100268.454354133', fees_cum: '20291738467/1000000000', realized_cum: '291770479/1000000', traded_cum: '20291738467/1000000', kind: fill}
+      'D5 08:00': {wallet: '100265.451628133', funding_cum: '15067781/2500000', kind: settle}
+      'D5 16:00': {wallet: '100265.422649133', funding_cum: '30280457/5000000', kind: settle}
+      'D5 23:59:59.999': {positions: {'binance_usdm:AAAUSDT': '23187/250', 'binance_usdm:DDDUSDT': '-52171/500'}, unrealized: '9057439/31250', wallet: '100265.422649133', equity: '100555260697133/1000000000', kind: mark}
+      'D6 00:00': {wallet: '100265.422649133', funding_cum: '30280457/5000000', kind: settle}
+      'D6 01:00': {positions: {'binance_usdm:AAAUSDT': '45661/500', 'binance_usdm:DDDUSDT': '-52871/500'}, wallet: '100555.260337273', fees_cum: '20581888327/1000000000', realized_cum: '581898317/1000000', traded_cum: '20581888327/1000000', kind: fill}
+      'D6 08:00': {wallet: '100552.249581273', funding_cum: '45334237/5000000', kind: settle}
+      'D6 16:00': {wallet: '100552.220749673', funding_cum: '9095679/1000000', kind: settle}
+      'D6 23:59:59.999': {positions: {'binance_usdm:AAAUSDT': '45661/500', 'binance_usdm:DDDUSDT': '-52871/500'}, unrealized: '28838607/100000', wallet: '100552.220749673', equity: '100840606819673/1000000000', kind: mark}
+    derivations:
+      'D4 00:00': 'the book opens flat; no position exists, so no funding is charged and the wallet is
+        the PD21 starting equity'
+      'D4 01:00': 'the two fills at 106.106 / 97.097; the fee = 10 bp x 19999.882903 = 19.999882903 is
+        the only wallet flow (a perpetual position does not debit its notional); realized P&L is 0
+        because nothing was held before'
+      'D4 08:00': 'the 08:00 settlement on the day-4 book: 2.9952348 charged (01_stages.yaml stage 7);
+        wallet 99980.000117097 - 2.9952348 = 99977.004882297'
+      'D4 16:00': 'the 16:00 settlement 0.0291516: 99977.004882297 - 0.0291516 = 99976.975730697'
+      'D4 23:59:59.999': 'unrealized = 94.245 x (108 - 106.106) + (-102.989) x (96 - 97.097) =
+        178.50003 + 112.978933 = 291.478963; equity = wallet + unrealized = 100268.454693697'
+      'D5 00:00': 'the 00:00 rate is 0 in this world, so the wallet does not move'
+      'D5 01:00': 'the old book is marked from its day-4 entry basis to the day-5 fills and that move is
+        REALIZED: 94.245 x (108.108 - 106.106) + (-102.989) x (96.096 - 97.097) = 188.67849 + 103.091989
+        = 291.770479; the fee 0.291855564 is charged; the new basis is the day-5 fill'
+      'D5 08:00': 'the 08:00 settlement on the day-5 book = 3.002726; 100268.454354133 - 3.002726 =
+        100265.451628133'
+      'D5 16:00': 'the 16:00 settlement 0.028979: 100265.451628133 - 0.028979 = 100265.422649133'
+      'D5 23:59:59.999': 'unrealized = 92.748 x (110 - 108.108) + (-104.342) x (95 - 96.096) =
+        175.479216 + 114.358832 = 289.838048; equity = 100555.260697133'
+      'D6 00:00': 'the 00:00 rate is 0'
+      'D6 01:00': 'the day-5 book marked to the day-6 fills: 92.748 x (110.11 - 108.108) + (-104.342) x
+        (95.095 - 96.096) = 185.681496 + 104.446342 = 290.127838 realized (cumulative 291.770479 +
+        290.127838 = 581.898317); the fee 0.29014986 is charged; the basis becomes the day-6 fill'
+      'D6 08:00': '3.010756 charged: 100555.260337273 - 3.010756 = 100552.249581273'
+      'D6 16:00': '0.0288316 charged: 100552.249581273 - 0.0288316 = 100552.220749673'
+      'D6 23:59:59.999': 'unrealized = 91.322 x (112 - 110.11) + (-105.742) x (94 - 95.095) =
+        172.59858 + 115.78749 = 288.38607; equity = 100840.606819673'
+
+agreement:
+  purpose: 'the parity contract itself: the two sides must produce the SAME daily account'
+  values:
+    equity_D4: {side_a: '100268454693697/1000000000', side_b: '100268454693697/1000000000', residual: '0'}
+    equity_D5: {side_a: '100555260697133/1000000000', side_b: '100555260697133/1000000000', residual: '0'}
+    equity_D6: {side_a: '100840606819673/1000000000', side_b: '100840606819673/1000000000', residual: '0'}
+    positions_D4: {side_a: '18849/200 and -102989/1000', side_b: '18849/200 and -102989/1000', residual: '0'}
+    positions_D5: {side_a: '23187/250 and -52171/500', side_b: '23187/250 and -52171/500', residual: '0'}
+    positions_D6: {side_a: '45661/500 and -52871/500', side_b: '45661/500 and -52871/500', residual: '0'}
+    fees_D4: {side_a: '19999882903/1000000000', side_b: '19999882903/1000000000', residual: '0'}
+    fees_D5: {side_a: '72963891/250000000', side_b: '72963891/250000000', residual: '0'}
+    fees_D6: {side_a: '14507493/50000000', side_b: '14507493/50000000', residual: '0'}
+    funding_D4: {side_a: '3780483/1250000', side_b: '3780483/1250000', residual: '0'}
+    funding_D5: {side_a: '606341/200000', side_b: '606341/200000', residual: '0'}
+    funding_D6: {side_a: '7598969/2500000', side_b: '7598969/2500000', residual: '0'}
+    applied_tolerance: '0'
+  derivations:
+    equity_D4: 'both sides compute wallet + unrealized at the day-4 close; the ledger reaches it
+      event-by-event and the evaluator reaches it as 100000 + gross - costs - funding; the residual is
+      exactly 0 (not merely inside a tolerance)'
+    equity_D5: 'the same identity at day 5; the ledger''s carried basis and the evaluator''s carry leg
+      are the same quantity (R7)'
+    equity_D6: 'the same identity at day 6'
+    positions_D4: 'both sides hold the lot-rounded quantities the sizing rule produces'
+    positions_D5: 'both sides hold the day-5 quantities'
+    positions_D6: 'both sides hold the day-6 quantities'
+    fees_D4: 'both sides charge 10 bp of the same filled notional'
+    fees_D5: 'both sides charge 10 bp of the same filled notional'
+    fees_D6: 'both sides charge 10 bp of the same filled notional'
+    funding_D4: 'both sides charge the sum of the day''s settlements at the D98 marks'
+    funding_D5: 'both sides charge the day-5 settlements on the positions actually held at each instant
+      (R8), including the 00:00 instant which settles on the older book'
+    funding_D6: 'both sides charge the same three settlements'
+    applied_tolerance: '[G p.19] "For a small fixture use $0.01 cash tolerance"; here the residual is
+      EXACTLY zero on every compared quantity, so the tolerance is not needed -- the fixture asserts the
+      exact equality, which is the stronger claim a hand-built fixture can make'
+    residual_definition: 'side_b - side_a per quantity, computed on exact fractions'
+
+difference_decomposition:
+  purpose: '[G p.19]: "Decompose the difference into timing, fills, rounding, costs and margin events";
+    here every component is exactly zero because both sides consume the same bars, the same fills and
+    the same rules'
+  values:
+    timing: '0'
+    fills: '0'
+    rounding: '0'
+    costs: '0'
+    margin_events: '0'
+    unexplained_residual: '0'
+    verdict: 'AGREE (exact)'
+  derivations:
+    timing: 'both sides use the D83 fill instant (the 01:00 open) and the same event order
+      (settle-before-fill, [G p.17])'
+    fills: 'both sides fill at the same 01:00 opens with the same quantities'
+    rounding: 'both sides apply the same toward-zero lot rounding and the same after-rounding
+      minimum-notional test'
+    costs: 'both sides charge 10 bp of the same filled notional'
+    margin_events: 'this fixture holds no margin or liquidation event: the cap binds at 0.10 per name on
+      a 0.20-gross book, so the mark never approaches a margin call; [G p.19]''s margin/liquidation
+      scenarios belong to PB4/C5 and are out of scope here'
+    unexplained_residual: 'no residual remains after the five named components, so nothing blocks
+      promotion on [G p.19]''s rule ("Unexplained P&L residuals block promotion")'
+    verdict: 'the evaluator and the ledger agree exactly on identical bars, fills and costs, which is
+      the engine-agreement acceptance clause of plan section 6 C3'
