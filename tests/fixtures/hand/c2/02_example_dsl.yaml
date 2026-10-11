@@ -1,0 +1,165 @@
+# AI Quant Phase 0C work package C2 (the DSL: typed grammar and compiler) hand fixtures.
+# Generated once by the independent fixture author from docs/plan_phase0c.md section 6 C2, section 7,
+# specs/search_spec.yaml (DRAFT_v1) and [G pp.26-27]; never edited by hand to make a test pass.
+# Schema and every applied reading: tests/fixtures/hand/c2/SCHEMA.md
+# [G] = docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf (physical page = footer "N / 39")
+# Every expected number carries a `derivations` entry of the same shape, showing the arithmetic.
+# Fictional instruments (A..D) and synthetic round numbers. No vendor data.
+schema_version: 1
+fixture: c2/02_example_dsl
+purpose: 'The [G p.27] example DSL: verbatim transcription, canonical form, validation report and stable hash (acceptance: ''the [G p.27] example DSL parses, compiles and round-trips to a stable hash'').'
+provenance:
+  pdf: docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf
+  physical_page: 27
+  footer_marker: 27 / 39
+  page_label_top_left: '26'
+  section: Constrain the strategy language - A small typed grammar
+  extraction: pdftotext -layout -f 27 -l 27, cross-read against the rendered page image; transcribed character for character (indentation of the guide's code block is not part of the text).
+  citation_note: docs/plan_phase0c.md cites this block as [G p.26] at section 6 C2 (line 215) and the same page's typed-grammar provisions as [G p.27] in the section 6.0 S24 row. The block sits on physical PDF page 27 (footer 27/39, top label 26); this fixture uses the physical-page convention. Recorded as ambiguity C2-A6 in SCHEMA.md.
+verbatim_transcription:
+  lines:
+  - 'strategy: mom_funding_filter_v1'
+  - 'score: rank(momentum(close, days=30))'
+  - 'mask: eligible AND past_funding_sum(days=7) < cap'
+  - 'portfolio: top_bottom_quintile'
+  - 'gross_limit: 1.0'
+  - 'decision: daily_00_UTC'
+  - 'execution: next_hour_with_delay_costs'
+  text: 'strategy: mom_funding_filter_v1
+
+    score: rank(momentum(close, days=30))
+
+    mask: eligible AND past_funding_sum(days=7) < cap
+
+    portfolio: top_bottom_quintile
+
+    gross_limit: 1.0
+
+    decision: daily_00_UTC
+
+    execution: next_hour_with_delay_costs'
+  character_count: 228
+  line_count: 7
+  round_trip_note: The lines array joined with a single LF reproduces `text` exactly; the transcription contains no tabs and no trailing spaces.
+canonicalisation_rules_applied:
+  source: '[G p.26] ''Canonicalization should normalize commutative operations where safe and resolve constants/units.'' plus [G p.27] compilation output. The concrete rules CR1-CR9 are the fixture author''s reading and are listed in SCHEMA.md section 4.'
+  applied_here:
+  - 'CR1 alias resolution: momentum(close, days=30) -> delta(close, days=30d)'
+  - 'CR5 unit resolution: days=30 -> days=30d, days=7 -> days=7d (completed days)'
+  - CR2 named arguments after positional arguments, sorted by name (rank gains universe=eligible)
+  - 'CR3 commutative normalisation: the AND operands are compared by canonical string; ''eligible'' < ''past_funding_sum(days=7d) < cap'', so the source order is already canonical'
+  - CR7 block keys emitted in the fixed canonical order (the [G p.27] example's own order)
+  - 'CR4 constant folding: no literal arithmetic is present, so nothing folds; the tunable parameter `cap` is NOT folded (it is a symbol bound in the declared parameter table)'
+  not_applied_because_absent:
+  - CR6 spacing is already the canonical spacing
+  - no unit coercion node is needed
+canonical_form:
+  lines:
+  - 'strategy: mom_funding_filter_v1'
+  - 'score: rank(delta(close, days=30d), universe=eligible)'
+  - 'mask: AND(eligible, past_funding_sum(days=7d) < cap)'
+  - 'portfolio: top_bottom_quintile'
+  - 'gross_limit: 1.0'
+  - 'decision: daily_00_UTC'
+  - 'execution: next_hour_with_delay_costs'
+  text: 'strategy: mom_funding_filter_v1
+
+    score: rank(delta(close, days=30d), universe=eligible)
+
+    mask: AND(eligible, past_funding_sum(days=7d) < cap)
+
+    portfolio: top_bottom_quintile
+
+    gross_limit: 1.0
+
+    decision: daily_00_UTC
+
+    execution: next_hour_with_delay_costs'
+  canonical_hash: sha256:06bc1f459f952f399766ab5ce0aa9199732a8df2c574096c5a069d4dd5ee6fc5
+  hash_rule: sha256 of the UTF-8 encoding of `text`, with LF separators and no trailing newline; prefixed 'sha256:'
+  two_compilations_byte_identical: true
+  round_trip: compiling `canonical_form.text` again yields the same text and the same hash (the canonical form is a fixed point of the canonicaliser)
+validation_report:
+  depth:
+    value: 3
+    limit: 4
+    limit_source: '[G p.35] expression_depth_max = 4; [G p.27] ''expression depth to four''; specs/search_spec.yaml search.expression_depth_max'
+    counting_rule: depth = the number of nodes on the longest root-to-leaf path of the compiled expression, leaves (field references and literals) included
+    per_path:
+    - 'score: rank (1) -> delta (2) -> close (3) => 3'
+    - 'mask: AND (1) -> ''<'' (2) -> past_funding_sum (3) => 3'
+    - 'mask: AND (1) -> ''<'' (2) -> cap (3) => 3'
+    - 'mask: AND (1) -> eligible (2) => 2'
+    maximum_path: rank -> delta -> close
+    verdict: accepted (3 <= 4)
+  maximum_lookback:
+    value_days: 30
+    unit: completed days of history required immediately before the decision instant
+    counting_rule: lookback of a path = the sum of the window/lag arguments along it, measured in completed days; a field at the decision needs no earlier history
+    per_path:
+    - 'score: delta(close, days=30d) = close(t) - close(t-30) needs 30 completed days => 30'
+    - 'score: close = 0'
+    - 'mask: past_funding_sum(days=7d) needs the settlements of the 7 completed days strictly before the decision => 7'
+    - 'mask: eligible = 0 (the universe_member row for the decision instant itself)'
+    - 'mask: cap = 0 (a declared parameter, not a window)'
+    maximum_path: delta(close, days=30d)
+    verdict: 30
+    execution_delay_reported_separately:
+      value_hours: 1
+      source: '0B PD20 / D83: fill at the open of the first hourly bar that opens one hour after the 00:00 UTC decision; no fill at the signal price. It is an execution convention key, not a feature window, so it is excluded from `maximum_lookback`.'
+  parameter_count:
+    value: 1
+    limit: 2
+    limit_source: '[G p.35] tunable_parameters_max = 2; [G p.27] ''Use at most two tunable economic parameters in the pilot''; specs/search_spec.yaml search.tunable_parameters_max'
+    declared:
+    - name: cap
+      type: rate
+      role: 'the funding cap the mask compares against, declared before evaluation [G p.27]: ''The funding cap has to be declared before evaluation; searching several caps creates several trials.'''
+    not_parameters:
+    - days=30 and days=7 are window-grid values (PD43), not economic parameters
+    - gross_limit 1.0, portfolio, decision, execution and strategy are block keys, not parameters
+    verdict: accepted (1 <= 2)
+  windows_used:
+  - argument: days=30d
+    node: delta in the score
+    on_pd43_grid: true
+  - argument: days=7d
+    node: past_funding_sum in the mask
+    on_pd43_grid: true
+  grid_source: PD43 (docs/plan_phase0c.md section 5; specs/search_spec.yaml dsl_limits.window_grid_days) = {1, 2, 3, 5, 7, 10, 14, 21, 30, 60, 90, 180, 365} completed days
+  fields_resolved:
+  - field: close
+    role: a price field used as a signal, so it is declared as such (C2 field rule; 0B PD23 usable-daily-bar rule applies)
+    type: price
+    available_at: close_time < the decision instant (D86)
+    exact_time_window: the derived UTC daily bar of the day before the decision
+  - field: past_funding_sum
+    role: '[G p.27] field ''past realized funding'' with a trailing-sum window'
+    type: rate
+    available_at: settlements with calc_time strictly before the decision instant (PD19)
+    exact_time_window: the 7 completed days strictly before the decision instant
+  - field: eligible
+    role: '[G p.27] field ''eligibility'''
+    type: boolean_mask
+    available_at: the decision instant itself
+    source_table: universe_member (PB2 membership ledger), the time-specific eligible universe
+  cross_sectional_resolution:
+    node: rank(...)
+    resolved_universe: eligible
+    rule: '[G p.27] ''Cross-sectional operators must use the time-specific eligible universe.'' The [G p.27] source block carries no universe argument; CR8 requires the canonical form to carry it explicitly. The strategy block binds the eligible universe, so the compiler resolves the omission to `universe=eligible` and records it here. A BARE fragment (no strategy block) has no such binding and refuses - see 03_rejections R10. Reading R11 in SCHEMA.md; ambiguity C2-A2.'
+  identifier_notes:
+  - source_identifier: momentum
+    resolution: declared alias of the frozen operator delta; alias resolution happens before canonicalisation (CR1). Reading R12.
+    justification: momentum(x, days=w) is not in the [G p.27] frozen operator set (lag, trailing mean/std, delta, rank, zscore, sign, clip), and C2 requires the example to compile with exactly that set.
+  - source_identifier: past_funding_sum
+    resolution: the [G p.27] field 'past realized funding' carrying a trailing-sum window argument, NOT an operator. Reading R13.
+    justification: '[G p.27] lists the fields as ''lagged returns, volatility, volume, past realized funding and eligibility''; treating it as a field-with-window keeps the frozen operator set unchanged.'
+  - source_identifier: cap
+    resolution: declared tunable economic parameter, type rate, NOT folded (CR4). [G p.27] states the cap must be declared before evaluation.
+  verdict: ACCEPTED
+commutative_normalisation_demonstration:
+  note: 'CR3 in action: the two AND operands are the same pair as the example, in the opposite source order.'
+  source: 'mask: AND(past_funding_sum(days=7) < cap, eligible)'
+  canonical: 'mask: AND(eligible, past_funding_sum(days=7d) < cap)'
+  rule: operands of a commutative operator (AND, OR, +) are sorted by their own canonical string, byte order
+  comparison: 'byte order: ''eligible'' < ''past_funding_sum(days=7d) < cap'' because ''e'' (0x65) < ''p'' (0x70)'

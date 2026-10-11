@@ -1,0 +1,123 @@
+# AI Quant Phase 0C work package C2 (the DSL: typed grammar and compiler) hand fixtures.
+# Generated once by the independent fixture author from docs/plan_phase0c.md section 6 C2, section 7,
+# specs/search_spec.yaml (DRAFT_v1) and [G pp.26-27]; never edited by hand to make a test pass.
+# Schema and every applied reading: tests/fixtures/hand/c2/SCHEMA.md
+# [G] = docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf (physical page = footer "N / 39")
+# Every expected number carries a `derivations` entry of the same shape, showing the arithmetic step by step.
+# Fictional instruments and synthetic round numbers. No vendor data.
+schema_version: 1
+fixture: c2/06_availability
+purpose: '[G p.27] ''Assign every node a ... required history window and an availability rule.'' One row per field of the frozen field list, plus the availability refusals.'
+decision_instant: '2024-01-08T00:00:00.000Z'
+availability_convention:
+  rule: a bar (or settlement) is available at decision instant t iff its timestamp is STRICTLY before t
+  sources:
+  - '0B PD6 (decision cutoff): ''The 00:00 UTC decision uses only bars whose close_time is strictly before the decision instant'''
+  - '0B D86: Binance close_time is the last millisecond of the bar, so a derived UTC daily bar carries close_time = dayT23:59:59.999Z and the previous UTC day is available at a 00:00 UTC decision'
+  - '0B PD19 (carry window): ''only settlements with calc_time strictly before the decision instant count'''
+  daily_bar_mapping: at a 00:00 UTC decision on day d, the newest available derived UTC daily bar is the bar of day d-1
+fields:
+- field: ret_1d
+  guide_name: lagged returns
+  type: return
+  source_table: crypto_bar.close (derived UTC daily bar, PD2/PD23)
+  definition: close(d)/close(d-1) - 1, both bars strictly before the decision instant
+  required_history_window: 2 complete daily bars (1 return)
+  newest_input_instant: '2024-01-07T23:59:59.999Z'
+  available_at: the close_time of the newest bar in the window
+  available_at_formula: decision_day - 1 T23:59:59.999Z
+  available_at_or_before_decision: true
+  derivation: 2024-01-07T23:59:59.999Z < 2024-01-08T00:00:00.000Z -> available; the bar of 2024-01-08 (23:59:59.999Z on 01-08) is NOT available
+- field: volatility
+  guide_name: volatility
+  type: return (a scale of returns)
+  source_table: trailing_sd of crypto_bar.close derived returns
+  definition: trailing_sd(ret_1d, days=w), sample divisor (w-1)
+  required_history_window: w completed daily bars, w on the PD43 grid and w >= 2
+  newest_input_instant: '2024-01-07T23:59:59.999Z'
+  available_at: the close_time of the newest bar in the window (identical to ret_1d)
+  available_at_or_before_decision: true
+  derivation: a rolling statistic cannot be available before its newest input bar, and it is never available earlier than that bar
+- field: quote_volume
+  guide_name: volume
+  type: volume
+  source_table: crypto_bar.quote_volume
+  definition: the quote-currency turnover of the derived UTC daily bar
+  required_history_window: 1 complete daily bar
+  newest_input_instant: '2024-01-07T23:59:59.999Z'
+  available_at: the bar's close_time
+  available_at_or_before_decision: true
+  derivation: same D86 rule as close; PD23 makes a 24/24-hour, positive-close bar usable, and a zero-volume bar stale with reason no_trade (still a slot, contributing 0)
+- field: past_funding_sum
+  guide_name: past realized funding
+  type: rate
+  source_table: funding_event.realized_rate
+  definition: the sum of realized funding settlement rates over the declared window
+  required_history_window: 7 completed days (the [G p.27] example's days=7) of settlements
+  newest_input_instant: '2024-01-07T16:00:00.000Z'
+  available_at: the instant of the last counted settlement
+  available_at_formula: the last settlement with calc_time strictly before the decision instant
+  available_at_or_before_decision: true
+  derivation: settlements at 2024-01-07T16:00:00.000Z and earlier satisfy calc_time < 2024-01-08T00:00:00.000Z; the settlement at 2024-01-08T00:00:00.000Z is EQUAL to the decision instant and is excluded (PD19 'strictly before')
+  future_forecast_note: '[G p.13] / 0B plan: predicted-rate records, if any are ever stored, live in a SEPARATE table with their own observation times; a DSL node reading them must carry that observation time, and a forecast whose observation time is after the decision instant is refused (see the refusals below).'
+- field: eligible
+  guide_name: eligibility
+  type: boolean_mask
+  source_table: universe_member (the PB2 membership ledger)
+  definition: 'the time-specific eligible universe: the universe_member row keyed by (universe_id, decision_time, instrument_id)'
+  required_history_window: 0 (the row for the decision instant itself)
+  newest_input_instant: '2024-01-08T00:00:00.000Z'
+  available_at: the decision instant
+  available_at_or_before_decision: true
+  derivation: the membership row for decision_time = t is available AT t (it encodes eligibility as of t, decided from data strictly before t per the PB2 gate); it is not a future fact because the gate itself is a D86-strict function of the past
+  cross_sectional_role: '[G p.27] ''Cross-sectional operators must use the time-specific eligible universe.'' This ledger, never the full panel, is the universe argument resolved in 02_example_dsl.'
+panel_availability_table:
+  note: The 01_reference_library panel's five decisions, each with the newest bar that is available to it.
+  rows:
+  - decision_instant: '2024-01-08T00:00:00.000Z'
+    newest_available_bar_day: '2024-01-07'
+    newest_bar_close_time: '2024-01-07T23:59:59.999Z'
+    strictly_before: true
+  - decision_instant: '2024-01-09T00:00:00.000Z'
+    newest_available_bar_day: '2024-01-08'
+    newest_bar_close_time: '2024-01-08T23:59:59.999Z'
+    strictly_before: true
+  - decision_instant: '2024-01-10T00:00:00.000Z'
+    newest_available_bar_day: '2024-01-09'
+    newest_bar_close_time: '2024-01-09T23:59:59.999Z'
+    strictly_before: true
+  - decision_instant: '2024-01-11T00:00:00.000Z'
+    newest_available_bar_day: '2024-01-10'
+    newest_bar_close_time: '2024-01-10T23:59:59.999Z'
+    strictly_before: true
+  - decision_instant: '2024-01-12T00:00:00.000Z'
+    newest_available_bar_day: '2024-01-11'
+    newest_bar_close_time: '2024-01-11T23:59:59.999Z'
+    strictly_before: true
+refusals:
+- id: FA01
+  field: close_same_day
+  definition: the derived UTC daily bar of the decision day itself (day d)
+  observable_at: '2024-01-08T23:59:59.999Z'
+  decision_instant: '2024-01-08T00:00:00.000Z'
+  strictly_before_decision: false
+  available_at_or_before_decision: false
+  error_code: AVAILABILITY_AFTER_DECISION
+  derivation: 2024-01-08T23:59:59.999Z > 2024-01-08T00:00:00.000Z, so the value is observable only after the decision instant
+  guide: '[G p.27] ''a required history window and an availability rule''; [G p.14] ''data ending before that decision''; 0B PD6/D86'
+- id: FA02
+  field: funding_rate_at_the_decision_instant
+  definition: the funding settlement that occurs exactly AT the decision instant (2024-01-08T00:00:00.000Z)
+  observable_at: '2024-01-08T00:00:00.000Z'
+  decision_instant: '2024-01-08T00:00:00.000Z'
+  strictly_before_decision: false
+  available_at_or_before_decision: false
+  error_code: AVAILABILITY_NOT_STRICTLY_BEFORE_DECISION
+  derivation: the settlement instant equals the decision instant; PD19 admits only calc_time STRICTLY before the decision, so the rate is not an input to the decision
+  guide: 0B PD19 'only settlements with calc_time strictly before the decision instant count'; 0B D86 asserts the equal case is not available
+  boundary_contrast: the settlement at 2024-01-07T16:00:00.000Z IS available (it is strictly before), and is the newest counted settlement for this decision
+acceptance_assertions:
+- every field row carries a required history window and an available_at rule
+- every field is observable at or before the decision instant, and exactly one (eligible) is observable AT it
+- the two refusals are the after-the-instant case and the equal-to-the-instant boundary case
+- no field's available_at depends on any row after the decision instant
