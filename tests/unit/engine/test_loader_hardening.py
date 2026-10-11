@@ -70,7 +70,7 @@ def test_nyse_validation_accepts_contiguous_lists_and_rejects_the_sparse_fixture
         # rejected for other reasons at load: 13 (C08), 14b (C23), 16a-16c (C25, v1.3)
         and not p.stem.startswith(("13_", "14b_", "16a_", "16b_", "16c_"))
     ]
-    assert len(contiguous) == 17  # 13 before v1.3, plus 15, 15b, 17 and 18
+    assert len(contiguous) == 18  # 13 before v1.3, plus 15, 15b, 17, 18 and 19 (U5/D112)
     for path in contiguous:
         assert load_scenario(path, validate_sessions="nyse").session_dates
     for name in SPARSE_FIXTURES:

@@ -25,6 +25,12 @@ History of the pinned OVERALL:
   ``ffae7c380084a3ce35f0d36ab8a16f4d76cc94c95c1dc1560c2e6f3d8c895724``; it differs from the v1.1
   value only because of the 7 added fixtures. A segmented run is hashed with its segment report;
   fixture 17 (no segment key) hashes exactly like fixture 09.
+* v1.4 (fixture 19 added, U5 resolved by controller decision D112): ``OVERALL_LEGACY18`` is still
+  ``4de5e9b0...`` and every per-fixture hash of the 25 older fixtures is unchanged. The full-set
+  ``OVERALL`` (26 fixtures) moved from ``ffae7c38...`` to ``3a4e44d0edc799c67260301e874097c249e1489fabd104ea14d88251025b5c8e``
+  only because fixture 19 joined the directory; fixture 19's own pin is
+  ``6c96dd0752e891410777fc7d46b19a7053c7a5f7a73caa6a68794335c1301aec`` (split applied first,
+  dividend paid per post-split share on the post-split count).
 """
 
 # ruff: noqa: E501  (the pinned values are 64-hex-digit hashes)
@@ -38,8 +44,9 @@ FIXTURE_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "hand" / "wp3"
 
 #: v1.1 pin, now computed over the original 18 fixtures only (``OVERALL_LEGACY18``).
 GOLDEN_OVERALL = "4de5e9b0e8b8375370baf841ccb514392562f2654e532c7aeaee398d50522c71"
-#: v1.3 pin over the whole directory (25 fixtures).
-GOLDEN_OVERALL_V13 = "ffae7c380084a3ce35f0d36ab8a16f4d76cc94c95c1dc1560c2e6f3d8c895724"
+#: v1.4 pin over the whole directory (26 fixtures; fixture 19 added, U5/D112). The v1.3 full-set
+#: value ``ffae7c38...`` is superseded and kept in the module docstring history.
+GOLDEN_OVERALL_FULL = "3a4e44d0edc799c67260301e874097c249e1489fabd104ea14d88251025b5c8e"
 
 #: Per-fixture event-log hash, or ``REJECTED <code>``.
 GOLDEN_FIXTURES = {
@@ -76,6 +83,12 @@ GOLDEN_V13_FIXTURES = {
     "18_segment_flat_exit_unfilled": "0ee9a15706c1d224c13daf6731cb9d4a8f2d741b89beacbc9e9b0bf9c368e640",
 }
 
+#: v1.4 fixtures (U5 resolved by D112): fixture 19's per-fixture hash; the LEGACY-18 and v1.3
+#: per-fixture hashes are unchanged.
+GOLDEN_V14_FIXTURES = {
+    "19_same_day_split_and_dividend": "6c96dd0752e891410777fc7d46b19a7053c7a5f7a73caa6a68794335c1301aec",
+}
+
 
 def _split(lines: list[str]) -> tuple[dict[str, str], dict[str, str]]:
     per_fixture = dict(line.split("  ", 1) for line in lines if not line.startswith("OVERALL"))
@@ -100,14 +113,14 @@ def test_fixture_report_matches_the_pinned_golden_hashes() -> None:
     )
 
 
-def test_fixture_report_matches_the_v13_full_set_pin() -> None:
-    """The v1.3 pin: every per-fixture hash of the whole directory and its OVERALL."""
+def test_fixture_report_matches_the_full_set_pin() -> None:
+    """The v1.4 pin: every per-fixture hash of the whole directory and its OVERALL."""
     lines, problems = fixture_report.run(FIXTURE_DIR)
     assert problems == []
     per_fixture, overall = _split(lines)
-    assert per_fixture == {**GOLDEN_FIXTURES, **GOLDEN_V13_FIXTURES}
-    assert overall["OVERALL"] == GOLDEN_OVERALL_V13, (
-        f"OVERALL changed to {overall['OVERALL']}; update GOLDEN_OVERALL_V13 only with a "
+    assert per_fixture == {**GOLDEN_FIXTURES, **GOLDEN_V13_FIXTURES, **GOLDEN_V14_FIXTURES}
+    assert overall["OVERALL"] == GOLDEN_OVERALL_FULL, (
+        f"OVERALL changed to {overall['OVERALL']}; update GOLDEN_OVERALL_FULL only with a "
         "documented reason"
     )
 

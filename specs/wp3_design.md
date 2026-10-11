@@ -114,7 +114,7 @@ All are raised before any event is produced (loader errors) or abort the run (ru
 | `U4_PROCEEDS_AFTER_TERMINAL_DATE`, `U4_PARTIAL_OR_CONTINGENT_PROCEEDS` | loader | terminal event with `proceeds_date`, partial or contingent proceeds. |
 | `U4_REBALANCE_AFTER_UNRESOLVED_TERMINAL` | loader | an execution on or after the effective date of an unresolved terminal event (equity would be scenario dependent). |
 | `U4_ACTION_AFTER_UNRESOLVED_TERMINAL`, `U4_MULTIPLE_UNRESOLVED_TERMINALS`, `U4_UNRESOLVED_SHORT_POSITION` | loader / runtime | builder decision (section 9, B8): the conventions give per-scenario equity only for the fixture-shaped case, so anything beyond it is rejected rather than implied. |
-| `U5_SPLIT_AND_DIVIDEND_SAME_DAY`, `U5_DIVIDEND_VARIANT` | loader | split and dividend of the same asset on one date; pay-date, withholding, stock, special or in-kind dividend keys. |
+| `U5_DIVIDEND_VARIANT` | loader | pay-date, withholding, stock, special or in-kind dividend keys (spin-offs). Same-day split and dividend is RESOLVED (controller decision D112, conventions v1.4 C29): split first, dividend per post-split share on the post-split count; no longer a raise. |
 | `U6_NON_RAW_PRICE_BASIS` | loader | non-raw `price_basis` with no explicit dividend (vendor total-return or adjusted series in the account ledger). |
 | `U7_CASH_INTEREST`, `U7_BORROW_VARIANT` | loader | `cash_rate_daily != 0`; calendar-day, hard-to-borrow or rebate keys. |
 | `U8_PARTIAL_FILL`, `U8_LIQUIDITY_OR_RETRY` | loader | override status other than `unfilled`; liquidity cap or retry keys. |
@@ -231,7 +231,7 @@ Output, segmented runs only (names from SCHEMA section 9):
 
 ### 11.3 C25 validation (order, codes, messages)
 
-`_check_segments` runs where `_check_portfolio_label` ran (after C08, U6, U5), only for a segmented scenario:
+`_check_segments` runs where `_check_portfolio_label` ran (after C08, U6), only for a segmented scenario:
 0. scenario-level `portfolio_label` present: `SCENARIO_LABEL_IN_SEGMENTED_RUN` (D73 U15; checked first because it is an input-level conflict; engineering name, B29);
 1. per target in input order: rule 1 `SEGMENT_TAG_MISSING`; rule 2 `SEGMENT_TAG_UNKNOWN`; flat tag: rule 3 `FLAT_SEGMENT_CARRIES_LABEL` before rule 4 `FLAT_SEGMENT_NONZERO_TARGET` (message names the date, `FLAT_UNAVAILABLE`, the label or the non-zero assets); labelled tag: rule 5 `SEGMENT_LABEL_CONFLICT` before rule 6 `PORTFOLIO_LABEL_EXPOSURE_MISMATCH` (message names the date, the tag and the word `gross` or `net`; an all-zero labelled target says it is a flat target tagged with a portfolio label);
 2. rule 7 `SEGMENT_LABEL_MIXED` after all per-target rules.

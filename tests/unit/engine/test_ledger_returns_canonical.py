@@ -169,7 +169,7 @@ def test_fixture_report_is_reproducible_and_flags_the_rejected_fixture(
     lines = first.strip().splitlines()
     assert lines[-2].startswith("OVERALL_LEGACY18  ")
     assert lines[-2].endswith("4de5e9b0e8b8375370baf841ccb514392562f2654e532c7aeaee398d50522c71")
-    assert len(lines) == 25 + 2  # 25 fixtures, OVERALL_LEGACY18 and OVERALL
+    assert len(lines) == 26 + 2  # 26 fixtures (19 added, U5/D112), OVERALL_LEGACY18 and OVERALL
 
 
 def test_fixture_report_fails_loudly_on_a_modified_fixture(

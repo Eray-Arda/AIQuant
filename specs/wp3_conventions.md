@@ -433,3 +433,33 @@ U15, U16, U17, U18, U19, U20, U22, U24 and U25 of the draft are DECIDED (D71, D7
 - **U21** How labelled segments of one account are combined for Sharpe, drawdown and turnover (single denominator, skipping or showing the flat observations), and how WP12 reports a factor with several labelled segments. Not defined; segments are reported separately. Stays UNRESOLVED until WP12 (D73).
 - **U23** Corporate actions and terminal events (C07, C09, C11, C12) in a flat segment or at the exit session, and the end-of-sample liquidation inside the last segment (D52: reported separately, never relabelled): their interaction with segments is not fixtured. The ledger rules (C07 to C12) are unchanged. Stays UNRESOLVED until new fixtures exist (D73); until then the engine must raise on such a combination rather than choose. This includes a dividend or split on a stale residual position held in a flat period (fixture 18 has none).
 - **U26** (new, raised while deriving fixture 18; not covered by D72) Details of the retry that D72 leaves open: (a) a NEW decision whose execution open coincides with a pending retry (the fixture avoids it; the engine must raise until decided; candidate reading: the newer decision's target governs); (b) an asset that is still blocked at the retry (candidate reading: retried at every following open until filled); (c) the retry after an `unfilled` input override (C13) rather than a missing quote: the rule above covers it in words but fixture 18 uses a missing quote only; (d) a position that stays stale until the end of the sample.
+
+---
+
+## v1.4 amendment (D112): U5 same-day split and dividend resolved
+
+Status: **APPROVED** by controller decision D112 (recorded in `docs/decision_log.md` by the orchestrator; found on real data: a SimFin id with a 2-for-1 split AND a 1.00 dividend on 2024-06-18). This amendment APPENDS to the file; it does not rewrite the v1, v1.1, v1.2 or v1.3 text above. The engine change that implements it was verified against the frozen fixture `tests/fixtures/hand/wp3/19_same_day_split_and_dividend.yaml` (its expectation, `SCHEMA.md` section 10 there, and the independent oracle `verify_derivations.py` were authored first, under D112).
+
+### C29 Same-day split and dividend (U5, resolved)
+
+Verbatim resolution (controller, D112): **the split applies FIRST (share count x F, price / F) and the same-day dividend — which the vendor stores on the split-adjusted (post-split) basis (D45: "Dividend is rounded to cents after split adjustment"; D56: "dividends summed on the post-split basis") — is paid per POST-SPLIT share on the post-split count.**
+
+The exact processing, inside the C01 step-1 order (splits, then dividends):
+
+1. **Split first** (C09, unchanged): `shares_after = shares_before x F`; the valuation reference price becomes `V/F`, so `q x V` is unchanged and the split moves no equity. It applies to longs and shorts alike.
+2. **Dividend on the post-split count** (C07, with the entitlement read after step 1): the entitled count is the shares held at the previous close on the split-adjusted basis (fixture 19: 30 pre-split shares become 60, and the dividend is 60 x 1.00 = 60.00 for the long; -75 become -150, and the short pays -150 x 1.00 = -150.00). The per-share amount is the vendor's post-split amount, exactly as stored; it is never restated again by the engine.
+3. **Day total return on the adjusted basis**: `(P_end + D_post)/(P_pre/F) - 1`, identically `(F x P_end + F x D_post)/P_pre - 1` in pre-split units (`F x D_post` is the dividend per PRE-split share). D112's day-formula shorthand `(P_pre/F + D_post)/P_pre - 1` is read with the same denominator `(P_pre/F)` on both sides, as its own consistency requirement with the holding-period formula `(P_end + sum D)/P_start - 1` [G p.8] demands: dividing a post-split numerator by the pre-split price mixes bases and is not a return. Fixture 19 pins both bases of the same return; they agree identically.
+4. **Marks and ledger**: the event day marks against the split-adjusted prior mark (C09/C19 already state `V_prev` is split-adjusted), so the event-day `price_pnl` is measured from `V/F`; the C19 identity `dE = dividends - costs - borrow + price_pnl` holds unchanged. Fixture 19: equity 10112 -> 9962, `price_pnl` SEC_A = 60 x (51 - 52) = -60, dividends 60 - 150 = -90, residual 0.
+5. **Nothing else changes**: C10 (missing quotes, stale carry, `price_used` on the current split basis), C13 (fills), C19 (identity) and C20 (tolerance/format) are untouched. The event day may be a formation close with no execution; targets and the formation/execution boundary are unaffected (fixture 19: decision at the 2024-06-18 close, execution at the 2024-06-20 open).
+
+### What this replaces, and what still raises
+
+- The loader raise `U5_SPLIT_AND_DIVIDEND_SAME_DAY` is REPLACED by the semantics above; the code is removed from `engine/errors.py`. A run with a same-day split and dividend now produces events instead of being rejected.
+- The **other U5 limbs stay out of scope and keep raising explicitly**: pay-date-based dividends, withholding tax, stock, special and in-kind dividends, and spin-offs (`U5_DIVIDEND_VARIANT`, key-level rejections). Reverse splits, fractional split ratios and cash in lieu still raise `U9_REVERSE_OR_FRACTIONAL_SPLIT`. [G p.8] fixes only that a split changes the share count (not equity) and that a dividend is never added to an already dividend-adjusted series.
+- **Fixtures 01 to 18 are unaffected**: no expected value, event, label or golden hash of an existing fixture changes (the LEGACY-18 overall hash is unchanged). Fixtures 15-18 keep their v1.3 text untouched. Fixture 19 is the new frozen expectation of this resolution (U5 row of the list above is superseded for its first limb only).
+
+### v1.4 register
+
+| # | Rule | Convention | Fixtures | Decision |
+|---|------|-----------|----------|----------|
+| P32 | Same-day split and dividend: split first (shares x F, price / F), dividend per POST-SPLIT share on the post-split count at the vendor's post-split amount; day return on the adjusted basis; other U5/U9 limbs still raise | C29 (C01 step 1, C07, C09, C19) | 19 | D112 |

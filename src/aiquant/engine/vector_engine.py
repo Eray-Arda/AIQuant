@@ -434,6 +434,8 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
         cost_t = 0.0
 
         # 1. corporate actions: splits, dividends, terminal events (C01, C07, C09, C11, C12).
+        # Split first, then the dividend on the post-split count (U5 resolved by D112, fixture 19):
+        # the arrays make the order explicit -- shares and prices are restated before ``div_cf``.
         sh = sh * p.split_ratio[t]
         price = price / p.split_ratio[t]
         div_cf = float(np.sum(np.where(live, sh * p.dividend[t], 0.0)))

@@ -22,6 +22,12 @@ Order of assurance:
    in the exact engine (events, segment records, account continuity), in decimal34 and in the
    vector engine (legs, segment totals, labels, flat-exit status); 16a-16c are rejected at load
    with their codes before any event; 17 reproduces 09 (no segment key anywhere).
+9. U5 (controller decision D112, conventions v1.4): fixture 19 (a 2-for-1 split AND a 1.00
+   dividend on 2024-06-18) runs through both engines and decimal34; the two extra blocks of the
+   event-day close (`split_dividend_same_day_checks`, `holding_period_across_event_check`;
+   SCHEMA.md section 10) are recomputed from the inputs and the run by
+   ``test_u5_split_dividend_blocks_match_fixture``, so a same-day dividend on the pre-split count
+   or a dividend-before-split order fails the suite.
 
 The engines never read ``expected``; only this test does.
 """
@@ -81,6 +87,12 @@ DECIMAL34_TOLERANCE = Fraction(1, 10**20)
 
 #: Optional blocks of SCHEMA.md; verified by ``aiquant.engine.diagnostics``, not by key equality.
 DIAGNOSTIC_KEYS = frozenset(DIAGNOSTICS)
+#: SCHEMA.md section 10 (U5, D112): the extra expected-event blocks of fixture 19. Neither engine
+#: emits them; ``test_u5_split_dividend_blocks_match_fixture`` recomputes them from the inputs and
+#: the run, so they are excluded from the generic key-set walk like the diagnostic blocks.
+U5_BLOCK_KEYS = frozenset({"split_dividend_same_day_checks", "holding_period_across_event_check"})
+#: Expected keys the walker compares separately (or not at all): never an engine-emitted key.
+ANALYTIC_BLOCK_KEYS = DIAGNOSTIC_KEYS | U5_BLOCK_KEYS
 
 ZERO = Fraction(0)
 
@@ -123,7 +135,8 @@ def _manifest_guard() -> None:
 
 
 def test_manifest_intact() -> None:
-    assert len(_manifest_entries()) == 25  # 18 v1.1/v1.2 fixtures + 15, 15b, 16a-c, 17, 18
+    # 18 v1.1/v1.2 fixtures + 15, 15b, 16a-c, 17, 18 + 19 (U5, D112)
+    assert len(_manifest_entries()) == 26
     assert _manifest_problems() == []
 
 
@@ -188,7 +201,7 @@ def compare(
         if not isinstance(actual, Mapping):
             errors.append(f"{path}: expected a mapping, got {actual!r}")
             return
-        expected_keys = {k for k in expected if k not in DIAGNOSTIC_KEYS}
+        expected_keys = {k for k in expected if k not in ANALYTIC_BLOCK_KEYS}
         if expected_keys != set(actual):
             errors.append(
                 f"{path}: keys differ; missing {sorted(expected_keys - set(actual))}, "
@@ -522,10 +535,181 @@ def _strip_nodes(value: Any) -> Any:
     if _is_node(value):
         return Fraction(value["value"])
     if isinstance(value, Mapping):
-        return {k: _strip_nodes(v) for k, v in value.items() if k not in DIAGNOSTIC_KEYS}
+        return {k: _strip_nodes(v) for k, v in value.items() if k not in ANALYTIC_BLOCK_KEYS}
     if isinstance(value, Decimal):
         return Fraction(value)
     return value
+
+
+# --------------------------------------------------------------------------- U5 (D112, fixture 19)
+
+U5_FIXTURE = "19_same_day_split_and_dividend"
+
+
+def _u5_pairs(scenario: Scenario) -> list[tuple[str, str]]:
+    """(asset, date) pairs carrying BOTH a split and a dividend (the SCHEMA.md 10 trigger)."""
+    split_keys = {(s.asset, s.effective_date) for s in scenario.splits}
+    dividend_keys = {(d.asset, d.ex_date) for d in scenario.dividends}
+    return sorted(split_keys & dividend_keys)
+
+
+def _u5_owner(doc: Mapping[str, Any]) -> tuple[int, Mapping[str, Any]]:
+    """Index and block-owner close event of the fixture's two U5 expected blocks."""
+    owners = [(i, e) for i, e in enumerate(doc["expected"]["events"]) if set(e) >= U5_BLOCK_KEYS]
+    assert len(owners) == 1, f"needs exactly one event with both U5 blocks, found {len(owners)}"
+    return owners[0]
+
+
+def _u5_block_errors(
+    scenario: Scenario,
+    events: Sequence[Mapping[str, Any]],
+    doc: Mapping[str, Any],
+    numeric_tol: Fraction | None,
+) -> list[str]:
+    """Recompute fixture 19's SCHEMA.md-10 blocks from the inputs and the run (D112).
+
+    The engine-side checks are the point of the blocks: the split must be applied BEFORE the
+    dividend, and the dividend must pay per POST-SPLIT share (``shares_after`` of the run's split
+    event) on the post-split count. The declared blocks are then compared field by field.
+    """
+    errors: list[str] = []
+    tolerance = _tolerance(doc["expected"])
+    owner_index, owner = _u5_owner(doc)
+    dates = scenario.session_dates
+    quotes = {s.date: s.quotes for s in scenario.sessions}
+    ratios = {(s.asset, s.effective_date): s.ratio for s in scenario.splits}
+    amounts = {(d.asset, d.ex_date): d.amount_per_share for d in scenario.dividends}
+    owner_event = events[owner_index]
+    if owner_event["type"] != "close" or owner_event["session"] != owner["session"]:
+        errors.append(f"block owner is not the close of {owner['session']}")
+
+    def number(value: object) -> Fraction:
+        exact = _as_fraction(value)
+        assert exact is not None, f"expected a number, got {value!r}"
+        return exact
+
+    computed: list[dict[str, Any]] = []
+    for asset, day in _u5_pairs(scenario):
+        actions = [
+            e
+            for e in events
+            if e["type"] == "corporate_action" and e["session"] == day and e["asset"] == asset
+        ]
+        splits = [e for e in actions if e["subtype"] == "split"]
+        dividends = [e for e in actions if e["subtype"] == "dividend"]
+        if len(splits) != 1 or len(dividends) != 1:
+            errors.append(f"{asset} {day}: need exactly one split and one dividend event")
+            continue
+        split_event, dividend_event = splits[0], dividends[0]
+        if events.index(split_event) > events.index(dividend_event):
+            errors.append(f"{asset} {day}: the split must apply BEFORE the dividend (D112)")
+        i = dates.index(day)
+        p_pre = quotes[dates[i - 1]][asset].close
+        c_end = quotes[day][asset].close
+        assert p_pre is not None
+        assert c_end is not None
+        ratio, div = ratios[(asset, day)], amounts[(asset, day)]
+        adjusted_start = p_pre / ratio
+        post = number(split_event["shares_after"])  # the run's post-split count
+        if number(split_event["shares_before"]) * ratio != post:
+            errors.append(f"{asset} {day}: share count x F")
+        if number(split_event["valuation_price_after"]) != adjusted_start:
+            errors.append(f"{asset} {day}: the split reference price is prior close / F")
+        if number(dividend_event["entitled_shares"]) != post:
+            errors.append(f"{asset} {day}: the dividend pays on the POST-SPLIT count (D112)")
+        if number(dividend_event["cash_flow"]) != post * div:
+            errors.append(f"{asset} {day}: dividend cash is post-split count x D")
+        computed.append(
+            {
+                "asset": asset,
+                "ratio_new_shares_per_old": ratio,
+                "prior_close_pre_split": p_pre,
+                "prior_close_post_split": adjusted_start,
+                "ex_date_close_post_split": c_end,
+                "dividend_per_share_post_split": div,
+                "entitled_shares_post_split": post,
+                "dividend_cash": post * div,
+                "day_total_return_adjusted_basis": (c_end + div) / adjusted_start - 1,
+                "day_total_return_pre_split_units": (ratio * c_end + ratio * div) / p_pre - 1,
+                "formulas_agree": True,
+            }
+        )
+    compare(
+        owner["split_dividend_same_day_checks"],
+        computed,
+        "split_dividend_same_day_checks",
+        tolerance,
+        errors,
+        numeric_tol,
+    )
+
+    holding = owner["holding_period_across_event_check"]
+    start, end = holding["start_session"], holding["end_session"]
+    if start not in dates or end not in dates or dates.index(start) >= dates.index(end):
+        errors.append(f"the declared holding period {start}..{end} must be ordered listed sessions")
+    if end != owner["session"]:
+        errors.append("the holding period must end at its own close event")
+    if not isinstance(holding["note"], str) or not holding["note"]:
+        errors.append("the holding-period block needs a note")
+    returns: dict[str, Fraction] = {}
+    spans_a_split = False
+    for asset in holding["returns"]:
+        p0, p1 = quotes[start][asset].close, quotes[end][asset].close
+        assert p0 is not None
+        assert p1 is not None
+        factor = Fraction(1)
+        for (split_asset, day), ratio in ratios.items():
+            if split_asset == asset and start < day <= end:
+                factor *= ratio
+        dividend_sum = sum(
+            (
+                amount
+                for (dividend_asset, day), amount in amounts.items()
+                if dividend_asset == asset and start < day <= end
+            ),
+            ZERO,
+        )
+        returns[asset] = (p1 + dividend_sum) / (p0 / factor) - 1
+        spans_a_split = spans_a_split or factor != 1
+    if not spans_a_split:
+        errors.append("the declared holding period must span a split for the check to bind")
+    compare(
+        holding["returns"],
+        returns,
+        "holding_period_across_event_check.returns",
+        tolerance,
+        errors,
+        numeric_tol,
+    )
+    return errors
+
+
+@pytest.mark.parametrize("precision", ["exact", "decimal34"])
+def test_u5_split_dividend_blocks_match_fixture(precision: str) -> None:
+    """SCHEMA.md section 10 (U5, D112): fixture 19's blocks against the run in both precisions."""
+    path = FIXTURE_DIR / f"{U5_FIXTURE}.yaml"
+    scenario = load_scenario(path)
+    doc = load_yaml_exact(path)
+    if precision == "exact":
+        result: SimulationResult = simulate(scenario)
+        numeric_tol: Fraction | None = None
+    else:
+        result = simulate(scenario, precision="decimal34")
+        numeric_tol = DECIMAL34_TOLERANCE
+    errors = _u5_block_errors(scenario, result.events, doc, numeric_tol)
+    assert not errors, f"{U5_FIXTURE} [{precision}]: " + "\n".join(errors[:40])
+
+    # and the vector engine realises the same post-split counts and pays the same dividend cash
+    _owner_index, owner = _u5_owner(doc)
+    t = _session_row(scenario, owner["session"])
+    vec = run_vector(scenario, tolerance=FIXTURE_TOLERANCE)
+    dividend_cash = Fraction(0)
+    for block in owner["split_dividend_same_day_checks"]:
+        j = scenario.asset_ids.index(block["asset"])
+        entitled = Fraction(block["entitled_shares_post_split"]["value"])
+        assert math.isclose(vec.shares[t, j], float(entitled), abs_tol=_FLOAT_TOL), block["asset"]
+        dividend_cash += Fraction(block["dividend_cash"]["value"])
+    assert math.isclose(vec.dividends[t], float(dividend_cash), abs_tol=_FLOAT_TOL)
 
 
 # --------------------------------------------------------------------------- v1.3 segments
@@ -778,5 +962,6 @@ def test_fixture_set_is_the_expected_one() -> None:
         "16c_reject_flat_segment_carries_label",
         "17_regression_unsegmented_reuses_09",
         "18_segment_flat_exit_unfilled",
+        "19_same_day_split_and_dividend",
     ]
     assert np.float64 is not None  # numpy is a hard dependency of the vector engine
