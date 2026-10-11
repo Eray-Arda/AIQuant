@@ -154,6 +154,77 @@ def test_radical_decimal_matches_a_high_precision_product() -> None:
     assert value.squared == Fraction(4, 49) * 3
 
 
+def test_of_square_selects_the_path_by_documented_operand_size() -> None:
+    """D113(b)/D121: exact at fixture scale, a 60-digit Decimal root above it - by size, no clock.
+
+    The boundary is the documented constant ``_EXACT_FACTORISATION_MAX_BITS`` over
+    ``numerator x denominator`` (every fixture operand is far inside it; a real archive's daily
+    variance is hundreds of bits outside). The exact path keeps the surd (a squarefree remainder
+    stays under the root), the decimal path returns the rational canonical form.
+    """
+    from aiquant.crypto.ledger import radical as radical_module
+
+    threshold = radical_module._EXACT_FACTORISATION_MAX_BITS
+    assert threshold > 0
+    assert radical_module._DECIMAL_ROOT_PRECISION >= 34  # D53/D121's floor
+
+    # a smooth operand whose product sits exactly ON the threshold (bit_length == threshold): the
+    # exact decomposition runs and sqrt(2**(threshold-1)) = 2**((threshold-2)/2).sqrt(2)
+    inside = Fraction(2 ** (threshold - 1))
+    assert (inside.numerator * inside.denominator).bit_length() == threshold
+    exact = Radical.of_square(inside)
+    assert exact.radicand == 2
+    assert exact.coefficient == 2 ** ((threshold - 2) // 2)
+    assert exact.squared == inside
+
+    # one bit beyond it: the decimal path, and the value is the correctly-rounded 60-digit root
+    outside = Fraction(2**threshold * 3)
+    assert (outside.numerator * outside.denominator).bit_length() > threshold
+    value = Radical.of_square(outside)
+    assert value.is_rational
+    assert value.radicand == 1
+    assert value.coefficient == 0
+    with localcontext() as ctx:
+        ctx.prec = 2 * radical_module._DECIMAL_ROOT_PRECISION
+        reference = (Decimal(outside.numerator) / Decimal(outside.denominator)).sqrt()
+    resolved = Fraction(value.rational)
+    error = abs(resolved - Fraction(reference)) / Fraction(reference)
+    assert error < Fraction(1, 10) ** 40  # >= 40 digits of agreement: far beyond the D113(b) 12
+    # the same operand always takes the same path to the same value (no cache, no clock)
+    assert Radical.of_square(outside) == value
+    assert Radical.of_square(outside, negative=True) == -value
+
+
+def test_of_square_large_operand_completes_without_trial_division() -> None:
+    """A real-scale operand (a 900-bit product that has no small factors) never trial-divides.
+
+    The exact path would scan up to sqrt(product) ~ 2**450 divisors and never finish; the decimal
+    path returns in milliseconds. The value is published at the working precision, not exactly.
+    """
+    product = Fraction(2**900 + 1)  # no small factor: the exact scan would be infeasible
+    value = Radical.of_square(product)
+    assert value.is_rational
+    # sqrt(2**900 + 1) is 2**450 to within 1e-271, so a 60-digit root is 2**450 to 1e-59
+    half = Fraction(2**450)
+    assert abs(value.rational - half) / half < Fraction(1, 10**50)
+    assert value.squared != product  # a 60-digit root is a declared approximation, never "exact"
+
+
+def test_production_precision_records_the_radical_selection() -> None:
+    """The D113(b) production record states the selection; the fixture record stays exact-only."""
+    from aiquant.crypto.baselines.panels import TargetPrecision
+    from aiquant.crypto.ledger.radical import square_root_reading
+
+    reading = square_root_reading()
+    assert "96 bits" in reading
+    assert "60-significant-digit" in reading
+    assert "Fraction(Decimal" in reading
+    production_text = TargetPrecision.production().text
+    assert "12 significant decimal digits" in production_text
+    assert reading in production_text
+    assert "96 bits" not in TargetPrecision.exact().text
+
+
 # ------------------------------------------------------------------------------------ caps pipeline
 def test_apply_caps_order_and_excess(parameters: Any) -> None:
     """D102's order (instrument -> leg -> gross), excess to cash, no redistribution."""

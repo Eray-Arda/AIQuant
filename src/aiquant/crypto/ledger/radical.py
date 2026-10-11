@@ -18,9 +18,20 @@ the published decimal is a 25-significant-digit rendering of the true value (the
 convention),
 never the input of a later computation.
 
-The decomposition of ``sqrt(x)`` into ``c.sqrt(r)`` factors ``numerator x denominator`` by trial
-division; this layer is fixture- and book-scale (a handful of assets, a 30-return covariance), which
-is stated here rather than hidden.
+The decomposition of ``sqrt(x)`` into ``c.sqrt(r)`` factors ``numerator x denominator`` is a trial
+division, whose cost grows as the square root of the operand: a fixture-scale operand (a handful of
+assets, a 30-return covariance of small exact fractions) is decomposed exactly and fast, while a
+**real archive's** daily variance is a fraction whose numerator x denominator runs to hundreds of
+decimal digits (measured on the 2020-05 slice: 743..1,950 bits, i.e. a trial division of up to
+2**975 divisors) and cannot be factored at all. D113(b) puts the production path on declared
+engineering precision, so :meth:`Radical.of_square` selects, deterministic and by operand size
+(:data:`_EXACT_FACTORISATION_MAX_BITS`): at or below the threshold the exact algebra of the fixtures
+runs unchanged (every fixture value stays bit-identical), above it the square root is evaluated by
+``Decimal.sqrt`` at :data:`_DECIMAL_ROOT_PRECISION` significant decimal digits and converted with
+D53's ``Fraction(Decimal(...))`` convention (D121's irrational-gross precedent) - the algebra stays
+closed in rationals and the D113(b) 12-significant-digit target keeps a 48-digit margin over the
+rounding error. The run records which path the module applies
+(:func:`square_root_reading`).
 """
 
 from __future__ import annotations
@@ -37,6 +48,7 @@ from aiquant.runs.numbers import SQRT_SIGNIFICANT_DIGITS, decimal_text
 __all__ = [
     "Radical",
     "Weight",
+    "square_root_reading",
     "weight_abs",
     "weight_abs_sum",
     "weight_compare",
@@ -52,6 +64,35 @@ __all__ = [
 #: Working precision of the decimal rendering (well above the 25 reported digits; the convention of
 #: `aiquant.runs.numbers`).
 _WORKING_PRECISION: Final = 80
+
+#: The largest ``square.numerator * square.denominator`` (in bits) whose square root
+#: :meth:`Radical.of_square` decomposes **exactly** by trial division: the fixture-scale contract.
+#: Every operand the hand fixtures and their oracles exercise is well below it (the measured maximum
+#: over the crypto suite's 4,173 decompositions is 72 bits), while a real archive's daily variance
+#: is three orders of magnitude above it (the 2020-05 slice: 743..1,950 bits, the smallest operand
+#: measured at full-real scale), so the exact path is the fixture path and the decimal path is the
+#: real-data path, decided by size and never by a clock.
+_EXACT_FACTORISATION_MAX_BITS: Final = 96
+
+#: Working precision of the decimal square root taken above the threshold (D53's
+#: ``Fraction(Decimal(...))`` conversion; D121's 34-digit irrational-gross precedent widened to 60
+#: so the D113(b) 12-significant-digit production target keeps a 48-digit margin over the rounding
+#: error, and the 25-digit published renderings keep 35).
+_DECIMAL_ROOT_PRECISION: Final = 60
+
+
+def square_root_reading() -> str:
+    """The square-root selection this module applies, for the run's precision records ([G p.16]).
+
+    One line: the exact fixture-scale path (operand within :data:`_EXACT_FACTORISATION_MAX_BITS`
+    bits) and the declared-precision path above it, with the working precision named.
+    """
+    return (
+        "square roots: exact factorisation while numerator x denominator is at most "
+        f"{_EXACT_FACTORISATION_MAX_BITS} bits (the fixture scale), else a "
+        f"{_DECIMAL_ROOT_PRECISION}-significant-digit Decimal square root converted with "
+        "Fraction(Decimal(...)) (the D121 precedent)"
+    )
 
 
 @dataclass(frozen=True, eq=False)
@@ -99,6 +140,14 @@ class Radical:
     def of_square(cls, square: Fraction, *, negative: bool = False) -> Radical:
         """The canonical surd whose square is ``square`` (``sqrt(square)``, no rational term).
 
+        The operand's ``numerator x denominator`` decides the path: within
+        :data:`_EXACT_FACTORISATION_MAX_BITS` bits (the fixture scale) the factorization is exact,
+        so every fixture value stays bit-identical; above it the root is evaluated at
+        :data:`_DECIMAL_ROOT_PRECISION` significant decimal digits and returned in the rational
+        canonical form (``radicand == 1``), the D113(b) production reading - the algebra stays
+        closed instead of trial-dividing a real variance's hundreds-of-digits product forever.
+        ``negative`` negates the root either way.
+
         Raises:
             InputError: a negative ``square`` or a non-``Fraction`` input.
         """
@@ -108,12 +157,30 @@ class Radical:
             raise InputError("a square root needs a non-negative square")
         if square == 0:
             return cls(Fraction(0))
+        product = square.numerator * square.denominator
+        if product.bit_length() > _EXACT_FACTORISATION_MAX_BITS:
+            return cls(Fraction(0), Fraction(1), cls._decimal_root(square, negative=negative))
         # sqrt(a/b) = sqrt(a.b)/b: factor a.b once, then move the square part out of the root.
-        root, remainder = _square_parts(square.numerator * square.denominator)
+        root, remainder = _square_parts(product)
         coefficient = Fraction(-root if negative else root, square.denominator)
         if remainder == 1:
             return cls(Fraction(0), Fraction(1), coefficient)
         return cls(coefficient, Fraction(remainder))
+
+    @staticmethod
+    def _decimal_root(square: Fraction, *, negative: bool) -> Fraction:
+        """``sqrt(square)`` at :data:`_DECIMAL_ROOT_PRECISION` digits, as an exact fraction (D53).
+
+        ``Decimal.sqrt`` is correctly rounded at the context precision, so the relative error is
+        below ``10**(1 - _DECIMAL_ROOT_PRECISION)``; ``Fraction(Decimal(...))`` keeps that decimal
+        exactly (D53's house conversion, D121's irrational-gross precedent). No clock, no float,
+        no cache: the same operand always takes the same path to the same value.
+        """
+        with localcontext() as ctx:
+            ctx.prec = _DECIMAL_ROOT_PRECISION
+            root = (Decimal(square.numerator) / Decimal(square.denominator)).sqrt()
+        value = Fraction(root)
+        return -value if negative else value
 
     @classmethod
     def from_fraction(cls, value: Fraction) -> Radical:
