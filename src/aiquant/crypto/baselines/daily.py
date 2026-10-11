@@ -65,6 +65,9 @@ class DailyBaselineRecord:
     turnover: Fraction
     contributions: Mapping[str, Fraction] = field(default_factory=lambda: MappingProxyType({}))
     signed_exposure: Mapping[str, Fraction] = field(default_factory=lambda: MappingProxyType({}))
+    #: The instruments this decision skipped with their [G p.7] reason code (PD22): the report's
+    #: ``missing_data_decisions`` rows, so a skip names the instrument and never a bare day.
+    skipped: tuple[tuple[str, str], ...] = ()
     note: str = ""
 
     def as_mapping(self) -> Mapping[str, object]:
@@ -82,6 +85,9 @@ class DailyBaselineRecord:
                 "gross_exposure": str(self.gross_exposure),
                 "net_exposure": str(self.net_exposure),
                 "turnover": str(self.turnover),
+                "skipped": [
+                    {"instrument_id": name, "reason_code": code} for name, code in self.skipped
+                ],
                 "note": self.note,
             }
         )
@@ -180,9 +186,13 @@ def run_trend(inputs: BaselineInputs, days: Sequence[date]) -> tuple[DailyBaseli
             equity=equity,
         )
         note = ""
+        skipped: tuple[tuple[str, str], ...] = ()
         try:
             book = trend_module.trend_book(inputs, day)
             targets = _weights_as_fractions(book.final_weights, parameters)
+            skipped = tuple(
+                (signal.instrument_id, _reason_code(signal.skip_reason)) for signal in book.skipped
+            )
         except InputError as error:
             targets = weights
             note = f"no new book at this decision ({error})"
@@ -210,12 +220,29 @@ def run_trend(inputs: BaselineInputs, days: Sequence[date]) -> tuple[DailyBaseli
                 turnover=turnover.turnover,
                 contributions=MappingProxyType(contributions),
                 signed_exposure=MappingProxyType(dict(targets)),
+                skipped=skipped,
                 note=note,
             )
         )
         equity = equity_end
         weights = targets
     return tuple(out)
+
+
+def _reason_code(text: str | None) -> str:
+    """The [G p.7] code a skip's reason names, defaulting to ``unknown`` (never a silent zero)."""
+    if text:
+        for code in (
+            "pre_listing",
+            "no_trade",
+            "outage",
+            "late_publication",
+            "schema_error",
+            "terminated",
+        ):
+            if code in text:
+                return code
+    return "unknown"
 
 
 def run_xsmom(inputs: BaselineInputs, days: Sequence[date]) -> tuple[DailyBaselineRecord, ...]:
@@ -272,6 +299,10 @@ def run_xsmom(inputs: BaselineInputs, days: Sequence[date]) -> tuple[DailyBaseli
                 turnover=breakdown.turnover,
                 contributions=MappingProxyType(contributions),
                 signed_exposure=MappingProxyType(dict(targets)),
+                skipped=tuple(
+                    (instrument_id, _reason_code(reason))
+                    for instrument_id, reason in decision.ranking.skipped
+                ),
                 note=note,
             )
         )

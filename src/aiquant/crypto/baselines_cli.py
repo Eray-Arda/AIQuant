@@ -158,7 +158,17 @@ def _run_fixture(
     book = trend_module.trend_book(inputs, trend_day)
     execution = trend_module.trend_execution(inputs, book)
     account = trend_module.trend_account(inputs, execution, days=FIXTURE_TREND_DAYS)
-    sources: list[BaselineSource] = [trend_source(inputs, execution, account)]
+    trend_missing = tuple(
+        MissingDecision(
+            day=trend_day,
+            instrument_id=signal.instrument_id,
+            reason_code=_reason(signal.skip_reason or ""),
+        )
+        for signal in book.skipped
+    )
+    sources: list[BaselineSource] = [
+        trend_source(inputs, execution, account, missing_data=trend_missing)
+    ]
     hashes: dict[str, str] = {
         "trend": events_hash(
             [
@@ -171,7 +181,16 @@ def _run_fixture(
     if len(days) > 1:
         xsmom_decisions = [xsmom_module.xsmom_decision(inputs, day) for day in days[1:]]
         xsmom_account = xsmom_module.xsmom_account(inputs, xsmom_decisions)
-        sources.append(xsmom_source(inputs, xsmom_account))
+        xsmom_missing = tuple(
+            MissingDecision(
+                day=decision.decision_day,
+                instrument_id=instrument_id,
+                reason_code=_reason(reason),
+            )
+            for decision in xsmom_decisions
+            for instrument_id, reason in decision.ranking.skipped
+        )
+        sources.append(xsmom_source(inputs, xsmom_account, missing_data=xsmom_missing))
         hashes["xsmom"] = events_hash(
             [dict(decision.legs.as_mapping()) for decision in xsmom_decisions]
             + [dict(xsmom_account.as_mapping())]
@@ -364,14 +383,22 @@ def _denominators(parameters: BaselineParameters) -> Mapping[str, tuple[Fraction
 def _missing_data(
     records: Sequence[daily_module.DailyBaselineRecord],
 ) -> tuple[MissingDecision, ...]:
-    """The [G p.16] missing-data decisions of a series (a skipped day carries its reason)."""
+    """The [G p.16] missing-data decisions of a series, per instrument where one is known.
+
+    A PD22 skip names its instrument and its [G p.7] code; a decision-level note (no book, a
+    suspended rebalance) is recorded with an empty instrument id and its own code, so a missing
+    value is never a silent zero.
+    """
     out: list[MissingDecision] = []
     for record in records:
-        if record.note:
-            decision = MissingDecision(
-                day=record.day, instrument_id="", reason_code=_reason(record.note)
+        for instrument_id, code in record.skipped:
+            out.append(
+                MissingDecision(day=record.day, instrument_id=instrument_id, reason_code=code)
             )
-            out.append(decision)
+        if record.note:
+            out.append(
+                MissingDecision(day=record.day, instrument_id="", reason_code=_reason(record.note))
+            )
     return tuple(out)
 
 

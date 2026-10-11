@@ -733,6 +733,7 @@ def trend_source(
     execution: TrendExecution,
     account: TrendAccount,
     *,
+    missing_data: Sequence[MissingDecision] = (),
     name: str = "trend",
 ) -> BaselineSource:
     """The trend baseline's report source from its execution and account ([G p.16], [G p.20]).
@@ -800,6 +801,7 @@ def trend_source(
         cost_scenarios=account.cost_scenarios,
         contributions=MappingProxyType(contributions),
         signed_exposure=MappingProxyType(signed_exposure),
+        missing_data=tuple(missing_data),
     )
 
 
