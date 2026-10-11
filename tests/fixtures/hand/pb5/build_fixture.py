@@ -8,7 +8,8 @@ venue return benchmark + the baseline report, [G p.16]).  Every expected value i
 HAND-STYLE ARITHMETIC (exact Fractions; irrational roots kept symbolic with exact radicands) from [G] =
 docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf pages 15, 16 and 19 read in full
 (plus pp.8, 13, 14, 17, 20, 34), docs/plan_phase0b.md (frozen, D82) PB5 + PD5, PD11, PD16, PD18, PD19,
-PD20, PD21, PD22, PD23, PD27, PD29, docs/decision_log.md D82-D88, D98, D99, D102, D105 and
+PD20, PD21, PD22, PD23, PD27, PD29, docs/decision_log.md D82-D88, D98, D99, D102, D105 (plus the
+controller's D119 re-adoption of PB3's R-5 carry-leg cost reserve, recorded in SCHEMA.md section 7) and
 specs/crypto_spec.yaml (FROZEN_v1, D105) BEFORE any PB5 production code exists ([G p.8]).  No file
 under src/ was read; no project code is imported.  Fictional instruments, synthetic prices, REAL UTC
 calendar (24/7).  PB5's fixtures cover the BASELINE RULES and TARGET CONSTRUCTION on top of PB3
@@ -1424,9 +1425,15 @@ def write_file03():
     excl = (CD1, 0)
     incl_excl = btc_primary[CD1] + funding_rate("BTCUSDT", *excl)
     alt_left = btc_primary[CD1] - funding_rate("BTCUSDT", *left)
-    # the open: the matched pair at the CD1 fill instant (the 01:00 open of day 112)
-    q = lot_round_down(min(F(1, 2) * STARTING_EQUITY / price_of("BTCUSDT", CD1),
-                           F(1, 2) * STARTING_EQUITY / price_of("BTCUSDT_SPOT", CD1)), LOT_STEP)
+    # the open: the matched pair at the CD1 fill instant (the 01:00 open of day 112).
+    # R-5 (PB3's accepted carry-leg sizing, re-adopted by the controller's D119): each leg is sized
+    # from 0.5E/(1+c) with c = the PD10 per-side cost rate of the scenario (1x: 10 bp = 0.001),
+    # lot-rounded toward zero and matched at the smaller quantity -- the cost reserve makes each
+    # leg's 0.5E budget cover its own per-side fee.
+    leg_budget = F(1, 2) * STARTING_EQUITY / (1 + COST_RATE)
+    q_want = min(leg_budget / price_of("BTCUSDT", CD1),
+                 leg_budget / price_of("BTCUSDT_SPOT", CD1))
+    q = lot_round_down(q_want, LOT_STEP)
     spot_px, perp_px = price_of("BTCUSDT_SPOT", CD1), price_of("BTCUSDT", CD1)
     spot_notional, perp_notional = q * spot_px, q * perp_px
     committed_deployed = spot_notional + F(13, 10) * perp_notional
@@ -1443,7 +1450,7 @@ def write_file03():
         funding_flows.append(dict(instant=iso(hour_open_ms(d, h)), rate=n_num(r, "realized rate (funding.csv)"),
                                   settlement_mark_d98=n_num(m98, "D98: the open of the hourly mark bar at the settlement hour"),
                                   settlement_mark_d86=n_num(m86, "the superseded D86 close-of-previous-bar reading, published as a labelled alternative"),
-                                  cash_flow_d98=n_num(flow, "[G p.17] cash flow = -q*M*f on the position actually held (q = -0.978 the short leg; positive = received)"),
+                                  cash_flow_d98=n_num(flow, f"[G p.17] cash flow = -q*M*f on the position actually held (q = {frac_str(-q)} the short leg; positive = received)"),
                                   cash_flow_d86=n_num(alt_flow, "the same flow under the D86 mark"),
                                   difference=n_num(flow - alt_flow, "the mark-convention difference (PB3's class-(ii) fixture owns the rule)")))
     spot_pnl = q * (exit_spot - spot_px)
@@ -1455,12 +1462,15 @@ def write_file03():
         schema_version=1, fixture="pb5/03_carry_condition",
         purpose=("[G p.16] Baseline 3: the trailing seven-day realized funding sum as an ENTRY CONDITION "
                  "(PD19: the 168 completed hours ending at the decision instant, settlements strictly before it), "
-                 "the matched long-spot/short-perpetual pair (PD16 v2 committed capital; D99 matched quantity), "
+                 "the matched long-spot/short-perpetual pair (PD16 v2 committed capital; the D99 matched quantity "
+                 "under PB3's R-5 cost reserve, re-adopted by D119), "
                  "one close when the condition turns negative, and the funding payments of the held window under "
                  "the D98 settlement mark.  The ledger booking itself is PB3's (05_carry.yaml)"),
         guide_refs=["G p.3", "G p.13", "G p.16", "G p.17", "G p.19"],
         plan_refs=["docs/plan_phase0b.md PB5, PD16, PD19, PD20, PD21", "D84 (PD16 v2)", "D98 (the settlement mark)",
-                   "D99 (the matched quantity and the sizing reference price)", "tests/fixtures/hand/pb3/05_carry.yaml"],
+                   "D99 (the matched quantity and the sizing reference price)",
+                   "D119 (the R-5 cost reserve re-adopted for the carry sizing; SCHEMA.md section 7)",
+                   "tests/fixtures/hand/pb3/05_carry.yaml"],
         condition=dict(
             rule="[G p.16]: open the two-leg only when the trailing seven-day realized funding sum is positive, using only settlements already observed; the condition forecasts nothing",
             window_hours=168,
@@ -1503,20 +1513,22 @@ def write_file03():
         open_and_close=dict(
             entry_instant=iso(hour_open_ms(CD1, FILL_HOUR)),
             size_rule=("PD16 v2/D84: each leg 0.5E of the starting equity, the derivative collateral 0.65E (1.3 x the short leg) held "
-                       "separately and never netted; D99 (E-2): the traded quantity is the lot-rounded-down min(0.5E/spot_ref, 0.5E/perp_ref) "
-                       "held on BOTH legs, the unallocated remainder in cash, and the committed capital is the deployed q*spot_ref + 1.3*q*perp_ref"),
+                       "separately and never netted; D99 (E-2) with PB3's R-5 cost reserve (re-adopted by D119): each leg's budget is "
+                       "0.5E/(1+c) with c = the PD10 per-side cost rate of the scenario (1x: 10 bp = 0.001), lot-rounded toward zero to "
+                       "the lot step and MATCHED at the smaller quantity, so a leg's filled notional plus its own per-side fee fits its "
+                       "0.5E budget; the unallocated remainder stays cash, and the committed capital is the deployed q*spot_ref + 1.3*q*perp_ref"),
             sizing_reference_price="the PD20 fill-bar open (the price at which the order executes), D99 (E-4)",
-            matched_qty=n_num(q, "min(50,000/spot_open, 50,000/perp_open) rounded toward zero to the lot step 0.001 (D99 E-2)"),
+            matched_qty=n_num(q, f"R-5/D119: floor toward zero to the lot step 0.001 (PD9) of min((0.5E/(1+c))/spot_open, (0.5E/(1+c))/perp_open), c = {frac_str(COST_RATE)}; the unrounded target is {frac_str(q_want)} = {decimal_display(q_want)[0]}, and one lot more ({decimal_display(q + LOT_STEP)[0]} = {frac_str(q + LOT_STEP)}) would need {frac_str((q + LOT_STEP) * price_of('BTCUSDT', CD1))} > the reserved budget {frac_str(leg_budget)} = {decimal_display(leg_budget)[0]}"),
             spot_fill_price=n_num(spot_px, "the 01:00 open of the BTC spot series on day 112"),
             perp_fill_price=n_num(perp_px, "the 01:00 open of the BTC perp series on day 112 (the mark steps only at 08:00, D98/R-6)"),
-            spot_notional=n_num(spot_notional, "q * spot open"),
-            perp_notional=n_num(perp_notional, "q * perp open"),
-            collateral_reserved=n_num(F(13, 10) * perp_notional, "1.3 x the perp short notional, held separately and never netted (PD16 v2/D84)"),
-            committed_capital_deployed=n_num(committed_deployed, "D99: q*spot_ref + 1.3*q*perp_ref (the DEPLOYED figure)"),
+            spot_notional=n_num(spot_notional, f"q * spot open = {frac_str(q)} * {frac_str(spot_px)}"),
+            perp_notional=n_num(perp_notional, f"q * perp open = {frac_str(q)} * {frac_str(perp_px)}"),
+            collateral_reserved=n_num(F(13, 10) * perp_notional, f"1.3 x the perp short notional = {frac_str(F(13, 10))} * {frac_str(perp_notional)}, held separately and never netted (PD16 v2/D84)"),
+            committed_capital_deployed=n_num(committed_deployed, f"D99: q*spot_ref + 1.3*q*perp_ref = {frac_str(spot_notional)} + {frac_str(F(13, 10) * perp_notional)} (the DEPLOYED figure)"),
             committed_capital_pd16=n_num(F(115, 100) * STARTING_EQUITY, "PD16 v2/D84: 0.5E + 0.65E = 1.15E = 115,000 (the design figure)"),
             committed_capital_difference=n_num(committed_deployed - F(115, 100) * STARTING_EQUITY,
-                                               "the deployed figure differs from 1.15E by the unallocated lot remainder; the return denominator is an ESCALATION (SCHEMA.md E-PB5-4): PD16 v2 fixes 1.15E, the PB3 fixture (D99 E-2) reports the deployed figure"),
-            cash_left=n_num(STARTING_EQUITY - spot_notional - F(13, 10) * perp_notional, "the unallocated remainder stays cash (no borrowed capital)"),
+                                               f"deployed - 1.15E = {frac_str(committed_deployed)} - {frac_str(F(115, 100) * STARTING_EQUITY)}; the return denominator is an ESCALATION (SCHEMA.md E-PB5-4): PD16 v2 fixes 1.15E, the PB3 fixture (D99 E-2) reports the deployed figure"),
+            cash_left=n_num(STARTING_EQUITY - spot_notional - F(13, 10) * perp_notional, f"E - spot_notional - 1.3*perp_notional = {frac_str(STARTING_EQUITY)} - {frac_str(committed_deployed)}; the unallocated remainder stays cash (no borrowed capital)"),
             entry_costs=n_num(cost_entry, f"10 bp per side of EACH leg's entry notional = {frac_str(COST_RATE)} * {frac_str(spot_notional + perp_notional)} ([G p.16] charge both execution legs; PD10)"),
             exit_instant=iso(hour_open_ms(CD2, FILL_HOUR)),
             exit_spot_price=n_num(exit_spot, "the 01:00 open of the BTC spot series on day 113"),
@@ -1529,15 +1541,16 @@ def write_file03():
                   "-q*M*f with q negative, so a positive rate is RECEIVED and a negative rate is PAID; the sum is referenced to PB3's "
                   "carry law, not re-derived beyond these numbers"),
             payments=funding_flows,
-            total_funding=n_num(total_funding, "sum of the three settlement flows (net received)"),
+            total_funding=n_num(total_funding, "sum of the three settlement flows (net received) = " +
+                               " + ".join(r["cash_flow_d98"]["fraction"] for r in funding_flows)),
         ),
         ledger_flows=dict(
-            spot_leg_price_pnl=n_num(spot_pnl, "long spot: q*(exit - entry) (the spot convention: cash pays the notional, PB3 R-1)"),
-            perp_leg_price_pnl=n_num(perp_pnl, "short perp: (-q)*(exit - entry)"),
+            spot_leg_price_pnl=n_num(spot_pnl, f"long spot: q*(exit - entry) = {frac_str(q)} * ({frac_str(exit_spot)} - {frac_str(spot_px)}) (the spot convention: cash pays the notional, PB3 R-1)"),
+            perp_leg_price_pnl=n_num(perp_pnl, f"short perp: (-q)*(exit - entry) = {frac_str(-q)} * ({frac_str(exit_perp)} - {frac_str(perp_px)})"),
             basis_change=n_num((exit_perp - exit_spot) - (perp_px - spot_px), "the basis moved from 0.00 at entry to (perp - spot) at exit; [G p.16] basis changes flow through the ledger"),
             funding=n_num(total_funding, "the funding of the held window (above)"),
             costs=n_num(cost_entry + cost_exit, f"entry + exit execution costs = {frac_str(cost_entry)} + {frac_str(cost_exit)}"),
-            net_to_equity=n_num(net, "spot price P&L + perp price P&L + funding - costs: [G p.16]'s research framing is financing and limits to arbitrage, NOT a constant yield, and this world's basis move makes the pair lose money"),
+            net_to_equity=n_num(net, f"spot price P&L + perp price P&L + funding - costs = {frac_str(spot_pnl)} + {frac_str(perp_pnl)} + {frac_str(total_funding)} - {frac_str(cost_entry)} - {frac_str(cost_exit)}: [G p.16]'s research framing is financing and limits to arbitrage, NOT a constant yield, and this world's basis move makes the pair lose money"),
             research_framing_note=("[G p.16]: cash-and-carry is not a guaranteed funding yield ([G p.3]); the fixture reports the actual funding events and the capital committed to both legs"),
         ),
     )
@@ -1813,7 +1826,7 @@ def write_file05():
             dict(id="E-PB5-4", title="the carry return denominator: 1.15E (PD16 v2) vs the deployed capital (D99 E-2)",
                  text=("PD16 v2/D84 fixes the committed capital at 1.15E and requires the carry's returns/Sharpe/drawdown/turnover "
                        "on it, identical across all four; the PB3 fixture's accepted reading (D99 E-2) reports the DEPLOYED capital "
-                       "q*spot_ref + 1.3*q*perp_ref, which is smaller by the unallocated lot remainder (here 114,999.54 vs 115,000.00). "
+                       "q*spot_ref + 1.3*q*perp_ref, which is smaller (here 114,829.15 vs 115,000.00). "
                        "This fixture publishes both and does not choose; the report must state one denominator and keep it consistent")),
             dict(id="E-PB5-5", title="'cumulative return': compounded product or arithmetic sum",
                  text=("[G p.16] says 'cumulative return' without a formula.  This world is designed so both readings give the same "

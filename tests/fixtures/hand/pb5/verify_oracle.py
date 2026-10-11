@@ -733,13 +733,26 @@ def check_carry():
     eq_node(bp["right_edge_settlement"]["leakage_trap_sum"], full + at_instant["rate"], "03 leakage trap sum")
     check(full > 0 and full + at_instant["rate"] < 0, "03: the leakage trap must flip the CD1 sign")
     check(bp["right_edge_settlement"]["included"] is False, "03: the instant settlement must be excluded")
-    # the open, the close and the funding of the held window
+    # the open, the close and the funding of the held window.
+    # R-5 (re-adopted by the controller's D119; the fifth re-derivation of 2026-10-11): each leg is
+    # sized from 0.5E/(1+c) with c = PD10's per-side cost rate of the scenario, lot-rounded toward
+    # zero (PD9) and matched at the smaller quantity, so each leg's filled notional plus its own
+    # per-side fee fits its 0.5E budget.
     oc = F03["open_and_close"]
     spot_px, perp_px = close("BTCUSDT_SPOT", CD1), close("BTCUSDT", CD1)
-    q = min(F(1, 2) * STARTING_EQUITY / spot_px, F(1, 2) * STARTING_EQUITY / perp_px)
-    # the lot step, truncated: q > 0, so floor == toward zero (the PD9 convention; D99 E-2)
-    q = F(int((q / LOT).numerator // (q / LOT).denominator)) * LOT
+    budget = dfr(F(1, 2) * STARTING_EQUITY) / (1 + dfr(COST_RATE))
+    want = min(budget / dfr(spot_px), budget / dfr(perp_px))
+    q = F(int((want / dfr(LOT)).to_integral_value(rounding="ROUND_DOWN"))) * LOT   # PD9: toward zero
     eq_node(oc["matched_qty"], q, "03 matched quantity")
+    for sym, px in (("BTCUSDT_SPOT", spot_px), ("BTCUSDT", perp_px)):
+        check(q * px * (1 + COST_RATE) <= F(1, 2) * STARTING_EQUITY,
+              f"03 {sym}: the matched leg plus its own fee does not fit the 0.5E budget (R-5)")
+        check((q + LOT) * px * (1 + COST_RATE) > F(1, 2) * STARTING_EQUITY,
+              f"03 {sym}: one lot more would still fit the reserved budget (the floor is not the largest lot)")
+    want_unres = min(dfr(F(1, 2) * STARTING_EQUITY) / dfr(spot_px),
+                     dfr(F(1, 2) * STARTING_EQUITY) / dfr(perp_px))
+    q_unres = F(int((want_unres / dfr(LOT)).to_integral_value(rounding="ROUND_DOWN"))) * LOT
+    check(q_unres > q, "03: the cost reserve must move the matched quantity (it does not on this world)")
     eq_node(oc["spot_fill_price"], spot_px, "03 spot fill price")
     eq_node(oc["perp_fill_price"], perp_px, "03 perp fill price")
     eq_node(oc["spot_notional"], q * spot_px, "03 spot notional")

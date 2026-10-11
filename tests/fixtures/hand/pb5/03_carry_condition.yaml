@@ -11,8 +11,8 @@
 schema_version: 1
 fixture: pb5/03_carry_condition
 purpose: '[G p.16] Baseline 3: the trailing seven-day realized funding sum as an ENTRY CONDITION (PD19: the 168 completed hours ending at the decision instant, settlements strictly before it), the matched
-  long-spot/short-perpetual pair (PD16 v2 committed capital; D99 matched quantity), one close when the condition turns negative, and the funding payments of the held window under the D98 settlement mark.  The
-  ledger booking itself is PB3''s (05_carry.yaml)'
+  long-spot/short-perpetual pair (PD16 v2 committed capital; the D99 matched quantity under PB3''s R-5 cost reserve, re-adopted by D119), one close when the condition turns negative, and the funding payments
+  of the held window under the D98 settlement mark.  The ledger booking itself is PB3''s (05_carry.yaml)'
 guide_refs:
 - G p.3
 - G p.13
@@ -24,6 +24,7 @@ plan_refs:
 - D84 (PD16 v2)
 - D98 (the settlement mark)
 - D99 (the matched quantity and the sizing reference price)
+- D119 (the R-5 cost reserve re-adopted for the carry sizing; SCHEMA.md section 7)
 - tests/fixtures/hand/pb3/05_carry.yaml
 condition:
   rule: '[G p.16]: open the two-leg only when the trailing seven-day realized funding sum is positive, using only settlements already observed; the condition forecasts nothing'
@@ -270,26 +271,31 @@ condition:
       leakage trap above)
 open_and_close:
   entry_instant: '2026-08-21T01:00:00.000Z'
-  size_rule: 'PD16 v2/D84: each leg 0.5E of the starting equity, the derivative collateral 0.65E (1.3 x the short leg) held separately and never netted; D99 (E-2): the traded quantity is the lot-rounded-down
-    min(0.5E/spot_ref, 0.5E/perp_ref) held on BOTH legs, the unallocated remainder in cash, and the committed capital is the deployed q*spot_ref + 1.3*q*perp_ref'
+  size_rule: 'PD16 v2/D84: each leg 0.5E of the starting equity, the derivative collateral 0.65E (1.3 x the short leg) held separately and never netted; D99 (E-2) with PB3''s R-5 cost reserve (re-adopted
+    by D119): each leg''s budget is 0.5E/(1+c) with c = the PD10 per-side cost rate of the scenario (1x: 10 bp = 0.001), lot-rounded toward zero to the lot step and MATCHED at the smaller quantity, so a
+    leg''s filled notional plus its own per-side fee fits its 0.5E budget; the unallocated remainder stays cash, and the committed capital is the deployed q*spot_ref + 1.3*q*perp_ref'
   sizing_reference_price: the PD20 fill-bar open (the price at which the order executes), D99 (E-4)
-  matched_qty: {fraction: 151/125, decimal: '1.208', decimal_is_exact: true, derivation: 'min(50,000/spot_open, 50,000/perp_open) rounded toward zero to the lot step 0.001 (D99 E-2)'}
+  matched_qty: {fraction: 1207/1000, decimal: '1.207', decimal_is_exact: true, derivation: 'R-5/D119: floor toward zero to the lot step 0.001 (PD9) of min((0.5E/(1+c))/spot_open, (0.5E/(1+c))/perp_open),
+      c = 1/1000; the unrounded target is 3200000000000/2649909719457 = 1.20758831008617, and one lot more (1.208 = 151/125) would need 399736631007/8000000 > the reserved budget 50000000/1001 = 49950.0499500500'}
   spot_fill_price: {fraction: 2647262457/64000, decimal: '41363.475890625', decimal_is_exact: true, derivation: 'the 01:00 open of the BTC spot series on day 112'}
   perp_fill_price: {fraction: 2647262457/64000, decimal: '41363.475890625', decimal_is_exact: true, derivation: 'the 01:00 open of the BTC perp series on day 112 (the mark steps only at 08:00, D98/R-6)'}
-  spot_notional: {fraction: 399736631007/8000000, decimal: '49967.078875875', decimal_is_exact: true, derivation: q * spot open}
-  perp_notional: {fraction: 399736631007/8000000, decimal: '49967.078875875', decimal_is_exact: true, derivation: q * perp open}
-  collateral_reserved: {fraction: 5196576203091/80000000, decimal: '64957.2025386375', decimal_is_exact: true, derivation: '1.3 x the perp short notional, held separately and never netted (PD16 v2/D84)'}
-  committed_capital_deployed: {fraction: 9193942513161/80000000, decimal: '114924.2814145125', decimal_is_exact: true, derivation: 'D99: q*spot_ref + 1.3*q*perp_ref (the DEPLOYED figure)'}
+  spot_notional: {fraction: 3195245785599/64000000, decimal: '49925.715399984375', decimal_is_exact: true, derivation: q * spot open = 1207/1000 * 2647262457/64000}
+  perp_notional: {fraction: 3195245785599/64000000, decimal: '49925.715399984375', decimal_is_exact: true, derivation: q * perp open = 1207/1000 * 2647262457/64000}
+  collateral_reserved: {fraction: 41538195212787/640000000, decimal: '64903.4300199796875', decimal_is_exact: true, derivation: '1.3 x the perp short notional = 13/10 * 3195245785599/64000000, held separately
+      and never netted (PD16 v2/D84)'}
+  committed_capital_deployed: {fraction: 73490653068777/640000000, decimal: '114829.1454199640625', decimal_is_exact: true, derivation: 'D99: q*spot_ref + 1.3*q*perp_ref = 3195245785599/64000000 + 41538195212787/640000000
+      (the DEPLOYED figure)'}
   committed_capital_pd16: {fraction: '115000', decimal: '115000', decimal_is_exact: true, derivation: 'PD16 v2/D84: 0.5E + 0.65E = 1.15E = 115,000 (the design figure)'}
-  committed_capital_difference: {fraction: -6057486839/80000000, decimal: '-75.7185854875', decimal_is_exact: true, derivation: 'the deployed figure differs from 1.15E by the unallocated lot remainder;
-      the return denominator is an ESCALATION (SCHEMA.md E-PB5-4): PD16 v2 fixes 1.15E, the PB3 fixture (D99 E-2) reports the deployed figure'}
-  cash_left: {fraction: -1193942513161/80000000, decimal: '-14924.2814145125', decimal_is_exact: true, derivation: the unallocated remainder stays cash (no borrowed capital)}
-  entry_costs: {fraction: 399736631007/4000000000, decimal: '99.93415775175', decimal_is_exact: true, derivation: '10 bp per side of EACH leg''s entry notional = 1/1000 * 399736631007/4000000 ([G p.16]
-      charge both execution legs; PD10)'}
+  committed_capital_difference: {fraction: -109346931223/640000000, decimal: '-170.8545800359375', decimal_is_exact: true, derivation: 'deployed - 1.15E = 73490653068777/640000000 - 115000; the return denominator
+      is an ESCALATION (SCHEMA.md E-PB5-4): PD16 v2 fixes 1.15E, the PB3 fixture (D99 E-2) reports the deployed figure'}
+  cash_left: {fraction: -9490653068777/640000000, decimal: '-14829.1454199640625', decimal_is_exact: true, derivation: E - spot_notional - 1.3*perp_notional = 100000 - 73490653068777/640000000; the unallocated
+      remainder stays cash (no borrowed capital)}
+  entry_costs: {fraction: 3195245785599/32000000000, decimal: '99.85143079996875', decimal_is_exact: true, derivation: '10 bp per side of EACH leg''s entry notional = 1/1000 * 3195245785599/32000000 ([G
+      p.16] charge both execution legs; PD10)'}
   exit_instant: '2026-08-22T01:00:00.000Z'
   exit_spot_price: {fraction: 1326278490957/32000000, decimal: '41446.20284240625', decimal_is_exact: true, derivation: 'the 01:00 open of the BTC spot series on day 113'}
   exit_perp_price: {fraction: 133954127586657/3200000000, decimal: '41860.6648708303125', decimal_is_exact: true, derivation: 'the 01:00 open of the BTC perp series on day 113'}
-  exit_costs: {fraction: 40253878479035907/400000000000000, decimal: '100.6346961975897675', decimal_is_exact: true, derivation: 10 bp per side of each leg's exit notional = 1/1000 * 40253878479035907/400000000000}
+  exit_costs: {fraction: 321764445855604899/3200000000000000, decimal: '100.5513893298765309375', decimal_is_exact: true, derivation: 10 bp per side of each leg's exit notional = 1/1000 * 321764445855604899/3200000000000}
 funding_payments_of_the_held_window:
   holding_window:
   - '2026-08-21T01:00:00.000Z'
@@ -301,34 +307,38 @@ funding_payments_of_the_held_window:
     rate: {fraction: -1/5000, decimal: '-0.0002', decimal_is_exact: true, derivation: realized rate (funding.csv)}
     settlement_mark_d98: {fraction: 267373508157/6400000, decimal: '41777.11064953125', decimal_is_exact: true, derivation: 'D98: the open of the hourly mark bar at the settlement hour'}
     settlement_mark_d86: {fraction: 2647262457/64000, decimal: '41363.475890625', decimal_is_exact: true, derivation: 'the superseded D86 close-of-previous-bar reading, published as a labelled alternative'}
-    cash_flow_d98: {fraction: -40373399731707/4000000000000, decimal: '-10.09334993292675', decimal_is_exact: true, derivation: '[G p.17] cash flow = -q*M*f on the position actually held (q = -0.978 the
-        short leg; positive = received)'}
-    cash_flow_d86: {fraction: -399736631007/40000000000, decimal: '-9.993415775175', decimal_is_exact: true, derivation: the same flow under the D86 mark}
-    difference: {fraction: -399736631007/4000000000000, decimal: '-0.09993415775175', decimal_is_exact: true, derivation: the mark-convention difference (PB3's class-(ii) fixture owns the rule)}
+    cash_flow_d98: {fraction: -322719824345499/32000000000000, decimal: '-10.08499451079684375', decimal_is_exact: true, derivation: '[G p.17] cash flow = -q*M*f on the position actually held (q = -1207/1000
+        the short leg; positive = received)'}
+    cash_flow_d86: {fraction: -3195245785599/320000000000, decimal: '-9.985143079996875', decimal_is_exact: true, derivation: the same flow under the D86 mark}
+    difference: {fraction: -3195245785599/32000000000000, decimal: '-0.09985143079996875', decimal_is_exact: true, derivation: the mark-convention difference (PB3's class-(ii) fixture owns the rule)}
   - instant: '2026-08-21T16:00:00.000Z'
     rate: {fraction: -1/5000, decimal: '-0.0002', decimal_is_exact: true, derivation: realized rate (funding.csv)}
     settlement_mark_d98: {fraction: 267373508157/6400000, decimal: '41777.11064953125', decimal_is_exact: true, derivation: 'D98: the open of the hourly mark bar at the settlement hour'}
     settlement_mark_d86: {fraction: 267373508157/6400000, decimal: '41777.11064953125', decimal_is_exact: true, derivation: 'the superseded D86 close-of-previous-bar reading, published as a labelled alternative'}
-    cash_flow_d98: {fraction: -40373399731707/4000000000000, decimal: '-10.09334993292675', decimal_is_exact: true, derivation: '[G p.17] cash flow = -q*M*f on the position actually held (q = -0.978 the
-        short leg; positive = received)'}
-    cash_flow_d86: {fraction: -40373399731707/4000000000000, decimal: '-10.09334993292675', decimal_is_exact: true, derivation: the same flow under the D86 mark}
+    cash_flow_d98: {fraction: -322719824345499/32000000000000, decimal: '-10.08499451079684375', decimal_is_exact: true, derivation: '[G p.17] cash flow = -q*M*f on the position actually held (q = -1207/1000
+        the short leg; positive = received)'}
+    cash_flow_d86: {fraction: -322719824345499/32000000000000, decimal: '-10.08499451079684375', decimal_is_exact: true, derivation: the same flow under the D86 mark}
     difference: {fraction: '0', decimal: '0', decimal_is_exact: true, derivation: the mark-convention difference (PB3's class-(ii) fixture owns the rule)}
   - instant: '2026-08-22T00:00:00.000Z'
     rate: {fraction: -1/10000, decimal: '-0.0001', decimal_is_exact: true, derivation: realized rate (funding.csv)}
     settlement_mark_d98: {fraction: 133954127586657/3200000000, decimal: '41860.6648708303125', decimal_is_exact: true, derivation: 'D98: the open of the hourly mark bar at the settlement hour'}
     settlement_mark_d86: {fraction: 267373508157/6400000, decimal: '41777.11064953125', decimal_is_exact: true, derivation: 'the superseded D86 close-of-previous-bar reading, published as a labelled alternative'}
-    cash_flow_d98: {fraction: -20227073265585207/4000000000000000, decimal: '-5.05676831639630175', decimal_is_exact: true, derivation: '[G p.17] cash flow = -q*M*f on the position actually held (q = -0.978
-        the short leg; positive = received)'}
-    cash_flow_d86: {fraction: -40373399731707/8000000000000, decimal: '-5.046674966463375', decimal_is_exact: true, derivation: the same flow under the D86 mark}
-    difference: {fraction: -40373399731707/4000000000000000, decimal: '-0.01009334993292675', decimal_is_exact: true, derivation: the mark-convention difference (PB3's class-(ii) fixture owns the rule)}
-  total_funding: {fraction: -100973872728999207/4000000000000000, decimal: '-25.24346818224980175', decimal_is_exact: true, derivation: sum of the three settlement flows (net received)}
+    cash_flow_d98: {fraction: -161682631997094999/32000000000000000, decimal: '-5.05258224990921871875', decimal_is_exact: true, derivation: '[G p.17] cash flow = -q*M*f on the position actually held (q
+        = -1207/1000 the short leg; positive = received)'}
+    cash_flow_d86: {fraction: -322719824345499/64000000000000, decimal: '-5.042497255398421875', decimal_is_exact: true, derivation: the same flow under the D86 mark}
+    difference: {fraction: -322719824345499/32000000000000000, decimal: '-0.01008499451079684375', decimal_is_exact: true, derivation: the mark-convention difference (PB3's class-(ii) fixture owns the rule)}
+  total_funding: {fraction: -807122280688092999/32000000000000000, decimal: '-25.22257127150290621875', decimal_is_exact: true, derivation: sum of the three settlement flows (net received) = -322719824345499/32000000000000
+      + -322719824345499/32000000000000 + -161682631997094999/32000000000000000}
 ledger_flows:
-  spot_leg_price_pnl: {fraction: 399736631007/4000000000, decimal: '99.93415775175', decimal_is_exact: true, derivation: 'long spot: q*(exit - entry) (the spot convention: cash pays the notional, PB3 R-1)'}
-  perp_leg_price_pnl: {fraction: -240241715235207/400000000000, decimal: '-600.6042880880175', decimal_is_exact: true, derivation: 'short perp: (-q)*(exit - entry)'}
+  spot_leg_price_pnl: {fraction: 3195245785599/32000000000, decimal: '99.85143079996875', decimal_is_exact: true, derivation: 'long spot: q*(exit - entry) = 1207/1000 * (1326278490957/32000000 - 2647262457/64000)
+      (the spot convention: cash pays the notional, PB3 R-1)'}
+  perp_leg_price_pnl: {fraction: -1920342717144999/3200000000000, decimal: '-600.1070991078121875', decimal_is_exact: true, derivation: 'short perp: (-q)*(exit - entry) = -1207/1000 * (133954127586657/3200000000
+      - 2647262457/64000)'}
   basis_change: {fraction: 1326278490957/3200000000, decimal: '414.4620284240625', decimal_is_exact: true, derivation: 'the basis moved from 0.00 at entry to (perp - spot) at exit; [G p.16] basis changes
       flow through the ledger'}
-  funding: {fraction: -100973872728999207/4000000000000000, decimal: '-25.24346818224980175', decimal_is_exact: true, derivation: the funding of the held window (above)}
-  costs: {fraction: 80227541579735907/400000000000000, decimal: '200.5688539493397675', decimal_is_exact: true, derivation: entry + exit execution costs = 399736631007/4000000000 + 40253878479035907/400000000000000}
-  net_to_equity: {fraction: -2905929809871428277/4000000000000000, decimal: '-726.48245246785706925', decimal_is_exact: true, derivation: 'spot price P&L + perp price P&L + funding - costs: [G p.16]''s
-      research framing is financing and limits to arbitrage, NOT a constant yield, and this world''s basis move makes the pair lose money'}
+  funding: {fraction: -807122280688092999/32000000000000000, decimal: '-25.22257127150290621875', decimal_is_exact: true, derivation: the funding of the held window (above)}
+  costs: {fraction: 641289024415504899/3200000000000000, decimal: '200.4028201298452809375', decimal_is_exact: true, derivation: entry + exit execution costs = 3195245785599/32000000000 + 321764445855604899/3200000000000000}
+  net_to_equity: {fraction: -23228193910694131989/32000000000000000, decimal: '-725.88105970919162465625', decimal_is_exact: true, derivation: 'spot price P&L + perp price P&L + funding - costs = 3195245785599/32000000000
+      + -1920342717144999/3200000000000 + -807122280688092999/32000000000000000 - 3195245785599/32000000000 - 321764445855604899/3200000000000000: [G p.16]''s research framing is financing and limits to
+      arbitrage, NOT a constant yield, and this world''s basis move makes the pair lose money'}
   research_framing_note: '[G p.16]: cash-and-carry is not a guaranteed funding yield ([G p.3]); the fixture reports the actual funding events and the capital committed to both legs'
