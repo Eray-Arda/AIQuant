@@ -85,6 +85,11 @@ from aiquant.runs.provenance import code_commit, source_digest
 
 DEFAULT_SPEC_PATH = Path("specs/crypto_spec.yaml")
 DEFAULT_MEMBERSHIP_LOG = Path("data/reports/pb2/membership_log.jsonl.gz")
+#: The COMMITTED PB2 universe report (D110's two-tier metadata): the execution terms of an
+#: eligible-but-delisted instrument come from its own published row when the live snapshot lacks
+#: the symbol ([G p.14] forbids excluding a delisted contract retrospectively). Used only for the
+#: instruments the snapshot does not carry; consulted only when such an instrument is in the run.
+DEFAULT_UNIVERSE_REPORT = Path("reports/pb2/universe.json")
 DEFAULT_OUT_DIR = Path("reports/pb5")
 DEFAULT_DETAIL_DIR = Path("data/reports/pb5")
 DEFAULT_FREEZE_OUT = Path("reports/pb5/baseline_freeze.json")
@@ -799,6 +804,10 @@ class RealData:
     hourly_fill_bars_loaded: int
     mark_bars_loaded: int
     funding_rows_loaded: int
+    #: Which source supplied the execution terms of each tier (the run's header records it): the
+    #: live UM snapshot (current) and, for a delisted symbol, the committed PB2 universe report's
+    #: own published row with its sha256 (D110's archive-derived tier) - never an invented number.
+    terms_sources: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
 
 class _ParticipationWindow:
@@ -878,6 +887,7 @@ def load_real_inputs(
     exchange_info: Path | str,
     raw_root: Path | str,
     spot_exchange_info: Path | str | None = None,
+    universe_report: Path | str | None = None,
 ) -> RealData:
     """Build the real-data inputs and the PD27 medians from the PB1 archive and the PB2 universe.
 
@@ -895,6 +905,14 @@ def load_real_inputs(
     spot tape is not sourced **refuses** - the spot lot step and minimum notional are venue numbers
     and are never invented - and the carry is never silently omitted.
 
+    **Metadata tiers** (D110's two-tier model; R-1). The PB2 ledger RETAINS the delisted contracts
+    the live exchangeInfo no longer lists ([G p.14] forbids excluding them retrospectively), so an
+    eligible instrument the snapshot lacks takes its execution terms from the ledger's own
+    published row in the COMMITTED universe report (``universe_report``; the ``lot_step`` and
+    ``min_notional`` exactly as the report states them, with its sha256 recorded) - never a
+    substituted or invented venue number. An instrument in NEITHER source keeps no terms and is
+    recorded as unsourced; sizing it refuses with the typed metadata error.
+
     Raises:
         InputError: a needed manifest, snapshot or metadata row is missing, or a [G p.16] carry
             arm declared by the perpetual universe has no sourced spot leg.
@@ -909,8 +927,10 @@ def load_real_inputs(
     terms = _terms_from_exchange_info(exchange_info)
     if spot_exchange_info is not None:
         terms = list(terms) + _spot_terms_from_exchange_info(spot_exchange_info)
-    keep = {instrument_id for ids in eligibility.values() for instrument_id in ids} | set(
-        CARRY_ARMS
+    eligible_instruments = {instrument_id for ids in eligibility.values() for instrument_id in ids}
+    keep = eligible_instruments | set(CARRY_ARMS)
+    terms, terms_sources = _complete_terms_with_universe_report(
+        terms, needed=eligible_instruments, universe_report=universe_report
     )
     klines = _manifest_entries(klines_manifest, feeds=("um_klines",))
     spot_klines = _manifest_entries(klines_manifest, feeds=("spot_klines",))
@@ -1003,6 +1023,7 @@ def load_real_inputs(
         hourly_fill_bars_loaded=len(hourly),
         mark_bars_loaded=len(marks),
         funding_rows_loaded=len(funding),
+        terms_sources=terms_sources,
     )
 
 
@@ -1221,6 +1242,111 @@ def _spot_terms_from_exchange_info(path: Path | str) -> list[InstrumentTerms]:
     return out
 
 
+def _terms_from_universe_report(
+    path: Path | str, *, needed: set[str]
+) -> tuple[list[InstrumentTerms], list[dict[str, Any]]]:
+    """The archive-derived tier: the committed PB2 universe report's published instrument rows.
+
+    ``needed`` holds instrument ids (``binance_usdm:EOSUSDT``); the report's rows name symbols.
+    D110's two-tier metadata model RETAINS a delisted contract ([G p.14] forbids excluding it
+    retrospectively): the live exchangeInfo no longer lists it, so its ``lot_size``/``notional``
+    come from the ledger's own published row - the execution terms are exactly the numbers PB2
+    published for the universe the baselines are required to trade (R-1), never substituted or
+    invented. The companion list is the record of what was taken (symbol, ``metadata_source``,
+    ``derived_spec_defaults``, the family and the row's effective window) for the run's header.
+
+    Raises:
+        InputError: the file is not a PB2 universe report, or a needed row carries no published
+            ``lot_step``/``min_notional``.
+    """
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    rows = payload.get("instruments") if isinstance(payload, Mapping) else None
+    if not isinstance(rows, list):
+        raise InputError(f"{path}: not a PB2 universe report (no instruments list)")
+    out: list[InstrumentTerms] = []
+    taken: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise InputError(f"{path}: every instrument row must be a mapping")
+        symbol = row.get("symbol")
+        if not isinstance(symbol, str) or _instrument_id(symbol) not in needed:
+            continue
+        lot_step = row.get("lot_step")
+        min_notional = row.get("min_notional")
+        if lot_step is None or min_notional is None:
+            raise InputError(
+                f"{path}: {symbol} carries no published lot_step/min_notional; a venue number is "
+                "never invented"
+            )
+        out.append(
+            InstrumentTerms(
+                instrument_id=_instrument_id(symbol),
+                symbol=symbol,
+                lot_step=Fraction(str(lot_step)),
+                min_notional_usd=Fraction(str(min_notional)),
+                funding_interval_hours=None,
+            )
+        )
+        taken.append(
+            {
+                "instrument_id": _instrument_id(symbol),
+                "metadata_source": str(row.get("metadata_source")),
+                "derived_spec_defaults": bool(row.get("derived_spec_defaults")),
+                "contract_family": row.get("contract_family"),
+                "effective_from_utc": row.get("effective_from_utc"),
+                "effective_to_utc": row.get("effective_to_utc"),
+            }
+        )
+    return out, taken
+
+
+def _complete_terms_with_universe_report(
+    terms: Sequence[InstrumentTerms],
+    *,
+    needed: set[str],
+    universe_report: Path | str | None,
+) -> tuple[list[InstrumentTerms], Mapping[str, Any]]:
+    """Complete the execution terms with the committed universe report's archive-derived tier.
+
+    The live UM snapshot's rows are the current tier (PD8) and win wherever they exist. An
+    **eligible universe member** the snapshot lacks (a delisted contract the PB2 ledger retained,
+    D110) takes the report's own published row; a member in **neither** source keeps no terms - it
+    is recorded
+    as unsourced here and refused, typed, wherever the driver tries to size it. The [G p.16] carry
+    arms are deliberately outside this tier: they are not universe members, their metadata is the
+    pinned venue snapshots' and a missing arm refuses loudly
+    (:func:`_refuse_unsourced_arms`), never from the report. The returned record names each tier's
+    source (and the report's sha256), so the run's header shows where every execution number came
+    from.
+    """
+    sourced = {row.instrument_id for row in terms}
+    missing = sorted(needed - sourced)
+    report_path = Path(universe_report) if universe_report is not None else DEFAULT_UNIVERSE_REPORT
+    archive_derived: dict[str, Any] = {"tier": "archive_derived_report", "path": str(report_path)}
+    if missing and universe_report is not None and not report_path.is_file():
+        raise InputError(
+            f"{report_path}: the declared PB2 universe report is missing; {len(missing)} eligible "
+            "instruments have no metadata in the live exchangeInfo snapshot"
+        )
+    if missing and report_path.is_file():
+        derived, taken = _terms_from_universe_report(report_path, needed=set(missing))
+        terms = list(terms) + derived
+        archive_derived["sha256"] = _sha256_file(report_path)
+        archive_derived["instruments"] = taken
+    else:
+        # nothing needed the report (every kept instrument is in the live snapshot): not consulted
+        archive_derived["sha256"] = None
+        archive_derived["instruments"] = []
+    completed = {row.instrument_id for row in terms}
+    return list(terms), MappingProxyType(
+        {
+            "snapshot": {"tier": "current_exchange_info", "terms": len(sourced)},
+            "archive_derived": archive_derived,
+            "unsourced": sorted(needed - completed),
+        }
+    )
+
+
 def _spot_instrument_id(symbol: str) -> str:
     """The spot leg's instrument id ([G p.16]; the fixture/pb3 convention ``..._SPOT``)."""
     return f"binance_spot:{symbol}_SPOT"
@@ -1343,7 +1469,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--spec", type=Path, default=DEFAULT_SPEC_PATH)
     parser.add_argument("--fixture", default=None, help="'pb5' replays the pb5 fixture world")
     parser.add_argument("--fixture-dir", type=Path, default=DEFAULT_PB5_FIXTURE_DIR)
-    parser.add_argument("--universe-file", type=Path, default=None)
+    parser.add_argument(
+        "--universe-file",
+        type=Path,
+        default=None,
+        help=(
+            "the universe file: on the real path, the COMMITTED PB2 universe report whose "
+            "published rows supply an eligible-but-delisted instrument's execution terms when the "
+            "live exchangeInfo lacks the symbol (D110's two-tier model; default "
+            f"{DEFAULT_UNIVERSE_REPORT} when present); on the fixture path, the extra-eligibility "
+            "map (the existing meaning)"
+        ),
+    )
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     parser.add_argument("--detail-dir", type=Path, default=DEFAULT_DETAIL_DIR)
     parser.add_argument("--freeze", action="store_true")
@@ -1402,8 +1539,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             exchange_info=args.exchange_info,
             raw_root=args.raw_root,
             spot_exchange_info=args.spot_exchange_info,
+            universe_report=args.universe_file,
         )
         data_snapshots: dict[str, Any] = {
+            # which source supplied each metadata tier (D110: the live snapshot, or the committed
+            # PB2 universe report's own published row for a delisted symbol, with its sha256)
+            "terms_tiers": dict(real.terms_sources),
             # the streaming loader's own bound: the row counts it materialised (a regression to a
             # materialising reader shows up here and in the peak-memory test's guard)
             "loaded": {
