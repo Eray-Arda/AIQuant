@@ -92,16 +92,16 @@ def _twenty_sig(value: Decimal) -> str:
 
 
 def fixture_twenty_sig(value: Decimal) -> str:
-    """The fixture's pinned 20-significant-digit rendering of the annualized mean.
+    """The fixture's labelled 20-significant-digit double rendering of the annualized mean.
 
-    The C3 fixture's ``packet.daily_mean.values.ann_mean_x365`` string
-    (``0.86047262461337958861``) is its own oracle's ``"%.20g" % (Decimal(mean) * 365)`` output and
-    therefore the **double-precision** expansion of the quantity: ``%g`` converts the Decimal to a
-    ``float`` first, so the string differs from the exact product's 20-digit decimal
-    (``0.86047262461337954889``) from the 17th significant digit on. This helper isolates that
-    rendering so the pinned string is reproduced **bit-exactly** while every computed quantity
-    stays exact; :func:`exact_twenty_sig` publishes the exact product beside it, and the design
-    doc records the difference as a reported reading. No arithmetic uses a float.
+    The corrected C3 fixture (commit feb3610) stores the exact 20-significant-digit product under
+    ``packet.daily_mean.values.ann_mean_x365`` (``0.86047262461337954889``) and keeps the
+    IEEE-754 rendering under the **labelled display-only** key ``ann_mean_x365_float64``
+    (``0.86047262461337958861``): ``"%.20g" % float(...)`` converts the Decimal to a ``float``
+    first, so the string differs from the exact decimal from the 17th significant digit on. This
+    helper reproduces that labelled alternative **bit-exactly** while every computed quantity stays
+    exact (:func:`exact_twenty_sig` renders the exact product, which is what the packet publishes).
+    No arithmetic uses a float.
     """
     return format(float(value), ".20g")
 
@@ -461,8 +461,13 @@ def materialize_packet(run: AccountRun, *, stage: str = FULL_PACKET_REQUIRED_FRO
     with localcontext() as ctx:
         ctx.prec = _WORKING_PRECISION
         annualized_product = mean_decimal * Decimal(365)
-    annualized = fixture_twenty_sig(annualized_product)
+    # The corrected fixture (feb3610) stores the exact decimal as the value; the packet's own value
+    # field therefore carries the exact 20-significant-digit rendering, and the `_exact` field kept
+    # from the earlier revision carries the same exact string (the labelled display-only double
+    # rendering remains available through :func:`fixture_twenty_sig`, matching the fixture's
+    # `ann_mean_x365_float64`).
     annualized_exact = exact_twenty_sig(annualized_product)
+    annualized = annualized_exact
     return ResultPacket(
         summary=summary,
         cumulative_equity=run.equity_path[-1] if run.equity_path else run.starting_equity,

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,7 @@ from aiquant.search.eval import (
     StaleFeatureCacheError,
     build_decision_panel,
     evaluate_trial,
+    fixture_twenty_sig,
     frozen_portfolio_specification,
     load_world_tables,
     score_key_request,
@@ -105,17 +107,6 @@ def values_of(node: Mapping[str, Any], *path: str) -> Mapping[str, Any]:
 def frac(text: str) -> Fraction:
     """An exact value from the fixture's string form (never through a float)."""
     return Fraction(text)
-
-
-def round_decimal(value: Fraction, digits: int) -> str:
-    """A display rendering of an exact rational at ``digits`` decimal places (half-even)."""
-    from decimal import ROUND_HALF_EVEN, Decimal, localcontext
-
-    with localcontext() as context:
-        context.prec = 60
-        decimal_value = Decimal(value.numerator) / Decimal(value.denominator)
-        quantum = Decimal(1).scaleb(-digits)
-        return str(decimal_value.quantize(quantum, rounding=ROUND_HALF_EVEN))
 
 
 def fixture_world() -> Any:
@@ -442,18 +433,16 @@ def test_c3_01_funding_stage_and_boundary_settlement(world: Any, outcome: Any) -
     assert eight.rate == frac(day_4["settlement_08_rate_AAA"])
     assert eight.charged == frac(day_4["settlement_08_payment_AAA"])
     assert eight.book == "held_after_the_fill"
-    # the short leg's 08:00 charge: the fixture's own derivation states the exact product
-    # (-102989/1000 x 96 x -2/10000 = 1.9773888) while its stored fraction 494347/250000 renders
-    # 1.977388 -- a one-digit typo in that single cell. The fixture's day total (7488087/2500000)
-    # and every other row use the exact product, so the exact arithmetic is asserted here and the
-    # discrepancy is recorded rather than absorbed (reported in specs/c3_design.md section 14).
-    exact_short_charge = Fraction(-102989, 1000) * 96 * Fraction(-2, 10_000)
-    assert exact_short_charge == Fraction(308967, 156250)
-    assert exact_short_charge == Fraction("1.9773888")
-    assert frac(day_4["settlement_08_payment_DDD"]) != exact_short_charge
-    assert charges[(IDS[3], "2026-03-05T08:00:00.000Z")].charged == exact_short_charge
+    # the short leg's 08:00 charge: the fixture's derivation states the exact product
+    # (-102989/1000 x 96 x -2/10000 = 1.9773888 = 308967/156250) and the corrected fixture
+    # (feb3610) stores that exact fraction in the cell, so there is a single value to assert.
+    short_charge = frac(day_4["settlement_08_payment_DDD"])
+    assert short_charge == Fraction(-102989, 1000) * 96 * Fraction(-2, 10_000)
+    assert short_charge == Fraction(308967, 156250)
+    assert short_charge == Fraction("1.9773888")
+    assert charges[(IDS[3], "2026-03-05T08:00:00.000Z")].charged == short_charge
     assert frac(day_4["settlement_08_payment_total"]) == (
-        frac(day_4["settlement_08_payment_AAA"]) + exact_short_charge
+        frac(day_4["settlement_08_payment_AAA"]) + short_charge
     )
     assert charges[(IDS[0], "2026-03-05T16:00:00.000Z")].charged == frac(
         day_4["settlement_16_payment_AAA"]
@@ -617,7 +606,15 @@ def test_c3_02_packet_statistics(outcome: Any) -> None:
     mean = values_of(expected["daily_mean"])
     assert packet.daily_mean_decimal == mean["decimal_25sig"]
     assert outcome.result.summary.daily_mean == frac(mean["fraction"])
-    assert packet.annualized_mean_x365 == mean["ann_mean_x365"]
+    # the corrected fixture (feb3610) stores the exact 20-significant-digit product under
+    # ann_mean_x365 and the labelled display-only double rendering under ann_mean_x365_float64
+    # (never an arithmetic input). The packet carries the exact decimal in both of its renderings,
+    # compared as Decimal -- never through a float.
+    exact_annualized = Decimal(mean["ann_mean_x365"])
+    assert exact_annualized == Decimal("0.86047262461337954889")
+    assert Decimal(packet.annualized_mean_x365) == exact_annualized
+    assert Decimal(packet.annualized_mean_x365_exact) == exact_annualized
+    assert fixture_twenty_sig(exact_annualized) == mean["ann_mean_x365_float64"]
     sd = values_of(expected["daily_sd"])
     assert packet.daily_sd_decimal == sd["decimal_25sig"]
     assert packet.variance_fields["fraction_chars"] == int(sd["exact_variance"]["fraction_chars"])
@@ -641,17 +638,15 @@ def test_c3_02_packet_components_and_concentration(outcome: Any) -> None:
     for index, day_iso in enumerate(DAYS):
         assert packet.exposures_gross[day_iso] == frac(exposures["gross"][str(index + 4)])
         assert packet.exposures_net[day_iso] == frac(exposures["net"][str(index + 4)])
-        # the fixture publishes the gross *weight* as an 8-decimal display value. Its derivation
-        # states "gross exposure / equity"; the packet stores exactly that, while the stored fixture
-        # number is gross / the STARTING equity (20065.404/100000 = 0.20065404) -- a display-slip in
-        # that one field, recorded here rather than absorbed (see specs/c3_design.md section 14).
+        # The corrected fixture (feb3610) states the exposure as a multiple of the account's own
+        # equity at the same mark -- the day's END equity (R13, [G p.19] "total absolute exposure
+        # <= 1.0 times equity", [G p.20] end-equity accounting) -- and stores the exact reduced
+        # fraction; the packet stores the same ratio exactly, never over the starting equity.
         exact_weight = packet.exposures_gross_weight[day_iso]
         assert abs(exact_weight) < Fraction(21, 100)
-        assert round_decimal(exact_weight, 5) == round_decimal(
-            packet.exposures_gross[day_iso] / outcome.result.day_records[index].equity_end, 5
-        )
-        assert frac(round_decimal(packet.exposures_gross[day_iso] / 100_000, 8)) == frac(
-            exposures["gross_weight"][str(index + 4)]
+        assert exact_weight == frac(exposures["gross_weight"][str(index + 4)])
+        assert exact_weight == (
+            packet.exposures_gross[day_iso] / outcome.result.day_records[index].equity_end
         )
     turnover = values_of(expected["turnover"])
     assert packet.turnover_total == frac(turnover["total"]["fraction"])
@@ -884,18 +879,18 @@ def test_c3_04_extreme_injection(world: Any, program: Any, outcome: Any) -> None
     changed = values["equity_D6_changed"]
     assert injected.result.day_records[2].equity_end == frac(changed["injected"])
     assert injected.result.day_records[2].equity_end != frac(changed["full"])
+    assert frac(changed["injected"]) == Fraction(101125883232073, 1_000_000_000)
     assert values["violation"] == "false"
-    # The D7 decision *is* after the injection, so it legitimately re-evaluates on the injected
-    # data: close(6) doubled changes its delta window and the long leg moves from CCC to AAA. The
-    # fixture's own headline sentence is "the earlier DECISIONS must not move; the later account
-    # days legitimately do", and only its D6 row is machine-checked. Its `equity_D7_injected` and
-    # `equity_D8_injected` cells come from its oracle's model, which freezes the *un-injected* books
-    # (verify_oracle.py's `BOOK` is computed from the un-injected closes and `run(..., closes=INJ)`
-    # reuses it), so those two cells describe a model the evaluator deliberately does not implement.
-    # Reported in specs/c3_design.md section 14 rather than asserted here.
+    # The D7/D8 decisions are at or after the injection, so they legitimately re-evaluate on the
+    # injected world: close(6) doubled moves the D7 long leg from CCC to AAA (restating the D6
+    # long). The corrected fixture (feb3610) re-derived both later account days end to end on that
+    # basis, so both are asserted exactly rather than reported.
     assert injected.legs[3].long_leg == (IDS[0],)
     assert outcome.legs[3].long_leg == (IDS[2],)
-    assert frac(values["equity_D7_injected"]) != injected.result.day_records[3].equity_end
+    assert injected.result.day_records[3].equity_end == frac(values["equity_D7_injected"])
+    assert injected.result.day_records[3].equity_end == Fraction(101391124795617, 1_000_000_000)
+    assert injected.result.day_records[4].equity_end == frac(values["equity_D8_injected"])
+    assert injected.result.day_records[4].equity_end == Fraction(101670590849211, 1_000_000_000)
 
 
 def _truncated_world(world: Any, context: AccessContext) -> Any:
