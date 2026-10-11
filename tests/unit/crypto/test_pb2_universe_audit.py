@@ -317,7 +317,8 @@ def test_build_report_structure_and_rendering(tmp_path: Path) -> None:
     assert report["schema"] == REPORT_SCHEMA
     assert report["header"]["spec"]["status"] == "FROZEN_v2"  # the live spec is v2
     assert report["header"]["dataset"]["decisions"] == 2
-    assert report["header"]["dataset"]["membership_log_sha256"] == "cafe"
+    assert report["header"]["dataset"]["membership_log"]["sha256"] == "cafe"
+    assert report["header"]["dataset"]["membership_log"]["file"] is None  # no detail artefact
     assert report["header"]["parameters"]["eligibility.attribution_order"][0] == "archive_family"
     assert report["bias_diagnostic"]["label"] == "diagnostic_only"
     assert report["bias_diagnostic"]["headline_universe"] == "reconstructed"
@@ -326,9 +327,11 @@ def test_build_report_structure_and_rendering(tmp_path: Path) -> None:
     assert [d["decision_day"] for d in report["per_decision"]] == ["2024-01-31", "2024-02-01"]
     first = report["per_decision"][0]
     assert first["counts"]["eligible"] == 1
-    assert first["membership"][0]["instrument_id"] == "binance_usdm:AAAUSDT"
-    assert first["membership"][0]["supporting_information_cutoff_day"] == "2024-01-30"
+    assert first["membership_ids_by_rank"] == ["binance_usdm:AAAUSDT"]  # position = rank
+    assert first["information_cutoff_day"] == "2024-01-30"
     assert first["excluded_notional"]["value_usd"] == "0"
+    assert first["excluded_notional"]["contributor_count"] == 0
+    assert first["counts"]["order_sensitive_count"] == 0
     assert first["bias_diagnostic"]["survivor_eligible_count"] == 1
     assert first["bias_diagnostic"]["reconstructed_eligible_count"] == 1
     assert report["coverage"][0]["klines_files"] == 3
@@ -652,9 +655,11 @@ def test_cli_end_to_end_is_deterministic(tmp_path: Path) -> None:
     assert report["schema"] == REPORT_SCHEMA
     assert report["header"]["spec"]["status"] == "FROZEN_v2"
     assert report["header"]["dataset"]["decisions"] == 3
-    assert report["header"]["dataset"]["membership_log_sha256"] == sha256_file(
-        detail / "membership_log.jsonl.gz"
-    )
+    membership_log = report["header"]["dataset"]["membership_log"]
+    assert membership_log["file"] == "membership_log.jsonl.gz"
+    assert membership_log["default_directory"] == "data/reports/pb2"
+    assert membership_log["sha256"] == sha256_file(detail / "membership_log.jsonl.gz")
+    assert membership_log["rows"] == 6
     assert report["header"]["inputs"]["exchange_info"] == sha256_file(exchange_info)
     assert [d["decision_day"] for d in report["per_decision"]] == [
         "2024-01-30",
@@ -664,7 +669,7 @@ def test_cli_end_to_end_is_deterministic(tmp_path: Path) -> None:
     first = report["per_decision"][0]
     assert first["counts"]["instruments_screened"] == 2
     assert first["counts"]["eligible"] == 1
-    assert first["eligible_ids"] == ["binance_usdm:AAUSDT"]
+    assert first["membership_ids_by_rank"] == ["binance_usdm:AAUSDT"]
     assert first["counts"]["by_primary_reason"] == {"below_median_daily_quote_volume": 1}
     assert first["excluded_notional"]["value_usd"] == "4800000"
     assert first["benchmark"]["status"] == "suspended"
@@ -686,6 +691,12 @@ def test_cli_end_to_end_is_deterministic(tmp_path: Path) -> None:
     assert rows[1]["primary_reason"] == "below_median_daily_quote_volume"
     assert rows[0]["eligible"] is True
     assert rows[0]["lagged_liquidity_rank"] == 1
+    # the detail log carries what the committed summary drops (the size-discipline split)
+    assert rows[0]["median_daily_quote_volume_usd"] == "12000000"
+    assert rows[0]["observed_usable_daily_bars"] == 90  # 2023-11-01..2024-01-29
+    assert rows[0]["order_sensitive"] is False
+    assert rows[1]["order_sensitive"] is False
+    assert rows[1]["median_daily_quote_volume_usd"] == "4800000"
 
 
 def test_cli_requires_a_frozen_spec(tmp_path: Path) -> None:

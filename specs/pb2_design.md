@@ -370,10 +370,26 @@ Stage semantics (all definitions over data strictly before the decision instant,
   explicitly not a threshold;
 - `limitations`: the disclosed readings of section 8.
 
-The gitignored detail (`data/reports/pb2/membership_log.jsonl.gz`, one row per decision and
-instrument with every failing reason, gzip with `mtime=0` so the bytes are deterministic) is
-written under `--detail-dir`; its SHA-256 is recorded in the report so a later audit can verify the
-detail against the committed aggregates. Two runs on the same inputs produce byte-identical
+**Size discipline (2026-10-11 follow-up).** The first real run produced a 276 MB
+`universe.json` (2,376 decisions; GitHub rejects files over 100 MB), so the committed artefact is
+now a SUMMARY: per decision it keeps the counts (incl. the per-primary-reason breakdown, the
+failing-reason incidence, `order_sensitive_count` and the eligible split by metadata source), the
+eligible set as ids in PD5 lagged-rank order (`membership_ids_by_rank`; position = rank), the
+benchmark state, the bias-diagnostic counts, the PD14 total with the not-computable counts
+(`excluded_notional`: 125 B/decision), the turnover, the PD22 skips and the PD17 stops; the static
+prose lives once in a header `definitions` block. Measured on a 1,050-instrument world the
+per-decision block is 2,378 B (bound in the tests: 4,000 B), so the real report is ~8 MB instead
+of 276 MB - the residual is the per-decision membership ids (1.3 KB/decision), the instrument
+master (0.95 MB), the coverage rows (0.37 MB) and the PD14/PD15 series (0.97 MB).
+
+The moved detail lives in the gitignored membership log
+(`--detail-dir`, default `data/reports/pb2/membership_log.jsonl.gz`; gzip with `mtime=0`, so the
+bytes are deterministic): one row per (decision, screened instrument) with eligibility, lagged
+rank, observed usable days, the 30-day median, every failing reason, the order-sensitive flag and
+the not-computable flag/reason - i.e. the excluded-notional contributors and the order-sensitive
+set are recoverable from it. The report header names the file, its SHA-256 and its row count
+(`header.dataset.membership_log`; the file NAME, not the `--detail-dir` path, so the committed
+pair stays byte-identical for any detail directory). Two runs on the same inputs produce byte-identical
 `universe.json`/`universe.md`; the CLI prints both SHA-256 values. The **measured timings** of the
 run (seconds per decision, the full sample, the [G p.33] extrapolation) go to the separate
 `reports/pb2/universe_runtime.json`: a wall-clock measurement cannot be part of a pair that must be
