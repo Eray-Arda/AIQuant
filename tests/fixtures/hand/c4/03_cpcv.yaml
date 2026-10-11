@@ -1,0 +1,139 @@
+schema_version: 1
+fixture: c4/03_cpcv
+guide_refs:
+- G p.22
+- G p.21
+plan_refs:
+- docs/plan_phase0c.md section 6 C4 (CPCV as a separate tested component)
+- docs/plan_phase0c.md section 6.0 row S11
+- PD35; PD31
+spec_refs:
+- specs/search_spec.yaml cpcv (groups, test_groups, splits, paths, min_group_months, dispersion,
+  stored_per_split, never_optimize_split_arrangement)
+- specs/search_spec.yaml purge_embargo (purge_rule, pilot_label_horizon_days, embargo_rule,
+  embargo_fraction, embargo_floor_days)
+description: 'PD35''s 6 x 2 CPCV on a tiny calendar: the 15 splits with group membership, removed
+  rows and embargo lengths enumerated and hand-checked; the five combinatorial paths; the path median,
+  dispersion (IQR) and worst; the arrangement is frozen and never optimized.'
+layout:
+  groups: '6'
+  test_groups_per_split: '2'
+  splits: 'C(6,2) = 15'
+  paths: 'k/N * C(N,k) = 2/6 * 15 = 5'
+  min_group_months: '6 (PD35; reduce the claim, never the group length)'
+  paths_derivation: 'each path must test every group exactly once; with 2 test groups per split a
+    path = a perfect matching (3 splits) of the 6 groups, and the 15 splits decompose into the 5
+    perfect matchings of a 1-factorization of K6; the labeling below is the canonical round-robin
+    factorization (a labeling choice; the covering property is the mathematical content).'
+embargo_convention:
+  derivation: 'embargo = max(1 day, ceil(1% * test-block days)) at both edges of every maximal test
+    segment (PD31; G p.21 "The original''s fixed 1% embargo is a starting heuristic"). On this tiny
+    calendar a test segment is 6 rows: ceil(0.01 * 6) = ceil(0.06) = 1, then max(1, 1) = 1 day
+    = 1 row.'
+  purge: 'purge = the trial''s label/holding horizon (PD31 pilot: 1 trading day) + every feature
+    dependency the compiled graph reports into a test interval; on this calendar no feature dependency
+    is declared, so purge = 1 row at the leading edge of each maximal test segment.'
+  coincidence: 'purge (1 row before) and embargo (1 row after) target different edges here and both
+    are 1 row; the removed set is their union. A would-be removed row that is itself a test row
+    is not counted (it is already excluded).'
+  reading_status: 'the "1 row per edge" mapping from calendar days to rows is the fixture author''s
+    reading of PD31 on a one-decision-per-day pilot; needs ratification.'
+calendar:
+  rows: '36 consecutive trading rows, 2023-01-02 .. 2023-02-20 (business days)'
+  groups:
+  - {group: G1, rows: '1-6', dates: ['2023-01-02', '2023-01-03', '2023-01-04', '2023-01-05', '2023-01-06', '2023-01-09']}
+  - {group: G2, rows: '7-12', dates: ['2023-01-10', '2023-01-11', '2023-01-12', '2023-01-13', '2023-01-16', '2023-01-17']}
+  - {group: G3, rows: '13-18', dates: ['2023-01-18', '2023-01-19', '2023-01-20', '2023-01-23', '2023-01-24', '2023-01-25']}
+  - {group: G4, rows: '19-24', dates: ['2023-01-26', '2023-01-27', '2023-01-30', '2023-01-31', '2023-02-01', '2023-02-02']}
+  - {group: G5, rows: '25-30', dates: ['2023-02-03', '2023-02-06', '2023-02-07', '2023-02-08', '2023-02-09', '2023-02-10']}
+  - {group: G6, rows: '31-36', dates: ['2023-02-13', '2023-02-14', '2023-02-15', '2023-02-16', '2023-02-17', '2023-02-20']}
+splits:
+  stored_per_split: [group_membership, removed_rows, embargo_lengths, training_transformations]
+  rows:
+  - {id: s01, test_groups: [G1, G2], test_rows: '1-12', segments: ['1-12'], purge_rows: '[]', embargo_rows: '[13]', removed_rows: '[13]', training_rows: '23', training_transformations: 'none'}
+  - {id: s02, test_groups: [G1, G3], test_rows: '1-6,13-18', segments: ['1-6', '13-18'], purge_rows: '[12]', embargo_rows: '[7, 19]', removed_rows: '[7, 12, 19]', training_rows: '21', training_transformations: 'none'}
+  - {id: s03, test_groups: [G1, G4], test_rows: '1-6,19-24', segments: ['1-6', '19-24'], purge_rows: '[18]', embargo_rows: '[7, 25]', removed_rows: '[7, 18, 25]', training_rows: '21', training_transformations: 'none'}
+  - {id: s04, test_groups: [G1, G5], test_rows: '1-6,25-30', segments: ['1-6', '25-30'], purge_rows: '[24]', embargo_rows: '[7, 31]', removed_rows: '[7, 24, 31]', training_rows: '21', training_transformations: 'none'}
+  - {id: s05, test_groups: [G1, G6], test_rows: '1-6,31-36', segments: ['1-6', '31-36'], purge_rows: '[30]', embargo_rows: '[7]', removed_rows: '[7, 30]', training_rows: '22', training_transformations: 'none'}
+  - {id: s06, test_groups: [G2, G3], test_rows: '7-18', segments: ['7-18'], purge_rows: '[6]', embargo_rows: '[19]', removed_rows: '[6, 19]', training_rows: '22', training_transformations: 'none'}
+  - {id: s07, test_groups: [G2, G4], test_rows: '7-12,19-24', segments: ['7-12', '19-24'], purge_rows: '[6, 18]', embargo_rows: '[13, 25]', removed_rows: '[6, 13, 18, 25]', training_rows: '20', training_transformations: 'none'}
+  - {id: s08, test_groups: [G2, G5], test_rows: '7-12,25-30', segments: ['7-12', '25-30'], purge_rows: '[6, 24]', embargo_rows: '[13, 31]', removed_rows: '[6, 13, 24, 31]', training_rows: '20', training_transformations: 'none'}
+  - {id: s09, test_groups: [G2, G6], test_rows: '7-12,31-36', segments: ['7-12', '31-36'], purge_rows: '[6, 30]', embargo_rows: '[13]', removed_rows: '[6, 13, 30]', training_rows: '21', training_transformations: 'none'}
+  - {id: s10, test_groups: [G3, G4], test_rows: '13-24', segments: ['13-24'], purge_rows: '[12]', embargo_rows: '[25]', removed_rows: '[12, 25]', training_rows: '22', training_transformations: 'none'}
+  - {id: s11, test_groups: [G3, G5], test_rows: '13-18,25-30', segments: ['13-18', '25-30'], purge_rows: '[12, 24]', embargo_rows: '[19, 31]', removed_rows: '[12, 19, 24, 31]', training_rows: '20', training_transformations: 'none'}
+  - {id: s12, test_groups: [G3, G6], test_rows: '13-18,31-36', segments: ['13-18', '31-36'], purge_rows: '[12, 30]', embargo_rows: '[19]', removed_rows: '[12, 19, 30]', training_rows: '21', training_transformations: 'none'}
+  - {id: s13, test_groups: [G4, G5], test_rows: '19-30', segments: ['19-30'], purge_rows: '[18]', embargo_rows: '[31]', removed_rows: '[18, 31]', training_rows: '22', training_transformations: 'none'}
+  - {id: s14, test_groups: [G4, G6], test_rows: '19-24,31-36', segments: ['19-24', '31-36'], purge_rows: '[18, 30]', embargo_rows: '[25]', removed_rows: '[18, 25, 30]', training_rows: '21', training_transformations: 'none'}
+  - {id: s15, test_groups: [G5, G6], test_rows: '25-36', segments: ['25-36'], purge_rows: '[24]', embargo_rows: '[]', removed_rows: '[24]', training_rows: '23', training_transformations: 'none'}
+  embargo_lengths: '{leading: 1 day, trailing: 1 day} for every split (each maximal segment edge)'
+  worked_derivations:
+  - split: s02
+    derivation: 'segments [1-6] and [13-18]; leading-edge removals (purge) = row 12 (the last training
+      row before segment [13-18]); trailing-edge removals (embargo) = row 7 (the first training row
+      after segment [1-6]) and row 19 (the first training row after segment [13-18]); segment [1-6]
+      has no leading row (calendar start). Union = {7, 12, 19}; training = 36 - 12 test - 3 removed
+      = 21.'
+  - split: s01
+    derivation: 'G1 and G2 are adjacent: one maximal segment [1-12]; leading edge = calendar start
+      (no row to remove); trailing removed row = row 13 (first row of G3, embargo); training = 36
+      - 12 - 1 = 23.'
+  - split: s05
+    derivation: 'segments [1-6] and [31-36]: row 7 (after G1, embargo) and row 30 (last row of G5,
+      purge) are removed; the trailing edge of the calendar after row 36 has no row; training =
+      36 - 12 - 2 = 22.'
+  - split: s15
+    derivation: 'G5+G6 form the single segment [25-36]; row 24 (last row of G4, purge) removed;
+      no row after 36; training = 36 - 12 - 1 = 23.'
+  - split: s08
+    derivation: 'segments [7-12] and [25-30]: removed = row 6 (purge before G2), row 13 (embargo
+      after G2), row 24 (purge before G5), row 31 (embargo after G5); training = 36 - 12 - 4 = 20.'
+  label_overlap_assertion:
+    rule: 'for every split: the removed rows are exactly the training rows whose 1-day label interval
+      (t -> t+1] intersects a test segment; no feature dependency is declared in this example, so
+      no other training row carries test information.'
+    derivation: 'a training row t at distance >= 2 from every test segment has label interval ending
+      at t+1 before the segment starts (or starting after it ends): no intersection.'
+paths:
+  path_metric_inputs_note: 'the five path metrics are fixture inputs representing the frozen diagnostic
+    (their computation from split results is the C3 pipeline''s job); the expected values below
+    are the PD35 reporting arithmetic (median, IQR of the path metrics across the five paths, worst)'
+  members:
+  - {path: P1, splits: [s03, s06, s15], path_metric: '3/100'}
+  - {path: P2, splits: [s05, s08, s10], path_metric: '1/100'}
+  - {path: P3, splits: [s02, s09, s13], path_metric: '4/100'}
+  - {path: P4, splits: [s04, s07, s12], path_metric: '5/100'}
+  - {path: P5, splits: [s01, s11, s14], path_metric: '2/100'}
+  covering_property:
+    check: 'every split appears in exactly one path (15/15); within every path each group is a
+      test group exactly once'
+    derivations:
+    - 'P1: (G1,G4), (G2,G3), (G5,G6) -> groups 1,4,2,3,5,6 each once'
+    - 'P2: (G1,G6), (G2,G5), (G3,G4) -> 1,6,2,5,3,4 each once'
+    - 'P3: (G1,G3), (G2,G6), (G4,G5) -> 1,3,2,6,4,5 each once'
+    - 'P4: (G1,G5), (G2,G4), (G3,G6) -> 1,5,2,4,3,6 each once'
+    - 'P5: (G1,G2), (G3,G5), (G4,G6) -> 1,2,3,5,4,6 each once'
+  expected:
+    sorted_metrics: ['1/100', '2/100', '3/100', '4/100', '5/100']
+    median: '3/100'
+    q25: '2/100'
+    q75: '4/100'
+    dispersion_iqr: '2/100'
+    worst: '1/100'
+    index_rule: 'nearest-rank floor(q * n), 0-based, on the ascending list (n = 5): q25 -> floor(1.25)
+      = 1 -> second value 2/100; q75 -> floor(3.75) = 3 -> fourth value 4/100'
+    derivations:
+    - 'median of 5 = third smallest = 3/100'
+    - 'IQR = q75 - q25 = 4/100 - 2/100 = 2/100 (PD35 dispersion definition)'
+    - 'worst = minimum = 1/100'
+frozen_arrangement:
+  rule: 'the split arrangement is frozen and never optimized over (G p.22; PD35 discovery-region
+    only, groups >= 6 months).'
+  kind: structural_statement
+ambiguity_notes:
+- id: path_labels
+  note: 'G p.22 states "15 splits and five combinatorial paths" without labeling the paths; the
+    round-robin 1-factorization labeling here is a choice, and the oracle checks the covering property
+    (every split once; every group once per path), not a specific historical labeling.'
+- id: path_metric_definition
+  note: 'the per-path metric is not defined in [G]; the fixture consumes five given metrics and
+    pins only the reporting arithmetic (median/IQR/worst).'
