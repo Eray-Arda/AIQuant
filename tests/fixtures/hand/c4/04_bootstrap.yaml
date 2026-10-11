@@ -77,8 +77,11 @@ enumerated_case:
     derivation: 'block starting at s has sum X[s] + ... + X[s+6]'
     values: {s0: '21', s1: '18', s2: '15', s3: '12', s4: '9', s5: '6', s6: '3'}
   truncated_second_block_sums:
-    derivation: 'the second block is truncated to 6 rows (total 13): sum of X[s2] ... X[s2+5]'
-    values: {s0: '18', s1: '15', s2: '12', s3: '9', s4: '6', s5: '6', s6: '3'}
+    derivation: 'the second block is truncated to 6 rows (total 13): sum of X[s2] ... X[s2+5] --
+      s0 = X[0..5] = 6x3 = 18; s1 = X[1..6] = 6x3 = 18; s2 = X[2..7] = 5x3 + 0 = 15; s3 = X[3..8]
+      = 4x3 + 2x0 = 12; s4 = X[4..9] = 3x3 + 3x0 = 9; s5 = X[5..10] = 2x3 + 4x0 = 6; s6 =
+      X[6..11] = 1x3 + 5x0 = 3'
+    values: {s0: '18', s1: '18', s2: '15', s3: '12', s4: '9', s5: '6', s6: '3'}
   resample_mean_multiplicity_table:
     derivation: 'resample mean = (block sum at s1 + truncated second-block sum at s2) / 13; the table
       lists the 49 resamples by distinct value'
@@ -112,7 +115,13 @@ enumerated_case:
     operation: hypothesis_test
     centered_series: 'z = X - 21/13: seven rows 18/13 and six rows -21/13'
     centered_block_sums: {s0: '126/13', s1: '87/13', s2: '48/13', s3: '9/13', s4: '-30/13', s5: '-69/13', s6: '-108/13'}
-    centered_truncated_sums: {s0: '108/13', s1: '69/13', s2: '30/13', s3: '-9/13', s4: '-48/13', s5: '-87/13', s6: '-87/13'}
+    centered_truncated_sums:
+      derivation: 'the same truncated second block applied to z = X - 21/13 (seven rows 18/13, six
+        rows -21/13): s0 = z[0..5] = 6x18/13 = 108/13; s1 = z[1..6] = 6x18/13 = 108/13; s2 =
+        z[2..7] = 5x18/13 - 21/13 = 69/13; s3 = z[3..8] = 4x18/13 - 2x21/13 = 30/13; s4 = z[4..9]
+        = 3x18/13 - 3x21/13 = -9/13; s5 = z[5..10] = 2x18/13 - 4x21/13 = -48/13; s6 = z[6..11] =
+        1x18/13 - 5x21/13 = -87/13'
+      values: {s0: '108/13', s1: '108/13', s2: '69/13', s3: '30/13', s4: '-9/13', s5: '-48/13', s6: '-87/13'}
     max_resample_mean: '18/13'
     max_derivation: 'max block sum 126/13 (s1 = 0) + max truncated sum 108/13 (s2 = 0) = 234/13;
       /13 = 18/13 = 1.384615384615385 < observed mean 21/13'

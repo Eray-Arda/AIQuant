@@ -186,7 +186,14 @@ def trunc(x):
 
 
 def book_at(day):
-    sc = {s: CLOSE[s][day - 1] - CLOSE[s][day - 4] for s in IDS}
+    return book_at_from(CLOSE, day)
+
+
+def book_at_from(cl, day):
+    """The decision at day `d` ranks on the closes it can actually read (days d-4..d-1); the
+    evaluator re-evaluates every decision on the world it is given, so the legs are a function of
+    `cl`, never of a frozen un-injected dictionary (a decision AFTER an injection sees it)."""
+    sc = {s: cl[s][day - 1] - cl[s][day - 4] for s in IDS}
     rk = sorted(IDS, key=lambda s: (-sc[s], s))
     return sc, rk, (rk[0], rk[-1])
 
@@ -198,7 +205,7 @@ def run(days, closes=None, with_costs=True, with_funding=True):
     q = {s: F(0) for s in IDS}
     out = {}
     for d in days:
-        L, S = BOOK[d]
+        L, S = book_at_from(cl, d)[2]
         carry = sum((q[s] * (fill[s][d] - cl[s][d - 1]) for s in IDS), F(0))
         eq_pre = eq_[d - 1] + carry
         tgt = {s: F(0) for s in IDS}
@@ -233,6 +240,11 @@ for d in range(4, 9):
     BOOK[d] = book_at(d)[2]
 eqn, rn = run([4, 5, 6, 7, 8])
 eqg, rg = run([4, 5, 6, 7, 8], with_costs=False, with_funding=False)
+# the re-evaluated legs on the un-injected closes are the frozen book_at legs (book_at is the
+# un-injected world's leg rule, kept as a cross-check of the re-evaluation in run())
+for d in range(4, 9):
+    want_tgt = {s: (W if s == BOOK[d][0] else (-W if s == BOOK[d][1] else F(0))) for s in IDS}
+    eq(rn[d]["tgt"], want_tgt, "un-injected D%d legs equal the book_at rule" % d)
 
 # ---------------------------------------------------------------- YAML cross-checks (stage facts)
 def val(node, path):
@@ -301,6 +313,14 @@ eq(rn[4]["costs"] * F(3, 10), F(59999648709, 10000000000), "day-4 impact compone
 
 # funding stage 7
 eq(rn[4]["f0"], F(0), "day-4 00:00 funding zero")
+eq(F(val(Y_ST, ["stage_7_funding", "day_4", "values", "settlement_08_payment_AAA"])),
+   rn[4]["q_new"]["AAA"] * mark("AAA", 4, 8) * rate("AAA", 4, 8), "stage-7 08:00 AAA payment")
+eq(F(val(Y_ST, ["stage_7_funding", "day_4", "values", "settlement_08_payment_DDD"])),
+   rn[4]["q_new"]["DDD"] * mark("DDD", 4, 8) * rate("DDD", 4, 8), "stage-7 08:00 DDD payment")
+eq(F(val(Y_ST, ["stage_7_funding", "day_4", "values", "settlement_08_payment_DDD"])),
+   F(308967, 156250), "stage-7 08:00 DDD payment pinned exact")
+eq(F(val(Y_ST, ["stage_7_funding", "day_4", "values", "settlement_08_payment_total"])),
+   rn[4]["f8"], "stage-7 08:00 payment total")
 eq(rn[4]["f8"], F(7488087, 2500000), "day-4 08:00 funding")
 eq(rn[4]["f16"], F(72879, 2500000), "day-4 16:00 funding")
 eq(rn[4]["fund"], F(3780483, 1250000), "day-4 funding total")
@@ -374,9 +394,6 @@ eq(F(val(Y_E2E, ["packet", "daily_sd", "values", "exact_variance", "fraction_cha
    "variance fraction length")
 eq(val(Y_E2E, ["packet", "daily_sd", "values", "exact_variance", "fraction_digest"]),
    "sha256:" + hashlib.sha256(str(var).encode()).hexdigest(), "variance fraction digest")
-ok(str(val(Y_E2E, ["packet", "daily_mean", "values", "ann_mean_x365"]))
-   == "%.20g" % (Decimal(mean.numerator) / Decimal(mean.denominator) * 365),
-   "annualized mean = daily mean x 365")
 
 
 def sig(x, n=25):
@@ -391,6 +408,19 @@ ok(str(val(Y_E2E, ["packet", "daily_mean", "values", "decimal_25sig"])) == str(s
    "daily mean 25 significant digits")
 sh = (Decimal(mean.numerator) / Decimal(mean.denominator)) / sd * Decimal(365).sqrt()
 ok(str(val(Y_E2E, ["packet", "sharpe", "values", "value_25sig"])) == str(sig(sh)), "Sharpe 25 significant digits")
+# the annualized mean: the EXACT product, rendered at 20 significant digits with Decimal arithmetic.
+# The fixture also publishes the IEEE-754 double rendering under its own label -- a display
+# alternative only, never an arithmetic input (the two differ from the 17th significant digit).
+ann = Decimal(mean.numerator) / Decimal(mean.denominator) * 365
+ok(str(val(Y_E2E, ["packet", "daily_mean", "values", "ann_mean_x365"])) == str(sig(ann, 20)),
+   "ann_mean_x365 = daily mean x 365, exact 20 significant digits")
+eq(str(val(Y_E2E, ["packet", "daily_mean", "values", "ann_mean_x365"])),
+   "0.86047262461337954889", "ann_mean_x365 pinned exact decimal")
+ok(str(val(Y_E2E, ["packet", "daily_mean", "values", "ann_mean_x365_float64"])) == "%.20g" % float(ann),
+   "ann_mean_x365_float64 is the labelled double rendering")
+ok(val(Y_E2E, ["packet", "daily_mean", "values", "ann_mean_x365"])
+   != val(Y_E2E, ["packet", "daily_mean", "values", "ann_mean_x365_float64"]),
+   "the exact value and the float64 label are distinct strings")
 ok(val(Y_E2E, ["packet", "sharpe", "values", "uncertainty"]) is None, "Sharpe uncertainty is null")
 eq(val(Y_E2E, ["packet", "sharpe", "values", "uncertainty_null_reason"]),
    "block_bootstrap_block_exceeds_sample", "Sharpe uncertainty reason")
@@ -413,6 +443,12 @@ eq(F(val(Y_E2E, ["packet", "monthly_return_panel", "values", "2026-03", "fractio
 for d in range(4, 9):
     eq(F(val(Y_E2E, ["packet", "exposures", "values", "gross", str(d)])),
        sum((abs(rn[d]["q_new"][s] * CLOSE[s][d]) for s in IDS), F(0)), "packet gross exposure d%d" % d)
+    # gross_weight: [G p.19] "total absolute exposure <= 1.0 times equity" -- the multiple of the
+    # account's own equity at the same mark, i.e. the day's end equity (R9/[G p.20] end-equity
+    # accounting); the constant starting-equity denominator is R9's labelled RETURN alternative only
+    g_d = sum((abs(rn[d]["q_new"][s] * CLOSE[s][d]) for s in IDS), F(0))
+    eq(F(val(Y_E2E, ["packet", "exposures", "values", "gross_weight", str(d)])), g_d / eqn[d],
+       "packet gross weight d%d = gross / the day's equity" % d)
     eq(F(val(Y_E2E, ["packet", "turnover", "values", "daily", str(d)])), tv[d], "turnover d%d" % d)
 eq(F(val(Y_E2E, ["packet", "costs_by_component", "values", "total"])),
    sum((rn[d]["costs"] for d in range(4, 9)), F(0)), "cost total")
@@ -487,7 +523,16 @@ eq(eqx[5], eqn[5], "injection leaves day-5 equity")
 ok(eqx[6] != eqn[6], "injection changes day-6 equity")
 eq(F(val(Y_NL, ["extreme_injection", "values", "equity_D6_changed", "injected"])), eqx[6],
    "injected day-6 equity")
+eq(F(val(Y_NL, ["extreme_injection", "values", "equity_D7_injected"])), eqx[7],
+   "injected day-7 equity")
 eq(F(val(Y_NL, ["extreme_injection", "values", "equity_D8_injected"])), eqx[8], "injected day-8 equity")
+# the injected world is re-evaluated end to end: the D7/D8 decisions read the injected closes, so
+# the D7 long leg moves from CCC (the un-injected world) to AAA (restating the D6 long) -- a
+# frozen un-injected book dictionary would report a different, wrong later path
+eq(rx[7]["tgt"]["AAA"], W, "injected D7 long leg is AAA")
+eq(rx[7]["tgt"]["CCC"], F(0), "injected D7 does not hold CCC")
+eq(rx[8]["tgt"]["AAA"], W, "injected D8 long leg is AAA")
+ok(rx[7]["q_new"] != rn[7]["q_new"], "the injected D7 book differs from the un-injected D7 book")
 # prefix world: bars of days 0..5 only
 PRE = {s: {k: v for k, v in CLOSE[s].items() if k <= 5} for s in IDS}
 eqp, rp = run([4, 5, 6])

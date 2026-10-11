@@ -63,13 +63,16 @@ extreme_injection:
     equity_D4_unchanged: {full: '100268454693697/1000000000', injected: '100268454693697/1000000000'}
     equity_D5_unchanged: {full: '100555260697133/1000000000', injected: '100555260697133/1000000000'}
     equity_D6_changed: {full: '100840606819673/1000000000', injected: '101125883232073/1000000000'}
-    equity_D7_injected: '101191040990817/1000000000'
-    equity_D8_injected: '101450771765563/1000000000'
+    equity_D7_injected: '101391124795617/1000000000'
+    equity_D8_injected: '101670590849211/1000000000'
     violation: 'false'
   derivations:
     injection: 'the doubling starts at the day-6 bar, which the D6 decision (at 00:00 of day 6) cannot
       read: its newest usable bar is day 5 (D86) -- so the injection is strictly after the decision, as
-      [G p.27] requires'
+      [G p.27] requires. Every output strictly before the injection point must be unchanged, but a
+      decision AT or AFTER it (D7 reads close(6), D8 reads close(7)) legitimately sees the injected
+      data: those decisions are RE-EVALUATED on the injected world, never taken from the un-injected
+      run''s frozen books'
     targets_D4_unchanged: 'the D4 ranking reads closes 0 and 3, both before the injection point'
     targets_D5_unchanged: 'the D5 ranking reads closes 1 and 4'
     targets_D6_unchanged: 'the D6 ranking reads closes 2 and 5 -- the closest possible call: one day
@@ -79,9 +82,18 @@ extreme_injection:
     equity_D6_changed: 'the day-6 account marks the position at close(6) = 224 (doubled), so the account
       legitimately differs: 101125.883232073 vs 100840.606819673; this is NOT a look-ahead violation --
       [G p.27] constrains the DECISION, and the decision is unchanged'
-    equity_D7_injected: 'the injected path carried forward through days 7 and 8 (the whole later path is
-      a different world)'
-    equity_D8_injected: 'the injected path''s last day'
+    equity_D7_injected: 'the injected world''s day 7, RE-EVALUATED end to end: the D7 decision reads
+      the injected close(6) (e.g. AAAUSDT 112 x 2 = 224), so its ranking re-runs and the long leg is
+      AAAUSDT (restating the day-6 long) instead of the un-injected world''s CCCUSDT; the day-6 book
+      91.322 / -105.742 is carried into the injected day-7 fill 224.224 / 188.188, sized on the
+      injected pre-trade equity 101126.459864073 (q_long 45.100, q_short -53.736) and marked at the
+      injected close(7) 228 / 186: 101126.459864073 + 287.871968 - 20.150986856 - 3.0560496 =
+      101391.124795617 -- the frozen-book reading stored before this re-derivation (101191.040990817)
+      came from reusing the un-injected D7 long leg, which is not what the evaluator does'
+    equity_D8_injected: 'the same re-evaluated walk through day 8: the D8 decision reads the injected
+      close(7) and keeps AAAUSDT long; the injected day-8 fill is 228.228 / 186.186, the day-7 book
+      45.100 / -53.736 is restated to 44.425 / -54.457, and the mark is the injected close(8)
+      232 / 184: 101391.412699617 + 286.614102 - 0.288294006 - 7.1476584 = 101670.590849211'
     violation: 'no earlier-side output moved under an extreme value injected after the decision, so the
       future-dependence claim of [G p.27] holds on the whole pipeline'
 

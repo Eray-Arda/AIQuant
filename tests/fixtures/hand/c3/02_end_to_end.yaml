@@ -316,15 +316,22 @@ packet:
       worst: 'W11 0.00256676716753 < W10 0.00925100795967, so the worst WEEK is W11'
   daily_mean:
     values: {fraction: '17279052264639652719907147788989519401847473087058311674471800208461/7329523213393589149870918633238851317527273952864441606500000000000000',
-             decimal_25sig: '0.002357459245516108353119029', ann_mean_x365: '0.86047262461337958861'}
+             decimal_25sig: '0.002357459245516108353119029', ann_mean_x365: '0.86047262461337954889',
+             ann_mean_x365_float64: '0.86047262461337958861'}
     derivations:
       fraction: 'the arithmetic mean of the five net returns = (268454693697/100000000000000 +
         286806003436/100268454693697 + 285346122540/100555260697133 + 12070568042/14405800974239 +
         259051235103/100925100795967)/5; the exact fraction has 139 characters'
       decimal_25sig: 'the same value to 25 significant digits (decimal arithmetic, ROUND_HALF_EVEN)'
-      ann_mean_x365: '[G p.20] crypto annualisation: daily mean x 365 = 0.002357459245516108353... x 365 =
-        0.86047262461337958861; reported with the sample length (5 days) and the frequency convention
-        (once-daily) beside it'
+      ann_mean_x365: '[G p.20] crypto annualisation: daily mean x 365 = 0.002357459245516108353119029...
+        x 365 = 0.860472624613379548888445656957... rendered to 20 significant digits with Decimal
+        arithmetic (ROUND_HALF_EVEN) -> 0.86047262461337954889; reported with the sample length
+        (5 days) and the frequency convention (once-daily) beside it'
+      ann_mean_x365_float64: 'the IEEE-754 double-precision rendering of the SAME exact product
+        ("%.20g" of the double nearest 0.860472624613379548888...), published as a labelled display
+        alternative only -- it differs from the exact decimal in the 17th significant digit
+        (...954889 vs ...958861) and is never an arithmetic input (the earlier fixture revision
+        stored this rendering under the unlabelled key ann_mean_x365)'
   daily_sd:
     values: {decimal_25sig: '0.0008578218970815718097536003',
              exact_variance: {decimal_15sig: '7.3585840711262678E-7', fraction_digest: 'sha256:4df1413d226cecccae8a90f8672000450c776b48f846dda9a13e33299f8ec040', fraction_chars: '274'},
@@ -362,13 +369,25 @@ packet:
     values:
       gross: {'4': '20065.404', '5': '20114.77', '6': '20167.812', '7': '20040.72', '8': '20233.268'}
       net: {'4': '291.516', '5': '289.79', '6': '288.316', '7': '107.1', '8': '285.276'}
-      gross_weight: {'4': '0.20065404', '5': '0.2011477', '6': '0.20167812', '7': '0.2004072', '8': '0.20233268'}
+      gross_weight: {'4': '20065404000000/100268454693697', '5': '20114770000000/100555260697133',
+                     '6': '2881116000000/14405800974239', '7': '2862960000000/14417871542281',
+                     '8': '2023326800000/10118415203107'}
     derivations:
       gross: 'sum of |q_i x close(d)| per event record above ([G p.19] realized exposure reported)'
       net: 'sum of q_i x close(d): small and positive, never claimed to be beta-neutral ([G p.19] "do
         not confuse dollar neutrality with beta neutrality")'
-      gross_weight: 'gross exposure / equity: 20065.404/100268.454693697 = 0.20065404, ..., 20233.268/
-        101184.15203107 = 0.20233268 -- every day close to the 0.20 target gross because the cap binds'
+      gross_weight: 'the exposure as a multiple of the account''s own equity at the same mark --
+        [G p.19] "Begin with total absolute exposure <= 1.0 times equity" and "Cap each instrument
+        at 10 % of equity"; the accounting equity is the day''s END equity (R9/[G p.20]: account
+        returns use end equity; the constant starting-equity 100000 is R9''s labelled
+        RETURN-series alternative only, not a weight denominator): d4 20065.404/100268.454693697 =
+        20065404000000/100268454693697 = 0.200116817012...; d5 20114.77/100555.260697133 =
+        20114770000000/100555260697133 = 0.200036973307...; d6 20167.812/100840.606819673 =
+        2881116000000/14405800974239 = 0.199996932149...; d7 20040.72/100925.100795967 =
+        2862960000000/14417871542281 = 0.198570225266...; d8 20233.268/101184.15203107 =
+        2023326800000/10118415203107 = 0.199964792844... (each stored value is the exact reduced
+        fraction; the decimals are display-only); every day close to the 0.20 target gross because
+        the cap binds'
   turnover:
     values:
       daily: {'4': '1/5', '5': '15/5156', '6': '5/1733', '7': '1063/5240', '8': '946/4705'}
