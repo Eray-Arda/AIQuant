@@ -2006,8 +2006,11 @@ def matrix_report_from_dicts(
     klines = symbols_by_feed.get(Feed.UM_KLINES.value, set())
     marks = symbols_by_feed.get(Feed.UM_MARK_PRICE_KLINES.value, set())
     funding = symbols_by_feed.get(Feed.UM_FUNDING_RATE.value, set())
+    # Keyed by feed/symbol/kind: a bare symbol would let one feed's row overwrite another's.
     gaps = {
-        str(row["symbol"]): _row_str_list(row, "missing_periods")
+        f"{row.get('feed')}/{row.get('symbol')}/{row.get('kind')}": _row_str_list(
+            row, "missing_periods"
+        )
         for row in rows
         if row.get("missing_periods")
     }
