@@ -86,8 +86,11 @@ FROZEN_OPERATORS: Final[tuple[str, ...]] = (
     "OR",
     "NOT",
 )
-#: Operators whose operands are commutative (CR3 sorts them by canonical string).
-COMMUTATIVE_OPERATORS: Final[tuple[str, ...]] = ("AND", "OR", "+")
+#: Operators whose operands are commutative (CR3 sorts them by canonical string; the C2 fixer
+#: landing extends CR3 to ``*`` and flattens associativity for all four -- controller ratification
+#: recorded in ``specs/c2_design.md`` section 3.2, [G p.26] "normalize commutative operations where
+#: safe"). ``canonical.normalise_expression`` is the single consumer that flattens the chains.
+COMMUTATIVE_OPERATORS: Final[tuple[str, ...]] = ("AND", "OR", "+", "*")
 #: The five comparison operators ([G p.27] plan section 6 C2).
 COMPARISON_OPERATORS: Final[tuple[str, ...]] = ("<", "<=", ">", ">=", "==")
 #: The operators that take a rolling window argument (``days=``), plus the windowed fields.
@@ -297,6 +300,14 @@ def check_structure(expr: Expr, *, unit_text: str) -> None:
     if expr.name in WINDOWED_FIELDS:
         window_days(expr, node=unit_text)
     if name == "lag":
+        if expr.keyword("n") is not None and _positional(expr, 1) is not None:
+            raise _refuse(
+                RefusalCode.UNRESTRICTED_CODE_EXECUTION,
+                "lag: the shift is declared twice (positional and n=); the canonical form carries "
+                "one positional shift (R4)",
+                unit_text,
+                RefusalStage.PARSE,
+            )
         shift = expr.keyword("n") if expr.keyword("n") is not None else _positional(expr, 1)
         if shift is None or shift.kind is not ExprKind.LITERAL or shift.literal is None:
             raise _refuse(
