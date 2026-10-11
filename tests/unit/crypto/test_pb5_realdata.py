@@ -104,6 +104,21 @@ def _write_exchange_info(path: Path) -> None:
     path.write_text(json.dumps({"symbols": symbols}), encoding="utf-8")
 
 
+def _write_spot_exchange_info(path: Path) -> None:
+    """The venue's spot snapshot: spot rows carry no ``contractType`` (a spot payload)."""
+    symbols = [
+        {
+            "symbol": "BTCUSDT",
+            "status": "TRADING",
+            "filters": [
+                {"filterType": "LOT_SIZE", "stepSize": "0.00001"},
+                {"filterType": "NOTIONAL", "minNotional": "5"},
+            ],
+        }
+    ]
+    path.write_text(json.dumps({"symbols": symbols}), encoding="utf-8")
+
+
 def _archive(tmp_path: Path, *, hours: int = 24 * 97) -> dict[str, Path]:
     """A synthetic archive slice: 32 days of hourly klines for three symbols, funding and marks."""
     raw_root = tmp_path / "raw"
@@ -112,6 +127,7 @@ def _archive(tmp_path: Path, *, hours: int = 24 * 97) -> dict[str, Path]:
     mark_manifest = tmp_path / "marks.json"
     membership_log = tmp_path / "membership_log.jsonl.gz"
     exchange_info = tmp_path / "exchangeInfo.json"
+    spot_exchange_info = tmp_path / "spotExchangeInfo.json"
     decision_days = {
         FIRST_HOUR.date() + timedelta(days=95): (
             "binance_usdm:AAAUSDT",
@@ -124,6 +140,7 @@ def _archive(tmp_path: Path, *, hours: int = 24 * 97) -> dict[str, Path]:
     }
     _write_membership_log(membership_log, decision_days)
     _write_exchange_info(exchange_info)
+    _write_spot_exchange_info(spot_exchange_info)
     kline_entries: list[dict[str, object]] = []
     for symbol, volume in (("AAAUSDT", 1000), ("BTCUSDT", 5000), ("CCCUSDT", 7)):
         snapshot_id = f"{PROVIDER}-{symbol}-202602"
@@ -139,6 +156,16 @@ def _archive(tmp_path: Path, *, hours: int = 24 * 97) -> dict[str, Path]:
                 volume=Fraction(volume),
             ),
         )
+    # the carry leg's spot tape ([G p.13]: BTC/ETH spot klines only): one snapshot on the
+    # ``spot_klines`` feed, parsed with the spot feed's own schema detector
+    spot_snapshot = f"{PROVIDER}-BTCUSDT-spot-202602"
+    kline_entries.append({"symbol": "BTCUSDT", "snapshot_id": spot_snapshot, "feed": "spot_klines"})
+    _write_snapshot(
+        raw_root,
+        spot_snapshot,
+        "BTCUSDT-1h",
+        _kline_csv(start_hour=FIRST_HOUR, hours=hours, base=1000, volume=Fraction(5000)),
+    )
     _write_manifest(klines_manifest, kline_entries)
     # a settlement per day at 08:00 and one at 16:00 for the eligible instrument only
     funding_rows: list[str] = []
@@ -168,6 +195,7 @@ def _archive(tmp_path: Path, *, hours: int = 24 * 97) -> dict[str, Path]:
         "mark_manifest": mark_manifest,
         "membership_log": membership_log,
         "exchange_info": exchange_info,
+        "spot_exchange_info": spot_exchange_info,
     }
 
 
@@ -183,6 +211,7 @@ def _load(tmp_path: Path, **overrides: object) -> object:
         mark_manifest=paths["mark_manifest"],
         exchange_info=paths["exchange_info"],
         raw_root=paths["raw_root"],
+        spot_exchange_info=paths["spot_exchange_info"],
     )
 
 
@@ -190,7 +219,11 @@ def test_load_real_inputs_streams_the_universe_and_the_marks(tmp_path: Path) -> 
     """Only the PB2 universe is materialised; marks exist only at the settlement hours."""
     real = _load(tmp_path)
     inputs = real.inputs  # type: ignore[attr-defined]
-    assert set(inputs.daily_bars) == {"binance_usdm:AAAUSDT", "binance_usdm:BTCUSDT"}
+    assert set(inputs.daily_bars) == {
+        "binance_usdm:AAAUSDT",
+        "binance_usdm:BTCUSDT",
+        "binance_spot:BTCUSDT_SPOT",
+    }
     assert "binance_usdm:CCCUSDT" not in inputs.daily_bars, "a non-universe symbol is never loaded"
     assert set(inputs.funding) == {"binance_usdm:AAAUSDT"}
     assert set(inputs.mark_bars) == {"binance_usdm:AAAUSDT"}
@@ -203,6 +236,56 @@ def test_load_real_inputs_streams_the_universe_and_the_marks(tmp_path: Path) -> 
     assert real.mark_bars_loaded == len(needed)  # type: ignore[attr-defined]
     # the daily bars are the universe's own history
     assert len(inputs.daily_bars["binance_usdm:AAAUSDT"]) >= 96
+    # the carry leg's spot tape is materialised from the spot_klines feed (the arm's own bars),
+    # and its terms come from the spot exchangeInfo snapshot ([G p.13], [G p.16])
+    spot_id = "binance_spot:BTCUSDT_SPOT"
+    assert len(inputs.daily_bars[spot_id]) >= 96
+    spot_terms = inputs.terms_of(spot_id)
+    assert spot_terms.is_spot is True
+    assert spot_terms.lot_step == Fraction("0.00001")
+    assert spot_terms.min_notional_usd == 5
+    # ... so the world declares the [G p.16] carry arm for the real run
+    from aiquant.crypto.baselines.daily import declared_carry_arms
+
+    assert declared_carry_arms(inputs) == {"binance_usdm:BTCUSDT": "binance_spot:BTCUSDT_SPOT"}
+
+
+def test_an_arm_without_its_spot_leg_refuses_never_omits(tmp_path: Path) -> None:
+    """A UM-only archive refuses the run: the carry is never silently dropped ([G p.16]).
+
+    The perpetual universe declares the BTCUSDT arm; without the archive's spot entries and the
+    spot exchangeInfo snapshot its spot leg cannot be built, and the loader refuses loudly rather
+    than shipping a three-baseline report whose denominators still name the carry.
+    """
+    paths = _archive(tmp_path)
+    payload = json.loads(paths["klines_manifest"].read_text(encoding="utf-8"))
+    payload["entries"] = [entry for entry in payload["entries"] if "feed" not in entry]
+    paths["klines_manifest"].write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+    with pytest.raises(InputError, match="carry arm binance_usdm:BTCUSDT cannot be built"):
+        load_real_inputs(
+            spec=load_crypto_spec(SPEC_PATH),
+            spec_path=SPEC_PATH,
+            membership_log=paths["membership_log"],
+            klines_manifest=paths["klines_manifest"],
+            funding_manifest=paths["funding_manifest"],
+            mark_manifest=paths["mark_manifest"],
+            exchange_info=paths["exchange_info"],
+            raw_root=paths["raw_root"],
+            spot_exchange_info=paths["spot_exchange_info"],
+        )
+    # the spot metadata is a venue number: without the spot snapshot it is never invented
+    paths = _archive(tmp_path)
+    with pytest.raises(InputError, match="no spot instrument terms for BTCUSDT"):
+        load_real_inputs(
+            spec=load_crypto_spec(SPEC_PATH),
+            spec_path=SPEC_PATH,
+            membership_log=paths["membership_log"],
+            klines_manifest=paths["klines_manifest"],
+            funding_manifest=paths["funding_manifest"],
+            mark_manifest=paths["mark_manifest"],
+            exchange_info=paths["exchange_info"],
+            raw_root=paths["raw_root"],
+        )
 
 
 def test_load_real_inputs_computes_the_pd27_medians(tmp_path: Path) -> None:
@@ -280,6 +363,7 @@ def test_input_identities_record_the_snapshots_and_the_log(tmp_path: Path) -> No
     assert set(klines["snapshot_ids"]) == {
         f"{PROVIDER}-AAAUSDT-202602",
         f"{PROVIDER}-BTCUSDT-202602",
+        f"{PROVIDER}-BTCUSDT-spot-202602",
         f"{PROVIDER}-CCCUSDT-202602",
     }
     assert len(str(klines["sha256"])) == 64

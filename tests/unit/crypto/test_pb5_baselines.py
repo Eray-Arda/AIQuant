@@ -704,6 +704,145 @@ def test_read_eligibility_log(tmp_path: Path) -> None:
         read_eligibility_log(empty)
 
 
+def test_missing_data_rows_name_the_instrument_and_its_code() -> None:
+    """[G p.7]: a missing-data row carries the instrument and its code, never a bare day.
+
+    A decision-level annotation is not a missing value: only a record that itself flags a
+    decision-level event (the xsmom suspension) publishes the empty-instrument row.
+    """
+    from aiquant.crypto.baselines_cli import _missing_data
+
+    day = date(2026, 8, 9)
+    instrument_row = ("binance_usdm:AAAUSDT", "no_trade")
+    records = [
+        daily_module.DailyBaselineRecord(
+            day=day,
+            equity_start_usd=Fraction(1),
+            equity_end_usd=Fraction(1),
+            net_return=Fraction(0),
+            no_cost_return=Fraction(0),
+            gross_pnl_usd=Fraction(0),
+            funding_usd=Fraction(0),
+            trading_costs_usd=Fraction(0),
+            fee_usd=Fraction(0),
+            half_spread_usd=Fraction(0),
+            slippage_impact_usd=Fraction(0),
+            gross_exposure=Fraction(0),
+            net_exposure=Fraction(0),
+            turnover=Fraction(0),
+            skipped=(instrument_row,),
+            note="binance_usdm:AAAUSDT: no PD20 fill bar",
+        ),
+        daily_module.DailyBaselineRecord(
+            day=day + timedelta(days=1),
+            equity_start_usd=Fraction(1),
+            equity_end_usd=Fraction(1),
+            net_return=Fraction(0),
+            no_cost_return=Fraction(0),
+            gross_pnl_usd=Fraction(0),
+            funding_usd=Fraction(0),
+            trading_costs_usd=Fraction(0),
+            fee_usd=Fraction(0),
+            half_spread_usd=Fraction(0),
+            slippage_impact_usd=Fraction(0),
+            gross_exposure=Fraction(0),
+            net_exposure=Fraction(0),
+            turnover=Fraction(0),
+            missing_reason="no_trade",
+            note="[G p.16] requires at least 4 instruments per leg ... UNAVAILABLE",
+        ),
+    ]
+    rows = _missing_data(records)
+    assert [(row.day, row.instrument_id, row.reason_code) for row in rows] == [
+        (day, "binance_usdm:AAAUSDT", "no_trade"),
+        (day + timedelta(days=1), "", "no_trade"),
+    ]
+
+
+def test_cli_real_run_requires_funding_and_mark_manifests(tmp_path: Path) -> None:
+    """A real run without the funding/mark manifests refuses: funding is never a silent zero."""
+    klines = tmp_path / "klines.json"
+    klines.write_text(json.dumps({"entries": []}), encoding="utf-8")
+    exchange = tmp_path / "exchangeInfo.json"
+    exchange.write_text(json.dumps({"symbols": []}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="--funding-manifest, --mark-manifest"):
+        cli_main(["--klines-manifest", str(klines), "--exchange-info", str(exchange)])
+    funding = tmp_path / "funding.json"
+    funding.write_text(json.dumps({"entries": []}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="--mark-manifest"):
+        cli_main(
+            [
+                "--klines-manifest",
+                str(klines),
+                "--exchange-info",
+                str(exchange),
+                "--funding-manifest",
+                str(funding),
+            ]
+        )
+
+
+def test_freeze_pins_the_source_and_refuses_a_dirty_tree(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """[G p.16]: the freeze pins an exact source - a '-dirty' commit is refused for --freeze.
+
+    The freeze's printed manifest carries the ``source_digest`` of the exact source tree besides
+    the commit, and the real ``--freeze`` run refuses a ``-dirty`` tree instead of pinning a commit
+    that does not identify the code.
+    """
+    from aiquant.crypto import baselines_cli as cli_module
+    from aiquant.runs.errors import RunnerError
+    from aiquant.runs.provenance import source_digest
+
+    seen: dict[str, bool] = {}
+
+    def spy(repo_root: Path, *, allow_dirty: bool = False) -> str:
+        seen["allow_dirty"] = allow_dirty
+        if not allow_dirty:
+            raise RunnerError("the runner code is not committed (src/x.py)")
+        return "c" * 40 + "-dirty"
+
+    monkeypatch.setattr(cli_module, "code_commit", spy)
+    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), pytest.raises(SystemExit):
+        cli_main(
+            [
+                "--fixture",
+                "pb5",
+                "--fixture-dir",
+                str(FIXTURE_DIR),
+                "--out-dir",
+                str(tmp_path / "out"),
+                "--detail-dir",
+                str(tmp_path / "detail"),
+                "--freeze",
+                "--freeze-out",
+                str(tmp_path / "unused-freeze.json"),
+            ]
+        )
+    assert seen["allow_dirty"] is False
+    # a run that is not a freeze still prints the source digest beside the '-dirty' commit
+    run = cli_module.run_pb5_fixture(FIXTURE_DIR, spec_path=SPEC_PATH)
+    manifest = cli_module.print_freeze(
+        run, SPEC_PATH, frozen_at_utc="2026-10-11T00:00:00.000Z", allow_dirty=True
+    )
+    assert manifest["data_snapshots"]["source_digest"] == source_digest(
+        REPO_ROOT / "src" / "aiquant"
+    )
+    assert set(manifest) >= set(
+        report_module.freeze_manifest(
+            spec_path=str(SPEC_PATH),
+            spec_status="FROZEN_v2",
+            spec_file_sha256="a" * 64,
+            spec_canonical_json_sha256="b" * 64,
+            code_commit="c" * 40,
+            frozen_at_utc="t",
+            baseline_hashes={},
+            denominators={},
+        ).required_keys
+    )
+
+
 def test_cli_universe_file_and_unknown_fixture(tmp_path: Path) -> None:
     """A malformed universe file, an unknown fixture and a partial real-data run all refuse."""
     universe = tmp_path / "universe.yaml"

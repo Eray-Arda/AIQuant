@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from fractions import Fraction
 from pathlib import Path
@@ -14,6 +15,7 @@ from tests.unit.crypto.pb5_world import FIRST_DAY, tiny_world
 from aiquant.crypto.baselines import carry as carry_module
 from aiquant.crypto.baselines import daily as daily_module
 from aiquant.crypto.baselines import trend as trend_module
+from aiquant.crypto.baselines import xsmom as xsmom_module
 from aiquant.crypto.baselines.panels import (
     BaselineInputs,
     BaselineParameters,
@@ -37,6 +39,19 @@ FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "hand" / "pb5"
 @pytest.fixture(scope="module")
 def parameters() -> BaselineParameters:
     return BaselineParameters.from_spec(load_crypto_spec(SPEC_PATH), spec_path=SPEC_PATH)
+
+
+def _without_fill_bar(
+    inputs: BaselineInputs, instrument_id: str, instant: datetime
+) -> BaselineInputs:
+    """A copy of the world whose one PD20 fill bar is absent (a recorded no_trade, never a fill)."""
+    hourly = {
+        name: tuple(bar for bar in bars if bar.open_time_utc != instant)
+        if name == instrument_id
+        else bars
+        for name, bars in inputs.hourly_bars.items()
+    }
+    return replace(inputs, hourly_bars=MappingProxyType(hourly))
 
 
 def warm_days(inputs: BaselineInputs) -> tuple[date, ...]:
@@ -121,6 +136,41 @@ def test_run_xsmom_suspends_and_rebalances(parameters: BaselineParameters) -> No
         assert record.gross_exposure <= Fraction(1)
 
 
+def test_xsmom_suspension_holds_the_drifted_book_with_no_trade(
+    parameters: BaselineParameters,
+) -> None:
+    """Design section 4.2.4: a suspended decision trades nothing and keeps the DRIFTED book.
+
+    The superseded arithmetic set the suspended targets back to the previous **undrifted** weights,
+    so the fixture's XD3 booked turnover 1/200 and a cost 0.4867 on the day's price drift - a trade
+    the design forbids (the book held into the decision stands; [G p.17]/PD24 never substitute an
+    intended target). The fixture's own XD3 note states the correct reading ("no new target is
+    produced for XD3; existing holdings and their marks are reported separately").
+    """
+    spec = load_crypto_spec(SPEC_PATH)
+    inputs = load_pb5_fixture(
+        FIXTURE_DIR, spec=spec, spec_path=SPEC_PATH, precision=TargetPrecision.exact()
+    )
+    days = (date(2026, 8, 20), date(2026, 8, 21))  # XD2 -> XD3 (XD3 is the suspension)
+    decisions = [xsmom_module.xsmom_decision(inputs, day) for day in days]
+    assert decisions[1].legs.available is False
+    account = xsmom_module.xsmom_account(inputs, decisions)
+    suspended = account.days[1]
+    assert suspended.suspended is True
+    # nothing is traded: the drifted book stands and no turnover is charged
+    assert suspended.turnover == 0
+    assert suspended.trading_costs_usd == 0
+    assert dict(suspended.target_weights) == dict(suspended.pretrade_weights)
+    # and the standing book is the DRIFTED one, not the previous day's undrifted weights
+    assert "binance_usdm:BTCUSDT" in suspended.pretrade_weights
+    assert suspended.pretrade_weights["binance_usdm:BTCUSDT"] != Fraction(-1, 8)
+    # the driver's record carries the same reading, and the no-cost scenario agrees
+    records = daily_module.run_xsmom(inputs, days)
+    assert records[1].turnover == 0
+    assert records[1].trading_costs_usd == 0
+    assert records[1].cost_scenarios["x1"] == records[1].net_return
+
+
 def test_run_carry_opens_then_closes(parameters: BaselineParameters) -> None:
     """The carry driver opens on a positive 168-hour sum and closes when it turns negative."""
     plan = tuple(
@@ -145,6 +195,30 @@ def test_run_carry_opens_then_closes(parameters: BaselineParameters) -> None:
     assert closed.funding_usd != 0 or closed.equity_start_usd != closed.equity_end_usd
 
 
+def test_carry_refusals_are_per_instrument_records_and_the_run_continues(
+    parameters: BaselineParameters,
+) -> None:
+    """A carry order without a median or a fill bar is a named record, never a run-level refusal."""
+    inputs = tiny_world(parameters, days=20, symbols=("BTCUSDT",), with_spot=True)
+    days = sorted(inputs.eligibility)
+    arms = {"binance_usdm:BTCUSDT": "binance_spot:BTCUSDT_SPOT"}
+    # an unsourced PD27 median refuses the order (reason unknown, design section 6) per instrument
+    refused = daily_module.run_carry(
+        inputs, days, arms=arms, participation_medians=MappingProxyType({})
+    )
+    assert refused[0].skipped == (("binance_usdm:BTCUSDT", "unknown"),)
+    assert refused[0].trading_costs_usd == 0
+    # a leg without a PD20 fill bar is an unfilled no_trade; the arm stays flat and later decisions
+    # still open (the run never refuses as a whole)
+    holed = _without_fill_bar(
+        inputs, "binance_spot:BTCUSDT_SPOT", datetime.combine(days[0], time(1), tzinfo=UTC)
+    )
+    continued = daily_module.run_carry(holed, days, arms=arms)
+    assert continued[0].skipped == (("binance_usdm:BTCUSDT", "no_trade"),)
+    assert "not opened" in continued[0].note
+    assert any("opened" in record.note for record in continued[1:])
+
+
 def test_run_benchmark_skips_undeclared_lags(parameters: BaselineParameters) -> None:
     """A comparison day whose preceding decision is not declared is skipped, never guessed."""
     inputs = tiny_world(parameters, days=5)
@@ -153,6 +227,150 @@ def test_run_benchmark_skips_undeclared_lags(parameters: BaselineParameters) -> 
     assert len(records) == len(days) - 1
     trimmed = tiny_world(parameters, days=3)
     assert daily_module.run_benchmark(trimmed, (FIRST_DAY,)) == ()
+
+
+# ------------------------------------------- costs = rate x turnover x equity (delta review)
+def _rate(parameters: BaselineParameters) -> Fraction:
+    from aiquant.crypto.ledger.costs import CostModel
+
+    return CostModel.from_parameters(parameters.ledger).rate_per_side(1)
+
+
+def test_costs_charge_the_traded_delta_and_reconcile_with_turnover(
+    parameters: BaselineParameters,
+) -> None:
+    """[G p.18]: every cost is the rate on the ACTUAL traded notional, on every baseline.
+
+    The superseded arithmetic charged 10 bp of the full re-target notional on every daily
+    rebalance (a 2-name steady book overstated its cost ~30-100x); here the charge is
+    ``rate x turnover x turnover_equity`` by construction, and on a steady book it stays far below
+    the book's own gross notional.
+    """
+    rate = _rate(parameters)
+    inputs = tiny_world(parameters, days=100, signed=("AAAUSDT", "BBBUSDT"))
+    days = warm_days(inputs)
+    trend = daily_module.run_trend(inputs, days)
+    rebalancing = [record for record in trend if record.turnover > 0]
+    assert rebalancing
+    for record in trend:
+        assert record.trading_costs_usd == (record.turnover * record.turnover_equity_usd * rate), (
+            record.day
+        )
+        assert record.fee_usd + record.half_spread_usd + record.slippage_impact_usd == (
+            record.trading_costs_usd
+        ), record.day
+    # a steady book trades its drift, not the whole target: the charge is strictly below the cost
+    # the full new-target notional would incur at the same rate
+    steady = rebalancing[-1]
+    assert steady.gross_exposure > 0
+    assert steady.trading_costs_usd < (steady.gross_exposure * steady.turnover_equity_usd * rate)
+    # xsmom: the same identity on its D102 pre-trade-equity basis
+    xsmom_records = daily_module.run_xsmom(
+        tiny_world(
+            parameters,
+            days=100,
+            signed=("AAAUSDT", "BBBUSDT"),
+            symbols=tuple(f"X{index:02d}USDT" for index in range(23)),
+        ),
+        days,
+    )
+    assert any(record.turnover > 0 for record in xsmom_records)
+    for record in xsmom_records:
+        assert record.trading_costs_usd == record.turnover * record.turnover_equity_usd * rate
+    # carry: the traded pair notionals on the committed-capital denominator
+    plan = tuple(
+        Fraction(1, 10_000) if offset < 12 else Fraction(-1, 10_000) for offset in range(20)
+    )
+    carry_inputs = tiny_world(
+        parameters, days=20, symbols=("BTCUSDT",), with_spot=True, funding_plan=plan
+    )
+    carry = daily_module.run_carry(
+        carry_inputs,
+        sorted(carry_inputs.eligibility),
+        arms={"binance_usdm:BTCUSDT": "binance_spot:BTCUSDT_SPOT"},
+    )
+    assert any(record.turnover > 0 for record in carry)
+    for record in carry:
+        assert record.trading_costs_usd == record.turnover * record.turnover_equity_usd * rate
+    # the venue benchmark is a return-space comparator ([G p.15]): it charges nothing, and its
+    # turnover is the membership/drift turnover the module computed, never a hard-coded zero (a
+    # book whose members drift apart - here one moving name against the flat names - must re-trade)
+    bench_inputs = tiny_world(
+        parameters,
+        days=10,
+        signed=("AAAUSDT", "BBBUSDT"),
+        symbols=tuple(f"X{index:02d}USDT" for index in range(23)),
+    )
+    benchmark = daily_module.run_benchmark(bench_inputs, sorted(bench_inputs.eligibility))
+    assert all(record.trading_costs_usd == 0 for record in benchmark)
+    assert any(record.turnover > 0 for record in benchmark)
+    assert benchmark[0].turnover == 0  # the first comparison instant has no rebalance row
+
+
+def test_trend_skips_and_drops_are_per_instrument_records(
+    parameters: BaselineParameters,
+) -> None:
+    """A no-bar order, a min-notional drop and a standing position are named records ([G p.7]).
+
+    The superseded driver iterated only ``execution.fills``, so an instrument with no fill bar
+    never entered the skip tuple and the report wrote an empty-instrument ``unknown`` row instead.
+    """
+    inputs = tiny_world(parameters, days=100, signed=("AAAUSDT", "BBBUSDT"))
+    days = warm_days(inputs)
+    # drop the 01:00 fill bar of AAAUSDT on the last day: its order is unfilled (no_trade) and its
+    # pre-trade position stands (PD24) - the run continues
+    dropped = _without_fill_bar(
+        inputs, "binance_usdm:AAAUSDT", datetime.combine(days[-1], time(1), tzinfo=UTC)
+    )
+    records = daily_module.run_trend(dropped, days)
+    last = records[-1]
+    assert ("binance_usdm:AAAUSDT", "no_trade") in last.skipped
+    assert "no PD20 fill bar" in last.note
+    # nothing was traded for it: its pretrade weight is unchanged and still held
+    assert (
+        last.pretrade_weights["binance_usdm:AAAUSDT"]
+        == last.signed_exposure["binance_usdm:AAAUSDT"]
+    )
+    # a min-notional floor above every order drops them all: each is recorded, nothing is charged
+    expensive = replace(
+        inputs,
+        terms=MappingProxyType(
+            {
+                name: replace(row, min_notional_usd=Fraction(10**12))
+                for name, row in inputs.terms.items()
+            }
+        ),
+    )
+    dropped_records = daily_module.run_trend(expensive, days)
+    for record in dropped_records:
+        assert ("binance_usdm:AAAUSDT", "min_notional_after_rounding") in record.skipped
+        assert record.trading_costs_usd == 0
+        assert record.turnover == 0
+
+
+def test_trend_carried_position_without_a_fill_bar_does_not_refuse(
+    parameters: BaselineParameters,
+) -> None:
+    """Design section 6: a carried position with no day-D fill bar is a no_trade, not a refusal.
+
+    The superseded ``carry_into_fill`` raised and refused the whole run; the position now stands,
+    is marked between its two real closes and the gap is recorded.
+    """
+    inputs = tiny_world(parameters, days=100, signed=("AAAUSDT", "BBBUSDT"))
+    days = warm_days(inputs)
+    holed = _without_fill_bar(
+        inputs, "binance_usdm:AAAUSDT", datetime.combine(days[1], time(1), tzinfo=UTC)
+    )
+    records = daily_module.run_trend(holed, days[:3])
+    carried = records[1]
+    assert ("binance_usdm:AAAUSDT", "no_trade") in carried.skipped
+    assert "binance_usdm:AAAUSDT" in carried.pretrade_weights
+    # the standing position's P&L over the day is booked: the contributions sum to the day's gross
+    assert sum(carried.contributions.values(), Fraction(0)) == (
+        carried.gross_pnl_usd / parameters.starting_equity_usd
+    )
+    # it is still held on the next day (the position was never dropped, never re-invented)
+    assert "binance_usdm:AAAUSDT" in records[2].pretrade_weights
 
 
 def test_fixture_calendar_readers() -> None:

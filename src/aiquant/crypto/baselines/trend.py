@@ -1070,6 +1070,10 @@ class TrendCarryIn:
     funding_usd: Fraction
     per_instrument_pnl_usd: Mapping[str, Fraction]
     quantities: Mapping[str, Fraction]
+    #: Carried positions whose PD20 fill bar is absent: the position stands (PD24) and is marked
+    #: from its previous close onward by the caller, with the [G p.7] ``no_trade`` gap recorded -
+    #: a missing bar never refuses the run and is never marked at an invented price.
+    unmarked: tuple[str, ...] = ()
 
     def as_mapping(self) -> Mapping[str, object]:
         """A JSON-safe record of the carry-in."""
@@ -1083,6 +1087,8 @@ class TrendCarryIn:
                 "per_instrument_pnl_usd": {
                     name: str(value) for name, value in sorted(self.per_instrument_pnl_usd.items())
                 },
+                "quantities": {name: str(value) for name, value in sorted(self.quantities.items())},
+                "unmarked": list(self.unmarked),
             }
         )
 
@@ -1100,10 +1106,15 @@ def carry_into_fill(
     a daily driver has not charged anywhere else, with a settlement exactly at the fill instant
     charged to the position held **before** the fill ([G p.17]'s event order).
 
+    A carried position whose PD20 fill bar is absent is **not** a refusal (design section 6: an
+    order without a fill bar is unfilled with reason ``no_trade`` and the pre-trade position
+    stands): it is excluded from the fill-mark P&L, listed in :attr:`TrendCarryIn.unmarked` and
+    left in :attr:`TrendCarryIn.quantities`, so the caller marks it onward from its previous close
+    and records the gap. A position is never marked at an invented price.
+
     Raises:
-        InputError: the days are not consecutive, a carried position has no usable previous close,
-            or no hourly bar opens at the fill instant (the carry is never marked at an invented
-            price).
+        InputError: the days are not consecutive, or a carried position has no usable previous
+            close (nothing is forward-filled).
     """
     if day != execution.decision_day + timedelta(days=1):  # pragma: no cover - the driver checks
         raise InputError(
@@ -1114,19 +1125,20 @@ def carry_into_fill(
     midnight = decision_instant_utc(day)
     pnl: dict[str, Fraction] = {}
     quantities: dict[str, Fraction] = {}
+    unmarked: list[str] = []
     for fill in execution.fills:
         quantity = fill.lot_rounded_quantity
         if quantity == 0:
             continue
         instrument_id = fill.instrument_id
-        bar = inputs.hourly_bar(instrument_id, fill_instant)
-        if bar is None:
-            raise InputError(
-                f"{instrument_id} at {fill_instant.isoformat()}: no hourly bar opens at the PD20 "
-                "fill instant, so the carried position cannot be marked (never an invented price)"
-            )
         previous_close = close_on(inputs, instrument_id, execution.decision_day)
         quantities[instrument_id] = quantity
+        bar = inputs.hourly_bar(instrument_id, fill_instant)
+        if bar is None:
+            # design section 6: the order is unfilled with reason no_trade and the pre-trade
+            # position stands; the caller books the standing position from its previous close
+            unmarked.append(instrument_id)
+            continue
         pnl[instrument_id] = quantity * (bar.open_usd - previous_close)
     funding = Fraction(0)
     for instrument_id, quantity in quantities.items():
@@ -1143,6 +1155,7 @@ def carry_into_fill(
         funding_usd=funding,
         per_instrument_pnl_usd=MappingProxyType(pnl),
         quantities=MappingProxyType(quantities),
+        unmarked=tuple(sorted(unmarked)),
     )
 
 
