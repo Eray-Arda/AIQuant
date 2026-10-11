@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from fractions import Fraction
 from itertools import pairwise
 from types import MappingProxyType
@@ -406,7 +406,16 @@ def xsmom_account(
         gross_pnl = equity * (growth - 1)
         # the funding is charged on the quantity the held book represents, sized at the record-start
         # equity (the equity at which the book was established)
-        funding = funding_of_day(inputs, weights, marked, equity=equity)
+        # the interval (previous decision, this decision] - the book held through it (a settlement
+        # exactly at the previous decision instant was charged by the previous record, before this
+        # book existed)
+        funding = funding_of_interval(
+            inputs,
+            weights,
+            start_utc=decision_instant_utc(marked),
+            end_utc=decision_instant_utc(day),
+            equity=equity,
+        )
         equity_end = equity + gross_pnl - funding - cost.cost_usd
         rows.append(
             XsmomAccountDay(
@@ -483,6 +492,11 @@ def drifted_weights(
     return MappingProxyType(drifted)
 
 
+def decision_instant_utc(day: date) -> datetime:
+    """The 00:00 UTC decision instant of a decision day (the interval's own boundary)."""
+    return datetime.combine(day, time(0, 0), tzinfo=UTC)
+
+
 def day_return(inputs: BaselineInputs, instrument_id: str, day: date) -> Fraction:
     """The close-to-close return of one instrument on one UTC day ([G p.16]'s daily returns).
 
@@ -500,14 +514,15 @@ def day_return(inputs: BaselineInputs, instrument_id: str, day: date) -> Fractio
     return current.close_usd / previous.close_usd - 1
 
 
-def funding_of_day(
+def funding_of_interval(
     inputs: BaselineInputs,
     weights: Mapping[str, Fraction],
-    day: date,
     *,
+    start_utc: datetime,
+    end_utc: datetime,
     equity: Fraction,
 ) -> Fraction:
-    """The day's funding charged on the book actually held ([G p.16, p.17]; D98 marks).
+    """The funding charged on the book held inside ``(start, end]`` ([G p.16, p.17]; D98 marks).
 
     The charge is ``sum_i q_i . M_i . f_i`` (positive = paid away, [G p.17]) with ``q_i`` the base
     quantity the held weight represents: a weight-based book holds ``q_i = w_i . E / M_i`` at the
@@ -517,15 +532,20 @@ def funding_of_day(
     multiplies dollars by a price again and overstates a settlement by the factor ``M`` (on the
     fixture world's ETHUSDT book it charged $10,325.60 where the dimensional charge is ~$1.54).
 
+    The interval is half-open on the left and closed on the right ([G p.17]'s event order: a
+    settlement due at an instant settles on the position held **before** that instant's fills). A
+    settlement exactly at the previous decision instant therefore belongs to the record that was
+    holding the *older* book, never to this one.
+
     ``equity`` is the equity the book was sized at (the trade's equity, D102): the quantity held
-    through the day was established at that equity.
+    through the interval was established at that equity.
     """
     total = Fraction(0)
     for instrument_id, weight in weights.items():
         if weight == 0:
             continue
         for row in inputs.funding_rows(instrument_id):
-            if row.calc_time_utc.date() != day:
+            if not (start_utc < row.calc_time_utc <= end_utc):
                 continue
             total += weight * equity * row.rate_decimal
     return total
@@ -577,7 +597,13 @@ def scenario_returns(
         funding = (
             Fraction(0)
             if multiplier == 0
-            else funding_of_day(inputs, weights, marked, equity=equity)
+            else funding_of_interval(
+                inputs,
+                weights,
+                start_utc=decision_instant_utc(marked),
+                end_utc=decision_instant_utc(day),
+                equity=equity,
+            )
         )
         equity_end = equity + gross_pnl - funding - cost
         out.append((equity_end - equity) / starting)

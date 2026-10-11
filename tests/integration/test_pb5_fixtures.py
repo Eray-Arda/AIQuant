@@ -1406,6 +1406,8 @@ def test_cli_freeze_writes_the_manifest(tmp_path: Path) -> None:
         "annualization_convention",
         "denominators",
     } <= set(payload)
+    # [G p.15]'s comparators ride in the freeze too (the additive block), never left dead
+    assert set(payload["comparators"]) == {"btc_buy_and_hold", "cash"}
     snapshots = payload["data_snapshots"]
     assert snapshots["fixture_dir"].endswith("tests/fixtures/hand/pb5")
     assert len(snapshots["manifest_sha256"]) == 64
@@ -1413,6 +1415,20 @@ def test_cli_freeze_writes_the_manifest(tmp_path: Path) -> None:
     assert "kline" not in snapshots  # the fixture world has no PB1 archive manifests
     # the delivered report carries [G p.15]'s additional simple comparators, not dead code
     report = json.loads((tmp_path / "out" / "baselines.json").read_text(encoding="utf-8"))
+    for name, baseline in report["baselines"].items():
+        # [G p.16]'s 1x/2x/3x evaluation: every baseline's cost_scenarios block is filled and the
+        # 1x series is the primary one (the superseded report shipped {} for all of them)
+        assert set(baseline["cost_scenarios"]) >= {"x1", "x2", "x3"}, name
+        assert baseline["cost_scenarios"]["x1"] == baseline["daily_net_account_returns"], name
+        if any(entry != "0" for entry in baseline["trading_costs"]):
+            # a baseline that trades pays more at 3x: the scenario block is a real recomputation
+            assert baseline["cost_scenarios"]["x3"] != baseline["cost_scenarios"]["x1"], name
+        else:
+            # a comparator with no execution costs has the same series at every multiplier
+            assert name == "venue_benchmark", name
+            assert baseline["cost_scenarios"]["x3"] == baseline["cost_scenarios"]["x1"], name
+        # the account equity path rides in the delivered report, so the packet reconciles with it
+        assert len(baseline["equity_usd"]) == len(baseline["daily_net_account_returns"]), name
     comparators = report["comparators"]
     assert set(comparators) == {"btc_buy_and_hold", "cash"}
     assert len(str(comparators["btc_buy_and_hold"]["two_point_return"])) > 0

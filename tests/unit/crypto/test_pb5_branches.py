@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from fractions import Fraction
 from pathlib import Path
 from types import MappingProxyType
@@ -593,6 +593,122 @@ def _warm_trend_days(inputs: BaselineInputs) -> tuple[date, ...]:
 def fill_capped(record: daily_module.DailyBaselineRecord) -> bool:
     """True iff the record's note says the PD27 cap bound that day."""
     return "capped at 0.1 %" in record.note
+
+
+def test_xsmom_funding_interval_settles_before_the_decision(parameters: BaselineParameters) -> None:
+    """A settlement exactly at the previous decision belongs to the previous record ([G p.17]).
+
+    The xsmom's interval is ``(previous decision, this decision]``: the settlement at exactly the
+    previous decision instant settled on the book held **before** that decision (charged by the
+    previous record), never on the book this record holds; the settlement exactly at this decision's
+    instant IS charged here (the fill is still an hour away). The superseded calendar-day read
+    charged the left-edge settlement to the new book and dropped the right-edge one.
+    """
+    inputs = _interval_world(parameters)
+    days = sorted(inputs.eligibility)[-2:]
+    decisions = [xsmom_module.xsmom_decision(inputs, day) for day in days]
+    account = xsmom_module.xsmom_account(inputs, decisions)
+    second = account.days[1]
+    # the world carries one settlement at exactly each decision instant and one 8 h later
+    book = {name: weight for name, weight in account.days[0].target_weights.items() if weight != 0}
+    assert book
+    from aiquant.crypto.baselines.xsmom import decision_instant_utc
+
+    start = decision_instant_utc(days[0])
+    end = decision_instant_utc(days[1])
+    expected = Fraction(0)
+    for name, weight in book.items():
+        for row in inputs.funding_rows(name):
+            if start < row.calc_time_utc <= end:
+                expected += weight * second.equity_start_usd * row.rate_decimal
+    assert second.funding_usd == expected
+    # the settlement at exactly the second decision instant is charged here ...
+    at_second = [
+        row for name in book for row in inputs.funding_rows(name) if row.calc_time_utc == end
+    ]
+    assert at_second, "the synthetic world declares the boundary settlement"
+    # ... and the one at exactly the first decision instant is not
+    at_first = [
+        row for name in book for row in inputs.funding_rows(name) if row.calc_time_utc == start
+    ]
+    assert at_first, "the previous decision instant's settlement is not in this interval"
+    # the first record has no book of its own (it sets one), so it charges no settlement at all
+    assert account.days[0].funding_usd == 0
+
+
+def _interval_world(parameters: BaselineParameters) -> BaselineInputs:
+    """A world with one funding settlement exactly at each decision instant and one at 08:00."""
+    from aiquant.crypto.baselines.panels import FundingRow, HourlyBar, InstrumentTerms
+
+    # enough instruments for the xsmom min-4 legs, each with its own amplitude so the ranking is
+    # deterministic
+    ids = tuple(f"binance_usdm:X{index:02d}USDT" for index in range(23))
+    daily: dict[str, list[DailyBar]] = {}
+    hourly: dict[str, list[HourlyBar]] = {}
+    funding: dict[str, list[FundingRow]] = {}
+    terms: dict[str, InstrumentTerms] = {}
+    for position, instrument_id in enumerate(ids):
+        close = Fraction(100)
+        bars: list[DailyBar] = []
+        hours: list[HourlyBar] = []
+        rows: list[FundingRow] = []
+        for offset in range(40):
+            up = Fraction(101 + position, 100)
+            close = close * (up if offset % 2 == 0 else Fraction(102, 100))
+            day = FIRST_DAY + timedelta(days=offset)
+            bars.append(
+                DailyBar(
+                    instrument_id=instrument_id,
+                    day_utc=day,
+                    close_usd=close,
+                    quote_volume_usd=Fraction(1_000_000),
+                    hours_present=24,
+                    usable=True,
+                )
+            )
+            for hour in (0, 1, 8):
+                hours.append(
+                    HourlyBar(
+                        instrument_id=instrument_id,
+                        open_time_utc=datetime.combine(day, time(hour), tzinfo=UTC),
+                        close_time_utc=datetime.combine(day, time(hour, 59, 59), tzinfo=UTC),
+                        open_usd=close,
+                        close_usd=close,
+                        quote_volume_usd=Fraction(1_000_000),
+                    )
+                )
+                if hour in (0, 8):
+                    # a distinct rate per instrument: the long and short legs must not cancel, so
+                    # the interval's edges are actually observable in the total
+                    rows.append(
+                        FundingRow(
+                            instrument_id=instrument_id,
+                            calc_time_utc=datetime.combine(day, time(hour), tzinfo=UTC),
+                            interval_hours=8,
+                            rate_decimal=Fraction(1 + position, 10_000),
+                        )
+                    )
+        daily[instrument_id] = bars
+        hourly[instrument_id] = hours
+        funding[instrument_id] = rows
+        terms[instrument_id] = InstrumentTerms(
+            instrument_id=instrument_id,
+            symbol=instrument_id.split(":")[1],
+            lot_step=Fraction(1, 1000),
+            min_notional_usd=Fraction(10),
+            funding_interval_hours=8,
+        )
+    return BaselineInputs(
+        daily_bars=MappingProxyType(daily),
+        hourly_bars=MappingProxyType(hourly),
+        funding=MappingProxyType(funding),
+        terms=MappingProxyType(terms),
+        eligibility=MappingProxyType(
+            {FIRST_DAY + timedelta(days=offset): ids for offset in range(1, 40)}
+        ),
+        parameters=parameters,
+        mark_source="daily",
+    )
 
 
 def test_report_record_helpers(tmp_path: Path) -> None:

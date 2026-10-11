@@ -1080,12 +1080,15 @@ def carry_source(
     payments: Sequence[CarryPayment],
     *,
     name: str = "carry",
+    multipliers: Sequence[int] = (),
 ) -> BaselineSource:
     """The carry baseline's report source ([G p.16]: one committed-capital denominator).
 
     The single day is the holding window: the spot leg's P&L, the perpetual leg's P&L, the funding
     and the costs are reported separately, and the net is divided by the **committed capital**
-    (PD16 v2's 1.15E; the deployed figure is published beside it).
+    (PD16 v2's 1.15E; the deployed figure is published beside it). ``multipliers`` fills the
+    [G p.16] 1x/2x/3x scenario block and the no-cost variant (neither costs nor funding) on the
+    same window, so the delivered source never ships an empty scenario field.
     """
     day = open_state.fill_instant_utc.date()
     denominator = flows.committed_capital_usd
@@ -1114,6 +1117,15 @@ def carry_source(
         # equity path is the committed capital moved by the window's net flows
         starting_equity_usd=denominator,
         equity_usd=(denominator + net,),
+        cost_scenarios=MappingProxyType(
+            {
+                **{
+                    f"x{multiplier}": ((net + flows.costs_usd * (multiplier - 1)) / denominator,)
+                    for multiplier in sorted(multipliers)
+                },
+                "no_cost": ((net + flows.costs_usd + flows.funding_usd) / denominator,),
+            }
+        ),
         days=(day,),
         net_returns=(net / denominator,),
         no_cost_returns=((net + flows.costs_usd + flows.funding_usd) / denominator,),
@@ -1144,9 +1156,11 @@ class BaselineFreeze:
     annualization_convention: str
     denominators: Mapping[str, str]
     #: The input identities the freeze was computed from (design section 4.5: PB6 traces a verdict
-    #: to its data snapshots). Optional and additive: the fixture's own required key set is the
-    #: fixed contract, and a run that knows its snapshots carries them beside it.
+    #: to its data snapshots) and [G p.15]'s additional comparators. Both are optional and additive:
+    #: the fixture's own required key set is the fixed contract, and a run that knows its snapshots
+    #: and comparators carries them beside it.
     data_snapshots: Mapping[str, Any] | None = None
+    comparators: Mapping[str, Any] | None = None
 
     @property
     def required_keys(self) -> tuple[str, ...]:
@@ -1187,6 +1201,7 @@ class BaselineFreeze:
                     if self.data_snapshots is not None
                     else {}
                 ),
+                **({"comparators": dict(self.comparators)} if self.comparators is not None else {}),
             }
         )
 
@@ -1202,12 +1217,16 @@ def freeze_manifest(
     baseline_hashes: Mapping[str, tuple[str, str]],
     denominators: Mapping[str, str],
     data_snapshots: Mapping[str, Any] | None = None,
+    comparators: Mapping[str, Any] | None = None,
 ) -> BaselineFreeze:
     """Build the freeze manifest ([G p.16]; ``frozen_before_search`` is always true here).
 
     Args:
         baseline_hashes: ``name -> (module path, canonical output hash)`` per baseline; the hash is
             the canonical SHA-256 of that baseline's outputs on the fixture world.
+        data_snapshots: The input identities the run was computed from, when known (additive to the
+            fixture's required key set).
+        comparators: [G p.15]'s additional simple comparators (BTC buy-and-hold, cash), when known.
     """
     if not code_commit:
         raise InputError("the freeze needs the code commit ([G p.16]: spec hash + code commit)")
@@ -1240,6 +1259,7 @@ def freeze_manifest(
         data_snapshots=(
             MappingProxyType(dict(data_snapshots)) if data_snapshots is not None else None
         ),
+        comparators=MappingProxyType(dict(comparators)) if comparators is not None else None,
     )
 
 

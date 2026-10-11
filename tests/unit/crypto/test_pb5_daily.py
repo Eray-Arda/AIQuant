@@ -92,6 +92,11 @@ def test_run_trend_labels_and_costs(parameters: BaselineParameters) -> None:
             ),
             Fraction(0),
         )
+    # the per-instrument contributions sum to the day's own gross P&L on the denominator
+    for record in records:
+        assert sum(record.contributions.values(), Fraction(0)) == (
+            record.gross_pnl_usd / parameters.starting_equity_usd
+        )
     # every scenario series is a full end-to-end recomputation with the day count preserved
     for name in ("x1", "x2", "x3", daily_module.NO_COST_KEY):
         assert {record.cost_scenarios[name] is not None for record in records} == {True}

@@ -259,7 +259,17 @@ def _run_fixture(
                     carry_records.extend(dict(item.as_mapping()) for item in payments)
                     carry_records.append(dict(close.as_mapping()))
                     carry_records.append(dict(flows.as_mapping()))
-                    sources.append(carry_source(state, close, flows, payments))
+                    sources.append(
+                        carry_source(
+                            state,
+                            close,
+                            flows,
+                            payments,
+                            multipliers=(
+                                inputs.parameters_or_raise.ledger.cost_scenario_multipliers
+                            ),
+                        )
+                    )
                     hashes["carry"] = events_hash(carry_records)
                     del opened[perp_id]
     header = _header(spec, spec_path, inputs, days, data_snapshots=data_snapshots)
@@ -701,6 +711,7 @@ def print_freeze(
         },
         denominators=denominators,
         data_snapshots=data_snapshots,
+        comparators=dict(run.report.comparators),
     )
     payload = json.dumps(_jsonable(dict(manifest.as_mapping())), sort_keys=True, indent=2)
     digest = hashlib.sha256((payload + "\n").encode("utf-8")).hexdigest()

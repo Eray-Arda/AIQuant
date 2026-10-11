@@ -121,11 +121,17 @@ exact-surd algebra holds one radicand only. The report header names the precisio
 5. **Execution (PD20/D83)**: the fill instant is the open of the hourly bar opening **1 h after**
    the decision; the decision price is the previous day's close and the two are published side by
    side so "no fill at the signal price" is observable. Per order: `desired_q = w·E/f` at the
-   declared precision, lot-rounded **toward zero** to the lot step (PD9), minimum notional tested
-   **after** rounding, a dropped residual below the minimum, fees on **filled** notional only. The
-   order is sized by the ledger's own pipeline semantics
+   declared precision (E = the **equity at the fill**, the once-daily rebalance's current equity),
+   the **PD27 participation cap** (`|order| <= 0.1 % x the trailing 720-completed-hour median hourly
+   quote volume at the decision`, [G p.18]; a capped order fills what the cap allows and the
+   remainder is cancelled, PD24; an instrument whose median is **not sourced** has its order
+   **refused**, never filled uncapped), lot-rounded **toward zero** to the lot step (PD9), minimum
+   notional tested **after** rounding, a dropped residual below the minimum, fees on **filled**
+   notional only. The order machinery mirrors the ledger's own pipeline semantics
    (`reference.size_order`: `dq = (w·E − q_now·P)/P`, participation cap at the decision, lot floor,
-   min-notional after rounding) for a later rebalance in the same world.
+   min-notional after rounding) for a later rebalance in the same world. The fixture world declares
+   no trailing hourly volume series (its SCHEMA's constant-volume ``participation_cap_test`` checks
+   the cap by inspection), so no cap is applied there and no frozen value moves.
 6. **Account series**: per day, `gross_pnl = Σ q_i·(P_t − P_{t−1})` on the trade closes,
    `funding = Σ over settlement hours of q_i·M_i·f_i` (positive = paid away; the mark is the
    position's mark at the settlement hour, D98; `−q·M·f` is the cash flow, [G p.17]),
@@ -134,7 +140,17 @@ exact-surd algebra holds one radicand only. The report header names the precisio
    PD16/PD22 trend denominator with the PD21 buffer disclosed (R-9). `net_exposure`/`gross_exposure`
    are `Σ q_i·P_i` and `Σ |q_i·P_i|` at the day's close ([G p.19] realized exposure reported).
    The **1x/2x/3x** scenarios recompute the whole series end to end ([G p.16]).
-7. The **no-cost variant** is retained for arithmetic comparison ([G p.16]) as a labelled output.
+7. The **no-cost variant** is retained for arithmetic comparison ([G p.16]) as a labelled output:
+   the same book with **neither execution costs nor funding** (the ratified E9 reading), computed on
+   its own end-to-end equity path.
+8. **The real-data path drives this same core.** The decision-day driver composes exactly these
+   primitives: the book and `trend_execution` at each decision, the **carried book** marked from its
+   close into the next PD20 fill (`carry_into_fill`: the pre-fill P&L ``Σ q·(open(D) − close(D−1))``
+   and the settlements due at or before that fill, charged on the position held), and the day's
+   post-fill record from `trend_account`; every record closes the [G p.17] identity and the equity
+   path it publishes reconciles with its own P&L flows. A decision whose book refuses (no complete
+   window, fewer than two instruments, a zero volatility with a non-zero sign) **refuses the run**;
+   it is never a silent carry-forward.
 
 ### 4.2 `xsmom.py` — Baseline 2 ([G p.16], PD5, PD22)
 
@@ -150,8 +166,15 @@ exact-surd algebra holds one radicand only. The report header names the precisio
 4. **Sequence**: once-daily rebalance; the pre-trade weights are the previous book drifted by the
    day's returns (`w_i(1+r_i)/growth`, entrants have no pre-trade weight, an exit is still held);
    turnover = `Σ|target − pre-trade|` over the union (entrants and exits included, [G p.18]) on the
-   pre-trade equity denominator (D102); the **net** output deducts fees **and funding**, the
-   **no-cost** output is retained ([G p.16]).
+   **pre-trade equity** denominator — the equity **at the trade**, after the marked day's P&L (D102)
+   — and the funding is charged on the book held over the interval `(previous decision, this
+   decision]` at the equity the book was established with: a settlement at exactly the previous
+   decision instant settled on the older book and was charged by the previous record, while one at
+   exactly this decision's instant is charged here ([G p.17]'s settle-before-fill order). The
+   **net** output deducts fees **and funding**, the **no-cost** output (neither) is retained
+   ([G p.16]). A **suspended** decision (fewer than `min_per_leg` per leg) produces no new target:
+   the previous book stands, nothing is traded and no turnover is charged (a liquidation would
+   substitute the intended weight 0, which PD24 forbids); the record is flagged.
 5. Label: "a project adaptation, not an exact Liu–Tsyvinski–Wu claim" ([G p.16]); never the LTW
    size factor ([G p.15]).
 
@@ -164,12 +187,18 @@ exact-surd algebra holds one radicand only. The report header names the precisio
    zero is NOT positive. The condition forecasts nothing ([G p.16]): only settlements already
    observed enter, and a settlement at or after the decision instant never changes it (the leakage
    trap).
-2. **Open** (D99 E-2, the controller's reading, the pb5 fixture's frozen value): `q =
-   floor_lot(min(0.5E/spot_ref, 0.5E/perp_ref))` at the PD20 fill-bar opens, held on **both** legs
-   (spot long `+q`, perp short `−q`); the unallocated lot remainder stays cash; both legs are
-   charged 10 bp of their filled notional; the collateral reserved is `1.3·q·perp_ref` held
-   separately and never netted; the deployed committed capital is `q·spot_ref + 1.3·q·perp_ref` and
-   the PD16 v2 **design** capital is 1.15E. **The return denominator is 1.15E** (PD16 v2/D84): it is
+2. **Open** (D99 E-2 as re-read by **D119**: the cost reserve is the frozen reading; pb3's
+   `05_carry.yaml` R-5 and pb4's `04_stress.yaml` s1 pin the same arithmetic): each leg is sized
+   from `0.5E/(1 + c)` (`c` = the declared per-side cost rate, 10 bp) at the PD20 fill-bar opens,
+   lot-rounded toward zero, and the traded quantity is `q = min(spot_leg, perp_leg)`, held on
+   **both** legs (spot long `+q`, perp short `−q`); the unallocated lot remainder stays cash; both
+   legs are charged 10 bp of their filled notional; the collateral reserved is `1.3·q·perp_ref`
+   held separately and never netted; the deployed committed capital is `q·spot_ref + 1.3·q·perp_ref`
+   and the PD16 v2 **design** capital is 1.15E. The **perpetual leg's** order is capped by PD27
+   (`0.1 % x` the trailing median hourly quote volume, matched down symmetrically; the spot leg
+   carries no cap — the perpetual archive does not price spot volume, the same reading as
+   `reference.size_order`), and an unsourced median refuses the open. **The return denominator is
+   1.15E** (PD16 v2/D84): it is
    stated in the report and identical across returns, Sharpe, drawdown and turnover ([G p.9]); the
    deployed figure is reported beside it (E-PB5-4).
 3. **Payments** ([G p.17], D98): every settlement strictly inside the holding window is charged on
@@ -196,8 +225,11 @@ exact-surd algebra holds one radicand only. The report header names the precisio
 3. **Turnover**: `Σ|target − pre-trade|` over the union with the pre-trade weights drifted by the
    day's returns ([G p.18]).
 4. **BTC buy-and-hold**: a two-point price computation from the information instant to the valuation
-   instant, no costs, no funding ([G p.15]).
-5. **Cash**: a zero-yield series ([G p.15, 19] — no Treasury yield on collateral by default).
+   instant, no costs, no funding ([G p.15]); the delivered report carries it (and the cash series)
+   in its own ``comparators`` block, on both the fixture and the real path, so the comparator is
+   never dead code.
+5. **Cash**: a zero-yield series ([G p.15, 19] — no Treasury yield on collateral by default), carried
+   beside the BTC comparator with its days and cumulative return.
 6. **Labels**: never the string "total crypto market" (asserted absent), the permitted label is the
    equal-weight venue return benchmark with one-decision-lagged membership, carries venue, sample
    and spec version; a low-minus-high volume sort is a **liquidity sort**, never the LTW size factor;
@@ -205,17 +237,24 @@ exact-surd algebra holds one radicand only. The report header names the precisio
 
 ### 4.5 `report.py` — the baseline report and the freeze ([G p.16, 20, 9]; [G p.34])
 
-Header: spec path/status/sha256/canonical-json sha256, code commit (full + short), release/snapshot
-ids, the fill convention, the **precision statement**, annualization convention, cost scenario
-label, venue, sample dates, the exception list, and the verdict label.
+Header: spec path/status/sha256/canonical-json sha256, code commit (full + short),
+``data_snapshots`` (the kline/funding/mark manifest paths, sha256s and the snapshot ids they cover;
+the PB2 membership log's sha256, row/decision/instrument counts; the exchangeInfo path, sha256 and
+WP1 snapshot id — design section 4.5's identity block, so PB6 traces a verdict to the exact inputs),
+the fill convention, the **precision statement**, annualization convention, cost scenario label,
+venue, sample dates, the exception list, and the verdict label.
 
 Per baseline ([G p.16]): daily net account return, gross P&L, funding, trading costs (by component:
 fee/half-spread/impact), exposure `{gross, net}`, turnover, drawdown, **missing-data decisions**
 (`{day, instrument_id, reason_code}` with the [G p.7] vocabulary), eligible count, and the
 **1x/2x/3x** cost scenarios — each computed end to end, with no headline selecting a window.
 
-Packet fields ([G p.20], those that apply to fixed baselines): cumulative equity, maximum drawdown
-and duration, worst day/week, daily mean and standard deviation, **Sharpe with its uncertainty**
+Packet fields ([G p.20], those that apply to fixed baselines): cumulative equity (the **account's
+own equity path** — every source publishes its ``equity_usd`` and the source constructor refuses one
+that does not reconcile with its own P&L flows, so a compounded constant-denominator arithmetic
+series is never presented as account equity; the [G p.16] R-9 series stays published, labelled),
+maximum drawdown and duration, worst day/week, daily mean and standard deviation (from the account-
+relative daily returns), **Sharpe with its uncertainty**
 (annualised mean / annualised sd with the standard error of the mean and `n_days`), **monthly return
 panels**, **long-only and short-only contributions**, gross and net exposure, costs by component,
 funding contribution, instrument concentration.
@@ -228,7 +267,9 @@ The **freeze** (`BaselineFreeze`): `spec_path`, `spec_status`, `spec_file_sha256
 `frozen_before_search: true`, `baselines` (one entry per baseline with its module path and the
 canonical hash of its outputs on the fixture world), `cost_scenario_label`,
 `annualization_convention`, `denominators` — the required key set of
-`tests/fixtures/hand/pb5/05_manifest_and_report.yaml`. The CLI prints it on every run and
+`tests/fixtures/hand/pb5/05_manifest_and_report.yaml` — plus an additive ``data_snapshots`` block
+(the same identities as the header) whenever the run knows its inputs (the fixture path records its
+own MANIFEST.sha256). The CLI prints it on every run and
 `--freeze` writes `reports/pb5/baseline_freeze.json`. `frozen_at_utc` is the run's own clock; two
 runs of the same commit differ only in that field, so the **hash of the baselines' own outputs** (not
 of the manifest) is the reproducibility anchor.
@@ -243,9 +284,16 @@ and `reports/pb5/baseline_freeze.json`; per-day per-instrument detail goes to th
 * **Default (real data)**: loads the frozen spec; reads the PB2 universe from the membership log
   (`data/reports/pb2/membership_log.jsonl.gz`, the `universe_member` rows written by
   `aiquant.crypto.universe_audit` — R-1: the baselines rank and trade the PB2 universe and never
-  re-decide it); streams the PB1 archive (klines → daily bars, fundingRate → realized settlements,
-  markPriceKlines → the mark series, the hourly bar at the fill instant for every fill) and writes
+  re-decide it); **streams** the PB1 archive — only the universe's instruments (plus the two carry
+  arms) are materialised, klines → daily bars and the PD20 fill bars, fundingRate → realized
+  settlements, markPriceKlines → the settlement marks **only** at the hours a settlement read can
+  touch, and the hourly quote volumes feed the PD27 rolling median window (720 completed hours) as
+  a per-instrument streaming median, never a stored series — and writes
   `reports/pb5/baselines.{json,md}` plus the gitignored detail rows; prints the freeze manifest.
+  The measured peak on the synthetic archive slice is asserted by
+  `tests/unit/crypto/test_pb5_realdata.py` and the run's header publishes the loaded row counts, so
+  a regression to a materialising reader fails loudly. The real run refuses on an unbuildable book
+  or an unsourced participation median (never an uncapped fill).
 * **`--fixture pb5`**: the fixture world's **inputs only** replay through the same production API,
   with the manifest guard and the frozen-spec refusal; prints one SHA-256 for the report.
 * **`--freeze`**: additionally writes `reports/pb5/baseline_freeze.json` ([G p.16]: saved before any
@@ -261,11 +309,24 @@ and `reports/pb5/baseline_freeze.json`; per-day per-instrument detail goes to th
    neutrality is never called beta neutrality ([G p.19]).
 3. xsmom: gross exactly 1.0, net exactly 0, `floor(0.2N)` per leg, `min 4` enforced.
 4. Carry: spot quantity == −perp quantity exactly (matched base-asset quantities, [G p.16]).
-5. Every funding payment uses `charged = q·M·f` with `M` the D98 mark of the position actually held.
+5. Every funding payment uses `charged = q·M·f` with `M` the D98 mark of the position actually held;
+   a **weight-based** book (xsmom) charges `w·E·f`, because its base quantity is `q = w·E/M` at the
+   settlement's own mark, so the mark cancels exactly (the superseded `w·E·M·f` multiplied dollars by
+   a price again and overstated a settlement by the factor `M`).
+5b. Every settlement is charged exactly once, on the book held at its instant: an interval is
+   `(previous decision, this decision]` / `(previous fill, this fill]` and a settlement due exactly
+   at a decision/fill instant settles **before** that instant's fills ([G p.17]'s event order).
 6. No fill occurs at the signal price (PD20): the decision price and the fill price are both
    published and differ in the fixture world.
+6b. The PD27 participation cap binds every order that has a median: `|order| <= 0.1 % x the trailing
+   median hourly quote volume`; the cancelled remainder leaves realized holdings standing (PD24), and
+   an order whose median is unsourced is **refused**, never filled uncapped.
 7. Missing is never zero: skipped instruments produce a skip record with a reason code; a missing
    window never becomes a zero return.
+7b. The report's cumulative equity, drawdown, worst week and monthly panel read the account's own
+   `equity_usd` path, and `BaselineSource` refuses a path that does not reconcile with its own
+   `gross_pnl - funding - costs` flows; the constant-denominator series is published separately and
+   labelled, never presented as account equity.
 8. Determinism: two runs of the same inputs produce byte-identical JSON (sorted keys, exact
    fractions as strings, no float in a decision path).
 
@@ -280,7 +341,9 @@ and `reports/pb5/baseline_freeze.json`; per-day per-instrument detail goes to th
 | a zero volatility with a zero sign | weight 0, listed (E-PB5-1) |
 | no hourly bar at the PD20 fill instant | the order is **unfilled** with reason `no_trade` in the missing-data decisions; the pre-trade position stands (PD24, E-5 style) |
 | a fill below the minimum notional after rounding | dropped, reason `min_notional_after_rounding`, no fee |
-| a settlement exactly at the decision instant | excluded (PD19 strict-before); the leakage trap fixture asserts it |
+| a settlement exactly at the decision instant | excluded from the carry condition (PD19 strict-before; the leakage trap fixture asserts it). For the **accounts**, a settlement exactly at a decision/fill instant settles on the position held before the fills and is charged by the interval that held it ([G p.17]) |
+| an order whose PD27 participation median is not sourced | refused, never filled uncapped; the missing-data decisions carry the instrument with reason `unknown` |
+| a decision whose trend book cannot be built (no complete window, fewer than two instruments, a zero vol with a non-zero sign) | `BaselineInputError` naming the decision: the run refuses, never a silent carry-forward of the previous book |
 | a funding settlement with no mark bar at the settlement hour | `BaselineInputError` (the settlement mark is the venue's number; it is never guessed) — a coverage failure (PD26) is a PB2 eligibility matter |
 | a baseline window with a gap | skipped with the gap's reason code (PD22) |
 
@@ -295,14 +358,19 @@ and `reports/pb5/baseline_freeze.json`; per-day per-instrument detail goes to th
   comparators' lagged membership, returns, turnover, BTC and cash, and the label assertions; the
   freeze manifest keys/shapes and the report field list. 33 tests.
 * `tests/unit/crypto/test_pb5_baselines.py` — the precision rule, the panel/contract validators, the
-  window edges, the rule invariants, the report metrics and the CLI readers (27 tests);
+  window edges, the rule invariants, the report metrics and the CLI readers (27 tests, including the
+  driver→report source mapping's scenario/equity fields);
   `tests/unit/crypto/test_pb5_daily.py` — the decision-day driver on synthetic worlds
-  (11 tests, with the shared `pb5_world.tiny_world` builder);
-  `tests/unit/crypto/test_pb5_branches.py` — the branch/refusal paths of every module (20 tests).
-* Measured on this host: **91 PB5 tests**, 6,331 passed / 8 skipped in the full suite,
-  **98 % branch coverage** on `crypto/baselines/**`, `tests/fixtures/hand/pb5/verify_oracle.py`
-  (8,679 checks) ALL AGREE, and two runs of `make crypto-baselines --fixture pb5` print identical
-  `baselines.json` / `baselines.md` / detail digests.
+  (13 tests, with the shared `pb5_world.tiny_world` builder and the settlement-at-the-fill boundary
+  worlds); `tests/unit/crypto/test_pb5_branches.py` — the branch/refusal paths of every module
+  (21 tests, including the PD27 refusals and the xsmom funding interval's edges);
+  `tests/unit/crypto/test_pb5_realdata.py` — the real-data loaders on a synthetic archive slice
+  (8 tests: the universe/mark filtering, the PD27 streaming medians, the input identities and the
+  measured peak-memory bound).
+* Measured on this host: **102 PB5 tests** (`-k pb5`; the superseded count was 91),
+  `tests/fixtures/hand/pb5/verify_oracle.py` (8,761 checks) ALL AGREE, and two runs of
+  `make crypto-baselines --fixture pb5` print identical `baselines.json` / `baselines.md` / detail
+  digests.
 * No-cost retention, determinism (two runs byte-identical), prefix-vs-full (a future settlement or a
   future daily bar injected after the decision changes nothing) and the prefix truncation are all
   asserted in the integration test.
@@ -325,33 +393,29 @@ and `reports/pb5/baseline_freeze.json`; per-day per-instrument detail goes to th
 
 ## 9. Escalations (recorded, not silently decided)
 
-1. **Carry sizing: the cost reserve.** `specs/crypto_spec.yaml`/D99's controller text and the pb5
-   fixture size the legs as `floor_lot(min(0.5E/spot_ref, 0.5E/perp_ref))` (**no** cost reserve),
-   while PB4's `ledger/risk.carry_capital` (and pb3's SCHEMA R-5) divides by `(1 + 10 bp)` first.
-   On the pb5 fixture the two readings give 1.208 vs 1.207. PB5 implements the D99/pb5 reading
-   (the frozen expected value for this work package) and **reports the divergence** — the PB6 record
-   must reconcile them (one of the two WPs has to change, and it is not PB5's call).
-2. **Two lot-rounding helpers disagree.** `ledger/reference._floor_to_lot` uses Python floor
-   division (for a negative quantity it rounds **away from zero**: −3.8733 → −3.874), which is what
-   every pb3/pb5 fixture value encodes; `ledger/costs.lot_round_toward_zero` truncates toward zero
-   (−3.873). PB5's own sizing uses the reference semantics (it must reproduce the fixtures) and the
-   divergence is reported for PB6/PB4 to reconcile. The pb5 fixture's phrase "floor toward zero"
-   describes the fixture's own value loosely: its value is the mathematical floor.
-3. **The pb5 fixture set's cost rate is 1 % per side (100 bp), not PD10's 10 bp.** Every `fee`,
-   `trading_costs`, `entry_costs`/`exit_costs`, `cost_at_1x/2x/3x` and `cost_scenarios` value in
-   `01_trend.yaml`, `02_xsmom.yaml` and `03_carry_condition.yaml` is exactly **ten times** the
-   frozen `costs.total_bp_per_side` scenario (10 bp = 0.001, the [G p.18] worked example's
-   "$4,000 notional at 10 bp costs $4"). The production path applies the spec; the integration test
-   asserts both readings and the factor, so neither can drift silently. Consequence worth
-   recording: the fixture's own three-day trend series reproduces *exactly* once the 100 bp rate is
-   used, which proves the rest of the account arithmetic is sound and isolates the defect to the
-   rate.
-4. **`01_trend.yaml` `final.realized_annualized_vol` contradicts the fixture's own book.**
-   `sqrt(w'Σw · 365)` over the fixture's own final weights and its own covariance gives
-   `0.0975904844024635056428719413…` (the production value, asserted by the test); the fixture
-   publishes `8.066018886620685126417328` beside an `exact_form` whose inner value (0.178) cannot be
-   reconciled with its own `daily_variance` (0.0000332). The fixture is manifest-locked; the test
-   pins both.
+1. **Carry sizing: the cost reserve — RESOLVED (D119).** The controller re-adopted the cost reserve
+   as the frozen reading: each leg is sized from `0.5E/(1 + c)` (`c` = the declared per-side cost
+   rate) before lot rounding, matched at the smaller per R-5 — pb3's `05_carry.yaml` and pb4's
+   `04_stress.yaml` s1 pin the same arithmetic. PB5 implements it (`carry.carry_open` divides by
+   `1 + c` before the lot floor) and the integration test asserts the reserve computation and that
+   it agrees with `ledger/risk.carry_capital`; the fixture's superseded no-reserve values
+   (151/125-style) are being re-derived by the fixture author and are asserted *absent*, never
+   pinned.
+2. **Two lot-rounding helpers — RESOLVED by the fixture re-derivation (commit 966ef46).** Every
+   re-derived pb5 fixture value is **toward zero** for a negative quantity (−3.873359 → −3.873), the
+   arithmetic of `ledger/costs.lot_round_toward_zero`; PB5's own sizing now truncates the magnitude
+   and re-applies the sign (the same rule), so the two helpers agree wherever the fixtures look.
+3. **Cost rate — RESOLVED (commit 966ef46).** The fixture's every `fee`, `trading_costs`,
+   `entry_costs`/`exit_costs`, `cost_at_1x/2x/3x` and `cost_scenarios` value was re-derived at the
+   frozen `costs.total_bp_per_side` scenario (10 bp = 0.001, the [G p.18] worked example's "$4,000
+   notional at 10 bp costs $4"); production and the fixture now charge the same rate, and the
+   integration test asserts both the value and the 10 bp identity, with the superseded 100 bp
+   reading asserted absent.
+4. **`01_trend.yaml` `final.realized_annualized_vol` — RESOLVED (commit 966ef46).** The fixture now
+   publishes the nested-root form `sqrt((P + Q·sqrt(R))·365)` that its own capped book implies
+   (`0.09759048440246350564287194`), the production value exactly; the test asserts the fixture's
+   decimal *and* the value of its exact form against the book's own variance surd, so the two can
+   never drift apart.
 5. **`risk.scale_to_gross` cannot normalise a trend book with an irrational raw gross**, which is the
    general case (the raw inverse-vol gross is `(15·√14/14)·S`): PB4's `risk.trend_book` refuses such
    a book, so PB5 composes the same pipeline from the same PB4 primitives with the exact division
