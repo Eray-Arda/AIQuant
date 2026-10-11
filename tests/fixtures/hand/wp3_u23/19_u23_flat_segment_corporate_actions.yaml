@@ -25,15 +25,17 @@
 # entitled_shares = 0 (flow 0)") - fixtures 04 (split) and 05 (a zero-entitlement dividend) are the approved
 # precedent for the emission, so a silent skip is wrong.
 #
-# STATUS. `u23_status: PROPOSED_RESOLUTION_NOT_YET_RATIFIED`: this file states the derived answer, but the
-# approved law until the controller ratifies it is still the raise, which file
-# 19c_u23_current_law_raise.yaml pins for the same inputs. The two files are the switch.
+# STATUS. `u23_status: RATIFIED_IN_D123` (flipped from PROPOSED_RESOLUTION_NOT_YET_RATIFIED by the
+# engine fixer under controller decision D123; no input, derivation or expected value of this file was
+# touched, only this status paragraph and the two status keys above it, and the manifest line was
+# regenerated). The derived answer below is the law now, and 19c_u23_current_law_raise.yaml - which
+# pinned the raise for the same inputs - was flipped to pin the raise's ABSENCE instead.
 schema_version: 1
 scenario: "19_u23_flat_segment_corporate_actions"
 conventions_version: "1.3-DRAFT"
-u23_status: "PROPOSED_RESOLUTION_NOT_YET_RATIFIED"
+u23_status: "RATIFIED_IN_D123"
 u23_supersedes_if_ratified: "19c_u23_current_law_raise"
-engine_expectation_now: "The current engine rejects these inputs with U23_CORPORATE_ACTION_IN_FLAT_SEGMENT (D77, specs/wp3_design.md 11.4) before any event; this file is the proposed resolution and therefore FAILS against the current engine by design. Do not weaken the engine or this file to make them agree."
+engine_expectation_now: "RATIFIED (controller decision D123, fixtures merged at aff3af4): the engines now produce these `expected` events - the three corporate actions are RECORDED and the zero-position ones are economically inert - and 19c's raise is ABSENT. The status keys were flipped by the engine fixer under D123; no input, derivation or expected value of this file was touched, and its manifest line was regenerated."
 description: "U23 (flat-segment corporate actions) on an account holding ZERO of the asset: funded +0.5/-0.5 segment -> FLAT_UNAVAILABLE exit -> labelled re-entry in ONE continuous account. Three corporate actions, all on a zero position, all RECORDED and all economically inert: (1) a cash dividend on SEC_A ex on 2024-02-01, the first execution session, at session start BEFORE the first execution (C27 rule 6: sessions before the first execution have no segment, so the event is in no segment and the session's prior_close_to_open leg is an unowned zero-return cash leg); (2) a 2-for-1 split on SEC_B effective 2024-02-06 INSIDE the flat segment (shares 0 -> 0, the mark 42 -> 21, no account change); (3) a cash dividend on SEC_A ex 2024-02-06 INSIDE the flat segment (entitled 0 -> cash_flow 0). Every corporate action in this file is on an asset whose position at the prior close is exactly 0 (checked by the oracle), so the unchanged ledger rules C07 and C09 give exact zeros: the close equities and period returns are identical to the same run without the events (u23_no_event_twin), the flat closes stay 0 and the account keeps exactly the cash the exit left. The re-entry at the 2024-02-07 open is sized on the post-event cash and filled at the RAW POST-SPLIT open 20, which is the one real consequence of the split: it rebases the basis of the asset's later marks. u23_counterfactuals lists the wrong numbers a mutation that adjusts the flat account produces (cash credited, position resurrected, event silently skipped, pre-split entry basis). Held-position corporate actions are NOT re-derived here: 04_split, 05_cash_dividend and 05b_short_dividend_debit remain the authority for them."
 guide_refs: ["G p.7", "G p.8", "G p.9", "G p.12", "G p.18", "G p.20"]
 conventions_used: ["C01", "C02", "C03", "C04", "C05", "C06", "C07", "C09", "C14", "C16", "C17", "C18", "C19", "C20", "C21", "C22", "C24", "C25", "C26", "C27"]

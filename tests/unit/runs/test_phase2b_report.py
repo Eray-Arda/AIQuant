@@ -167,6 +167,12 @@ def _statistics(*, status: str = STATUS_COMPLETE) -> AccountStatistics:
         executions=1,
         retries=0,
         corporate_actions=MappingProxyType({"dividend": 1}),
+        # D123(a): the account report publishes the disposition of a flat-window corporate action.
+        corporate_action_dispositions=(
+            MappingProxyType({"recorded_inert_zero_position": 1})
+            if complete
+            else MappingProxyType({})
+        ),
         segments=(_segment(),) if complete else (),
         daily_series_sha256="sha256:" + "ab" * 32,
         daily=_daily() if complete else (),
@@ -325,6 +331,15 @@ def test_account_json_of_an_unavailable_run() -> None:
     assert node["status"] == STATUS_UNAVAILABLE
     assert node["account"]["final_equity"] is None
     assert node["segments"] == []
+    # an unavailable run has no event log, so it records no disposition either (D123(a))
+    assert node["account"]["corporate_action_dispositions"] == {}
+
+
+def test_account_json_publishes_the_corporate_action_dispositions() -> None:
+    """D123(a): the run-report record of a flat-window corporate action's disposition (the name
+    is the fixture author's PROPOSED default, user review pending)."""
+    node = account_json(_statistics())
+    assert node["account"]["corporate_action_dispositions"] == {"recorded_inert_zero_position": 1}
 
 
 def test_account_json_reports_the_recorded_raises() -> None:

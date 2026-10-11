@@ -209,13 +209,13 @@ Status: builder design, written before the v1.3 code. Sources: conventions v1.3 
 
 ### 11.1 Scope
 
-1. Loader (`engine/scenario.py`): `targets[].segment` and `targets[].portfolio_label` (C24), the C25 validation in the fixed order, `Scenario.segmented`, `Scenario.segment_plan()` (maximal runs of equal tags in decision-date order, C27 rule 1), the load-time U23 checks, the new top-level descriptive keys `conventions_version` and `regression_of` (never read).
+1. Loader (`engine/scenario.py`): `targets[].segment` and `targets[].portfolio_label` (C24), the C25 validation in the fixed order, `Scenario.segmented`, `Scenario.segment_plan()` (maximal runs of equal tags in decision-date order, C27 rule 1), the U23 load-time check (an unresolved terminal event in a segmented run only; the flat-window dispositions of D123 are decided at run time - see 11.4), the new top-level descriptive keys `conventions_version` and `regression_of` (never read).
 2. Reference simulator (`engine/ref_simulator.py`, exact and decimal34): one continuous account unchanged (C26); the flat-exit retry (C28, D72) and the four D74 errors; the segment overlay (C27): legs, segment series per close, segment records, account continuity, per-segment labels.
 3. Vector engine (`engine/vector_engine.py`): the same accounting and retry logic in float64 masks; a `VectorSegments` overlay computed from the engine's own arrays. It still does not import `ref_simulator` (the existing import test covers it).
 4. `engine/fixture_report.py`: hash of a segmented run covers the segment report; the legacy 18-fixture OVERALL is printed next to the full-set OVERALL.
 5. Tests (section 11.8). No change to `tests/fixtures/hand/`, to any tolerance, or to any old expected value.
 
-Out of scope (still UNRESOLVED, raise): U21 (combining segments for Sharpe, drawdown, turnover: segments are reported separately), U23 (corporate actions in or at a flat segment, end-of-sample liquidation), U26 (four retry cases).
+Out of scope (still UNRESOLVED, raise): U21 (combining segments for Sharpe, drawdown, turnover: segments are reported separately), U23's remaining halves (a dividend or split on a stale residual position held in a flat period, a held resolved terminal event in the window, and the end-of-sample liquidation; D123 resolved the zero position and the decision-to-fill interior case, conventions v1.5 C30), U26 (four retry cases).
 
 ### 11.2 Data contracts
 
@@ -249,7 +249,11 @@ Retry state machine (segmented runs only; unsegmented flat targets keep C13 "no 
 - only `blocked`, first attempt, later session exists: pending retry.
 At the start of every session with a pending retry: if a decision executes in that session raise `U26_NEW_DECISION_AT_PENDING_RETRY` (D74 a); otherwise execute the retry (`execution_kind: "retry"`, the same decision date and cutoff, the flat weights, normal fills at the raw open, costs c x sum |filled notional|, `retry_of_execution_session` = the previous attempt). The stale carry (C10), blocked order rows, stale borrow and the zero price p&l of the stale asset are the existing C10/C13/C17 paths.
 
-Load-time U23 (`U23_CORPORATE_ACTION_IN_FLAT_SEGMENT`): for every flat segment of the plan, any dividend (`ex_date`), split or terminal event (`effective_date`) dated from the segment's execution session through the execution session of the next segment (inclusive; a corporate action at session start precedes the open, so it belongs to the old segment's `prior_close_to_open` leg; the end of sample for the last segment) is rejected, whether or not the asset is held. This reads "inside a flat segment or at the exit session" literally and conservatively. Also at load: an unresolved terminal event in a segmented run raises `U23_UNRESOLVED_TERMINAL_IN_SEGMENTED_RUN` (B33: C27 legs are equity ratios and C12 removes the headline equity; not specified, so it raises).
+U23 (D123, conventions v1.5 C30) - the window is unchanged: for every flat segment of the plan, from the segment's execution session through the execution session of the next segment (inclusive; a corporate action at session start precedes the open, so it belongs to the old segment's `prior_close_to_open` leg; the end of sample for the last segment). What is no longer a load-time rejection is the disposition, because it depends on the realised position at the event:
+
+- ZERO position (a flat window, including before the first execution): the event is RECORDED and economically inert - C07(c) `cash_flow = 0 x amount`, C09 `0 x ratio` with the mark still rebased and reported, C11 `proceeds = 0 x proceeds_per_share`; the account series equals the no-event series. The engines record the disposition `recorded_inert_zero_position` next to the event (the fixture author's PROPOSED name, D123(a)).
+- HELD position at the flat segment's execution session: the decision-to-fill interior case (D123(b)). The entitlement is judged at the previous close and a split rebases the position before the exit fill (C01 order), so both effects land in the OLD segment's `prior_close_to_open` leg (D71). The run continues only if the same session's exit takes the position to zero (fixture 19b).
+- Anything else held in the window (a stale residual, a held resolved terminal event, an unresolved terminal event): `U23_CORPORATE_ACTION_IN_FLAT_SEGMENT` still raises - at run time with the session for the first two (the position is not decidable at load), at load for an unresolved terminal event in a segmented run, which raises `U23_UNRESOLVED_TERMINAL_IN_SEGMENTED_RUN` as before (B33: C27 legs are equity ratios and C12 removes the headline equity; not specified, so it raises).
 
 ### 11.5 Segment overlay (C27)
 
@@ -260,7 +264,8 @@ Recorded per session during the run (typed numbers, so decimal34 stays checked):
 | Code | Where | Cause |
 |---|---|---|
 | `SCENARIO_LABEL_IN_SEGMENTED_RUN`, `SEGMENT_TAG_MISSING`, `SEGMENT_TAG_UNKNOWN`, `FLAT_SEGMENT_CARRIES_LABEL`, `FLAT_SEGMENT_NONZERO_TARGET`, `SEGMENT_LABEL_CONFLICT`, `PORTFOLIO_LABEL_EXPOSURE_MISMATCH`, `SEGMENT_LABEL_MIXED` (`SchemaCode`) | loader | C25 |
-| `U23_CORPORATE_ACTION_IN_FLAT_SEGMENT`, `U23_UNRESOLVED_TERMINAL_IN_SEGMENTED_RUN` | loader | section 11.4 |
+| `U23_UNRESOLVED_TERMINAL_IN_SEGMENTED_RUN` | loader | section 11.4 |
+| `U23_CORPORATE_ACTION_IN_FLAT_SEGMENT` | both engines at run time (loader for the unresolved-terminal limb) | section 11.4, D123: a held position in a flat window (stale residual, held resolved terminal); the message names the session |
 | `U26_NEW_DECISION_AT_PENDING_RETRY`, `U26_EXIT_STILL_BLOCKED_AT_RETRY`, `U26_RETRY_AFTER_UNFILLED_OVERRIDE`, `U26_STALE_UNTIL_END_OF_SAMPLE` | both engines at run time | D74 a to d; the message names the session, the assets and U26 |
 All are `UnsupportedScenarioError` (U codes) or `ScenarioSchemaError` (C25); none produces an event.
 

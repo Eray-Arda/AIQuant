@@ -463,3 +463,34 @@ The exact processing, inside the C01 step-1 order (splits, then dividends):
 | # | Rule | Convention | Fixtures | Decision |
 |---|------|-----------|----------|----------|
 | P32 | Same-day split and dividend: split first (shares x F, price / F), dividend per POST-SPLIT share on the post-split count at the vendor's post-split amount; day return on the adjusted basis; other U5/U9 limbs still raise | C29 (C01 step 1, C07, C09, C19) | 19 | D112 |
+
+---
+
+## v1.5 amendment (D123): U23 zero-position flat-segment corporate actions resolved
+
+Status: **APPROVED** by controller decision D123 (recorded in `docs/decision_log.md` by the orchestrator; fixtures `tests/fixtures/hand/wp3_u23/19_*` and `19b_*`, commit aff3af4, oracle ALL AGREE and manifest-checked; controller re-run). This amendment APPENDS to the file; it does not rewrite the v1, v1.1, v1.2, v1.3 or v1.4 text above. It implements what the v1.3 U23 text called "new fixtures" and narrows that item to its still-open half. The engine change that implements it is verified against the frozen fixtures in `tests/integration/test_wp3_u23_fixtures.py` and `tests/unit/engine/test_v13_segments.py`.
+
+### C30 Flat-segment corporate actions (U23, resolved for the zero position and the interior case)
+
+Verbatim resolution of the ratified halves (controller, D123(a)(b)): **a corporate action with a zero position across the event is RECORDED, never skipped, and economically inert; the decision-to-fill interior case is NOT inert and its effects belong to the OLD segment's `prior_close_to_open` leg.**
+
+The processing, inside the C01 step-1 order (splits, then dividends, then terminal events):
+
+1. **Zero position - recorded, never skipped** (D123(a), fixture 19). The event is emitted exactly as SCHEMA.md section 4.2 and fixtures 04/05 require ("An event is emitted for every input dividend, also when `entitled_shares = 0`"). The unchanged ledger rules give exact zeros: C07(b) entitlement is the shares at the previous close, so C07(c) `cash_flow = 0 x amount = 0`; C09 `shares_after = 0 x ratio = 0` and `V_after = V / ratio`, so the mark IS rebased and reported while `q x V` stays 0; C11 proceeds are `0 x proceeds_per_share = 0` for a RESOLVED terminal event. These are genuine exact zeros from a zero quantity (C26's reading for a flat close's zero return), so no [G p.7] reason code attaches to the amount. The account series equals the no-event series elementwise (the fixture's `u23_no_event_twin`). The engines record the disposition `recorded_inert_zero_position` next to the event - the fixture author's PROPOSED engineering name (D123(a), user review pending; not a fixtured value). The event day is the flat segment's execution session, a session inside the flat window, or a session before the first execution (C27 rule 6: no segment, and the pre-open leg is the unowned one).
+2. **Decision-to-fill interior case - the OLD segment's pre-open leg** (D123(b), fixture 19b). At the flat segment's execution session the account is flat only BY THE CLOSE: the position at the previous close is still held when the corporate actions apply (C01 order: session start, before the open), so the entitlement is judged there (C07(b), "a seller at the ex-date open still receives the dividend") and a split rebases the position BEFORE the exit fill (C09). Both effects land in the cash and the marks before the open, i.e. in the OLD labelled segment's `prior_close_to_open` leg (D71, specs/wp3_design.md 11.4); the flat segment's own return is only its exit cost (19b: pre-open leg 1119 -> 1164 credited to segment 1, flat leg `-1.105 / 1164`).
+3. **What still raises.** A HELD position that the flat exit does not take to zero - the **stale residual** half, D123(d): a dividend or split on a position held in a flat period (fixture 18 has none; the P31 unfilled flat exit is its shape) - raises `U23_CORPORATE_ACTION_IN_FLAT_SEGMENT` at run time, with the session, and the account publishes no partial series. So does a RESOLVED terminal event on a held position in the window (neither 19/19b nor any other fixture reads it) and an UNRESOLVED terminal event in a segmented run (`U23_UNRESOLVED_TERMINAL_IN_SEGMENTED_RUN`, unchanged: C12 removes the single headline equity the C27 legs need, even at zero shares).
+
+The window that U23 talks about is D77's: from a flat segment's execution session through the execution session of the next segment, inclusive (the end of the sample for the last one). The raise is no longer decided at load for dividends, splits and resolved terminals, because the disposition depends on the REALISED position at the event, which the inputs alone do not determine; the engines decide it at run time by the three cases above (D123(c)(d)). Terminal events keep their load-time check ONLY through the `U23_UNRESOLVED_TERMINAL_IN_SEGMENTED_RUN` rule above.
+
+### What this changes, and what it does not
+
+- The load-time blanket rejection of dividends/splits in a flat window (`specs/wp3_design.md` 11.4, D77) is REPLACED by C30; the code `U23_CORPORATE_ACTION_IN_FLAT_SEGMENT` remains, now raised by the engines at run time for the unresolved halves, and `U23_UNRESOLVED_TERMINAL_IN_SEGMENTED_RUN` is unchanged.
+- The v1.3 U23 item is narrowed: resolved for the zero position (all corporate-action kinds) and for the decision-to-fill interior case (dividends and splits); **still UNRESOLVED** for the stale-residual position, which needs its own fixture before any change.
+- **Fixtures 01-18 and the whole v1.3/v1.4 set are unaffected**: no event, expected value, label or golden hash of an existing fixture changes; the account report gains one account-level block (`corporate_action_dispositions`, the count of each disposition; the name is D123(a)'s proposed default).
+- The D80-style data-level precounts of the flat months keep counting these events (D123 sub-ratification): the account path is what changes.
+
+### v1.5 register
+
+| # | Rule | Convention | Fixtures | Decision |
+|---|------|-----------|----------|----------|
+| P33 | Flat-segment corporate actions: a zero position is recorded and economically inert (flow/share effects exactly 0, the split's mark rebase still reported; resolved terminal proceeds 0); the decision-to-fill interior case lands in the OLD segment's `prior_close_to_open` leg; a held stale residual and a held/unresolved terminal still raise | C30 (C07, C09, C11, C12, C27 rule 3, D71) | 19, 19b | D123 |

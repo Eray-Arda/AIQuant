@@ -39,8 +39,12 @@ from aiquant.engine.errors import (
 from aiquant.engine.ledger import ToleranceSpec, check_ledger_identity
 from aiquant.engine.scenario import (
     COST_SCENARIO_LABEL,
+    FLAT_SEGMENT_TAG,
+    RECORDED_INERT_ZERO_POSITION,
     Scenario,
     SegmentPlan,
+    flat_window_of,
+    flat_windows,
     result_labels,
 )
 
@@ -138,6 +142,10 @@ class VectorResult:
     execution_kind: NDArray[np.int8]
     flat_exit_blocked: Bool
     segments: VectorSegments | None
+    #: D123(a): ``(session, asset, subtype, disposition)`` of every corporate action applied inside
+    #: a flat segment's window with a zero position, in event order. The name is the fixture
+    #: author's PROPOSED default (D123(a), user review pending).
+    corporate_action_dispositions: tuple[tuple[str, str, str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -161,6 +169,13 @@ class _Panel:
     keys: tuple[str, ...]  # [K]
     exec_segment: I64  # [T] segment id of the target executed in session t (0 if none, C27)
     flat_exec: Bool  # [T] the target executed in session t is FLAT_UNAVAILABLE (C28)
+    # U23 (D123): the corporate actions that fall inside a flat segment's D77 window, and those
+    # that fall at that window's execution session (the decision-to-fill interior case).
+    flat_split_in: Bool  # [T, N] a split applies at t and t is inside a flat window
+    flat_split_exit: Bool  # [T, N] ... and t is that window's execution session
+    flat_div_in: Bool  # [T, N] a dividend goes ex at t and t is inside a flat window
+    flat_div_exit: Bool  # [T, N] ... and t is that window's execution session
+    flat_term_in: Bool  # [T, N] a RESOLVED terminal event at t inside a flat window (D123(a))
 
 
 def _build_panel(scenario: Scenario) -> _Panel:
@@ -211,17 +226,43 @@ def _build_panel(scenario: Scenario) -> _Panel:
             keys = [r.key for r in e.recovery_scenarios]
     exec_segment = np.zeros(t_n, dtype=np.int64)
     flat_exec = np.zeros(t_n, dtype=np.bool_)
+    flat_split_in = np.zeros((t_n, a_n), dtype=np.bool_)
+    flat_split_exit = np.zeros((t_n, a_n), dtype=np.bool_)
+    flat_div_in = np.zeros((t_n, a_n), dtype=np.bool_)
+    flat_div_exit = np.zeros((t_n, a_n), dtype=np.bool_)
+    flat_term_in = np.zeros((t_n, a_n), dtype=np.bool_)
     if scenario.segmented:
         plan = scenario.segment_plan()
         for exec_session, target in scenario.execution_targets().items():
             seg_id = plan.segment_id_by_decision_date[target.decision_date]
             exec_segment[dates.index(exec_session)] = seg_id
             flat_exec[dates.index(exec_session)] = plan.spec(seg_id).is_flat
+        # U23 (D123): mark the corporate actions inside a flat segment's D77 window.
+        windows = flat_windows(scenario)
+        for split in scenario.splits:
+            window = flat_window_of(windows, split.effective_date)
+            if window is not None:
+                t, j = dates.index(split.effective_date), ids.index(split.asset)
+                flat_split_in[t, j] = True
+                flat_split_exit[t, j] = split.effective_date == window.execution_session
+        for cash_dividend in scenario.dividends:
+            window = flat_window_of(windows, cash_dividend.ex_date)
+            if window is not None:
+                t, j = dates.index(cash_dividend.ex_date), ids.index(cash_dividend.asset)
+                flat_div_in[t, j] = True
+                flat_div_exit[t, j] = cash_dividend.ex_date == window.execution_session
+        for terminal in scenario.terminal_events:
+            if terminal.proceeds_per_share is None:
+                continue  # an unresolved terminal raises for the whole run, window or not
+            if flat_window_of(windows, terminal.effective_date) is not None:
+                t, j = dates.index(terminal.effective_date), ids.index(terminal.asset)
+                flat_term_in[t, j] = True
     return _Panel(
         open_, close, quoted, terminated_quote, has_evidence, is_exec, weight, unfilled, dividend,
         split_ratio,
         term_known, term_price, term_unresolved, np.array(fractions, dtype=np.float64), tuple(keys),
         exec_segment, flat_exec,
+        flat_split_in, flat_split_exit, flat_div_in, flat_div_exit, flat_term_in,
     )  # fmt: skip
 
 
@@ -235,6 +276,24 @@ _NEGATIVE_CASH_HINT = (
 
 def _u26(code: UnsupportedCode, day: str, message: str) -> UnsupportedScenarioError:
     return UnsupportedScenarioError(code, f"{message} (U26, D74)", day)
+
+
+def _u23_stale_residual(
+    day: str, asset: str, subtype: str, shares: float
+) -> UnsupportedScenarioError:
+    """U23's still-open half (D123(d)): a corporate action on a held position inside a flat period.
+
+    The same law as the reference simulator's check; only the wording of the window description
+    differs (this engine holds the panel, not the segment plan, in its loop).
+    """
+    return UnsupportedScenarioError(
+        UnsupportedCode.U23_CORPORATE_ACTION_IN_FLAT_SEGMENT,
+        f"{subtype} of {asset} on {day} meets a held position ({shares} shares) inside a "
+        f"{FLAT_SEGMENT_TAG} segment's window; a corporate action on a stale residual position "
+        "held in a flat period is unresolved (U23). Resolved by D123: a zero position (recorded "
+        "and inert) and a decision-to-fill exit of the same session only",
+        day,
+    )
 
 
 def _segment_overlay(
@@ -401,6 +460,9 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
     scen_prev = np.full(k_n, np.nan)
     short_held = False
     retry_pending, retry_seg = False, 0  # C28: an incomplete flat exit waits for the next open
+    # D123(a): ``(session, asset, subtype, disposition)`` of every inert zero-position corporate
+    # action inside a flat segment's window (the reference simulator's record, tuple form).
+    dispositions: list[tuple[str, str, str, str]] = []
     out_exec = np.zeros(t_n, dtype=np.bool_)
     out_kind = np.zeros(t_n, dtype=np.int8)
     out_seg = np.zeros(t_n, dtype=np.int64)
@@ -436,12 +498,25 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
         # 1. corporate actions: splits, dividends, terminal events (C01, C07, C09, C11, C12).
         # Split first, then the dividend on the post-split count (U5 resolved by D112, fixture 19):
         # the arrays make the order explicit -- shares and prices are restated before ``div_cf``.
+        sh_prev = sh.copy()  # the position the events act on: the previous close (C07(b), C09)
         sh = sh * p.split_ratio[t]
         price = price / p.split_ratio[t]
         div_cf = float(np.sum(np.where(live, sh * p.dividend[t], 0.0)))
         cash += div_cf
         if cash < -cash_tol:
             raise _unsupported_cash(day, cash, "after a dividend debit")
+        # 1a. U23 (D123(a)): a RESOLVED terminal event inside a flat window is recorded and inert
+        # at a ZERO position (C11 proceeds = 0 x proceeds_per_share = 0); a held position is not
+        # fixtured (no interior case, no stale-residual fixture) and raises.
+        flat_term = p.flat_term_in[t]
+        if flat_term.any():
+            for index in np.flatnonzero(flat_term):
+                column = int(index)
+                if sh[column] != 0.0:
+                    raise _u23_stale_residual(day, ids[column], "terminal event", float(sh[column]))
+                dispositions.append(
+                    (day, ids[column], "terminal_resolved", RECORDED_INERT_ZERO_POSITION)
+                )
         known = p.term_known[t]
         if known.any():
             proceeds_px = p.term_price[t]
@@ -465,6 +540,33 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
             live[j] = False
             scen_prev[:] = prev_eq
             prev_eq = float("nan")
+
+        # 1b. U23 (D123): the disposition of a dividend or split inside a flat segment's window.
+        # A zero position is recorded and economically inert; a held position is resolved only in
+        # the decision-to-fill interior case (checked after this session's exit, below); anything
+        # else is the stale-residual half, still unresolved (D123(d)), and raises.
+        acted_flat = p.flat_split_in[t] | p.flat_div_in[t]
+        flat_pending: list[tuple[int, str]] = []
+        if acted_flat.any():
+            held = sh_prev != 0.0
+            for index in np.flatnonzero(p.flat_split_in[t]):
+                column = int(index)
+                if held[column]:
+                    flat_pending.append((column, "split"))
+                else:
+                    dispositions.append((day, ids[column], "split", RECORDED_INERT_ZERO_POSITION))
+            for index in np.flatnonzero(p.flat_div_in[t]):
+                column = int(index)
+                if held[column]:
+                    flat_pending.append((column, "dividend"))
+                else:
+                    dispositions.append(
+                        (day, ids[column], "dividend", RECORDED_INERT_ZERO_POSITION)
+                    )
+            at_exit = p.flat_split_exit[t] | p.flat_div_exit[t]
+            for column, subtype in flat_pending:
+                if not at_exit[column]:
+                    raise _u23_stale_residual(day, ids[column], subtype, float(sh_prev[column]))
 
         # 2. execution at the open: size from E_pre, fill, charge costs (C03, C05, C06, C13).
         if do_exec:
@@ -530,6 +632,12 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
                         "sample, which is undecided",
                     )
                 retry_pending, retry_seg = True, exec_seg
+
+        # 2b. U23 (D123(b)): a held flat-window action is resolved only if this session's exit
+        # took the position to zero; a survivor is the stale-residual half and raises (D123(d)).
+        for column, subtype in flat_pending:
+            if sh[column] != 0.0:
+                raise _u23_stale_residual(day, ids[column], subtype, float(sh[column]))
 
         # 3. close: marks, price P&L, borrow, equity, return, ledger identity (C17-C19).
         base = np.where(do_exec, np.nan_to_num(o_px), np.nan_to_num(price))
@@ -663,4 +771,5 @@ def run_vector(scenario: Scenario, *, tolerance: ToleranceSpec | None = None) ->
         execution_kind=out_kind,
         flat_exit_blocked=out_blocked,
         segments=segments,
+        corporate_action_dispositions=tuple(dispositions),
     )

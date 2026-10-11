@@ -997,9 +997,13 @@ def affected_assets_for(
     blocked); a U23 rejection concerns the assets with a corporate action inside a flat segment
     window. The engine's message carries no structured asset field (escalation E-5 of
     ``specs/runner_phase2b_design.md``).
+
+    The dispatch is on the CODE, never on the location alone: since D123 a U23 raise can carry a
+    listed session too (the run-time stale-residual case, D123(d)), and its affected names are
+    still the corporate-action names, not the session's missing quotes.
     """
     dates = scenario.session_dates
-    if error.location in dates:
+    if error.code.startswith("U26_") and error.location in dates:
         index = dates.index(error.location)
         window = {dates[index], dates[index - 1] if index else dates[index]}
         concerned: set[str] = set()
@@ -1199,6 +1203,11 @@ class AccountStatistics:
     executions: int
     retries: int
     corporate_actions: Mapping[str, int]
+    #: D123(a): counts of the disposition the engines gave to corporate actions inside a flat
+    #: segment's window (``recorded_inert_zero_position`` for an exactly zero position). The
+    #: disposition name is a PROPOSED default (D123(a), user review pending); the recorded event
+    #: is the asserted part.
+    corporate_action_dispositions: Mapping[str, int]
     segments: tuple[SegmentStatistics, ...]
     daily_series_sha256: str
     daily: tuple[DailyRow, ...]
@@ -1579,6 +1588,7 @@ def compute_statistics(run: AccountRun, *, precision: str) -> AccountStatistics:
             executions=0,
             retries=0,
             corporate_actions=MappingProxyType({}),
+            corporate_action_dispositions=MappingProxyType({}),
             segments=(),
             daily_series_sha256="",
             daily=(),
@@ -1646,6 +1656,18 @@ def compute_statistics(run: AccountRun, *, precision: str) -> AccountStatistics:
         retries=retries,
         corporate_actions=MappingProxyType(
             dict(sorted(_counts([event["subtype"] for event in actions]).items()))
+        ),
+        corporate_action_dispositions=MappingProxyType(
+            dict(
+                sorted(
+                    _counts(
+                        [
+                            str(record["disposition"])
+                            for record in result.corporate_action_dispositions
+                        ]
+                    ).items()
+                )
+            )
         ),
         segments=segments,
         daily_series_sha256="sha256:" + series_digest(series),

@@ -53,13 +53,17 @@ from aiquant.engine.scenario import (
     COST_SCENARIO_LABEL,
     FLAT_SEGMENT_TAG,
     PORTFOLIO_GROSS_EXPOSURE,
+    RECORDED_INERT_ZERO_POSITION,
     Dividend,
+    FlatWindow,
     RecoveryScenario,
     Scenario,
     SegmentPlan,
     Session,
     Split,
     TerminalEvent,
+    flat_window_of,
+    flat_windows,
     result_labels,
     target_gross_net,
 )
@@ -92,6 +96,11 @@ class SimulationResult:
     #: v1.3: ``{first_segment_start_equity, final_equity, account_return_from_equities,
     #: account_return_from_segment_chain}``; ``None`` for an unsegmented scenario.
     account_continuity: Event | None = None
+    #: D123(a): one record per corporate action applied inside a flat segment's window with the
+    #: disposition the engines gave it. The name is the fixture author's PROPOSED default (D123(a),
+    #: user review pending); the RECORDED event in ``events`` is the asserted part. Separate from
+    #: the event stream so that the frozen v1.3 fixtures (15, 15b, 18) keep their exact shape.
+    corporate_action_dispositions: tuple[Event, ...] = ()
 
 
 @dataclass
@@ -177,6 +186,29 @@ class _PreTradeMark(Generic[N]):
     stale: bool
 
 
+def _u23_stale_residual(
+    window: FlatWindow,
+    asset: str,
+    subtype: str,
+    day: str,
+    shares: str,
+) -> UnsupportedScenarioError:
+    """U23's still-open half (D123(d)): a corporate action on a position inside a flat period.
+
+    D123 resolves only the zero position (recorded and inert) and the decision-to-fill interior
+    case; a position that survives the flat exit keeps raising until its own fixture exists.
+    """
+    return UnsupportedScenarioError(
+        UnsupportedCode.U23_CORPORATE_ACTION_IN_FLAT_SEGMENT,
+        f"{subtype} of {asset} on {day} meets a held position ({shares} shares) inside the "
+        f"{FLAT_SEGMENT_TAG} segment {window.segment_id} (executed "
+        f"{window.execution_session}, ends {window.end_session}); a corporate action on a stale "
+        "residual position held in a flat period is unresolved (U23). Resolved by D123: a zero "
+        "position (recorded and inert) and a decision-to-fill exit of the same session only",
+        day,
+    )
+
+
 def _market_value(shares: N, price: N | None) -> N:
     """``shares x price``; an unpriced asset can only have zero shares and is worth 0 then.
 
@@ -239,6 +271,14 @@ class _Simulation(Generic[N]):
         self.records: list[_SessionRecord[N]] = []
         self.session_pre_equity: N | None = None
         self.session_segment: int | None = None
+
+        # U23 (D123): the flat windows, the disposition record of the inert zero-position actions
+        # and the actions of this session that meet a HELD position at a flat segment's execution
+        # session (checked again after the exit fill: only a same-session exit to zero is the
+        # resolved interior case).
+        self.flat_windows = flat_windows(scenario)
+        self.corporate_action_dispositions: list[Event] = []
+        self.pending_flat_actions: list[tuple[FlatWindow, str, str]] = []
 
     # ------------------------------------------------------------------ number helpers
 
@@ -346,6 +386,7 @@ class _Simulation(Generic[N]):
                         pending.attempt_session,
                     ),
                 )
+            self._check_flat_actions(session.date)
             self._close(session)
         segments: tuple[Event, ...] = ()
         continuity: Event | None = None
@@ -359,6 +400,7 @@ class _Simulation(Generic[N]):
             self.ar.metadata(),
             tuple(self.ar.unwrap(list(segments))),
             None if continuity is None else self.ar.unwrap(continuity),
+            tuple(self.ar.unwrap(list(self.corporate_action_dispositions))),
         )
 
     def _reject_unevidenced_termination(self, session: Session) -> None:
@@ -381,6 +423,9 @@ class _Simulation(Generic[N]):
         self.session_open = {}
         self.session_pre_equity = None
         self.session_segment = None
+        # U23 (D123(b)): the flat-window actions of THIS session that met a held position, to be
+        # re-checked once the session's exit fill has run.
+        self.pending_flat_actions = []
         now = self.ar.inexact_count()
         self.inexact_previous_session = now - self.inexact_at_session_start
         self.inexact_at_session_start = now
@@ -423,7 +468,7 @@ class _Simulation(Generic[N]):
         previous = _required(
             self.prev_equity, "previous equity (a split cannot follow an unresolved event)"
         )
-        self._emit(
+        event = self._emit(
             "corporate_action",
             subtype="split",
             session=day,
@@ -438,6 +483,9 @@ class _Simulation(Generic[N]):
             equity=equity,
             equity_change_vs_prior_close=equity - previous,
         )
+        # D123(a): at a zero position a split is still RECORDED (SCHEMA.md 4.2, fixtures 04/05),
+        # moves no account quantity and still reports the mark rebase (C09 sets V / ratio above).
+        self._flat_window_action(event, day, asset, "split", shares_before)
 
     def _apply_dividend(self, day: str, dividend: Dividend) -> None:
         """C07: ex-date credit on the shares held at the previous close; shorts pay.
@@ -454,7 +502,7 @@ class _Simulation(Generic[N]):
         self.session_dividends += cash_flow
         self._note_scale(self.cash, cash_before)
         self._require_cash(day, "after a dividend debit")
-        self._emit(
+        event = self._emit(
             "corporate_action",
             subtype="dividend",
             session=day,
@@ -467,6 +515,58 @@ class _Simulation(Generic[N]):
             positions=self._snapshot(self.ids),
             equity_at_prior_marks=self._equity_at_marks(),
         )
+        # D123(a): a zero entitlement is a genuine exact zero (C07(c)), recorded, never skipped
+        # (SCHEMA.md 4.2), and no [G p.7] reason code attaches to it (C26 states the same for a
+        # flat close's zero return).
+        self._flat_window_action(event, day, asset, "dividend", entitled)
+
+    def _flat_window_action(
+        self, event: Event, day: str, asset: str, subtype: str, shares: N
+    ) -> None:
+        """U23 (D123): the disposition of a dividend or split inside a flat segment's window.
+
+        ``shares`` is the position the event acts on (the previous close for a split, the
+        entitlement for a dividend). Three cases, exactly as ratified:
+
+        * **zero position** - the event stays RECORDED (above), the ledger rules C07/C09 give
+          exact zeros and the account series is unchanged (D123(a), fixture 19): the disposition
+          ``recorded_inert_zero_position`` is recorded and nothing raises;
+        * **held position at the flat segment's execution session** - the decision-to-fill
+          interior case (D123(b), fixture 19b): the action applies in full and the effects land in
+          the OLD segment's ``prior_close_to_open`` leg; the run continues ONLY if the same
+          session's exit fill takes the position to zero, checked in :meth:`_check_flat_actions`;
+        * **held position anywhere else in the window** - the stale-residual half (D123(d)), still
+          unresolved: it raises, and the run publishes no partial series.
+        """
+        window = flat_window_of(self.flat_windows, day)
+        if window is None:
+            return
+        if shares == self.zero:
+            self.corporate_action_dispositions.append(
+                {
+                    "seq": int(event["seq"]),
+                    "session": day,
+                    "asset": asset,
+                    "subtype": subtype,
+                    "segment_id": window.segment_id,
+                    "disposition": RECORDED_INERT_ZERO_POSITION,
+                }
+            )
+            return
+        if day != window.execution_session:
+            raise _u23_stale_residual(window, asset, subtype, day, str(shares))
+        self.pending_flat_actions.append((window, asset, subtype))
+
+    def _check_flat_actions(self, day: str) -> None:
+        """After the session's execution: the held flat-window actions must be flat by the close.
+
+        D123(b) resolves the decision-to-fill interior case only: a position that the same
+        session's exit leaves non-zero is the stale-residual half and raises (D123(d)).
+        """
+        pending, self.pending_flat_actions = self.pending_flat_actions, []
+        for window, asset, subtype in pending:
+            if self.shares[asset] != self.zero:
+                raise _u23_stale_residual(window, asset, subtype, day, str(self.shares[asset]))
 
     def _apply_terminal_resolved(self, day: str, terminal: TerminalEvent) -> None:
         """C11: close the position at the documented proceeds, cash at session start, no cost."""
@@ -476,6 +576,14 @@ class _Simulation(Generic[N]):
         )
         last_valid_price = self.price[asset]
         shares_before = self.shares[asset]
+        # U23 (D123): a RESOLVED terminal event inside a flat window is resolved only at a ZERO
+        # position (D123(a): C11 proceeds = 0 x proceeds_per_share = 0, no share move, no cash
+        # move - a genuine zero, no [G p.7] reason code). A HELD position there is not fixtured -
+        # neither the interior case (19/19b read a dividend and a split) nor the stale-residual
+        # half (D123(d)) - so it raises before anything moves.
+        window = flat_window_of(self.flat_windows, day)
+        if window is not None and shares_before != self.zero:
+            raise _u23_stale_residual(window, asset, "terminal event", day, str(shares_before))
         proceeds = shares_before * proceeds_per_share
         realized = (
             self.zero
@@ -488,7 +596,7 @@ class _Simulation(Generic[N]):
         self.session_pnl[asset] += realized
         self._note_scale(self.cash, proceeds)
         self._require_cash(day, "after terminal proceeds")
-        self._emit(
+        event = self._emit(
             "corporate_action",
             subtype="terminal_resolved",
             session=day,
@@ -504,6 +612,18 @@ class _Simulation(Generic[N]):
             positions=self._snapshot(self.ids),
             equity=self._equity_at_marks(),
         )
+        # D123(a): the zero-position event is RECORDED (SCHEMA.md 4.2, fixtures 04/05) and inert.
+        if window is not None:
+            self.corporate_action_dispositions.append(
+                {
+                    "seq": int(event["seq"]),
+                    "session": day,
+                    "asset": asset,
+                    "subtype": "terminal_resolved",
+                    "segment_id": window.segment_id,
+                    "disposition": RECORDED_INERT_ZERO_POSITION,
+                }
+            )
 
     def _apply_terminal_unresolved(self, day: str, terminal: TerminalEvent) -> None:
         """C12: retain the position, credit nothing, report recovery scenarios."""
