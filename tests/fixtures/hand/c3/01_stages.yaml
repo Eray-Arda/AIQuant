@@ -411,7 +411,7 @@ stage_7_funding:
       settlement_08_rate_DDD: '-2/10000'
       settlement_08_mark: {'binance_usdm:AAAUSDT': '108', 'binance_usdm:DDDUSDT': '96'}
       settlement_08_payment_AAA: '508923/500000'
-      settlement_08_payment_DDD: '494347/250000'
+      settlement_08_payment_DDD: '308967/156250'
       settlement_08_payment_total: '7488087/2500000'
       settlement_16_rate_AAA: '1/10000'
       settlement_16_rate_DDD: '1/10000'
@@ -438,8 +438,10 @@ stage_7_funding:
       settlement_08_payment_AAA: 'q x M x f = (18849/200) x 108 x (1/10000) = 1.017846 -> charged as
         1.017846 = 508923/500000 PAID AWAY (charging positive = paid away; [G p.17] "positive f means
         longs pay", and the cash flow is -q x M x f)'
-      settlement_08_payment_DDD: '(-102989/1000) x 96 x (-2/10000) = +1.9773888 -> charged as 1.9773888
-        = 494347/250000 PAID AWAY: with a NEGATIVE rate the short pays and the long would receive'
+      settlement_08_payment_DDD: '(-102989/1000) x 96 x (-2/10000) = +1.9773888 -> charged as
+        1.9773888 = 308967/156250 PAID AWAY: with a NEGATIVE rate the short pays and the long would
+        receive (the stored value is the exact product; 494347/250000 = 1.977388 would be the
+        product truncated to six decimals)'
       settlement_08_payment_total: '1.017846 + 1.9773888 = 2.9952348 = 7488087/2500000'
       settlement_16_rate_AAA: 'funding.csv AAAUSDT 2026-03-05T16:00:00.000Z rate'
       settlement_16_rate_DDD: 'funding.csv DDDUSDT 2026-03-05T16:00:00.000Z rate (+1 bp)'

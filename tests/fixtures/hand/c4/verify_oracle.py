@@ -451,6 +451,14 @@ def file_04():
     check(len(x) == N13, "04: 13 rows")
     mu = sum(x) / N13
     check(mu == R(case["series"]["observed_mean"]), "04: observed mean 21/13")
+    # the two stored block-sum tables are pinned against the rule, not only against the multiplicity
+    # table (the second block is truncated to 6 rows: X[s]..X[s+5]; ES-10's stored form was shifted
+    # by one start row for s1..s4)
+    for s in range(K7):
+        check(R(case["block_sums"]["values"]["s%d" % s]) == sum(x[s:s + L7]),
+              f"04: block sum s{s}")
+        check(R(case["truncated_second_block_sums"]["values"]["s%d" % s]) == sum(x[s:s + 6]),
+              f"04: truncated second-block sum s{s}")
     means = [resample_13(x, s1, s2) for s1 in range(K7) for s2 in range(K7)]
     check(len(means) == 49, "04: 49 resamples")
     by_val: dict[F, list] = {}
@@ -475,6 +483,9 @@ def file_04():
 
     ht = case["hypothesis_test_case"]
     zc = [v - mu for v in x]
+    for s in range(K7):
+        check(R(ht["centered_truncated_sums"]["values"]["s%d" % s]) == sum(zc[s:s + 6]),
+              f"04: centered truncated sum s{s}")
     zmeans = [resample_13(zc, s1, s2) for s1 in range(K7) for s2 in range(K7)]
     cnt = sum(1 for m in zmeans if m >= mu)
     check(R(ht["count_ge_observed"]) == cnt and cnt == 0, "04: centered count = 0")
