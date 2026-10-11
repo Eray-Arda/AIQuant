@@ -1,0 +1,107 @@
+# WP3-style hand-calculated fixture (U23, CURRENT LAW). Generated once by the fixture author; do not edit
+# values by hand. Fictional securities and fictional prices. Dates are real 2024 NYSE sessions.
+# Schema: tests/fixtures/hand/wp3/SCHEMA.md (section 5 and 9.3 rejection form).
+#
+# This file pins the APPROVED behaviour of U23 as it stands: the conservative raise recorded by D77 and
+# implemented as the load-time check of specs/wp3_design.md 11.4. It is the mirror of file
+# 19_u23_flat_segment_corporate_actions.yaml: the `inputs` are byte-identical, only `expected` differs
+# (asserted by verify_oracle.py). If the controller ratifies file 19, THIS FILE IS SUPERSEDED by it and
+# should be retired in the same decision; until then the engine must keep raising, and file 19 must keep
+# failing against the engine.
+#
+# TRIGGER SCOPE (specs/wp3_design.md 11.4, "whether or not the asset is held"): every flat segment of the
+# plan, window = [the segment's execution session, the execution session of the next segment] inclusive.
+#   flat segment 2: execution session 2024-02-05 -> next segment's execution session 2024-02-07.
+#   IN the window (rejected): the SEC_B split effective 2024-02-06 and the SEC_A dividend ex 2024-02-06.
+#   OUTSIDE the window (not a violation): the SEC_A dividend ex 2024-02-01, at the session start of the
+#   FIRST execution session, before any segment exists (C27 rule 6 / U19).
+# The window is the trigger whether or not the position is zero, which is exactly the conservative reading
+# the fixture records: the raise exists to prevent the engine from CHOOSING a treatment, not because a zero
+# position has an ambiguous one (see file 19's derivation).
+schema_version: 1
+scenario: "19c_u23_current_law_raise"
+conventions_version: "1.3-DRAFT"
+u23_status: "CURRENT_LAW_PENDING_RATIFICATION"
+mirror_of: "19_u23_flat_segment_corporate_actions"
+superseded_by_if_ratified: "19_u23_flat_segment_corporate_actions"
+description: "Current law for U23 (D77, specs/wp3_design.md 11.4): a dividend, split or terminal event dated from a flat segment's execution session through the execution session of the next segment is rejected at load with U23_CORPORATE_ACTION_IN_FLAT_SEGMENT, whether or not the asset is held. Same inputs as file 19: the flat segment (decision 2024-02-02, execution 2024-02-05) has a 2-for-1 SEC_B split and a SEC_A dividend ex on 2024-02-06 inside the window, so the whole run is rejected before any event (events: [], no partial run). The SEC_A dividend of 2024-02-01 is at the start of the first execution session, outside every segment and outside the D77 window, and does not trigger on its own. This is the behaviour that currently makes the segmented account path unavailable for any portfolio whose flat months contain a corporate action; file 19 is the derived replacement, pending ratification."
+guide_refs: ["G p.7", "G p.8", "G p.9"]
+conventions_used: ["C01", "C24", "C25", "C26", "C27"]
+inputs:
+  currency: "USD"
+  starting_cash: 1000
+  cost_rate: {fee: 0.0005, half_spread: 0.0002, slippage: 0.0003, total: 0.001}
+  borrow_rate_daily: 0
+  borrow_data_provenance: "FIXTURE_DECLARED_HISTORICAL_BORROW_FEED_V1"
+  cash_rate_daily: 0
+  assets:
+    - {id: "SEC_A", price_basis: "raw"}
+    - {id: "SEC_B", price_basis: "raw"}
+  sessions:
+    - date: "2024-01-31"
+      quotes:
+        SEC_A: {open: 100, close: 100}
+        SEC_B: {open: 50, close: 50}
+    - date: "2024-02-01"
+      quotes:
+        SEC_A: {open: 100, close: 110}
+        SEC_B: {open: 50, close: 45}
+    - date: "2024-02-02"
+      quotes:
+        SEC_A: {open: 112, close: 120}
+        SEC_B: {open: 46, close: 48}
+    - date: "2024-02-05"
+      quotes:
+        SEC_A: {open: 125, close: 130}
+        SEC_B: {open: 40, close: 42}
+    - date: "2024-02-06"
+      quotes:
+        SEC_A: {open: 128, close: 120}
+        SEC_B: {open: 22, close: 21}
+    - date: "2024-02-07"
+      quotes:
+        SEC_A: {open: 125, close: 126}
+        SEC_B: {open: 20, close: 24}
+    - date: "2024-02-08"
+      quotes:
+        SEC_A: {open: 130, close: 130}
+        SEC_B: {open: 25, close: 25}
+  dividends:
+    - {asset: "SEC_A", ex_date: "2024-02-01", amount_per_share: 2}
+    - {asset: "SEC_A", ex_date: "2024-02-06", amount_per_share: 3}
+  splits:
+    - {asset: "SEC_B", effective_date: "2024-02-06", ratio_new_shares_per_old: 2}
+  terminal_events: []
+  targets:
+    - decision_date: "2024-01-31"
+      segment: "FUNDED_RESEARCH_PORTFOLIO"
+      weights: {SEC_A: 0.5, SEC_B: -0.5}
+    - decision_date: "2024-02-02"
+      segment: "FLAT_UNAVAILABLE"
+      weights: {SEC_A: 0, SEC_B: 0}
+    - decision_date: "2024-02-06"
+      segment: "FUNDED_RESEARCH_PORTFOLIO"
+      weights: {SEC_A: 0.5, SEC_B: -0.5}
+  fill_overrides: []
+expected:
+  tolerance_abs: 0.0000000001
+  outcome: "rejected"
+  error_code: "U23_CORPORATE_ACTION_IN_FLAT_SEGMENT"
+  error_message_must_contain: ["U23"]
+  rejected_before_any_event: true
+  rejection_trigger:
+    kind: "u23_flat_window"
+    segment_id: 2
+    segment_tag: "FLAT_UNAVAILABLE"
+    window_open_session: "2024-02-05"
+    window_end_session: "2024-02-07"
+    trigger_events:
+      - {asset: "SEC_B", subtype: "split", date: "2024-02-06"}
+      - {asset: "SEC_A", subtype: "dividend", date: "2024-02-06"}
+    outside_window: ["SEC_A dividend 2024-02-01 (start of the first execution session, before any segment)"]
+    note: "Both trigger events are inside the D77 window [2024-02-05, 2024-02-07]; the run is rejected before any event, not even initial. Which of the two is reported first is not specified, so error_message_must_contain asserts only the U23 code family."
+  observed_instead_if_ratified:
+    asserted: false
+    note: "What file 19 asserts for these same inputs (an `ok` run with inert zero-position events). Recorded here so the switch is explicit; NOT part of this file's expectations."
+    points_to: "19_u23_flat_segment_corporate_actions.yaml"
+  events: []
