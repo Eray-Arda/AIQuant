@@ -80,6 +80,16 @@ def _registry(tmp_path: Path) -> Registry:
     return Registry(tmp_path / "r.sqlite3", clock=lambda: CLOCK)
 
 
+def _spec_with_ceiling(ceiling: int) -> SearchSpec:
+    """The minimal spec with the `[G p.35]` ceiling replaced (the source attribution stays)."""
+    return parse_search_spec(
+        _MINIMAL_SPEC.replace(
+            'unique_evaluations_max: {value: 1000, source: "[G p.35]"}',
+            f'unique_evaluations_max: {{value: {ceiling}, source: "[G p.35]"}}',
+        )
+    )
+
+
 def _attempt(
     attempt_id: str,
     *,
@@ -374,6 +384,7 @@ def test_budget_rows(c1: dict[str, dict[str, Any]], tmp_path: Path) -> None:
         ledger = BudgetLedger(registry, "CAMP-C1EX", _spec())
         assert ledger.ceiling == 1000
         assert ledger.used == 3
+        assert ledger.proposed == 3  # the duplicate ATT-102 adds no distinct hash
         assert ledger.remaining == 997
         # A brand-new specification is allowed at 3 used.
         assert ledger.decision("0" * 64).requested_unique_evaluations == 1
@@ -418,13 +429,7 @@ def test_the_ceiling_refuses_one_beyond(tmp_path: Path) -> None:
             state_sequence=("proposed", "queued", "running", "completed"),
             code_commit=COMMIT,
         )
-        tight = parse_search_spec(
-            _MINIMAL_SPEC.replace(
-                'unique_evaluations_max: {value: 1000, source: "[G p.35]"}',
-                'unique_evaluations_max: {value: 1, source: "test-local ceiling"}',
-            ).replace('source: "test-local ceiling"', 'source: "[G p.35]"')
-        )
-        ledger = BudgetLedger(registry, "CAMP-C1EX", tight)
+        ledger = BudgetLedger(registry, "CAMP-C1EX", _spec_with_ceiling(1))
         assert ledger.ceiling == 1
         assert ledger.used == 1
         assert ledger.remaining == 0
@@ -442,6 +447,105 @@ def test_the_ceiling_refuses_one_beyond(tmp_path: Path) -> None:
         assert budget_decision(
             unique_evaluations_used=1000, requested_unique_evaluations=0, ceiling=1000
         ).allowed
+    finally:
+        registry.close()
+
+
+def test_a_never_run_proposal_is_not_a_free_evaluation(tmp_path: Path) -> None:
+    """Reviewer probe (finding 3): the ceiling counts distinct hashes *evaluated*, not proposed.
+
+    The probe's exact state: A1 ran H1; A2 proposed H2 but never ran it; ceiling 1. H2 has a
+    ``trial_attempt`` row but no ``running`` event, so it is not yet an evaluation — and it is not
+    free either: authorizing it would raise the distinct-evaluated count from 1 to 2 > 1.
+    **Refused direction:** the decision for H2 must be ``BUDGET_CEILING_EXCEEDED`` and
+    ``authorize(H2)`` must raise; the buggy code credited the never-run proposal as a cache hit
+    (requested 0, projected 1, allowed), so running it took ``used`` to 2 > 1.
+    """
+    registry = _registry(tmp_path)
+    try:
+        record_campaign(registry, campaign_id="CAMP-C1EX", code_commit=COMMIT)
+        record_attempt(
+            registry,
+            _attempt(
+                "A1",
+                trial_id="TR-1",
+                canonical_hash="1" * 64,
+                outcome="completed",
+                return_vector=True,
+            ),
+            state_sequence=("proposed", "queued", "running", "completed"),
+            code_commit=COMMIT,
+        )
+        record_attempt(
+            registry,
+            _attempt(
+                "A2",
+                trial_id="TR-2",
+                canonical_hash="2" * 64,
+                outcome="queued",
+                return_vector=False,
+            ),
+            state_sequence=("proposed", "queued"),
+            code_commit=COMMIT,
+        )
+        ledger = BudgetLedger(registry, "CAMP-C1EX", _spec_with_ceiling(1))
+        assert ledger.used == 1  # only H1 ran
+        assert ledger.proposed == 2  # H1 and the never-run H2 are both proposed
+        assert ledger.remaining == 0
+        decision = ledger.decision("2" * 64)
+        assert decision.requested_unique_evaluations == 1
+        assert decision.projected == 2
+        assert decision.verdict == "refused"
+        assert decision.code is RefusalCode.BUDGET_CEILING_EXCEEDED
+        assert not decision.allowed
+        with pytest.raises(RegistryBudgetError) as exc:
+            ledger.authorize("2" * 64)
+        assert exc.value.code is RefusalCode.BUDGET_CEILING_EXCEEDED
+        # The never-run proposal added nothing by itself: one evaluation, one run.
+        assert counts(registry, "CAMP-C1EX").unique_evaluated_specifications == 1
+        assert counts(registry, "CAMP-C1EX").evaluation_runs == 1
+
+        # The cache-hit direction at the same ceiling: a duplicate of the *evaluated* H1 adds 0 and
+        # is allowed, and recording it does not move any count.
+        duplicated = ledger.decision("1" * 64)
+        assert duplicated.requested_unique_evaluations == 0
+        assert duplicated.allowed
+        record_attempt(
+            registry,
+            _attempt(
+                "A3",
+                trial_id="TR-1",
+                canonical_hash="1" * 64,
+                outcome="duplicate",
+                return_vector=False,
+                evaluation_reused=True,
+                reuses_evaluation_of="A1",
+            ),
+            state_sequence=("proposed", "duplicate"),
+            code_commit=COMMIT,
+        )
+        assert ledger.used == 1
+
+        # A run that ignores the refusal is outside the ledger's authority: it takes used to 2, and
+        # the ledger then reports the campaign over its ceiling and authorizes no further hash.
+        record_attempt(
+            registry,
+            _attempt(
+                "A4",
+                trial_id="TR-2",
+                canonical_hash="2" * 64,
+                outcome="completed",
+                return_vector=True,
+            ),
+            state_sequence=("proposed", "queued", "running", "completed"),
+            code_commit=COMMIT,
+        )
+        assert ledger.used == 2
+        # ``remaining`` is ``ceiling - used``, so an over-ceiling state stays visible as a deficit
+        # rather than being clamped to a zero that reads as "on budget".
+        assert ledger.remaining == -1
+        assert ledger.decision("2" * 64).requested_unique_evaluations == 0  # now evaluated
+        assert ledger.decision("3" * 64).verdict == "refused"
     finally:
         registry.close()
 

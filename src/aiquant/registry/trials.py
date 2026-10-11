@@ -903,6 +903,12 @@ class BudgetLedger:
     The ceiling is read from the **search spec** (`search.unique_evaluations_max`, `[G p.35]`) and
     is not a constructor argument, so no runtime caller can raise or lower it (plan C1 bullet:
     "the ceiling is a spec value, not a runtime argument").
+
+    The accounting is the R4 distinct-hash rule: the ceiling counts **distinct canonical hashes
+    evaluated** — hashes that recorded a ``running`` transition. A cache-hit duplicate of an
+    already-evaluated hash adds 0; a hash that was only *proposed* (no run yet) adds nothing to
+    ``used`` but is a new evaluation when authorized, and adds 1 when it runs. ``used`` and
+    ``proposed`` are published separately so the two are never conflated.
     """
 
     def __init__(self, registry: Registry, campaign_id: str, spec: SearchSpec) -> None:
@@ -928,8 +934,26 @@ class BudgetLedger:
 
     @property
     def used(self) -> int:
-        """Unique evaluations already consumed by the campaign."""
+        """Unique evaluations already consumed: distinct canonical hashes that actually ran.
+
+        A hash counts only once it has an attempt with a ``running`` event; a proposal that was
+        never run is not an evaluation and adds nothing ([G p.28] counts distinct *evaluations*).
+        """
         return budget_used(self._registry, self._campaign_id)
+
+    @property
+    def proposed(self) -> int:
+        """Distinct canonical hashes proposed for the campaign, run or not.
+
+        Published beside ``used`` (see the class docstring): a never-run proposal is visible as a
+        proposal instead of masquerading as a consumed evaluation — or as a free one.
+        """
+        row = self._registry._conn.execute(
+            "SELECT count(DISTINCT canonical_hash) FROM trial_attempt "
+            "WHERE campaign_id = ? AND canonical_hash IS NOT NULL",
+            (self._campaign_id,),
+        ).fetchone()
+        return int(row[0])
 
     @property
     def remaining(self) -> int:
@@ -937,17 +961,30 @@ class BudgetLedger:
         return self._ceiling - self.used
 
     def _requested(self, canonical_hash: str) -> int:
+        """1 unless this exact hash is already among the evaluated hashes (then a cache hit adds 0).
+
+        Membership is the **running** set, not the proposed set: a hash that was proposed but never
+        run is a new unique evaluation when it is authorized and adds 1 when it runs.
+        """
         row = self._registry._conn.execute(
-            "SELECT 1 FROM trial_attempt WHERE campaign_id = ? AND canonical_hash = ? LIMIT 1",
+            f"SELECT 1 FROM trial_attempt a WHERE a.campaign_id = ? AND a.canonical_hash = ? "  # noqa: S608
+            f"AND {_RAN_SQL} LIMIT 1",
             (self._campaign_id, canonical_hash),
         ).fetchone()
         return 0 if row is not None else 1
 
     def decision(self, canonical_hash: str) -> BudgetDecision:
-        """The decision for submitting ``canonical_hash`` now (0 added when it is a duplicate)."""
+        """The decision for submitting ``canonical_hash`` now (0 added when it is a duplicate).
+
+        Both counts are read inside one transaction, so the decision is taken from a single registry
+        state ([G p.28] "The scheduler refuses further evaluations when the budget is exhausted").
+        """
+        with self._registry.transaction():
+            used = self.used
+            requested = self._requested(canonical_hash)
         return budget_decision(
-            unique_evaluations_used=self.used,
-            requested_unique_evaluations=self._requested(canonical_hash),
+            unique_evaluations_used=used,
+            requested_unique_evaluations=requested,
             ceiling=self._ceiling,
         )
 
