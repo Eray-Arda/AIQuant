@@ -46,13 +46,13 @@ Run: `python3 tests/fixtures/hand/c2/verify_oracle.py` (exit 0 = ALL AGREE) and,
 
 ## 4. Canonicalisation rules (CR1–CR9)
 
-Reading of [G p.26]: *"Canonicalization should normalize commutative operations where safe and resolve constants/units."* The rules are the author's reading (`needs ratification`, ambiguity C2-A5) and are the ones applied in `02_example_dsl.yaml`.
+Reading of [G p.26]: *"Canonicalization should normalize commutative operations where safe and resolve constants/units."* The rules are the author's reading (`needs ratification`, ambiguity C2-A5; **CR3's operator list and associativity flattening are controller-ratified** — commit `5d1bff5`, section 10) and are the ones applied in `02_example_dsl.yaml`.
 
 | Rule | Content |
 |---|---|
 | CR1 | Declared aliases are resolved before canonicalisation (`momentum` → `delta`). |
 | CR2 | Named arguments follow positional arguments and are sorted by argument name, byte order. |
-| CR3 | Operands of a commutative operator (`AND`, `OR`, `+`) are sorted by their own canonical string, byte order. Non-commutative operators preserve source order. |
+| CR3 | As controller-ratified at the C2 fixer landing (commit `5d1bff5`, review finding 7, D124 lineage — section 10), per [G p.26] *"normalize commutative operations where safe"*: commutativity normalisation is extended to **`*`**, and associativity is flattened for **`AND`/`OR`/`+`/`*`** — the operands of a chain of nested same-operator nodes are collected across the nesting (parentheses do not survive), sorted by their own canonical string (byte order), rebuilt left-nested binary and then folded (CR4): **flatten → sort → left-nest → fold**. Non-commutative operators (`-`, `/`) preserve source order. The fixture's pinned examples are unaffected (verified): the only commutative node they pin is a two-operand `AND` (sorted already), no fixture pins a canonical `*` node or a nested commutative chain, and `verify_oracle.py` — which canonicalises with the pre-extension rule — still agrees. |
 | CR4 | Constant folding: literal arithmetic between literals collapses to one literal. Tunable parameters are **not** folded — they are symbols bound in the declared parameter table and are part of the trial identity ([G p.26]). |
 | CR5 | Unit resolution: every window argument is written with its resolved unit (`days=30` → `days=30d`, completed days); every field reference is written with its declared id; numeric literals are unit-polymorphic (T7). |
 | CR6 | Spacing: no space before `(`, `", "` between arguments, `" < "`, `" <= "`, `" > "`, `" >= "`, `" == "`, `" AND "`, `" OR "`, `"NOT "` elsewhere. |
@@ -80,7 +80,7 @@ Every refusal carries exactly one code. The list is closed; adding a code is a s
 | `WINDOW_UNIT_NOT_EXPLICIT` | calendar duration would silently become a row count | [G p.27], plan §6 C2 |
 | `AVAILABILITY_AFTER_DECISION` | a field observable only after the decision instant | [G p.27], PD6/D86 |
 | `AVAILABILITY_NOT_STRICTLY_BEFORE_DECISION` | a field observable exactly at the decision instant | PD6/D86, PD19 |
-| `TYPE_INCOMPATIBLE_ADDITIVE` | `+`/`-` across types, or arithmetic on a mask | [G p.27], rule T2/T8 |
+| `TYPE_INCOMPATIBLE_ADDITIVE` | `+`/`-` across types, or arithmetic on a mask: a mask operand to a binary arithmetic operator (`+`, `-`, `*`, `/`) or to `delta`/`trailing_mean`/`trailing_sd` refuses; `lag`/`clip` keep the mask type (ratified T8 read — section 10) | [G p.27], rules T2/T8 |
 | `TYPE_INCOMPATIBLE_COMPARISON` | a comparison across types | [G p.27], rule T4 |
 | `TYPE_SQUARED_UNIT_NOT_IN_SET` | `*` of two same-type numerics | [G p.27], rule T3 |
 | `TYPE_REQUIRES_BOOLEAN_MASK` | `AND`/`OR`/`NOT` on a non-mask | [G p.27], rule T5 |
@@ -90,6 +90,8 @@ The refusal envelope is `{code, class, detail, node, refused_at ∈ {parse, type
 ## 6. Typing rules (T1–T8)
 
 Stated in `05_typing.yaml` `rules` and reproduced here for reference. The six-type closed set is [G p.27] verbatim; T2–T8 are the author's reading of the same sentence (`needs ratification`, ambiguity C2-A6) and are the minimum needed to decide every ordered pair. One row exists for each of the 21 pairs (15 mixed + 6 same-type), each with its pass case (or `null`) and one refusal case carrying its typed error.
+
+**T6/T8 scope, as controller-ratified at the C2 fixer landing (commit `5d1bff5`, review finding 5, D124 lineage — section 10).** T8 ("boolean_mask never participates in arithmetic") covers the binary arithmetic operators (`+`, `-`, `*`, `/` — its fixture instances are TP05/TP10/TP14/TP17/TP19) **and** the arithmetic-valued series operators, whose value is an arithmetic transform of the operand series: `delta` (a subtraction, R5), `trailing_mean` (an arithmetic mean, R6) and `trailing_sd` (a standard deviation, R7). Those three refuse a mask operand with `TYPE_INCOMPATIBLE_ADDITIVE` at `type_check`; their result could not be a Boolean. T6's "preserve the operand type" then applies to the operators that genuinely map a mask to a mask: `lag` (a shift, R4) and `clip` (a clamp), which keep the mask operand. A `lag` over a mask reads an **earlier** decision instant, so its node declares the true earlier-decision window — "the membership row at the decision instant n decisions back (t-n)", available at that instant, strictly before the current decision instant — not "the decision instant itself"; `clip` reads its operand at the decision instant, so its window is unchanged. No fixture value changes: the fixtures' mask instances are binary refusals (TP05/TP10/TP14/TP17/TP19) and `AND` passes, and no fixture applies `lag`/`clip`/`delta`/`trailing_mean`/`trailing_sd` to a mask.
 
 ## 7. Readings applied (each is either [G]-cited or marked)
 
@@ -110,7 +112,7 @@ Stated in `05_typing.yaml` `rules` and reproduced here for reference. The six-ty
 | R13 | `past_funding_sum(days=w)` is the [G p.27] **field** "past realized funding" carrying a trailing-sum window, not an operator. | `needs ratification` — see ambiguity C2-A1 |
 | R14 | Numeric literals are unit-polymorphic: a literal adopts the other operand's type during unit resolution (T7), which is what makes `ret_1d < 0` and `quote_volume > 1500` type-check. | [G p.26] "resolve constants/units"; `needs ratification` |
 | R15 | Later-listed-asset invariance is realised through the time-specific universe: an instrument listed after decision `t` is not a member of `t`'s cross-section. | [G p.27]; PB2 §2.7 |
-| R16 | The eight typing rules T2–T8 of section 6. | `needs ratification` |
+| R16 | The eight typing rules T2–T8 of section 6. | `needs ratification`; the T6/T8 scope is controller-ratified (section 10) |
 | R17 | An instrument absent from the eligible universe at a decision carries the marker `not_in_eligible_universe` rather than a [G p.7] missing-data code, because it is a **scope** condition, not a missing observation (PD44 distinguishes "skip" from "universe exclusion"); the authoritative exclusion codes live in the PB2 `universe_member` row and C2 does not invent a mapping. | `needs ratification` — ambiguity C2-A3 |
 | R18 | Expression depth = the number of nodes on the longest root-to-leaf path, **leaves (field references and literals) included**. | `needs ratification` — [G p.27] fixes the limit, not the counting rule; ambiguity C2-A4 |
 | R19 | Maximum lookback = the largest sum of window/lag arguments along a root-to-leaf path, in completed days. The one-hour execution delay (PD20/D83) is an execution-convention key and is reported separately, not folded into lookback. | `needs ratification` — see R18; ambiguity C2-A4 |
@@ -143,7 +145,11 @@ Stated in `05_typing.yaml` `rules` and reproduced here for reference. The six-ty
 | the compiler counts depth, parameters and lookback and rejects beyond | `02_example_dsl.yaml` `validation_report` (hand-counted: 3 / 1 / 30 days) |
 | the compiler shows the exact time window and `available_at` cutoff for each field | `02_example_dsl.yaml` `validation_report.fields_resolved` + `06_availability.yaml` |
 
-## 10. Mutation probes (evidence that the oracle has teeth)
+## 10. Ratified amendments
+
+CR3 (commutativity extended to `*`; associativity flattened for `AND`/`OR`/`+`/`*`, flatten → sort → left-nest → fold) and the T6/T8 scope (a mask operand is refused by `delta`/`trailing_mean`/`trailing_sd`; `lag`/`clip` keep a mask, `lag` declaring the earlier-decision window) are controller-ratified readings landed at the C2 fixer commit `5d1bff5` — decision context D124 (`docs/decision_log.md`, C2 accepted into review) plus the adversarial review's findings 5 and 7, recorded in `specs/c2_design.md` §3.2 FR-1/FR-3 — and are now written into sections 4, 5, 6 and 7 above (the two later sections renumber to 11 and 12). **No fixture value or pinned hash changed**: `verify_oracle.py` prints ALL AGREE (1,510 checks, output identical — it reads this file only to confirm the 18 refusal codes are listed), the pinned example hash is still `sha256:06bc1f45…`, and `MANIFEST.sha256` was regenerated for this file's digest alone.
+
+## 11. Mutation probes (evidence that the oracle has teeth)
 
 `verify_oracle.py` exits non-zero on any disagreement. Ten deliberate one-line mutations were applied to a throwaway copy of this directory and each was detected (exit 1), with the unmutated copy agreeing (exit 0) in the same run:
 
@@ -163,6 +169,6 @@ Stated in `05_typing.yaml` `rules` and reproduced here for reference. The six-ty
 
 The probe driver is a throwaway script kept outside the repository; the mutations are recorded here so a reviewer can re-apply them.
 
-## 11. Not in scope of these fixtures
+## 12. Not in scope of these fixtures
 
 The evaluator and any scored output (C3); the registry schema and the seal (C1); family statistics (C4); the null worlds (C5); the campaign runner and the Gate C record (C6); real market data (C2 is authored offline against the frozen documents, and none of these fixtures touches `data/`). Portfolio-construction arithmetic behind `portfolio: top_bottom_quintile` is PB2/PB4's; C2 compiles the identifier and checks that the evaluator accepts only the frozen specification.
