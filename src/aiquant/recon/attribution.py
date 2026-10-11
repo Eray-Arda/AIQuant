@@ -114,6 +114,9 @@ class MonthEvidence:
     #: phase 2b (the ACCOUNT path)
     account_present: bool = False
     account_available: bool | None = None
+    #: the account rows' own run status (``complete`` / ``unavailable`` / ``mixed``; D74/D77, D131),
+    #: the evidence :attr:`account_available` is derived from.
+    account_run_status: str | None = None
     account_reason_code: str | None = None
     account_details: tuple[str, ...] = ()
     account_segment_tag: str | None = None
@@ -191,6 +194,7 @@ def _data_availability(evidence: MonthEvidence) -> tuple[str, Mapping[str, Any]]
             DATA_AVAILABILITY,
             "the account path is unavailable for this factor-month",
             account_available=False,
+            account_run_status=evidence.account_run_status,
             account_reason_code=evidence.account_reason_code,
             account_details=list(evidence.account_details),
             account_raise_codes=list(evidence.account_raise_codes),

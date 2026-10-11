@@ -86,11 +86,13 @@ def test_the_committed_packet_matches_a_fresh_build() -> None:
     root, all of which are properties of the CHECKOUT rather than of the reconciliation, so the
     comparison is made with the header removed: every other byte must match.
 
-    The [G p.12] comparison block consumes the benchmark snapshots, which live in the gitignored
-    ``data/raw``: when this checkout carries them the committed block is reproduced in full; when
-    it does not, the benchmark-independent part of the artifact is still reproduced exactly and
-    the fresh build's comparison block must be the honest refusal (never silently different
-    numbers).
+    The BENCHMARK-DEPENDENT blocks consume the snapshots, which live in the gitignored
+    ``data/raw``: when this checkout carries them, every byte of the committed artifact is
+    reproduced; when it does not, the benchmark-independent part of the artifact is still
+    reproduced exactly and the two dependent blocks (``comparison`` AND ``triage``, whose
+    ``flag_status`` is ``per_series`` only when a snapshot is loaded and ``not_computable``
+    without one) are excluded from the byte comparison and asserted to be the fresh build's
+    honest refusal instead (never silently different numbers). The test never skips.
     """
     assert (COMMITTED / "packet.json").is_file(), "make recon-packet has not been run"
     committed = dict(_read(COMMITTED / "packet.json"))
@@ -99,8 +101,13 @@ def test_the_committed_packet_matches_a_fresh_build() -> None:
     committed.pop("header")
     fresh.pop("header")
     if all(load.series is None for load in loads.values()):
+        # The committed artifacts were produced in a checkout WITH the snapshots
+        # (comparison=computed, triage=per_series); this build has neither, so both
+        # presence-dependent blocks are compared by their contract, not byte-for-byte.
         committed.pop("comparison")
+        committed.pop("triage")
         refused = fresh.pop("comparison")
+        refused_triage = fresh.pop("triage")
         assert pk.canonical_json(committed) == pk.canonical_json(fresh)
         assert refused["status"] == "not_computable"
         assert refused["benchmark_present"] == {
@@ -109,6 +116,11 @@ def test_the_committed_packet_matches_a_fresh_build() -> None:
         for member, node in refused["members"].items():
             assert node["status"] == "not_computable", member
             assert node["code"], member
+        assert refused_triage["flag_status"] == "not_computable"
+        assert refused_triage["corr_below_0.7"] is None
+        assert refused_triage["vol_ratio_outside_0.5_2.0"] is None
+        assert refused_triage["per_series"] == {}
+        assert refused_triage["alerts"] == []
     else:
         assert pk.canonical_json(committed) == pk.canonical_json(fresh)
     committed_markdown = (COMMITTED / "packet.md").read_text(encoding="utf-8")
