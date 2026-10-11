@@ -1,4 +1,4 @@
-"""crypto_spec v1 (DRAFT): format rules, the [G p.35] values verbatim, the freeze discipline."""
+"""crypto_spec v2 (FROZEN_v2): format rules, the [G p.35] values verbatim, freeze discipline."""
 
 from __future__ import annotations
 
@@ -217,18 +217,25 @@ def test_minimal_document_is_valid() -> None:
     assert parse_crypto_spec(MINIMAL).value("metadata.a") == 1
 
 
-# --------------------------------------------------------------- the freeze discipline
-# The real spec was frozen FROZEN_v1 by the controller on 2026-10-11 (D105) after PB1's coverage
-# audit; the refusal paths are exercised on edited COPIES so the real file's frozen state is not
-# the thing under test here.
-def test_the_real_spec_is_frozen_v1_and_loads_for_real_data_runs() -> None:
+# --------------------------------------------------------------- the freeze discipline (v2)
+def test_the_real_spec_is_frozen_v2_and_v1_is_refused(tmp_path: Path) -> None:
     spec = load_frozen_crypto_spec(SPEC)
-    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v1"
-    assert spec.value("metadata.spec_version") == 1
+    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v2"
+    assert spec.value("metadata.spec_version") == 2
     assert spec.value("metadata.changes_need_new_version") is True
     assert "frozen after PB1's coverage audit" in spec.value("metadata.freeze_rule")
+    # the v2 reason is written into the spec (the TRADIFI_PERPETUAL classification)
+    assert "TRADIFI_PERPETUAL" in str(spec.value("metadata.version_2_change_reason"))
+    assert "TRADIFI_PERPETUAL" in str(spec.tree["metadata"]["status"]["note"])
     assert require_frozen(spec) is spec
-    assert spec.sha256  # the frozen tree hashes
+    # a v1 copy (the pre-classification frozen status) is refused
+    text = SPEC.read_text(encoding="utf-8")
+    edited = text.replace('value: "FROZEN_v2"', 'value: "FROZEN_v1"', 1)
+    assert edited != text
+    path = tmp_path / "v1.yaml"
+    path.write_text(edited, encoding="utf-8")
+    with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v2"):
+        load_frozen_crypto_spec(path)
 
 
 def frozen_spec(tmp_path: Path, status: str | None) -> Path:
@@ -237,33 +244,29 @@ def frozen_spec(tmp_path: Path, status: str | None) -> Path:
     if status is None:
         edited = text.replace("  status:\n", "  status_renamed:\n")
     else:
-        edited = text.replace('value: "FROZEN_v1"', f"value: {status}")
+        edited = text.replace('value: "FROZEN_v2"', f"value: {status}")
     assert edited != text
     path = tmp_path / "frozen.yaml"
     path.write_text(edited, encoding="utf-8")
     return path
 
 
-def test_a_draft_copy_refuses_to_run(tmp_path: Path) -> None:
+def test_a_status_flip_changes_the_hash(tmp_path: Path) -> None:
     path = frozen_spec(tmp_path, '"DRAFT_v1"')
-    draft = load_crypto_spec(path)
-    assert draft.value("metadata.status") == "DRAFT_v1"
-    with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v1"):
+    with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v2"):
         load_frozen_crypto_spec(path)
-    with pytest.raises(CryptoSpecNotFrozenError):
-        require_frozen(draft)
-    # flipping only the status changes the hash: the freeze is a recorded change
-    assert draft.sha256 != load_frozen_crypto_spec(SPEC).sha256
+    # flipping only the status changes the hash: the status is part of the canonical tree
+    assert load_crypto_spec(path).sha256 != load_crypto_spec(SPEC).sha256
 
 
 @pytest.mark.parametrize(
     "status",
-    ['"FROZEN_v2"', '"frozen_v1"', '"DRAFT_v2"', "1", "true"],
+    ['"FROZEN_v1"', '"frozen_v2"', '"DRAFT_v2"', "1", "true"],
 )
-def test_a_status_that_is_not_frozen_v1_is_refused(tmp_path: Path, status: str) -> None:
+def test_a_status_that_is_not_frozen_v2_is_refused(tmp_path: Path, status: str) -> None:
     path = frozen_spec(tmp_path, status)
-    assert load_crypto_spec(path).sha256  # a draft still loads
-    with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v1"):
+    assert load_crypto_spec(path).sha256  # an unfrozen copy still loads
+    with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v2"):
         load_frozen_crypto_spec(path)
 
 

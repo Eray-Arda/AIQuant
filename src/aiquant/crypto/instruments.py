@@ -45,10 +45,13 @@ __all__ = [
     "DERIVED_DEFAULTS_UNAVAILABLE",
     "DERIVED_SPECS_BASIS",
     "LEVERAGED_TOKEN_EXEMPTION_PREFIX",
+    "NON_CRYPTO_CONTRACT_TYPE",
     "NOT_PERPETUAL_DATED_DELIVERY",
     "PERPETUAL_CONTRACT_TYPE",
     "VENUE",
     "ArchiveFamily",
+    "ContractFamily",
+    "ContractTypeClassification",
     "DerivedSpecDefaults",
     "FamilyClassification",
     "InstrumentError",
@@ -61,6 +64,7 @@ __all__ = [
     "archive_derived_metadata",
     "build_instrument",
     "classify_archive_family",
+    "classify_contract_type",
     "classify_pd7",
     "instrument_id",
     "metadata_from_exchange_info_row",
@@ -89,8 +93,9 @@ DEFAULT_QUOTE_ASSETS: Final = ("USDT", "USDC", "BUSD")
 LEVERAGED_TOKEN_EXEMPTION_PREFIX: Final = "!"  # noqa: S105  (a list marker, not a secret)
 _SCALE_RE: Final = re.compile(r"^(1(?:000)+)(?=\D|$)")
 _SETTLED_SUFFIXES: Final = ("SETTLEDSETTLED", "SETTLED")
-_CONTRACT_TYPES: Final = frozenset(
-    {"PERPETUAL", "CURRENT_QUARTER", "NEXT_QUARTER", "PERPETUAL_DELIVERING"}
+#: Known venue contract types (v2): the families this spec classifies.
+_KNOWN_CONTRACT_TYPES: Final = frozenset(
+    {"PERPETUAL", "TRADIFI_PERPETUAL", "CURRENT_QUARTER", "NEXT_QUARTER"}
 )
 _MISSING_METADATA_FIELDS: Final = (
     "base_asset",
@@ -106,6 +111,16 @@ INVALID_METADATA_CODE: Final = "invalid_or_missing_metadata"
 #: E-PB2-1: a quote asset outside the frozen stablecoin list. The ten-code vocabulary has no
 #: dedicated code, so the field is named inside ``missing_fields`` and the metadata code is used.
 QUOTE_NOT_STABLECOIN_MARGINED: Final = "quote_asset_not_stablecoin_margined"
+#: v2 code (spec eligibility.contract_family_classification): the venue's non-crypto contract
+#: family (measured: ``TRADIFI_PERPETUAL``, 217 symbols on 2026-10-11) - not this project's
+#: instrument, because [G p.14] defines the universe as linear stablecoin-margined crypto
+#: perpetuals.
+NON_CRYPTO_CONTRACT_TYPE: Final = "non_crypto_contract_type"
+#: The marker prefix that records an UNLISTED contract type string in ``missing_fields`` (the
+#: instrument fails closed with ``invalid_or_missing_metadata``; the type travels with it).
+UNKNOWN_CONTRACT_TYPE_MARKER: Final = "unknown_contract_type"
+#: The quarterly (dated-delivery) contract types: the venue's quarterly futures.
+QUARTERLY_CONTRACT_TYPES: Final = frozenset({"CURRENT_QUARTER", "NEXT_QUARTER"})
 #: Archive tier: no current instrument shares the quote, so the derived defaults cannot be built.
 DERIVED_DEFAULTS_UNAVAILABLE: Final = "derived_defaults_unavailable"
 #: The frozen basis note every derived-default record carries (PD8 extended; PB2 follow-up).
@@ -119,6 +134,48 @@ DERIVED_SPECS_BASIS: Final = (
 
 class InstrumentError(ValueError):
     """A malformed instrument input: nothing is guessed, defaulted or silently repaired."""
+
+
+class ContractFamily(StrEnum):
+    """The contract-type family of a venue symbol (v2; the ``exchangeInfo`` ``contractType``).
+
+    ``CRYPTO_PERPETUAL`` is the in-scope family ([G p.14]: linear stablecoin-margined crypto
+    perpetual); ``TRADIFI_PERPETUAL`` is the venue's non-crypto family (metals, energy, equities,
+    indices - out of scope, reason ``non_crypto_contract_type``); ``QUARTERLY`` is the dated
+    delivery family (reason ``not_perpetual_dated_delivery``); ``UNKNOWN`` is an unlisted type,
+    which fails closed with ``invalid_or_missing_metadata`` and the observed type string.
+    """
+
+    CRYPTO_PERPETUAL = "crypto_perpetual"
+    TRADIFI_PERPETUAL = "tradifi_perpetual"
+    QUARTERLY = "quarterly"
+    UNKNOWN = "unknown"
+
+
+#: The exclusion code of each contract family (``None``: not an exclusion by itself).
+CONTRACT_FAMILY_REASONS: Final = {
+    ContractFamily.CRYPTO_PERPETUAL: None,
+    ContractFamily.TRADIFI_PERPETUAL: NON_CRYPTO_CONTRACT_TYPE,
+    ContractFamily.QUARTERLY: NOT_PERPETUAL_DATED_DELIVERY,
+    ContractFamily.UNKNOWN: None,
+}
+
+
+@dataclass(frozen=True)
+class ContractTypeClassification:
+    """The measured ``contractType`` and the family it belongs to (v2 classification)."""
+
+    contract_type: str | None
+    family: ContractFamily
+    reason_code: str | None
+    evidence: str
+
+    def __post_init__(self) -> None:
+        if self.reason_code != CONTRACT_FAMILY_REASONS[self.family]:
+            raise InstrumentError(
+                f"{self.contract_type!r}: family {self.family} carries reason "
+                f"{self.reason_code!r}, expected {CONTRACT_FAMILY_REASONS[self.family]!r}"
+            )
 
 
 class ArchiveFamily(StrEnum):
@@ -170,6 +227,47 @@ def _require_symbol(symbol: str) -> str:
     if symbol != symbol.strip():
         raise InstrumentError(f"symbol {symbol!r} carries surrounding whitespace")
     return symbol
+
+
+def classify_contract_type(contract_type: str | None) -> ContractTypeClassification:
+    """Map the venue's ``contractType`` to a family (v2; the value is a measured input).
+
+    Known types classify; an unlisted type is ``UNKNOWN`` (it excludes with
+    ``invalid_or_missing_metadata`` and the observed string is recorded), never an exception. An
+    absent type is ``UNKNOWN`` with no reason: the metadata stage names the missing field.
+    """
+    if contract_type is None or not str(contract_type).strip():
+        return ContractTypeClassification(
+            contract_type=contract_type,
+            family=ContractFamily.UNKNOWN,
+            reason_code=None,
+            evidence="the snapshot row carries no contractType",
+        )
+    name = str(contract_type)
+    if name == "PERPETUAL":
+        family = ContractFamily.CRYPTO_PERPETUAL
+        evidence = "contractType PERPETUAL: the crypto perpetual family"
+    elif name == "TRADIFI_PERPETUAL":
+        family = ContractFamily.TRADIFI_PERPETUAL
+        evidence = (
+            "contractType TRADIFI_PERPETUAL: the venue's non-crypto family (metals, energy, "
+            "equities, indices); outside the [G p.14] crypto perpetual universe"
+        )
+    elif name in QUARTERLY_CONTRACT_TYPES:
+        family = ContractFamily.QUARTERLY
+        evidence = f"contractType {name}: the quarterly (dated-delivery) contract family"
+    else:
+        family = ContractFamily.UNKNOWN
+        evidence = (
+            f"contractType {name!r} is not a type this spec classifies: the instrument fails "
+            "closed with invalid_or_missing_metadata and the observed type recorded"
+        )
+    return ContractTypeClassification(
+        contract_type=name,
+        family=family,
+        reason_code=CONTRACT_FAMILY_REASONS[family],
+        evidence=evidence,
+    )
 
 
 def instrument_id(symbol: str) -> str:
@@ -451,8 +549,11 @@ class SymbolMetadata:
 
     def __post_init__(self) -> None:
         _require_symbol(self.symbol)
-        if self.contract_type is not None and self.contract_type not in _CONTRACT_TYPES:
-            raise InstrumentError(f"{self.symbol}: unknown contract type {self.contract_type!r}")
+        # The contract type is a MEASURED venue value: an unlisted string is classified as
+        # ContractFamily.UNKNOWN and the instrument fails closed at the metadata stage with the
+        # observed type recorded - it is never a bare exception (v2).
+        if self.contract_type is not None and not str(self.contract_type).strip():
+            raise InstrumentError(f"{self.symbol}: contract_type must be a non-empty string")
         for label, value in (("tick_size", self.tick_size), ("lot_step", self.lot_step)):
             if value is not None and (not isinstance(value, Fraction) or value <= 0):
                 raise InstrumentError(f"{self.symbol}: {label} must be a positive Fraction")
@@ -531,6 +632,10 @@ def metadata_verdict(
                 missing.append(field)
     if metadata.contract_type != PERPETUAL_CONTRACT_TYPE:
         missing.append("contract_type_perpetual")
+    classification = classify_contract_type(metadata.contract_type)
+    if classification.family is ContractFamily.UNKNOWN and classification.contract_type is not None:
+        # v2: an unlisted venue type fails closed and travels with the instrument
+        missing.append(f"{UNKNOWN_CONTRACT_TYPE_MARKER}:{classification.contract_type}")
     if metadata.tick_size is None:
         missing.append(
             DERIVED_DEFAULTS_UNAVAILABLE
@@ -584,6 +689,9 @@ class InstrumentRecord:
     effective_to_utc: datetime | None
     archive_family: ArchiveFamily
     archive_family_reason: str | None
+    #: The contract-type family of the venue row (v2): crypto perpetual, TradFi, quarterly, unknown.
+    contract_family: ContractFamily
+    contract_family_reason: str | None
     evidence_pointer: str
     metadata_confidence: MetadataConfidence
     pd7: Pd7Classification | None
@@ -600,6 +708,12 @@ class InstrumentRecord:
             raise InstrumentError(f"{self.symbol}: a perpetual carries no family reason code")
         if not perpetual and self.archive_family_reason is None:
             raise InstrumentError(f"{self.symbol}: a non-perpetual family needs its reason code")
+        if self.contract_family_reason != CONTRACT_FAMILY_REASONS[self.contract_family]:
+            raise InstrumentError(
+                f"{self.symbol}: contract family {self.contract_family} carries reason "
+                f"{self.contract_family_reason!r}, expected "
+                f"{CONTRACT_FAMILY_REASONS[self.contract_family]!r}"
+            )
         if self.multiplier < 1 or isinstance(self.multiplier, bool):
             raise InstrumentError(f"{self.symbol}: multiplier must be an integer >= 1")
         if (
@@ -642,6 +756,8 @@ class InstrumentRecord:
             "effective_to_utc": _dt_text(self.effective_to_utc),
             "archive_family": str(self.archive_family),
             "archive_family_reason": self.archive_family_reason,
+            "contract_family": str(self.contract_family),
+            "contract_family_reason": self.contract_family_reason,
             "evidence_pointer": self.evidence_pointer,
             "metadata_source": str(self.metadata_confidence.source),
             "current_spec_applied_to_history": (
@@ -872,6 +988,7 @@ def build_instrument(
         stablecoin_list=stablecoin_list,
         leveraged_pattern_list=leveraged_pattern_list,
     )
+    contract = classify_contract_type(metadata.contract_type if metadata is not None else None)
     if metadata is not None:
         source = metadata.metadata_source
         defaults = metadata.derived_defaults
@@ -908,6 +1025,8 @@ def build_instrument(
         effective_to_utc=None,
         archive_family=family.family,
         archive_family_reason=family.reason_code,
+        contract_family=contract.family,
+        contract_family_reason=contract.reason_code,
         evidence_pointer=evidence_pointer,
         metadata_confidence=confidence,
         pd7=pd7,

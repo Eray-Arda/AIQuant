@@ -570,6 +570,10 @@ def build_report(run: UniverseRun) -> dict[str, Any]:
     )
     decisions = [_decision_json(ledger, survivor_ids) for ledger in ledgers]
     instrument_rows = [spec.record.as_row() for spec in run.instruments]
+    family_counts: dict[str, int] = {}
+    for spec in run.instruments:
+        key = str(spec.record.contract_family)
+        family_counts[key] = family_counts.get(key, 0) + 1
     coverage_rows = [
         {
             "instrument_id": row.instrument_id,
@@ -691,6 +695,26 @@ def build_report(run: UniverseRun) -> dict[str, Any]:
             ],
             "entry_stops": [_stop_json(stop) for ledger in ledgers for stop in ledger.entry_stops],
         },
+        "contract_family_counts": {
+            "rule": (
+                "the venue contractType of each screened instrument (v2; spec "
+                "eligibility.contract_family_classification): PERPETUAL -> crypto_perpetual; "
+                "TRADIFI_PERPETUAL -> tradifi_perpetual (excluded, non_crypto_contract_type); "
+                "CURRENT_QUARTER/NEXT_QUARTER -> quarterly "
+                "(excluded, not_perpetual_dated_delivery); "
+                "any unlisted type -> unknown (excluded, invalid_or_missing_metadata with the "
+                "observed type recorded)"
+            ),
+            "instruments": dict(sorted(family_counts.items())),
+            "excluded_by_reason": {
+                code: sum(
+                    1
+                    for instrument in instrument_rows
+                    if instrument["contract_family_reason"] == code
+                )
+                for code in ("non_crypto_contract_type", "not_perpetual_dated_delivery")
+            },
+        },
         "instruments": instrument_rows,
         "coverage": coverage_rows,
         "limitations": list(LIMITATIONS),
@@ -765,6 +789,11 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         f"- decision span: {dataset['first_decision_day']} .. {dataset['last_decision_day']}"
     )
     lines.append(f"- instruments: {dataset['instruments']}")
+    families = report["contract_family_counts"]["instruments"]
+    lines.append(
+        "- contract families: "
+        + ", ".join(f"{key} {value}" for key, value in sorted(families.items()))
+    )
     if dataset.get("membership_log_sha256"):
         lines.append(f"- membership log sha256: `{dataset['membership_log_sha256']}`")
     lines.extend(f"- input {key}: `{header['inputs'][key]}`" for key in sorted(header["inputs"]))
