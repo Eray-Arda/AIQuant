@@ -499,8 +499,9 @@ def _build_mini_archive(root: Path) -> Path:
             digest = hashlib.sha256(f"{symbol}-{period}".encode()).hexdigest()
             snapshot_id = f"binance-{digest[:16]}"
             snapshot_ids.append(snapshot_id)
+            # WP1 raw-zone layout: raw/<provider>/<snapshot_id>/<file> (SnapshotStore)
             _write_zip(
-                raw_root / snapshot_id / f"{symbol}-1h-{period}.zip",
+                raw_root / "binance" / snapshot_id / f"{symbol}-1h-{period}.zip",
                 symbol,
                 period,
                 _kline_csv(period, hourly),
@@ -776,7 +777,7 @@ def test_cli_duplicate_raw_files_rejected(tmp_path: Path) -> None:
     _build_mini_archive(root)
     spec = _frozen_spec_copy(root)
     raw_root = root / "raw"
-    snapshot = next(iter(sorted(raw_root.iterdir())))
+    snapshot = next(iter(sorted((raw_root / "binance").iterdir())))
     (snapshot / "second.zip").write_bytes(b"nope")
     with pytest.raises(InstrumentError, match="expected exactly one raw file"):
         main(
@@ -833,7 +834,7 @@ def test_daily_bars_from_the_cli_are_exact(tmp_path: Path) -> None:
     root = tmp_path / "world"
     root.mkdir()
     _build_mini_archive(root)
-    zip_path = next((root / "raw").glob("*/AAUSDT-1h-2023-11.zip"))
+    zip_path = next((root / "raw" / "binance").glob("*/AAUSDT-1h-2023-11.zip"))
     with _zipfile.ZipFile(zip_path) as archive:
         text = archive.read(archive.namelist()[0]).decode("utf-8")
 
