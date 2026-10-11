@@ -66,6 +66,19 @@ def _write_snapshot(root: Path, snapshot_id: str, name: str, text: str) -> None:
         archive.writestr(f"{name}.csv", text)
 
 
+def _drop_hours(text: str, *, day: date, hours: tuple[int, ...]) -> str:
+    """The same hourly CSV with ``hours`` of ``day`` removed: a venue hole, as the real tape has."""
+    kept: list[str] = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        opened = datetime.fromtimestamp(int(line.split(",")[0]) / 1000, tz=UTC)
+        if opened.date() == day and opened.hour in hours:
+            continue
+        kept.append(line)
+    return "\n".join(kept) + "\n"
+
+
 def _write_manifest(path: Path, entries: list[dict[str, object]]) -> None:
     path.write_text(
         json.dumps({"provider": PROVIDER, "entries": entries}, sort_keys=True),
@@ -119,7 +132,9 @@ def _write_spot_exchange_info(path: Path) -> None:
     path.write_text(json.dumps({"symbols": symbols}), encoding="utf-8")
 
 
-def _archive(tmp_path: Path, *, hours: int = 24 * 97) -> dict[str, Path]:
+def _archive(
+    tmp_path: Path, *, hours: int = 24 * 97, spot_hole: tuple[date, tuple[int, ...]] | None = None
+) -> dict[str, Path]:
     """A synthetic archive slice: 32 days of hourly klines for three symbols, funding and marks."""
     raw_root = tmp_path / "raw"
     klines_manifest = tmp_path / "klines.json"
@@ -160,12 +175,10 @@ def _archive(tmp_path: Path, *, hours: int = 24 * 97) -> dict[str, Path]:
     # ``spot_klines`` feed, parsed with the spot feed's own schema detector
     spot_snapshot = f"{PROVIDER}-BTCUSDT-spot-202602"
     kline_entries.append({"symbol": "BTCUSDT", "snapshot_id": spot_snapshot, "feed": "spot_klines"})
-    _write_snapshot(
-        raw_root,
-        spot_snapshot,
-        "BTCUSDT-1h",
-        _kline_csv(start_hour=FIRST_HOUR, hours=hours, base=1000, volume=Fraction(5000)),
-    )
+    spot_csv = _kline_csv(start_hour=FIRST_HOUR, hours=hours, base=1000, volume=Fraction(5000))
+    if spot_hole is not None:
+        spot_csv = _drop_hours(spot_csv, day=spot_hole[0], hours=spot_hole[1])
+    _write_snapshot(raw_root, spot_snapshot, "BTCUSDT-1h", spot_csv)
     _write_manifest(klines_manifest, kline_entries)
     # a settlement per day at 08:00 and one at 16:00 for the eligible instrument only
     funding_rows: list[str] = []
@@ -248,6 +261,79 @@ def test_load_real_inputs_streams_the_universe_and_the_marks(tmp_path: Path) -> 
     from aiquant.crypto.baselines.daily import declared_carry_arms
 
     assert declared_carry_arms(inputs) == {"binance_usdm:BTCUSDT": "binance_spot:BTCUSDT_SPOT"}
+
+
+def test_daily_rows_give_an_unusable_real_day_its_reason_code() -> None:
+    """An unusable bar keeps a [G p.7] code: the real spot tape's holes are ``no_trade``.
+
+    The BTCUSDT spot archive's 2018-06 (snapshot ``binance-20894cb34d1049cb``) omits the hours the
+    venue did not trade - 2018-06-26 carries 14 hourly bars - and ``CryptoBar.stale_reason`` is
+    None for an incomplete day, so the loader used to refuse the whole run with "an unusable daily
+    bar needs a [G p.7] reason code". The day is recorded as unusable with ``no_trade`` (the
+    [G p.14] classification ``universe_audit`` applies to untraded hours), never dropped and never
+    filled with a zero.
+    """
+    from aiquant.crypto.baselines_cli import _daily_rows
+    from aiquant.crypto.eligibility import CryptoBar
+
+    holed = CryptoBar(
+        day=date(2018, 6, 26),
+        close=Fraction(303539, 50),
+        quote_volume=Fraction(5983827778224703, 50_000_000),
+        hours=14,
+    )
+    (row,) = tuple(_daily_rows("binance_spot:BTCUSDT_SPOT", [holed]))
+    assert row.usable is False
+    assert row.hours_present == 14
+    assert row.reason == "no_trade"
+    # a complete 24/24 day is usable even at zero volume (PD23: the return is a genuine zero)
+    stale = CryptoBar(
+        day=date(2018, 6, 25), close=Fraction(6000), quote_volume=Fraction(0), hours=24
+    )
+    (stale_row,) = tuple(_daily_rows("binance_spot:BTCUSDT_SPOT", [stale]))
+    assert stale_row.usable is True
+    assert stale_row.reason is None
+    # a complete day whose close is not positive is unusable too, and still names a code
+    zero_close = CryptoBar(
+        day=date(2018, 6, 24), close=Fraction(0), quote_volume=Fraction(1), hours=24
+    )
+    (zero_row,) = tuple(_daily_rows("binance_spot:BTCUSDT_SPOT", [zero_close]))
+    assert zero_row.usable is False
+    assert zero_row.reason == "no_trade"
+
+
+def test_load_real_inputs_keeps_a_holed_spot_day_as_an_unusable_bar(tmp_path: Path) -> None:
+    """The loader tolerates a venue hole in the carry leg's spot tape (the real archive has them).
+
+    A 10-hour hole is carved out of the synthetic spot day; the load still completes for the whole
+    world (the arm is built, the day is unusable with ``no_trade`` and the neighbouring days are
+    untouched), instead of the whole run refusing on one venue omission.
+    """
+    hole_day = FIRST_HOUR.date() + timedelta(days=5)
+    paths = _archive(tmp_path, spot_hole=(hole_day, tuple(range(2, 12))))
+    real = load_real_inputs(
+        spec=load_crypto_spec(SPEC_PATH),
+        spec_path=SPEC_PATH,
+        membership_log=paths["membership_log"],
+        klines_manifest=paths["klines_manifest"],
+        funding_manifest=paths["funding_manifest"],
+        mark_manifest=paths["mark_manifest"],
+        exchange_info=paths["exchange_info"],
+        raw_root=paths["raw_root"],
+        spot_exchange_info=paths["spot_exchange_info"],
+    )
+    spot_id = "binance_spot:BTCUSDT_SPOT"
+    by_day = {bar.day_utc: bar for bar in real.inputs.daily_bars[spot_id]}  # type: ignore[attr-defined]
+    assert by_day[hole_day].usable is False
+    assert by_day[hole_day].hours_present == 14
+    assert by_day[hole_day].reason == "no_trade"
+    assert by_day[hole_day - timedelta(days=1)].usable is True
+    assert by_day[hole_day + timedelta(days=1)].usable is True
+    from aiquant.crypto.baselines.daily import declared_carry_arms
+
+    assert declared_carry_arms(real.inputs) == {  # type: ignore[attr-defined]
+        "binance_usdm:BTCUSDT": "binance_spot:BTCUSDT_SPOT"
+    }
 
 
 def test_an_arm_without_its_spot_leg_refuses_never_omits(tmp_path: Path) -> None:

@@ -261,6 +261,78 @@ def test_exchange_info_rejects_a_body_without_symbols(
         br.exchange_info_snapshot(store, client2, adapter_commit=COMMIT)
 
 
+def test_spot_exchange_info_is_flagged_current_only(
+    make_client: object, store: SnapshotStore
+) -> None:
+    """The spot payload shape: a spot row carries no ``contractType`` (or the explicit ``SPOT``).
+
+    The row's filters are the real payload's own families (``LOT_SIZE.stepSize`` and
+    ``NOTIONAL.minNotional``); a USD-M contract row in the same body is not a spot row.
+    """
+    payload = json.dumps(
+        {
+            "timezone": "UTC",
+            "serverTime": 1_791_530_164_009,
+            "rateLimits": [{"rateLimitType": "REQUEST_WEIGHT", "limit": 6000}],
+            "symbols": [
+                {
+                    "symbol": "BTCUSDT",
+                    "status": "TRADING",
+                    "filters": [
+                        {"filterType": "PRICE_FILTER", "tickSize": "0.01000000"},
+                        {"filterType": "LOT_SIZE", "stepSize": "0.00001000"},
+                        {"filterType": "ICEBERG_PARTS", "limit": 100},
+                        {"filterType": "NOTIONAL", "minNotional": "5"},
+                    ],
+                },
+                {"symbol": "ETHUSDT", "contractType": "SPOT", "filters": []},
+                {"symbol": "BTCUSDT_210625", "contractType": "CURRENT_QUARTER", "filters": []},
+            ],
+        }
+    ).encode()
+    seen: list[str] = []
+    client = make_client(_handler({br.SPOT_EXCHANGE_INFO_URL: payload}, seen))  # type: ignore[operator]
+    info = br.spot_exchange_info_snapshot(store, client, adapter_commit=COMMIT)
+    assert seen == [br.SPOT_EXCHANGE_INFO_URL]
+    assert br.SPOT_EXCHANGE_INFO_URL == "https://api.binance.com/api/v3/exchangeInfo"
+    assert info.symbol_count == 3
+    assert info.spot_count == 2, "the untyped row and the explicit SPOT row are spot rows"
+    assert info.server_time_ms == 1_791_530_164_009
+    assert info.snapshot.url == br.SPOT_EXCHANGE_INFO_URL
+    assert info.snapshot.schema_version == "binance-spot-exchangeinfo-json-current_only-v1"
+    assert info.snapshot.coverage.startswith(br.CURRENT_ONLY_FLAG)
+    assert "cannot prove the historical universe" in info.snapshot.coverage
+    assert "spot_symbols=2" in info.snapshot.coverage
+    assert "6000" in info.snapshot.coverage
+    assert info.snapshot.row_count == 3
+    assert info.snapshot.row_count_basis == "caller_supplied"
+
+
+def test_spot_exchange_info_refuses_a_usdm_payload(
+    make_client: object, store: SnapshotStore, tmp_path: Path
+) -> None:
+    """A USD-M payload declares no spot row and is refused, never ingested as spot metadata."""
+    payload = json.dumps(
+        {
+            "serverTime": 1_791_530_164_009,
+            "symbols": [
+                {"symbol": "BTCUSDT", "contractType": "PERPETUAL"},
+                {"symbol": "BTCUSDT_210625", "contractType": "CURRENT_QUARTER"},
+            ],
+        }
+    ).encode()
+    client = make_client(_handler({br.SPOT_EXCHANGE_INFO_URL: payload}))  # type: ignore[operator]
+    with pytest.raises(ParseError, match="declares no spot row"):
+        br.spot_exchange_info_snapshot(store, client, adapter_commit=COMMIT)
+    assert not (tmp_path / "raw" / "binance").exists(), "a refused payload is never ingested"
+    client2 = make_client(_handler({br.SPOT_EXCHANGE_INFO_URL: b"[]"}))  # type: ignore[operator]
+    with pytest.raises(ParseError, match="expected a JSON object"):
+        br.spot_exchange_info_snapshot(store, client2, adapter_commit=COMMIT)
+    client3 = make_client(_handler({br.SPOT_EXCHANGE_INFO_URL: b"{}"}))  # type: ignore[operator]
+    with pytest.raises(ParseError, match="missing the symbols array"):
+        br.spot_exchange_info_snapshot(store, client3, adapter_commit=COMMIT)
+
+
 def test_parse_utc_ms() -> None:
     assert br.parse_utc_ms("2024-01-01T00:00:00Z") == DAY0_MS
     assert br.parse_utc_ms("2024-01-01T00:00:00.000+00:00") == DAY0_MS
@@ -364,4 +436,40 @@ def test_rest_cli_funding_run_prints_the_recorded_page(
     assert "4 events over 1 page(s)" in out
     assert "last_returned_funding_time_ms=1704153600000" in out
     assert "rate=0.00037409" in out
+    assert (tmp_path / "raw" / "binance").is_dir()
+
+
+def test_rest_cli_spot_exchange_info_run_prints_the_snapshot(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``--spot-exchange-info`` snapshots the spot payload and prints its identity and counts."""
+    repo = _repo(tmp_path / "r")
+    payload = json.dumps(
+        {
+            "serverTime": 1_791_530_164_009,
+            "symbols": [
+                {
+                    "symbol": "BTCUSDT",
+                    "filters": [
+                        {"filterType": "LOT_SIZE", "stepSize": "0.00001000"},
+                        {"filterType": "NOTIONAL", "minNotional": "5"},
+                    ],
+                }
+            ],
+        }
+    ).encode()
+    routes = {br.SPOT_EXCHANGE_INFO_URL: payload}
+    real = br.HttpClient
+
+    def factory(config: object) -> object:
+        return real(config, transport=httpx.MockTransport(_handler(routes)))  # type: ignore[arg-type]
+
+    monkeypatch.setattr(br, "HttpClient", factory)
+    status = br.main(_cli_args(tmp_path, repo, "--spot-exchange-info"))
+    out = capsys.readouterr().out
+    assert status == 0
+    assert "spot exchangeInfo binance-" in out
+    assert "spot_symbols=1" in out
     assert (tmp_path / "raw" / "binance").is_dir()
