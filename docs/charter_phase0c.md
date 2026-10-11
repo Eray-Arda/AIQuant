@@ -192,6 +192,8 @@ after Gate B (plan section 9).
 - `docs/traceability.md` (0C provision rows T140+, threshold register H91+)
 - `docs/future_info_access_policy.md` (§5–§7 extended by the protocol's access rules)
 - `docs/exceptions.md` (the register continues at E6; no exception is opened at drafting),
-  `docs/decision_log.md` (the D-log stands at D114, so the 0C decisions resume at the first free
-  row **D115**; the same PD48 re-read applies as for T140/H91)
+  `docs/decision_log.md` (the D-log stood at D114 when this charter was drafted; the controller's
+  subsequent acceptance rows (D115–D121: 0B/0A checkpoints) are 0B-side decisions, so the first 0C
+  decision takes the next free row as of that moment — PD48's re-read discipline, recorded in
+  `specs/c0_design.md` C0a-12, applies exactly as for T140/H91)
 - `reports/gate_c/README.md` and `record_schema.json` (the C6 record contract)
