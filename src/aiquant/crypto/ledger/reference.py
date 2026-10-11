@@ -852,10 +852,19 @@ def _sign(value: Fraction) -> Fraction:
 
 
 def _floor_to_lot(quantity: Fraction, lot_step: Fraction) -> Fraction:
-    """Round a quantity toward zero to the lot step (PD9, "never over-trade")."""
+    """Round a signed quantity **toward zero** to the lot step (PD9, "never over-trade").
+
+    Python's floor division would round a negative quantity *away from* zero (``-1.2`` lots ->
+    ``-2``, over-trading the reduction); PD9 truncates toward zero (``-1.2`` -> ``-1``, ``-0.7`` ->
+    ``0``), matching :func:`aiquant.crypto.ledger.costs.lot_round_toward_zero` and the fast engine's
+    ``_truncate_to_lot`` (PB5 escalation 2 fix). The fixture derivations were written for positive
+    quantities, where the two readings coincide.
+    """
     if lot_step <= 0:
         raise ProgramError("a lot step must be positive")
-    return (quantity // lot_step) * lot_step
+    steps = abs(quantity) // lot_step
+    scaled = steps * lot_step
+    return scaled if quantity >= 0 else -scaled
 
 
 def size_order(

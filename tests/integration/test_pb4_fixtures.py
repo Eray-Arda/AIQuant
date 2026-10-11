@@ -627,6 +627,11 @@ def test_carry_short_30pct_stress(
         perp_lot_step=world.instrument(aaa).lot_step,
         cost_rate=parameters.cost_rate_per_side,
     )
+    # D119/R-5 (the frozen reading): each leg sized from 0.5E with the 10 bp cost reserve, matched
+    # at the smaller lot-rounded quantity -> floor_to_lot(50,000/1.001/30,000) = 333/200. The pb5
+    # fixture's still-no-reserve 151/125 is the single outstanding divergence, marked in
+    # tests/unit/crypto/test_pb3_policy.py::test_carry_sizing_is_the_r5_cost_reserve.
+    assert number(s1["inputs"]["matched_qty"]) == Fraction(333, 200)
     check_number(s1["inputs"]["matched_qty"], opening.capital.matched_quantity, where="04 s1 q")
     check_number(s1["inputs"]["entry_fee_each_leg"], opening.perp_entry_fee, where="04 s1 fee")
     check_number(s1["inputs"]["collateral"], opening.capital.collateral_budget, where="04 s1 coll")

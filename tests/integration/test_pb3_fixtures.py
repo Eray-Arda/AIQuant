@@ -19,6 +19,15 @@ Order of assurance:
 The implementation never reads an ``expected`` value; only this test does. Everything is compared as
 exact :class:`~fractions.Fraction`; nothing is loosened, and a mismatch lists every field that
 differs.
+
+Recorded reading note: ``05_carry.yaml`` ``matched_quantity`` (1189/1000) is PB3's SCHEMA R-5
+reading — each carry leg sized from ``0.5E/((1+c).P)`` with the 10 bp cost reserve,
+``floor_to_lot(50,000/1.001/42,000)`` — which **D119** froze after D99's E-2 shorthand was found to
+have dropped the ``(1+c)`` factor (``specs/pb3_design.md``'s R-PB3-3 records the same reading). The
+``s5_carry`` event programs carry the quantity as data and are executed as declared. The one
+outstanding divergence is the pb5 fixture's still-no-reserve ``matched_qty`` (151/125, being
+re-derived to 1207/1000); its single marker lives in
+``tests/unit/crypto/test_pb3_policy.py::test_carry_sizing_is_the_r5_cost_reserve``.
 """
 
 from __future__ import annotations
@@ -742,10 +751,19 @@ def test_carry_matched_quantity_and_capital(fixture_world: FixtureWorld) -> None
         perp_lot_step=fixture_world.world.terms["binance_usdm:AAAUSDT"].lot_step,
         cost_rate=Fraction(1, 1000),
     )
+    # D119/R-5 (the primary reading, now implemented): each leg is sized from 0.5E with the 10 bp
+    # cost reserve and matched at the smaller lot-rounded quantity; the fixture's own inputs
+    # (E = 100,000, both prices 42,000, lot step 0.001) give floor_to_lot(50,000/1.001/42,000) =
+    # 1189/1000. The pb5 fixture's still-no-reserve 151/125 is the single outstanding divergence,
+    # marked in tests/unit/crypto/test_pb3_policy.py::test_carry_sizing_is_the_r5_cost_reserve.
+    assert number(matched["qty_if_held_to_0_5E"]["spot"]) == Fraction(1189, 1000)
+    assert number(matched["qty_if_held_to_0_5E"]["perp"]) == Fraction(1189, 1000)
+    assert number(matched["matched"]) == Fraction(1189, 1000)
+    assert Fraction(50_000) / (1 + Fraction(1, 1000)) / 42_000 // Fraction(1, 1000) == 1189
     assert capital.matched_quantity == number(matched["matched"])
     assert capital.budget_total == Fraction(115, 100) * 100000
-    assert capital.deployed_spot_notional == capital.matched_quantity * 42000
-    assert capital.deployed_perp_notional == capital.matched_quantity * 42000
+    assert capital.deployed_spot_notional == Fraction(1189, 1000) * 42000
+    assert capital.deployed_perp_notional == Fraction(1189, 1000) * 42000
     assert capital.collateral_multiple == Fraction(13, 10)
     assert capital.budget_denominator == number(doc["committed_capital"]["total"])
 

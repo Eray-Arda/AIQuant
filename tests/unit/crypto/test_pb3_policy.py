@@ -58,6 +58,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SPEC_PATH = REPO_ROOT / "specs" / "crypto_spec.yaml"
 PB3_FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "hand" / "pb3"
 PB4_FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "hand" / "pb4"
+PB5_CARRY_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "hand" / "pb5" / "03_carry_condition.yaml"
 
 
 def parameters() -> LedgerParameters:
@@ -229,17 +230,19 @@ def test_pb4_turnover_fixture_arithmetic() -> None:
 
 # ------------------------------------------------------------------------------------------- risk
 def test_risk_limits_per_book() -> None:
-    """[G p.19]/PD21: each book's gross target and the hard cap; an unknown book refuses."""
+    """[G p.19]/PD21: each book's gross target, the hard cap and its leg rule; unknown refuses."""
     params = parameters()
     xsmom = risk_policy.RiskLimits.for_book("xsmom", params)
     assert xsmom.gross_target == Fraction(1)
     assert xsmom.instrument_weight_max == Fraction(1, 10)
-    assert xsmom.leg_weight_max == Fraction(1, 2)
+    assert xsmom.leg_weight_max == Fraction(1, 2)  # the cross-sectional "0.5 per side" rule
     trend = risk_policy.RiskLimits.for_book("trend", params)
     assert trend.gross_target == Fraction(98, 100)
     assert trend.cash_buffer_fraction == Fraction(2, 100)
+    assert trend.leg_weight_max is None  # directional: instrument cap + gross target only
     carry = risk_policy.RiskLimits.for_book("carry", params)
     assert carry.gross_target == Fraction(1)
+    assert carry.leg_weight_max is None  # PD16 v2's matched legs, not a caps-pipeline rule
     with pytest.raises(InputError):
         risk_policy.RiskLimits.for_book("nope", params)
 
@@ -270,19 +273,23 @@ def test_caps_order_and_excess_to_cash() -> None:
     # the instrument excess is (0.60 - 0.10) + (0.50 - 0.10) = 0.90, kept in cash
     assert first.instrument_excess == Fraction(9, 10)
     assert first.final.gross == Fraction(1, 5)
-    # (ii) all three caps in sequence: six 10 % longs, five 10 % shorts, the trend target 0.98
+    # (ii) the trend book's instrument -> leg -> gross pipeline: the instrument cap is inert on this
+    # book, the leg stage is a no-op ([G p.19]'s "±0.5 per side" is the cross-sectional rule), and
+    # the gross stage scales the 1.10 book to the PD21 target 0.98 with the excess to cash
     trend = risk_policy.RiskLimits.for_book("trend", params)
     book = {f"I{i}": Fraction(1, 10) for i in range(6)}
     book.update({f"J{i}": Fraction(-1, 10) for i in range(5)})
     pipeline = risk_policy.apply_caps(book, trend)
     assert pipeline.after_instrument_cap.gross == Fraction(11, 10)
-    assert pipeline.after_leg_cap.gross == Fraction(1)
-    assert pipeline.after_leg_cap.weights["I0"] == Fraction(1, 12)
-    assert pipeline.leg_excess == Fraction(1, 10)
+    assert pipeline.after_leg_cap.gross == Fraction(11, 10)
+    assert pipeline.after_leg_cap.weights["I0"] == Fraction(1, 10)
+    assert pipeline.leg_excess == 0
+    assert pipeline.scale_factors["leg"] == 1
     assert pipeline.final.gross == Fraction(98, 100)
-    assert pipeline.scale_factors["gross"] == Fraction(98, 100)
+    assert pipeline.final.weights["I0"] == Fraction(49, 550)
+    assert pipeline.scale_factors["gross"] == Fraction(49, 55)
     assert pipeline.realized_gross == Fraction(98, 100)
-    assert pipeline.excess_to_cash > 0
+    assert pipeline.excess_to_cash == Fraction(3, 25)
     assert pipeline.as_mapping()["final_gross"].startswith("0.98")
     # (ii) an instrument above 10 % is capped and the excess stays cash (no redistribution)
     capped = risk_policy.apply_caps(
@@ -306,6 +313,37 @@ def test_caps_order_and_excess_to_cash() -> None:
     assert risk_policy.CAPS_ORDER == ("instrument", "leg", "gross")
     with pytest.raises(InputError):
         risk_policy.apply_caps({"AAA": Fraction(1)}, limits, vol_scalar=Fraction(-1))
+
+
+def test_trend_book_is_not_leg_capped() -> None:
+    """PB5 escalation 6: a trend target above 0.5 is instrument-capped (0.10) and gross-scaled.
+
+    [G p.19]'s "±0.5 per side" governs the cross-sectional long-short baseline; the trend book is
+    directional and obeys the instrument cap, the PD21 buffered gross target and the vol scalar.
+    """
+    params = parameters()
+    limits = risk_policy.RiskLimits.for_book("trend", params)
+    assert limits.leg_weight_max is None
+    # one instrument's target sits above 0.5 (0.55); nine more sit at the 0.10 instrument cap
+    book = {"AAA": Fraction(55, 100)}
+    book.update({f"I{index}": Fraction(1, 10) for index in range(9)})
+    pipeline = risk_policy.apply_caps(book, limits)
+    # the instrument cap pulls 0.55 to 0.10 (excess to cash); the other weights are already at 0.10
+    assert pipeline.after_instrument_cap.weights["AAA"] == Fraction(1, 10)
+    assert pipeline.instrument_excess == Fraction(45, 100)
+    # no leg cap: the 1.00 long leg is NOT scaled to 0.5, the leg stage is a no-op
+    assert pipeline.after_leg_cap.gross == Fraction(1)
+    assert pipeline.after_leg_cap.weights["AAA"] == Fraction(1, 10)
+    assert pipeline.leg_excess == 0
+    assert pipeline.scale_factors["leg"] == 1
+    # the gross stage scales the 1.00 book to the PD21 target: every weight becomes 0.10 x 0.98
+    assert pipeline.scale_factors["gross"] == Fraction(98, 100)
+    assert pipeline.final.gross == Fraction(98, 100)
+    assert pipeline.final.weights["AAA"] == Fraction(49, 500)
+    # the same book under the cross-sectional limits IS leg-capped to 0.5 per side
+    cross_sectional = risk_policy.apply_caps(book, risk_policy.RiskLimits.for_book("xsmom", params))
+    assert cross_sectional.after_leg_cap.gross == Fraction(1, 2)
+    assert cross_sectional.leg_excess == Fraction(1, 2)
 
 
 def test_covariance_and_vol_target_scalar() -> None:
@@ -563,6 +601,8 @@ def test_carry_capital_and_adverse_move() -> None:
         perp_lot_step=Fraction(1, 1000),
         cost_rate=Fraction(1, 1000),
     )
+    # PB3 SCHEMA R-5, frozen by D119: 0.5E/((1+c).P) with the 10 bp cost reserve, lot-rounded toward
+    # zero -> min(50,000/1.001/100, 50,000/1.001/100) = 499.500 lots and matched at 499.5.
     assert capital.matched_quantity == Fraction("499.5")
     assert capital.budget_total == Fraction(115_000)
     assert capital.collateral_budget == Fraction(65_000)
@@ -605,6 +645,54 @@ def test_carry_capital_and_adverse_move() -> None:
             perp_lot_step=Fraction(1),
             cost_rate=Fraction(0),
         )
+
+
+def test_carry_sizing_is_the_r5_cost_reserve() -> None:
+    """D119/R-5: each carry leg is sized at 0.5E/((1+c).P) with the 10 bp cost reserve.
+
+    The two accepted fixtures pin the reading: pb3 ``05_carry.yaml`` 1189/1000 at E = 100,000 and
+    P = 42,000 (``floor_to_lot(50,000/1.001/42,000)``) and pb4 ``04_stress.yaml`` s1 333/200 at
+    P = 30,000 (``floor_to_lot(50,000/1.001/30,000)``). D99 E-2's shorthand dropped the ``(1+c)``
+    factor; D119 (2026-10-11) corrects it back to this reading.
+    """
+    for price, expected in (
+        (Fraction(42_000), Fraction(1189, 1000)),
+        (Fraction(30_000), Fraction(333, 200)),
+    ):
+        capital = risk_policy.carry_capital(
+            starting_equity=Fraction(100_000),
+            spot_reference_price=price,
+            perp_reference_price=price,
+            spot_lot_step=Fraction(1, 1000),
+            perp_lot_step=Fraction(1, 1000),
+            cost_rate=Fraction(1, 1000),
+        )
+        assert capital.matched_quantity == expected
+        assert (
+            Fraction(50_000)
+            / (1 + Fraction(1, 1000))
+            / price
+            // Fraction(1, 1000)
+            * Fraction(1, 1000)
+            == expected
+        )
+    # THE ONE OUTSTANDING DIVERGENCE (single marker, controller-owned): the pb5 fixture still
+    # publishes the no-reserve reading 151/125 in its own file; the R-5 reserve reading at that
+    # fixture's own fill-bar opens is 1207/1000. Its author is re-deriving it to 1207/1000, so this
+    # marker fails loudly when the re-derived fixture lands and must then be updated (or removed).
+    carry = yaml.safe_load(PB5_CARRY_FIXTURE.read_text())
+    assert Fraction(str(carry["open_and_close"]["matched_qty"]["fraction"])) == Fraction(151, 125)
+    fill_price = Fraction(str(carry["open_and_close"]["spot_fill_price"]["fraction"]))
+    assert Fraction(50_000) / (1 + Fraction(1, 1000)) / fill_price // Fraction(1, 1000) == 1207
+    pb5 = risk_policy.carry_capital(
+        starting_equity=Fraction(100_000),
+        spot_reference_price=fill_price,
+        perp_reference_price=fill_price,
+        spot_lot_step=Fraction(1, 1000),
+        perp_lot_step=Fraction(1, 1000),
+        cost_rate=Fraction(1, 1000),
+    )
+    assert pb5.matched_quantity == Fraction(1207, 1000)
 
 
 # ----------------------------------------------------------------------------------------- funding

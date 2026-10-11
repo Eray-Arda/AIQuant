@@ -31,6 +31,7 @@ import pytest
 from aiquant.crypto.ledger import engine as fast_engine
 from aiquant.crypto.ledger import identity as identity_check
 from aiquant.crypto.ledger import reference as slow
+from aiquant.crypto.ledger.costs import lot_round_toward_zero
 from aiquant.crypto.ledger.errors import (
     InputError,
     LedgerIdentityError,
@@ -927,6 +928,67 @@ def test_size_order_participation_cap_binds() -> None:
     assert sized.dq_after_lot_rounding == Fraction(0)  # lot 0.1 truncates 0.01 to zero
     assert sized.rounding_remainder_notional == Fraction(1)
     assert sized.dropped is True
+
+
+@pytest.mark.parametrize(
+    ("lots", "expected_lots"),
+    [
+        (Fraction(-14999, 10000), Fraction(-1)),  # -1.4999 lots -> -1
+        (Fraction(-6, 5), Fraction(-1)),  # -1.2 lots -> -1 (PB5 escalation 2's example)
+        (Fraction(-7, 10), Fraction(0)),  # -0.7 lots -> 0
+        (Fraction(-1, 2), Fraction(0)),  # -0.5 lot -> 0
+        (Fraction(0), Fraction(0)),
+        (Fraction(1, 2), Fraction(0)),  # +0.5 lot -> 0
+        (Fraction(1), Fraction(1)),  # +1.0 lot -> +1
+        (Fraction(-1), Fraction(-1)),  # -1.0 lot -> -1
+        (Fraction(14999, 10000), Fraction(1)),  # +1.4999 lots -> +1
+    ],
+)
+def test_lot_rounding_boundaries_are_toward_zero(lots: Fraction, expected_lots: Fraction) -> None:
+    """PD9: both lot helpers truncate a signed quantity toward zero (PB5 escalation 2 fix)."""
+    lot_step = Fraction(1, 10000)
+    quantity = lots * lot_step
+    expected = expected_lots * lot_step
+    assert slow._floor_to_lot(quantity, lot_step) == expected
+    assert lot_round_toward_zero(quantity, lot_step).rounded == expected
+
+
+def test_size_order_reductions_round_toward_zero() -> None:
+    """PD9: a negative (reducing) delta quantity truncates toward zero, never over-trading."""
+    world = small_world(aaa_volume="100000")  # a median quote volume of 10,000,000
+    params = parameters()
+    # current 2 lots at 100; target 0.065 -> dq = -1.35 lots of 0.1 -> -1.3 (floor would be -1.4)
+    reduced = slow.size_order(
+        world=world,
+        parameters=params,
+        instrument_id="binance_usdm:AAAUSDT",
+        target_weight=Fraction(65, 1000),
+        equity_at_fill_instant=Fraction(1000),
+        reference_price=Fraction(100),
+        current_quantity=Fraction(2),
+        decision_instant_utc=hour(720),
+    )
+    assert reduced.dq_raw == Fraction(-135, 100)
+    assert reduced.dq_after_lot_rounding == Fraction(-13, 10)
+    assert reduced.filled_notional == Fraction(130)
+    assert reduced.dropped is False
+    # a reduction below one lot truncates to zero and is dropped after the rounding (not "upped"
+    # to a whole lot by a floor: -0.01 lots is 0, never -0.1)
+    tiny = slow.size_order(
+        world=world,
+        parameters=params,
+        instrument_id="binance_usdm:AAAUSDT",
+        target_weight=Fraction(199, 1000),
+        equity_at_fill_instant=Fraction(1000),
+        reference_price=Fraction(100),
+        current_quantity=Fraction(2),
+        decision_instant_utc=hour(720),
+    )
+    assert tiny.dq_raw == Fraction(-1, 100)
+    assert tiny.dq_after_lot_rounding == Fraction(0)
+    assert tiny.rounding_remainder_notional == Fraction(1)
+    assert tiny.dropped is True
+    assert tiny.dropped_because == "min_notional_after_rounding"
 
 
 def test_rebalance_rejects_a_dropped_order_and_fills_the_rest() -> None:
