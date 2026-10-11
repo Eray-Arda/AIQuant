@@ -179,6 +179,7 @@ SPOT_SYMS = [i["symbol"] for i in INSTR["instruments"] if i["venue"] == "binance
 SYMS_ALL = SYMS + SPOT_SYMS
 LOT = F(1, 1000)
 STARTING_EQUITY = F(100000)
+COST_RATE = F(10, 10000)      # PD10: taker 5 bp + half-spread 2 bp + impact 3 bp = 10 bp per side (1x)
 TD_DAY, FILL_HOUR = 100, 1
 XD1, XD2, XD3 = 110, 111, 112
 VB1, VB2 = 110, 111
@@ -196,6 +197,17 @@ def ret(sym, day):
     if day not in DAILY[sym] or (day - 1) not in DAILY[sym]:
         return None
     return close(sym, day) / close(sym, day - 1) - 1
+
+
+def check_frozen_readings():
+    """The two readings the 2026-10-11 re-derivation applies, pinned against the fixture's own inputs:
+    PD10's cost rate (00_inputs' costs.total_bp_per_side) and PD9's toward-zero lot convention (the
+    lot step is in instruments.yaml; the direction is asserted per order below)."""
+    row = next(p for p in F00["parameters_used"] if p["path"] == "costs.total_bp_per_side")
+    check(COST_RATE == F(row["value"], 10000),
+          f"the oracle's cost rate {COST_RATE} != 00_inputs' frozen {row['value']} bp per side")
+    check("PD10" in row["source"], f"00_inputs' cost rate does not cite PD10: {row['source']}")
+    check(COST_RATE == F(1, 1000), "10 bp per side must be the exact 0.001 of the filled notional")
 
 
 def check_daily_integrity():
@@ -479,12 +491,15 @@ def check_scaled_and_caps(signs, amps, S, qf, k):
                 cov += ri * rj
             cov = cov / 30 - (recompute_vol(i)[0] * recompute_vol(j)[0])
             wi, wj = final[i], final[j]
+            # a capped weight is the rational 0.10; an uncapped weight is coeff*sqrt(radicand), so the
+            # mixed pairs contribute exactly coeff_i*coeff_j*sigma (NO extra radicand factor -- defect
+            # fixed 2026-10-11: the first release multiplied these by the radicand and published 8.066)
             if wi[1] == 1 and wj[1] == 1:
                 P += wi[0] * wj[0] * cov
             elif wi[1] == 1:
-                Q += wi[0] * wj[0] * wj[1] * cov
+                Q += wi[0] * wj[0] * cov
             elif wj[1] == 1:
-                Q += wi[0] * wj[0] * wi[1] * cov
+                Q += wi[0] * wj[0] * cov
             else:
                 P += wi[0] * wj[0] * wi[1] * cov
     d = dfr(P) + dfr(Q) * dfr(kr).sqrt()
@@ -492,6 +507,9 @@ def check_scaled_and_caps(signs, amps, S, qf, k):
           "01: the realized annualized vol disagrees")
     check(F01["final"]["realized_annualized_vol"]["exact_form"] ==
           f"sqrt( ({fstr(P)} + {fstr(Q)}*sqrt({fstr(kr)})) * 365 )", "01: the realized vol's exact form disagrees")
+    # the value itself is a DECIMAL annualized volatility, not a percent display (defect fixed 2026-10-11)
+    check(Decimal(0) < (d * 365).sqrt() < Decimal(1),
+          "01: the realized annualized vol is outside (0, 1): the decimal/percent defect is back")
     return scaled, capped, final
 # ------------------------------------------------------------------------------------------------
 # 2. execution, the three-day series, xsmom, carry, comparators, encoding
@@ -506,24 +524,21 @@ def check_execution_and_series(scaled, capped, final):
         f = F(rec["fill_price"]["fraction"])
         check(f == close(sym, 99) * (1 - F(1, 100)), f"01 {sym}: the fill price is not the declared 01:00 open")
         check(F(rec["decision_price"]["fraction"]) == close(sym, 99), f"01 {sym}: the decision price is not the day-99 close")
-        want_notional = None
         if sym in capped:
             w = F(cap_node(rec["target_weight"]))
         else:
             w = num_value(rec["target_weight"])
         if sym in capped:
-            n = int((F(cap_node(rec["target_weight"])) * STARTING_EQUITY / f / LOT).numerator //
-                    (F(cap_node(rec["target_weight"])) * STARTING_EQUITY / f / LOT).denominator)
+            want = dfr(F(cap_node(rec["target_weight"]))) * dfr(STARTING_EQUITY) / dfr(f)
         else:
             c, r = w
-            want = dfr(c) * Decimal(int(r)) ** 0
-            want = dfr(c) * dfr(r).sqrt() * Decimal(100000) / (
-                Decimal(f.numerator) / Decimal(f.denominator))
-            n = int((want / dfr(LOT)).to_integral_value(rounding="ROUND_FLOOR"))
+            want = dfr(c) * dfr(r).sqrt() * dfr(STARTING_EQUITY) / dfr(f)
+        n = int((want / dfr(LOT)).to_integral_value(rounding="ROUND_DOWN"))   # PD9: truncate toward zero
         qq = F(n) * LOT
         eq_node(rec["lot_rounded_qty"], qq, f"01 {sym} lot-rounded qty")
+        check(abs(qq) <= abs(F(want)), f"01 {sym}: the lot rounding over-trades (PD9 requires toward zero)")
         eq_node(rec["filled_notional"], abs(qq) * f, f"01 {sym} filled notional")
-        eq_node(rec["fee"], abs(qq) * f * F(10, 1000), f"01 {sym} fee")
+        eq_node(rec["fee"], abs(qq) * f * COST_RATE, f"01 {sym} fee")
         check(rec["min_notional_test"]["passed"] is (abs(qq) * f >= F(10)), f"01 {sym}: min-notional verdict")
         hv = F(next(r["quote_volume"] for r in csv.DictReader(open(os.path.join(HERE, "bars_daily.csv"), encoding="utf-8"))
                      if r["symbol"] == sym and int(r["day"]) == 99)) / 24
@@ -545,7 +560,7 @@ def check_execution_and_series(scaled, capped, final):
             c, r = num_value(rec["target_weight"])
             want = dfr(c) * dfr(r).sqrt() * Decimal(100000) / (
                 Decimal(p99.numerator) / Decimal(p99.denominator))
-        n = int((want / dfr(LOT)).to_integral_value(rounding="ROUND_FLOOR"))
+        n = int((want / dfr(LOT)).to_integral_value(rounding="ROUND_DOWN"))   # PD9: toward zero
         alt += abs(F(n) * LOT * p99)
     eq_node(F01["execution"]["zero_latency_alternative"]["total_notional"], alt, "01 zero-latency notional")
     eq_node(F01["execution"]["zero_latency_alternative"]["difference_vs_pd20"],
@@ -554,7 +569,7 @@ def check_execution_and_series(scaled, capped, final):
     days = F01["three_day_series"]["days"]
     check([d["day"] for d in days] == list(HOLD_DAYS), "01: the three-day series does not cover days 100-102")
     equity = STARTING_EQUITY
-    costs = sum(abs(q[s]) * (close(s, 99) * (1 - F(1, 100))) for s in q) * F(10, 1000)
+    costs = sum(abs(q[s]) * (close(s, 99) * (1 - F(1, 100))) for s in q) * COST_RATE
     for rec in days:
         day = rec["day"]
         pnl, funding = F(0), F(0)
@@ -613,6 +628,12 @@ def xsmom_sum_from_closes(sym, lo, hi):
 
 
 def check_xsmom():
+    # the eligible set per decision is 00_inputs' declared universe (the PB2 ledger's output) -- the
+    # 2026-10-11 re-derivation restored WWWUSDT to the XD1/XD2 lists, which the first release had dropped
+    declared = {u["decision"]: set(u["ids"]) for u in F00["universe"]["eligible_ids_at"]}
+    for dec in F02["decisions"]:
+        check(set(dec["eligible_ids"]) == declared[dec["name"]],
+              f"02 {dec['name']}: eligible_ids disagrees with 00_inputs' declared eligible universe")
     for dec in F02["decisions"]:
         day = dec["day"]
         lo, hi = day - 30, day - 1
@@ -646,6 +667,19 @@ def check_xsmom():
         if k:
             eq_node(dec["legs"]["target_weight_top"], F(1, 2) / k, f"02 {dec['name']} top weight")
             eq_node(dec["legs"]["target_weight_bottom"], -F(1, 2) / k, f"02 {dec['name']} bottom weight")
+        # the WWWUSDT pin (2026-10-11 re-derivation): complete window, cumulative exactly 0, ranked
+        # immediately after DDDUSDT by the PD5 id-ascending tie-break, and never in a leg
+        if dec["name"] in ("XD1", "XD2"):
+            check("WWWUSDT" in got, f"02 {dec['name']}: WWWUSDT is missing from the ranking")
+            rec = next(r for r in dec["ranking"] if r["symbol"] == "WWWUSDT")
+            eq_node(rec["cumulative_30d"], F(0), f"02 {dec['name']} WWWUSDT cumulative")
+            eq_node(rec["arithmetic_sum_30d"], F(0), f"02 {dec['name']} WWWUSDT arithmetic sum")
+            ddd = next(r["rank"] for r in dec["ranking"] if r["symbol"] == "DDDUSDT")
+            check(rec["rank"] == ddd + 1, f"02 {dec['name']}: WWWUSDT must rank immediately after DDDUSDT")
+            check(rec["nonzero_return_days"] == [], f"02 {dec['name']}: WWWUSDT has no return in the window")
+            check("binance_usdm:WWWUSDT" not in dec["legs"]["top_leg"] and
+                  "binance_usdm:WWWUSDT" not in dec["legs"]["bottom_leg"],
+                  f"02 {dec['name']}: WWWUSDT must not enter a leg")
     # the two-day sequence: pretrade drift, turnover, costs
     seq = F02["two_day_sequence"]
     w1 = {k.split(":")[1]: num_value(v) for k, v in seq["day1_book"].items()}
@@ -660,9 +694,9 @@ def check_xsmom():
     names = sorted(set(pretrade) | set(tgt))
     turn = sum(abs(tgt.get(s, F(0)) - pretrade.get(s, F(0))) for s in names)
     eq_node(seq["turnover"], turn, "02 turnover")
-    eq_node(seq["cost_at_1x"], turn * F(10, 1000), "02 cost 1x")
-    eq_node(seq["cost_at_2x"], 2 * turn * F(10, 1000), "02 cost 2x")
-    eq_node(seq["cost_at_3x"], 3 * turn * F(10, 1000), "02 cost 3x")
+    eq_node(seq["cost_at_1x"], turn * COST_RATE, "02 cost 1x")
+    eq_node(seq["cost_at_2x"], 2 * turn * COST_RATE, "02 cost 2x")
+    eq_node(seq["cost_at_3x"], 3 * turn * COST_RATE, "02 cost 3x")
     check(seq["entrants"] == [f"binance_usdm:{s}" for s in sorted(set(tgt) - set(w1))], "02 entrants disagree")
     check(seq["exits"] == [f"binance_usdm:{s}" for s in sorted(set(w1) - set(tgt))], "02 exits disagree")
     check(bool(seq["entrants"]) and bool(seq["exits"]), "02: the two-day sequence must have an entrant and an exit")
@@ -703,6 +737,7 @@ def check_carry():
     oc = F03["open_and_close"]
     spot_px, perp_px = close("BTCUSDT_SPOT", CD1), close("BTCUSDT", CD1)
     q = min(F(1, 2) * STARTING_EQUITY / spot_px, F(1, 2) * STARTING_EQUITY / perp_px)
+    # the lot step, truncated: q > 0, so floor == toward zero (the PD9 convention; D99 E-2)
     q = F(int((q / LOT).numerator // (q / LOT).denominator)) * LOT
     eq_node(oc["matched_qty"], q, "03 matched quantity")
     eq_node(oc["spot_fill_price"], spot_px, "03 spot fill price")
@@ -712,11 +747,11 @@ def check_carry():
     eq_node(oc["collateral_reserved"], F(13, 10) * q * perp_px, "03 collateral")
     eq_node(oc["committed_capital_deployed"], q * spot_px + F(13, 10) * q * perp_px, "03 committed (deployed)")
     eq_node(oc["committed_capital_pd16"], F(115, 100) * STARTING_EQUITY, "03 committed (PD16)")
-    eq_node(oc["entry_costs"], (q * spot_px + q * perp_px) * F(10, 1000), "03 entry costs")
+    eq_node(oc["entry_costs"], (q * spot_px + q * perp_px) * COST_RATE, "03 entry costs")
     exit_spot, exit_perp = close("BTCUSDT_SPOT", CD2), close("BTCUSDT", CD2)
     eq_node(oc["exit_spot_price"], exit_spot, "03 exit spot")
     eq_node(oc["exit_perp_price"], exit_perp, "03 exit perp")
-    eq_node(oc["exit_costs"], (q * exit_spot + q * exit_perp) * F(10, 1000), "03 exit costs")
+    eq_node(oc["exit_costs"], (q * exit_spot + q * exit_perp) * COST_RATE, "03 exit costs")
     fw = F03["funding_payments_of_the_held_window"]
     total = F(0)
     for rec in fw["payments"]:
@@ -731,10 +766,10 @@ def check_carry():
     eq_node(lf["spot_leg_price_pnl"], q * (exit_spot - spot_px), "03 spot P&L")
     eq_node(lf["perp_leg_price_pnl"], -q * (exit_perp - perp_px), "03 perp P&L")
     eq_node(lf["funding"], total, "03 funding in the ledger flows")
-    eq_node(lf["costs"], oc["entry_costs"]["fraction"] if False else
-            (q * spot_px + q * perp_px) * F(10, 1000) + (q * exit_spot + q * exit_perp) * F(10, 1000), "03 costs")
+    eq_node(lf["costs"],
+            (q * spot_px + q * perp_px) * COST_RATE + (q * exit_spot + q * exit_perp) * COST_RATE, "03 costs")
     eq_node(lf["net_to_equity"], q * (exit_spot - spot_px) - q * (exit_perp - perp_px) + total
-            - ((q * spot_px + q * perp_px) * F(10, 1000) + (q * exit_spot + q * exit_perp) * F(10, 1000)),
+            - ((q * spot_px + q * perp_px) * COST_RATE + (q * exit_spot + q * exit_perp) * COST_RATE),
             "03 net to equity")
 
 
@@ -869,6 +904,7 @@ def check_manifest():
 
 
 def main():
+    check_frozen_readings()
     check_daily_integrity()
     signs, book = check_trend_signals()
     vols = check_trend_vols(signs, book, None)
