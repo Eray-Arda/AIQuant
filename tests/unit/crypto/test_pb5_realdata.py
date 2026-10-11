@@ -52,21 +52,44 @@ _HOUR_MS = 3_600_000
 FIRST_HOUR = datetime(2026, 2, 1, tzinfo=UTC)
 
 
-def _kline_csv(*, start_hour: datetime, hours: int, base: int, volume: Fraction) -> str:
+def _kline_csv(
+    *,
+    start_hour: datetime,
+    hours: int,
+    base: int,
+    volume: Fraction,
+    steps: tuple[int, ...] = (),
+) -> str:
     """Headerless 1h kline rows (open_time ms, OHLC, volume, close_time ms, quote_volume, ...).
 
-    The tape alternates ``base`` and ``base x (1 + 1/25)`` on consecutive UTC days (a +/-4 %
+    The default tape alternates ``base`` and ``base x (1 + 1/25)`` on consecutive UTC days (a +/-4 %
     two-step day return, exactly the tiny-world pattern), so every derived return is a small exact
-    fraction and the ledger's radical arithmetic stays on its fast path.
+    fraction and the ledger's radical arithmetic stays on its fast path - but its 90-day cumulative
+    return is exactly zero at every decision, so no trend book can be built from it.
+
+    ``steps`` instead takes a +1/8 step on each named day (a clean decimal: 100, 112.5, 126.5625):
+    the returns stay exactly ``1/8`` and ``0`` - the fixture's two-equal-steps window, whose vol
+    surd has the shared radicand 14 the risk layer needs - while the 90-day cumulative return is
+    positive wherever a step is inside the window, so the trend book builds and trades.
     """
     lines: list[str] = []
+    steps = tuple(sorted(steps))
     for offset in range(hours):
         opened = start_hour + timedelta(hours=offset)
         open_ms = int(opened.timestamp() * 1000)
         close_ms = open_ms + _HOUR_MS - 1
         day_index = offset // 24
-        price = base if day_index % 2 == 0 else base * 26 // 25
-        lines.append(f"{open_ms},{price},{price},{price},{price},1,{close_ms},{volume},1,0,0,0")
+        taken = sum(1 for step in steps if step <= day_index)
+        if steps:
+            price = Fraction(base) * Fraction(9, 8) ** taken
+            text = (
+                str(price.numerator)
+                if price.denominator == 1
+                else f"{float(price):.4f}".rstrip("0").rstrip(".")
+            )
+        else:
+            text = str(base if day_index % 2 == 0 else base * 26 // 25)
+        lines.append(f"{open_ms},{text},{text},{text},{text},1,{close_ms},{volume},1,0,0,0")
     return "\n".join(lines) + "\n"
 
 
@@ -130,8 +153,16 @@ def _write_spot_exchange_info(path: Path) -> None:
     path.write_text(json.dumps({"symbols": symbols}), encoding="utf-8")
 
 
-def _archive(tmp_path: Path, *, hours: int = 24 * 97) -> dict[str, Path]:
-    """A synthetic archive slice: 32 days of hourly klines for three symbols, funding and marks."""
+def _archive(
+    tmp_path: Path, *, hours: int = 24 * 97, warmup_first: bool = False
+) -> dict[str, Path]:
+    """A synthetic archive slice: 32 days of hourly klines for three symbols, funding and marks.
+
+    ``warmup_first`` reproduces the real run's geometry defect: the klines start at ``FIRST_HOUR``
+    (day 0) while the membership's first decision is day 90, whose 90-return window needs the close
+    of day -1 - the first decision is a recorded warm-up skip (and the tapes are the 7-day
+    ``shift`` ones, so the days after it build a real book and trade).
+    """
     raw_root = tmp_path / "raw"
     klines_manifest = tmp_path / "klines.json"
     funding_manifest = tmp_path / "funding.json"
@@ -139,15 +170,12 @@ def _archive(tmp_path: Path, *, hours: int = 24 * 97) -> dict[str, Path]:
     membership_log = tmp_path / "membership_log.jsonl.gz"
     exchange_info = tmp_path / "exchangeInfo.json"
     spot_exchange_info = tmp_path / "spotExchangeInfo.json"
+    ids = ("binance_usdm:AAAUSDT", "binance_usdm:BTCUSDT")
+    first_decision = 90 if warmup_first else 95
+    last_decision = 100 if warmup_first else 96
     decision_days = {
-        FIRST_HOUR.date() + timedelta(days=95): (
-            "binance_usdm:AAAUSDT",
-            "binance_usdm:BTCUSDT",
-        ),
-        FIRST_HOUR.date() + timedelta(days=96): (
-            "binance_usdm:AAAUSDT",
-            "binance_usdm:BTCUSDT",
-        ),
+        FIRST_HOUR.date() + timedelta(days=offset): ids
+        for offset in range(first_decision, last_decision + 1)
     }
     _write_membership_log(membership_log, decision_days)
     _write_exchange_info(exchange_info)
@@ -165,6 +193,7 @@ def _archive(tmp_path: Path, *, hours: int = 24 * 97) -> dict[str, Path]:
                 hours=hours,
                 base=100 if symbol != "BTCUSDT" else 1000,
                 volume=Fraction(volume),
+                steps=(80, 90) if warmup_first else (),
             ),
         )
     # the carry leg's spot tape ([G p.13]: BTC/ETH spot klines only): one snapshot on the
@@ -371,6 +400,51 @@ def test_load_real_inputs_peak_memory_stays_bounded(
 FIRST_FORK_DAY = date(2026, 6, 1)
 
 
+def test_the_real_geometry_first_decisions_are_recorded_warmup_then_trade(tmp_path: Path) -> None:
+    """The real run's first decision (klines from D, membership from D+90) is a recorded warm-up.
+
+    The first attempted real pair refused on its first decision ("2020-03-31: no eligible
+    instrument carries a complete 90-return window") because the window needs the close of the day
+    before the archive starts. Design section 4.1.2 skips such an instrument for that decision
+    (PD22), so with no book ever built the decision is a RECORDED warm-up skip (the xsmom min-4
+    suspension's precedent, design section 4.2.4) and the run continues - the strategy starts at
+    the first buildable decision and TRADES there.
+    """
+    from aiquant.crypto.baselines_cli import _run_daily
+
+    paths = _archive(tmp_path, hours=24 * 120, warmup_first=True)
+    real = load_real_inputs(
+        spec=load_crypto_spec(SPEC_PATH),
+        spec_path=SPEC_PATH,
+        membership_log=paths["membership_log"],
+        klines_manifest=paths["klines_manifest"],
+        funding_manifest=paths["funding_manifest"],
+        mark_manifest=paths["mark_manifest"],
+        exchange_info=paths["exchange_info"],
+        raw_root=paths["raw_root"],
+        spot_exchange_info=paths["spot_exchange_info"],
+    )
+    spec = load_crypto_spec(SPEC_PATH)
+    run = _run_daily(real.inputs, spec, SPEC_PATH, workers=1)  # type: ignore[attr-defined]
+    trend = run.report.sources["trend"]
+    assert len(trend.days) == 11  # days 90..100, every decision, nothing refused
+    warm = trend.days[0]
+    assert trend.contributions[warm] == {}
+    assert trend.trading_costs_usd[0] == 0
+    # the recording is per instrument and per decision-level flag
+    rows = [row for row in trend.missing_data if row.day == warm]
+    assert {row.instrument_id for row in rows} >= {
+        "binance_usdm:AAAUSDT",
+        "binance_usdm:BTCUSDT",
+    }
+    assert any(row.instrument_id == "" and row.reason_code == "unknown" for row in rows)
+    # and the days after the build-up trade a real book
+    assert any(cost > 0 for cost in trend.trading_costs_usd[1:])
+    assert (
+        any(row.day != warm and row.instrument_id == "" for row in trend.missing_data) is False
+    )  # no further warm-up flags
+
+
 def _fork_world(
     parameters: BaselineParameters, *, days: int = 130, decisions: int = 5
 ) -> BaselineInputs:
@@ -479,7 +553,9 @@ def _fork_world(
     # a handful of decisions: the report's exact-Fraction metrics sum per-instrument weights whose
     # denominators grow with the tape, and CPython bounds integer -> str at 4300 digits; the
     # identity gate is about the bytes, not the workload (the timing probe uses the full window)
-    chosen = warm[:decisions]
+    # ... but the warm-up decisions BEFORE the first buildable one stay in the sample, so the fork
+    # gate covers the recorded-skip days and the trading days in one run
+    chosen = [day for day in sorted(eligibility) if day <= warm[decisions - 1]]
     return replace(world, eligibility=MappingProxyType({day: eligibility[day] for day in chosen}))
 
 

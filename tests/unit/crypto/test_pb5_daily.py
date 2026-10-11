@@ -69,17 +69,58 @@ def warm_days(inputs: BaselineInputs) -> tuple[date, ...]:
     return tuple(out)
 
 
-def test_run_trend_refuses_when_no_book_exists(parameters: BaselineParameters) -> None:
-    """A decision with no complete 90-return window is a REFUSAL, never a silent carry-forward.
+def test_trend_warmup_is_recorded_and_a_mid_run_unbuildable_book_refuses(
+    parameters: BaselineParameters,
+) -> None:
+    """The sample's build-up is a RECORDED warm-up skip; an unbuildable book mid-run refuses.
 
-    Design section 6: an eligible set with no complete window cannot form the covariance, so the
-    run refuses with the decision named (the superseded driver kept the previous book and waved the
-    refusal through as a note).
+    Design section 4.1.2: an instrument whose 90-return window is not complete is SKIPPED for that
+    decision (PD22, never made ineligible and never a zero), so before the first buildable decision
+    there is no book, nothing is traded and every gap is recorded (the xsmom min-4 suspension's
+    precedent, design section 4.2.4) - refusing there would kill the whole real run on its first
+    decision (the membership log starts 2020-03-31 while the klines start 2020-01). Once a book
+    HAS been built, design section 6's refusal stands: an unbuildable decision never silently
+    carries the previous book forward.
     """
+    # a 20-day world is entirely warm-up (91 closes are needed): the run completes, records the
+    # PD22 skips per instrument and the decision-level warm-up flag, and trades nothing
     inputs = tiny_world(parameters, days=20, signed=("AAAUSDT", "BBBUSDT"))
     days = sorted(inputs.eligibility)
-    with pytest.raises(InputError, match="trend book cannot be built"):
-        daily_module.run_trend(inputs, days)
+    records = daily_module.run_trend(inputs, days)
+    assert len(records) == len(days)
+    for record in records:
+        assert record.missing_reason == "unknown"
+        assert "warm-up" in record.note
+        # the instruments' windows lack the pre-sample close: the PD22 reason is pre_listing
+        assert record.skipped == (
+            ("binance_usdm:AAAUSDT", "pre_listing"),
+            ("binance_usdm:BBBUSDT", "pre_listing"),
+        )
+        assert record.trading_costs_usd == 0
+        assert record.turnover == 0
+        assert record.equity_end_usd == record.equity_start_usd
+    # the warm-up span is followed by real decisions: the first buildable day trades
+    long_world = tiny_world(parameters, days=100, signed=("AAAUSDT", "BBBUSDT"))
+    warm = warm_days(long_world)
+    mixed = daily_module.run_trend(long_world, sorted(long_world.eligibility))
+    assert [record.day for record in mixed] == sorted(long_world.eligibility)
+    warmup_records = [record for record in mixed if "warm-up" in record.note]
+    assert warmup_records
+    assert max(record.day for record in warmup_records) < warm[0]
+    assert any(record.turnover > 0 for record in mixed)
+    # mid-run: with a book already established, a decision whose book cannot be built refuses
+    trimmed = replace(
+        long_world,
+        eligibility=MappingProxyType(
+            {
+                **dict(long_world.eligibility),
+                warm[1]: ("binance_usdm:AAAUSDT",),  # one instrument cannot form the covariance
+            }
+        ),
+    )
+    assert warm_days(trimmed)  # the world itself still has buildable days
+    with pytest.raises(InputError, match="fewer than two instruments"):
+        daily_module.run_trend(trimmed, warm[:2])
 
 
 def test_run_trend_labels_and_costs(parameters: BaselineParameters) -> None:
