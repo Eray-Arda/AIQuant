@@ -181,11 +181,16 @@ crypto-audit:
 # PB3: the perpetual ledger engine (slow event reference + fast engine, [G p.17, 19]) replayed against
 # the hand fixtures tests/fixtures/hand/pb3: manifest guard, both engines twice per program (a changed
 # hash is nondeterminism), the PD13 v2 parity tolerance with the largest single-event residual and the
-# difference decomposition printed per program, and one SHA-256 per program plus OVERALL. Run it twice:
-# OVERALL must not change. CRYPTO_LEDGER_ARGS="--program s1_long" replays a single program;
-# CRYPTO_LEDGER_ARGS="--fixture-dir <dir>" points at another world of the same fixture shape.
+# difference decomposition printed per program, and one SHA-256 per program plus OVERALL.
+# PB4: the PB4 fixture world (tests/fixtures/hand/pb4) replayed through the cost/risk/stress layer: the
+# same manifest guard and frozen-spec refusal, then the report computed from the world's own
+# observations and its SHA-256. Run it twice: both digests must not change.
+# CRYPTO_LEDGER_ARGS="--program s1_long" replays a single pb3 program;
+# CRYPTO_LEDGER_ARGS="--fixture-dir <dir>" points at another world of the same fixture shape;
+# CRYPTO_LEDGER_PB4_ARGS="--fixture-dir <dir>" does the same for the pb4 family.
 crypto-ledger:
 	uv run python -m aiquant.crypto.ledger_cli --fixture pb3 $(CRYPTO_LEDGER_ARGS)
+	uv run python -m aiquant.crypto.ledger_cli --fixture pb4 $(CRYPTO_LEDGER_PB4_ARGS)
 
 crypto-baselines:
 	@echo "not implemented yet: PB5 (three fixed crypto baselines, venue benchmark, baseline report)"; exit 2

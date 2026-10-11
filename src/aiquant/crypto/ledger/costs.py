@@ -32,9 +32,16 @@ __all__ = [
     "FillCost",
     "FillPriceBasis",
     "ImpactEstimate",
+    "LotRounding",
+    "ParticipationCap",
+    "ScenarioArithmetic",
     "TurnoverCost",
     "execution_cost",
     "impact_estimate",
+    "impact_scenarios",
+    "lot_round_toward_zero",
+    "participation_cap_notional",
+    "scenario_arithmetic",
     "turnover",
     "turnover_cost",
 ]
@@ -290,6 +297,17 @@ class ImpactEstimate:
         """The impact in basis points as a decimal string."""
         return sqrt_decimal_text(self.exact_square * (10_000**2))
 
+    def as_radical_mapping(self) -> dict[str, str]:
+        """The impact in the pb4 fixture's radical form (coefficient, radicand, decimal)."""
+        from aiquant.crypto.ledger.radical import Radical
+
+        return Radical.of_square(self.exact_square).as_mapping()
+
+    @property
+    def exact_square_bp(self) -> Fraction:
+        """The exact square of the impact in basis points (never a rounded ratio)."""
+        return self.exact_square * (10_000**2)
+
     @property
     def significant_digits(self) -> int:
         """The digits of :attr:`decimal` (one value, one convention)."""
@@ -315,3 +333,173 @@ def impact_estimate(
 def impact_scenario_coefficients(parameters: LedgerParameters) -> Sequence[Fraction]:
     """The spec's ``capacity.impact_scenario_coefficients_Y`` as exact fractions (read once)."""
     return parameters.impact_scenario_coefficients_y
+
+
+def impact_scenarios(
+    *,
+    parameters: LedgerParameters,
+    order_notional: Fraction,
+    daily_volume: Fraction,
+    daily_volatility: Fraction,
+) -> Mapping[str, ImpactEstimate]:
+    """One :class:`ImpactEstimate` per spec coefficient ``Y``, keyed ``"0.5"``/``"1"``/``"2"``.
+
+    [G p.18]: ``Y`` values "are scenario coefficients, not estimates from this project", so the
+    caller never chooses one: every declared coefficient is published side by side.
+    """
+    return MappingProxyType(
+        {
+            _rate_text(coefficient): impact_estimate(
+                coefficient_y=coefficient,
+                daily_volatility=daily_volatility,
+                order_notional=order_notional,
+                daily_volume=daily_volume,
+            )
+            for coefficient in impact_scenario_coefficients(parameters)
+        }
+    )
+
+
+def _rate_text(value: Fraction) -> str:
+    """The fixture's key text of a coefficient (``"0.5"``, ``"1"``, ``"2"``)."""
+    from aiquant.runs.numbers import decimal_text
+
+    return decimal_text(value)[0]
+
+
+@dataclass(frozen=True)
+class ScenarioArithmetic:
+    """The [G p.18] worked example's arithmetic for one account (a scenario, not a venue quote).
+
+    [G p.18]: "Suppose a $10,000 account trades $4,000 of notional during a day. Assumed per-side
+    costs are 5 bp fee, 2 bp half-spread and 3 bp slippage, totaling 10 bp. Cost is
+    $4,000 x 0.001 = $4, or 4 bp of account equity. A gross 6 bp account return becomes 2 bp before
+    funding. At twice the execution cost, it becomes -2 bp. These are illustrative assumptions,
+    not a venue fee quote."
+    """
+
+    equity_usd: Fraction
+    traded_notional_usd: Fraction
+    gross_return_fraction: Fraction
+    multiplier: int
+    cost_usd: Fraction
+    cost_bp_of_equity: Fraction
+    fee_usd: Fraction
+    half_spread_usd: Fraction
+    slippage_impact_usd: Fraction
+    net_return_fraction: Fraction
+    label: str
+
+    @property
+    def cost_bp_text(self) -> str:
+        """The cost in basis points as a decimal string."""
+        from aiquant.runs.numbers import decimal_text
+
+        return decimal_text(self.cost_bp_of_equity)[0]
+
+
+def scenario_arithmetic(
+    *,
+    model: CostModel,
+    equity_usd: Fraction,
+    traded_notional_usd: Fraction,
+    gross_return_fraction: Fraction = Fraction(0),
+    multiplier: int = 1,
+) -> ScenarioArithmetic:
+    """The [G p.18] worked example's arithmetic on a declared account and notional.
+
+    The cost is charged on the traded notional (a fraction of fill notional, [G p.18]) and reported
+    in USD **and** in bp of account equity; the net return subtracts the cost from the gross return.
+
+    Raises:
+        InputError: a negative equity or notional, or an unknown multiplier.
+    """
+    if equity_usd <= 0:
+        raise InputError("the [G p.18] worked example needs a positive account equity")
+    if traded_notional_usd < 0:
+        raise InputError("a traded notional must not be negative")
+    cost = model.fill_cost(
+        instrument_id="the declared example",
+        fill_notional=traded_notional_usd,
+        multiplier=multiplier,
+    )
+    return ScenarioArithmetic(
+        equity_usd=equity_usd,
+        traded_notional_usd=traded_notional_usd,
+        gross_return_fraction=gross_return_fraction,
+        multiplier=multiplier,
+        cost_usd=cost.total,
+        cost_bp_of_equity=cost.total / equity_usd * 10_000,
+        fee_usd=cost.fee,
+        half_spread_usd=cost.half_spread,
+        slippage_impact_usd=cost.slippage_impact,
+        net_return_fraction=gross_return_fraction - cost.total / equity_usd,
+        label=f"{model.label} ({multiplier}x); scenario arithmetic, not a venue fee quote",
+    )
+
+
+# ----------------------------------------------------------------------------------- capacity
+@dataclass(frozen=True)
+class ParticipationCap:
+    """``each order <= 0.1 % of trailing median hourly quote volume`` ([G p.18, 35]; PD27)."""
+
+    median_hourly_quote_volume: Fraction
+    participation_max: Fraction
+    cap_notional_usd: Fraction
+
+    @property
+    def label(self) -> str:
+        """The [G p.18] cap and its window constant (PD27), never a liquidity promise."""
+        return (
+            f"each order at most {_rate_text(self.participation_max)} of the PD27 trailing median "
+            "hourly quote volume"
+        )
+
+
+def participation_cap_notional(
+    *,
+    median_hourly_quote_volume: Fraction,
+    participation_max: Fraction,
+) -> ParticipationCap:
+    """The per-order notional cap from the PD27 window median ([G p.18, 35]).
+
+    Raises:
+        InputError: a negative median or a participation fraction outside (0, 1].
+    """
+    if median_hourly_quote_volume < 0:
+        raise InputError("a median quote volume must not be negative")
+    if not 0 < participation_max <= 1:
+        raise InputError("a participation limit must lie in (0, 1]")
+    return ParticipationCap(
+        median_hourly_quote_volume=median_hourly_quote_volume,
+        participation_max=participation_max,
+        cap_notional_usd=participation_max * median_hourly_quote_volume,
+    )
+
+
+@dataclass(frozen=True)
+class LotRounding:
+    """A quantity rounded toward zero to the lot step (PD9: never over-trade)."""
+
+    quantity: Fraction
+    lot_step: Fraction
+    rounded: Fraction
+    remainder: Fraction
+
+
+def lot_round_toward_zero(quantity: Fraction, lot_step: Fraction) -> LotRounding:
+    """Round a signed quantity toward zero to the lot step (PD9; the same rule the ledger uses).
+
+    Raises:
+        InputError: a non-positive lot step.
+    """
+    if lot_step <= 0:
+        raise InputError("a lot step must be positive")
+    steps = (abs(quantity) // lot_step) * (1 if quantity >= 0 else -1)
+    rounded = steps * lot_step
+    return LotRounding(
+        quantity=quantity,
+        lot_step=lot_step,
+        rounded=rounded,
+        remainder=abs(quantity) - abs(rounded),
+    )

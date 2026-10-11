@@ -1,0 +1,492 @@
+"""Exact surds of the risk layer: ``rational + coefficient x sqrt(radicand)`` (PB4).
+
+The pb4 risk fixture ([G p.19]; ``tests/fixtures/hand/pb4/SCHEMA.md`` section 1) rules that "a
+number that is an exact fraction TIMES an irrational root is never silently rounded into a
+fraction". The
+volatility-target pipeline produces exactly such numbers: the scalar is
+``k = 0.10 / (sigma_daily . sqrt(365))``, which is irrational whenever ``sigma_daily`` is, and the
+scaled weights are ``k`` times rational weights. A caps pipeline over such weights also produces
+sums of a rational and a surd (a capped excess is ``|w| - limit``).
+
+:class:`Radical` is that closed algebra: ``rational + coefficient x sqrt(radicand)`` with
+``radicand`` a positive squarefree rational (``radicand == 1`` means the value is rational).
+Addition and
+multiplication are exact and closed; a sum of two *different* irrational radicands has no such
+form and refuses rather than rounding. Comparison against a :class:`~fractions.Fraction` or another
+surd is decided by exact rational arithmetic - signs first, then squaring - never by a decimal, and
+the published decimal is a 25-significant-digit rendering of the true value (the fixture's
+convention),
+never the input of a later computation.
+
+The decomposition of ``sqrt(x)`` into ``c.sqrt(r)`` factors ``numerator x denominator`` by trial
+division; this layer is fixture- and book-scale (a handful of assets, a 30-return covariance), which
+is stated here rather than hidden.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from decimal import Decimal, localcontext
+from fractions import Fraction
+from typing import Final, TypeAlias
+
+from aiquant.crypto.ledger.errors import InputError
+from aiquant.runs.numbers import SQRT_SIGNIFICANT_DIGITS, decimal_text
+
+__all__ = [
+    "Radical",
+    "Weight",
+    "weight_abs",
+    "weight_abs_sum",
+    "weight_compare",
+    "weight_is_above",
+    "weight_normalise",
+    "weight_ratio",
+    "weight_scale",
+    "weight_sign",
+    "weight_sum",
+    "weight_text",
+]
+
+#: Working precision of the decimal rendering (well above the 25 reported digits; the convention of
+#: `aiquant.runs.numbers`).
+_WORKING_PRECISION: Final = 80
+
+
+@dataclass(frozen=True, eq=False)
+class Radical:
+    """``rational + coefficient x sqrt(radicand)`` in canonical form (PB4's exact surd)."""
+
+    coefficient: Fraction
+    radicand: Fraction = Fraction(1)
+    rational: Fraction = Fraction(0)
+
+    def __post_init__(self) -> None:
+        if not (
+            isinstance(self.coefficient, Fraction)
+            and isinstance(self.radicand, Fraction)
+            and isinstance(self.rational, Fraction)
+        ):
+            raise InputError(
+                "a surd is built from exact Fractions (got coefficient="
+                f"{self.coefficient!r}, radicand={self.radicand!r}, rational={self.rational!r})"
+            )
+        if self.radicand <= 0:
+            raise InputError("a surd radicand must be positive")
+        if self.radicand == 1:
+            # one canonical form: a surd without a root IS the rational term (fold it in place)
+            object.__setattr__(self, "rational", self.rational + self.coefficient)
+            object.__setattr__(self, "coefficient", Fraction(0))
+            return
+        if self.coefficient == 0:
+            raise InputError("a surd without a root carries radicand 1 (one canonical form)")
+        if not (_squarefree(self.radicand.numerator) and _squarefree(self.radicand.denominator)):
+            raise InputError(
+                f"the radicand {_fraction_text(self.radicand)} is not squarefree: build the value "
+                "with Radical.of_square or Radical.from_fraction (one canonical form)"
+            )
+
+    # -- constructors -----------------------------------------------------------------------
+    @classmethod
+    def build(cls, coefficient: Fraction, radicand: Fraction, rational: Fraction) -> Radical:
+        """The canonical surd of the three parts (a vanished root folds into the rational term)."""
+        if coefficient == 0 or radicand == 1:
+            return cls(Fraction(0), Fraction(1), rational + coefficient)
+        return cls(coefficient, radicand, rational)
+
+    @classmethod
+    def of_square(cls, square: Fraction, *, negative: bool = False) -> Radical:
+        """The canonical surd whose square is ``square`` (``sqrt(square)``, no rational term).
+
+        Raises:
+            InputError: a negative ``square`` or a non-``Fraction`` input.
+        """
+        if not isinstance(square, Fraction):
+            raise InputError(f"a square must be a Fraction, got {square!r}")
+        if square < 0:
+            raise InputError("a square root needs a non-negative square")
+        if square == 0:
+            return cls(Fraction(0))
+        # sqrt(a/b) = sqrt(a.b)/b: factor a.b once, then move the square part out of the root.
+        root, remainder = _square_parts(square.numerator * square.denominator)
+        coefficient = Fraction(-root if negative else root, square.denominator)
+        if remainder == 1:
+            return cls(Fraction(0), Fraction(1), coefficient)
+        return cls(coefficient, Fraction(remainder))
+
+    @classmethod
+    def from_fraction(cls, value: Fraction) -> Radical:
+        """A rational value as a surd with ``radicand == 1``."""
+        if not isinstance(value, Fraction):
+            raise InputError(f"a rational value must be a Fraction, got {value!r}")
+        return cls(Fraction(0), Fraction(1), value)
+
+    @classmethod
+    def of(cls, value: Fraction | Radical) -> Radical:
+        """Coerce a rational or a surd into the surd form."""
+        return value if isinstance(value, Radical) else cls.from_fraction(value)
+
+    @classmethod
+    def scaled(cls, *, square: Fraction, factor: Fraction) -> Radical:
+        """``factor x sqrt(square)`` in canonical form (the scaled-weight construction)."""
+        return cls.of_square(square) * factor
+
+    # -- properties -------------------------------------------------------------------------
+    @property
+    def squared(self) -> Radical:
+        """The exact square ``(r + c.sqrt(x))^2 = r^2 + c^2.x + 2.r.c.sqrt(x)``."""
+        return Radical.build(
+            2 * self.rational * self.coefficient,
+            self.radicand,
+            self.rational * self.rational + self.coefficient * self.coefficient * self.radicand,
+        )
+
+    @property
+    def is_rational(self) -> bool:
+        """True iff the value is rational (no root term)."""
+        return self.coefficient == 0
+
+    @property
+    def rational_value(self) -> Fraction | None:
+        """The value when it is rational, else ``None`` (never a rounded stand-in)."""
+        return self.rational if self.coefficient == 0 else None
+
+    @property
+    def sign(self) -> int:
+        """-1, 0 or 1 (decided exactly)."""
+        if self.coefficient == 0:
+            return (self.rational > 0) - (self.rational < 0)
+        if self.rational == 0:
+            return (self.coefficient > 0) - (self.coefficient < 0)
+        return _sign_of_surd(self.rational, self.coefficient, self.radicand)
+
+    @property
+    def decimal(self) -> str:
+        """The true value as a 25-significant-digit decimal (PB4's published convention)."""
+        if self.coefficient == 0:
+            return decimal_text(self.rational)[0]
+        with localcontext() as ctx:
+            ctx.prec = _WORKING_PRECISION
+            coefficient = Decimal(self.coefficient.numerator) / Decimal(
+                self.coefficient.denominator
+            )
+            root = (Decimal(self.radicand.numerator) / Decimal(self.radicand.denominator)).sqrt()
+            value = (
+                Decimal(self.rational.numerator) / Decimal(self.rational.denominator)
+            ) + coefficient * root
+            if value == 0:
+                return "0"
+            quantum = Decimal(1).scaleb(value.adjusted() - (SQRT_SIGNIFICANT_DIGITS - 1))
+            return format(value.quantize(quantum), "f")
+
+    def as_mapping(self) -> dict[str, str]:
+        """The fixture's radical node: coefficient, radicand, decimal (+ the rational term)."""
+        out = {
+            "coefficient": _fraction_text(self.coefficient),
+            "radicand": _fraction_text(self.radicand),
+            "decimal": self.decimal,
+        }
+        if self.rational != 0:
+            out["rational"] = _fraction_text(self.rational)
+        return out
+
+    # -- arithmetic -------------------------------------------------------------------------
+    def __mul__(self, other: Fraction | int | Radical) -> Radical:
+        if isinstance(other, (Fraction, int)):
+            other = Fraction(other)
+            return Radical.build(self.coefficient * other, self.radicand, self.rational * other)
+        # (a + b.sqrt(x))(c + d.sqrt(x)) = (a.c + b.d.x) + (a.d + b.c).sqrt(x)
+        if self.radicand != other.radicand and self.coefficient != 0 and other.coefficient != 0:
+            raise InputError(
+                "cannot multiply surds with different radicands "
+                f"({_fraction_text(self.radicand)}, {_fraction_text(other.radicand)}) exactly"
+            )
+        radicand = other.radicand if self.coefficient == 0 else self.radicand
+        return Radical.build(
+            self.rational * other.coefficient + self.coefficient * other.rational,
+            radicand,
+            self.rational * other.rational + self.coefficient * other.coefficient * radicand,
+        )
+
+    def __rmul__(self, other: Fraction | int | Radical) -> Radical:
+        return self.__mul__(other)
+
+    def __truediv__(self, other: Fraction | int) -> Radical:
+        other = Fraction(other)
+        if other == 0:
+            raise InputError("division by zero")
+        return Radical.build(self.coefficient / other, self.radicand, self.rational / other)
+
+    def inverse(self) -> Radical:
+        """``1 / value`` exactly: ``1/(r + c.sqrt(x)) = (r - c.sqrt(x))/(r^2 - c^2.x)``.
+
+        Raises:
+            InputError: the value is zero (no inverse).
+        """
+        if self.sign == 0:
+            raise InputError("zero has no inverse")
+        denominator = (
+            self.rational * self.rational - self.coefficient * self.coefficient * self.radicand
+        )
+        return Radical.build(
+            -self.coefficient / denominator, self.radicand, self.rational / denominator
+        )
+
+    def __neg__(self) -> Radical:
+        return Radical(-self.coefficient, self.radicand, -self.rational)
+
+    def __abs__(self) -> Radical:
+        return -self if self.sign < 0 else self
+
+    def __add__(self, other: Fraction | Radical) -> Weight:
+        return weight_sum((self, other))
+
+    def __radd__(self, other: Fraction | Radical) -> Weight:
+        return weight_sum((other, self))
+
+    def __sub__(self, other: Fraction | Radical) -> Weight:
+        return weight_sum((self, -Radical.of(other)))
+
+    # -- comparison -------------------------------------------------------------------------
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, Radical):
+            return (
+                self.coefficient == other.coefficient
+                and self.radicand == other.radicand
+                and self.rational == other.rational
+            )
+        if isinstance(other, bool):
+            return NotImplemented
+        if isinstance(other, (Fraction, int)):
+            return self.coefficient == 0 and self.rational == other
+        return NotImplemented
+
+    def __hash__(self) -> int:
+        if self.coefficient == 0:
+            return hash(self.rational)
+        return hash((self.coefficient, self.radicand, self.rational))
+
+    def __lt__(self, other: object) -> bool:
+        return weight_compare(self, _as_weight(other)) < 0
+
+    def __le__(self, other: object) -> bool:
+        return weight_compare(self, _as_weight(other)) <= 0
+
+    def __gt__(self, other: object) -> bool:
+        return weight_compare(self, _as_weight(other)) > 0
+
+    def __ge__(self, other: object) -> bool:
+        return weight_compare(self, _as_weight(other)) >= 0
+
+    def __repr__(self) -> str:
+        if self.coefficient == 0:
+            return f"Radical({_fraction_text(self.rational)})"
+        root = f"{_fraction_text(self.coefficient)}.sqrt({_fraction_text(self.radicand)})"
+        if self.rational == 0:
+            return f"Radical({root})"
+        return f"Radical({_fraction_text(self.rational)} + {root})"
+
+
+#: An exact weight: a rational, or a rational plus a rational times one square root.
+Weight: TypeAlias = Fraction | Radical
+
+
+def _as_weight(value: object) -> Fraction | Radical:
+    """Coerce a comparison operand.
+
+    Raises:
+        TypeError: the operand is neither a Fraction, an int nor a Radical.
+    """
+    if isinstance(value, Radical):
+        return value
+    if isinstance(value, bool):
+        raise TypeError("a bool is not a weight")
+    if isinstance(value, int):
+        return Fraction(value)
+    if isinstance(value, Fraction):
+        return value
+    raise TypeError(f"{value!r} is not a weight (Fraction, int or Radical)")
+
+
+def weight_compare(left: Fraction | Radical, right: Fraction | Radical) -> int:
+    """Exact comparison: -1, 0 or 1 (never a decimal approximation).
+
+    ``a + b.sqrt(x)`` against ``c + d.sqrt(x)`` reduces to the sign of ``p + q.sqrt(x)`` with
+    ``p = a - c``, ``q = b - d``: a zero ``q`` compares ``p``, a zero ``p`` compares ``q``, agreeing
+    signs give that sign, and a mixed-sign pair is decided by squaring.
+    """
+    left, right = _as_weight(left), _as_weight(right)
+    left_radical, right_radical = Radical.of(left), Radical.of(right)
+    if left_radical.radicand != right_radical.radicand:
+        if left_radical.coefficient == 0:
+            return -_sign_of_surd(
+                right_radical.rational - left_radical.rational,
+                right_radical.coefficient,
+                right_radical.radicand,
+            )
+        if right_radical.coefficient == 0:
+            return _sign_of_surd(
+                left_radical.rational - right_radical.rational,
+                left_radical.coefficient,
+                left_radical.radicand,
+            )
+        raise InputError(f"cannot compare {left!r} with {right!r}: different irrational radicands")
+    p = left_radical.rational - right_radical.rational
+    q = left_radical.coefficient - right_radical.coefficient
+    return _sign_of_surd(p, q, left_radical.radicand)
+
+
+def _sign_of_surd(rational: Fraction, coefficient: Fraction, radicand: Fraction) -> int:
+    """The exact sign of ``rational + coefficient.sqrt(radicand)``."""
+    if coefficient == 0:
+        return (rational > 0) - (rational < 0)
+    if rational == 0:
+        return (coefficient > 0) - (coefficient < 0)
+    if rational > 0 and coefficient > 0:
+        return 1
+    if rational < 0 and coefficient < 0:
+        return -1
+    # mixed signs: rational + coefficient.sqrt(x) > 0 iff rational^2 > coefficient^2.x
+    left_square = rational * rational
+    right_square = coefficient * coefficient * radicand
+    if rational > 0:
+        return 1 if left_square > right_square else -1
+    return 1 if left_square < right_square else -1
+
+
+def weight_sum(values: Iterable[Fraction | Radical]) -> Fraction | Radical:
+    """The exact sum of weights.
+
+    Rational terms stay exact; surds with the same radicand add. Two nonzero terms with different
+    irrational radicands have no single-surd form, so the sum refuses rather than rounding (the risk
+    pipeline never needs one: a book's terms share the scalar's radicand).
+
+    Raises:
+        InputError: two nonzero terms with different irrational radicands.
+    """
+    rational = Fraction(0)
+    coefficient = Fraction(0)
+    radicand: Fraction | None = None
+    for value in values:
+        surd = Radical.of(value)
+        if (
+            surd.radicand == 1
+        ):  # a folded root (or a plain rational): everything is the rational term
+            rational += surd.rational + surd.coefficient
+            continue
+        if surd.coefficient != 0:
+            if radicand is None:
+                radicand = surd.radicand
+            elif radicand != surd.radicand:
+                raise InputError(
+                    f"surds with different radicands ({_fraction_text(radicand)}, "
+                    f"{_fraction_text(surd.radicand)}) have no single-surd sum; the risk layer "
+                    "never rounds them"
+                )
+            coefficient += surd.coefficient
+        rational += surd.rational
+    if radicand is None or coefficient == 0:
+        return rational
+    return Radical(coefficient, radicand, rational)
+
+
+def weight_normalise(value: Fraction | Radical) -> Fraction | Radical:
+    """The canonical weight: a surd without a root term becomes a plain fraction."""
+    rational = Radical.of(value).rational_value
+    return value if rational is None else rational
+
+
+def weight_scale(value: Fraction | Radical, factor: Fraction | Radical) -> Fraction | Radical:
+    """``value x factor`` in canonical form (a scale factor may itself be irrational)."""
+    if isinstance(value, Fraction) and isinstance(factor, Fraction):
+        return value * factor
+    return weight_normalise(Radical.of(value) * Radical.of(factor))
+
+
+def weight_ratio(
+    numerator: Fraction | Radical, denominator: Fraction | Radical
+) -> Fraction | Radical:
+    """``numerator / denominator`` in canonical form (a scale factor that may be irrational).
+
+    Raises:
+        InputError: a zero denominator.
+    """
+    if isinstance(numerator, Fraction) and isinstance(denominator, Fraction):
+        if denominator == 0:
+            raise InputError("division by zero")
+        return numerator / denominator
+    if Radical.of(denominator).sign == 0:
+        raise InputError("division by zero")
+    return weight_normalise(Radical.of(numerator) * Radical.of(denominator).inverse())
+
+
+def weight_abs_sum(values: Iterable[Fraction | Radical]) -> Fraction | Radical:
+    """``sum |value|`` (a book's gross exposure)."""
+    return weight_sum(weight_abs(value) for value in values)
+
+
+def weight_abs(value: Fraction | Radical) -> Fraction | Radical:
+    """``|value|``."""
+    if isinstance(value, Fraction):
+        return abs(value)
+    return abs(value)
+
+
+def weight_sign(value: Fraction | Radical) -> int:
+    """-1, 0 or 1."""
+    if isinstance(value, Fraction):
+        return (value > 0) - (value < 0)
+    return value.sign
+
+
+def weight_is_above(value: Fraction | Radical, limit: Fraction) -> bool:
+    """``|value| > limit`` decided exactly (the cap-binding test; never a float)."""
+    return weight_compare(weight_abs(value), limit) > 0
+
+
+def weight_text(value: Fraction | Radical) -> str:
+    """The decimal display of a weight (exact when terminating, else 15 significant digits)."""
+    if isinstance(value, Fraction):
+        return decimal_text(value)[0]
+    if value.is_rational:
+        return decimal_text(value.rational)[0]
+    return value.decimal
+
+
+def _fraction_text(value: Fraction) -> str:
+    """``"p/q"`` (``"p"`` when the denominator is 1), the fixture's convention."""
+    if value.denominator == 1:
+        return str(value.numerator)
+    return f"{value.numerator}/{value.denominator}"
+
+
+def _squarefree(value: int) -> bool:
+    """True iff every prime of ``value`` appears at most once (``0`` and ``1`` are squarefree)."""
+    value = abs(value)
+    divisor = 2
+    while divisor * divisor <= value:
+        if value % divisor == 0:
+            value //= divisor
+            if value % divisor == 0:
+                return False
+        divisor += 1 if divisor == 2 else 2
+    return True
+
+
+def _square_parts(product: int) -> tuple[int, int]:
+    """``(root, remainder)`` with ``product = root^2 . remainder`` and ``remainder`` squarefree."""
+    root, remainder = 1, 1
+    value = abs(product)
+    divisor = 2
+    while divisor * divisor <= value:
+        exponent = 0
+        while value % divisor == 0:
+            value //= divisor
+            exponent += 1
+        root *= divisor ** (exponent // 2)
+        if exponent % 2:
+            remainder *= divisor
+        divisor += 1 if divisor == 2 else 2
+    remainder *= value
+    return root, remainder
