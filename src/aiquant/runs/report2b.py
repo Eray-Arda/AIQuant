@@ -75,8 +75,12 @@ LIMITATIONS: Final = (
     "published side by side and no headline selects one (D55). U21 (how labelled segments of one "
     "account are combined for Sharpe, drawdown and turnover) is UNRESOLVED: every statistic is "
     "published per segment and no account-level combination is published. U23 (corporate actions "
-    "and terminal events inside a flat segment, and the end-of-sample liquidation) is UNRESOLVED: "
-    "the engine raises and the raise is recorded, never resolved. U26 (b)(c)(d) are UNRESOLVED and "
+    "and terminal events inside a flat segment, and the end-of-sample liquidation) is PARTIALLY "
+    "RESOLVED (D123, conventions v1.5 C30): a ZERO position is recorded and economically inert "
+    "(the split still reports its mark rebase) and the decision-to-fill interior case is "
+    "attributed to the OLD segment's prior_close_to_open leg; a stale residual position, a held "
+    "resolved terminal event and the end-of-sample liquidation stay UNRESOLVED and raise, and the "
+    "raise is recorded, never resolved. U26 (b)(c)(d) are UNRESOLVED and "
     "would raise the same way. U-2 of the account fixture (no spec names an account-level GROSS "
     "series) is unresolved: no gross account series is published. The end-of-sample liquidation is "
     "reported separately and never folds into the last segment (D52)."
@@ -417,6 +421,9 @@ def account_json(account: AccountStatistics) -> dict[str, Any]:
             "executions": account.executions,
             "retries": account.retries,
             "corporate_actions": dict(sorted(account.corporate_actions.items())),
+            "corporate_action_dispositions": dict(
+                sorted(account.corporate_action_dispositions.items())
+            ),
             "daily_series_sha256": account.daily_series_sha256,
             "daily_observations": len(account.daily),
             "segment_count": len(account.segments),

@@ -207,6 +207,50 @@ class SegmentPlan:
 
 
 @dataclass(frozen=True)
+class FlatWindow:
+    """The D77 window of one flat segment (C27 rule 2): U23's trigger scope (D77, D123).
+
+    The window runs from the segment's execution session through the execution session of the next
+    segment, inclusive; the end of the sample for the last segment.
+    """
+
+    segment_id: int
+    execution_session: str
+    end_session: str
+
+
+#: D123(a): the proposed (user review pending) disposition of a corporate action whose position is
+#: exactly zero across the event. The event itself is the asserted record; this string is the
+#: fixture author's proposed engineering name (D123(a)), not a fixtured value.
+RECORDED_INERT_ZERO_POSITION = "recorded_inert_zero_position"
+
+
+def flat_windows(scenario: Scenario) -> tuple[FlatWindow, ...]:
+    """The U23 window of every flat segment of ``scenario``; empty for an unsegmented run."""
+    if not scenario.segmented:
+        return ()
+    plan = scenario.segment_plan()
+    last_session = scenario.session_dates[-1]
+    return tuple(
+        FlatWindow(
+            segment_id=spec.segment_id,
+            execution_session=spec.opened_at_session,
+            end_session=spec.closed_at_session or last_session,
+        )
+        for spec in plan.segments
+        if spec.is_flat
+    )
+
+
+def flat_window_of(windows: tuple[FlatWindow, ...], day: str) -> FlatWindow | None:
+    """The flat window containing ``day`` (inclusive window, D77), or ``None``."""
+    for window in windows:
+        if window.execution_session <= day <= window.end_session:
+            return window
+    return None
+
+
+@dataclass(frozen=True)
 class FillOverride:
     """An order that does not fill although a quote exists (C13)."""
 
@@ -1127,34 +1171,21 @@ def _check_segments(scenario: Scenario) -> None:
 
 
 def _check_segmented_actions(scenario: Scenario) -> None:
-    """U23 (conventions v1.3, unresolved): corporate actions in or at a flat segment raise.
+    """U23 (conventions v1.5, D123): the flat-window dispositions are decided at run time.
 
-    A dividend, split or terminal event dated from the execution session of a flat segment through
-    the execution session of the next segment (inclusive; the end of the sample for the last one)
-    is rejected, held or not. An unresolved terminal event in a segmented run is rejected too: the
-    C27 legs are equity ratios and C12 removes the headline equity (B33).
+    Nothing in U23's window is rejected here any more except the UNRESOLVED terminal event, whose
+    own ratified rule (C12/B33: a segmented run needs a single headline equity) already applies to
+    every segmented run, window or not.
+
+    A dividend, split or RESOLVED terminal event whose disposition depends on the REALISED position
+    at the event (zero / held-then-exited / residual) cannot be judged from the inputs alone, so
+    the engines decide it at run time: a zero position is recorded and economically inert
+    (D123(a), fixture 19; C07(c) flow 0, C09 shares and marks, C11 proceeds 0 at zero shares), the
+    decision-to-fill interior case is attributed to the OLD segment's ``prior_close_to_open`` leg
+    (D123(b), fixture 19b), and a position that survives the flat exit raises
+    ``U23_CORPORATE_ACTION_IN_FLAT_SEGMENT`` there (D123(c)(d)) - U23's stale-residual half, still
+    unresolved until its own fixture exists.
     """
-    plan = scenario.segment_plan()
-    last_session = scenario.session_dates[-1]
-    actions: list[tuple[str, str, str]] = [
-        *((d.ex_date, "dividend", d.asset) for d in scenario.dividends),
-        *((x.effective_date, "split", x.asset) for x in scenario.splits),
-        *((e.effective_date, "terminal event", e.asset) for e in scenario.terminal_events),
-    ]
-    for spec in plan.segments:
-        if not spec.is_flat:
-            continue
-        end = spec.closed_at_session if spec.closed_at_session is not None else last_session
-        for day, kind, asset in sorted(actions):
-            if spec.opened_at_session <= day <= end:
-                raise _unsupported(
-                    UnsupportedCode.U23_CORPORATE_ACTION_IN_FLAT_SEGMENT,
-                    f"{kind} of {asset} on {day} falls inside or at the exit session of the "
-                    f"{FLAT_SEGMENT_TAG} segment {spec.segment_id} (executed "
-                    f"{spec.opened_at_session}, ends {end}); how corporate actions interact "
-                    "with a flat segment is unresolved (U23): not handled implicitly",
-                    "inputs",
-                )
     for event in scenario.terminal_events:
         if event.proceeds_per_share is None:
             raise _unsupported(

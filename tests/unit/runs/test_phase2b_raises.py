@@ -174,13 +174,68 @@ def test_the_same_plan_records_the_raise_on_every_scenario_and_variant(
     assert recorded == [(m, f) for m in (1, 2, 3) for f in parameters.recovery_fractions]
 
 
-def test_u23_corporate_action_in_a_flat_segment_is_recorded(
+def test_u23_a_zero_position_flat_segment_dividend_is_recorded_and_the_run_completes(
     funded_plan: AccountPlan, world: RunnerWorld, parameters: Phase2bParameters
 ) -> None:
-    """A dividend inside the flat window raises U23 and is RECORDED, never resolved (D77)."""
+    """D123(a): a dividend the flat period meets on a ZERO position (DV1 was sold by the flat exit
+    at the 2024-05-01 open) is RECORDED and economically inert, so the account PUBLISHES instead
+    of being ``unavailable`` - the D77 raise that blocked the whole path no longer fires here."""
     bars = world.bars.with_columns(
         pl.when((pl.col("security_id") == "DV1") & (pl.col("Date") == date(2024, 5, 2)))
         .then(pl.lit(0.25))
+        .otherwise(pl.col("Dividend"))
+        .alias("Dividend")
+    )
+    modified = dataclasses.replace(world, bars=bars)
+    run = run_account(
+        funded_plan,
+        modified,
+        parameters,
+        multiplier=1,
+        recovery_fraction=Fraction(1),
+        precision="exact",
+    )
+    assert run.status == STATUS_COMPLETE
+    assert run.raises == ()
+    result = run.result
+    assert result is not None
+    paid = [
+        event
+        for event in result.events
+        if event["type"] == "corporate_action" and event["session"] == "2024-05-02"
+    ]
+    assert len(paid) == 1  # recorded, never skipped
+    assert paid[0]["asset"] == "DV1"
+    assert paid[0]["entitled_shares"] == 0
+    assert paid[0]["cash_flow"] == 0
+    assert [
+        (record["session"], record["asset"], record["disposition"])
+        for record in result.corporate_action_dispositions
+    ] == [("2024-05-02", "DV1", "recorded_inert_zero_position")]
+    # the inert event leaves the published series identical to the twin without it
+    twin = run_account(
+        funded_plan,
+        world,
+        parameters,
+        multiplier=1,
+        recovery_fraction=Fraction(1),
+        precision="exact",
+    )
+    assert twin.status == STATUS_COMPLETE
+    assert [event["equity"] for event in result.events if event["type"] == "close"] == [
+        event["equity"] for event in twin.result.events if event["type"] == "close"
+    ]
+
+
+def test_u23_a_held_residual_dividend_inside_the_flat_period_is_still_recorded_as_a_raise(
+    funded_plan: AccountPlan, world: RunnerWorld, parameters: Phase2bParameters
+) -> None:
+    """D123(d): the fixture's flat exit is blocked for STL1 (D72), so the residual short is still
+    held when the flat period meets a dividend on it: U23's other half, recorded as a raise with
+    its session and its name, and the account stays ``unavailable`` (never a partial series)."""
+    bars = world.bars.with_columns(
+        pl.when((pl.col("security_id") == "STL1") & (pl.col("Date") == date(2024, 5, 2)))
+        .then(pl.lit(0.5))
         .otherwise(pl.col("Dividend"))
         .alias("Dividend")
     )
@@ -197,9 +252,8 @@ def test_u23_corporate_action_in_a_flat_segment_is_recorded(
     assert run.result is None
     recorded = run.raises[0]
     assert recorded.code == UnsupportedCode.U23_CORPORATE_ACTION_IN_FLAT_SEGMENT.value
-    assert recorded.affected_assets == ("DV1",)
-    assert recorded.session is None
-    assert recorded.decision_date is None
+    assert recorded.session == "2024-05-02"  # the run-time raise names the session (D123(d))
+    assert recorded.affected_assets == ("STL1",)
 
 
 def test_a_same_day_split_and_dividend_is_supported(

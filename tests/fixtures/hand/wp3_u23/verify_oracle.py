@@ -22,21 +22,25 @@ independent second path next to the hand derivations written in the YAML) and ch
   D. the U23 content of each file (see FILE ROLES below), including for file 19 a SECOND full
      simulation with the corporate actions removed, which must reproduce the series exactly.
 
-FILE ROLES
-  19_u23_flat_segment_corporate_actions   PROPOSED resolution: every corporate action is on a ZERO
+FILE ROLES (the first two are the ratified law since D123; 19c was flipped by the engine fixer)
+  19_u23_flat_segment_corporate_actions   RATIFIED (D123(a)): every corporate action is on a ZERO
       position, is RECORDED, and is economically inert; the close equities / returns / cash equal a
       re-run of the same inputs without the events; the counterfactuals differ from the correct
       values or the control is vacuous.
-  19b_u23_exit_session_corporate_actions  decision-to-fill interior case: the account is flat only
-      BY THE CLOSE, so C07(b) entitlement is judged at the previous close (a real +20 dividend) and
-      C09 rebases the short before the exit fill (a real -10 -> -20 share change); both effects land
-      in the OLD segment's prior_close_to_open leg (D71, specs/wp3_design.md 11.4).
-  19c_u23_current_law_raise               CURRENT law: the same inputs as file 19, rejected at load
-      with U23_CORPORATE_ACTION_IN_FLAT_SEGMENT for the events inside the D77 window.
+  19b_u23_exit_session_corporate_actions  decision-to-fill interior case (D123(b)): the account is
+      flat only BY THE CLOSE, so C07(b) entitlement is judged at the previous close (a real +20
+      dividend) and C09 rebases the short before the exit fill (a real -10 -> -20 share change);
+      both effects land in the OLD segment's prior_close_to_open leg (D71, specs/wp3_design.md
+      11.4).
+  19c_u23_current_law_raise               SUPERSEDED-LAW MARKER: the same inputs as file 19, which
+      this file pinned as a load-time rejection until D123. It now asserts that the raise is ABSENT
+      (outcome `ok`, no rejection asserted), keeps the old D77 rejection block as unasserted
+      history, and requires this oracle's own simulation of its inputs to run ok and reproduce
+      file 19's expected close series.
 
-Sources: specs/wp3_conventions.md (C01-C28, U23), specs/wp3_design.md 11.4-11.5,
-docs/decision_log.md D69-D77, [G p.7, 8, 9, 12, 18, 20]. Exit status 0 only if every
-check of every file passes.
+Sources: specs/wp3_conventions.md (C01-C28, U23, v1.5 amendment D123), specs/wp3_design.md
+11.4-11.5, docs/decision_log.md D69-D77, D123, [G p.7, 8, 9, 12, 18, 20]. Exit status 0 only if
+every check of every file passes.
 """
 
 import ast
@@ -923,7 +927,8 @@ def shares_before(rec, asset):
 # --------------------------------------------------------------- U23-specific file checks
 def check_file_19(doc, records, without):
     name = FILE_INERT
-    check(doc["u23_status"] == "PROPOSED_RESOLUTION_NOT_YET_RATIFIED", f"{name}: status marker")
+    # Flipped by the engine fixer under D123 (the file states the ratified law; 19c is the mirror).
+    check(doc["u23_status"] == "RATIFIED_IN_D123", f"{name}: status marker")
     prior, recorded = {}, 0
     for rec in records["sessions"]:
         for ca in rec["corporate_actions"]:
@@ -1048,7 +1053,13 @@ def check_file_19(doc, records, without):
         name,
         "the disposition strings must be flagged PROPOSED",
     )
-    require(windows["raises_under_current_law"] is True, name, "current-law flag")
+    # The block is now HISTORY (D123: the raise is gone for these inputs) and the file was not the
+    # fixer's to rewrite, so the flag is checked as the record of the D77 window that used to raise.
+    require(
+        windows["raises_under_current_law"] is True,
+        name,
+        "the file must keep recording the D77 window that raised before D123",
+    )
 
     cf = doc["expected"]["u23_counterfactuals"]
     m1 = cf["m1_dividend_paid_to_the_flat_account"]
@@ -1158,24 +1169,45 @@ def check_file_19b(doc, records, without):
 
 
 def check_file_19c(doc, mirror):
+    """The SUPERSEDED-LAW marker (D123(c), flipped by the engine fixer).
+
+    The file no longer asserts a rejection: it asserts that the raise is ABSENT under the ratified
+    law, and keeps the D77 raise it used to pin as an unasserted historical record. The oracle
+    checks the flip, the record against the inputs, and (not vacuously) that its OWN independent
+    simulation of 19c's inputs runs `ok` and reproduces file 19's expected series element for
+    element - the mirror's numbers, re-derived here, are the expectation for these inputs.
+    """
     name = FILE_LAW
     expected = doc["expected"]
-    check(expected["outcome"] == "rejected", f"{name}: outcome")
+    check(expected["outcome"] == "ok", f"{name}: outcome must be ok (the raise is absent)")
+    check(expected.get("raise_absent") is True, f"{name}: raise_absent")
+    check("error_code" not in expected, f"{name}: no rejection code may be asserted")
+    check("rejection_trigger" not in expected, f"{name}: no rejection trigger may be asserted")
+    check("events" not in expected, f"{name}: the expectation lives in the mirror, not here")
     check(
-        expected["error_code"] == CURRENT_LAW_CODE, f"{name}: error code {expected['error_code']}"
+        expected["expectation_reference"] == FILE_INERT + ".yaml",
+        f"{name}: expectation_reference {expected['expectation_reference']}",
     )
-    check(expected["rejected_before_any_event"] is True, f"{name}: rejected_before_any_event")
-    check(expected["events"] == [], f"{name}: events must be empty")
-    check("U23" in " ".join(expected["error_message_must_contain"]), f"{name}: message substrings")
+    check(doc.get("u23_status") == "SUPERSEDED_BY_D123", f"{name}: u23_status")
     check(doc.get("mirror_of") == FILE_INERT, f"{name}: mirror_of")
+    check(doc.get("superseded_by") == FILE_INERT, f"{name}: superseded_by")
     check(mirror is not None, f"{name}: file 19 is required for the mirror check")
     check(doc["inputs"] == mirror["inputs"], f"{name}: inputs differ from file 19")
     require(
-        expected["outcome"] != mirror["expected"]["outcome"],
+        expected["outcome"] == mirror["expected"]["outcome"],
         name,
-        "the mirror must differ in the outcome",
+        "the mirror must now agree in the outcome (the superseded law differed)",
     )
-    trigger = expected["rejection_trigger"]
+    # The historical record: what this file pinned until D123, checked against the inputs.
+    record = expected["superseded_law"]
+    check(record["asserted"] is False, f"{name}: the superseded block is not an expectation")
+    check(record["code"] == CURRENT_LAW_CODE, f"{name}: historical code {record['code']}")
+    check(record["rejected_before_any_event"] is True, f"{name}: rejected_before_any_event")
+    check(
+        "U23" in " ".join(record["error_message_must_contain"]),
+        f"{name}: message substrings",
+    )
+    trigger = record["rejection_trigger"]
     check(trigger["kind"] == "u23_flat_window", f"{name}: trigger kind")
     check(
         trigger["segment_id"] == 2 and trigger["segment_tag"] == "FLAT_UNAVAILABLE",
@@ -1200,6 +1232,20 @@ def check_file_19c(doc, mirror):
         any("2024-02-01" in note for note in trigger["outside_window"]),
         f"{name}: the outside-window dividend must be disclosed",
     )
+    # Not vacuous: the oracle's own simulation of these inputs must run ok (no raise) and reproduce
+    # the mirror's expected close series exactly (the mirror's derivations are checked by
+    # check_file_19 for the same inputs).
+    records = simulate(doc)
+    closes = [e for e in mirror["expected"]["events"] if e["type"] == "close"]
+    sessions = records["sessions"]
+    check(len(closes) == len(sessions), f"{name}: session count {len(sessions)} != {len(closes)}")
+    cmp_exact(records["initial"]["equity"], Fraction(mirror["inputs"]["starting_cash"]),
+              f"{name}.initial.equity")
+    for rec, wanted in zip(sessions, closes):
+        check(rec["date"] == wanted["session"], f"{name}: session {rec['date']}")
+        where = f"{name}.close[{rec['date']}]"
+        cmp_node(wanted["equity"], rec["close"]["equity"], f"{where}.equity")
+        cmp_node(wanted["period_return"], rec["close"]["period_return"], f"{where}.period_return")
     return
 
 
@@ -1208,10 +1254,13 @@ def verify_scenario(path, mirror):
     doc = load(path)
     name = doc["scenario"]
     check(name in U23_FILES, f"{os.path.basename(path)}: unexpected scenario name {name}")
-    if doc["expected"]["outcome"] == "rejected":
-        walk_nodes(doc["expected"], f"{name}.expected")
+    if name == FILE_LAW:  # the superseded-law marker (D123(c)): no longer a rejection
         check_file_19c(doc, mirror)
-        return name, "rejected"
+        return name, "superseded-marker"
+    check(
+        doc["expected"]["outcome"] == "ok",
+        f"{name}: every other U23 fixture is an ok run",
+    )
     records = simulate(doc)
     plan, observations, account_labels = segments_overlay(doc, records)
     walk_nodes(doc["expected"], f"{name}.expected")

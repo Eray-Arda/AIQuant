@@ -1,9 +1,13 @@
 """WP3 v1.3 (segment tags, one continuous account): validation, plan, U23 and D74 errors.
 
-Every C25 code and its check order, the segment plan, each U23 load-time rejection and each of the
-four D74 (U26) run-time errors are exercised here, in the exact reference simulator, the decimal34
-mode and the float64 vector engine (same typed error, same session). Fixtures 15-18 are covered by
+Every C25 code and its check order, the segment plan, each U23 rejection and each of the four D74
+(U26) run-time errors are exercised here, in the exact reference simulator, the decimal34 mode and
+the float64 vector engine (same typed error, same session). Fixtures 15-18 are covered by
 ``tests/integration/test_wp3_fixtures.py``.
+
+U23 (D123): the zero-position case is recorded and economically inert and the decision-to-fill
+interior case is attributed to the old segment's pre-open leg (fixtures 19/19b); the stale-residual
+half, the terminal-event half and ``U23_UNRESOLVED_TERMINAL_IN_SEGMENTED_RUN`` still reject.
 """
 
 from __future__ import annotations
@@ -372,27 +376,161 @@ def test_same_label_after_a_flat_period_is_a_new_segment() -> None:
     assert [s.segment_id for s in plan.segments] == [1, 2, 3]
 
 
-# ------------------------------------------------------------------------------------- U23
+# ------------------------------------------------------------------------------- U23 (D123)
 
 
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"dividends": ((3, "A"),)},  # at the exit session (decision 2 executes at session 3)
-        {"dividends": ((4, "B"),)},  # inside the flat segment
-        {"dividends": ((5, "A"),)},  # at the re-entry session: the segment end, inclusive
-        {"splits": ((3, "A"),)},
-        {"splits": ((4, "B"),)},
-        {"terminals": ((4, "A", "90"),)},  # resolved terminal event
-    ],
-    ids=["dividend-at-exit", "dividend-inside", "dividend-at-reentry", "split-at-exit",
-         "split-inside", "terminal-inside"],
-)  # fmt: skip
-def test_u23_corporate_actions_in_or_at_a_flat_segment_raise(kwargs: dict[str, Any]) -> None:
-    with pytest.raises(UnsupportedScenarioError) as excinfo:
-        parse_scenario(make_doc(standard_targets(), **kwargs))
-    assert excinfo.value.code == UnsupportedCode.U23_CORPORATE_ACTION_IN_FLAT_SEGMENT
-    assert "U23" in str(excinfo.value)
+def test_u23_a_zero_position_dividend_is_recorded_and_the_series_is_unchanged() -> None:
+    """D123(a), fixture 19: a dividend inside the flat window on a ZERO position is RECORDED (a
+    genuine exact zero, never skipped) and leaves the account series identical to the twin run
+    without the event - the real raise of D77 must not fire."""
+    doc = make_doc(standard_targets(), dividends=((4, "B"),))  # inside the flat period
+    run = simulate(parse_scenario(doc))
+    twin = simulate(parse_scenario(make_doc(standard_targets())))
+    action = [
+        e for e in run.events if e["type"] == "corporate_action" and e["subtype"] == "dividend"
+    ]
+    assert len(action) == 1  # recorded, never silently skipped
+    assert action[0]["entitled_shares"] == 0
+    assert action[0]["cash_flow"] == 0  # an exact zero from a zero quantity, no reason code
+    closes = [e for e in run.events if e["type"] == "close"]
+    twin_closes = [e for e in twin.events if e["type"] == "close"]
+    assert [(e["session"], e["equity"], e["period_return"]) for e in closes] == [
+        (e["session"], e["equity"], e["period_return"]) for e in twin_closes
+    ]
+    dispositions = run.corporate_action_dispositions
+    assert [(d["session"], d["asset"], d["disposition"]) for d in dispositions] == [
+        (DATES[4], "B", "recorded_inert_zero_position")
+    ]
+    vec = run_vector(parse_scenario(doc), tolerance=FIXTURE_TOLERANCE)
+    assert vec.corporate_action_dispositions == (
+        (DATES[4], "B", "dividend", "recorded_inert_zero_position"),
+    )
+
+
+def test_u23_a_zero_position_split_still_reports_the_mark_rebase() -> None:
+    """D123(a): a split on a zero position moves no account quantity but still restates the mark
+    (C09: V / ratio), and the event is recorded like fixture 04's held split."""
+    doc = make_doc(standard_targets(), splits=((4, "B"),))
+    run = simulate(parse_scenario(doc))
+    action = [e for e in run.events if e["type"] == "corporate_action" and e["subtype"] == "split"]
+    assert len(action) == 1
+    assert action[0]["shares_before"] == 0
+    assert action[0]["shares_after"] == 0
+    assert action[0]["valuation_price_after"] == action[0]["valuation_price_before"] / 2
+    assert run.corporate_action_dispositions[0]["disposition"] == "recorded_inert_zero_position"
+    twin = simulate(parse_scenario(make_doc(standard_targets())))
+    assert [e["equity"] for e in run.events if e["type"] == "close"] == [
+        e["equity"] for e in twin.events if e["type"] == "close"
+    ]
+
+
+def test_u23_the_zero_position_rule_covers_a_flat_first_target_from_its_execution_session() -> None:
+    """The real-data shape: the account's FIRST segment is flat, so nothing is ever held before
+    its execution session - a dividend there is a recorded zero, not a raise (D123(a); file 19's
+    pre-first-execution dividend)."""
+    doc = make_doc([flat(DATES[0]), funded(DATES[2])], dividends=((1, "A"),))
+    run = simulate(parse_scenario(doc))
+    action = next(e for e in run.events if e["type"] == "corporate_action")
+    assert (action["session"], action["entitled_shares"], action["cash_flow"]) == (DATES[1], 0, 0)
+
+
+def test_u23_the_last_flat_segment_runs_to_the_end_of_the_sample() -> None:
+    """D77's window reaches the end of the sample for the last flat segment; a later zero-position
+    action is still only a recorded inert event."""
+    targets = [funded(DATES[0]), flat(DATES[2])]  # flat executes at session 3, to the end
+    run = simulate(parse_scenario(make_doc(targets, dividends=((7, "A"),))))
+    action = next(e for e in run.events if e["type"] == "corporate_action")
+    assert (action["session"], action["cash_flow"]) == (DATES[7], 0)
+    assert run.corporate_action_dispositions[0]["session"] == DATES[7]
+
+
+def test_u23_the_interior_case_pays_the_dividend_in_the_old_segments_pre_open_leg() -> None:
+    """D123(b), fixture 19b: at the flat segment's execution session the account is flat only BY
+    THE CLOSE, so the entitlement is judged at the previous close and paid in full; the flow lands
+    in the OLD labelled segment's ``prior_close_to_open`` leg, and the flat segment's own return is
+    its exit cost only."""
+    doc = make_doc(standard_targets(), dividends=((3, "A"),))  # the flat exit session
+    run = simulate(parse_scenario(doc))
+    dividend = next(e for e in run.events if e["type"] == "corporate_action")
+    assert dividend["entitled_shares"] != 0
+    assert dividend["cash_flow"] == dividend["entitled_shares"] * dividend["amount_per_share"]
+    close = next(e for e in run.events if e["type"] == "close" and e["session"] == DATES[3])
+    legs = close["segment_series"]["observations"]
+    assert [(o["segment_id"], o["leg"]) for o in legs] == [
+        (1, "prior_close_to_open"),
+        (2, "open_to_close"),
+    ]
+    pre_open, flat_leg = legs
+    twin_close = next(
+        e
+        for e in simulate(parse_scenario(make_doc(standard_targets()))).events
+        if e["type"] == "close" and e["session"] == DATES[3]
+    )
+    twin_pre = twin_close["segment_series"]["observations"][0]
+    # the whole difference from the no-dividend twin is the entitlement, and it sits in the OLD leg
+    assert pre_open["end_equity"] - twin_pre["end_equity"] == dividend["cash_flow"]
+    assert flat_leg["start_equity"] == pre_open["end_equity"]
+    # the flat segment's own return is the exit cost only (its target is all-zero)
+    assert flat_leg["end_equity"] == flat_leg["start_equity"] - flat_leg["costs_charged_at_open"]
+    assert run.corporate_action_dispositions == ()  # a held action is not an inert zero one
+
+
+def test_u23_a_stale_residual_inside_the_flat_period_still_raises() -> None:
+    """D123(d): a blocked flat exit leaves a residual position, and a corporate action on it while
+    the flat period continues is U23's other half - every engine mode raises, at that session."""
+    # A cannot be sold at the flat execution session, so it is still held when the dividend pays
+    scenario = parse_scenario(
+        make_doc(standard_targets(), missing=((3, "A"),), dividends=((4, "A"),))
+    )
+    for run in both_engines(scenario):
+        with pytest.raises(UnsupportedScenarioError) as excinfo:
+            run()
+        assert excinfo.value.code == UnsupportedCode.U23_CORPORATE_ACTION_IN_FLAT_SEGMENT
+        assert excinfo.value.location == DATES[4]
+        assert "U23" in str(excinfo.value)
+
+
+def test_u23_a_held_action_the_flat_exit_cannot_clear_still_raises() -> None:
+    """D123(b) resolves the interior case only when the SAME session's exit takes the position to
+    zero; a blocked exit that leaves it held is the stale-residual half (D123(d)) and raises."""
+    scenario = parse_scenario(
+        make_doc(standard_targets(), missing=((3, "A"),), dividends=((3, "A"),))
+    )
+    for run in both_engines(scenario):
+        with pytest.raises(UnsupportedScenarioError) as excinfo:
+            run()
+        assert excinfo.value.code == UnsupportedCode.U23_CORPORATE_ACTION_IN_FLAT_SEGMENT
+        assert excinfo.value.location == DATES[3]
+
+
+def test_u23_a_zero_position_resolved_terminal_event_is_recorded_and_inert() -> None:
+    """D123(a) read for the third corporate-action kind: at ZERO shares a RESOLVED terminal event
+    moves nothing (C11 proceeds = 0 x proceeds = 0), so it is recorded and the series is the twin's
+    - the case the real account path meets at its flat segment's end."""
+    doc = make_doc([funded(DATES[0]), flat(DATES[2])], terminals=((4, "A", "90"),))
+    run = simulate(parse_scenario(doc))
+    event = next(e for e in run.events if e["type"] == "corporate_action")
+    assert event["subtype"] == "terminal_resolved"
+    assert event["shares_before"] == 0
+    assert event["proceeds"] == 0
+    assert run.corporate_action_dispositions[0]["disposition"] == "recorded_inert_zero_position"
+    twin = simulate(parse_scenario(make_doc([funded(DATES[0]), flat(DATES[2])])))
+    assert [e["equity"] for e in run.events if e["type"] == "close"] == [
+        e["equity"] for e in twin.events if e["type"] == "close"
+    ]
+
+
+def test_u23_a_held_resolved_terminal_event_in_the_flat_window_still_raises() -> None:
+    """No fixture reads a terminal event on a HELD position inside a flat window (not the
+    dividends/splits of 19/19b, not the stale-residual half of D123(d)): every engine mode raises
+    at run time, naming the session and the U23 family."""
+    scenario = parse_scenario(make_doc(standard_targets(), terminals=((3, "A", "90"),)))
+    for run in both_engines(scenario):
+        with pytest.raises(UnsupportedScenarioError) as excinfo:
+            run()
+        assert excinfo.value.code == UnsupportedCode.U23_CORPORATE_ACTION_IN_FLAT_SEGMENT
+        assert excinfo.value.location == DATES[3]
+        assert "U23" in str(excinfo.value)
 
 
 @pytest.mark.parametrize(
@@ -410,22 +548,9 @@ def test_u23_corporate_actions_in_labelled_segments_are_ordinary_ledger_events(
     scenario = parse_scenario(make_doc(standard_targets(), **kwargs))
     result = simulate(scenario)
     assert any(e["type"] == "corporate_action" for e in result.events)
+    assert result.corporate_action_dispositions == ()  # outside every flat window
     vec = run_vector(scenario, tolerance=FIXTURE_TOLERANCE)
     assert vec.segments is not None
-
-
-def test_u23_the_last_flat_segment_runs_to_the_end_of_the_sample() -> None:
-    targets = [funded(DATES[0]), flat(DATES[2])]  # flat executes at session 3, to the end
-    with pytest.raises(UnsupportedScenarioError) as excinfo:
-        parse_scenario(make_doc(targets, dividends=((7, "A"),)))
-    assert excinfo.value.code == UnsupportedCode.U23_CORPORATE_ACTION_IN_FLAT_SEGMENT
-
-
-def test_u23_applies_to_a_flat_first_target_from_its_execution_session() -> None:
-    targets = [flat(DATES[0]), funded(DATES[2])]
-    with pytest.raises(UnsupportedScenarioError):
-        parse_scenario(make_doc(targets, dividends=((1, "A"),)))  # the first execution session
-    assert parse_scenario(make_doc(targets, dividends=((0, "A"),))).segmented  # before it
 
 
 def test_u23_does_not_apply_to_unsegmented_flat_targets() -> None:
