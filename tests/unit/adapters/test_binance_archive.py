@@ -955,6 +955,155 @@ def test_build_matrix_summarises_the_slice(make_client: object, store: SnapshotS
     assert row["row_count"] == 2
     assert row["data_bytes"] == len(body)
     assert row["schema_labels"] == [KLINE_LABEL]
+    assert row["kind"] == "monthly"
+    assert row["missing_periods"] == []
+
+
+def test_missing_months_reports_the_observed_gaps() -> None:
+    assert ba.missing_months(["2024-01", "2024-02", "2024-03"]) == ()
+    assert ba.missing_months(["2024-01", "2024-03", "2024-04"]) == ("2024-02",)
+    assert ba.missing_months(["2023-11", "2024-02"]) == ("2023-12", "2024-01")
+    assert ba.missing_months(["2024-01"]) == ()
+    assert ba.missing_months([]) == ()
+    # Daily labels are not months and never generate a month gap.
+    assert ba.missing_months(["2024-01-15", "2024-01-17"]) == ()
+
+
+def test_the_matrix_separates_monthly_from_daily_rows(
+    make_client: object, store: SnapshotStore
+) -> None:
+    monthly = _target()
+    daily = ba.make_target(
+        ba.Feed.UM_KLINES, "BTCUSDT", period="2024-01-15", kind=ba.PeriodKind.DAILY
+    )
+    body = _kline_zip(monthly, [_row(DAY0_MS)])
+    daily_body = _kline_zip(daily, [_row(DAY0_MS)])
+    client = make_client(_handler({**_routes(monthly, body), **_routes(daily, daily_body)}))
+    result = ba.download_and_ingest(
+        store,
+        [client],
+        [monthly, daily],
+        adapter_commit=COMMIT,  # type: ignore[operator]
+    )
+    matrix = ba.build_matrix(result.items, {})
+    assert [(r.feed.value, r.symbol, r.kind) for r in matrix] == [
+        ("um_klines", "BTCUSDT", "daily"),
+        ("um_klines", "BTCUSDT", "monthly"),
+    ]
+
+
+def test_adaptive_concurrency_steps_up_while_nothing_fails(
+    make_client: object, store: SnapshotStore
+) -> None:
+    targets = [
+        ba.make_target(ba.Feed.UM_KLINES, "BTCUSDT", period=f"2024-0{month}") for month in (1, 2, 3)
+    ]
+    routes: dict[str, bytes] = {}
+    for target in targets:
+        routes.update(_routes(target, _kline_zip(target, [_row(DAY0_MS)])))
+    clients = [make_client(_handler(routes)) for _ in range(3)]  # type: ignore[operator]
+    progress: list[ba.ProgressReport] = []
+    result = ba.download_and_ingest(
+        store,
+        clients,
+        targets,
+        adapter_commit=COMMIT,
+        policy=ba.ConcurrencyPolicy(start=1, maximum=3, step=1, window=1),
+        progress=progress.append,
+    )
+    assert result.final_workers == 3
+    assert result.worker_transitions == ((1, 2), (2, 3))
+    assert result.retryable_errors == 0
+    assert len(result.items) == 3
+    assert [report.done for report in progress] == [1, 2, 3]
+    assert progress[-1].workers == 3
+    assert progress[-1].files_per_second > 0
+
+
+def test_adaptive_concurrency_backs_off_on_a_retryable_error(
+    make_client: object, store: SnapshotStore
+) -> None:
+    targets = [
+        ba.make_target(ba.Feed.UM_KLINES, "BTCUSDT", period=f"2024-0{month}")
+        for month in (1, 2, 3, 4)
+    ]
+    routes = {target.url: b"rate limited" for target in targets}
+    clients = [make_client(_handler(routes), max_attempts=2) for _ in range(4)]  # type: ignore[operator]
+    # Always 429: every download exhausts its bounded retry, which is the back-off signal.
+    handler = lambda request: httpx.Response(429, content=b"slow down")  # noqa: E731
+    clients = [make_client(handler, max_attempts=2) for _ in range(4)]  # type: ignore[operator]
+    result = ba.download_and_ingest(
+        store,
+        clients,
+        targets,
+        adapter_commit=COMMIT,
+        policy=ba.ConcurrencyPolicy(start=4, maximum=4, minimum=1, step=1, window=1),
+    )
+    assert result.retryable_errors == 4
+    assert result.items == ()
+    assert result.final_workers == 1
+    assert len(result.failures) == 4
+    assert all(failure.error_type == "RetryExhaustedError" for failure in result.failures)
+
+
+def test_a_bad_concurrency_policy_is_refused(store: SnapshotStore, make_client: object) -> None:
+    with pytest.raises(ValueError, match="1 <= minimum <= start <= maximum"):
+        ba.ConcurrencyPolicy(start=1, maximum=1, minimum=2)
+    client = make_client(_handler({}))  # type: ignore[operator]
+    with pytest.raises(ValueError, match="exceeds the 1 supplied client"):
+        ba.download_and_ingest(
+            store,
+            [client],
+            [],
+            adapter_commit=COMMIT,
+            policy=ba.ConcurrencyPolicy(start=2, maximum=2),
+        )
+
+
+def test_matrix_report_merges_runs_and_refuses_contradictions(
+    make_client: object, store: SnapshotStore
+) -> None:
+    target = _target()
+    body = _kline_zip(target, [_row(DAY0_MS)])
+    result = ba.download_and_ingest(
+        store,
+        [make_client(_handler(_routes(target, body)))],
+        [target],  # type: ignore[operator]
+        adapter_commit=COMMIT,
+    )
+    report = ba.build_matrix_report(
+        ba.build_matrix(result.items, {target.key: len(body)}),
+        adapter_commit=COMMIT,
+        generated_at_utc=datetime(2026, 10, 11, 12, 0, tzinfo=UTC),
+    )
+    assert report["schema"] == "pb1_source_by_instrument_v1"
+    assert report["feeds"] == {
+        "um_klines": {"rows": 1, "files": 1, "data_bytes": len(body), "row_count": 1, "symbols": 1}
+    }
+    coverage = report["coverage"]
+    assert isinstance(coverage, dict)
+    assert coverage["um_klines_symbols"] == 1
+    assert coverage["klines_without_mark"] == ["BTCUSDT"]
+    empty = ba.build_matrix_report(
+        (),
+        adapter_commit=COMMIT,
+        generated_at_utc=datetime(2026, 10, 11, 12, 0, tzinfo=UTC),
+    )
+    moment = datetime(2026, 10, 11, 12, 0, tzinfo=UTC)
+    merged = ba.merge_matrix_reports(
+        [empty, report], adapter_commit=COMMIT, generated_at_utc=moment
+    )
+    assert len(merged["instruments"]) == 1  # type: ignore[arg-type]
+    conflicting = {
+        "instruments": [{**report["instruments"][0], "files": 99}],  # type: ignore[index]
+        "failures": [],
+    }
+    with pytest.raises(ParseError, match="contradictory matrix rows"):
+        ba.merge_matrix_reports(
+            [report, conflicting], adapter_commit=COMMIT, generated_at_utc=moment
+        )
+    with pytest.raises(ParseError, match="without an instruments list"):
+        ba.merge_matrix_reports([{}], adapter_commit=COMMIT, generated_at_utc=moment)
 
 
 # --------------------------------------------------------------------------------------------
