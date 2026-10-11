@@ -676,12 +676,11 @@ def test_carry_sizing_is_the_r5_cost_reserve() -> None:
             * Fraction(1, 1000)
             == expected
         )
-    # THE ONE OUTSTANDING DIVERGENCE (single marker, controller-owned): the pb5 fixture still
-    # publishes the no-reserve reading 151/125 in its own file; the R-5 reserve reading at that
-    # fixture's own fill-bar opens is 1207/1000. Its author is re-deriving it to 1207/1000, so this
-    # marker fails loudly when the re-derived fixture lands and must then be updated (or removed).
+    # The pb5 fixture's reserved quantity AGREES with the R-5 code path (marker reconciled by the
+    # controller when the re-derived fixture landed; D119): matched 1207/1000 at its own fill-bar
+    # opens, with the cover `q·P·(1+c) ≤ 0.5E` held.
     carry = yaml.safe_load(PB5_CARRY_FIXTURE.read_text())
-    assert Fraction(str(carry["open_and_close"]["matched_qty"]["fraction"])) == Fraction(151, 125)
+    assert Fraction(str(carry["open_and_close"]["matched_qty"]["fraction"])) == Fraction(1207, 1000)
     fill_price = Fraction(str(carry["open_and_close"]["spot_fill_price"]["fraction"]))
     assert Fraction(50_000) / (1 + Fraction(1, 1000)) / fill_price // Fraction(1, 1000) == 1207
     pb5 = risk_policy.carry_capital(
