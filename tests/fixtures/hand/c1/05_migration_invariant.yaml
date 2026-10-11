@@ -1,0 +1,158 @@
+# C1 hand fixture -- the v2 -> v3 additive registry migration and its byte-identity invariant (PD47,
+# which closes D17). The fixture states PROPERTIES, not SQL: no pre-existing row may change, the new
+# objects are created empty except the allowed-transition table, and every unexpected object refuses.
+# Row digests are sha256 over the canonical JSON of each row, joined by "\n" with a trailing "\n"
+# (digest_rules in 00_inputs.yaml), rows in primary-key order.
+# Independent re-derivation: verify_oracle.py recomputes every digest from the row strings and
+# re-derives the mutated digests by applying the stated mutation.
+schema_version: 1
+fixture: c1/05_migration_invariant
+guide_refs:
+- '[G p.26] "State transitions are append-only"; "[G p.12] failed results are preserved."'
+- docs/plan_phase0c.md PD47: registry SCHEMA_VERSION 2->3; "the trial tables and transition triggers are added by an additive, logged migration of an existing v2 registry (creates empty tables/triggers only; no existing row is touched; the full expected-DDL comparison runs after migration)"; "any unexpected object still refuses with RegistryIntegrityError"
+- docs/plan_phase0c.md C1 acceptance: "the v2 to v3 migration leaves every pre-existing row byte-identical (checksum the snapshot table before/after)"
+- docs/decision_log.md D17 (closed by this WP) and D14 (the refuse-do-not-migrate precedent PD47 replaces)
+sources: [specs/search_spec.yaml registry.*, specs/wp1_design.md section 3 (the v2 tables and the append-only triggers)]
+row_digest_rule:
+  per_table: 'sha256 over "\n".join(row canonical JSON strings, primary-key order) + a trailing "\n", UTF-8, lowercase hex.'
+  registry: 'sha256 over "\n".join(the four table digests in the order source_snapshot, release, release_input, event) + a trailing "\n".'
+  derivation: '[G p.26] "State transitions are append-only" and "pointers/checksums in the database": the invariant is checked as a digest equality before and after the migration.'
+before:
+  user_version: 2
+  user_version_note: 'the live registry reports PRAGMA user_version = 2 (docs/plan_phase0c.md fact table, measured 2026-10-11); the fixture rows are synthetic and their only role is the byte-identity invariant.'
+  tables:
+  - table: source_snapshot
+    row_count: 2
+    rows:
+    - '{"byte_size":2048,"created_at_utc":"2026-10-01T00:00:00Z","row_count":128,"snapshot_id":"src_a-aaaaaaaaaaaaaaaa","source":"src_a"}'
+    - '{"byte_size":1024,"created_at_utc":"2026-10-02T00:00:00Z","row_count":64,"snapshot_id":"src_b-bbbbbbbbbbbbbbbb","source":"src_b"}'
+    bytes: 261
+    sha256: 331d282699bd5ac138de2ed1f476d23d17c9ef890b0d322f263348d445b81d0c
+    derivation: 'rows in snapshot_id order; row 1 = 130 bytes, row 2 = 129 bytes, two newlines = 2; 130 + 129 + 2 = 261 bytes; sha256 of those 261 bytes = 331d2826...81d0c.'
+  - table: release
+    row_count: 1
+    rows:
+    - '{"code_commit":"cccccccccccccccccccccccccccccccccccccccc","published_at_utc":"2026-10-03T00:00:00Z","release_id":"crypto_bar@1","table_name":"crypto_bar","version":1}'
+    bytes: 167
+    sha256: 07b59330ea2082895994e6bf8568148f1038ca85d9b85938dd57affa813a9620
+    derivation: 'one row of 166 bytes + 1 newline = 167 bytes; sha256 = 07b59330...a813a9620. code_commit is a synthetic 40-hex placeholder.'
+  - table: release_input
+    row_count: 1
+    rows:
+    - '{"release_id":"crypto_bar@1","snapshot_id":"src_a-aaaaaaaaaaaaaaaa"}'
+    bytes: 69
+    sha256: 4edd1039087b586c8a94003053e8b8621f34ab70f73b963100ea61f5e02ecc88
+    derivation: 'one row of 68 bytes + 1 newline = 69 bytes; sha256 = 4edd1039...e02ecc88.'
+  - table: event
+    row_count: 3
+    rows:
+    - '{"created_at_utc":"2026-10-01T00:00:00Z","entity_id":"src_a-aaaaaaaaaaaaaaaa","entity_type":"source_snapshot","event_id":1,"from_state":null,"to_state":"recorded"}'
+    - '{"created_at_utc":"2026-10-03T00:00:00Z","entity_id":"crypto_bar@1","entity_type":"release","event_id":2,"from_state":null,"to_state":"published"}'
+    - '{"created_at_utc":"2026-10-04T00:00:00Z","entity_id":"TR-LEGACY-1","entity_type":"trial","event_id":3,"from_state":"proposed","to_state":"queued"}'
+    bytes: 458
+    sha256: 09b1ba009a9e44b96b1e3ab5a78c5f451ca159d1236cdfd3cea31d8755379082
+    derivation: 'rows in event_id order; 163 + 146 + 146 = 455 bytes + 3 newlines = 458 bytes; sha256 = 09b1ba00...75379082. Event 3 is a pre-existing trial event (proposed -> queued, an allowed edge of 01_state_machine.yaml) and must survive the migration byte-identically.'
+    note: 'the state names of the two non-trial events (recorded, published) are synthetic labels of this fixture; the invariant does not depend on them.'
+  registry_digest: c96b20e567485368ebb483241b71f2d940ce5c12f3d1691c361aadd8df01d90c
+  registry_digest_derivation: 'sha256 over the four table digests joined by newline plus a trailing newline = c96b20e5...f01d90c.'
+after:
+  user_version: 3
+  user_version_derivation: '2 + 1 = 3 (PD47 schema_version_from: 2, schema_version_to: 3); the migration is logged and additive.'
+  tables:
+  - {table: source_snapshot, row_count: 2, sha256: 331d282699bd5ac138de2ed1f476d23d17c9ef890b0d322f263348d445b81d0c}
+  - {table: release, row_count: 1, sha256: 07b59330ea2082895994e6bf8568148f1038ca85d9b85938dd57affa813a9620}
+  - {table: release_input, row_count: 1, sha256: 4edd1039087b586c8a94003053e8b8621f34ab70f73b963100ea61f5e02ecc88}
+  - {table: event, row_count: 3, sha256: 09b1ba009a9e44b96b1e3ab5a78c5f451ca159d1236cdfd3cea31d8755379082}
+  tables_derivation: 'the invariant: each sha256 after equals the sha256 before; the row counts are unchanged; no pre-existing row is touched (PD47).'
+  registry_digest: c96b20e567485368ebb483241b71f2d940ce5c12f3d1691c361aadd8df01d90c
+  registry_digest_derivation: 'equal to before.registry_digest by the invariant: the four table digests are unchanged, so their digest is unchanged.'
+  new_objects:
+  - {object: table:hypothesis, kind: table, row_count: 0}
+  - {object: table:trial_specification, kind: table, row_count: 0}
+  - {object: table:trial_data_timing, kind: table, row_count: 0}
+  - {object: table:search_provenance, kind: table, row_count: 0}
+  - {object: table:trial_results, kind: table, row_count: 0}
+  - {object: table:governance, kind: table, row_count: 0}
+  - {object: table:trial_transition_allowed, kind: table, row_count: 12,
+     derivation: 'seeded from the allowed transition table: the 12 allowed edges of 01_state_machine.yaml allowed_edges_count; 12 = 12 (the oracle cross-checks the two files). PD47: "creates empty tables/triggers only" -- the allowed-transition table is the one table the plan explicitly seeds.'}
+  - {object: trigger:event_transition_guard, kind: trigger, trigger_basis: 'BEFORE INSERT on the event table: abort unless (from_state, to_state) is in trial_transition_allowed (01_state_machine.yaml)'}
+  - {object: trigger:event_latest_state_guard, kind: trigger, trigger_basis: 'BEFORE INSERT on the event table: abort unless from_state is the entity latest recorded state'}
+  entity_types_added: [attempt, trial, hypothesis, campaign, holdout_access]
+  entity_types_derivation: 'docs/plan_phase0c.md C1: the closed ENTITY_TYPES set grows by these five; unknown types still refuse (specs/wp1_design.md section 3.3). 5 new members.'
+  new_objects_count: 9
+  new_objects_count_derivation: 'new_objects rows = 7 tables + 2 triggers = 9. Of the 7 tables, 6 are created empty (row_count 0) and 1 is seeded with 12 rows: 6 + 1 = 7. The 5 new ENTITY_TYPES members are a closed-set change, not objects, and are counted separately.'
+  pre_existing_rows_unchanged_count: 7
+  pre_existing_row_count_derivation: 'source_snapshot 2 + release 1 + release_input 1 + event 3 = 7 rows; every one of them is byte-identical after the migration (after.tables row counts and digests).'
+  migration_log_rows: 1
+  migration_log_derivation: 'PD47 requires the migration be logged: exactly one row recording (from_version 2, to_version 3, objects created, timestamp); 1 row.'
+invariant_rows:
+- {case: pre_existing_rows_unchanged, subject: 'the four v2 tables', verdict: pass, code: null,
+   derivation: 'before.registry_digest == after.registry_digest (c96b20e5...f01d90c); no UPDATE, DELETE or INSERT touched a pre-existing row.'}
+- {case: append_only_guarantees_still_hold, subject: 'UPDATE / DELETE / REPLACE on any registry row', verdict: refused,
+   code: APPEND_ONLY_OVERWRITE_REFUSED,
+   derivation: 'the 0A triggers already block UPDATE/DELETE/REPLACE (docs/plan_phase0c.md fact table); C1 adds INSERT-time transition validation without weakening them.'}
+- {case: new_tables_are_empty, subject: 'the six new record-group tables', verdict: pass, code: null,
+   derivation: 'each row_count is 0; only trial_transition_allowed is seeded, with 12 rows.'}
+- {case: ddl_comparison_after_migration, subject: 'the expected v3 DDL', verdict: pass, code: null,
+   derivation: 'PD47: "the full expected-DDL comparison runs after migration"; the comparison covers the 7 new tables, the 2 new triggers and the unchanged v2 objects.'}
+mutations:
+# Each row states a mutation of the before-state and the expected detection. The three pinned mutated
+# digests let the oracle re-derive them from the row strings by applying the stated mutation.
+- {mutation: re_encode_a_row_with_a_different_key_order, table: source_snapshot,
+   mutated_row: '{"source":"src_a","snapshot_id":"src_a-aaaaaaaaaaaaaaaa","row_count":128,"created_at_utc":"2026-10-01T00:00:00Z","byte_size":2048}',
+   mutated_row_bytes: 130, mutated_sha256: 65fb58b26d6a5df32a8c229e6ff06c12f224a8b9d8a5b0c2fd27c93908b6abc8,
+   expected: detected, code: MIGRATION_ROW_MUTATED,
+   derivation: 'the same fields, the same length (130 bytes) and different bytes: 65fb58b2...b6abc8 != 331d2826...81d0c, so byte-identity fails even though a value-comparing check would pass. This is why the invariant is a hash of the stored bytes.'}
+- {mutation: change_one_value, table: source_snapshot,
+   mutated_row: '{"byte_size":2048,"created_at_utc":"2026-10-01T00:00:00Z","row_count":129,"snapshot_id":"src_a-aaaaaaaaaaaaaaaa","source":"src_a"}',
+   mutated_row_bytes: 130, mutated_sha256: 620ca6c3129ee77e7e63a19308a4f18022196cd9fd6b2a1188c6707ddb8d1c14,
+   expected: detected, code: MIGRATION_ROW_MUTATED,
+   derivation: 'row_count 128 -> 129 (one character); the source_snapshot digest becomes 620ca6c3...8d1c14 != 331d2826...81d0c.'}
+- {mutation: delete_a_pre_existing_row, table: source_snapshot, mutated_rows: ['{"byte_size":1024,"created_at_utc":"2026-10-02T00:00:00Z","row_count":64,"snapshot_id":"src_b-bbbbbbbbbbbbbbbb","source":"src_b"}'],
+   mutated_sha256: 591c5734a16053930f7829a210480938f24eea5da80993f3135d5aad3ed4c58e,
+   expected: detected, code: MIGRATION_ROW_DELETED,
+   derivation: 'row 1 removed: the remaining 129 bytes + 1 newline = 130 bytes; sha256 = 591c5734...ed4c58e != 331d2826...81d0c.'}
+- {mutation: unexpected_object_present, object: 'table:scratch', expected: refused, code: MIGRATION_UNEXPECTED_OBJECT,
+   derivation: 'PD47: "any unexpected object still refuses with RegistryIntegrityError"; the expected v2 DDL does not describe a scratch table, so the pre-migration audit refuses before touching anything.'}
+- {mutation: re_run_migration_at_target_version, object: 'PRAGMA user_version = 3', expected: refused,
+   code: MIGRATION_ALREADY_AT_VERSION,
+   derivation: 'the migration is defined for a v2 registry; running it on a v3 registry would either duplicate objects or be a no-op that hides drift, so it refuses (additive, logged, once).'}
+- {mutation: drop_a_new_trigger, object: 'trigger:event_transition_guard', expected: refused,
+   code: MIGRATION_DDL_MISMATCH,
+   derivation: 'PD47: the full expected-DDL comparison after migration; a missing trigger is a DDL mismatch and the registry refuses rather than running with a guard missing.'}
+- {mutation: migration_touches_a_row, subject: 'any pre-existing row', expected: refused, code: MIGRATION_ROW_MUTATED,
+   derivation: 'the migration is additive-only (PD47); a migration that writes a pre-existing row is refused and reported, never silently accepted.'}
+- {mutation: alter_a_pre_existing_table, object: 'add a column to source_snapshot', expected: refused,
+   code: MIGRATION_DDL_MISMATCH,
+   derivation: 'additive means new objects only (PD47): changing the shape of a table that already holds rows is not additive, and the expected-DDL comparison refuses it. A column added with a default would also change every row serialization, so byte-identity would fail as well.'}
+event_payload_determinism:
+  rule: >-
+    registry operations with an injected clock produce identical event payloads across two runs
+    (plan C1 acceptance; [G p.26] "Metrics are generated by deterministic code and stored with their
+    version"; docs/plan_phase0c.md section 1 item 9: nondeterminism is a defect).
+  event: {entity_type: trial, entity_id: TR-001, from_state: proposed, to_state: queued, event_id: 1}
+  injected_clock_utc: '2026-10-11T09:00:01Z'
+  payload_object: {attempt_id: ATT-001, spec_sha256: 837417f9c27f3fadab965b1427b23b047ecb68c95c5e58efe27c3c330b488e5d, trial_id: TR-001}
+  payload_canonical_json: '{"attempt_id":"ATT-001","spec_sha256":"837417f9c27f3fadab965b1427b23b047ecb68c95c5e58efe27c3c330b488e5d","trial_id":"TR-001"}'
+  payload_bytes: 125
+  payload_sha256: 0e755f136cd5e4098a0033675559fea204d724de4a30836fab04e1d8f397977f
+  row_object: {code_commit: cccccccccccccccccccccccccccccccccccccccc, created_at_utc: '2026-10-11T09:00:01Z', entity_id: TR-001, entity_type: trial, event_id: 1, from_state: proposed, payload_json: '{"attempt_id":"ATT-001","spec_sha256":"837417f9c27f3fadab965b1427b23b047ecb68c95c5e58efe27c3c330b488e5d","trial_id":"TR-001"}', to_state: queued}
+  row_bytes: 353
+  row_sha256: 6f85df1716aeeca167408f65b3097136474d5fadf33a1ed818e0f9c4d8215af5
+  rows:
+  - {run: 1, clock: '2026-10-11T09:00:01Z', row_sha256: 6f85df1716aeeca167408f65b3097136474d5fadf33a1ed818e0f9c4d8215af5, verdict: identical}
+  - {run: 2, clock: '2026-10-11T09:00:01Z', row_sha256: 6f85df1716aeeca167408f65b3097136474d5fadf33a1ed818e0f9c4d8215af5, verdict: identical}
+  - {run: 3, clock: '2026-10-11T09:00:02Z', row_sha256: 5ccd6bf6cd59cff94f1380e05bf07e1439144c2b769e55ff2c0e419cb99f72e1, verdict: differs}
+  derivation: >-
+    the payload is canonical JSON (125 bytes) of the object above; sha256 = 0e755f13...f397977f. The event
+    row is canonical JSON too (353 bytes: the payload is embedded as a JSON string, so its inner quotes are
+    escaped) and hashes to 6f85df17...8215af5. Runs 1 and 2 inject the same clock and must therefore be
+    byte-identical; run 3 injects a clock one second later and hashes to 5ccd6bf6...99f72e1, which proves
+    the check is not vacuous (a fixture whose only row were the identical pair could not tell whether the
+    clock is used at all). The oracle rebuilds the payload from payload_object and both rows from the
+    objects.
+acceptance_refs:
+- 'plan C1: "the v2 to v3 migration leaves every pre-existing row byte-identical (checksum the snapshot table before/after)" -> before/after digests and the first three mutations.'
+- 'plan C1: "registry operations with an injected clock produce identical event payloads across two runs" -> event_payload_determinism rows 1-2, with row 3 as the non-vacuous control.'
+- 'plan C1: "cannot UPDATE/DELETE/REPLACE any registry row (existing guarantees still hold)" -> invariant_rows row 2.'
+- 'PD47: additive, logged, unexpected objects refuse -> invariant_rows rows 1, 4 and mutations 4-8.'

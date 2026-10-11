@@ -1,0 +1,364 @@
+# C1 hand fixture -- the [G p.26] trial lifecycle as an explicit transition table.
+# One row per (from_state, to_state) over the closed 12-state vocabulary, hand-transcribed from the
+# [G p.26] chain; the refusal classes carry the codes listed in 00_inputs.yaml refusal_codes and in
+# SCHEMA.md section 4. Independent re-derivation: verify_oracle.py (it rebuilds the chain groups from
+# 00_inputs.yaml chain_verbatim, recomputes the allowed edge set and re-classifies all 144 rows).
+schema_version: 1
+fixture: c1/01_state_machine
+guide_refs:
+- '[G p.26] "Use proposed -> invalid/duplicate/queued -> running -> failed/completed -> screened/rejected -> frozen_for_validation -> rejected/frozen_for_holdout -> final_decision."'
+- '[G p.26] "State transitions are append-only"'
+- '[G p.26] "Do not overwrite a failed run with a successful retry. A retry links to its predecessor and declares whether inputs changed."'
+- '[G p.26] "Give every proposal an attempt_id before compilation. Give every distinct executable specification a trial_id and canonical hash."'
+- docs/plan_phase0c.md C1: "a BEFORE INSERT trigger on the transition event aborts any row whose (from_state, to_state) is not in the table or whose from_state is not the entity latest recorded state"
+sources:
+- specs/wp1_design.md section 3.4 (the 0A registry transition table this WP extends; the chain reading adopted there is adopted here)
+- docs/search_protocol.md section (e) stage table (states reached by the frozen decision function)
+chain_verbatim: 'proposed -> invalid/duplicate/queued -> running -> failed/completed -> screened/rejected -> frozen_for_validation -> rejected/frozen_for_holdout -> final_decision'
+stages:
+# The chain transcribed as written, group by group. A slash group is a set of alternatives at one stage.
+- {index: 0, states: [proposed]}
+- {index: 1, states: [invalid, duplicate, queued]}
+- {index: 2, states: [running]}
+- {index: 3, states: [failed, completed]}
+- {index: 4, states: [screened, rejected]}
+- {index: 5, states: [frozen_for_validation]}
+- {index: 6, states: [rejected, frozen_for_holdout]}
+- {index: 7, states: [final_decision]}
+stages_derivation: >-
+  Split the chain on "->": [proposed] [invalid, duplicate, queued] [running] [failed, completed]
+  [screened, rejected] [frozen_for_validation] [rejected, frozen_for_holdout] [final_decision] = 8
+  groups. Stage indices 0..7 in the written order. `rejected` is written twice (groups 4 and 6) and is
+  one state, not two.
+state_vocabulary:
+  states: [proposed, invalid, duplicate, queued, running, failed, completed, screened, rejected,
+           frozen_for_validation, frozen_for_holdout, final_decision]
+  count: 12
+  first_position: {proposed: 0, invalid: 1, duplicate: 1, queued: 1, running: 2, failed: 3, completed: 3,
+                   screened: 4, rejected: 4, frozen_for_validation: 5, frozen_for_holdout: 6, final_decision: 7}
+  all_positions: {rejected: [4, 6]}
+  derivation: >-
+    de-duplicated written order: proposed(1) + invalid/duplicate/queued(3) + running(1) +
+    failed/completed(2) + screened/rejected(2 of which rejected is a repeat) + frozen_for_validation(1) +
+    frozen_for_holdout(1) + final_decision(1) = 12 distinct states; count = 1+3+1+2+1+1+1+1 = 11 new
+    states plus `proposed` = 12. first_position is the lowest group index containing the state; for every
+    state except `rejected` the position set is a single index.
+  reference: specs/wp1_design.md section 3.4 publishes the same table and the same reading.
+terminal_states: [invalid, duplicate, failed, rejected, final_decision]
+terminal_derivation: >-
+  the adopted reading: the dead-end alternatives of the chain (invalid, duplicate, failed, rejected) are
+  terminal, and final_decision is the last stage. 5 terminal states; 12 - 5 = 7 states have an outgoing
+  allowed edge (proposed, queued, running, completed, screened, frozen_for_validation, frozen_for_holdout).
+reading:
+  adopted: >-
+    Each "X/Y" group lists the alternative states reachable at that stage; the arrow to the next stage
+    continues from the alternative that proceeds (queued -> running, completed -> screened/rejected,
+    screened -> frozen_for_validation, frozen_for_holdout -> final_decision). Dead ends do not proceed.
+  basis: >-
+    [G p.26] says "Exact duplicates can reuse a cached evaluation" (a duplicate never runs) and "Do not
+    overwrite a failed run with a successful retry" (a failed run never becomes completed); read as an
+    unconditional mesh, "invalid/duplicate/queued -> running" would let an invalid trial run and
+    "failed/completed -> screened/rejected" would let a failed run be screened. specs/wp1_design.md
+    section 3.4 records the same rejection of the literal reading.
+  literal_alternative: >-
+    if the chain is read as an unconditional group-to-group mesh, 18 edges are allowed instead of 12
+    (18 = 12 adopted + the 6 extra edges listed below). The six extra edges are exactly the pairs that
+    connect adjacent groups but start or end at a dead end of the group: invalid->running,
+    duplicate->running, failed->screened, failed->rejected, rejected->frozen_for_validation and
+    rejected->final_decision. Each of the six becomes allowed under the mesh reading and is refused here;
+    SCHEMA.md section 6 item 1 records the escalation.
+  literal_alternative_extra_edges:
+  - {from_state: invalid, to_state: running}
+  - {from_state: duplicate, to_state: running}
+  - {from_state: failed, to_state: screened}
+  - {from_state: failed, to_state: rejected}
+  - {from_state: rejected, to_state: frozen_for_validation}
+  - {from_state: rejected, to_state: final_decision}
+  literal_alternative_derivation: >-
+    mesh edges counted group pair by group pair: 3 (0->1) + 3 (1->2) + 2 (2->3) + 4 (3->4) + 2 (4->5) +
+    2 (5->6) + 2 (6->7) = 18; 18 - 12 adopted = 6 extra edges.
+initial_transition:
+  from_state: null
+  to_state: proposed
+  verdict: allowed
+  code: null
+  basis: 'specs/wp1_design.md section 3.3 (from_state NULL for the first event) and section 3.4 (initial state proposed); [G p.26] "Give every proposal an attempt_id before compilation".'
+terminal_successor_count:
+  states_with_outgoing_edges: 7
+  terminal_states: 5
+  total_states: 12
+  derivation: '7 + 5 = 12; every allowed edge starts at one of the 7 non-terminal states.'
+allowed_edges:
+# The adopted reading, edge by edge: 12 rows. basis = the group pair of the chain.
+- {from_state: proposed, to_state: invalid, basis: 'group 0 -> group 1'}
+- {from_state: proposed, to_state: duplicate, basis: 'group 0 -> group 1'}
+- {from_state: proposed, to_state: queued, basis: 'group 0 -> group 1 (the alternative that proceeds)'}
+- {from_state: queued, to_state: running, basis: 'group 1 -> group 2 (only from queued; invalid and duplicate are dead ends)'}
+- {from_state: running, to_state: failed, basis: 'group 2 -> group 3'}
+- {from_state: running, to_state: completed, basis: 'group 2 -> group 3'}
+- {from_state: completed, to_state: screened, basis: 'group 3 -> group 4 (only from completed)'}
+- {from_state: completed, to_state: rejected, basis: 'group 3 -> group 4 (only from completed)'}
+- {from_state: screened, to_state: frozen_for_validation, basis: 'group 4 -> group 5 (only from screened)'}
+- {from_state: frozen_for_validation, to_state: rejected, basis: 'group 5 -> group 6'}
+- {from_state: frozen_for_validation, to_state: frozen_for_holdout, basis: 'group 5 -> group 6'}
+- {from_state: frozen_for_holdout, to_state: final_decision, basis: 'group 6 -> group 7 (only from frozen_for_holdout)'}
+allowed_edges_count: 12
+allowed_edges_derivation: >-
+  count by source: proposed 3 (invalid, duplicate, queued) + queued 1 (running) + running 2 (failed,
+  completed) + completed 2 (screened, rejected) + screened 1 (frozen_for_validation) +
+  frozen_for_validation 2 (rejected, frozen_for_holdout) + frozen_for_holdout 1 (final_decision) =
+  3+1+2+2+1+2+1 = 12.
+refusal_classes:
+- class: self_transition
+  code: TRANSITION_SELF_REFUSED
+  rule: 'from_state == to_state'
+  count: 12
+  derivation: 'one per state: 12 states x 1 = 12.'
+- class: same_group
+  code: TRANSITION_SAME_GROUP_REFUSED
+  rule: 'from_state != to_state and the two states share a slash group of the chain'
+  count: 12
+  derivation: >-
+    ordered pairs inside a group = n x (n-1) per group: group 1 (invalid, duplicate, queued) 3 x 2 = 6;
+    group 3 (failed, completed) 2 x 1 = 2; group 4 (screened, rejected) 2 x 1 = 2; group 6 (rejected,
+    frozen_for_holdout) 2 x 1 = 2. 6+2+2+2 = 12.
+- class: backward
+  code: TRANSITION_BACKWARD_REFUSED
+  rule: 'not allowed, not self, not same group, and first_position(to_state) < first_position(from_state)'
+  count: 59
+  derivation: 'counted from the enumerated matrix below by the rule (the oracle recounts it from the rule); see totals.'
+- class: skips_prerequisite
+  code: TRANSITION_SKIPS_PREREQUISITE
+  rule: 'not allowed, not self, not same group, and first_position(to_state) > first_position(from_state)'
+  count: 49
+  derivation: 'counted from the enumerated matrix below by the rule; 12 + 12 + 59 + 49 = 132 refused rows.'
+totals:
+  pairs: 144
+  allowed: 12
+  refused: 132
+  derivation: '12 states x 12 states = 144 ordered pairs; 144 - 12 allowed = 132 refused; 132 = 12 self + 12 same_group + 49 skips_prerequisite + 59 backward.'
+matrix_reading: >-
+  Rows are enumerated in the state_vocabulary order, (from_state, to_state) lexicographic by that order,
+  144 rows. A refused row carries class = the class name above; its expected code is refusal_classes[class].code
+  (00_inputs.yaml refusal_codes). An allowed row carries class: null and code null. The oracle recomputes
+  class(from_state, to_state) from the rules and requires every row to match, and requires the 12 allowed
+  rows to be exactly allowed_edges.
+transition_matrix:
+# from_state, to_state, verdict, class -- 144 rows, one per ordered pair.
+- {from_state: proposed, to_state: proposed, verdict: refused, class: self_transition}
+- {from_state: proposed, to_state: invalid, verdict: allowed, class: null}
+- {from_state: proposed, to_state: duplicate, verdict: allowed, class: null}
+- {from_state: proposed, to_state: queued, verdict: allowed, class: null}
+- {from_state: proposed, to_state: running, verdict: refused, class: skips_prerequisite}
+- {from_state: proposed, to_state: failed, verdict: refused, class: skips_prerequisite}
+- {from_state: proposed, to_state: completed, verdict: refused, class: skips_prerequisite}
+- {from_state: proposed, to_state: screened, verdict: refused, class: skips_prerequisite}
+- {from_state: proposed, to_state: rejected, verdict: refused, class: skips_prerequisite}
+- {from_state: proposed, to_state: frozen_for_validation, verdict: refused, class: skips_prerequisite}
+- {from_state: proposed, to_state: frozen_for_holdout, verdict: refused, class: skips_prerequisite}
+- {from_state: proposed, to_state: final_decision, verdict: refused, class: skips_prerequisite}
+- {from_state: invalid, to_state: proposed, verdict: refused, class: backward}
+- {from_state: invalid, to_state: invalid, verdict: refused, class: self_transition}
+- {from_state: invalid, to_state: duplicate, verdict: refused, class: same_group}
+- {from_state: invalid, to_state: queued, verdict: refused, class: same_group}
+- {from_state: invalid, to_state: running, verdict: refused, class: skips_prerequisite}
+- {from_state: invalid, to_state: failed, verdict: refused, class: skips_prerequisite}
+- {from_state: invalid, to_state: completed, verdict: refused, class: skips_prerequisite}
+- {from_state: invalid, to_state: screened, verdict: refused, class: skips_prerequisite}
+- {from_state: invalid, to_state: rejected, verdict: refused, class: skips_prerequisite}
+- {from_state: invalid, to_state: frozen_for_validation, verdict: refused, class: skips_prerequisite}
+- {from_state: invalid, to_state: frozen_for_holdout, verdict: refused, class: skips_prerequisite}
+- {from_state: invalid, to_state: final_decision, verdict: refused, class: skips_prerequisite}
+- {from_state: duplicate, to_state: proposed, verdict: refused, class: backward}
+- {from_state: duplicate, to_state: invalid, verdict: refused, class: same_group}
+- {from_state: duplicate, to_state: duplicate, verdict: refused, class: self_transition}
+- {from_state: duplicate, to_state: queued, verdict: refused, class: same_group}
+- {from_state: duplicate, to_state: running, verdict: refused, class: skips_prerequisite}
+- {from_state: duplicate, to_state: failed, verdict: refused, class: skips_prerequisite}
+- {from_state: duplicate, to_state: completed, verdict: refused, class: skips_prerequisite}
+- {from_state: duplicate, to_state: screened, verdict: refused, class: skips_prerequisite}
+- {from_state: duplicate, to_state: rejected, verdict: refused, class: skips_prerequisite}
+- {from_state: duplicate, to_state: frozen_for_validation, verdict: refused, class: skips_prerequisite}
+- {from_state: duplicate, to_state: frozen_for_holdout, verdict: refused, class: skips_prerequisite}
+- {from_state: duplicate, to_state: final_decision, verdict: refused, class: skips_prerequisite}
+- {from_state: queued, to_state: proposed, verdict: refused, class: backward}
+- {from_state: queued, to_state: invalid, verdict: refused, class: same_group}
+- {from_state: queued, to_state: duplicate, verdict: refused, class: same_group}
+- {from_state: queued, to_state: queued, verdict: refused, class: self_transition}
+- {from_state: queued, to_state: running, verdict: allowed, class: null}
+- {from_state: queued, to_state: failed, verdict: refused, class: skips_prerequisite}
+- {from_state: queued, to_state: completed, verdict: refused, class: skips_prerequisite}
+- {from_state: queued, to_state: screened, verdict: refused, class: skips_prerequisite}
+- {from_state: queued, to_state: rejected, verdict: refused, class: skips_prerequisite}
+- {from_state: queued, to_state: frozen_for_validation, verdict: refused, class: skips_prerequisite}
+- {from_state: queued, to_state: frozen_for_holdout, verdict: refused, class: skips_prerequisite}
+- {from_state: queued, to_state: final_decision, verdict: refused, class: skips_prerequisite}
+- {from_state: running, to_state: proposed, verdict: refused, class: backward}
+- {from_state: running, to_state: invalid, verdict: refused, class: backward}
+- {from_state: running, to_state: duplicate, verdict: refused, class: backward}
+- {from_state: running, to_state: queued, verdict: refused, class: backward}
+- {from_state: running, to_state: running, verdict: refused, class: self_transition}
+- {from_state: running, to_state: failed, verdict: allowed, class: null}
+- {from_state: running, to_state: completed, verdict: allowed, class: null}
+- {from_state: running, to_state: screened, verdict: refused, class: skips_prerequisite}
+- {from_state: running, to_state: rejected, verdict: refused, class: skips_prerequisite}
+- {from_state: running, to_state: frozen_for_validation, verdict: refused, class: skips_prerequisite}
+- {from_state: running, to_state: frozen_for_holdout, verdict: refused, class: skips_prerequisite}
+- {from_state: running, to_state: final_decision, verdict: refused, class: skips_prerequisite}
+- {from_state: failed, to_state: proposed, verdict: refused, class: backward}
+- {from_state: failed, to_state: invalid, verdict: refused, class: backward}
+- {from_state: failed, to_state: duplicate, verdict: refused, class: backward}
+- {from_state: failed, to_state: queued, verdict: refused, class: backward}
+- {from_state: failed, to_state: running, verdict: refused, class: backward}
+- {from_state: failed, to_state: failed, verdict: refused, class: self_transition}
+- {from_state: failed, to_state: completed, verdict: refused, class: same_group}
+- {from_state: failed, to_state: screened, verdict: refused, class: skips_prerequisite}
+- {from_state: failed, to_state: rejected, verdict: refused, class: skips_prerequisite}
+- {from_state: failed, to_state: frozen_for_validation, verdict: refused, class: skips_prerequisite}
+- {from_state: failed, to_state: frozen_for_holdout, verdict: refused, class: skips_prerequisite}
+- {from_state: failed, to_state: final_decision, verdict: refused, class: skips_prerequisite}
+- {from_state: completed, to_state: proposed, verdict: refused, class: backward}
+- {from_state: completed, to_state: invalid, verdict: refused, class: backward}
+- {from_state: completed, to_state: duplicate, verdict: refused, class: backward}
+- {from_state: completed, to_state: queued, verdict: refused, class: backward}
+- {from_state: completed, to_state: running, verdict: refused, class: backward}
+- {from_state: completed, to_state: failed, verdict: refused, class: same_group}
+- {from_state: completed, to_state: completed, verdict: refused, class: self_transition}
+- {from_state: completed, to_state: screened, verdict: allowed, class: null}
+- {from_state: completed, to_state: rejected, verdict: allowed, class: null}
+- {from_state: completed, to_state: frozen_for_validation, verdict: refused, class: skips_prerequisite}
+- {from_state: completed, to_state: frozen_for_holdout, verdict: refused, class: skips_prerequisite}
+- {from_state: completed, to_state: final_decision, verdict: refused, class: skips_prerequisite}
+- {from_state: screened, to_state: proposed, verdict: refused, class: backward}
+- {from_state: screened, to_state: invalid, verdict: refused, class: backward}
+- {from_state: screened, to_state: duplicate, verdict: refused, class: backward}
+- {from_state: screened, to_state: queued, verdict: refused, class: backward}
+- {from_state: screened, to_state: running, verdict: refused, class: backward}
+- {from_state: screened, to_state: failed, verdict: refused, class: backward}
+- {from_state: screened, to_state: completed, verdict: refused, class: backward}
+- {from_state: screened, to_state: screened, verdict: refused, class: self_transition}
+- {from_state: screened, to_state: rejected, verdict: refused, class: same_group}
+- {from_state: screened, to_state: frozen_for_validation, verdict: allowed, class: null}
+- {from_state: screened, to_state: frozen_for_holdout, verdict: refused, class: skips_prerequisite}
+- {from_state: screened, to_state: final_decision, verdict: refused, class: skips_prerequisite}
+- {from_state: rejected, to_state: proposed, verdict: refused, class: backward}
+- {from_state: rejected, to_state: invalid, verdict: refused, class: backward}
+- {from_state: rejected, to_state: duplicate, verdict: refused, class: backward}
+- {from_state: rejected, to_state: queued, verdict: refused, class: backward}
+- {from_state: rejected, to_state: running, verdict: refused, class: backward}
+- {from_state: rejected, to_state: failed, verdict: refused, class: backward}
+- {from_state: rejected, to_state: completed, verdict: refused, class: backward}
+- {from_state: rejected, to_state: screened, verdict: refused, class: same_group}
+- {from_state: rejected, to_state: rejected, verdict: refused, class: self_transition}
+- {from_state: rejected, to_state: frozen_for_validation, verdict: refused, class: skips_prerequisite}
+- {from_state: rejected, to_state: frozen_for_holdout, verdict: refused, class: same_group}
+- {from_state: rejected, to_state: final_decision, verdict: refused, class: skips_prerequisite}
+- {from_state: frozen_for_validation, to_state: proposed, verdict: refused, class: backward}
+- {from_state: frozen_for_validation, to_state: invalid, verdict: refused, class: backward}
+- {from_state: frozen_for_validation, to_state: duplicate, verdict: refused, class: backward}
+- {from_state: frozen_for_validation, to_state: queued, verdict: refused, class: backward}
+- {from_state: frozen_for_validation, to_state: running, verdict: refused, class: backward}
+- {from_state: frozen_for_validation, to_state: failed, verdict: refused, class: backward}
+- {from_state: frozen_for_validation, to_state: completed, verdict: refused, class: backward}
+- {from_state: frozen_for_validation, to_state: screened, verdict: refused, class: backward}
+- {from_state: frozen_for_validation, to_state: rejected, verdict: allowed, class: null}
+- {from_state: frozen_for_validation, to_state: frozen_for_validation, verdict: refused, class: self_transition}
+- {from_state: frozen_for_validation, to_state: frozen_for_holdout, verdict: allowed, class: null}
+- {from_state: frozen_for_validation, to_state: final_decision, verdict: refused, class: skips_prerequisite}
+- {from_state: frozen_for_holdout, to_state: proposed, verdict: refused, class: backward}
+- {from_state: frozen_for_holdout, to_state: invalid, verdict: refused, class: backward}
+- {from_state: frozen_for_holdout, to_state: duplicate, verdict: refused, class: backward}
+- {from_state: frozen_for_holdout, to_state: queued, verdict: refused, class: backward}
+- {from_state: frozen_for_holdout, to_state: running, verdict: refused, class: backward}
+- {from_state: frozen_for_holdout, to_state: failed, verdict: refused, class: backward}
+- {from_state: frozen_for_holdout, to_state: completed, verdict: refused, class: backward}
+- {from_state: frozen_for_holdout, to_state: screened, verdict: refused, class: backward}
+- {from_state: frozen_for_holdout, to_state: rejected, verdict: refused, class: same_group}
+- {from_state: frozen_for_holdout, to_state: frozen_for_validation, verdict: refused, class: backward}
+- {from_state: frozen_for_holdout, to_state: frozen_for_holdout, verdict: refused, class: self_transition}
+- {from_state: frozen_for_holdout, to_state: final_decision, verdict: allowed, class: null}
+- {from_state: final_decision, to_state: proposed, verdict: refused, class: backward}
+- {from_state: final_decision, to_state: invalid, verdict: refused, class: backward}
+- {from_state: final_decision, to_state: duplicate, verdict: refused, class: backward}
+- {from_state: final_decision, to_state: queued, verdict: refused, class: backward}
+- {from_state: final_decision, to_state: running, verdict: refused, class: backward}
+- {from_state: final_decision, to_state: failed, verdict: refused, class: backward}
+- {from_state: final_decision, to_state: completed, verdict: refused, class: backward}
+- {from_state: final_decision, to_state: screened, verdict: refused, class: backward}
+- {from_state: final_decision, to_state: rejected, verdict: refused, class: backward}
+- {from_state: final_decision, to_state: frozen_for_validation, verdict: refused, class: backward}
+- {from_state: final_decision, to_state: frozen_for_holdout, verdict: refused, class: backward}
+- {from_state: final_decision, to_state: final_decision, verdict: refused, class: self_transition}
+unknown_state_probes:
+# The vocabulary is a closed set of exact strings; anything else refuses (specs/wp1_design.md section 3.3:
+# entity_type "from the closed set ... anything else is a ValueError"; plan C1: "unknown types still refuse").
+- {from_state: proposed, to_state: promoted, verdict: refused, code: STATE_UNKNOWN, derivation: 'promoted is not one of the 12 [G p.26] states; the 12-state vocabulary is closed.'}
+- {from_state: proposed, to_state: archived, verdict: refused, code: STATE_UNKNOWN, derivation: 'archived is not one of the 12 [G p.26] states.'}
+- {from_state: compiled, to_state: running, verdict: refused, code: STATE_UNKNOWN, derivation: 'compiled is not one of the 12 [G p.26] states.'}
+- {from_state: proposed, to_state: 'Proposed', verdict: refused, code: STATE_UNKNOWN, derivation: 'the vocabulary is matched as exact case-sensitive strings; Proposed != proposed.'}
+- {from_state: '', to_state: proposed, verdict: refused, code: STATE_UNKNOWN, derivation: 'the empty string is not a state; a first event carries from_state null, not the empty string.'}
+- {from_state: proposed, to_state: null, verdict: refused, code: STATE_UNKNOWN, derivation: 'to_state null is not a state; null from_state is reserved for the entity first event (from_state null -> proposed).'}
+- {from_state: null, to_state: queued, verdict: refused, code: TRANSITION_INITIAL_INVALID, derivation: 'from_state null means the entity has no prior event, so the only admissible to_state is the initial state proposed.'}
+- {from_state: null, to_state: running, verdict: refused, code: TRANSITION_INITIAL_INVALID, derivation: 'same rule as the previous row: an entity cannot start in running.'}
+retry_rules:
+  guide_verbatim: 'Do not overwrite a failed run with a successful retry. A retry links to its predecessor and declares whether inputs changed.'
+  fields: [retry_of, predecessor_attempt_id, predecessor_state, inputs_changed, canonical_hash_compared]
+  rows:
+  - case: retry_without_predecessor
+    expected: refused
+    code: RETRY_NO_PREDECESSOR
+    derivation: '[G p.26] "A retry links to its predecessor": a retry event with retry_of null carries no link and is refused.'
+  - case: retry_of_failed_predecessor_inputs_unchanged
+    expected: allowed
+    code: null
+    state_sequence: 'attempt_1: proposed -> queued -> running -> failed; attempt_2: proposed -> queued -> running -> completed'
+    derivation: >-
+      the predecessor ATT-x is in failed; the retry declares inputs_changed false and its canonical hash
+      equals the predecessor hash, so the declaration is consistent. The failed event stays in the log
+      (append-only) and the retry is a NEW attempt row ([G p.26] "Do not overwrite a failed run with a
+      successful retry").
+  - case: retry_of_failed_predecessor_inputs_changed
+    expected: allowed
+    code: null
+    state_sequence: 'attempt_1: ... -> failed; attempt_2 (specification changed): proposed -> queued -> running -> completed'
+    derivation: >-
+      inputs_changed true with a canonical hash that differs from the predecessor hash: consistent, and
+      the changed specification renders the trial traceable ([G p.26] "A parameter change ... must be
+      traceable"). This is the shape of 04_counts_and_budget.yaml ATT-006.
+  - case: retry_declares_inputs_unchanged_but_hash_changed
+    expected: refused
+    code: RETRY_INPUTS_CLAIM_CONTRADICTED
+    derivation: 'inputs_changed false while canonical_hash(retry) != canonical_hash(predecessor): the declaration contradicts the recorded hashes.'
+  - case: retry_declares_inputs_changed_but_hash_identical
+    expected: refused
+    code: RETRY_INPUTS_CLAIM_CONTRADICTED
+    derivation: 'inputs_changed true while the canonical hashes are identical: also a contradiction (reading; SCHEMA.md section 6 item 3).'
+  - case: retry_overwrites_the_predecessor_event
+    expected: refused
+    code: APPEND_ONLY_OVERWRITE_REFUSED
+    derivation: '[G p.26] "State transitions are append-only"; [G p.12] failed results are preserved. The retry appends a new event, it does not UPDATE or DELETE the failed one.'
+  - case: retry_of_a_predecessor_not_in_failed
+    expected: refused
+    code: RETRY_PREDECESSOR_NOT_FAILED
+    derivation: 'reading: the retry mechanism is the [G p.26] answer to "Do not overwrite a failed run", so a predecessor in completed/screened/... has no retry; reopening a family is a new campaign with inherited selection history ([G p.28]). SCHEMA.md section 6 item 2.'
+  - case: retry_of_a_retry
+    expected: refused
+    code: RETRY_PREDECESSOR_NOT_FAILED
+    derivation: 'a retry whose predecessor is itself a retry that reached completed is refused by the same rule; the second retry must link to the failed attempt (the predecessor chain is walked to a failed predecessor) or be refused.'
+append_only_rows:
+- case: update_a_recorded_transition
+  expected: refused
+  code: APPEND_ONLY_OVERWRITE_REFUSED
+  derivation: 'the 0A registry already blocks UPDATE/DELETE/REPLACE by trigger (docs/plan_phase0c.md fact table); the C1 triggers add INSERT-time transition validation without weakening that.'
+- case: transition_whose_from_state_is_not_the_latest_recorded_state
+  expected: refused
+  code: TRANSITION_NOT_FROM_LATEST
+  derivation: >-
+    docs/plan_phase0c.md C1: the BEFORE INSERT trigger "aborts any row whose (from_state, to_state) is not
+    in the table or whose from_state is not the entity latest recorded state"; [G p.26] "State transitions
+    are append-only". Example: the entity is in screened and a row claims from_state proposed.
+  note: TRANSITION_NOT_FROM_LATEST is a builder-visible code listed in SCHEMA.md; it is not a member of the 144-pair matrix (the pair may be allowed while the ordering is not).
+acceptance_refs:
+- 'plan C1: "A raw SQL connection cannot insert an invalid transition (trigger test)" -> the 132 refused rows of transition_matrix plus unknown_state_probes.'
+- 'plan C1: "cannot UPDATE/DELETE/REPLACE any registry row (existing guarantees still hold)" -> append_only_rows.'
+- 'plan C1: "A retry event without a predecessor, or claiming unchanged inputs when the specification hash changed, is refused." -> retry_rules rows 1, 4, 5.'
