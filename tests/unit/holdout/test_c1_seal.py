@@ -33,6 +33,7 @@ from aiquant.holdout.seal import (
     build_receipt_manifest,
     feature_cache_builder,
     holdout_access_status,
+    module_repository_root,
     plot_cache_writer,
     proposer_holdout_performance,
     receipt_timestamp,
@@ -128,20 +129,14 @@ def test_per_store_region_negatives(
     assert row["expected"] == "refused"
     assert row["code"] == "REGION_OUT_OF_SCOPE"
     calendar = _calendar(load_search_spec())
+    evaluator = AccessContext.for_evaluator(calendar, declared_region=Region.DISCOVERY)
     with pytest.raises(SealedAccessError) as exc:
-        require_in_region(
-            store=store,
-            day_iso=row["requested_date"],
-            declared_region=Region.DISCOVERY,
-            calendar=calendar,
-        )
+        require_in_region(evaluator, store=store, day_iso=row["requested_date"])
     assert exc.value.code is RefusalCode.REGION_OUT_OF_SCOPE
-    # The same row is readable when the region is declared correctly.
+    # The same row is readable when the region is declared correctly, and the role that may
+    # declare holdout is the final reviewer only ([G p.26] role limits).
     allowed = require_in_region(
-        store=store,
-        day_iso=row["requested_date"],
-        declared_region=Region.HOLDOUT,
-        calendar=calendar,
+        AccessContext.for_final_reviewer(calendar), store=store, day_iso=row["requested_date"]
     )
     assert allowed.region is Region.HOLDOUT
     assert allowed.store is store
@@ -150,14 +145,10 @@ def test_per_store_region_negatives(
 def test_report_outputs_and_the_sealed_store_are_region_scoped_too() -> None:
     """The plan's store list includes the report outputs and the sealed-results store."""
     calendar = _calendar(load_search_spec())
+    evaluator = AccessContext.for_evaluator(calendar, declared_region=Region.DISCOVERY)
     for store in (Store.REPORT_OUTPUTS, Store.SEALED_RESULTS_STORE):
         with pytest.raises(SealedAccessError) as exc:
-            require_in_region(
-                store=store,
-                day_iso="2025-04-01",
-                declared_region=Region.DISCOVERY,
-                calendar=calendar,
-            )
+            require_in_region(evaluator, store=store, day_iso="2025-04-01")
         assert exc.value.code is RefusalCode.REGION_OUT_OF_SCOPE
 
 
@@ -226,6 +217,108 @@ def test_notebooks_and_ad_hoc_queries_are_the_same_gate(tmp_path: Path) -> None:
     assert dict.fromkeys(["hidden_screenshots", "notebooks", "cached_plots", "ad_hoc_queries"])
 
 
+# -- the role governs the reach (finding 1) -------------------------------------------------------
+
+
+def test_role_governs_the_context_not_the_declared_string(tmp_path: Path) -> None:
+    """Reviewer probe (finding 1): all three roles, the sealed path and holdout rows, both ways.
+
+    Refused direction, exactly the probe's: a PROPOSER-role context that declares ``holdout`` used
+    to reach holdout rows and the sealed path with no receipt, freeze or use. The pair is now
+    outside the `[G p.26]` role limits and refuses — at the constructor and, if one is forged, at
+    every gate. Allowed direction: the proposer and the evaluator read their own declared data; the
+    final reviewer's holdout context reaches the sealed path (its receipt/freeze gates and the
+    one-use counter live in ``SealedReader.expose``).
+    """
+    calendar = _calendar(load_search_spec())
+    sealed_root = tmp_path / "sealed-root"
+    target = sealed_root / "synthetic" / "CAMP-C1EX" / "daily_net_returns.csv"
+    holdout_day = "2025-04-01"  # the first day of the [G p.21] holdout window
+    discovery_day = "2023-06-01"
+
+    # Refused: no role outside the limits can hold a holdout context, whatever it declares.
+    for role in (AccessRole.PROPOSER, AccessRole.EVALUATOR):
+        with pytest.raises(SealedAccessError) as exc:
+            AccessContext(role=role, declared_region=Region.HOLDOUT, calendar=calendar)
+        assert exc.value.code is RefusalCode.REGION_OUT_OF_SCOPE
+    with pytest.raises(SealedAccessError) as exc:
+        AccessContext.for_evaluator(calendar, declared_region=Region.HOLDOUT)
+    assert exc.value.code is RefusalCode.REGION_OUT_OF_SCOPE
+    with pytest.raises(SealedAccessError) as exc:  # the reviewer may not declare discovery either
+        AccessContext(
+            role=AccessRole.FINAL_REVIEWER, declared_region=Region.DISCOVERY, calendar=calendar
+        )
+    assert exc.value.code is RefusalCode.REGION_OUT_OF_SCOPE
+
+    # Refused: the sealed path and holdout rows are closed to the non-reviewer contexts.
+    for context in (
+        AccessContext.for_proposer(calendar),
+        AccessContext.for_evaluator(calendar, declared_region=Region.DISCOVERY),
+    ):
+        with pytest.raises(SealedAccessError) as exc:
+            search_query(context, target, sealed_root=sealed_root)
+        assert exc.value.code is RefusalCode.SEALED_READ_REFUSED_SEARCH_QUERY
+        with pytest.raises(SealedAccessError) as exc:
+            report_generator(context, target, sealed_root=sealed_root)
+        assert exc.value.code is RefusalCode.SEALED_READ_REFUSED_REPORT_GENERATOR
+        with pytest.raises(SealedAccessError) as exc:
+            feature_cache_builder(
+                context, target, input_dates=(holdout_day,), sealed_root=sealed_root
+            )
+        assert exc.value.code is RefusalCode.SEALED_READ_REFUSED_CACHE
+        with pytest.raises(SealedAccessError) as exc:
+            plot_cache_writer(context, target, input_dates=(holdout_day,), sealed_root=sealed_root)
+        assert exc.value.code is RefusalCode.SEALED_READ_REFUSED_CACHE
+        with pytest.raises(SealedAccessError) as exc:
+            require_in_region(context, store=Store.DERIVED_DAILY_BARS, day_iso=holdout_day)
+        assert exc.value.code is RefusalCode.REGION_OUT_OF_SCOPE
+        # Allowed: the same context still reads its own region.
+        allowed = require_in_region(context, store=Store.DERIVED_DAILY_BARS, day_iso=discovery_day)
+        assert allowed.region is Region.DISCOVERY
+
+    # Allowed: the evaluator's validation scope reads validation rows.
+    validation = AccessContext.for_evaluator(calendar, declared_region=Region.VALIDATION)
+    assert (
+        require_in_region(validation, store=Store.NORMALIZED_BARS, day_iso="2024-06-03").region
+        is Region.VALIDATION
+    )
+
+    # Allowed: the final reviewer's holdout context reaches holdout rows and the sealed path.
+    reviewer = AccessContext.for_final_reviewer(calendar)
+    assert (
+        require_in_region(reviewer, store=Store.DERIVED_DAILY_BARS, day_iso=holdout_day).region
+        is Region.HOLDOUT
+    )
+    assert search_query(reviewer, target, sealed_root=sealed_root) == target
+    assert report_generator(reviewer, target, sealed_root=sealed_root) == target
+    # Refused: the reviewer's holdout scope does not reach the discovery region either.
+    with pytest.raises(SealedAccessError) as exc:
+        require_in_region(reviewer, store=Store.DERIVED_DAILY_BARS, day_iso=discovery_day)
+    assert exc.value.code is RefusalCode.REGION_OUT_OF_SCOPE
+
+
+def test_a_forged_context_still_refuses_out_of_role_pairs(tmp_path: Path) -> None:
+    """The gates re-check the pair, so ``REGARDLESS of the declared string`` is structural.
+
+    A frozen dataclass is immutable through normal assignment; ``object.__setattr__`` is the one
+    way to forge a pair the constructors refuse, and even that pair must not reach a read.
+    """
+    calendar = _calendar(load_search_spec())
+    sealed_root = tmp_path / "sealed-root"
+    target = sealed_root / "synthetic" / "CAMP-C1EX" / "daily_net_returns.csv"
+    forged = AccessContext.for_proposer(calendar)
+    object.__setattr__(forged, "declared_region", Region.HOLDOUT)
+    with pytest.raises(SealedAccessError) as exc:
+        search_query(forged, target, sealed_root=sealed_root)
+    assert exc.value.code is RefusalCode.REGION_OUT_OF_SCOPE
+    with pytest.raises(SealedAccessError) as exc:
+        require_in_region(forged, store=Store.DERIVED_DAILY_BARS, day_iso="2025-04-01")
+    assert exc.value.code is RefusalCode.REGION_OUT_OF_SCOPE
+    with pytest.raises(SealedAccessError) as exc:
+        feature_cache_builder(forged, target, input_dates=("2025-04-01",), sealed_root=sealed_root)
+    assert exc.value.code is RefusalCode.REGION_OUT_OF_SCOPE
+
+
 # -- the sealed-results root ----------------------------------------------------------------------
 
 
@@ -238,6 +331,32 @@ def test_the_sealed_root_lives_outside_a_repository_tree(tmp_path: Path) -> None
     assert sealed_root_is_outside_repo(tmp_path / "outside", repo)
     assert str(SEALED_RESULTS_DIR_NAME) in str(SEALED_RESULTS_ROOT)
     assert SEALED_RESULTS_ROOT.name == "sealed-results"
+
+
+def test_a_reader_refuses_a_root_inside_the_repository_without_being_told(tmp_path: Path) -> None:
+    """Reviewer probe (finding 4): the guard is unconditional, not opt-in.
+
+    The probe built a ``SealedReader`` with a root inside the repository working tree and no
+    ``repo_root`` argument, and it was accepted. The working tree that holds the seal module is now
+    always checked, so the boundary cannot be configured away by omitting the argument.
+    """
+    repo = module_repository_root()
+    assert repo is not None, "this checkout holds the seal module, so its working tree is known"
+    assert (repo / "src" / "aiquant" / "holdout" / "seal.py").is_file()
+    inside = repo / "sealed-results"
+    assert not sealed_root_is_outside_repo(inside, repo)
+    registry = Registry(tmp_path / "r.sqlite3", clock=lambda: CLOCK)
+    try:
+        with pytest.raises(SealedAccessError, match="inside the repository working tree"):
+            SealedReader(
+                root=inside,
+                calendar=_calendar(load_search_spec()),
+                receipts=RegistryReceiptStore(registry),
+                frozen=(),
+                spec=load_search_spec(),
+            )
+    finally:
+        registry.close()
 
 
 def test_a_reader_refuses_a_root_inside_the_repository(tmp_path: Path) -> None:
@@ -460,10 +579,9 @@ def test_role_visibility_rows(c1: dict[str, dict[str, Any]], tmp_path: Path) -> 
         # The evaluator reads declared data: a declared read needs no receipt.
         assert rows[("evaluator", "declared_data_read", "any")]["expected"] == "allowed"
         declared = require_in_region(
+            AccessContext.for_evaluator(_calendar(spec), declared_region=Region.DISCOVERY),
             store=Store.DERIVED_DAILY_BARS,
             day_iso="2023-06-01",
-            declared_region=Region.DISCOVERY,
-            calendar=_calendar(spec),
         )
         assert declared.region is Region.DISCOVERY
         assert rows[("evaluator", "declared_data_read", "any")]["receipt_written"] is False
@@ -505,8 +623,9 @@ def test_role_visibility_rows(c1: dict[str, dict[str, Any]], tmp_path: Path) -> 
             registry._conn.execute("SELECT count(*) FROM holdout_access_receipt").fetchone()[0] == 1
         )
 
-        # A non-reviewer role cannot inspect sealed results at all.
-        with pytest.raises(SealedAccessError):
+        # A non-reviewer role cannot inspect sealed results at all: (evaluator, holdout) is outside
+        # the [G p.26] role limits, so the pair check refuses before the freeze/use gates.
+        with pytest.raises(SealedAccessError) as exc:
             reader.expose(
                 artefact=artefact,
                 holdout_id="HOLD-SYN-1",
@@ -518,6 +637,7 @@ def test_role_visibility_rows(c1: dict[str, dict[str, Any]], tmp_path: Path) -> 
                 roles=("evaluator:rev-1",),
                 code_commit=COMMIT,
             )
+        assert exc.value.code is RefusalCode.REGION_OUT_OF_SCOPE
     finally:
         registry.close()
 
@@ -604,6 +724,65 @@ def test_proposer_context_is_typed_redacted() -> None:
         build_proposer_context({"holdout_access_status": "used_up"})
     with pytest.raises(SealedAccessError):
         build_proposer_context({"missingness": 3})
+
+
+def test_redaction_is_recursive_over_mappings_sequences_and_strings() -> None:
+    """Reviewer probe (finding 2): nested mappings, list elements and formatted strings refuse.
+
+    The probe's three shapes, at multiple depths: a nested mapping
+    (``{"scorecard": {"headline": {"holdout_net_sharpe": "1.9"}}}``), a nested mapping whose value
+    is a list, and a formatted string inside ``rejection_reasons``. Both entry points are covered:
+    :func:`build_proposer_context` and direct :class:`ProposerContext` construction.
+    """
+    shapes = [
+        {"scorecard": {"headline": {"holdout_net_sharpe": "1.9"}}},
+        {"missingness": {"by_field": {"holdout_coverage": 0.1}}},
+        {"costs": {"rows": [{"validation_ic": 0.42}]}},
+        {"exposure": {"notes": ["sealed_results=1.9"]}},
+        {"costs": {"deeper": {"deepest": {"validation_ranking": 1}}}},
+    ]
+    for payload in shapes:
+        with pytest.raises(SealedAccessError) as exc:
+            build_proposer_context(payload)
+        assert exc.value.code is RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED
+    with pytest.raises(SealedAccessError) as exc:
+        build_proposer_context({"rejection_reasons": ["holdout_net_sharpe=1.9"]})
+    assert exc.value.code is RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED
+    with pytest.raises(SealedAccessError) as exc:
+        build_proposer_context({"scorecard": {"holdout_access_status": {"net_sharpe": 1.9}}})
+    assert exc.value.code is RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED
+    with pytest.raises(SealedAccessError) as exc:
+        build_proposer_context({"holdout_access_status": {"perf": 1.9}})
+    assert exc.value.code is RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED
+
+    with pytest.raises(SealedAccessError):
+        ProposerContext(scorecard={"nested": {"validation_ranking": 1, "holdout_performance": 2.5}})
+    with pytest.raises(SealedAccessError):
+        ProposerContext(rejection_reasons=("holdout_net_sharpe=1.9",))
+    with pytest.raises(SealedAccessError):
+        ProposerContext(missingness={"by_field": {"nested": [{"sealed_results": 1}]}})
+    # A nested holder of the status name is not the typed status slot and refuses like any other
+    # holdout-named field.
+    with pytest.raises(SealedAccessError):
+        ProposerContext(scorecard={"holdout_access_status": "used"})
+
+    # Non-vacuous: the discovery-only shapes still build, and a rendered status line is permitted.
+    built = build_proposer_context(
+        {
+            "missingness": {"pre_listing": 3},
+            "scorecard": {"net_mean_per_day": "0.000266", "cross_validation_score": "0.1"},
+            "rejection_reasons": ["neighborhood_median_retains_less_than_half"],
+            "holdout_access_status": "never_used",
+        }
+    )
+    assert built.holdout_access_status is HoldoutAccessStatus.NEVER_USED
+    assert "1.9" not in repr(built)
+    assert (
+        build_proposer_context(
+            {"scorecard": {"note": "holdout_access_status=never_used"}}
+        ).scorecard["note"]
+        == "holdout_access_status=never_used"
+    )
 
 
 def test_a_proposer_context_has_no_holdout_performance_slot() -> None:

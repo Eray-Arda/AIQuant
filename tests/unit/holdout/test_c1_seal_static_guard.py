@@ -72,6 +72,49 @@ def test_the_guard_is_not_vacuous() -> None:
     assert names == {"SEALED_RESULTS_ROOT"}
 
 
+def _access_context_constructions(source: str) -> list[int]:
+    """The line numbers of direct ``AccessContext(...)`` calls in ``source``."""
+    tree = ast.parse(source)
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        named = (isinstance(func, ast.Name) and func.id == "AccessContext") or (
+            isinstance(func, ast.Attribute) and func.attr == "AccessContext"
+        )
+        if named:
+            lines.append(node.lineno)
+    return lines
+
+
+def test_search_side_modules_build_contexts_through_the_role_constructors() -> None:
+    """Role governance is structural: search-side code never builds a context directly.
+
+    The role-specific constructors (:meth:`AccessContext.for_proposer`, ``for_evaluator``,
+    ``for_final_reviewer``) and the ``(role, declared region)`` capability table are the only
+    sanctioned way to obtain a context, so a search-side module cannot hand-pick a region string
+    for a role that the `[G p.26]` limits do not grant.
+    """
+    offenders = [
+        f"{path.relative_to(SRC)}:{line} calls AccessContext(...)"
+        for path in _modules()
+        for line in _access_context_constructions(path.read_text(encoding="utf-8"))
+    ]
+    assert offenders == [], (
+        "modules outside aiquant/holdout/ must use AccessContext.for_proposer / for_evaluator / "
+        f"for_final_reviewer, not construct a context directly: {offenders}"
+    )
+
+
+def test_the_context_constructor_guard_is_not_vacuous() -> None:
+    """A planted direct construction is detected; the sanctioned constructors are not."""
+    planted = "ctx = AccessContext(role=AccessRole.PROPOSER, declared_region=Region.DISCOVERY)\n"
+    assert _access_context_constructions(planted) == [1]
+    sanctioned = "ctx = AccessContext.for_proposer(calendar)\n"
+    assert _access_context_constructions(sanctioned) == []
+
+
 def test_the_sealed_module_is_the_only_holder() -> None:
     """``holdout/seal.py`` itself defines the root, and it is the only definition."""
     definitions = [

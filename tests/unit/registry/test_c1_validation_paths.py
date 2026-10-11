@@ -538,11 +538,9 @@ def test_the_seal_exposes_its_root_and_refuses_a_broken_clock(tmp_path: Path) ->
 
 
 def test_a_holdout_context_may_address_a_sealed_path(tmp_path: Path) -> None:
-    """Inside the declared holdout region the sealed path is in scope, so no gate fires."""
+    """Inside the final reviewer's holdout region the sealed path is in scope, so no gate fires."""
     calendar = RegionCalendar.from_search_spec(load_search_spec())
-    context = AccessContext(
-        role=AccessRole.FINAL_REVIEWER, declared_region=Region.HOLDOUT, calendar=calendar
-    )
+    context = AccessContext.for_final_reviewer(calendar)
     sealed_root = tmp_path / "sealed-root"
     target = sealed_root / "synthetic" / "x.csv"
     assert search_query(context, target, sealed_root=sealed_root) == target

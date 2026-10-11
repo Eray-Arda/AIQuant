@@ -28,13 +28,25 @@ a directory. :class:`RegionCalendar` turns the frozen partition (`specs/search_s
 ``partition.*``, PD30) into a region per date, and every store routes through
 :func:`require_in_region`, which fails closed on any out-of-region read. The *sealed-results store*
 additionally lives outside the repository working tree: the root is held by this module alone
-(:data:`SEALED_RESULTS_ROOT`), and a repo-wide AST/static test asserts that no module outside
+(:data:`SEALED_RESULTS_ROOT`), an explicit repo root is checked **in addition to** the working tree
+derived from this module's own location (:func:`module_repository_root`), so the boundary can never
+be configured away, and a repo-wide AST/static test asserts that no module outside
 ``aiquant/holdout/`` references it (the ``SEALED_ROOT_REFERENCE`` refusal).
+
+**Role-governed access** `[G p.26]`: the role — not the declared string — decides which region a
+context may address (:data:`ROLE_REGION_CAPABILITIES`; the proposer is discovery-only, the evaluator
+reads declared discovery/validation data, the final reviewer's sealed reads are holdout-only under
+the freeze and receipt gates). A context whose ``(role, declared_region)`` pair is outside the role
+limits cannot be built, :func:`require_in_region` and the sealed-path checks re-refuse such a pair
+even if one is forged, and a static guard keeps search-side modules on the role-specific
+constructors.
 
 **Typed redaction**: :class:`ProposerContext` has a closed field set and its one holdout field is
 typed :class:`HoldoutAccessStatus`, so holdout **performance** has no slot to occupy — a
 proposer-context object carrying a validation or holdout field raises
-``PROPOSER_HOLDOUT_PERFORMANCE_REFUSED``.
+``PROPOSER_HOLDOUT_PERFORMANCE_REFUSED``. The scan is **recursive** over mappings, sequences and
+strings (including formatted strings), so a nested mapping, a list element or a rendered
+``"holdout_net_sharpe=1.9"`` cannot smuggle a holdout value past the top-level field set.
 
 **C2-A3, the universe-exclusion marker.** A per-decision universe exclusion is a *scope* condition,
 not a missing observation: it carries no `[G p.7]` missing-data code. **The PB2
@@ -62,6 +74,7 @@ __all__ = [
     "ALLOWED_PROPOSER_HOLDOUT_KEY",
     "FORBIDDEN_PROPOSER_KEY_PREFIXES",
     "RECEIPT_SCHEMA_VERSION",
+    "ROLE_REGION_CAPABILITIES",
     "SEALED_RESULTS_DIR_NAME",
     "SEALED_RESULTS_ROOT",
     "UNIVERSE_EXCLUSION_MARKER",
@@ -85,11 +98,13 @@ __all__ = [
     "canonical_manifest_json",
     "feature_cache_builder",
     "holdout_access_status",
+    "module_repository_root",
     "plot_cache_writer",
     "proposer_holdout_performance",
     "receipt_timestamp",
     "report_generator",
     "require_in_region",
+    "require_role_region",
     "sealed_root_is_outside_repo",
     "search_query",
 ]
@@ -160,6 +175,55 @@ class HoldoutAccessStatus(StrEnum):
     NEVER_USED = "never_used"
     USED = "used"
     EXHAUSTED = "exhausted"
+
+
+#: The `[G p.26]` role limits as a capability table: the regions a role's access context may
+#: declare. *The role governs, not the declared string*: any access whose ``(role, region)`` pair is
+#: outside this table refuses before the row's region is even compared. The **proposer** reads
+#: permitted discovery summaries (its holdout information is the typed *status* counter, never a
+#: row); the **evaluator** reads declared data — the discovery and validation regions of the frozen
+#: protocol; the **final reviewer** inspects sealed results — the holdout region — only after
+#: freeze, through :class:`SealedReader`. The prospective region is defined but never populated in
+#: 0C (PD51), so no role declares it: an undeclared region refuses rather than defaulting.
+ROLE_REGION_CAPABILITIES: Final[Mapping[AccessRole, frozenset[Region]]] = {
+    AccessRole.PROPOSER: frozenset({Region.DISCOVERY}),
+    AccessRole.EVALUATOR: frozenset({Region.DISCOVERY, Region.VALIDATION}),
+    AccessRole.FINAL_REVIEWER: frozenset({Region.HOLDOUT}),
+}
+
+
+def require_role_region(role: AccessRole, declared_region: Region, *, what: str) -> None:
+    """Refuse a ``(role, declared region)`` pair outside the `[G p.26]` role limits.
+
+    Args:
+        role: the acting role.
+        declared_region: the region the access declares.
+        what: a description of the access, for the refusal message.
+
+    Raises:
+        SealedAccessError: with ``REGION_OUT_OF_SCOPE`` — for a foreign role or region, or a pair
+            outside :data:`ROLE_REGION_CAPABILITIES`.
+    """
+    if not isinstance(role, AccessRole):
+        raise SealedAccessError(
+            f"{what} names the role {role!r}; the roles are the closed [G p.26] set "
+            f"{[member.value for member in AccessRole]}",
+            RefusalCode.REGION_OUT_OF_SCOPE,
+        )
+    if not isinstance(declared_region, Region):
+        raise SealedAccessError(
+            f"{what} declares {declared_region!r}; a region-named access names one of the four "
+            f"regions {[member.value for member in Region]}",
+            RefusalCode.REGION_OUT_OF_SCOPE,
+        )
+    allowed = ROLE_REGION_CAPABILITIES[role]
+    if declared_region not in allowed:
+        raise SealedAccessError(
+            f"{what} declares the {declared_region.value} region for the {role.value} role, "
+            f"outside its [G p.26] limits {sorted(region.value for region in allowed)}; the role "
+            "governs the reachable region, not the caller's declared string",
+            RefusalCode.REGION_OUT_OF_SCOPE,
+        )
 
 
 def receipt_timestamp(ts_utc: datetime) -> str:
@@ -238,11 +302,52 @@ class RegionCalendar:
 
 @dataclass(frozen=True)
 class AccessContext:
-    """Who is reading, which region they declared, and the calendar that decides the region."""
+    """Who is reading, which region their **role** permits, and the calendar that decides regions.
+
+    The ``(role, declared_region)`` pair is validated against :data:`ROLE_REGION_CAPABILITIES`, so a
+    context whose declared region exceeds its role's `[G p.26]` limit cannot be built — a proposer
+    context can never hold ``holdout`` and a reviewer context can never hold ``discovery``, whatever
+    string a caller passes. Search-side code builds contexts through the role-specific constructors
+    (:meth:`for_proposer`, :meth:`for_evaluator`, :meth:`for_final_reviewer`); a repo-wide static
+    guard keeps it that way.
+    """
 
     role: AccessRole
     declared_region: Region
     calendar: RegionCalendar
+
+    def __post_init__(self) -> None:
+        require_role_region(self.role, self.declared_region, what="an access context")
+
+    @classmethod
+    def for_proposer(cls, calendar: RegionCalendar) -> AccessContext:
+        """The proposer's context: permitted discovery summaries, never validation or holdout rows.
+
+        Holdout **status** reaches a proposer through :func:`holdout_access_status` and
+        :class:`HoldoutUseCounter`, never through a region read here.
+        """
+        return cls(role=AccessRole.PROPOSER, declared_region=Region.DISCOVERY, calendar=calendar)
+
+    @classmethod
+    def for_evaluator(
+        cls, calendar: RegionCalendar, *, declared_region: Region = Region.DISCOVERY
+    ) -> AccessContext:
+        """The evaluator's context: declared discovery or validation data (`[G p.26]`).
+
+        The region stays a caller choice only *within* the role's capability; ``holdout`` refuses.
+        """
+        return cls(role=AccessRole.EVALUATOR, declared_region=declared_region, calendar=calendar)
+
+    @classmethod
+    def for_final_reviewer(cls, calendar: RegionCalendar) -> AccessContext:
+        """The final reviewer's context: sealed (holdout) results only, after freeze.
+
+        The freeze, one-use and receipt gates live in :meth:`SealedReader.expose`; this context only
+        carries the role's region capability.
+        """
+        return cls(
+            role=AccessRole.FINAL_REVIEWER, declared_region=Region.HOLDOUT, calendar=calendar
+        )
 
 
 @dataclass(frozen=True)
@@ -255,20 +360,20 @@ class RegionRead:
     declared_region: Region
 
 
-def require_in_region(
-    *, store: Store, day_iso: str, declared_region: Region, calendar: RegionCalendar
-) -> RegionRead:
-    """Gate a region-named row read; fails closed when the row is not in the declared region.
+def require_in_region(context: AccessContext, *, store: Store, day_iso: str) -> RegionRead:
+    """Gate a region-named row read; fails closed when it is outside the role's reach.
 
     Every store routes through here: the raw archives, the normalized bars, the derived daily bars,
-    the feature cache, the report outputs and the sealed-results store. A ``discovery``-region read
-    of a holdout row refuses — the seal is a property of the **row**, not of a directory (PD51).
+    the feature cache, the report outputs and the sealed-results store. Two checks apply, in order:
+    the ``(role, declared region)`` pair must be inside the `[G p.26]` role limits (checked again
+    here, so a forged context cannot pass), and the row's own region must equal the declared region.
+    A ``discovery``-region read of a holdout row refuses, and a proposer context cannot even declare
+    holdout — the seal is a property of the **row**, not of a directory (PD51).
 
     Args:
+        context: the role's access context (its declared region and calendar).
         store: which store the read addresses.
         day_iso: the row's date, quoted ``YYYY-MM-DD``.
-        declared_region: the region the reading context is scoped to.
-        calendar: the frozen partition.
 
     Returns:
         The :class:`RegionRead` descriptor, once the gate has passed.
@@ -276,15 +381,17 @@ def require_in_region(
     Raises:
         SealedAccessError: with ``REGION_OUT_OF_SCOPE``.
     """
-    row_region = calendar.region_of_text(day_iso)
-    if row_region is not declared_region:
+    require_role_region(context.role, context.declared_region, what=f"the {store.value} read")
+    row_region = context.calendar.region_of_text(day_iso)
+    if row_region is not context.declared_region:
         raise SealedAccessError(
             f"the {store.value} row dated {day_iso} is in the {row_region.value} region but the "
-            f"read declares {declared_region.value}: a region-named read fails closed",
+            f"{context.role.value} read declares {context.declared_region.value}: a region-named "
+            "read fails closed",
             RefusalCode.REGION_OUT_OF_SCOPE,
         )
     return RegionRead(
-        store=store, day_iso=day_iso, region=row_region, declared_region=declared_region
+        store=store, day_iso=day_iso, region=row_region, declared_region=context.declared_region
     )
 
 
@@ -295,6 +402,33 @@ def sealed_root_is_outside_repo(root: Path, repo_root: Path) -> bool:
     return resolved_repo not in resolved_root.parents and resolved_root != resolved_repo
 
 
+def module_repository_root() -> Path | None:
+    """The repository working tree that holds this module, or ``None`` when it is installed.
+
+    The sealed-results root may never lie inside the working tree that holds the seal code (c1
+    design section 5.5), and that guard is **not** opt-in: :class:`SealedReader` derives the tree
+    from this module's own location and checks it in addition to any caller-supplied ``repo_root``,
+    so passing no root (or a different one) cannot configure the boundary away. The tree is found by
+    walking up to the nearest ``.git`` entry — which also covers a linked worktree, where ``.git``
+    is a file — with a source-layout fallback (``<repo>/src/aiquant/holdout/seal.py``) for a
+    checkout whose ``.git`` lives elsewhere. Returns ``None`` for an installed (non-repository)
+    copy, where there is no working tree to protect.
+    """
+    module_file = Path(__file__).resolve()
+    for candidate in module_file.parents:
+        if (candidate / ".git").exists():
+            return candidate
+    parents = module_file.parents
+    if (
+        len(parents) >= 4
+        and parents[0].name == "holdout"
+        and parents[1].name == "aiquant"
+        and parents[2].name == "src"
+    ):
+        return parents[3]
+    return None
+
+
 def _is_under(path: Path, root: Path) -> bool:
     resolved = path.resolve()
     resolved_root = root.resolve()
@@ -302,15 +436,24 @@ def _is_under(path: Path, root: Path) -> bool:
 
 
 def _refuse_sealed_target(
-    target: Path, sealed_root: Path, declared_region: Region, code: RefusalCode, what: str
+    target: Path, sealed_root: Path, context: AccessContext, code: RefusalCode, what: str
 ) -> None:
-    if declared_region is Region.HOLDOUT:
+    """Gate a search-side path address on the role's reach, not on the declared string.
+
+    The ``(role, declared region)`` pair is checked first: a pair outside the `[G p.26]` role limits
+    refuses regardless of what the context declares, so the decision is a property of the role. Only
+    the final reviewer's holdout context may address the sealed path — and its actual sealed read
+    goes through :meth:`SealedReader.expose`, where the freeze, one-use and receipt gates apply.
+    """
+    require_role_region(context.role, context.declared_region, what=f"the {what}")
+    if context.role is AccessRole.FINAL_REVIEWER and context.declared_region is Region.HOLDOUT:
         return
     if _is_under(target, sealed_root):
         raise SealedAccessError(
-            f"a {what} addressed the sealed path {str(target)!r} while declaring the "
-            f"{declared_region.value} region; sealed returns are unreachable from a "
-            f"{declared_region.value} context",
+            f"a {what} addressed the sealed path {str(target)!r} from the "
+            f"{context.role.value}/{context.declared_region.value} context; sealed returns are "
+            "unreachable from it ([G p.21] search queries, report generators and caches cannot "
+            "fetch sealed returns)",
             code,
         )
 
@@ -327,7 +470,7 @@ def search_query(context: AccessContext, target: Path, *, sealed_root: Path) -> 
     _refuse_sealed_target(
         target,
         sealed_root,
-        context.declared_region,
+        context,
         RefusalCode.SEALED_READ_REFUSED_SEARCH_QUERY,
         "search query",
     )
@@ -343,7 +486,7 @@ def report_generator(context: AccessContext, target: Path, *, sealed_root: Path)
     _refuse_sealed_target(
         target,
         sealed_root,
-        context.declared_region,
+        context,
         RefusalCode.SEALED_READ_REFUSED_REPORT_GENERATOR,
         "report generator",
     )
@@ -378,7 +521,7 @@ def feature_cache_builder(
     _refuse_sealed_target(
         target,
         sealed_root,
-        context.declared_region,
+        context,
         RefusalCode.SEALED_READ_REFUSED_CACHE,
         "feature-cache builder",
     )
@@ -397,7 +540,7 @@ def plot_cache_writer(
     _refuse_sealed_target(
         target,
         sealed_root,
-        context.declared_region,
+        context,
         RefusalCode.SEALED_READ_REFUSED_CACHE,
         "plot/cache writer",
     )
@@ -417,6 +560,10 @@ class ProposerContext:
     The field set is closed and the one holdout field is typed: there is no key a holdout *metric*
     could be assigned to. ``[G p.26]`` "The registry may display holdout access status to the
     proposer, but not holdout performance".
+
+    The redaction is recursive: every mapping key, every sequence element and every string is
+    scanned, so a nested mapping or a rendered ``"holdout_net_sharpe=1.9"`` refuses exactly like a
+    top-level ``holdout_net_sharpe`` key.
     """
 
     missingness: Mapping[str, object] = field(default_factory=dict)
@@ -435,8 +582,8 @@ class ProposerContext:
                     f"{type(value).__name__}",
                     RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED,
                 )
-            for key in value:
-                _refuse_proposer_key(str(key), where=f"ProposerContext.{name}")
+            _refuse_proposer_payload(value, where=f"ProposerContext.{name}")
+        _refuse_proposer_payload(self.rejection_reasons, where="ProposerContext.rejection_reasons")
         if self.holdout_access_status is not None and not isinstance(
             self.holdout_access_status, HoldoutAccessStatus
         ):
@@ -447,14 +594,28 @@ class ProposerContext:
             )
 
 
-#: The one holdout field a proposer-context payload may carry: the typed access **status**.
+#: The one holdout field a proposer-context payload may carry: the typed access **status**. The
+#: exemption is the field **slot** (the top level of a payload or of :class:`ProposerContext`); at
+#: any other depth a holdout-named key is refused like every other validation/holdout name.
 ALLOWED_PROPOSER_HOLDOUT_KEY: Final = "holdout_access_status"
+
+#: The identifier-boundary scan for a validation/holdout/sealed name inside free-form text. A
+#: rendered string (``"holdout_net_sharpe=1.9"``) leaks as readily as a nested key, so strings are
+#: part of the recursive redaction. The boundary keeps the token from matching inside an unrelated
+#: identifier (``cross_validation`` is not a validation *field* name), while a name at the start of
+#: a token, after a separator, or inside a formatted string is caught.
+_FORBIDDEN_PROPOSER_TEXT_RE: Final = re.compile(r"(?<![A-Za-z0-9_])(validation|holdout|sealed)")
+
+#: The one token exempted in free-form text: a rendered holdout **status** line, which `[G p.26]`
+#: permits the registry to display to the proposer.
+_ALLOWED_STATUS_TEXT_RE: Final = re.compile(
+    re.escape(ALLOWED_PROPOSER_HOLDOUT_KEY),
+    re.IGNORECASE,
+)
 
 
 def _refuse_proposer_key(key: str, *, where: str) -> None:
     lowered = key.lower()
-    if lowered == ALLOWED_PROPOSER_HOLDOUT_KEY:
-        return
     if any(lowered.startswith(prefix) for prefix in FORBIDDEN_PROPOSER_KEY_PREFIXES):
         raise SealedAccessError(
             f"{where} carries the field {key!r}, which is validation/holdout information; "
@@ -463,15 +624,64 @@ def _refuse_proposer_key(key: str, *, where: str) -> None:
         )
 
 
-def build_proposer_context(payload: Mapping[str, object]) -> ProposerContext:
-    """Build a :class:`ProposerContext` from a payload, refusing any forbidden field.
+def _refuse_proposer_text(value: str, *, where: str) -> None:
+    """Refuse free-form text that names validation/holdout information at any depth.
+
+    An exact ``holdout_access_status`` mention is the permitted status display; every other
+    validation/holdout/sealed token in the string is refused.
+    """
+    masked = _ALLOWED_STATUS_TEXT_RE.sub("", value)
+    if _FORBIDDEN_PROPOSER_TEXT_RE.search(masked) is not None:
+        raise SealedAccessError(
+            f"{where} carries the text {value!r}, which names validation/holdout information; "
+            "a proposer context is discovery-only and its holdout field is the typed status",
+            RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED,
+        )
+
+
+def _refuse_proposer_payload(value: object, *, where: str, allow_status_key: bool = False) -> None:
+    """Recursively refuse validation/holdout names anywhere in a proposer-shaped value.
+
+    Mappings are scanned key by key, sequences element by element (list indices are part of the
+    reported path) and strings token by token, so a nested mapping, a list element or a formatted
+    string cannot smuggle a holdout value past the closed top-level field set. ``allow_status_key``
+    admits the one typed status slot at *this* level only; nested holders of that name refuse.
 
     Raises:
         SealedAccessError: with ``PROPOSER_HOLDOUT_PERFORMANCE_REFUSED``.
     """
-    for key in payload:
-        _refuse_proposer_key(str(key), where="the proposer payload")
+    if isinstance(value, str):
+        _refuse_proposer_text(value, where=where)
+        return
+    if isinstance(value, Mapping):
+        for key, child in value.items():
+            text = str(key)
+            if not (allow_status_key and text.lower() == ALLOWED_PROPOSER_HOLDOUT_KEY):
+                _refuse_proposer_key(text, where=where)
+            _refuse_proposer_payload(child, where=f"{where}.{text}")
+        return
+    if isinstance(value, (list, tuple, set, frozenset)):
+        for index, child in enumerate(value):
+            _refuse_proposer_payload(child, where=f"{where}[{index}]")
+
+
+def build_proposer_context(payload: Mapping[str, object]) -> ProposerContext:
+    """Build a :class:`ProposerContext` from a payload, refusing any forbidden field.
+
+    Every depth of the payload is scanned (mappings, sequences and strings), not only the top level.
+
+    Raises:
+        SealedAccessError: with ``PROPOSER_HOLDOUT_PERFORMANCE_REFUSED``.
+    """
+    _refuse_proposer_payload(payload, where="the proposer payload", allow_status_key=True)
     status = payload.get("holdout_access_status")
+    if status is not None and not isinstance(status, str):
+        raise SealedAccessError(
+            f"holdout_access_status must be one of the status values "
+            f"{[member.value for member in HoldoutAccessStatus]}, got {status!r}; the holdout "
+            "field of a proposer context is the typed status, never a payload",
+            RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED,
+        )
     if isinstance(status, str) and status not in {member.value for member in HoldoutAccessStatus}:
         raise SealedAccessError(
             f"holdout_access_status {status!r} is not a status value; holdout performance must not "
@@ -814,12 +1024,20 @@ class SealedReader:
         self._receipts = receipts
         self._frozen = set(frozen)
         self._clock = clock
-        if repo_root is not None and not sealed_root_is_outside_repo(self._root, repo_root):
-            raise SealedAccessError(
-                f"the sealed-results root {self._root} is inside the repository working tree "
-                f"{repo_root}; the sealed store lives outside it (PD51)",
-                RefusalCode.SEALED_READ_REFUSED_SEARCH_QUERY,
-            )
+        # The guard is unconditional (c1 design section 5.5): the working tree that holds this
+        # module is always checked, so a caller cannot configure the boundary away by omitting
+        # ``repo_root``; an explicit ``repo_root`` adds a second tree to check (tests build
+        # synthetic repositories this way).
+        guard_roots = [
+            guard for guard in (module_repository_root(), repo_root) if guard is not None
+        ]
+        for guard_root in guard_roots:
+            if not sealed_root_is_outside_repo(self._root, guard_root):
+                raise SealedAccessError(
+                    f"the sealed-results root {self._root} is inside the repository working tree "
+                    f"{guard_root}; the sealed store lives outside it (PD51)",
+                    RefusalCode.SEALED_READ_REFUSED_SEARCH_QUERY,
+                )
         try:
             uses = spec.value("search.historical_holdout_uses")
         except KeyError:  # pragma: no cover - the spec always carries the [G p.35] block
@@ -861,6 +1079,7 @@ class SealedReader:
                 ``HOLDOUT_USE_EXHAUSTED`` for a second access under the same freeze (or a freeze
                 that is not recorded), and ``RECEIPT_NOT_WRITTEN`` when the receipt did not land.
         """
+        require_role_region(role, declared_region, what="the sealed-exposure read")
         if artefact.region is not Region.HOLDOUT or declared_region is not Region.HOLDOUT:
             raise SealedAccessError(
                 f"the artefact {artefact.artefact_id!r} is in the {artefact.region.value} region "
