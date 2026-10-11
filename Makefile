@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-ledger crypto-baselines gate-b
 
 check: lint format-check typecheck oracles test
 
@@ -159,6 +159,15 @@ crypto-acquire:
 # printed SHA-256 of universe.json and universe.md must not change.
 crypto-audit:
 	uv run python -m aiquant.crypto.universe_audit $(CRYPTO_AUDIT_ARGS)
+
+# PB3: the perpetual ledger engine (slow event reference + fast engine, [G p.17, 19]) replayed against
+# the hand fixtures tests/fixtures/hand/pb3: manifest guard, both engines twice per program (a changed
+# hash is nondeterminism), the PD13 v2 parity tolerance with the largest single-event residual and the
+# difference decomposition printed per program, and one SHA-256 per program plus OVERALL. Run it twice:
+# OVERALL must not change. CRYPTO_LEDGER_ARGS="--program s1_long" replays a single program;
+# CRYPTO_LEDGER_ARGS="--fixture-dir <dir>" points at another world of the same fixture shape.
+crypto-ledger:
+	uv run python -m aiquant.crypto.ledger_cli --fixture pb3 $(CRYPTO_LEDGER_ARGS)
 
 crypto-baselines:
 	@echo "not implemented yet: PB5 (three fixed crypto baselines, venue benchmark, baseline report)"; exit 2
