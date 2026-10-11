@@ -1,0 +1,936 @@
+"""The sealed holdout boundary: region-named access, role tags, typed redaction, one-time receipt.
+
+Guide basis: [G p.7] ("Give holdout files a separate storage boundary unavailable to the search
+worker"), [G p.21] ("Store a one-time access receipt when results are exposed. Access-control tests
+should verify that search queries, report generators and caches cannot fetch sealed returns.") and
+[G p.26] ("Limit access by role even in a solo project: the proposer reads permitted discovery
+summaries; the evaluator reads declared data; the final reviewer can inspect sealed results only
+after freeze. The registry may display holdout access status to the proposer, but not holdout
+performance. Hidden screenshots, notebooks and cached plots can leak as readily as a database
+query.").
+
+Design: ``specs/c1_design.md`` section 5.5; PD51 in ``docs/plan_phase0c.md`` section 5.
+
+**Threat list** [G p.26] — every one of these is data under the same rules and fails closed here:
+
+* *hidden screenshots* — a screenshot of a sealed plot cannot be produced from a sealed read without
+  that read's receipt, because :meth:`SealedReader.expose` returns nothing before the receipt lands;
+* *notebooks* — a cell addressing the sealed path is a path-addressed read and hits the same gate as
+  :func:`search_query`;
+* *cached plots* — a cached artefact embedding a post-cut-off input date inherits the region of its
+  inputs (``docs/future_info_access_policy.md`` section 6), which is what
+  :func:`plot_cache_writer` and :func:`feature_cache_builder` enforce;
+* *ad-hoc queries* — a raw ad-hoc query through a search-context connection is a search query
+  (:func:`search_query`).
+
+**Row-level seal** (PD51): the sealed region is the **holdout-period rows of every real store**, not
+a directory. :class:`RegionCalendar` turns the frozen partition (`specs/search_spec.yaml`
+``partition.*``, PD30) into a region per date, and every store routes through
+:func:`require_in_region`, which fails closed on any out-of-region read. The *sealed-results store*
+additionally lives outside the repository working tree: the root is held by this module alone
+(:data:`SEALED_RESULTS_ROOT`), and a repo-wide AST/static test asserts that no module outside
+``aiquant/holdout/`` references it (the ``SEALED_ROOT_REFERENCE`` refusal).
+
+**Typed redaction**: :class:`ProposerContext` has a closed field set and its one holdout field is
+typed :class:`HoldoutAccessStatus`, so holdout **performance** has no slot to occupy — a
+proposer-context object carrying a validation or holdout field raises
+``PROPOSER_HOLDOUT_PERFORMANCE_REFUSED``.
+
+**C2-A3, the universe-exclusion marker.** A per-decision universe exclusion is a *scope* condition,
+not a missing observation: it carries no `[G p.7]` missing-data code. **The PB2
+``universe_member.exclusions`` row is the authority** for the exclusion codes, and this module
+exposes the single typed marker (:data:`~aiquant.registry.codes.UNIVERSE_EXCLUSION_MARKER`) that C2
+and C3 name it by, so no caller invents a mapping between the two vocabularies.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Mapping, Sequence, Set
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from enum import StrEnum
+from pathlib import Path
+from typing import Final, NoReturn, Protocol
+
+from aiquant.registry.codes import UNIVERSE_EXCLUSION_MARKER, RefusalCode
+from aiquant.registry.sqlite_events import Registry, canonical_json
+from aiquant.search.spec import SearchSpec
+
+__all__ = [
+    "ALLOWED_PROPOSER_HOLDOUT_KEY",
+    "FORBIDDEN_PROPOSER_KEY_PREFIXES",
+    "RECEIPT_SCHEMA_VERSION",
+    "SEALED_RESULTS_DIR_NAME",
+    "SEALED_RESULTS_ROOT",
+    "UNIVERSE_EXCLUSION_MARKER",
+    "AccessContext",
+    "AccessRole",
+    "HoldoutAccessStatus",
+    "HoldoutUseCounter",
+    "ProposerContext",
+    "ReceiptManifest",
+    "ReceiptStore",
+    "Region",
+    "RegionCalendar",
+    "RegionRead",
+    "RegistryReceiptStore",
+    "SealedAccessError",
+    "SealedArtefact",
+    "SealedReader",
+    "Store",
+    "build_proposer_context",
+    "build_receipt_manifest",
+    "canonical_manifest_json",
+    "feature_cache_builder",
+    "holdout_access_status",
+    "plot_cache_writer",
+    "proposer_holdout_performance",
+    "receipt_timestamp",
+    "report_generator",
+    "require_in_region",
+    "sealed_root_is_outside_repo",
+    "search_query",
+]
+
+#: The directory (under the user's home, outside any repository working tree) that holds the
+#: sealed-results store. Named here so the static guard has one literal to look for.
+SEALED_RESULTS_DIR_NAME: Final = ".aiquant-sealed"
+
+#: The sealed-results root. Held by this module **only**: a repo-wide AST/static test asserts
+#: that no module outside ``aiquant/holdout/`` references this name
+#: (PD51, ``SEALED_ROOT_REFERENCE``).
+SEALED_RESULTS_ROOT: Final = Path.home() / SEALED_RESULTS_DIR_NAME / "sealed-results"
+
+#: The receipt manifest's format version (the C1 fixture pins ``schema_version: 1``).
+RECEIPT_SCHEMA_VERSION: Final = 1
+
+#: Proposer-context keys that may never be carried. A key starting with one of these is refused,
+#: which is how `[G p.21]` "It receives no validation ranking or holdout metrics" becomes
+#: structural.
+FORBIDDEN_PROPOSER_KEY_PREFIXES: Final = ("validation", "holdout", "sealed")
+
+_TIME_RE: Final = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+
+
+class SealedAccessError(RuntimeError):
+    """A sealed or out-of-region read was refused; ``code`` is the fixture's refusal code."""
+
+    def __init__(self, message: str, code: RefusalCode) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class Region(StrEnum):
+    """The four `[G p.21]` information regions."""
+
+    DISCOVERY = "discovery"
+    VALIDATION = "validation"
+    HOLDOUT = "holdout"
+    PROSPECTIVE = "prospective"
+
+
+class Store(StrEnum):
+    """Every store whose **rows** are region-scoped by PD51."""
+
+    RAW_ARCHIVE = "raw_archive"
+    NORMALIZED_BARS = "normalized_bars"
+    DERIVED_DAILY_BARS = "derived_daily_bars"
+    FEATURE_CACHE = "feature_cache"
+    REPORT_OUTPUTS = "report_outputs"
+    SEALED_RESULTS_STORE = "sealed_results_store"
+
+
+class AccessRole(StrEnum):
+    """The `[G p.26]` access roles."""
+
+    PROPOSER = "proposer"
+    EVALUATOR = "evaluator"
+    FINAL_REVIEWER = "final_reviewer"
+
+
+class HoldoutAccessStatus(StrEnum):
+    """Holdout **status** — the only holdout field a proposer-context object may carry.
+
+    Performance has no member here and no slot in :class:`ProposerContext`, which is what makes the
+    redaction a property of the type rather than of a caller's discipline.
+    """
+
+    NEVER_USED = "never_used"
+    USED = "used"
+    EXHAUSTED = "exhausted"
+
+
+def receipt_timestamp(ts_utc: datetime) -> str:
+    """Render an injected clock as the receipt's ``YYYY-MM-DDTHH:MM:SSZ`` string.
+
+    The receipt manifest is hashed, so its timestamp format is part of the pinned construction (the
+    C1 fixture's manifest carries second precision). Sub-second precision is **refused**, never
+    silently truncated: inject a second-precision clock.
+
+    Raises:
+        ValueError: the value is naive, not UTC, or carries microseconds.
+    """
+    if not isinstance(ts_utc, datetime):
+        raise ValueError(f"a receipt timestamp must be a datetime, got {type(ts_utc).__name__}")
+    offset = ts_utc.utcoffset()
+    if ts_utc.tzinfo is None or offset is None:
+        raise ValueError("a receipt timestamp must be timezone-aware UTC")
+    if offset.total_seconds() != 0:
+        raise ValueError(f"a receipt timestamp must be UTC, got offset {offset}")
+    if ts_utc.microsecond:
+        raise ValueError(
+            "the receipt timestamp format is second precision; inject a second-precision clock "
+            "instead of truncating the value"
+        )
+    return ts_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def second_precision_clock() -> datetime:
+    """The default seal clock: UTC, floored to the second explicitly (never silently)."""
+    return datetime.now(UTC).replace(microsecond=0)
+
+
+@dataclass(frozen=True)
+class RegionCalendar:
+    """The frozen partition as a region per date (PD30; `[G p.21]`).
+
+    Built from the five ``specs/search_spec.yaml`` ``partition.*`` dates: discovery through
+    ``discovery_end``, validation from ``validation_start`` through ``validation_end``, holdout from
+    ``holdout_start`` through ``holdout_end``, and the prospective region after ``holdout_end``.
+    """
+
+    discovery_end: str
+    validation_start: str
+    validation_end: str
+    holdout_start: str
+    holdout_end: str
+
+    @classmethod
+    def from_search_spec(cls, spec: SearchSpec) -> RegionCalendar:
+        """Read the five partition dates from the search spec (PD30)."""
+        return cls(
+            discovery_end=str(spec.value("partition.discovery_end")),
+            validation_start=str(spec.value("partition.validation_start")),
+            validation_end=str(spec.value("partition.validation_end")),
+            holdout_start=str(spec.value("partition.holdout_start")),
+            holdout_end=str(spec.value("partition.holdout_end")),
+        )
+
+    def region_of_date(self, day: date) -> Region:
+        """The region a row dated ``day`` belongs to."""
+        text = day.isoformat()
+        if text <= self.discovery_end:
+            return Region.DISCOVERY
+        if self.validation_start <= text <= self.validation_end:
+            return Region.VALIDATION
+        if self.holdout_start <= text <= self.holdout_end:
+            return Region.HOLDOUT
+        return Region.PROSPECTIVE
+
+    def region_of_text(self, day_iso: str) -> Region:
+        """The region of a quoted ``YYYY-MM-DD`` date (the fixture's date encoding)."""
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day_iso):
+            raise ValueError(f"not a quoted YYYY-MM-DD date: {day_iso!r}")
+        return self.region_of_date(date.fromisoformat(day_iso))
+
+
+@dataclass(frozen=True)
+class AccessContext:
+    """Who is reading, which region they declared, and the calendar that decides the region."""
+
+    role: AccessRole
+    declared_region: Region
+    calendar: RegionCalendar
+
+
+@dataclass(frozen=True)
+class RegionRead:
+    """One region-gated, named read: the descriptor a caller may act on after the gate passed."""
+
+    store: Store
+    day_iso: str
+    region: Region
+    declared_region: Region
+
+
+def require_in_region(
+    *, store: Store, day_iso: str, declared_region: Region, calendar: RegionCalendar
+) -> RegionRead:
+    """Gate a region-named row read; fails closed when the row is not in the declared region.
+
+    Every store routes through here: the raw archives, the normalized bars, the derived daily bars,
+    the feature cache, the report outputs and the sealed-results store. A ``discovery``-region read
+    of a holdout row refuses — the seal is a property of the **row**, not of a directory (PD51).
+
+    Args:
+        store: which store the read addresses.
+        day_iso: the row's date, quoted ``YYYY-MM-DD``.
+        declared_region: the region the reading context is scoped to.
+        calendar: the frozen partition.
+
+    Returns:
+        The :class:`RegionRead` descriptor, once the gate has passed.
+
+    Raises:
+        SealedAccessError: with ``REGION_OUT_OF_SCOPE``.
+    """
+    row_region = calendar.region_of_text(day_iso)
+    if row_region is not declared_region:
+        raise SealedAccessError(
+            f"the {store.value} row dated {day_iso} is in the {row_region.value} region but the "
+            f"read declares {declared_region.value}: a region-named read fails closed",
+            RefusalCode.REGION_OUT_OF_SCOPE,
+        )
+    return RegionRead(
+        store=store, day_iso=day_iso, region=row_region, declared_region=declared_region
+    )
+
+
+def sealed_root_is_outside_repo(root: Path, repo_root: Path) -> bool:
+    """Whether ``root`` lies outside the repository working tree ``repo_root``."""
+    resolved_root = Path(root).resolve()
+    resolved_repo = Path(repo_root).resolve()
+    return resolved_repo not in resolved_root.parents and resolved_root != resolved_repo
+
+
+def _is_under(path: Path, root: Path) -> bool:
+    resolved = path.resolve()
+    resolved_root = root.resolve()
+    return resolved == resolved_root or resolved_root in resolved.parents
+
+
+def _refuse_sealed_target(
+    target: Path, sealed_root: Path, declared_region: Region, code: RefusalCode, what: str
+) -> None:
+    if declared_region is Region.HOLDOUT:
+        return
+    if _is_under(target, sealed_root):
+        raise SealedAccessError(
+            f"a {what} addressed the sealed path {str(target)!r} while declaring the "
+            f"{declared_region.value} region; sealed returns are unreachable from a "
+            f"{declared_region.value} context",
+            code,
+        )
+
+
+def search_query(context: AccessContext, target: Path, *, sealed_root: Path) -> Path:
+    """Gate a search query (`[G p.21]` "search queries ... cannot fetch sealed returns").
+
+    Returns:
+        The target, once the gate has passed.
+
+    Raises:
+        SealedAccessError: with ``SEALED_READ_REFUSED_SEARCH_QUERY``.
+    """
+    _refuse_sealed_target(
+        target,
+        sealed_root,
+        context.declared_region,
+        RefusalCode.SEALED_READ_REFUSED_SEARCH_QUERY,
+        "search query",
+    )
+    return target
+
+
+def report_generator(context: AccessContext, target: Path, *, sealed_root: Path) -> Path:
+    """Gate a report generator (`[G p.21]` "report generators ... cannot fetch sealed returns").
+
+    Raises:
+        SealedAccessError: with ``SEALED_READ_REFUSED_REPORT_GENERATOR``.
+    """
+    _refuse_sealed_target(
+        target,
+        sealed_root,
+        context.declared_region,
+        RefusalCode.SEALED_READ_REFUSED_REPORT_GENERATOR,
+        "report generator",
+    )
+    return target
+
+
+def _refuse_embedded_out_of_region(
+    context: AccessContext, input_dates: Sequence[str], what: str
+) -> None:
+    for day_iso in input_dates:
+        region = context.calendar.region_of_text(day_iso)
+        if region is not context.declared_region:
+            raise SealedAccessError(
+                f"a {what} embeds the input {day_iso} from the {region.value} region while "
+                f"declaring {context.declared_region.value}; a cached artefact inherits the region "
+                "of its inputs (docs/future_info_access_policy.md section 6)",
+                RefusalCode.SEALED_READ_REFUSED_CACHE,
+            )
+
+
+def feature_cache_builder(
+    context: AccessContext, target: Path, *, input_dates: Sequence[str], sealed_root: Path
+) -> Path:
+    """Gate a feature-cache build or read.
+
+    A cache embedding a post-cut-off input date is refused, and so is a cache addressed on the
+    sealed path: the feature cache is one of the stores whose **rows** are region-scoped (PD51).
+
+    Raises:
+        SealedAccessError: with ``SEALED_READ_REFUSED_CACHE``.
+    """
+    _refuse_sealed_target(
+        target,
+        sealed_root,
+        context.declared_region,
+        RefusalCode.SEALED_READ_REFUSED_CACHE,
+        "feature-cache builder",
+    )
+    _refuse_embedded_out_of_region(context, input_dates, "feature cache")
+    return target
+
+
+def plot_cache_writer(
+    context: AccessContext, target: Path, *, input_dates: Sequence[str], sealed_root: Path
+) -> Path:
+    """Gate a plot or cached-plot write (`[G p.26]` "cached plots can leak ...").
+
+    Raises:
+        SealedAccessError: with ``SEALED_READ_REFUSED_CACHE``.
+    """
+    _refuse_sealed_target(
+        target,
+        sealed_root,
+        context.declared_region,
+        RefusalCode.SEALED_READ_REFUSED_CACHE,
+        "plot/cache writer",
+    )
+    _refuse_embedded_out_of_region(context, input_dates, "cached plot")
+    return target
+
+
+# ---------------------------------------------------------------------------
+# Typed redaction for a proposer context
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ProposerContext:
+    """The discovery-only summary a proposer may see (`[G p.21, 26]`).
+
+    The field set is closed and the one holdout field is typed: there is no key a holdout *metric*
+    could be assigned to. ``[G p.26]`` "The registry may display holdout access status to the
+    proposer, but not holdout performance".
+    """
+
+    missingness: Mapping[str, object] = field(default_factory=dict)
+    exposure: Mapping[str, object] = field(default_factory=dict)
+    costs: Mapping[str, object] = field(default_factory=dict)
+    scorecard: Mapping[str, object] = field(default_factory=dict)
+    rejection_reasons: tuple[str, ...] = ()
+    holdout_access_status: HoldoutAccessStatus | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("missingness", "exposure", "costs", "scorecard"):
+            value = getattr(self, name)
+            if not isinstance(value, Mapping):
+                raise SealedAccessError(
+                    f"the proposer context field {name!r} must be a mapping, got "
+                    f"{type(value).__name__}",
+                    RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED,
+                )
+            for key in value:
+                _refuse_proposer_key(str(key), where=f"ProposerContext.{name}")
+        if self.holdout_access_status is not None and not isinstance(
+            self.holdout_access_status, HoldoutAccessStatus
+        ):
+            raise SealedAccessError(
+                "the proposer context's holdout field is typed HoldoutAccessStatus (status only, "
+                f"never performance); got {self.holdout_access_status!r}",
+                RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED,
+            )
+
+
+#: The one holdout field a proposer-context payload may carry: the typed access **status**.
+ALLOWED_PROPOSER_HOLDOUT_KEY: Final = "holdout_access_status"
+
+
+def _refuse_proposer_key(key: str, *, where: str) -> None:
+    lowered = key.lower()
+    if lowered == ALLOWED_PROPOSER_HOLDOUT_KEY:
+        return
+    if any(lowered.startswith(prefix) for prefix in FORBIDDEN_PROPOSER_KEY_PREFIXES):
+        raise SealedAccessError(
+            f"{where} carries the field {key!r}, which is validation/holdout information; "
+            "a proposer context is discovery-only and its holdout field is the typed status",
+            RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED,
+        )
+
+
+def build_proposer_context(payload: Mapping[str, object]) -> ProposerContext:
+    """Build a :class:`ProposerContext` from a payload, refusing any forbidden field.
+
+    Raises:
+        SealedAccessError: with ``PROPOSER_HOLDOUT_PERFORMANCE_REFUSED``.
+    """
+    for key in payload:
+        _refuse_proposer_key(str(key), where="the proposer payload")
+    status = payload.get("holdout_access_status")
+    if isinstance(status, str) and status not in {member.value for member in HoldoutAccessStatus}:
+        raise SealedAccessError(
+            f"holdout_access_status {status!r} is not a status value; holdout performance must not "
+            "reach a proposer context",
+            RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED,
+        )
+    rejection_reasons = payload.get("rejection_reasons") or ()
+    if not isinstance(rejection_reasons, (list, tuple)):
+        raise SealedAccessError(
+            "rejection_reasons must be a sequence of reason codes",
+            RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED,
+        )
+    return ProposerContext(
+        missingness=_as_mapping(payload.get("missingness")),
+        exposure=_as_mapping(payload.get("exposure")),
+        costs=_as_mapping(payload.get("costs")),
+        scorecard=_as_mapping(payload.get("scorecard")),
+        rejection_reasons=tuple(str(reason) for reason in rejection_reasons),
+        holdout_access_status=(None if status is None else HoldoutAccessStatus(str(status))),
+    )
+
+
+def _as_mapping(value: object) -> Mapping[str, object]:
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise SealedAccessError(
+            f"a proposer-context section must be a mapping, got {type(value).__name__}",
+            RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED,
+        )
+    return {str(k): v for k, v in value.items()}
+
+
+def proposer_holdout_performance(*_args: object, **_kwargs: object) -> NoReturn:
+    """Refuse holdout performance to a proposer context, unconditionally.
+
+    `[G p.26]`: "The registry may display holdout access status to the proposer, but not holdout
+    performance." This function exists so the refusal is a named, tested path, not an absence.
+
+    Raises:
+        SealedAccessError: always, with ``PROPOSER_HOLDOUT_PERFORMANCE_REFUSED``.
+    """
+    raise SealedAccessError(
+        "holdout performance must not reach a proposer-context process ([G p.26]); the registry "
+        "answers holdout access status only",
+        RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED,
+    )
+
+
+def holdout_access_status(
+    used: int, *, uses_per_pair: int = 1, pair_seen: bool = True
+) -> HoldoutAccessStatus:
+    """The status of a ``(holdout_id, freeze_id)`` pair: how many of its uses are gone.
+
+    Args:
+        used: how many accesses the pair has recorded.
+        uses_per_pair: ``historical_holdout_uses`` from the search spec (`[G p.35]`).
+        pair_seen: whether the pair is under a recorded freeze.
+
+    Returns:
+        The status, never a performance value.
+    """
+    if not pair_seen:
+        return HoldoutAccessStatus.NEVER_USED
+    if used <= 0:
+        return HoldoutAccessStatus.NEVER_USED
+    if used < uses_per_pair:
+        return HoldoutAccessStatus.USED
+    return HoldoutAccessStatus.EXHAUSTED
+
+
+# ---------------------------------------------------------------------------
+# The receipt: written before any read is returned
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SealedArtefact:
+    """A sealed artefact, addressed relative to the sealed root."""
+
+    artefact_id: str
+    store: Store
+    relative_path: str
+    region: Region
+    holdout_id: str
+
+    def resolved(self, sealed_root: Path) -> Path:
+        """The absolute path, refusing a relative path that could escape the root."""
+        if self.relative_path.startswith("/") or ".." in Path(self.relative_path).parts:
+            raise SealedAccessError(
+                f"the sealed artefact path {self.relative_path!r} must be relative and must not "
+                "escape the sealed root",
+                RefusalCode.SEALED_READ_REFUSED_SEARCH_QUERY,
+            )
+        return Path(sealed_root) / self.relative_path
+
+
+@dataclass(frozen=True)
+class ReceiptManifest:
+    """The one-time access receipt: 11 fields, hashed over their canonical JSON.
+
+    The field set and the canonical-JSON construction are the C1 fixture's
+    (``03_receipt_and_seal.yaml`` ``receipt_manifest``); the digest is **recorded, not
+    cryptographically signed** (plan C1).
+    """
+
+    access_id: str
+    access_index: int
+    artefact_bytes: int
+    artefact_path: str
+    artefact_sha256: str
+    freeze_id: str
+    holdout_id: str
+    requested_at: str
+    roles: tuple[str, ...]
+    schema_version: int
+    written_at: str
+
+    def to_mapping(self) -> dict[str, object]:
+        """The manifest as the mapping the canonical JSON is built from."""
+        return {
+            "access_id": self.access_id,
+            "access_index": self.access_index,
+            "artefact_bytes": self.artefact_bytes,
+            "artefact_path": self.artefact_path,
+            "artefact_sha256": self.artefact_sha256,
+            "freeze_id": self.freeze_id,
+            "holdout_id": self.holdout_id,
+            "requested_at": self.requested_at,
+            "roles": list(self.roles),
+            "schema_version": self.schema_version,
+            "written_at": self.written_at,
+        }
+
+    def canonical_json(self) -> str:
+        """The canonical JSON the digest is taken over (sorted keys, no whitespace)."""
+        return canonical_json(self.to_mapping())
+
+    def sha256(self) -> str:
+        """SHA-256 of the canonical JSON, lowercase hex."""
+        return hashlib.sha256(self.canonical_json().encode()).hexdigest()
+
+
+def canonical_manifest_json(manifest: ReceiptManifest) -> str:
+    """The canonical JSON of a receipt manifest (the pinned construction)."""
+    return manifest.canonical_json()
+
+
+def build_receipt_manifest(
+    *,
+    access_id: str,
+    access_index: int,
+    artefact_bytes: int,
+    artefact_path: str,
+    artefact_sha256: str,
+    freeze_id: str,
+    holdout_id: str,
+    requested_at: str,
+    roles: Sequence[str],
+    written_at: str,
+    schema_version: int = RECEIPT_SCHEMA_VERSION,
+) -> ReceiptManifest:
+    """Build a receipt manifest, validating the two timestamps' format.
+
+    Raises:
+        ValueError: a timestamp is not the canonical ``YYYY-MM-DDTHH:MM:SSZ`` form, the access index
+            is below 1, or ``roles`` is empty.
+    """
+    for name, value in (("requested_at", requested_at), ("written_at", written_at)):
+        if not isinstance(value, str) or _TIME_RE.fullmatch(value) is None:
+            raise ValueError(
+                f"{name} must be the receipt's canonical UTC form YYYY-MM-DDTHH:MM:SSZ, got "
+                f"{value!r}"
+            )
+    if access_index < 1:
+        raise ValueError(f"access_index must be >= 1, got {access_index}")
+    if not roles:
+        raise ValueError("a receipt names at least one role:['role:actor', ...]")
+    return ReceiptManifest(
+        access_id=access_id,
+        access_index=access_index,
+        artefact_bytes=artefact_bytes,
+        artefact_path=artefact_path,
+        artefact_sha256=artefact_sha256,
+        freeze_id=freeze_id,
+        holdout_id=holdout_id,
+        requested_at=requested_at,
+        roles=tuple(roles),
+        schema_version=schema_version,
+        written_at=written_at,
+    )
+
+
+class ReceiptStore(Protocol):
+    """Where holdout-access receipts live (append-only)."""
+
+    def used(self, holdout_id: str, freeze_id: str) -> int:
+        """How many receipts exist for the pair."""
+        ...
+
+    def record(self, manifest: ReceiptManifest, *, code_commit: str) -> None:
+        """Append the receipt (and its ``holdout_access`` event)."""
+        ...
+
+    def exists(self, access_id: str) -> bool:
+        """Whether the receipt is present."""
+        ...
+
+
+class RegistryReceiptStore:
+    """The registry-backed receipt store: one ``holdout_access`` event plus one receipt row.
+
+    Both are written in the same transaction, so a read cannot observe an event without its receipt.
+    """
+
+    def __init__(self, registry: Registry) -> None:
+        self._registry = registry
+
+    def used(self, holdout_id: str, freeze_id: str) -> int:
+        """Receipts already recorded for the pair (the one-use counter, R5)."""
+        row = self._registry._conn.execute(
+            "SELECT count(*) FROM holdout_access_receipt WHERE holdout_id = ? AND freeze_id = ?",
+            (holdout_id, freeze_id),
+        ).fetchone()
+        return int(row[0])
+
+    def next_index(self, holdout_id: str, freeze_id: str) -> int:
+        """The next 1-based access index for the pair."""
+        row = self._registry._conn.execute(
+            "SELECT coalesce(max(access_index), 0) FROM holdout_access_receipt "
+            "WHERE holdout_id = ? AND freeze_id = ?",
+            (holdout_id, freeze_id),
+        ).fetchone()
+        return int(row[0]) + 1
+
+    def record(self, manifest: ReceiptManifest, *, code_commit: str) -> None:
+        """Append the receipt row and the ``holdout_access`` event atomically."""
+        with self._registry.transaction():
+            self._registry._conn.execute(
+                "INSERT INTO holdout_access_receipt (access_id, access_index, holdout_id, "
+                "freeze_id, artefact_path, artefact_sha256, artefact_bytes, roles_json, "
+                "requested_at, written_at, manifest_json, manifest_sha256, recorded_at_utc, "
+                "code_commit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    manifest.access_id,
+                    manifest.access_index,
+                    manifest.holdout_id,
+                    manifest.freeze_id,
+                    manifest.artefact_path,
+                    manifest.artefact_sha256,
+                    manifest.artefact_bytes,
+                    canonical_json(list(manifest.roles)),
+                    manifest.requested_at,
+                    manifest.written_at,
+                    manifest.canonical_json(),
+                    manifest.sha256(),
+                    self._registry.now_utc().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                    code_commit,
+                ),
+            )
+            self._registry.append_event(
+                entity_type="holdout_access",
+                entity_id=manifest.access_id,
+                from_state=None,
+                to_state="exposed",
+                payload={
+                    "access_index": manifest.access_index,
+                    "artefact_sha256": manifest.artefact_sha256,
+                    "freeze_id": manifest.freeze_id,
+                    "holdout_id": manifest.holdout_id,
+                    "manifest_sha256": manifest.sha256(),
+                    "roles": list(manifest.roles),
+                },
+                code_commit=code_commit,
+            )
+
+    def exists(self, access_id: str) -> bool:
+        """Whether the receipt row is present."""
+        row = self._registry._conn.execute(
+            "SELECT 1 FROM holdout_access_receipt WHERE access_id = ?", (access_id,)
+        ).fetchone()
+        return row is not None
+
+
+class HoldoutUseCounter:
+    """Answers holdout-access **status** for a pair (never performance).
+
+    The pair is ``(holdout_id, freeze_id)``.
+    """
+
+    def __init__(self, store: ReceiptStore, *, uses_per_pair: int) -> None:
+        self._store = store
+        self._uses_per_pair = uses_per_pair
+
+    @property
+    def uses_per_pair(self) -> int:
+        """``historical_holdout_uses`` (`[G p.35]`)."""
+        return self._uses_per_pair
+
+    def remaining(self, holdout_id: str, freeze_id: str) -> int:
+        """Uses left for the pair (never negative)."""
+        return max(0, self._uses_per_pair - self._store.used(holdout_id, freeze_id))
+
+    def status(self, holdout_id: str, freeze_id: str) -> HoldoutAccessStatus:
+        """The pair's status."""
+        return holdout_access_status(
+            self._store.used(holdout_id, freeze_id), uses_per_pair=self._uses_per_pair
+        )
+
+
+class SealedReader:
+    """Exposes a sealed artefact exactly once per ``(holdout_id, freeze_id)``, receipt first.
+
+    Order of operations (nothing is returned before step 5):
+
+    1. the caller's role must be the final reviewer, the artefact's region must be ``holdout``
+       and the read must declare ``holdout`` (a region-named read, PD51);
+    2. the ``(holdout_id, freeze_id)`` pair must be under a recorded freeze and must have a use left
+       (``historical_holdout_uses`` read from the **spec**, `[G p.35]`; R5);
+    3. the artefact's bytes are read and hashed;
+    4. the 11-field receipt manifest is built and its canonical-JSON digest computed;
+    5. the receipt row and the ``holdout_access`` event are appended;
+    6. the receipt is re-read; only if it is present does the call return the artefact — otherwise
+       ``RECEIPT_NOT_WRITTEN`` and no read.
+    """
+
+    def __init__(
+        self,
+        *,
+        root: Path,
+        calendar: RegionCalendar,
+        receipts: ReceiptStore,
+        frozen: Set[str],
+        spec: SearchSpec,
+        repo_root: Path | None = None,
+        clock: object = second_precision_clock,
+    ) -> None:
+        self._root = Path(root)
+        self._calendar = calendar
+        self._receipts = receipts
+        self._frozen = set(frozen)
+        self._clock = clock
+        if repo_root is not None and not sealed_root_is_outside_repo(self._root, repo_root):
+            raise SealedAccessError(
+                f"the sealed-results root {self._root} is inside the repository working tree "
+                f"{repo_root}; the sealed store lives outside it (PD51)",
+                RefusalCode.SEALED_READ_REFUSED_SEARCH_QUERY,
+            )
+        try:
+            uses = spec.value("search.historical_holdout_uses")
+        except KeyError:  # pragma: no cover - the spec always carries the [G p.35] block
+            raise ValueError(
+                "the search spec has no search.historical_holdout_uses; the one-use count is a "
+                "spec value and is never supplied at runtime"
+            ) from None
+        if not isinstance(uses, int) or isinstance(uses, bool) or uses < 1:
+            raise ValueError(f"search.historical_holdout_uses must be a positive int, got {uses!r}")
+        self._counter = HoldoutUseCounter(receipts, uses_per_pair=uses)
+
+    @property
+    def root(self) -> Path:
+        """The sealed-results root this reader was given."""
+        return self._root
+
+    @property
+    def counter(self) -> HoldoutUseCounter:
+        """The one-use counter (status only)."""
+        return self._counter
+
+    def expose(
+        self,
+        *,
+        artefact: SealedArtefact,
+        holdout_id: str,
+        freeze_id: str,
+        role: AccessRole,
+        declared_region: Region,
+        access_id: str,
+        requested_at: str,
+        roles: Sequence[str],
+        code_commit: str,
+    ) -> SealedArtefact:
+        """Expose the artefact, writing exactly one receipt before any read is returned.
+
+        Raises:
+            SealedAccessError: ``REGION_OUT_OF_SCOPE`` for an out-of-region read,
+                ``HOLDOUT_USE_EXHAUSTED`` for a second access under the same freeze (or a freeze
+                that is not recorded), and ``RECEIPT_NOT_WRITTEN`` when the receipt did not land.
+        """
+        if artefact.region is not Region.HOLDOUT or declared_region is not Region.HOLDOUT:
+            raise SealedAccessError(
+                f"the artefact {artefact.artefact_id!r} is in the {artefact.region.value} region "
+                f"and the read declares {declared_region.value}; exposing it needs a holdout-"
+                "region read",
+                RefusalCode.REGION_OUT_OF_SCOPE,
+            )
+        if role is not AccessRole.FINAL_REVIEWER:
+            raise SealedAccessError(
+                f"the {role.value} role may not inspect sealed results; [G p.26] reserves that for "
+                "the final reviewer, after freeze",
+                RefusalCode.HOLDOUT_USE_EXHAUSTED,
+            )
+        if freeze_id not in self._frozen:
+            raise SealedAccessError(
+                f"no freeze {freeze_id!r} is recorded, so the pair ({holdout_id!r}, {freeze_id!r}) "
+                "has no use assigned; the final reviewer inspects sealed results only after freeze "
+                "([G p.26])",
+                RefusalCode.HOLDOUT_USE_EXHAUSTED,
+            )
+        if holdout_id != artefact.holdout_id:
+            raise SealedAccessError(
+                f"the artefact belongs to holdout {artefact.holdout_id!r}, not {holdout_id!r}",
+                RefusalCode.REGION_OUT_OF_SCOPE,
+            )
+        if self._counter.remaining(holdout_id, freeze_id) < 1:
+            raise SealedAccessError(
+                f"no use remains for ({holdout_id!r}, {freeze_id!r}): the historical holdout has "
+                "exactly one use per freeze ([G p.35] historical_holdout_uses)",
+                RefusalCode.HOLDOUT_USE_EXHAUSTED,
+            )
+        path = artefact.resolved(self._root)
+        if not path.is_file():
+            raise SealedAccessError(
+                f"the sealed artefact {artefact.relative_path!r} does not exist under the sealed "
+                "root",
+                RefusalCode.REGION_OUT_OF_SCOPE,
+            )
+        data = path.read_bytes()
+        manifest = build_receipt_manifest(
+            access_id=access_id,
+            access_index=self._next_index(holdout_id, freeze_id),
+            artefact_bytes=len(data),
+            artefact_path=artefact.relative_path,
+            artefact_sha256=hashlib.sha256(data).hexdigest(),
+            freeze_id=freeze_id,
+            holdout_id=holdout_id,
+            requested_at=requested_at,
+            roles=roles,
+            written_at=receipt_timestamp(self._now()),
+        )
+        self._receipts.record(manifest, code_commit=code_commit)
+        if not self._receipts.exists(manifest.access_id):
+            raise SealedAccessError(
+                f"the receipt {manifest.access_id!r} was not written; a sealed read is never "
+                "returned before its receipt exists ([G p.21])",
+                RefusalCode.RECEIPT_NOT_WRITTEN,
+            )
+        return artefact
+
+    def _next_index(self, holdout_id: str, freeze_id: str) -> int:
+        next_index = getattr(self._receipts, "next_index", None)
+        if callable(next_index):
+            return int(next_index(holdout_id, freeze_id))
+        return self._receipts.used(holdout_id, freeze_id) + 1
+
+    def _now(self) -> datetime:
+        clock = self._clock
+        if callable(clock):
+            value = clock()
+            if isinstance(value, datetime):
+                return value
+        raise TypeError("the seal clock must be callable and return a datetime")

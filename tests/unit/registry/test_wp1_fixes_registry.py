@@ -1,5 +1,5 @@
 """WP1 fixer regression tests for the registry: closed entity types, DDL drift on open,
-snapshot field validation, schema version 2 (``row_count_basis``).
+snapshot field validation, schema version 2 (``row_count_basis``) and the C1 v3 bump.
 
 On the pre-fix commit a4d7e02 a dropped trigger was silently recreated on open, any
 ``entity_type`` was accepted, ``adapter_commit='a'`` and ``fetched_at='garbageZ'`` were stored.
@@ -15,6 +15,7 @@ import pytest
 from aiquant.registry.sqlite_events import (
     APPEND_ONLY_TABLES,
     ENTITY_TYPES,
+    EVENT_GUARD_TRIGGERS,
     MAX_SOURCE_LENGTH,
     SCHEMA_VERSION,
     Registry,
@@ -53,11 +54,11 @@ def _snapshot(**changes: object) -> SourceSnapshot:
 # -- schema version / basis column --------------------------------------------------------------
 
 
-def test_schema_version_is_2_and_the_basis_column_exists(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 2
+def test_schema_version_is_3_and_the_basis_column_exists(tmp_path: Path) -> None:
+    assert SCHEMA_VERSION == 3
     with Registry(tmp_path / "r.sqlite3") as reg:
         columns = [r[1] for r in reg._conn.execute("PRAGMA table_info(source_snapshot)")]
-        assert reg._conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert reg._conn.execute("PRAGMA user_version").fetchone()[0] == 3
     assert columns[columns.index("row_count") + 1] == "row_count_basis"
 
 
@@ -67,7 +68,7 @@ def test_a_version_1_database_is_refused_not_silently_migrated(tmp_path: Path) -
     raw = sqlite3.connect(path)
     raw.execute("PRAGMA user_version = 1")
     raw.close()
-    with pytest.raises(RegistryIntegrityError, match="schema version 1, expected 2"):
+    with pytest.raises(RegistryIntegrityError, match="schema version 1, expected 3"):
         Registry(path)
 
 
@@ -223,7 +224,19 @@ def test_require_db_int_wording_names_the_field() -> None:
 
 
 def test_entity_types_are_the_documented_closed_set() -> None:
-    assert frozenset({"source_snapshot", "release", "trial", "cache"}) == ENTITY_TYPES
+    documented = {
+        "source_snapshot",
+        "release",
+        "trial",
+        "cache",
+        # C1 (plan C1 schema bullet, pinned by the C1 fixture's entity_types_added): the
+        # closed set grows by exactly these five.
+        "attempt",
+        "hypothesis",
+        "campaign",
+        "holdout_access",
+    }
+    assert documented == ENTITY_TYPES
 
 
 @pytest.mark.parametrize(
@@ -241,8 +254,10 @@ def test_unknown_entity_types_are_rejected_without_side_effects(
         assert reg.events() == []
 
 
-@pytest.mark.parametrize("entity_type", sorted(ENTITY_TYPES - {"trial"}))
-def test_every_allowed_non_trial_type_is_accepted(tmp_path: Path, entity_type: str) -> None:
+# `trial` and `attempt` are the two lifecycle types the [G p.26] state machine governs, so
+# neither accepts an arbitrary to_state; every OTHER member of the closed set does.
+@pytest.mark.parametrize("entity_type", sorted(ENTITY_TYPES - {"trial", "attempt"}))
+def test_every_allowed_non_lifecycle_type_is_accepted(tmp_path: Path, entity_type: str) -> None:
     with Registry(tmp_path / "r.sqlite3", clock=_clock) as reg:
         reg.append_event(
             entity_type=entity_type, entity_id="1", from_state=None, to_state="s",
@@ -287,7 +302,7 @@ def test_fresh_empty_database_initialises_and_reopens_cleanly(tmp_path: Path, wa
     finally:
         conn.close()
     assert kinds.count("table") >= len(APPEND_ONLY_TABLES)
-    assert kinds.count("trigger") == 3 * len(APPEND_ONLY_TABLES)
+    assert kinds.count("trigger") == 3 * len(APPEND_ONLY_TABLES) + len(EVENT_GUARD_TRIGGERS)
 
 
 @pytest.mark.parametrize("trigger_suffix", ["no_update", "no_delete", "no_replace"])
