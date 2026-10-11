@@ -197,8 +197,8 @@ escalations:
 - id: E-PB5-4
   title: 'the carry return denominator: 1.15E (PD16 v2) vs the deployed capital (D99 E-2)'
   text: PD16 v2/D84 fixes the committed capital at 1.15E and requires the carry's returns/Sharpe/drawdown/turnover on it, identical across all four; the PB3 fixture's accepted reading (D99 E-2) reports
-    the DEPLOYED capital q*spot_ref + 1.3*q*perp_ref, which is smaller by the unallocated lot remainder (here 114,999.54 vs 115,000.00). This fixture publishes both and does not choose; the report must
-    state one denominator and keep it consistent
+    the DEPLOYED capital q*spot_ref + 1.3*q*perp_ref, which is smaller (here 114,829.15 vs 115,000.00). This fixture publishes both and does not choose; the report must state one denominator and keep it
+    consistent
 - id: E-PB5-5
   title: '''cumulative return'': compounded product or arithmetic sum'
   text: '[G p.16] says ''cumulative return'' without a formula.  This world is designed so both readings give the same sign (trend) and the same ranking (xsmom) in every decision fixtured here, and the
