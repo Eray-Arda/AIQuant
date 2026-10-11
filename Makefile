@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts crypto-acquire crypto-audit crypto-baselines gate-b
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-account crypto-acquire crypto-audit crypto-baselines gate-b
 
 check: lint format-check typecheck oracles test
 
@@ -98,6 +98,23 @@ wp8-universe:
 # RUNNER_ARGS="--version v1-..." pins a release.
 runner-counts:
 	uv run python -m aiquant.runs.counts_cli $(RUNNER_ARGS)
+
+# Runner phase 2b (real data): the equity ACCOUNT path. For each factor (momentum, lowvol) and each
+# portfolio label the phase-1 factor code fixes (FUNDED_RESEARCH_PORTFOLIO, ECONOMIC_FACTOR_SPREAD)
+# one continuous segmented WP3 account (D69, conventions C24-C28) is driven over every NYSE session
+# from the first decision date to the data end: targets at the next session's open with the D49
+# costs (10 bp per side at 1x/2x/3x), borrow on the actual short notional at 0.0025/252 per listed
+# session and the three D76 recovery variants (1.0/0.7/0.0) side by side with NO headline. A U23/U26
+# engine rejection is RECORDED (code, session, affected names), the affected month is `unavailable`
+# and the run CONTINUES (D74, D77): a raise is an outcome, never a swallow. Writes
+# reports/runner/account_performance.{json,md} (committed aggregates; the header holds the release
+# ids and file digests, the FROZEN_v2 spec SHA-256 and the code commit) and
+# data/reports/runner/account_daily.parquet (gitignored detail). Run it twice: the printed SHA-256
+# must not change (determinism). ACCOUNT_ARGS=--allow-dirty records '<sha>-dirty' for uncommitted
+# code; ACCOUNT_ARGS="--version v1-..." pins a release; ACCOUNT_ARGS="--starting-cash 1000000"
+# sets the scale-only starting cash (not a frozen spec value).
+runner-account:
+	uv run python -m aiquant.runs.phase2b $(ACCOUNT_ARGS)
 
 # WP4: SimFin FREE-tier acquisition into data/raw (gitignored) and the registry at
 # data/registry.sqlite; writes reports/wp4/source_manifest.json and entitlement_audit.json.
