@@ -869,3 +869,46 @@ def test_stress_scenario_shift_and_parameters() -> None:
     assert "sensitivity" in shifted.label
     with pytest.raises(InputError, match="not a declared parameter"):
         risk_policy.shift_scenario(base=base, parameter="nope", value=Fraction(0))
+
+
+def test_production_square_root_reading_and_declared_precision_fallback() -> None:
+    """D129: above the fixture scale the square root takes the declared-precision path.
+
+    A real archive's 30-day variance is a hundreds-of-digits fraction that cannot be factorised;
+    at or below ``_EXACT_FACTORISATION_MAX_BITS`` the exact decomposition is untouched (every
+    fixture value stays bit-identical), above it the root is ``Decimal.sqrt`` at the published
+    working precision converted with D53's ``Fraction(Decimal(...))`` and kept in rational
+    canonical form, and the selection is stated for the run's records.
+    """
+    from decimal import Decimal, localcontext
+
+    from aiquant.crypto.baselines.panels import TargetPrecision
+    from aiquant.crypto.ledger.radical import (
+        _DECIMAL_ROOT_PRECISION,
+        _EXACT_FACTORISATION_MAX_BITS,
+        Radical,
+        square_root_reading,
+    )
+
+    # a fixture-scale operand keeps the exact decomposition (the fixture contract)
+    exact = Radical.of_square(Fraction(9, 16))
+    assert exact.rational == Fraction(3, 4)
+    assert exact.radicand == 1
+    surd = Radical.of_square(Fraction(2))
+    assert surd.radicand == 2  # sqrt(2) stays the exact surd of the fixtures
+    assert _EXACT_FACTORISATION_MAX_BITS >= 2  # the guard is above every fixture operand
+    # above it: the declared-precision rational root, no radicand, no refusal
+    operand = Fraction(10**40) / 3  # ~132 bits
+    assert (operand.numerator * operand.denominator).bit_length() > _EXACT_FACTORISATION_MAX_BITS
+    with localcontext() as ctx:
+        ctx.prec = _DECIMAL_ROOT_PRECISION
+        expected = Fraction((Decimal(operand.numerator) / Decimal(operand.denominator)).sqrt())
+    fallback = Radical.of_square(operand)
+    assert fallback.radicand == 1
+    assert fallback.rational == expected
+    assert fallback.rational**2 == expected * expected  # deterministic, no clock, no cache
+    assert Radical.of_square(operand) == fallback
+    # the selection is published with the production precision, not with the fixture one
+    assert "exact factorisation" in square_root_reading()
+    assert square_root_reading() in TargetPrecision.production().text
+    assert square_root_reading() not in TargetPrecision.exact().text

@@ -61,6 +61,7 @@ __all__ = [
     "TrendFill",
     "TrendSignal",
     "TrendVolatility",
+    "held_mark",
     "trend_account",
     "trend_book",
     "trend_execution",
@@ -965,11 +966,13 @@ def trend_account(
         gross_exposure = Fraction(0)
         net_exposure = Fraction(0)
         for instrument_id, quantity in quantities.items():
-            today = close_on(inputs, instrument_id, day)
+            # a held position is valued at the freshest real observation of each day (class 8):
+            # an incomplete day's own last traded close, never a stale carry
+            today, _ = held_mark(inputs, instrument_id, day)
             basis = (
                 entry_prices[instrument_id]
                 if index == 0
-                else close_on(inputs, instrument_id, previous)
+                else held_mark(inputs, instrument_id, previous)[0]
             )
             gross_pnl += quantity * (today - basis)
             net_exposure += quantity * today
@@ -1023,6 +1026,68 @@ def close_on(inputs: BaselineInputs, instrument_id: str, day: date) -> Fraction:
             f"unavailable ({reason}): a stale mark is never carried into a baseline return"
         )
     return bar.close_usd
+
+
+def _prior_mark(inputs: BaselineInputs, instrument_id: str, day: date) -> tuple[date, Fraction]:
+    """The last observed mark strictly before ``day`` (the class-9 unchanged mark).
+
+    Raises:
+        InputError: no earlier observation exists (the position cannot be marked before it has ever
+            been priced) or the walk finds none within a decade of days.
+    """
+    cursor = day - timedelta(days=1)
+    for _ in range(3660):  # a decade: far beyond any documented archive hole
+        bar = inputs.daily_bar(instrument_id, cursor)
+        if bar is not None and bar.close_usd > 0 and bar.hours_present >= 1:
+            return cursor, bar.close_usd
+        cursor -= timedelta(days=1)
+    raise InputError(
+        f"{instrument_id} {day.isoformat()}: no prior observed mark exists (the position has "
+        "never been priced), so a venue no-trade day cannot hold it (never an invented price)"
+    )
+
+
+def held_mark(inputs: BaselineInputs, instrument_id: str, day: date) -> tuple[Fraction, str]:
+    """The close used to VALUE an already-held position on ``day``, with its provenance ([G p.7]).
+
+    The controller's class-8 decision: an incomplete day (fewer than 24 hourly slots) still has a
+    **fresh, real venue observation** - the last hour that traded - and that is what a held
+    position is marked at; D68's prohibition targets carrying an OLD day's mark forward without a
+    fresh quote, and PD23's complete-day rule governs usability for **signals, fills, eligibility
+    and the benchmark composition**, never this mark. The provenance is returned so the record can
+    publish it (``incomplete_day_last_close`` with the hour count), and a bar with no traded close
+    at all still refuses: there is nothing real to observe.
+
+    Raises:
+        InputError: the bar is absent, carries no positive close, or has no hourly slots at all.
+    """
+    bar = inputs.daily_bar(instrument_id, day)
+    if bar is None:
+        # class 9, one hard disambiguation: a month the manifest carries no entry for is an
+        # ACQUISITION hole and refuses loudly (a data problem is never masked); a day the archived
+        # month simply has no rows for is a venue NO-TRADE day - the venue produced no new
+        # information, so the truthful value change is zero and the position keeps its prior mark,
+        # recorded. Nothing is invented: the prior mark is the last observed price.
+        covered = inputs.archive_periods.get(instrument_id)
+        if not covered or (day.year, day.month) not in covered:
+            raise InputError(
+                f"{instrument_id} {day.isoformat()}: the archive manifest carries no entry for "
+                f"{day.year:04d}-{day.month:02d}, so the missing day is an acquisition hole - the "
+                "held position is not marked from an unarchived month (never an invented price)"
+            )
+        prior_day, prior_close = _prior_mark(inputs, instrument_id, day)
+        return prior_close, f"venue_no_trade_day(prior_mark={prior_day.isoformat()})"
+    if bar.usable:
+        return bar.close_usd, "usable_daily_close"
+    if bar.close_usd > 0 and bar.hours_present >= 1:
+        return bar.close_usd, (
+            f"incomplete_day_last_close(hours={bar.hours_present},reason={bar.reason or 'unknown'})"
+        )
+    raise InputError(
+        f"{instrument_id} {day.isoformat()}: the day has no traded close "
+        f"({bar.hours_present} hourly slots, reason {bar.reason or 'unknown'}), so the held "
+        "position cannot be marked at any real observation (never an invented price; [G p.14])"
+    )
 
 
 def funding_of_day(
@@ -1131,7 +1196,7 @@ def carry_into_fill(
         if quantity == 0:
             continue
         instrument_id = fill.instrument_id
-        previous_close = close_on(inputs, instrument_id, execution.decision_day)
+        previous_close, _ = held_mark(inputs, instrument_id, execution.decision_day)
         quantities[instrument_id] = quantity
         bar = inputs.hourly_bar(instrument_id, fill_instant)
         if bar is None:
@@ -1190,9 +1255,9 @@ def scenario_returns(
             basis = (
                 entry_prices[instrument_id]
                 if index == 0
-                else close_on(inputs, instrument_id, previous)
+                else held_mark(inputs, instrument_id, previous)[0]
             )
-            gross_pnl += quantity * (close_on(inputs, instrument_id, day) - basis)
+            gross_pnl += quantity * (held_mark(inputs, instrument_id, day)[0] - basis)
         funding = (
             Fraction(0) if multiplier == 0 else funding_of_day(inputs, execution, day, quantities)
         )

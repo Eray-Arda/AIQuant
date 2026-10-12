@@ -114,6 +114,10 @@ class DailyBaselineRecord:
     #: The [G p.7] code of a **decision-level** missing-data event (a min-4 suspension); per
     #: instrument events ride in ``skipped``. ``None``: the note is an annotation only.
     missing_reason: str | None = None
+    #: The day's held positions valued at an incomplete day's own last traded close, with the
+    #: provenance text ([G p.7], the class-8 decision): the freshest real observation, never a
+    #: stale carry. Empty on a day every held position's bar is complete for.
+    mark_provenance: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     #: The instruments whose **computed** target was exactly zero and whose held position was
     #: therefore exited at the PD20 open (the desired position is flat; costs are charged on the
     #: traded delta). Distinct from ``skipped``: an uncomputed/skipped instrument holds.
@@ -147,6 +151,7 @@ class DailyBaselineRecord:
                 ],
                 "missing_reason": self.missing_reason,
                 "exits": list(self.exits),
+                "mark_provenance": dict(sorted(self.mark_provenance.items())),
                 "note": self.note,
             }
         )
@@ -284,12 +289,14 @@ def _trend_series(
         standing_gross = Fraction(0)
         standing_net = Fraction(0)
         for instrument_id, quantity in standing.items():
-            close = trend_module.close_on(inputs, instrument_id, day)
+            close, _ = trend_module.held_mark(inputs, instrument_id, day)
             fill_price = fill_prices.get(instrument_id)
             if fill_price is None:
                 # no PD20 fill bar: the standing position's own day is measured between the two
                 # real closes it has ([G p.7]: a missing bar is a recorded no_trade, never a zero)
-                fill_price = trend_module.close_on(inputs, instrument_id, day - timedelta(days=1))
+                fill_price, _ = trend_module.held_mark(
+                    inputs, instrument_id, day - timedelta(days=1)
+                )
             standing_pnl[instrument_id] = quantity * (close - fill_price)
             standing_gross += abs(quantity * close)
             standing_net += quantity * close
@@ -313,7 +320,10 @@ def _trend_series(
             for instrument_id, quantity in carried_quantities.items():
                 price = fill_prices.get(instrument_id)
                 if price is None:
-                    price = trend_module.close_on(inputs, instrument_id, day - timedelta(days=1))
+                    # a held book is valued at the freshest real observation (class 8)
+                    price, _ = trend_module.held_mark(
+                        inputs, instrument_id, day - timedelta(days=1)
+                    )
                 pretrade[instrument_id] = quantity * price / equity_at_fill
                 if instrument_id in standing:
                     realized_weights[instrument_id] = pretrade[instrument_id]
@@ -357,11 +367,18 @@ def _trend_series(
                 value / starting
             )
         for instrument_id, quantity in executed.items():
-            close = trend_module.close_on(inputs, instrument_id, day)
+            close, _ = trend_module.held_mark(inputs, instrument_id, day)
             value = quantity * (close - fill_prices[instrument_id])
             contributions[instrument_id] = contributions.get(instrument_id, Fraction(0)) + (
                 value / starting
             )
+        # class 8: every held position's day mark is recorded with its provenance, so a stale-mark
+        # audit can see where an incomplete day's own last traded close was used
+        mark_provenance: dict[str, str] = {}
+        for instrument_id in sorted(set(executed) | set(standing)):
+            _, provenance = trend_module.held_mark(inputs, instrument_id, day)
+            if provenance != "usable_daily_close":
+                mark_provenance[instrument_id] = provenance
         skipped = _trend_skips(book, execution, standing)
         noted_unfilled = set(execution.unfilled)
         notes = [
@@ -408,6 +425,7 @@ def _trend_series(
                 turnover_equity_usd=equity_at_fill,
                 skipped=skipped,
                 exits=tuple(sorted(exited)),
+                mark_provenance=MappingProxyType(mark_provenance),
                 note="; ".join(notes),
             )
         )
@@ -602,11 +620,19 @@ def run_xsmom(
     for index, day_row in enumerate(account.days):
         marked = day_row.day_utc - timedelta(days=1)
         contributions: dict[str, Fraction] = {}
+        mark_provenance: dict[str, str] = {}
         for instrument_id, weight in day_row.pretrade_weights.items():
             growth_return = xsmom_module.day_return(inputs, instrument_id, marked)
             contributions[instrument_id] = (
                 day_row.equity_start_usd * weight * growth_return / account.denominator_usd
             )
+            if weight != 0:
+                # the class-8/9 mark provenance of the held book's own day, recorded exactly as the
+                # trend driver records it, so a stale-mark audit sees where a held position was
+                # valued from an incomplete day's own close or held through a venue no-trade day
+                _, provenance = trend_module.held_mark(inputs, instrument_id, marked)
+                if provenance != "usable_daily_close":
+                    mark_provenance[instrument_id] = provenance
         skipped: tuple[tuple[str, str], ...] = tuple(
             (instrument_id, _reason_code(reason))
             for instrument_id, reason in decisions[index].ranking.skipped
@@ -632,6 +658,7 @@ def run_xsmom(
                     {name: values[index] for name, values in scenarios.items()}
                 ),
                 contributions=MappingProxyType(contributions),
+                mark_provenance=MappingProxyType(mark_provenance),
                 signed_exposure=MappingProxyType(dict(day_row.target_weights)),
                 pretrade_weights=day_row.pretrade_weights,
                 skipped=skipped,

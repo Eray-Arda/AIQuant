@@ -413,7 +413,7 @@ def test_xsmom_zero_growth_refuses(parameters: BaselineParameters) -> None:
 
 
 def test_xsmom_day_return_refuses_a_missing_close(parameters: BaselineParameters) -> None:
-    """Valuing a held book needs both closes; a gap refuses rather than forward-fills."""
+    """A day in an unarchived month is an acquisition hole: the held book refuses, never fills."""
     world = tiny_world(parameters, days=40, signed=("AAAUSDT", "BBBUSDT"))
     holed = BaselineInputs(
         daily_bars=MappingProxyType(
@@ -429,9 +429,11 @@ def test_xsmom_day_return_refuses_a_missing_close(parameters: BaselineParameters
         parameters=parameters,
         mark_source=world.mark_source,
     )
-    with pytest.raises(InputError):
+    # this world declares no archive coverage, so the missing day cannot be a venue no-trade day:
+    # it is an acquisition hole (the class-9 disambiguation) and refuses loudly
+    with pytest.raises(InputError, match="acquisition hole"):
         xsmom_module.day_return(holed, "binance_usdm:AAAUSDT", FIRST_DAY + timedelta(days=36))
-    with pytest.raises(InputError):
+    with pytest.raises(InputError, match="acquisition hole"):
         xsmom_module.day_return(world, "nope", FIRST_DAY + timedelta(days=36))
     # an empty book revalues to exactly 1 and no contributions
     assert xsmom_module.revalue(world, {}, FIRST_DAY + timedelta(days=35)) == (
@@ -884,3 +886,266 @@ def test_hourly_bar_record_mapping(parameters: BaselineParameters) -> None:
     terms = InstrumentTerms("x", "X", Fraction(1, 100), Fraction(10))
     assert terms.symbol == "X"
     del parameters
+
+
+def test_held_mark_uses_the_incomplete_days_own_last_close(
+    parameters: BaselineParameters,
+) -> None:
+    """Class 8: a held position is valued at the incomplete day's OWN last traded close.
+
+    The controller's decision: that close is a fresh, real venue observation - D68's prohibition
+    targets carrying an OLD day's mark forward without a fresh quote, and PD23's complete-day rule
+    governs usability for signals, fills, eligibility and the benchmark composition. The valuation
+    records its provenance (``incomplete_day_last_close`` with the hour count); the incomplete bar
+    stays unusable everywhere a *signal* is consumed; the next complete day reverts; and a day with
+    no traded close at all still refuses.
+    """
+    from dataclasses import replace as dataclass_replace
+
+    world = tiny_world(parameters, days=100, signed=("AAAUSDT", "BBBUSDT", "CCCUSDT"))
+    days = daily_module.consecutive_days(_warm_trend_days(world))
+    holed_day = days[2]
+    instrument_id = "binance_usdm:AAAUSDT"
+    bars = world.daily_bars[instrument_id]
+    patched = tuple(
+        dataclass_replace(bar, hours_present=23, usable=False, reason="no_trade")
+        if bar.day_utc == holed_day
+        else bar
+        for bar in bars
+    )
+    daily = dict(world.daily_bars)
+    daily[instrument_id] = patched
+    # the synthetic world has no mark tape, so a settlement on the holed day would read the daily
+    # fallback and refuse (the real run's D98 marks come from the markPriceKlines tape); that one
+    # day's settlement rows are dropped so the class-8 mark is what this test measures
+    funding = dict(world.funding)
+    funding[instrument_id] = tuple(
+        row for row in funding[instrument_id] if row.calc_time_utc.date() != holed_day
+    )
+    holed = dataclass_replace(
+        world, daily_bars=MappingProxyType(daily), funding=MappingProxyType(funding)
+    )
+    last_close = next(bar.close_usd for bar in bars if bar.day_utc == holed_day)
+    value, provenance = trend_module.held_mark(holed, instrument_id, holed_day)
+    assert value == last_close
+    assert provenance == "incomplete_day_last_close(hours=23,reason=no_trade)"
+    # the incomplete bar stays unusable where a signal, a fill or a window consumes a close
+    with pytest.raises(InputError, match="stale mark is never carried"):
+        trend_module.close_on(holed, instrument_id, holed_day)
+    # the incomplete day never enters a signal window: the next decision's window covers it and
+    # the instrument is skipped for that decision (PD22), never silently zero-filled
+    later = next(
+        item
+        for item in trend_module.trend_signals(holed, days[3])
+        if item.instrument_id == instrument_id
+    )
+    assert later.status != trend_module.IN_BOOK
+    # the benchmark composition excludes the member that day (the complete-day rule holds there)
+    benchmark = benchmark_module.venue_benchmark(holed, (holed_day,))
+    assert benchmark.days[0].excluded
+    assert benchmark.days[0].excluded[0][0] == instrument_id
+    # a day with no traded close at all refuses
+    holed_bar = next(bar for bar in patched if bar.day_utc == holed_day)
+    zero = dataclass_replace(
+        holed_bar, hours_present=0, close_usd=Fraction(0), usable=False, reason="no_trade"
+    )
+    zeroed = dataclass_replace(
+        holed,
+        daily_bars=MappingProxyType(
+            {
+                **daily,
+                instrument_id: tuple(zero if bar.day_utc == holed_day else bar for bar in patched),
+            }
+        ),
+    )
+    with pytest.raises(InputError, match="no traded close"):
+        trend_module.held_mark(zeroed, instrument_id, holed_day)
+    # the driver values the held position at that close, records the provenance, and reverts the
+    # next day (whose bar is complete)
+    records = daily_module.run_trend(holed, days[:4])
+    held_record = records[2]
+    assert held_record.mark_provenance == {
+        instrument_id: "incomplete_day_last_close(hours=23,reason=no_trade)"
+    }
+    assert records[3].mark_provenance == {}
+
+
+def test_venue_no_trade_day_holds_the_prior_mark(parameters: BaselineParameters) -> None:
+    """Class 9: a venue no-trade day holds the prior mark (recorded); holes still refuse.
+
+    One hard disambiguation: a day whose month the manifest carries no entry for is an
+    ACQUISITION hole and refuses loudly; a row-less day inside an archived month is a venue
+    no-trade day - the venue produced no new information, so the truthful value change is zero
+    and the position keeps its last observed mark, recorded as ``venue_no_trade_day``.
+    """
+    from dataclasses import replace as dataclass_replace
+
+    world = tiny_world(parameters, days=100, signed=("AAAUSDT", "BBBUSDT", "CCCUSDT"))
+    days = daily_module.consecutive_days(_warm_trend_days(world))
+    quiet = days[2]
+    instrument_id = "binance_usdm:AAAUSDT"
+    bars = world.daily_bars[instrument_id]
+    remaining = tuple(bar for bar in bars if bar.day_utc != quiet)
+    periods = {(bar.day_utc.year, bar.day_utc.month) for bar in bars}
+    # a row-less venue day has NO klines rows at all: the hourly tape too, so nothing fills that day
+    hours = tuple(
+        bar for bar in world.hourly_bars[instrument_id] if bar.open_time_utc.date() != quiet
+    )
+    # the synthetic world has no mark tape, so that day's settlement rows are dropped (a real
+    # run reads its D98 marks from the markPriceKlines tape)
+    funding = dict(world.funding)
+    funding[instrument_id] = tuple(
+        row for row in funding[instrument_id] if row.calc_time_utc.date() != quiet
+    )
+    covered = dataclass_replace(
+        world,
+        daily_bars=MappingProxyType({**dict(world.daily_bars), instrument_id: remaining}),
+        hourly_bars=MappingProxyType({**dict(world.hourly_bars), instrument_id: hours}),
+        funding=MappingProxyType(funding),
+        archive_periods=MappingProxyType({instrument_id: frozenset(periods)}),
+    )
+    prior_day = next(bar.day_utc for bar in reversed(remaining) if bar.day_utc < quiet)
+    prior_close = next(
+        bar.close_usd for bar in remaining if bar.day_utc == quiet - timedelta(days=1)
+    )
+    value, provenance = trend_module.held_mark(covered, instrument_id, quiet)
+    assert value == prior_close
+    assert provenance == f"venue_no_trade_day(prior_mark={prior_day.isoformat()})"
+    # the unchanged mark makes the day's P&L contribution exactly zero
+    records = daily_module.run_trend(covered, days[:4])
+    day_record = records[2]
+    assert day_record.mark_provenance == {
+        instrument_id: f"venue_no_trade_day(prior_mark={prior_day.isoformat()})"
+    }
+    assert day_record.contributions.get(instrument_id, Fraction(0)) == 0
+    # (a) the same missing day in a month the manifest has no entry for: an ACQUISITION hole
+    uncovered = dataclass_replace(
+        covered,
+        archive_periods=MappingProxyType(
+            {
+                instrument_id: frozenset(
+                    (y, m) for y, m in periods if (y, m) != (quiet.year, quiet.month)
+                )
+            }
+        ),
+    )
+    with pytest.raises(InputError, match="acquisition hole"):
+        trend_module.held_mark(uncovered, instrument_id, quiet)
+    # (a) with no declared coverage at all the missing day is treated as an acquisition hole too
+    with pytest.raises(InputError, match="acquisition hole"):
+        trend_module.held_mark(
+            dataclass_replace(
+                world,
+                daily_bars=MappingProxyType({**dict(world.daily_bars), instrument_id: remaining}),
+                funding=MappingProxyType(funding),
+            ),
+            instrument_id,
+            quiet,
+        )
+    # (c) no prior observation exists: the first day of an instrument cannot be held through
+    first_day = bars[0].day_utc
+    with pytest.raises(InputError, match="no prior observed mark"):
+        trend_module.held_mark(
+            dataclass_replace(
+                covered,
+                daily_bars=MappingProxyType(
+                    {
+                        **dict(covered.daily_bars),
+                        instrument_id: tuple(bar for bar in remaining if bar.day_utc != first_day),
+                    }
+                ),
+            ),
+            instrument_id,
+            first_day,
+        )
+
+
+def test_xsmom_held_book_marks_a_venue_no_trade_day_unchanged(
+    parameters: BaselineParameters,
+) -> None:
+    """Class 9, xsmom path: the held book's mark-return is exactly zero on a row-less venue day.
+
+    The same venue-level rule as the trend path: the xsmom book held through the day is valued
+    from the positions' own held marks, so a day the archive documents as archived-but-row-less
+    (a venue no-trade day) leaves the mark unchanged - the day's return, drift and P&L
+    contribution are exactly zero - while an acquisition hole (no manifest entry for the month)
+    and a day with no prior observation still refuse.
+    """
+    symbols = tuple(f"X{index:02d}USDT" for index in range(23))
+    world = tiny_world(parameters, days=40, signed=("AAAUSDT", "BBBUSDT", *symbols))
+    days = sorted(world.eligibility)
+    decisions = [xsmom_module.xsmom_decision(world, day) for day in days]
+    account = xsmom_module.xsmom_account(world, decisions)
+    index = next(
+        position
+        for position, row in enumerate(account.days)
+        if position > 0 and any(weight != 0 for weight in row.pretrade_weights.values())
+    )
+    held = account.days[index].pretrade_weights
+    instrument_id = sorted(name for name, weight in held.items() if weight != 0)[0]
+    weight = held[instrument_id]
+    marked = account.days[index].day_utc - timedelta(days=1)
+    assert marked != FIRST_DAY, "the mark's walk-back needs a prior observation to exist"
+    bars = world.daily_bars[instrument_id]
+    remaining = tuple(bar for bar in bars if bar.day_utc != marked)
+    periods = {(bar.day_utc.year, bar.day_utc.month) for bar in bars}
+    # a row-less venue day has no rows of any tape: the hourly tape and the settlements too (the
+    # synthetic world carries no markPriceKlines tape; a real run reads its D98 marks from it)
+    hours = tuple(
+        bar for bar in world.hourly_bars[instrument_id] if bar.open_time_utc.date() != marked
+    )
+    funding = dict(world.funding)
+    funding[instrument_id] = tuple(
+        row for row in funding[instrument_id] if row.calc_time_utc.date() != marked
+    )
+    covered = replace(
+        world,
+        daily_bars=MappingProxyType({**dict(world.daily_bars), instrument_id: remaining}),
+        hourly_bars=MappingProxyType({**dict(world.hourly_bars), instrument_id: hours}),
+        funding=MappingProxyType(funding),
+        archive_periods=MappingProxyType({instrument_id: frozenset(periods)}),
+    )
+    prior_day = next(bar.day_utc for bar in reversed(remaining) if bar.day_utc < marked)
+    # the mark is unchanged: the day's return and the book's drift are exactly zero ...
+    assert xsmom_module.day_return(covered, instrument_id, marked) == 0
+    assert dict(xsmom_module.drifted_weights(covered, {instrument_id: weight}, marked)) == {
+        instrument_id: weight
+    }
+    # ... and the driver records the provenance and the zero contribution
+    records = daily_module.run_xsmom(covered, days[: index + 1])
+    assert records[index].mark_provenance == {
+        instrument_id: f"venue_no_trade_day(prior_mark={prior_day.isoformat()})"
+    }
+    assert records[index].contributions[instrument_id] == 0
+    # an ACQUISITION hole - the marked month is not in the manifest - refuses loudly
+    uncovered = replace(
+        covered,
+        archive_periods=MappingProxyType(
+            {
+                instrument_id: frozenset(
+                    (year, month)
+                    for year, month in periods
+                    if (year, month) != (marked.year, marked.month)
+                )
+            }
+        ),
+    )
+    with pytest.raises(InputError, match="acquisition hole"):
+        xsmom_module.day_return(uncovered, instrument_id, marked)
+    # no prior observation exists: the first day of the tape cannot be held through
+    with pytest.raises(InputError, match="no prior observed mark"):
+        xsmom_module.day_return(
+            replace(
+                covered,
+                daily_bars=MappingProxyType(
+                    {
+                        **dict(covered.daily_bars),
+                        instrument_id: tuple(
+                            bar for bar in remaining if bar.day_utc > FIRST_DAY + timedelta(days=1)
+                        ),
+                    }
+                ),
+            ),
+            instrument_id,
+            FIRST_DAY,
+        )

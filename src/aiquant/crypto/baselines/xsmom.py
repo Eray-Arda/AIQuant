@@ -23,6 +23,7 @@ from fractions import Fraction
 from itertools import pairwise
 from types import MappingProxyType
 
+from aiquant.crypto.baselines import trend as trend_module
 from aiquant.crypto.baselines.panels import (
     BaselineInputs,
     return_window,
@@ -501,20 +502,23 @@ def decision_instant_utc(day: date) -> datetime:
 
 
 def day_return(inputs: BaselineInputs, instrument_id: str, day: date) -> Fraction:
-    """The close-to-close return of one instrument on one UTC day ([G p.16]'s daily returns).
+    """The close-to-close return of one **held** position over one UTC day ([G p.16]).
+
+    Both legs are the position's own held marks
+    (:func:`~aiquant.crypto.baselines.trend.held_mark`), never a raw bar read: a held position is
+    marked at an incomplete day's own last traded close (class-8 decision) and a row-less venue
+    day holds the prior mark under the class-9 disambiguation (an unchanged mark inside an
+    archived month, a loud refusal for an acquisition hole or when no prior observation exists).
+    The venue no-trade reading makes the day's return - and so the position's P&L contribution -
+    exactly zero when the venue produced no new information.
 
     Raises:
-        InputError: either close is absent or unusable (a held book is never valued at an invented
-            price, [G p.14]).
+        InputError: a leg's mark is unavailable under the held-mark discipline (a held book is
+            never valued at an invented price, [G p.14]).
     """
-    current = inputs.daily_bar(instrument_id, day)
-    previous = inputs.daily_bar(instrument_id, day - timedelta(days=1))
-    if current is None or previous is None or not current.usable or not previous.usable:
-        raise InputError(
-            f"{instrument_id} {day.isoformat()}: the closes needed to value a held book are "
-            "unavailable ([G p.14]: a stale valuation is never forward-filled)"
-        )
-    return current.close_usd / previous.close_usd - 1
+    current, _ = trend_module.held_mark(inputs, instrument_id, day)
+    previous, _ = trend_module.held_mark(inputs, instrument_id, day - timedelta(days=1))
+    return current / previous - 1
 
 
 def funding_of_interval(

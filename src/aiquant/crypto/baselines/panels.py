@@ -128,8 +128,8 @@ class TargetPrecision:
                 f"an irrational weight's quantity sizing is evaluated at {EXACT_SIZING_DIGITS} "
                 "significant decimal digits (the fixture path, D113(b))"
             )
-        # the production record also states the radical selection (radical.square_root_reading):
-        # a real archive's variances are beyond exact factorisation, a fixture's are not (D113(b))
+        # the production record also states the radical selection (radical.square_root_reading,
+        # D129): a real archive's variances are beyond exact factorisation, a fixture's are not
         return (
             f"exact arithmetic where the algebra permits, rounded to {self.significant_digits} "
             "significant decimal digits before quantity sizing (declared engineering precision, "
@@ -553,6 +553,14 @@ class BaselineInputs:
     #: (``markPriceKlines``). ``daily`` is the minimal fixture world's convention (its SCHEMA R-6:
     #: marks equal the trade closes, published as daily bars only), where the settlement day's daily
     #: close is the mark. A real run never uses ``daily``, so a missing mark there stays a failure.
+    #: The archive's DECLARED coverage per instrument: the set of ``(year, month)`` periods the
+    #: klines manifest carries an entry for. It is what separates a venue no-trade day (the month
+    #: is archived, the day simply has no rows - the D106 documented holes) from an ACQUISITION
+    #: hole (no entry at all), which refuses. Empty = not declared (the fixture worlds' complete
+    #: tapes), and then a missing day is treated as an acquisition hole: never masked.
+    archive_periods: Mapping[str, frozenset[tuple[int, int]]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
     mark_source: str = "hourly"
 
     def __post_init__(self) -> None:
