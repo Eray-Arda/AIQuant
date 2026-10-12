@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec nulls calibrate gate-c recon-packet ui
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec nulls calibrate gate-c recon-packet ui console
 
 check: lint format-check typecheck oracles test
 
@@ -329,6 +329,17 @@ gate-a:
 ui:
 	cd ui && npm install
 	cd ui && npm run build
+
+# The admin console v2: the same bundle plus the read-only data layer (Activity, Trials,
+# Findings, Campaigns) served by one stdlib-only Node service on 127.0.0.1. GET and HEAD
+# only; it never executes a shell, never writes to the repository, and opens the registry
+# with mode=ro on a copy in its own temporary directory. Point it at another checkout with
+#   make console CONSOLE_ARGS="--repo-root /path/to/checkout --port 5174"
+# and see ui/scripts/console-cli.mjs --help for the rest.
+console:
+	cd ui && npm install
+	cd ui && npm run build
+	cd ui && npm run console -- $(CONSOLE_ARGS)
 
 # The targets below are deliberate stubs: they exit 2 and never fake success.
 acquire:

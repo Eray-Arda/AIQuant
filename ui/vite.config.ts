@@ -3,6 +3,8 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { createArtifactMiddleware } from "./scripts/artifact-server.mjs";
 import { ARTIFACT_BASE } from "./scripts/artifact-paths.mjs";
+// @ts-expect-error — the console's data layer is plain ESM, shared with `node scripts/console-cli.mjs`
+import { CONSOLE_BASE, createConsoleService } from "./scripts/console-server.mjs";
 
 /**
  * The repository root, derived from THIS file's location rather than from `process.cwd()`.
@@ -47,8 +49,40 @@ function artifactServer(): Plugin {
   };
 }
 
+/**
+ * v2: the console's data layer, mounted at the same origin as the app.
+ *
+ * Only the API is mounted here (`handleApi`), not the whole standalone service: Vite already owns
+ * the bundle and the artifact middleware owns `/artifacts`. Mounting it same-origin is what keeps
+ * `index.html`'s `connect-src 'self'` Content-Security-Policy unchanged — the console adds a data
+ * layer without widening the page's reach.
+ *
+ * The same object answers both dev and preview, so `npm run build && npm run preview` exercises the
+ * identical read path as `npm run dev`, exactly as the artifact middleware does.
+ */
+function consoleDataLayer(): Plugin {
+  const mount = (server: { middlewares: { use: (handler: unknown) => void }; config: { logger: { info: (m: string) => void } } }) => {
+    const service = createConsoleService({
+      repoRoot: REPO_ROOT,
+      onWarn: (message: string) => server.config.logger.info(`[console] ${message}`),
+    });
+    server.middlewares.use(service.handleApi);
+    const paths = service.paths;
+    server.config.logger.info(`  ➜  console api (read-only): ${CONSOLE_BASE}  registry=${paths.registryPath}`);
+  };
+  return {
+    name: "aiquant-console-data-layer",
+    configureServer(server) {
+      mount(server as never);
+    },
+    configurePreviewServer(server) {
+      mount(server as never);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), artifactServer()],
+  plugins: [react(), artifactServer(), consoleDataLayer()],
   // Relative base so the static build works from any directory (file:// or a subpath).
   base: "./",
   server: {

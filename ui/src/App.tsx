@@ -1,13 +1,27 @@
 /**
- * The dashboard shell.
+ * The console shell.
  *
- * Every panel is fetched lazily: only the selected panel is mounted, so opening the app
- * against a checkout that carries a 24 MiB PB5 report costs nothing until that panel is
- * opened. The selected panel lives in the URL hash so a view can be linked and reloaded.
+ * v2 turns the v1 artifact dashboard into an OPERATIONS CONSOLE, so the navigation is ordered by the
+ * question a viewer arrives with, not by the order the artifacts were produced:
+ *
+ *  1. **Activity** and **Trials** come first — "what is the programme doing now, and what has it
+ *     tried" is the console's purpose, and those are the two panels that answer it;
+ *  2. **Findings** and **Campaigns** follow — "what has it found, and what did it cost";
+ *  3. the v1 artifact panels (Programme, Gates A/B/C, WP12, Equity, Universe, Baselines) keep their
+ *     digest badges and move behind their own heading.
+ *
+ * Every panel is still mounted lazily: only the selected one renders, so opening the console costs
+ * nothing until a panel is chosen. The console panels poll only where the question is live
+ * (Activity, Trials), and the artifact panels still verify the bytes they receive.
  */
 import { useEffect, useState } from "react";
 import { ARTIFACT_BASE } from "./artifacts/config";
 import { artifactIndex } from "./artifacts/index";
+import { CONSOLE_BASE } from "./console/config";
+import { ActivityPanel } from "./panels/ActivityPanel";
+import { CampaignsPanel } from "./panels/CampaignsPanel";
+import { FindingsPanel } from "./panels/FindingsPanel";
+import { TrialsPanel } from "./panels/TrialsPanel";
 import { ProgrammePanel } from "./panels/ProgrammePanel";
 import { GateAPanel } from "./panels/GateAPanel";
 import { Wp12Panel } from "./panels/Wp12Panel";
@@ -19,21 +33,31 @@ import { GateBPanel, GateCPanel } from "./panels/GatesPanel";
 interface PanelDefinition {
   id: string;
   label: string;
+  /** The heading this panel sits under in the navigation. */
+  group: string;
   render: () => React.ReactNode;
 }
 
+/** The console's own panels come first; this is the order the programme's questions are asked in. */
 const PANELS: PanelDefinition[] = [
-  { id: "programme", label: "Programme", render: () => <ProgrammePanel /> },
-  { id: "gate_a", label: "Gate A", render: () => <GateAPanel /> },
-  { id: "wp12", label: "WP12 reconciliation", render: () => <Wp12Panel /> },
-  { id: "equity", label: "Equity reports", render: () => <EquityPanel /> },
-  { id: "pb2", label: "Crypto universe", render: () => <Pb2Panel /> },
-  { id: "pb5", label: "PB5 baselines", render: () => <Pb5Panel /> },
-  { id: "gate_b", label: "Gate B", render: () => <GateBPanel /> },
-  { id: "gate_c", label: "Gate C", render: () => <GateCPanel /> },
+  { id: "activity", label: "Activity", group: "Now", render: () => <ActivityPanel /> },
+  { id: "trials", label: "Trials", group: "Now", render: () => <TrialsPanel /> },
+  { id: "findings", label: "Findings", group: "Outcomes", render: () => <FindingsPanel /> },
+  { id: "campaigns", label: "Campaigns", group: "Outcomes", render: () => <CampaignsPanel /> },
+  { id: "programme", label: "Programme", group: "Artifacts", render: () => <ProgrammePanel /> },
+  { id: "gate_a", label: "Gate A", group: "Artifacts", render: () => <GateAPanel /> },
+  { id: "wp12", label: "WP12 reconciliation", group: "Artifacts", render: () => <Wp12Panel /> },
+  { id: "equity", label: "Equity reports", group: "Artifacts", render: () => <EquityPanel /> },
+  { id: "pb2", label: "Crypto universe", group: "Artifacts", render: () => <Pb2Panel /> },
+  { id: "pb5", label: "PB5 baselines", group: "Artifacts", render: () => <Pb5Panel /> },
+  { id: "gate_b", label: "Gate B", group: "Artifacts", render: () => <GateBPanel /> },
+  { id: "gate_c", label: "Gate C", group: "Artifacts", render: () => <GateCPanel /> },
 ];
 
-const DEFAULT_PANEL = "programme";
+const GROUPS = [...new Set(PANELS.map((panel) => panel.group))];
+
+/** The console's purpose comes first: Activity, then Trials. */
+const DEFAULT_PANEL = "activity";
 
 function useHashPanel(): [string, (id: string) => void] {
   const [panel, setPanel] = useState(() => panelFromHash());
@@ -72,7 +96,7 @@ export function App() {
           <div>
             <h1 className="topbar__title">AIQuant</h1>
             <p className="topbar__subtitle">
-              Read-only view over the programme's committed artifacts
+              Operations console — read-only over the programme&rsquo;s live state and committed artifacts
             </p>
           </div>
         </div>
@@ -91,6 +115,12 @@ export function App() {
             </dd>
           </div>
           <div>
+            <dt>Console API</dt>
+            <dd>
+              <code>{CONSOLE_BASE === "" ? "(same origin)" : CONSOLE_BASE}</code>
+            </dd>
+          </div>
+          <div>
             <dt>Index generated</dt>
             <dd>
               <code>{artifactIndex.generatedAtUtc}</code>
@@ -100,16 +130,21 @@ export function App() {
       </header>
 
       <nav className="nav" aria-label="Panels">
-        {PANELS.map((panel) => (
-          <button
-            type="button"
-            key={panel.id}
-            className={`nav__item${panel.id === selected ? " nav__item--active" : ""}`}
-            aria-current={panel.id === selected ? "page" : undefined}
-            onClick={() => select(panel.id)}
-          >
-            {panel.label}
-          </button>
+        {GROUPS.map((group) => (
+          <div className="nav__group" key={group}>
+            <span className="nav__label">{group}</span>
+            {PANELS.filter((panel) => panel.group === group).map((panel) => (
+              <button
+                type="button"
+                key={panel.id}
+                className={`nav__item${panel.id === selected ? " nav__item--active" : ""}`}
+                aria-current={panel.id === selected ? "page" : undefined}
+                onClick={() => select(panel.id)}
+              >
+                {panel.label}
+              </button>
+            ))}
+          </div>
         ))}
       </nav>
 
@@ -119,13 +154,14 @@ export function App() {
 
       <footer className="footer">
         <p>
-          Every panel cites the artifact it renders and the SHA-256 of the bytes it received. This UI invents no number and
-          recalculates no statistic (PD61): where an artifact is absent it says so, and where it publishes only a digest
+          Every panel cites the artifact, registry row or process fact it renders. The console invents no number and
+          recalculates no statistic (PD61): where a source is absent it says why, and where a record states only a digest
           it shows the digest rather than a value.
         </p>
         <p className="footer__meta">
-          Read-only: the only network requests are GETs for artifacts under <code>{ARTIFACT_BASE || "/"}</code>. No
-          analytics, no CDN, no credentials.
+          Read-only: the service answers <code>GET</code> and <code>HEAD</code> only, never executes a shell, opens the
+          registry with <code>mode=ro</code> on a copy in its own temporary directory, and binds{" "}
+          <code>127.0.0.1</code>. No analytics, no CDN, no credentials.
         </p>
       </footer>
     </div>

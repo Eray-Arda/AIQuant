@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./app.css";
+import "./console.css";
 
 const container = document.getElementById("root");
 if (container === null) {

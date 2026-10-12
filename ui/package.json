@@ -1,19 +1,20 @@
 {
   "name": "aiquant-ui",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "AIQuant UI v1 - a read-only dashboard over the AI Quant backend's committed artifacts.",
+  "description": "AIQuant admin console v2 - a read-only operations console over the programme's live state and committed artifacts.",
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.5.0"
   },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "preview": "vite preview",
+    "console": "node scripts/console-cli.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
     "index": "node scripts/artifact-index.mjs"
   },
   "dependencies": {
