@@ -124,7 +124,8 @@ tolerated extra.
   is absent, if a count/pin pattern does not match, or if a manifest file does not match.
 
 `test_suites` lists the pytest suites that are this record's *test* evidence for the A rows
-(`tests/pit`, `tests/repro`, `tests/regression`) with the number of **collected** tests at build
+(`tests/pit`, `tests/repro`, `tests/property`; the plan's `tests/regression/` layer holds no test
+yet and is therefore not cited) with the number of **collected** tests at build
 time and the target that runs them (`make check`). They are collected, not executed, here: `make
 check` is the gate that runs them, and this record must not become a second, slower test runner.
 

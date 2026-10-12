@@ -161,6 +161,17 @@ def _violations(record: Mapping[str, Any], markdown: str) -> list[str]:
     if ga.OUTCOME_ACCEPT not in head:
         problems.append("the decision is not on page one")
 
+    # 6b. The limitation summary is on page one too, not only in the appendix.
+    for label, statement in (
+        ("not an alpha claim", record["limitations"]["not_an_alpha_claim"]),
+        ("negative Sharpe", record["limitations"]["negative_sharpe_rule"]),
+        ("the enduring rule", record["enduring_rule"]),
+    ):
+        if statement not in head:
+            problems.append(f"page one does not carry {label}")
+    if f"Must-nots (appendix G, {len(record['prohibited_claims'])} in full)" not in head:
+        problems.append("page one does not carry the must-not count")
+
     # 7. The vocabularies ([G p.12]).
     for factor in record["conclusions"]["benchmark_status"]["factors"]:
         if factor["status"] not in ("MATCHED", "APPROXIMATE", "UNRESOLVED"):
@@ -754,6 +765,24 @@ def test_the_gate_a_schema_and_the_design_document_agree() -> None:
     document = (REPO / "specs/wp13_design.md").read_text(encoding="utf-8")
     for key in schema["required"]:
         assert f"`{key}`" in document or f"`{key} " in document or key in document, key
+
+
+def test_the_page_one_carries_every_limitation_it_must(markdown: str) -> None:
+    """[G p.34]'s page-one rule, extended to the limitation statements the brief names."""
+    head = _page_one(markdown)
+    assert ga.G_P12_NOT_ALPHA in head
+    assert "Phase 0A does not fail because its recent Sharpe is negative." in head
+    assert ga.G_P36_ENDURING in head
+    assert "Must-nots (appendix G, 12 in full)" in head
+    assert "Independent review" in head
+    assert ga.OUTCOME_ACCEPT in head
+    assert "## Appendix" in markdown
+    for section in (
+        "### E. The A1/A2/A3 evidence",
+        "### F. Limitations",
+        "### G. Prohibited claims",
+    ):
+        assert section in markdown
 
 
 def test_the_record_publishes_no_performance_claim(record: dict[str, Any]) -> None:

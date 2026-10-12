@@ -2107,6 +2107,34 @@ def render_markdown(record: Mapping[str, Any]) -> str:
             f"{node['signed_by']} | {node['signed_on_utc']} |"
         )
 
+    claims = [_mapping(claim, "claim") for claim in record["prohibited_claims"]]
+    headline = " ".join(
+        f"`{_cell(claim['id'])}` {_cell(claim['statement'])}"
+        for claim in claims
+        if claim["id"] in ("P1", "P3", "P4", "P6", "P7")
+    )
+    lines += [
+        "",
+        "### Limitations and must-nots (page-one summary; the full text is in the appendix)",
+        "",
+        "- **Not an alpha claim ([G p.12]).** "
+        + _cell(record["limitations"]["not_an_alpha_claim"]),
+        "- **A negative Sharpe ([G p.10]).** "
+        + _cell(record["limitations"]["negative_sharpe_rule"]),
+        "- **Independent review.** Claimed: "
+        f"`{record['limitations']['independent_review_claimed']}`. "
+        + _cell(record["limitations"]["solo_developer_note"]),
+        "- **No PIT fundamental claim; no value factor; no headline among the D55 recovery "
+        "scenarios.** "
+        + _cell(record["limitations"]["e1_e3_labels"])
+        + "; "
+        + _cell(record["limitations"]["d55_no_headline"])
+        + " (appendix F; exceptions E1/E3, L-D55-NO-HEADLINE)",
+        f"- **Must-nots (appendix G, {len(claims)} in full).** {headline}",
+        "- **The enduring rule ([G p.36], appendix J).** " + _cell(record["enduring_rule"]),
+        "",
+    ]
+
     lines += [
         "",
         "## Appendix",
