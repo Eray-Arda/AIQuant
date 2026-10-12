@@ -243,10 +243,9 @@ def bare_variant_proposal(
 ) -> Proposal:
     """A proposal whose variant source is a bare expression (the scripted checks accept it).
 
-    The scripted critic's unavailable-input check reads the *whole* variant source; a bare score
-    expression names only declared primitives, so it is the shape a review can accept. A test that
-    wants a rejection uses the campaign-shaped block source (see the note in
-    ``docs/phase1_llm_proposer.md`` about the scripted critic and the block keys).
+    The scripted critic's unavailable-input check reads the variant source's *references* through
+    the frozen DSL parser, so both shapes here are accepted: a bare expression names only declared
+    primitives, and the campaign-shaped block (``block_variant_proposal``) declares its block keys.
     """
     from aiquant.campaigns.proposer import hypothesis_card
 

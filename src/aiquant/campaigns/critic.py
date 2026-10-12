@@ -13,6 +13,16 @@ selection information can flow back to the proposer ([G p.21]'s information rule
 "Already represented" is measured against the campaign's **selection history**: a family already
 represented there is refused, which is how the protocol's stopping rule ("reopening a family is a
 new campaign carrying its selection history", [G p.28]) becomes mechanical.
+
+**The unavailable-input check reads references, never raw text.** What a source *names* is
+extracted by the frozen C2 parser
+(:func:`aiquant.search.dsl.referenced_inputs`, the parse stage only: no typing, no limits, no
+evaluation). The seven [G p.27] block keys and their declared values (the strategy name,
+``portfolio``, ``gross_limit``, ``decision``, ``execution``) are declarations and are never
+references, and an operator name is the grammar's own vocabulary; so a strategy block that declares
+itself is checked on exactly the inputs its ``score``/``mask`` expressions read. A source the
+grammar cannot parse fails **closed**: the check cannot read its references, so it never certifies
+one (a source the critic cannot parse is one the compiler would refuse in any case).
 """
 
 from __future__ import annotations
@@ -21,6 +31,7 @@ from dataclasses import dataclass, field, replace
 from typing import Final
 
 from aiquant.campaigns.interfaces import CritiqueOutcome, Proposal, Variant
+from aiquant.search.dsl import DslRefusalError, referenced_inputs
 
 __all__ = [
     "AVAILABLE_TOKENS",
@@ -45,28 +56,10 @@ CRITIC_CHECKS: Final[tuple[str, ...]] = (
 #: The scripted critic's version, recorded in the campaign record.
 CRITIC_VERSION: Final = "scripted-critic-pd40-v1"
 
-#: The seven [G p.27] block keys, their declared values and the declaration keywords: a strategy
-#: block is allowed to name them, and they are not inputs.
-_BLOCK_KEYWORDS: Final[frozenset[str]] = frozenset(
-    {
-        "strategy",
-        "score",
-        "mask",
-        "portfolio",
-        "gross_limit",
-        "decision",
-        "execution",
-        "top_bottom_quintile",
-        "daily_00_UTC",
-        "next_hour_with_delay_costs",
-        "days",
-        "n",
-        "universe",
-    }
-)
-
 #: The fields and operators the 0C pipeline can read (the M2 tables through the frozen DSL). A
-#: proposal that names anything else depends on an input the pipeline does not have [G p.28].
+#: proposal's source references anything else -> it depends on an input the pipeline does not have
+#: [G p.28]. The block keys and their declared values are not in this set because they are never
+#: *references*: the frozen parser separates them out as declarations (see the module docstring).
 AVAILABLE_TOKENS: Final[frozenset[str]] = frozenset(
     {
         "close",
@@ -90,16 +83,6 @@ AVAILABLE_TOKENS: Final[frozenset[str]] = frozenset(
 )
 
 
-def _tokens(source: str) -> frozenset[str]:
-    """The identifier-like tokens of a proposal's source (the critic never evaluates it)."""
-    text = source
-    for punctuation in "(),=*+/<>-":
-        text = text.replace(punctuation, " ")
-    return frozenset(
-        token for token in text.split() if token and (token[0].isalpha() or token[0] == "_")
-    )
-
-
 def mechanism_coherent(proposal: Proposal) -> tuple[bool, str]:
     """The mechanism check: the card states what is predicted, for a declared family."""
     predicted = proposal.card.value("what_is_predicted")
@@ -115,12 +98,22 @@ def mechanism_coherent(proposal: Proposal) -> tuple[bool, str]:
 
 
 def depends_on_unavailable_inputs(proposal: Proposal) -> tuple[bool, str]:
-    """The unavailable-input check: every named field is one the pipeline has."""
-    unknown = sorted(
-        token
-        for token in _tokens(proposal.variant.source)
-        if token not in AVAILABLE_TOKENS and token not in _BLOCK_KEYWORDS
-    )
+    """The unavailable-input check: every input the source references is one the pipeline has.
+
+    The references come from the frozen C2 **parse stage** (``referenced_inputs``), so the check
+    reads what the source *references* and never a token of its raw text; it never evaluates the
+    expression. A source the grammar refuses fails closed (see the module docstring).
+    """
+    try:
+        references = referenced_inputs(proposal.variant.source)
+    except DslRefusalError as exc:
+        refusal = exc.refusal
+        return (
+            False,
+            "the proposal names unavailable inputs: its source does not parse under the frozen DSL "
+            f"({refusal.code} at the {refusal.refused_at} stage: {refusal.detail})",
+        )
+    unknown = sorted(name for name in references if name not in AVAILABLE_TOKENS)
     if unknown:
         return (False, f"the proposal names unavailable inputs: {unknown}")
     return (True, "every named field and operator is declared")

@@ -69,6 +69,7 @@ from aiquant.search.dsl.grammar import (
     TokenKind,
     parse_expression,
     parse_unit,
+    referenced_inputs,
     tokenize,
 )
 from aiquant.search.dsl.library import (
@@ -161,6 +162,7 @@ __all__ = [
     "normalise_expression",
     "parse_expression",
     "parse_unit",
+    "referenced_inputs",
     "refuse_non_strict",
     "resolve_alias",
     "tokenize",

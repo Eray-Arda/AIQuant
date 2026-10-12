@@ -606,6 +606,9 @@ class FakeProvider:
         The fake is a stand-in, not a second opinion: it rebuilds the proposal from the block and
         runs the public scripted checks, so a test that wants a *disagreeing* reviewer declares one
         by construction (for example a critic whose selection history already holds every family).
+        The mirror calls the scripted functions themselves - including the reference-based
+        unavailable-input check - so the two implementations cannot drift: a change to a scripted
+        check reaches the fake in the same commit (the conformance suite cross-checks the pair).
         """
         checks = [str(check) for check in cast(Sequence[object], _block_value(envelope, "checks"))]
         proposal_row = _block_value(envelope, "proposal")

@@ -54,11 +54,12 @@ from aiquant.search.proposer.providers import Completion, CompletionRequest, Mod
 class FixedVerdictProvider:
     """A reviewer whose answer is one declared verdict for every proposal.
 
-    The in-process fake mirrors the scripted checks, and the scripted checks refuse the
-    campaign-shaped block source (see ``docs/phase1_llm_proposer.md``), so a test that needs a
-    reviewer **accepting every proposal** states its verdict directly - which is exactly what a
-    model's answer is, a declared text. The two critics below disagree on every proposal, so the
-    comparison that follows is not vacuous.
+    The in-process fake mirrors the scripted checks - which now accept the campaign-shaped block
+    source as well (the scripted critic's unavailable-input check reads the source's *references*
+    through the frozen DSL parser) - but a mirror cannot produce a verdict the test chooses: a test
+    that needs a reviewer **rejecting every proposal** states its verdict directly, which is exactly
+    what a model's answer is, a declared text. The two critics below disagree on every proposal, so
+    the comparison that follows is not vacuous.
     """
 
     def __init__(self, *, accept: bool) -> None:

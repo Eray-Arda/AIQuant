@@ -144,7 +144,7 @@ artifact may depend on it.
 6. **Stop.** One cycle. No campaign is run from a smoke call; the certified campaign is P2's, at the
    frozen budget.
 
-## 6. Known finding reported to the controller (0C, not P1)
+## 6. Known finding reported to the controller (0C, not P1; resolved)
 
 While building the dry run, the **scripted** critic was run against the **scripted** proposer's own
 output for the first time (the 0C critic is delivered but not wired into any campaign path):
@@ -161,6 +161,16 @@ missing, recorded verdicts) is independent of it, and the in-process fake **mirr
 checks faithfully — which is why a dry run prints `dependent_on_unavailable_inputs` failures rather
 than a clean sweep. The conformance suite cross-checks the two critics over the same proposals, so
 whichever way the controller resolves it, drift between the pair will fail that suite.
+
+**Resolved in 0C** (the critic-reference fix, 2026-10-12): the check no longer tokenises raw text.
+It extracts what the source **references** through the frozen C2 parse stage
+(`aiquant.search.dsl.referenced_inputs`), so the seven [G p.27] block keys and their declared values
+are declarations and never references, an operator name is the grammar's own vocabulary, and a
+source the grammar refuses fails closed. All 12 scripted proposals now pass all four checks, and a
+source naming an input the pipeline does not have is still refused by the same check with the same
+message (``tests/unit/campaigns/test_critic.py``). The mirror needed no change - it calls the
+scripted functions themselves - and the conformance suite passes on both sides. The campaign path is
+untouched: it never consults the critic (PD54), so the fix changes no campaign record.
 
 ## 7. Boundaries
 
