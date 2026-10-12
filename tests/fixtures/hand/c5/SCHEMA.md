@@ -4,7 +4,9 @@
 [G p.34] role table); every reading marked `needs ratification` is the author's stated reading of an
 under-specified point and must be ratified by the builder's review before code freezes.** No file under
 `src/` was read; no project code is imported anywhere in this directory; every value was derived by hand
-arithmetic (a `python3` `fractions`/`decimal` calculator) before any C5 code exists ([G p.8]).
+arithmetic (a `python3` `fractions`/`decimal` calculator) before any C5 code exists ([G p.8]). The five
+observations the C5 builder reported after the landing are re-derived here, by the same author and against
+this directory's own arithmetic, in §10 — the values they touch are listed there one by one.
 
 Purpose: a builder, tester or reviewer can read every expected value here, recheck it with a calculator,
 and know which rule produced it — without guessing and without reading production code.
@@ -37,11 +39,11 @@ forbidden ([G p.3], plan §5 PD45). `MERNE` is carried as a symbol `M` for the s
 | `03_funding_friction.yaml` | the coherent funding null (W-FN) and the separate economic-friction stress world (W-FR): the settlement arithmetic, the cost model, and how the friction world is excluded from the campaign error estimate |
 | `04_traps.yaml` | the six mandatory [G p.24] structural traps + the extra execution-delay sensitivity, each with its expected behaviour, stage and code |
 | `05_holdout_receipt.yaml` | the per-world synthetic holdout regions, the sealed synthetic artefact, the receipt manifest with its canonical JSON and pinned sha256, the one-use rule and the region negative paths (c1's rules referenced) |
-| `ze_bars_daily.csv` | the W-ZE derived UTC daily bars (4 instruments × 9 days), c3's column shape |
-| `ze_bars_hourly.csv` | the W-ZE hourly bars whose structure is asserted (the 01:00 fill bar and the signal-price bar) |
-| `ze_funding.csv` | the W-ZE realized settlements (the funding null: rate 0) with the D98 settlement mark |
-| `ze_universe_member.csv` | the W-ZE PB2 membership ledger (`eligible`, lagged rank, exclusions, cutoff) |
-| `ze_holdout_returns.csv` | the sealed synthetic holdout artefact (the exact bytes the receipt hashes) |
+| `ze_bars_daily.csv` | the W-ZE derived UTC daily bars — the **whole** table (4 instruments × 9 days = 36 rows), c3's column shape |
+| `ze_bars_hourly.csv` | a **declared window** of the W-ZE hourly store (16 of its 64 rows): the signal-price bar and the fill bar of the day-4 and day-5 decisions; §3 and `00_worlds.yaml` `published_windows` carry the rule, and the oracle reproduces every published row against the full store |
+| `ze_funding.csv` | a **declared window** of the W-ZE funding table (24 of its 96 rows): the settlements of tape days 6 and 7 (rate 0, the funding null) with the D98 settlement mark; same rule, same reproduction |
+| `ze_universe_member.csv` | the W-ZE PB2 membership ledger — the **whole** ledger table (4 decisions × 4 instruments = 16 rows): `eligible`, lagged rank, exclusions, cutoff |
+| `ze_holdout_returns.csv` | the sealed synthetic holdout artefact (not a table: the exact bytes the receipt hashes; never trimmed) |
 | `verify_oracle.py` | INDEPENDENT re-derivation: stdlib + PyYAML + `fractions`/`decimal` only, no project import. `python3 tests/fixtures/hand/c5/verify_oracle.py` (exit 0 = ALL AGREE) |
 | `MANIFEST.sha256` | SHA-256 of every file here except the manifest itself |
 
@@ -64,6 +66,24 @@ re-derivation. `make oracles` wiring for `c5/` is **not** added here (the orches
 - **Missing is never zero.** A missing or undefined value is `null` with a `null_reason`; a zero value, a
   skipped instrument and an unheld instrument are three different facts.
 - CSV line endings LF. Instants are UTC. No YAML float exists anywhere in this directory.
+- **Published windows (R11).** A CSV here is either the whole table or a **declared window** of the world's
+  table. The rule is machine-readable in `00_worlds.yaml` `published_windows` (per file: `table`,
+  `full_rows`, `window`, `window_rule`, `published_rows`, each with a derivation), restated in §2, and
+  checked by the oracle: it re-derives the full table from this directory's own construction (the tape,
+  the price path, the D98 settlement mark, the PD20/D83 fill — no production code) and asserts every
+  published row equals the corresponding full-table row **cell for cell**, plus the declared sizes. The
+  M2 header is fixed verbatim by the c3 contract (§4), so the declaration cannot live in a CSV comment
+  line. Sizes: `ze_bars_daily.csv` 36 = 4×9 (whole); `ze_funding.csv` 24 of 96 = 4×3×2 of 4×3×8;
+  `ze_bars_hourly.csv` 16 of 64 = 4×2×2 of 4×8×2; `ze_universe_member.csv` 16 = 4×4 (whole).
+- **Why a window is not a contradiction.** The world's *stores* are keyed by their own day sets — the
+  hourly store by the tape's decision days (`calendar.hourly_days` = days 1..8, 64 rows) and the funding
+  table by the tape's settlement days (days 1..8, marks from the closes of days 0..7) — while the
+  eligibility ledger is keyed by its *decision grid* (`calendar.decisions_ze` = D5..D8). So
+  `ze_bars_hourly.csv` carries the **2026-06-05 decision, for which the ledger has no row** (the ledger
+  starts at 2026-06-06, the window's second decision: a store is not a decision list, the same
+  declaration c3 makes), and `ze_funding.csv` carries the settlement instants of 2026-06-08, a holdout
+  day, whose D98 mark is nevertheless a discovery-region close (day 6). Both statements are checked by
+  the oracle; neither is a claim about a value outside the declared construction.
 
 ## 4. The M2 world↔evaluator table contract (the shapes a world must emit)
 
@@ -111,6 +131,7 @@ parameter, they do not carry a benchmark series.
 | R8 | Every world's synthetic holdout is a declared day range inside its own calendar; the **real** sealed market holdout is never read (`real_holdout_uses_in_0c = 0`) | [G p.24] "Use synthetic holdouts here"; PD51 |
 | R9 | A world's generator parameters, seed and moment-fit vector are recorded in every campaign manifest | [G p.25]; PD45 |
 | R10 | Refusal codes come from C2's closed list (§5 of `c2/SCHEMA.md`) and C1's list (§4 of `c1/SCHEMA.md`); where a mandatory trap has **no** code in either list the gap is escalated, never filled with an invented code | [G p.24]; plan §6 C5 |
+| R11 | Every CSV here is the whole table or a **declared window** of the world's table: the rule is in `00_worlds.yaml` `published_windows` (sizes and rules with derivations), and the oracle re-derives each full table from this directory's own construction and reproduces every published row cell for cell. The refusal **stage** of a trap is likewise the stage its cited source fixes (`specs/c2_design.md` §7 for the compiler codes), never a stage asserted beside it | [G p.8] (values independent of the implementation); §3, §9 |
 
 ## 7. Ambiguities and escalations (reported, never silently resolved)
 
@@ -147,27 +168,48 @@ production code.
 
 ## 9. Mutation probes (evidence the oracle has teeth)
 
-`verify_oracle.py` exits non-zero on any disagreement. Nine deliberate one-line mutations were applied to
-a **throwaway copy** of this directory (kept outside the repository, the c2/c3 precedent), each with the
-copy's `MANIFEST.sha256` regenerated so the manifest guard is not what trips; every one was detected
-(exit 1) and the unmutated copy agreed (`exit=0`, `637 checks, ALL AGREE`) in the same run. The mutation
-driver is a throwaway script kept outside the repository; the mutations are recorded here so a reviewer
-can re-apply them.
+`verify_oracle.py` exits non-zero on any disagreement. Thirteen deliberate one-line mutations were applied
+to a **throwaway copy** of this directory (kept outside the repository, the c2/c3 precedent; the copy
+preserves the repo-relative layout, so the c3 replay links and `specs/c2_design.md`'s stage table resolve
+exactly as they do here and the baseline is clean), each with the copy's `MANIFEST.sha256` regenerated so
+the manifest guard is not what trips; every one was detected (exit 1) and the unmutated copy agreed
+(`exit=0`, `728 checks, ALL AGREE`) in the same run. The mutation driver is a throwaway script kept
+outside the repository; the mutations are recorded here so a reviewer can re-apply them.
 
 | probe | mutation | result |
 |---|---|---|
-| baseline | none | `exit=0  637 checks, 0 failures  RESULT: ALL AGREE` |
+| baseline | none | `exit=0  728 checks, 0 failures  RESULT: ALL AGREE` |
 | `ze_tape_cell` | `01_zero_edge.yaml` AAA day-1 tape cell `-3` → `-4` | `exit=1  1 failure` |
 | `xsec_mean_path` | `01_zero_edge.yaml` `cross_sectional_means` day-1 `-9/4` → `-2` | `exit=1  1 failure` |
-| `g3_band` | `01_zero_edge.yaml` `G3_band` upper `2/5` → `1/5` (the world then fails its own gate) | `exit=1  7 failures` |
+| `g3_band` | `01_zero_edge.yaml` `G3_band` upper `2/5` → `1/5` (the world then fails its own gate) | `exit=1  9 failures` |
 | `shuffle_count` | `01_zero_edge.yaml` `gates_passing_per_row` `1` → `0` | `exit=1  1 failure` |
+| `witness_gates_passed` | `01_zero_edge.yaml` the shuffle witness `gates_passed` `'3'` → `'4'` (a count contradicting its own gate rows) | `exit=1  2 failures` |
+| `fit_liquidity_c3` | `01_zero_edge.yaml` `liquidity_dispersion` fitted `[21600000, 18000000, 14400000]` → `[19200000, 24000000, 12000000]` (c3's vector) | `exit=1  1 failure` |
 | `artefact_bytes` | `05_holdout_receipt.yaml` `bytes` `333` → `334` | `exit=1  2 failures` |
 | `receipt_digest` | `05_holdout_receipt.yaml` `manifest_sha256` last hex digit `7` → `8` | `exit=1  1 failure` |
 | `null_measured_to_zero` | `01_zero_edge.yaml` the `daily_return_sd` measured cell `null` → `'0'` (a missing value turned into a zero) | `exit=1  1 failure` |
 | `planted_cell` | `02_planted_edge.yaml` `pinned_cell_daily_net_coefficient` `1` → `0` | `exit=1  1 failure` |
-| `friction_counted` | `03_funding_friction.yaml` `counts_toward_campaign_error` `false` → `true` | `exit=1  1 failure` |
+| `friction_counted` | `03_funding_friction.yaml` the W-FR `is_not_a_null` row `counts_toward_campaign_error` `false` → `true` | `exit=1  1 failure` |
+| `trap_unchanged_set` | `04_traps.yaml` `earlier_decisions_unchanged` `[2026-07-03T00:00:00.000Z]` → `[2026-07-03T00:00:00.000Z, 2026-07-04T00:00:00.000Z]` (re-adding the changed decision, §10 item 4) | `exit=1  2 failures` |
+| `trap_stage` | `04_traps.yaml` T3b `stage: parse` → `type_check` | `exit=1  1 failure` |
+| `window_rule` | `00_worlds.yaml` the funding window rule `tape days 6 and 7` → `tape days 7 and 8` | `exit=1  1 failure` |
 
 Lint: the repo-wide `uv run ruff check .` and `uv run ruff format --check .` are green; `pyproject.toml`
 deliberately excludes `tests/fixtures/hand/*/verify_oracle.py` from ruff (D46: the oracle is
 manifest-locked and must not be rewritten — `make check` runs it instead), so this script is not
 reformatted by any fixer.
+
+## 10. Post-landing amendments (the five observations the C5 builder reported)
+
+`specs/c5_design.md` §11 records five fixture-side observations the C5 builder reported instead of silently
+absorbing them. Each was re-derived here by the fixture author; every change below is a fixture-side value
+or declaration fixed by **this directory's own arithmetic** (never by the implementation), and **no CSV row
+changed** — the published windows were already exact, they were simply not declared.
+
+| # | builder's observation (§11) | what this directory now declares | the derivation that fixes it |
+|---|---|---|---|
+| 1 | §11.2: `ze_funding.csv` (24 rows) and `ze_bars_hourly.csv` (16 rows) are windows of the world's tapes, and no section said so | §2 file table + §3 "Published windows (R11)" + `00_worlds.yaml` `published_windows` (with `calendar.hourly_days`); the oracle re-derives both full tables and reproduces every published row cell for cell | funding: 4×3×8 = 96 full rows, window 4×3×2 = 24 (the settlement days 6–7, whose D98 marks are the closes of days 5–6); hourly: 4×8×2 = 64 full rows, window 4×2×2 = 16 (the decision days 4–5: signal at `(d−1)T23:00` = close(d−1), fill at `dT01:00` = close(d−1)×1001/1000); the hourly window's day-4 decision (2026-06-05) has no ledger row because the ledger's grid is D5–D8 — a store is not a decision list |
+| 2 | §11.4: the shuffle witness's `gates_passed: '2'` contradicted its own four gate rows | `gates_passed: '3'` (and the derivation now counts the rows); the oracle derives the count for all three worlds and checks every published gate cell against the computed gate | G1 pass, G2 pass, G3 fail, G4 pass → three passes; the witness is caught by G3 alone, which its own derivation already said |
+| 3 | §11.5: `liquidity_dispersion` published `[19200000, 24000000, 12000000]` while citing this directory's ledger | `[21600000, 18000000, 14400000]`, with the ledger arithmetic in the derivation; the oracle rebuilds the vector from `ze_universe_member.csv` and from `ze_bars_daily.csv` | the cited ledger's eligible set in lagged-rank order: AAA rank 1 = 21,600,000; BBB rank 2 = 18,000,000; CCC rank 3 = 14,400,000 (DDD 7,200,000 is not eligible); each is the median of the constant `quote_volume` column of `ze_bars_daily.csv` over the lagged window. The old cell was c3's own vector (c3's ledger: 19,200,000 / 24,000,000 / 12,000,000) |
+| 4 | §11.6: `earlier_decisions_unchanged` contained 2026-07-04, whose row the trap changes | `[2026-07-03T00:00:00.000Z]`, plus a new `changed_decisions` cell and the two missing before-delay flags, plus `decision_d03` and `coverage_demand_starts_at`; the oracle derives both sets from the declared flags | d04 true→false and d05 true→false are the changes; d06 is true→true; "earlier" is exactly the decisions **strictly before** the first change (d04) = {d03}; d03 lies outside the coverage demand (`coverage_demand_starts_at` = d04), so its row is byte-identical in both worlds |
+| 5 | §11.7: T3a/T3b declared `stage: type_check` | `stage: parse` (codes unchanged); the oracle checks the stage and binds it to `specs/c2_design.md` §7's parse row | §7 lists `NEGATIVE_SHIFT` and `CENTERED_ROLLING_WINDOW` in the parse row ("the parse/structural surfaces precede everything") and `c2/SCHEMA.md` §5 fixes `refused_at ∈ {parse, type_check, limit_check}`; T3c's `limit_check` and T3d's `runtime_read` (C1's seal, outside the compiler envelope) are unchanged |

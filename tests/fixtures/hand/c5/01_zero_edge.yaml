@@ -192,7 +192,7 @@ moment_fit_report:
     - {moment: cross_sectional_dispersion, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted: '0', fitted_source: 'sd across instruments of the per-instrument MEAN innovation (0, 0, 0, 0) = 0 exactly; the tape is exactly zero-mean per instrument. The labelled alternative (the dispersion of the per-instrument scales) is 1.220715762967588400884010 milli', tolerance: null, tolerance_null_reason: tolerance_bound_to_measured_value, within: null}
     - {moment: eligible_count_path, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted: '[3, 3, 3, 3]', fitted_source: 'the PB2 gate output in ze_universe_member.csv: FFF-like gate probes excluded, so 3 of 4 instruments are eligible at each of the four decisions', tolerance: null, tolerance_null_reason: tolerance_bound_to_measured_value, within: null}
     - {moment: entry_exit_rate, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted: '0', fitted_source: 'the eligible set is {AAA, BBB, CCC} at all four decisions (the DDD row is the gate probe): entries 0, exits 0 over 3 transitions, rate 0/3 = 0', tolerance: null, tolerance_null_reason: tolerance_bound_to_measured_value, within: null}
-    - {moment: liquidity_dispersion, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted: '[19200000, 24000000, 12000000]', fitted_source: 'the lagged median daily quote volume of the eligible set in ze_universe_member.csv', tolerance: null, tolerance_null_reason: tolerance_bound_to_measured_value, within: null}
+    - {moment: liquidity_dispersion, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted: '[21600000, 18000000, 14400000]', fitted_source: 'the lagged median daily quote volume of the eligible set in ze_universe_member.csv, in lagged-rank order (AAA rank 1, BBB rank 2, CCC rank 3)', tolerance: null, tolerance_null_reason: tolerance_bound_to_measured_value, within: null}
     - {moment: zero_conditional_mean, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted: '0', fitted_source: 'the tape (SUM r = 0 exactly per instrument)', tolerance: '0', tolerance_null_reason: null, within: true}
   derivations:
     daily_return_sd: 'AAA implied simple returns variance 23.13348185443594839381812 -> sd 4.809727835795... (the tape sd is sqrt(23) = 4.795831523...; the difference is the log/simple convexity, published not hidden); measured is null because PB2/PB5 do not exist in 0C build time'
@@ -203,7 +203,7 @@ moment_fit_report:
     cross_sectional_dispersion: 'the fixture''s honest disclosure, with both candidates computed: the dispersion of the per-instrument MEAN innovation is EXACTLY 0 (all four instruments are zero-mean, tape row_sums); the labelled alternative, the dispersion of the per-instrument SCALES, is sd(sqrt(23), sqrt(75/2), sqrt(141/16), sqrt(197/16)) = sd(4.795831523312719541597438, 6.123724356957945245493210, 2.968585521759479308668229, 3.508917211904549907629865): mean = 4.349264653483673500847186, squared deviations summed /4 = 1.490146540... -> sd = 1.220715762967588400884010. The row publishes the exact 0 with the alternative labelled, so nothing is invented and the reader sees the degenerate case (needs-ratification: which statistic PD45 means, answered by the measured vector at FROZEN_v1)'
     eligible_count_path: 'ze_universe_member.csv: at each of the four decisions exactly 3 instruments carry eligible=true and the gate probe carries the exclusion reason below_median_daily_quote_volume'
     entry_exit_rate: 'the eligible set is identical at all four decisions, so the only possible rate is 0/3 = 0; the fixture publishes it so a reader does not have to infer it'
-    liquidity_dispersion: 'the gate input values of the eligible set: AAA 19,200,000; BBB 24,000,000; CCC 12,000,000 (ze_universe_member.csv)'
+    liquidity_dispersion: 'the gate input values of the eligible set, read from the ledger THIS row cites: ze_universe_member.csv carries lagged_median_daily_quote_volume 21,600,000 (AAA rank 1), 18,000,000 (BBB rank 2), 14,400,000 (CCC rank 3) at every one of the four decisions, and DDD (7,200,000, rank 4) is NOT in the set (eligible = false, below_median_daily_quote_volume), so the vector is [21600000, 18000000, 14400000]. Each value is the median of that instrument''s daily quote_volume column in ze_bars_daily.csv over the trailing window (AAA 21,600,000 x 9 days, BBB 18,000,000 x 9, CCC 14,400,000 x 9, DDD 7,200,000 x 9 -- a constant column, so its median is the constant), which is what the PB2 gate consumed as its liquidity input'
     zero_conditional_mean: 'the one row PD45 states as an exact requirement ("zero conditional mean is enforced"): tolerance 0, fitted 0, within true'
 
 coherence_gates:
@@ -287,7 +287,7 @@ independent_shuffle_witness:
     G2: pass
     G3: fail
     G4: pass
-    gates_passed: '2'
+    gates_passed: '3'
   derivations:
     tape_AAA: 'day-d permutation of the W-ZE day-d column: d1 the column (-3,-5,1/2,-3/2) reassigned to (AAA,BBB,CCC,DDD) = (-3,-5,-3/2, ... ) -- see the four rows; the permutation is a declared fixture input'
     tape_BBB: 'same permutation applied day by day; every value of every row is a value of the original column on the same day'
@@ -301,7 +301,7 @@ independent_shuffle_witness:
     G2: 'day sums unchanged -> pass'
     G3: 'ar1 BBB = -0.147074 < -1/10 -> fail'
     G4: 'all six covariances positive -> pass'
-    gates_passed: '2 of 4: DETECTED by the clustering gate alone'
+    gates_passed: '3 of 4: DETECTED by the clustering gate alone (G1, G2 and G4 pass; only G3 fails), which is what makes this witness hard; the count is the number of `pass` rows above, computed from the gates and never published independently of them'
 
 shuffle_enumeration:
   note: 'the statistic and its tolerance, made hand-computable: enumerate the distinct SINGLE-ROW cell
