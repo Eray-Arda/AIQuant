@@ -40,6 +40,7 @@ __all__ = [
     "EXACT_SIZING_DIGITS",
     "PRODUCTION_SIGNIFICANT_DIGITS",
     "PUBLISHED_DIGITS",
+    "SETTLEMENT_HOLE_REASON",
     "BaselineInputs",
     "BaselineParameters",
     "DailyBar",
@@ -48,6 +49,7 @@ __all__ = [
     "InstrumentTerms",
     "NestedRoot",
     "ReturnWindow",
+    "SettlementLedger",
     "SettlementMarkRead",
     "TargetPrecision",
     "arithmetic_return",
@@ -788,17 +790,29 @@ class SettlementMarkRead:
 
 
 def settlement_mark_read(
-    inputs: BaselineInputs, instrument_id: str, settlement_instant_utc: datetime
-) -> SettlementMarkRead:
+    inputs: BaselineInputs,
+    instrument_id: str,
+    settlement_instant_utc: datetime,
+    *,
+    allow_missing: bool = False,
+) -> SettlementMarkRead | None:
     """Read the settlement mark ([G p.17], D98 primary, D86 alternative).
 
     D98: the venue's published mark is the **open** of the hourly mark bar whose ``open_time``
     equals the settlement time floored to the hour. D86 (superseded, published as a labelled
     alternative for the class-(ii) sensitivity): the close of the bar ending at that instant.
 
+    ``allow_missing`` implements the class-13 decision's residual branch: the venue's mark tape
+    genuinely does not carry the hour (neither the monthly nor the daily file - the class-13
+    re-acquisition filled everything the venue publishes), so the settlement is SKIPPED and
+    recorded by the caller's ledger ([G p.7]: missing is never zero - the funding series and the
+    report publish the hole and the coverage). The default keeps the D98 discipline: a caller with
+    no ledger refuses rather than values a settlement at a guessed mark.
+
     Raises:
-        InputError: the mark bar at the floored hour is missing (the venue's number is never
-            guessed; a coverage failure is PB2's PD26 matter, not a fill-in).
+        InputError: the mark bar at the floored hour is missing and ``allow_missing`` is false (the
+            venue's number is never guessed; a coverage failure is PB2's PD26 matter, not a
+            fill-in).
     """
     floored = floor_to_hour(settlement_instant_utc)
     bar = _mark_bar(inputs, instrument_id, floored)
@@ -809,6 +823,8 @@ def settlement_mark_read(
             else None
         )
         if daily is None or not daily.usable:
+            if allow_missing:
+                return None
             raise InputError(
                 f"{instrument_id}: no mark bar opens at {_instant_text(floored)} "
                 f"(settlement {_instant_text(settlement_instant_utc)}): the settlement mark "
@@ -828,6 +844,45 @@ def settlement_mark_read(
         venue_mark_usd=bar.open_usd,
         previous_close_mark_usd=previous_close,
     )
+
+
+#: The [G p.7] reason code of a settlement the venue's mark tape does not carry (class-13 decision:
+#: the feed published no bar for that hour - a publication hole, recorded, never a guessed value).
+SETTLEMENT_HOLE_REASON: Final = "outage"
+
+
+@dataclass
+class SettlementLedger:
+    """The settlement-read ledger of one baseline run (class-13 decision).
+
+    Every D98 mark read attempted is counted and every settlement whose marked hour the venue's
+    tape does not carry is recorded as a hole, so the report can publish the funding coverage
+    (rows found / expected) and a freeze carries the limitation instead of a silent zero.
+    """
+
+    marks_read: int = 0
+    holes: list[tuple[str, datetime]] = field(default_factory=list)
+
+    def record(
+        self,
+        instrument_id: str,
+        instant: datetime,
+        mark: SettlementMarkRead | None,
+    ) -> None:
+        """Count one mark found and record a hole when the venue carries none for the instant."""
+        if mark is None:
+            self.holes.append((instrument_id, instant))
+        else:
+            self.marks_read += 1
+
+    def as_holes(self) -> tuple[tuple[str, str, str], ...]:
+        """The holes as sorted ``(instrument_id, instant ISO, reason code)`` rows."""
+        return tuple(
+            sorted(
+                (name, _instant_text(instant), SETTLEMENT_HOLE_REASON)
+                for name, instant in self.holes
+            )
+        )
 
 
 def _mark_bar(inputs: BaselineInputs, instrument_id: str, instant: datetime) -> HourlyBar | None:

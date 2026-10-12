@@ -120,16 +120,18 @@ FIXTURE_TREND_DAYS = 3
 # ------------------------------------------------------------------------------- fixture mode
 @dataclass(frozen=True)
 class MarkProvenanceRecord:
-    """One record's non-default held-position marks (classes 8-10), for the class-12 sidecar.
+    """One record's non-default held-position marks (classes 8-10) and settlement holes (class 13).
 
     The marks are the record's ``mark_provenance`` map (an incomplete day's own last close, a venue
-    no-trade day's held prior mark, a termination's last observed close); a record whose every held
-    position was marked at a usable daily close contributes no row.
+    no-trade day's held prior mark, a termination's last observed close); the holes are the
+    settlements whose D98 mark the venue's tape does not carry, each with its [G p.7] reason code.
+    A record with neither contributes no row.
     """
 
     baseline: str
     day: date
     marks: Mapping[str, str]
+    settlement_holes: tuple[tuple[str, str, str], ...] = ()
 
     def as_mapping(self) -> Mapping[str, object]:
         """The sidecar row (JSON-safe, deterministic order)."""
@@ -138,8 +140,31 @@ class MarkProvenanceRecord:
                 "baseline": self.baseline,
                 "day": self.day.isoformat(),
                 "mark_provenance": {name: self.marks[name] for name in sorted(self.marks)},
+                "settlement_holes": [
+                    {"instrument_id": name, "instant_utc": instant, "reason_code": code}
+                    for name, instant, code in self.settlement_holes
+                ],
             }
         )
+
+
+@dataclass(frozen=True)
+class FundingCoverage:
+    """One record's funding coverage (class-13 decision): rows found / expected per day."""
+
+    baseline: str
+    day: date
+    settlements_found: int
+    settlement_holes: int
+
+    def as_mapping(self) -> Mapping[str, object]:
+        """The payload row (plain, picklable)."""
+        return {
+            "baseline": self.baseline,
+            "day": self.day.isoformat(),
+            "settlements_found": self.settlements_found,
+            "settlement_holes": self.settlement_holes,
+        }
 
 
 @dataclass(frozen=True)
@@ -155,6 +180,9 @@ class FixtureRun:
     #: Every record with a non-default held-position mark, in the report's baseline order and the
     #: record order (the class-12 sidecar's payload; never inside a frozen artifact).
     mark_provenance: tuple[MarkProvenanceRecord, ...] = ()
+    #: The funding coverage series of every book (class-13 decision: settlements found / expected),
+    #: published in the header only when a documented hole exists.
+    funding_coverage: tuple[FundingCoverage, ...] = ()
 
 
 def run_pb5_fixture(
@@ -386,15 +414,21 @@ def _run_daily(
         )
     )
     if workers > 1:
-        sources, hashes, mark_provenance = _run_books_forked(
+        sources, hashes, mark_provenance, funding_coverage = _run_books_forked(
             inputs, days, arms=arms, medians=medians, workers=workers
         )
     else:
-        sources, hashes, mark_provenance = _run_books_serial(
+        sources, hashes, mark_provenance, funding_coverage = _run_books_serial(
             inputs, days, arms=arms, medians=medians
         )
     header = _header(
-        spec, spec_path, inputs, days, data_snapshots=data_snapshots, span_note=span_note
+        spec,
+        spec_path,
+        inputs,
+        days,
+        data_snapshots=data_snapshots,
+        span_note=span_note,
+        funding_coverage=funding_coverage,
     )
     report = baseline_report(
         header=header,
@@ -406,6 +440,7 @@ def _run_daily(
         report=report,
         baseline_hashes=MappingProxyType(hashes),
         mark_provenance=mark_provenance,
+        funding_coverage=funding_coverage,
         digest=digest,
         data_snapshots=MappingProxyType(dict(data_snapshots or {})),
     )
@@ -443,11 +478,31 @@ def _fork_safe() -> bool:
 def _records_provenance(
     name: str, records: Sequence[daily_module.DailyBaselineRecord]
 ) -> tuple[MarkProvenanceRecord, ...]:
-    """The records' non-default held-position marks (the class-12 sidecar's rows for one book)."""
+    """The records' non-default marks and settlement holes (the class-12 sidecar's rows)."""
     return tuple(
-        MarkProvenanceRecord(baseline=name, day=record.day, marks=dict(record.mark_provenance))
+        MarkProvenanceRecord(
+            baseline=name,
+            day=record.day,
+            marks=dict(record.mark_provenance),
+            settlement_holes=tuple(record.settlement_holes),
+        )
         for record in records
-        if record.mark_provenance
+        if record.mark_provenance or record.settlement_holes
+    )
+
+
+def _records_coverage(
+    name: str, records: Sequence[daily_module.DailyBaselineRecord]
+) -> tuple[FundingCoverage, ...]:
+    """The records' funding coverage (class 13): rows found / expected per day."""
+    return tuple(
+        FundingCoverage(
+            baseline=name,
+            day=record.day,
+            settlements_found=record.settlements_read,
+            settlement_holes=len(record.settlement_holes),
+        )
+        for record in records
     )
 
 
@@ -458,8 +513,8 @@ def _run_book(
     *,
     arms: Mapping[str, str],
     medians: Mapping[date, Mapping[str, Fraction]] | None,
-) -> tuple[BaselineSource, str, tuple[MarkProvenanceRecord, ...]]:
-    """One book's series, its report source, its canonical hash and its provenance rows.
+) -> tuple[BaselineSource, str, tuple[MarkProvenanceRecord, ...], tuple[FundingCoverage, ...]]:
+    """One book's series, its report source, its canonical hash, provenance and coverage rows.
 
     The book functions are the same ones ``run_all`` calls, one book at a time; they read the
     loaded inputs only, so the four books share no state and their order is irrelevant.
@@ -476,7 +531,12 @@ def _run_book(
         raise InputError(f"unknown baseline {name!r}")
     source = _source_from_records(name, records, inputs)
     digest = events_hash([dict(record.as_mapping()) for record in records])
-    return source, digest, _records_provenance(name, records)
+    return (
+        source,
+        digest,
+        _records_provenance(name, records),
+        _records_coverage(name, records),
+    )
 
 
 def _run_books_serial(
@@ -485,7 +545,12 @@ def _run_books_serial(
     *,
     arms: Mapping[str, str],
     medians: Mapping[date, Mapping[str, Fraction]] | None,
-) -> tuple[dict[str, BaselineSource], dict[str, str], tuple[MarkProvenanceRecord, ...]]:
+) -> tuple[
+    dict[str, BaselineSource],
+    dict[str, str],
+    tuple[MarkProvenanceRecord, ...],
+    tuple[FundingCoverage, ...],
+]:
     """Today's path: every book through ``run_all`` in this process (``--workers 1``)."""
     series = daily_module.run_all(inputs, days, arms=arms, participation_medians=medians)
     sources = {
@@ -501,7 +566,13 @@ def _run_books_serial(
         if name in series
         for row in _records_provenance(name, series[name])
     )
-    return sources, hashes, provenance
+    coverage = tuple(
+        row
+        for name in BASELINE_REPORT_ORDER
+        if name in series
+        for row in _records_coverage(name, series[name])
+    )
+    return sources, hashes, provenance, coverage
 
 
 def _plain_value(value: Any) -> Any:
@@ -543,12 +614,15 @@ def _book_child(
     untouched and a failing book can never flush a half-written result.
     """
     try:
-        source, digest, provenance = _run_book(name, inputs, days, arms=arms, medians=medians)
+        source, digest, provenance, coverage = _run_book(
+            name, inputs, days, arms=arms, medians=medians
+        )
         payload = {
             "name": name,
             "source": _source_payload(source),
             "hash": digest,
             "provenance": tuple(dict(row.as_mapping()) for row in provenance),
+            "coverage": tuple(dict(row.as_mapping()) for row in coverage),
             "peak_rss_bytes": _max_rss_bytes(),
         }
         with path.open("wb") as handle:
@@ -569,7 +643,12 @@ def _run_books_forked(
     arms: Mapping[str, str],
     medians: Mapping[date, Mapping[str, Fraction]] | None,
     workers: int,
-) -> tuple[dict[str, BaselineSource], dict[str, str], tuple[MarkProvenanceRecord, ...]]:
+) -> tuple[
+    dict[str, BaselineSource],
+    dict[str, str],
+    tuple[MarkProvenanceRecord, ...],
+    tuple[FundingCoverage, ...],
+]:
     """Run the independent books concurrently in forked children over the shared archive.
 
     The pool is at most ``workers`` children and at most one child per book; a child's result is
@@ -633,9 +712,23 @@ def _run_books_forked(
             baseline=str(row["baseline"]),
             day=date.fromisoformat(str(row["day"])),
             marks={str(k): str(v) for k, v in dict(row["mark_provenance"]).items()},
+            settlement_holes=tuple(
+                (str(item["instrument_id"]), str(item["instant_utc"]), str(item["reason_code"]))
+                for item in row["settlement_holes"]
+            ),
         )
         for name in names
         for row in payloads[name]["provenance"]
+    )
+    coverage = tuple(
+        FundingCoverage(
+            baseline=str(row["baseline"]),
+            day=date.fromisoformat(str(row["day"])),
+            settlements_found=int(row["settlements_found"]),
+            settlement_holes=int(row["settlement_holes"]),
+        )
+        for name in names
+        for row in payloads[name]["coverage"]
     )
     peaks = ", ".join(
         f"{name}={int(payloads[name]['peak_rss_bytes']) // (1024 * 1024)} MiB" for name in names
@@ -644,7 +737,7 @@ def _run_books_forked(
         f"book workers={min(workers, len(names))} in {time.monotonic() - started:.1f}s "
         f"(per-worker peak RSS: {peaks})\n"
     )
-    return sources, hashes, provenance
+    return sources, hashes, provenance, coverage
 
 
 def _abort_workers(running: Mapping[int, str]) -> None:
@@ -956,6 +1049,7 @@ def _header(
     *,
     data_snapshots: Mapping[str, Any] | None = None,
     span_note: Mapping[str, Any] | None = None,
+    funding_coverage: Sequence[FundingCoverage] = (),
 ) -> Mapping[str, Any]:
     commit = code_commit(REPO_ROOT, allow_dirty=True)
     parameters = inputs.parameters_or_raise
@@ -994,6 +1088,34 @@ def _header(
             "[G p.16]: every cost scenario is computed end to end; no window is selected"
         ),
     }
+    if any(row.settlement_holes for row in funding_coverage):
+        # class-13 decision: the residual settlements the venue's mark tape does not carry are
+        # published as the funding coverage (rows found / expected per baseline), so a freeze
+        # carries the limitation; the per-day holes themselves live in the provenance sidecar.
+        # A run with no holes adds NO key, so the fixture's bytes cannot move.
+        by_baseline: dict[str, dict[str, Any]] = {}
+        for row in funding_coverage:
+            totals = by_baseline.setdefault(
+                row.baseline,
+                {"settlements_found": 0, "settlements_missing": 0},
+            )
+            totals["settlements_found"] += row.settlements_found
+            totals["settlements_missing"] += row.settlement_holes
+        for totals in by_baseline.values():
+            found = int(totals["settlements_found"])
+            missing = int(totals["settlements_missing"])
+            totals["settlements_expected"] = found + missing
+            totals["coverage"] = f"{found}/{found + missing}"
+            totals["holes_listed_in"] = "the mark-provenance sidecar (settlement_holes rows)"
+        header["funding_coverage"] = {
+            "definition": (
+                "the settlements the run's own funding reads touched: found = the D98 marks the "
+                "venue's tape carries, expected = found + the documented holes (class-13 "
+                "decision, [G p.7]: a settlement with no published mark is skipped and recorded, "
+                "never valued at a guessed number)"
+            ),
+            "baselines": {name: dict(totals) for name, totals in sorted(by_baseline.items())},
+        }
     if span_note is not None:
         # class-11 decision: the effective span ends at the last decision day whose full cycle
         # (the signal window and the next-hour fill) is archive-provable; the excluded days are

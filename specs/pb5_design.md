@@ -502,10 +502,27 @@ and `reports/pb5/baseline_freeze.json`; per-day per-instrument detail goes to th
     archive cannot serve.
 16. **Class 12 — provenance publication is a SIDECAR.** No artifact gains a provenance key: a
     real run writes `data/reports/pb5/mark_provenance.jsonl.gz` (gitignored; one row per record
-    with a non-default held-position mark: `{baseline, day, mark_provenance}`, deterministic
-    gzip), enabled by default (`--publish-provenance`, `--provenance-out`) and **never** written by
-    a `--fixture` run, so the pinned report and detail bytes stay law while a frozen run still
-    carries its stale-mark audit trail. The sidecar's own digest and row count are printed.
+    with a non-default held-position mark or a recorded settlement hole:
+    `{baseline, day, mark_provenance, settlement_holes}`, deterministic gzip), enabled by default
+    (`--publish-provenance`, `--provenance-out`) and **never** written by a `--fixture` run, so the
+    pinned report and detail bytes stay law while a frozen run still carries its stale-mark audit
+    trail. The sidecar's own digest and row count are printed.
+17. **Class 13 — the settlement-mark tape's own holes.** The run's first full-span attempts died in
+    the carry book on a settlement whose D98 mark bar the venue's mark tape does not carry
+    (BTCUSDT 2021-07-01T00:00Z: the monthly mark file holds 624 of 720 rows). The decision acts in
+    order: **(d) first, re-acquire** — the venue DOES publish a daily markPriceKlines archive
+    (the adapter's `_FeedShape` now records that verified fact; the daily tree carries exactly the
+    hours the short monthly file lacks), so every affected symbol-day is fetched via the PB1 CLI,
+    checksum-verified and registered with the PB1 snapshot pattern, and the mark archive manifest
+    is extended with the new `period_kind: day` entries; **(b) for the residual** the venue
+    genuinely does not publish, the settlement is SKIPPED and recorded — `SettlementLedger`
+    counts the marks found and records each hole with the [G p.7] code `outage`; the record
+    publishes `settlements_read` / `settlement_holes`, the report header publishes the
+    `funding_coverage` (rows found / expected per baseline, added only when a hole exists, so the
+    fixture bytes never move) and the sidecar lists every hole; the D98 refusal survives for a
+    caller that carries no ledger (nothing observable is never invented). PD19's trailing sum is
+    over the OBSERVED settlements by its own wording, so a skipped settlement is consistent with
+    the frozen condition.
 
 ## 10. Plan conformance — [G p.15]/[G p.16] provisions and where each is satisfied
 

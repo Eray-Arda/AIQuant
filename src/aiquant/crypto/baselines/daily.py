@@ -43,7 +43,7 @@ is a separate end-to-end pass with **neither costs nor funding** (the ratified r
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from fractions import Fraction
@@ -53,7 +53,7 @@ from types import MappingProxyType
 from aiquant.crypto.baselines import carry as carry_module
 from aiquant.crypto.baselines import trend as trend_module
 from aiquant.crypto.baselines import xsmom as xsmom_module
-from aiquant.crypto.baselines.panels import BaselineInputs, fill_instant_utc
+from aiquant.crypto.baselines.panels import BaselineInputs, SettlementLedger, fill_instant_utc
 from aiquant.crypto.baselines.venue_benchmark import VenueBenchmark, venue_benchmark
 from aiquant.crypto.ledger.costs import CostModel, execution_cost
 from aiquant.crypto.ledger.errors import InputError
@@ -126,6 +126,12 @@ class DailyBaselineRecord:
     #: therefore exited at the PD20 open (the desired position is flat; costs are charged on the
     #: traded delta). Distinct from ``skipped``: an uncomputed/skipped instrument holds.
     exits: tuple[str, ...] = ()
+    #: The settlements whose D98 mark the venue's tape does not carry (class-13 decision): a
+    #: recorded ``(instrument_id, instant ISO, [G p.7] reason code)`` row per skipped settlement,
+    #: never a guessed charge. ``settlements_read`` counts the marks the day's funding reads found,
+    #: so the report publishes the funding coverage (found / found + holes).
+    settlements_read: int = 0
+    settlement_holes: tuple[tuple[str, str, str], ...] = ()
     #: The held positions CLOSED this day because the venue terminated their instrument (class-10
     #: decision): ``(instrument_id, last observed day)`` sorted. The position is realized at that
     #: day's close - the D52/D55 last-valid-close convention - with no cost (the venue no longer
@@ -163,6 +169,11 @@ class DailyBaselineRecord:
                 "terminations": [
                     {"instrument_id": name, "last_observed_day": last}
                     for name, last in self.terminations
+                ],
+                "settlements_read": self.settlements_read,
+                "settlement_holes": [
+                    {"instrument_id": name, "instant_utc": instant, "reason_code": code}
+                    for name, instant, code in self.settlement_holes
                 ],
                 "mark_provenance": dict(sorted(self.mark_provenance.items())),
                 "note": self.note,
@@ -214,6 +225,7 @@ def _trend_series(
     charge_costs: bool,
     charge_funding: bool,
     participation_medians: Mapping[date, Mapping[str, Fraction]] | None,
+    book_cache: MutableMapping[date, trend_module.TrendBookResult] | None = None,
 ) -> tuple[DailyBaselineRecord, ...]:
     """One full end-to-end trend pass ([G p.16]: the scenarios recompute the whole series).
 
@@ -221,6 +233,13 @@ def _trend_series(
     day's book is built and executed at that fill with the equity at the fill instant, and the
     post-fill part is the frozen ``trend_account`` day. ``multiplier`` scales the fill costs (the
     1x/2x/3x scenarios); ``charge_costs``/``charge_funding`` implement the no-cost variant.
+
+    ``book_cache`` shares the day's **scenario-invariant** state - the PD22/PD11 book (signals,
+    inverse-vol weights, the covariance and the volatility scalar, i.e. the day's whole expensive
+    computation) - across the four series. The book is a pure function of ``(inputs, day)``: the
+    scenarios differ only in what they charge (the fill costs scale, the no-cost variant zeroes
+    costs and funding), never in the book they trade, so the shared object is exactly the one each
+    series would have built (the byte-identity gate asserts this on the fixture and a real slice).
     """
     parameters = inputs.parameters_or_raise
     ledger = parameters.ledger
@@ -230,8 +249,13 @@ def _trend_series(
     previous: trend_module.TrendExecution | None = None
     out: list[DailyBaselineRecord] = []
     for day in ordered:
+        # class 13: the day's settlement-read ledger - every D98 mark the charged path reads is
+        # counted and every settlement the venue's tape does not carry is recorded (never zero)
+        settlement_ledger = SettlementLedger()
         carried = (
-            trend_module.carry_into_fill(inputs, previous, day) if previous is not None else None
+            trend_module.carry_into_fill(inputs, previous, day, ledger=settlement_ledger)
+            if previous is not None
+            else None
         )
         carried_quantities = dict(carried.quantities) if carried is not None else {}
         pre_pnl = carried.gross_pnl_usd if carried is not None else Fraction(0)
@@ -253,7 +277,11 @@ def _trend_series(
             out.append(_warmup_record(inputs, day, equity=equity, signals=signals))
             continue
         try:
-            book = trend_module.trend_book(inputs, day, signals=signals)
+            book = None if book_cache is None else book_cache.get(day)
+            if book is None:
+                book = trend_module.trend_book(inputs, day, signals=signals)
+                if book_cache is not None:
+                    book_cache[day] = book
         except InputError as error:
             raise InputError(
                 f"{day.isoformat()}: the trend book cannot be built: {error}"
@@ -266,7 +294,9 @@ def _trend_series(
             cost_model=model,
             participation_medians=_medians_for_day(participation_medians, day),
         )
-        post = trend_module.trend_account(inputs, execution, days=1).days[0]
+        post = trend_module.trend_account(
+            inputs, execution, days=1, settlement_ledger=settlement_ledger
+        ).days[0]
         fill_prices = {fill.instrument_id: fill.fill_price_usd for fill in execution.fills}
         # the day's realized book: the executed (lot-rounded) quantities; a carried position whose
         # order was refused, dropped, unfilled or absent from today's book is NOT traded - the
@@ -455,6 +485,8 @@ def _trend_series(
                 skipped=skipped,
                 exits=tuple(sorted(exited)),
                 terminations=tuple(sorted(terminations.items())),
+                settlements_read=settlement_ledger.marks_read,
+                settlement_holes=settlement_ledger.as_holes(),
                 mark_provenance=MappingProxyType(mark_provenance),
                 note="; ".join(notes),
             )
@@ -596,6 +628,11 @@ def run_trend(
     multipliers = tuple(sorted(inputs.parameters_or_raise.ledger.cost_scenario_multipliers))
     if 1 not in multipliers:
         raise InputError("the frozen cost scenarios must include 1x ([G p.16])")
+    # the day's book is scenario-invariant (a pure function of the loaded inputs and the day):
+    # the four series share one construction per day instead of rebuilding it four times, which is
+    # the day's dominant cost (the covariance/volatility pipeline). The sharing is byte-identical
+    # by construction - each series trades the very object it would have built itself.
+    book_cache: dict[date, trend_module.TrendBookResult] = {}
     runs = {
         f"x{multiplier}": _trend_series(
             inputs,
@@ -604,6 +641,7 @@ def run_trend(
             charge_costs=True,
             charge_funding=True,
             participation_medians=participation_medians,
+            book_cache=book_cache,
         )
         for multiplier in multipliers
     }
@@ -614,6 +652,7 @@ def run_trend(
         charge_costs=False,
         charge_funding=False,
         participation_medians=participation_medians,
+        book_cache=book_cache,
     )
     primary = runs["x1"]
     records: list[DailyBaselineRecord] = []
@@ -759,6 +798,9 @@ def _carry_series(
     # exactly at the closing fill still belongs to the pair and one before the opening fill does not
     previous_fill = None
     for day in ordered:
+        # class 13: the day's settlement-read ledger (the carry charges q.M.f at the D98 marks it
+        # reads; a settlement the venue's tape does not carry is recorded, never charged guessed)
+        settlement_ledger = SettlementLedger()
         instant = fill_instant_utc(trend_module.decision_instant_utc(day))
         gross_pnl = Fraction(0)
         funding = Fraction(0)
@@ -778,11 +820,14 @@ def _carry_series(
                     state,
                     start_utc=state.fill_instant_utc if previous_fill is None else previous_fill,
                     until_utc=instant,
+                    ledger=settlement_ledger,
                 )
                 if charge_funding:
                     funding += sum((payment.charged_d98_usd for payment in payments), Fraction(0))
                 deployed += state.committed_capital_deployed_usd
-            condition = carry_module.carry_condition(inputs, perp_id, instant)
+            condition = carry_module.carry_condition(
+                inputs, perp_id, instant, ledger=settlement_ledger
+            )
             if condition.condition_met and state is None:
                 if day_medians is not None and perp_id not in day_medians:
                     notes.append(
@@ -912,6 +957,8 @@ def _carry_series(
                 ),
                 signed_exposure=MappingProxyType({}),
                 skipped=tuple(sorted(set(skips))),
+                settlements_read=settlement_ledger.marks_read,
+                settlement_holes=settlement_ledger.as_holes(),
                 note="; ".join(notes),
             )
         )

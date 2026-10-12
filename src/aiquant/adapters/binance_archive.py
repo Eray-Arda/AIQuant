@@ -230,8 +230,11 @@ class _FeedShape:
     daily_stem: str | None
 
 
-# ``{sym}`` and ``{period}`` are substituted. fundingRate files carry no interval segment; only
-# the kline trees have a daily archive (the verified fact: there is NO daily fundingRate prefix).
+# ``{sym}`` and ``{period}`` are substituted. fundingRate files carry no interval segment and no
+# daily archive (the verified fact: there is NO daily fundingRate prefix). The kline trees and the
+# markPriceKlines tree both carry a daily archive (the class-13 re-acquisition verified
+# ``daily/markPriceKlines/BTCUSDT/1h/BTCUSDT-1h-2021-07-01.zip`` at the venue: the monthly mark
+# file for that month is short, the daily file carries the hours it lacks).
 _FEEDS: Final[Mapping[Feed, _FeedShape]] = {
     Feed.UM_KLINES: _FeedShape(
         SchemaFamily.KLINE,
@@ -253,9 +256,9 @@ _FEEDS: Final[Mapping[Feed, _FeedShape]] = {
         SchemaFamily.MARK_PRICE,
         "1h",
         "data/futures/um/monthly/markPriceKlines",
-        None,
+        "data/futures/um/daily/markPriceKlines",
         "{sym}-1h-{period}",
-        None,
+        "{sym}-1h-{period}",
     ),
     Feed.UM_FUNDING_RATE: _FeedShape(
         SchemaFamily.FUNDING_RATE,

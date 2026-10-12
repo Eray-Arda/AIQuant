@@ -30,6 +30,7 @@ from aiquant.crypto.baselines.panels import (
     BaselineParameters,
     NestedRoot,
     ReturnWindow,
+    SettlementLedger,
     fill_instant_utc,
     return_window,
     settlement_mark_read,
@@ -929,6 +930,7 @@ def trend_account(
     execution: TrendExecution,
     *,
     days: int,
+    settlement_ledger: SettlementLedger | None = None,
 ) -> TrendAccount:
     """The trend book's account path for ``days`` days after the execution day.
 
@@ -977,7 +979,7 @@ def trend_account(
             gross_pnl += quantity * (today - basis)
             net_exposure += quantity * today
             gross_exposure += abs(quantity * today)
-        funding = funding_of_day(inputs, execution, day, quantities)
+        funding = funding_of_day(inputs, execution, day, quantities, ledger=settlement_ledger)
         costs = entry_cost if index == 0 else Fraction(0)
         equity_end = equity + gross_pnl - funding - costs
         rows.append(
@@ -1116,6 +1118,8 @@ def funding_of_day(
     execution: TrendExecution,
     day: date,
     quantities: Mapping[str, Fraction],
+    *,
+    ledger: SettlementLedger | None = None,
 ) -> Fraction:
     """The day's funding charge ``sum q.M.f`` on the position actually held ([G p.17], D98).
 
@@ -1134,7 +1138,19 @@ def funding_of_day(
                 # so a settlement exactly at the fill instant is never charged to the new book
                 # (the driver charges it to the book carried into the fill instead)
                 continue
-            mark = settlement_mark_read(inputs, instrument_id, row.calc_time_utc)
+            mark = settlement_mark_read(
+                inputs,
+                instrument_id,
+                row.calc_time_utc,
+                allow_missing=ledger is not None,
+            )
+            if ledger is not None:
+                ledger.record(instrument_id, row.calc_time_utc, mark)
+            if mark is None:
+                # class 13: the venue's mark tape carries no bar for this settlement (the residual
+                # after the class-13 re-acquisition); the settlement is skipped and recorded -
+                # missing is never zero, and a guessed mark would be an invented number
+                continue
             total += quantity * mark.venue_mark_usd * row.rate_decimal
     return total
 
@@ -1183,6 +1199,8 @@ def carry_into_fill(
     inputs: BaselineInputs,
     execution: TrendExecution,
     day: date,
+    *,
+    ledger: SettlementLedger | None = None,
 ) -> TrendCarryIn:
     """Mark the previous execution's book from its close into ``day``'s PD20 fill ([G p.17]).
 
@@ -1231,7 +1249,18 @@ def carry_into_fill(
         for row in inputs.funding_rows(instrument_id):
             if not (midnight <= row.calc_time_utc <= fill_instant):
                 continue
-            mark = settlement_mark_read(inputs, instrument_id, row.calc_time_utc)
+            mark = settlement_mark_read(
+                inputs,
+                instrument_id,
+                row.calc_time_utc,
+                allow_missing=ledger is not None,
+            )
+            if ledger is not None:
+                ledger.record(instrument_id, row.calc_time_utc, mark)
+            if mark is None:
+                # class 13: the venue carries no mark for this settlement; it is skipped and
+                # recorded, never charged at a guessed mark (missing is never zero)
+                continue
             funding += quantity * mark.venue_mark_usd * row.rate_decimal
     return TrendCarryIn(
         day_utc=day,
@@ -1280,7 +1309,9 @@ def scenario_returns(
             )
             gross_pnl += quantity * (held_mark(inputs, instrument_id, day)[0] - basis)
         funding = (
-            Fraction(0) if multiplier == 0 else funding_of_day(inputs, execution, day, quantities)
+            Fraction(0)
+            if multiplier == 0
+            else funding_of_day(inputs, execution, day, quantities, ledger=SettlementLedger())
         )
         costs = entry_cost if index == 0 else Fraction(0)
         equity_end = equity + gross_pnl - funding - costs
