@@ -64,10 +64,15 @@ G_P34_ROWS: Mapping[str, tuple[str, str]] = {
     ),
 }
 
-#: The replay digests the verifier accepted (docs/decision_log.md D108/D119/D121), asserted against
-#: the live replay output below.
+#: The replay digests, asserted against the live replay output below.
+#: * pb3's ``OVERALL`` is stable at the D121 reading (its event hashes carry no spec field).
+#: * pb4's report digest MOVED from the D121 reading ``c8c8fb43...`` to the value below when the
+#:   spec gained the additive v3 `records` section: the pb4 report publishes ``spec_status`` and
+#:   ``spec_sha256`` (``src/aiquant/crypto/ledger/pb4_report.py``), so its digest is a function of
+#:   the spec version by construction. The fixtures, the arithmetic and the 648 pb4 oracle checks
+#:   are unchanged (``make oracles``); the D121 value stays the v2-era acceptance reading.
 PB3_OVERALL_SHA256 = "8707a61990479bc462f29fc393746977353c34411eba7d82f86b42cecf45ed98"
-PB4_REPORT_SHA256 = "c8c8fb431e58f63aea574c6aee639fd4d227d09b309beab89de43e0aec3a04e7"
+PB4_REPORT_SHA256 = "ef92f4260ab442092f41c46119f3ddf80fd0a96148d6bc1d367c08f464d86d4f"
 
 #: The PB2 and account pins the verifier accepted (D116, D131), restated here so a silent edit of
 #: the module's own table is caught by a second transcription.
@@ -406,10 +411,10 @@ def _traceability_text() -> str:
     return header + rows
 
 
-def _fake_spec(source: Path, target: Path, status: str = "FROZEN_v2") -> None:
+def _fake_spec(source: Path, target: Path, status: str = "FROZEN_v3") -> None:
     text = source.read_text(encoding="utf-8")
-    if status != "FROZEN_v2":
-        text = text.replace('value: "FROZEN_v2"', f'value: "{status}"', 1)
+    if status != "FROZEN_v3":
+        text = text.replace('value: "FROZEN_v3"', f'value: "{status}"', 1)
         assert status in text
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
@@ -442,7 +447,7 @@ def _synthetic_pins(root: Path) -> tuple[gb.PinnedInput, ...]:
     )
 
 
-def _write_fake_tree(root: Path, status: str = "FROZEN_v2") -> str:
+def _write_fake_tree(root: Path, status: str = "FROZEN_v3") -> str:
     """Write a complete synthetic input tree; return the spec's canonical digest."""
     _fake_spec(REPO / "specs/crypto_spec.yaml", root / "specs/crypto_spec.yaml", status)
     code_commit = "a" * 40
@@ -776,6 +781,27 @@ def _violations(record: Mapping[str, Any], markdown: str) -> list[str]:
         problems.append(f"unexpected register rows: {register_rows}")
     if any(not row_id.startswith("L-") for row_id in local_rows):
         problems.append(f"a record-local row is not named L-*: {local_rows}")
+    for exception in exceptions:
+        if exception["closed_on"] and not exception["closure_evidence"]:
+            problems.append(f"{exception['id']}: closed with no closure evidence")
+        if exception["closure_evidence"] and not exception["closed_on"]:
+            problems.append(f"{exception['id']}: closure evidence without a closure date")
+
+    # 7b. The spec addendum is cited, and the frozen pair's prior version stays explicit.
+    crypto = _mapping(_mapping(record["source_manifest"])["crypto_spec"])
+    frozen_baselines = _mapping(_mapping(record["source_manifest"])["frozen_baselines"])
+    form = _mapping(crypto["records_manifest_form"])
+    if not form["keys"] or form["file"] != "reports/pb5/baseline_freeze.json":
+        problems.append("the spec's records.manifest_form section is not cited")
+    lineage = _mapping(crypto["prior_version_provenance"])
+    if lineage["live_status"] != crypto["status"]:
+        problems.append("the lineage's live status disagrees with the spec status")
+    if lineage["frozen_pair_status"] != frozen_baselines["spec_status"]:
+        problems.append("the lineage's frozen-pair status disagrees with the freeze")
+    if lineage["frozen_pair_canonical_sha256"] != frozen_baselines["spec_canonical_json_sha256"]:
+        problems.append("the lineage's frozen-pair hash disagrees with the freeze")
+    if not _mapping(record["baseline_verdicts"])["spec_version_note"]:
+        problems.append("the frozen pair's spec-version note is empty")
 
     # 8. No signature row carries a value, and the record is unsigned.
     sign_offs = [_mapping(row) for row in _sequence(record["sign_offs"])]
@@ -1045,6 +1071,69 @@ def test_the_record_local_limitations_are_carried_and_are_not_register_rows(
         "not stated in the available sources" in by_id["L-LTW-DEFINITION-SHEET"]["missing_evidence"]
     )
     assert "signature" in by_id["L-0C-CAMPAIGN-GATE"]["missing_evidence"]
+    # the E7 limitation is CLOSED (the v3 spec addendum); the other two stay open
+    assert by_id["L-PB5-MANIFEST-FORM"]["closed_on"] == "2026-10-12"
+    assert "records" in by_id["L-PB5-MANIFEST-FORM"]["closure_evidence"]
+    assert "FROZEN_v3" in by_id["L-PB5-MANIFEST-FORM"]["closure_evidence"]
+    assert by_id["L-LTW-DEFINITION-SHEET"]["closed_on"] is None
+    assert by_id["L-0C-CAMPAIGN-GATE"]["closed_on"] is None
+
+
+def test_the_closed_e7_limitation_is_not_attached_to_a_row(
+    record: dict[str, Any],
+) -> None:
+    """A closed exception is history: it never counts as an open narrow exception of a B row."""
+    for key in ("b1", "b2"):
+        assert "L-PB5-MANIFEST-FORM" not in record["gate_ledger"][key]["narrow_exceptions"]
+    assert "E5" in record["gate_ledger"]["b2"]["narrow_exceptions"]
+    assert "E4" in record["gate_ledger"]["b1"]["narrow_exceptions"]
+
+
+def test_the_record_cites_the_v3_addendum_and_the_prior_version_provenance(
+    record: dict[str, Any], fake_repo: Path
+) -> None:
+    """The record shows the addendum as present and keeps the frozen pair on its own version."""
+    crypto = record["source_manifest"]["crypto_spec"]
+    assert crypto["status"] == "FROZEN_v3"
+    form = crypto["records_manifest_form"]
+    assert form["section"] == "records.manifest_form"
+    assert form["file"] == "reports/pb5/baseline_freeze.json"
+    assert form["keys"][0] == "spec_path"
+    assert form["additive_blocks"] == ["data_snapshots", "comparators"]
+    assert sorted(form["baseline_hash_keys"]) == sorted(gb.BASELINE_NAMES)
+    lineage = crypto["prior_version_provenance"]
+    assert lineage["live_status"] == "FROZEN_v3"
+    assert lineage["frozen_pair_status"] == "FROZEN_v2"
+    assert (
+        lineage["frozen_pair_canonical_sha256"]
+        == (record["source_manifest"]["frozen_baselines"]["spec_canonical_json_sha256"])
+    )
+    assert "FROZEN_v2" in lineage["statement"]
+    # the audit cross-check mismatch is explained as the version lineage, not a data change
+    cross = crypto["pb2_audit_cross_check"]
+    assert cross["matches_live_canonical_sha256"] is False
+    assert "lineage" in cross["note"]
+    # the frozen numbers keep their own version, with the note that the live spec may be later
+    verdicts = record["baseline_verdicts"]
+    assert verdicts["spec_version"] == "FROZEN_v2"
+    assert "ADDITIVE" in verdicts["spec_version_note"]
+    # and the live spec really carries the section this record cites
+    from aiquant.crypto.spec import load_frozen_crypto_spec
+
+    live = load_frozen_crypto_spec(fake_repo / "specs/crypto_spec.yaml")
+    assert live.value("records.manifest_form") == form["keys"]
+
+
+def test_a_freeze_that_omits_a_spec_required_manifest_key_refuses(
+    assembled: gb.EvidenceBundle,
+) -> None:
+    """The E7 closure is enforced, not described: the spec's key list is the contract."""
+    freeze = dict(assembled.reports["reports/pb5/baseline_freeze.json"])
+    freeze.pop("frozen_at_utc")
+    reports = dict(assembled.reports)
+    reports["reports/pb5/baseline_freeze.json"] = freeze
+    with pytest.raises(GateBError, match=r"records\.manifest_form"):
+        gb.build_record(_replace(assembled, reports=reports))
 
 
 def test_the_four_sign_off_roles_are_recorded_and_unsigned(record: dict[str, Any]) -> None:
@@ -1217,6 +1306,11 @@ def test_bit_identity_alone_is_not_the_acceptance(assembled: gb.EvidenceBundle) 
         "the LTW verdict": {"literature_anchor.venue_adaptation.verdict": "replicated exactly"},
         "a baseline trace": {"baseline_verdicts.baselines.0.traces_to.snapshot_ids": []},
         "the enduring rule": {"enduring_rule": "a rule"},
+        "the addendum citation": {"source_manifest.crypto_spec.records_manifest_form.keys": []},
+        "the frozen pair's version": {"baseline_verdicts.spec_version": "FROZEN_v3"},
+        "the prior-version provenance": {
+            "source_manifest.crypto_spec.prior_version_provenance.statement": ""
+        },
     }
     for name, changes in mutations.items():
         assert _violations(doctored(**changes), markdown), f"the mutation {name!r} was not detected"
@@ -1480,7 +1574,7 @@ def test_the_tolerance_rows_the_record_reads_are_frozen_in_the_spec() -> None:
     from aiquant.crypto.spec import load_frozen_crypto_spec
 
     spec = load_frozen_crypto_spec(REPO / "specs/crypto_spec.yaml")
-    assert spec.value("metadata.status") == "FROZEN_v2"
+    assert spec.value("metadata.status") == "FROZEN_v3"
     assert spec.value("tolerance.small_fixture_cash_abs_usd") == "0.01"
     assert spec.value("tolerance.parity_total_cap_bp_of_mean_equity") == 1
     assert spec.value("tolerance.unexplained_residual_action") == (

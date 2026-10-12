@@ -86,8 +86,10 @@ from the pinned PB2 report, whose header publishes it) and it runs no shell.
   owns them; the record pins their digests and refuses if a byte moved (the `make gate-a` rule).
 * It does **not** open, close or edit an exception. `docs/exceptions.md` owns the `E<n>` rows; a
   record-local limitation is named `L-*` and is never presented as a register row.
-* It does **not** touch `specs/crypto_spec.yaml`. The missing `records.manifest_form` section is
-  carried as the record-local limitation `L-PB5-MANIFEST-FORM` (PB6 design section 8, PB6-3); a spec
-  version bump is the controller's decision, not this work package's.
+* It does **not** change `specs/crypto_spec.yaml`. The missing `records.manifest_form` section is
+  now carried by the spec's own `records` section (the controller's E7 decision, 2026-10-12,
+  `FROZEN_v3`); the record reads that section, enforces its required key list against the freeze and
+  publishes the additive-version lineage (PB6 design PB6-10). The former limitation
+  `L-PB5-MANIFEST-FORM` is carried **closed with its closure evidence**.
 * It does **not** make a performance claim, select a cost scenario, promote a crypto strategy or
   claim fine-grained execution realism. See `prohibited_claims` in the record.

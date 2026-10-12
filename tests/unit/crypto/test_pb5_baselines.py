@@ -174,7 +174,7 @@ def test_parameters_validators(spec: object) -> None:
     assert parameters.trend_closes_required == parameters.trend_lookback_days + 1
     assert parameters.xsmom_closes_required == parameters.xsmom_lookback_days + 1
     assert "baselines.trend_lookback_days" in parameters.citation_paths.values()
-    assert parameters.spec_status == "FROZEN_v2"
+    assert parameters.spec_status == "FROZEN_v3"
     with pytest.raises(InputError):
         BaselineParameters(
             ledger=parameters.ledger,

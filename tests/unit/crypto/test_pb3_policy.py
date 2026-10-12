@@ -907,7 +907,9 @@ def test_cli_program_filter_and_spec_refusal(tmp_path: Path) -> None:
     assert "FIXTURE MANIFEST VIOLATED" in error
     draft_spec = tmp_path / "spec.yaml"
     draft_spec.write_text(
-        (SPEC_PATH).read_text(encoding="utf-8").replace("FROZEN_v2", "DRAFT_v9"),
+        (SPEC_PATH)
+        .read_text(encoding="utf-8")
+        .replace('value: "FROZEN_v3"', 'value: "DRAFT_v9"', 1),
         encoding="utf-8",
     )
     status, _, error = run_cli(

@@ -100,10 +100,19 @@ is validated by the builder before anything is written. Top-level keys:
 * `code_commit`, `code_source_sha256` — the **record's own** code version (the commit that generated
   it, and the digest of `src/aiquant` at that commit; the same discipline `make gate-a` follows).
 * `uv_lock {path, sha256}`, `python_version`, `package_version`.
-* `crypto_spec {path, status, file_sha256, canonical_sha256, note}` — read live with
-  `aiquant.crypto.spec.load_frozen_crypto_spec` (any status other than `FROZEN_v2` refuses). The
-  note states that `file_sha256` is the spec file's byte digest and `canonical_sha256` is the
-  canonical-JSON digest every run stores; they differ and neither replaces the other.
+* `crypto_spec {path, status, file_sha256, canonical_sha256, note, records_manifest_form,
+  prior_version_provenance, pb2_audit_cross_check}` — read live with
+  `aiquant.crypto.spec.load_frozen_crypto_spec` (any status other than the loader's frozen status
+  refuses). The note states that `file_sha256` is the spec file's byte digest and
+  `canonical_sha256` is the canonical-JSON digest every run stores; they differ and neither
+  replaces the other. `records_manifest_form` publishes the `records.manifest_form` section the v3
+  addendum added (its required keys, the manifest file, the additive blocks and the baseline hash
+  keys — read from the spec, never retyped), and the record **enforces** it: a freeze that omits a
+  required key refuses. `prior_version_provenance` publishes the additive-version lineage: the live
+  status, the frozen pair's own status and canonical hash (from its freeze), and the statement that
+  the pair is not rebased and nothing re-runs ([G p.9, 16]). `pb2_audit_cross_check` records the
+  PB2 audit's own spec version and digest and says in its note that a mismatch is the version
+  lineage, not a data change.
 * `frozen_baselines` — read from `reports/pb5/baseline_freeze.json`: `code_commit`,
   `code_commit_short`, `frozen_at_utc`, `frozen_before_search`,
   `spec_status`/`spec_file_sha256`/`spec_canonical_json_sha256` **as the freeze recorded them**,
@@ -310,18 +319,17 @@ transcribed, never edited; the register stays the owner of the `E<n>` ids.
 
 Record-local limitations (never `E<n>` rows):
 
-* `L-PB5-MANIFEST-FORM` (PB6-3): `specs/crypto_spec.yaml` records no `records.manifest_form` section,
-  although the pb5 fixture cites one; the crypto report's manifest key set is the pb5 fixture's own
-  `required_keys` contract plus the additive `data_snapshots`/`comparators` blocks
-  (`specs/pb5_design.md` section 8.7, the PK5 escalation E7). Claim prevented: that the crypto
-  manifest's *form* is fixed by the frozen spec rather than by the fixture. Work still permitted: the
-  freeze, the report and this record (the key set is asserted by the PB5 tests and the fixture).
-  Fallback: the record cites the actual key set and the fixture contract; no spec row is invented.
-  Closure: a spec version that carries the section (a new version with a written reason, [G p.9]) and
-  a re-issued freeze. **This work package does not change the spec**: the baselines' frozen numbers
-  were produced under `FROZEN_v2`, `FROZEN_v2` is the status every real-data pipeline refuses to run
-  without, and a bump would have to re-certify the pair. The controller's queued addendum (status
-  section 5, the E7 reading) is the closure path.
+* `L-PB5-MANIFEST-FORM` (PB6-3, **closed 2026-10-12**): `specs/crypto_spec.yaml` recorded no
+  `records.manifest_form` section although the pb5 fixture cited one, so the crypto report's
+  manifest key set was the fixture's own `required_keys` contract
+  (`specs/pb5_design.md` section 8.7, the PK5 escalation E7). The controller's E7 decision
+  (2026-10-12) closed it with the v3 spec addendum — the `records` section now carries
+  `manifest_form` / `manifest_file` / `manifest_additive_blocks` / `manifest_baseline_hashes` /
+  `manifest_prior_version_provenance`, the written reason is `metadata.version_3_change_reason`,
+  and the loader requires `FROZEN_v3`. The row is carried **closed** with its closure evidence
+  (PB6-10: a register-style row is never deleted or rewritten, closed instead — the row shows the
+  history and the closure is part of the record rather than only of a design doc). A closed row is
+  never listed among a B row's `narrow_exceptions`.
 * `L-LTW-DEFINITION-SHEET`: the [G p.15] definition sheet cannot be completed from the sources
   available in 0B (PB6-7). The paper's sample, filters, inputs, interval, sort timing, breakpoints,
   weights and missing-value rules are not stated in [G] or in the [S13] entry, and the paper itself
@@ -544,24 +552,46 @@ injected (the fake tree has no fixtures). The production default path is the rea
   is recorded (the PB5 run is in flight; the pair is verified and logged, then the pins are filled
   here and the record is generated). Until then `make gate-b` refuses, naming the missing frozen
   baselines — it never fabricates a record.
+* **PB6-10 THE E7 ADDENDUM AND ITS CLOSURE** (controller decision 2026-10-12) — the spec gains a
+  `records` section, `metadata` moves to v3 with a written reason, and
+  `aiquant.crypto.spec.FROZEN_STATUS` moves with it. The addendum is **additive**: no existing value
+  changed, the frozen PB5 pair ran under `FROZEN_v2` (its freeze manifest records that version and
+  canonical hash) and **nothing re-runs**; no fixture re-derivation was needed (the pb5 fixture's
+  spec-hash sites are authoring-time placeholders/`captured_at_authoring` notes, checked by the
+  controller). The record's part of the closure: it cites the section it read, enforces the spec's
+  required key list against the freeze, and publishes the prior-version provenance
+  (`crypto_spec.prior_version_provenance`, `crypto_spec.pb2_audit_cross_check.note`,
+  `baseline_verdicts.spec_version_note`, `frozen_baselines.note`). The `L-PB5-MANIFEST-FORM` row is
+  closed rather than removed (the register's own rule: never delete, close). Recorded consequence:
+  the pb4 replay's report digest moves (it publishes `spec_status` and `spec_sha256`); the pb3
+  `OVERALL` digest does not (its event hashes carry no spec field). Both are measurements, and the
+  D121 values stay the v2-era acceptance readings.
 
 ---
 
 ## 9. Escalations (the last section by rule)
 
-1. **The E7 spec addendum** (PB6-3): the controller's queued reading is to fold the missing
-   `records.manifest_form` section into a PB6 spec addendum. This work package records the gap as
-   `L-PB5-MANIFEST-FORM` and does **not** touch the spec: `FROZEN_v2` is the status every real-data
-   pipeline requires, the frozen pair was produced under it, and a version bump is a controller
-   decision with a re-certification question attached. If the controller wants the addendum, it
-   should be a separate change with a written reason ([G p.9]) and a re-issued freeze.
+1. **The E7 spec addendum** (PB6-3, PB6-10) — **DONE 2026-10-12** by the controller's E7 decision:
+   the `records` section, the v3 written reason and the loader's status all landed in the same
+   commit as this record's closure handling; the row is carried closed with its closure evidence.
+   The controller still owes the D-row that records the decision (this work package does not write
+   decision-log rows) and the closure wording in the spec is stated in
+   `metadata.version_3_change_reason`.
 2. **The PB5 pins** (PB6-9): filling the three SHA-256 pins requires the accepted pair. The record
    cannot be generated before then, and no partial record is written in the meantime.
 3. **`docs/traceability.md` status cells**: the file's own rule says the status column is updated by
    the work package that implements and tests the row. The PB6 rows are flipped to
    `implemented (PB6)` when the real record exists (Phase 2), not by the machinery commit, so the
    status never claims more than the tree carries.
-4. **The freeze's `spec_file_sha256` key.** `aiquant.crypto.spec` exposes the canonical-JSON digest
+4. **The pb4 replay digest moves with the spec version.** `src/aiquant/crypto/ledger/pb4_report.py`
+   publishes `spec_status` and `spec_sha256` inside its report, so its canonical digest is a
+   function of the spec version by construction: after the v3 addendum the pb4 replay prints
+   `ef92f426…` where the v2-era reading (D121) was `c8c8fb43…`. The fixtures, the ledger arithmetic
+   and the 648 pb4-oracle checks are unchanged (`make oracles`), and the pb3 `OVERALL` digest is
+   unchanged (`8707a619…`) because its event hashes carry no spec field. Both values are
+   measurements, recorded in the test with the reason they differ; D121's value stays the v2-era
+   acceptance reading.
+5. **The freeze's `spec_file_sha256` key.** `aiquant.crypto.spec` exposes the canonical-JSON digest
    as ``CryptoSpec.sha256``, so `baselines_cli.print_freeze` records **the same canonical digest**
    under `spec_file_sha256` and `spec_canonical_json_sha256` — the key name promises the spec file's
    byte digest, which the crypto freeze does not carry. This record therefore publishes both

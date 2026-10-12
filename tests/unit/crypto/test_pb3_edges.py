@@ -297,7 +297,7 @@ def test_ledger_parameters_error_paths() -> None:
 
     text = SPEC_PATH.read_text(encoding="utf-8")
     spec = parse_crypto_spec(text)
-    assert LedgerParameters.from_spec(spec).spec_status == "FROZEN_v2"
+    assert LedgerParameters.from_spec(spec).spec_status == "FROZEN_v3"
     tree = yaml.safe_load(text)
     del tree["costs"]["total_bp_per_side"]
     with pytest.raises(InputError, match=r"costs\.total_bp_per_side"):

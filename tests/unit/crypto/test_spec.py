@@ -1,4 +1,4 @@
-"""crypto_spec v2 (FROZEN_v2): format rules, the [G p.35] values verbatim, freeze discipline."""
+"""crypto_spec v3 (FROZEN_v3): format rules, the [G p.35] values verbatim, freeze discipline."""
 
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ _MINIMAL_SECTIONS = (
     "baselines",
     "comparators",
     "report",
+    "records",
     "labels",
     "tolerance",
     "gates",
@@ -217,24 +218,27 @@ def test_minimal_document_is_valid() -> None:
     assert parse_crypto_spec(MINIMAL).value("metadata.a") == 1
 
 
-# --------------------------------------------------------------- the freeze discipline (v2)
-def test_the_real_spec_is_frozen_v2_and_v1_is_refused(tmp_path: Path) -> None:
+# --------------------------------------------------------------- the freeze discipline (v3)
+def test_the_real_spec_is_frozen_v3_and_v2_is_refused(tmp_path: Path) -> None:
     spec = load_frozen_crypto_spec(SPEC)
-    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v2"
-    assert spec.value("metadata.spec_version") == 2
+    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v3"
+    assert spec.value("metadata.spec_version") == 3
     assert spec.value("metadata.changes_need_new_version") is True
     assert "frozen after PB1's coverage audit" in spec.value("metadata.freeze_rule")
     # the v2 reason is written into the spec (the TRADIFI_PERPETUAL classification)
     assert "TRADIFI_PERPETUAL" in str(spec.value("metadata.version_2_change_reason"))
-    assert "TRADIFI_PERPETUAL" in str(spec.tree["metadata"]["status"]["note"])
+    # the v3 reason is written into the spec too (the records-section addendum, E7)
+    assert "records" in str(spec.value("metadata.version_3_change_reason"))
+    assert spec.value("records.manifest_form")[0] == "spec_path"
+    assert "FROZEN_v2" in str(spec.value("records.manifest_prior_version_provenance"))
     assert require_frozen(spec) is spec
-    # a v1 copy (the pre-classification frozen status) is refused
+    # a v2 copy (the prior frozen status) is refused
     text = SPEC.read_text(encoding="utf-8")
-    edited = text.replace('value: "FROZEN_v2"', 'value: "FROZEN_v1"', 1)
+    edited = text.replace('value: "FROZEN_v3"', 'value: "FROZEN_v2"', 1)
     assert edited != text
-    path = tmp_path / "v1.yaml"
+    path = tmp_path / "v2.yaml"
     path.write_text(edited, encoding="utf-8")
-    with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v2"):
+    with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v3"):
         load_frozen_crypto_spec(path)
 
 
@@ -244,7 +248,7 @@ def frozen_spec(tmp_path: Path, status: str | None) -> Path:
     if status is None:
         edited = text.replace("  status:\n", "  status_renamed:\n")
     else:
-        edited = text.replace('value: "FROZEN_v2"', f"value: {status}")
+        edited = text.replace('value: "FROZEN_v3"', f"value: {status}")
     assert edited != text
     path = tmp_path / "frozen.yaml"
     path.write_text(edited, encoding="utf-8")
@@ -253,7 +257,7 @@ def frozen_spec(tmp_path: Path, status: str | None) -> Path:
 
 def test_a_status_flip_changes_the_hash(tmp_path: Path) -> None:
     path = frozen_spec(tmp_path, '"DRAFT_v1"')
-    with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v2"):
+    with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v3"):
         load_frozen_crypto_spec(path)
     # flipping only the status changes the hash: the status is part of the canonical tree
     assert load_crypto_spec(path).sha256 != load_crypto_spec(SPEC).sha256
@@ -263,10 +267,10 @@ def test_a_status_flip_changes_the_hash(tmp_path: Path) -> None:
     "status",
     ['"FROZEN_v1"', '"frozen_v2"', '"DRAFT_v2"', "1", "true"],
 )
-def test_a_status_that_is_not_frozen_v2_is_refused(tmp_path: Path, status: str) -> None:
+def test_a_status_that_is_not_frozen_v3_is_refused(tmp_path: Path, status: str) -> None:
     path = frozen_spec(tmp_path, status)
     assert load_crypto_spec(path).sha256  # an unfrozen copy still loads
-    with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v2"):
+    with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v3"):
         load_frozen_crypto_spec(path)
 
 

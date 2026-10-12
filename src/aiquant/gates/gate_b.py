@@ -718,34 +718,43 @@ RECORD_LOCAL_LIMITATIONS: Final[tuple[ExceptionRow, ...]] = (
         register_row=False,
         opened_on="2026-10-12",
         missing_evidence=(
-            "A `records.manifest_form` section in specs/crypto_spec.yaml: the pb5 fixture cites "
-            "one (`05_manifest_and_report.yaml`'s plan_refs) and the spec carries none, so the "
-            "crypto report's manifest key set is the fixture's own `required_keys` contract plus "
-            "the additive `data_snapshots`/`comparators` blocks rather than a frozen spec row"
+            "A `records.manifest_form` section in specs/crypto_spec.yaml: the pb5 fixture cited "
+            "one (`05_manifest_and_report.yaml`'s plan_refs) and the spec carried none, so the "
+            "crypto report's manifest key set was the fixture's own `required_keys` contract plus "
+            "the additive `data_snapshots`/`comparators` blocks rather than a frozen spec row. "
+            "CLOSED by the v3 addendum: the section exists and this record reads it from the live "
+            "spec (source_manifest.crypto_spec.records_manifest_form)"
         ),
         claim_prevented=(
-            "That the crypto baseline manifest's FORM is fixed by the frozen spec rather than by "
-            "the pb5 fixture's required-keys contract"
+            "That the crypto baseline manifest's FORM was fixed by the frozen spec rather than by "
+            "the pb5 fixture's required-keys contract (closed: it is now fixed by the spec)"
         ),
         work_still_permitted=(
-            "The freeze, the report and this record: the manifest key set is asserted by the "
-            "PB5 tests and the fixture's own contract, and every key this record publishes is "
-            "read from the written artifact"
+            "The freeze, the report and this record: the required key set this record checks comes "
+            "from the spec's own `records.manifest_form` row, and every key it publishes is read "
+            "from the written artifact"
         ),
         fallback=(
-            "This record cites the actual key set and the fixture contract and invents no spec "
-            "row; the spec is NOT changed by PB6 (FROZEN_v2 is the status every real-data "
-            "pipeline "
-            "requires, the frozen baselines were produced under it, and a bump is a controller "
-            "decision with a re-certification question attached)"
+            "None needed while the section exists: the record publishes the spec's key list and "
+            "the additive blocks. The closure re-ran nothing: the frozen pair's provenance stays "
+            "its own freeze manifest, which records the FROZEN_v2 canonical hash it ran under"
         ),
         closure_condition=(
             "A crypto spec version that carries the section (a new version with a written reason, "
-            "[G p.9]) and a re-issued baseline freeze under it"
+            "[G p.9])"
         ),
         gate_wp="B2 / PB5, PB6",
-        closed_on="",
-        closure_evidence="",
+        closed_on="2026-10-12",
+        closure_evidence=(
+            "specs/crypto_spec.yaml v3 (FROZEN_v3): the `records` section carries `manifest_form`, "
+            "`manifest_file`, `manifest_additive_blocks`, `manifest_baseline_hashes` and "
+            "`manifest_prior_version_provenance`; the written reason is "
+            "metadata.version_3_change_reason and the loader requires the new status "
+            "(src/aiquant/crypto/spec.py). This record's "
+            "source_manifest.crypto_spec.records_manifest_form publishes the section it read. The "
+            "controller's E7 decision of 2026-10-12; the addendum is additive, so no frozen run "
+            "was rebased and no fixture re-derivation was needed"
+        ),
     ),
     ExceptionRow(
         id="L-LTW-DEFINITION-SHEET",
@@ -1014,7 +1023,8 @@ def collect_evidence(
 
     Raises:
         GateBError: any input is absent, unreadable or moved from its accepted pin, the crypto spec
-            is not ``FROZEN_v2``, or the register/traceability parse fails.
+            is not the loader's frozen status (``aiquant.crypto.spec.FROZEN_STATUS``), or the
+            register/traceability parse fails.
         GateAError: a check fails (the ``aiquant.gates.checks`` refusals).
     """
     interpreter = python or sys.executable
@@ -1138,6 +1148,20 @@ def _source_manifest(bundle: EvidenceBundle) -> dict[str, Any]:
     pb2 = bundle.report("reports/pb2/universe.json")
     account = bundle.report("reports/runner/account_performance.json")
 
+    # the spec's own `records.manifest_form` row is the manifest contract: a freeze that omits a
+    # required key refuses (the E7 closure, enforced rather than only described)
+    manifest_form_keys = [
+        _text(item, "records.manifest_form")
+        for item in _sequence(
+            _spec_value(bundle.spec, "records.manifest_form"), "records.manifest_form"
+        )
+    ]
+    missing_manifest_keys = sorted(key for key in manifest_form_keys if key not in freeze)
+    if missing_manifest_keys:
+        raise GateBError(
+            "reports/pb5/baseline_freeze.json omits the manifest keys the spec requires "
+            f"(specs/crypto_spec.yaml records.manifest_form): {missing_manifest_keys}"
+        )
     # the report and the freeze must describe the same run (a mismatched pair refuses)
     baselines_header = _mapping(baselines.get("header"), "baselines.header")
     report_spec_hash = _text(
@@ -1225,7 +1249,10 @@ def _source_manifest(bundle: EvidenceBundle) -> dict[str, Any]:
             "the crypto loader's spec digest IS the canonical-JSON digest, so the freeze records "
             "the same value under `spec_file_sha256` and `spec_canonical_json_sha256`; this "
             "record's `crypto_spec.file_sha256` publishes the byte digest of the spec file "
-            "separately (PB6 design section 9, escalation 4)"
+            "separately (PB6 design section 9, escalation 4). This is the version the PUBLISHED "
+            "numbers were produced under: the spec's own "
+            "`records.manifest_prior_version_provenance` row records that the pair is not rebased "
+            "when the live spec gains an additive version"
         ),
     }
     return {
@@ -1244,6 +1271,48 @@ def _source_manifest(bundle: EvidenceBundle) -> dict[str, Any]:
                 "every crypto run stores); file_sha256 is the byte digest of the YAML file. They "
                 "differ and neither replaces the other."
             ),
+            "records_manifest_form": {
+                "section": "records.manifest_form",
+                "keys": manifest_form_keys,
+                "file": _text(
+                    _spec_value(bundle.spec, "records.manifest_file"), "records.manifest_file"
+                ),
+                "additive_blocks": [
+                    _text(item, "records.manifest_additive_blocks")
+                    for item in _sequence(
+                        _spec_value(bundle.spec, "records.manifest_additive_blocks"),
+                        "records.manifest_additive_blocks",
+                    )
+                ],
+                "baseline_hash_keys": [
+                    _text(item, "records.manifest_baseline_hashes")
+                    for item in _sequence(
+                        _spec_value(bundle.spec, "records.manifest_baseline_hashes"),
+                        "records.manifest_baseline_hashes",
+                    )
+                ],
+                "note": (
+                    "the section this record read from the live spec; it is the pb5 fixture's "
+                    "`required_keys` contract promoted into the spec, which closed the PK5 "
+                    "escalation E7 (design PB6-10, exception L-PB5-MANIFEST-FORM, closed)"
+                ),
+            },
+            "prior_version_provenance": {
+                "statement": _text(
+                    _spec_value(bundle.spec, "records.manifest_prior_version_provenance"),
+                    "records.manifest_prior_version_provenance",
+                ),
+                "live_status": _text(
+                    _spec_value(bundle.spec, "metadata.status"), "metadata.status"
+                ),
+                "frozen_pair_status": _text(freeze.get("spec_status"), "freeze.spec_status"),
+                "frozen_pair_canonical_sha256": freeze_spec_hash,
+                "note": (
+                    "the addendum is ADDITIVE: the live spec moved to a new version while the "
+                    "frozen baselines pair keeps the version and canonical hash its own freeze "
+                    "manifest records; nothing re-runs and no frozen run is rebased ([G p.9, 16])"
+                ),
+            },
             "pb2_audit_cross_check": {
                 "recorded_canonical_sha256": _text(
                     pb2_spec.get("sha256"), "pb2.header.spec.sha256"
@@ -1251,6 +1320,11 @@ def _source_manifest(bundle: EvidenceBundle) -> dict[str, Any]:
                 "recorded_status": _text(pb2_spec.get("status"), "pb2.header.spec.status"),
                 "matches_live_canonical_sha256": (
                     _text(pb2_spec.get("sha256"), "pb2.header.spec.sha256") == bundle.spec.sha256
+                ),
+                "note": (
+                    "the PB2 audit ran under its own recorded spec version; the addendum is "
+                    "additive, so a mismatch here is the version lineage, not a data change — the "
+                    "lineage is published in `prior_version_provenance`"
                 ),
             },
         },
@@ -1735,6 +1809,12 @@ def _baseline_verdicts(bundle: EvidenceBundle) -> dict[str, Any]:
         "venue": _text(header.get("venue"), "baselines.header.venue"),
         "sample": _text(header.get("sample_dates"), "baselines.header.sample_dates"),
         "spec_version": _text(header.get("spec_status"), "baselines.header.spec_status"),
+        "spec_version_note": (
+            "the version the frozen numbers were produced under, as the report and the freeze "
+            "record it; the live spec may carry a later ADDITIVE version (its own "
+            "records.manifest_prior_version_provenance row states that the pair is not rebased and "
+            "nothing re-runs)"
+        ),
         "spec_canonical_sha256": _text(
             header.get("spec_canonical_json_sha256"), "baselines.header.spec_canonical_json_sha256"
         ),
@@ -2163,9 +2243,12 @@ def _limitations(bundle: EvidenceBundle) -> dict[str, Any]:
             "instrument"
         ),
         "spec_frozen_before_results": (
-            "specs/crypto_spec.yaml reached FROZEN_v2 before any baseline number was viewed, and "
-            "the freeze records frozen_before_search: "
-            f"{freeze.get('frozen_before_search')} at code commit {freeze.get('code_commit_short')}"
+            "specs/crypto_spec.yaml was frozen before any baseline number was viewed, and the "
+            f"freeze records frozen_before_search: {freeze.get('frozen_before_search')} at code "
+            f"commit {freeze.get('code_commit_short')}, under spec version "
+            f"{freeze.get('spec_status')}; the live spec may carry a later ADDITIVE version (the "
+            "records-section addendum that closed E7), which does not rebase the frozen pair and "
+            "re-runs nothing ([G p.9, 16])"
         ),
         "finer_data_unavailable": (
             "[G p.19]'s realistic delayed/finer-data replay cannot run on 0B data (E5); the "

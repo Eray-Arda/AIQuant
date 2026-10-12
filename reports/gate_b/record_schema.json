@@ -78,24 +78,75 @@
             "file_sha256",
             "canonical_sha256",
             "note",
+            "records_manifest_form",
+            "prior_version_provenance",
             "pb2_audit_cross_check"
           ],
           "properties": {
             "path": {"const": "specs/crypto_spec.yaml"},
             "status": {
-              "description": "The only status a real-data pipeline may run on (aiquant.crypto.spec.FROZEN_STATUS).",
-              "const": "FROZEN_v2"
+              "description": "The loader's current frozen status (aiquant.crypto.spec.FROZEN_STATUS): FROZEN_v3 since the E7 addendum, which is additive.",
+              "const": "FROZEN_v3"
             },
             "file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
             "canonical_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
             "note": {"type": "string", "minLength": 1},
+            "records_manifest_form": {
+              "description": "The `records` section the v3 addendum added (the PK5 escalation E7's closure), read from the live spec: the manifest key set is now fixed by the spec, and the record refuses a freeze that omits a required key.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["section", "keys", "file", "additive_blocks", "baseline_hash_keys", "note"],
+              "properties": {
+                "section": {"const": "records.manifest_form"},
+                "keys": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {"type": "string", "minLength": 1}
+                },
+                "file": {"const": "reports/pb5/baseline_freeze.json"},
+                "additive_blocks": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {"type": "string"}
+                },
+                "baseline_hash_keys": {
+                  "type": "array",
+                  "minItems": 4,
+                  "items": {"enum": ["carry", "trend", "venue_benchmark", "xsmom"]}
+                },
+                "note": {"type": "string", "minLength": 1}
+              }
+            },
+            "prior_version_provenance": {
+              "description": "The spec's own additive-version provenance: the frozen pair keeps the version and canonical hash its freeze manifest records, so nothing re-runs and no frozen run is rebased ([G p.9, 16]).",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "statement",
+                "live_status",
+                "frozen_pair_status",
+                "frozen_pair_canonical_sha256",
+                "note"
+              ],
+              "properties": {
+                "statement": {"type": "string", "minLength": 1},
+                "live_status": {"const": "FROZEN_v3"},
+                "frozen_pair_status": {"const": "FROZEN_v2"},
+                "frozen_pair_canonical_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "note": {"type": "string", "minLength": 1}
+              }
+            },
             "pb2_audit_cross_check": {
               "type": "object",
               "additionalProperties": false,
               "required": [
                 "recorded_canonical_sha256",
                 "recorded_status",
-                "matches_live_canonical_sha256"
+                "matches_live_canonical_sha256",
+                "note"
               ],
               "properties": {
                 "recorded_canonical_sha256": {
@@ -103,7 +154,12 @@
                   "pattern": "^[0-9a-f]{64}$"
                 },
                 "recorded_status": {"type": "string", "pattern": "^FROZEN_[A-Za-z0-9]+$"},
-                "matches_live_canonical_sha256": {"type": "boolean"}
+                "matches_live_canonical_sha256": {"type": "boolean"},
+                "note": {
+                  "description": "A mismatch is the additive-version lineage, not a data change.",
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             }
           }
@@ -862,6 +918,7 @@
         "venue",
         "sample",
         "spec_version",
+        "spec_version_note",
         "spec_canonical_sha256",
         "code_commit",
         "source_digest",
@@ -882,7 +939,11 @@
         },
         "venue": {"type": "string", "minLength": 1},
         "sample": {"type": "string", "minLength": 1},
-        "spec_version": {"const": "FROZEN_v2"},
+        "spec_version": {
+          "description": "The spec version the FROZEN numbers were produced under (the pair's own recorded version), not the live spec's.",
+          "const": "FROZEN_v2"
+        },
+        "spec_version_note": {"type": "string", "minLength": 1},
         "spec_canonical_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "code_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
         "source_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},

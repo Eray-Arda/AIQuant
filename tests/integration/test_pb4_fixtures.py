@@ -1209,7 +1209,7 @@ def test_pb4_report_matches_the_fixture_and_is_stable() -> None:
     assert first.digest == second.digest
     assert first.as_text() == second.as_text()
     items = first.items
-    assert items["spec_status"] == "FROZEN_v2"
+    assert items["spec_status"] == "FROZEN_v3"
     assert items["spec_sha256"]
     assert items["cost_model"]["total_bp_per_side"] == "10"
     assert items["cost_model"]["worked_example"]["1x"]["cost_usd"] == "4"
@@ -1265,7 +1265,8 @@ def test_cli_refusals_still_hold_for_pb4(tmp_path: Path) -> None:
     assert "FIXTURE MANIFEST VIOLATED" in err.getvalue()
     draft = tmp_path / "spec.yaml"
     draft.write_text(
-        SPEC_PATH.read_text(encoding="utf-8").replace("FROZEN_v2", "DRAFT_v9"), encoding="utf-8"
+        SPEC_PATH.read_text(encoding="utf-8").replace('value: "FROZEN_v3"', 'value: "DRAFT_v9"', 1),
+        encoding="utf-8",
     )
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
