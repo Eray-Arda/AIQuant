@@ -103,6 +103,9 @@ DEFAULT_MEMBERSHIP_LOG = Path("data/reports/pb2/membership_log.jsonl.gz")
 DEFAULT_UNIVERSE_REPORT = Path("reports/pb2/universe.json")
 DEFAULT_OUT_DIR = Path("reports/pb5")
 DEFAULT_DETAIL_DIR = Path("data/reports/pb5")
+#: The mark-provenance sidecar (class-12 decision): gitignored, published by every real run, and
+#: never touched by a fixture run - no frozen artifact gains a key, so the fixture bytes are law.
+DEFAULT_PROVENANCE_OUT = Path("data/reports/pb5/mark_provenance.jsonl.gz")
 DEFAULT_FREEZE_OUT = Path("reports/pb5/baseline_freeze.json")
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -116,6 +119,30 @@ FIXTURE_TREND_DAYS = 3
 
 # ------------------------------------------------------------------------------- fixture mode
 @dataclass(frozen=True)
+class MarkProvenanceRecord:
+    """One record's non-default held-position marks (classes 8-10), for the class-12 sidecar.
+
+    The marks are the record's ``mark_provenance`` map (an incomplete day's own last close, a venue
+    no-trade day's held prior mark, a termination's last observed close); a record whose every held
+    position was marked at a usable daily close contributes no row.
+    """
+
+    baseline: str
+    day: date
+    marks: Mapping[str, str]
+
+    def as_mapping(self) -> Mapping[str, object]:
+        """The sidecar row (JSON-safe, deterministic order)."""
+        return MappingProxyType(
+            {
+                "baseline": self.baseline,
+                "day": self.day.isoformat(),
+                "mark_provenance": {name: self.marks[name] for name in sorted(self.marks)},
+            }
+        )
+
+
+@dataclass(frozen=True)
 class FixtureRun:
     """One PB5 run: the report, the per-baseline hashes, the digest and the input identities."""
 
@@ -125,6 +152,9 @@ class FixtureRun:
     #: The input identities the run was computed from (design section 4.5: the header and the
     #: freeze both carry them, so PB6 can trace a verdict to its snapshots).
     data_snapshots: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    #: Every record with a non-default held-position mark, in the report's baseline order and the
+    #: record order (the class-12 sidecar's payload; never inside a frozen artifact).
+    mark_provenance: tuple[MarkProvenanceRecord, ...] = ()
 
 
 def run_pb5_fixture(
@@ -326,6 +356,7 @@ def _run_daily(
     participation_medians: Mapping[date, Mapping[str, Fraction]] | None = None,
     data_snapshots: Mapping[str, Any] | None = None,
     workers: int = 1,
+    span_note: Mapping[str, Any] | None = None,
 ) -> FixtureRun:
     """Run the decision-day driver over consecutive decisions (the real-data path).
 
@@ -355,12 +386,16 @@ def _run_daily(
         )
     )
     if workers > 1:
-        sources, hashes = _run_books_forked(
+        sources, hashes, mark_provenance = _run_books_forked(
             inputs, days, arms=arms, medians=medians, workers=workers
         )
     else:
-        sources, hashes = _run_books_serial(inputs, days, arms=arms, medians=medians)
-    header = _header(spec, spec_path, inputs, days, data_snapshots=data_snapshots)
+        sources, hashes, mark_provenance = _run_books_serial(
+            inputs, days, arms=arms, medians=medians
+        )
+    header = _header(
+        spec, spec_path, inputs, days, data_snapshots=data_snapshots, span_note=span_note
+    )
     report = baseline_report(
         header=header,
         sources=tuple(sources.values()),
@@ -370,6 +405,7 @@ def _run_daily(
     return FixtureRun(
         report=report,
         baseline_hashes=MappingProxyType(hashes),
+        mark_provenance=mark_provenance,
         digest=digest,
         data_snapshots=MappingProxyType(dict(data_snapshots or {})),
     )
@@ -404,6 +440,17 @@ def _fork_safe() -> bool:
     return "polars" not in sys.modules
 
 
+def _records_provenance(
+    name: str, records: Sequence[daily_module.DailyBaselineRecord]
+) -> tuple[MarkProvenanceRecord, ...]:
+    """The records' non-default held-position marks (the class-12 sidecar's rows for one book)."""
+    return tuple(
+        MarkProvenanceRecord(baseline=name, day=record.day, marks=dict(record.mark_provenance))
+        for record in records
+        if record.mark_provenance
+    )
+
+
 def _run_book(
     name: str,
     inputs: BaselineInputs,
@@ -411,8 +458,8 @@ def _run_book(
     *,
     arms: Mapping[str, str],
     medians: Mapping[date, Mapping[str, Fraction]] | None,
-) -> tuple[BaselineSource, str]:
-    """One book's series, its report source and its canonical hash (the unit of parallel work).
+) -> tuple[BaselineSource, str, tuple[MarkProvenanceRecord, ...]]:
+    """One book's series, its report source, its canonical hash and its provenance rows.
 
     The book functions are the same ones ``run_all`` calls, one book at a time; they read the
     loaded inputs only, so the four books share no state and their order is irrelevant.
@@ -429,7 +476,7 @@ def _run_book(
         raise InputError(f"unknown baseline {name!r}")
     source = _source_from_records(name, records, inputs)
     digest = events_hash([dict(record.as_mapping()) for record in records])
-    return source, digest
+    return source, digest, _records_provenance(name, records)
 
 
 def _run_books_serial(
@@ -438,7 +485,7 @@ def _run_books_serial(
     *,
     arms: Mapping[str, str],
     medians: Mapping[date, Mapping[str, Fraction]] | None,
-) -> tuple[dict[str, BaselineSource], dict[str, str]]:
+) -> tuple[dict[str, BaselineSource], dict[str, str], tuple[MarkProvenanceRecord, ...]]:
     """Today's path: every book through ``run_all`` in this process (``--workers 1``)."""
     series = daily_module.run_all(inputs, days, arms=arms, participation_medians=medians)
     sources = {
@@ -448,7 +495,13 @@ def _run_books_serial(
         name: events_hash([dict(record.as_mapping()) for record in records])
         for name, records in series.items()
     }
-    return sources, hashes
+    provenance = tuple(
+        row
+        for name in BASELINE_REPORT_ORDER
+        if name in series
+        for row in _records_provenance(name, series[name])
+    )
+    return sources, hashes, provenance
 
 
 def _plain_value(value: Any) -> Any:
@@ -490,11 +543,12 @@ def _book_child(
     untouched and a failing book can never flush a half-written result.
     """
     try:
-        source, digest = _run_book(name, inputs, days, arms=arms, medians=medians)
+        source, digest, provenance = _run_book(name, inputs, days, arms=arms, medians=medians)
         payload = {
             "name": name,
             "source": _source_payload(source),
             "hash": digest,
+            "provenance": tuple(dict(row.as_mapping()) for row in provenance),
             "peak_rss_bytes": _max_rss_bytes(),
         }
         with path.open("wb") as handle:
@@ -515,7 +569,7 @@ def _run_books_forked(
     arms: Mapping[str, str],
     medians: Mapping[date, Mapping[str, Fraction]] | None,
     workers: int,
-) -> tuple[dict[str, BaselineSource], dict[str, str]]:
+) -> tuple[dict[str, BaselineSource], dict[str, str], tuple[MarkProvenanceRecord, ...]]:
     """Run the independent books concurrently in forked children over the shared archive.
 
     The pool is at most ``workers`` children and at most one child per book; a child's result is
@@ -574,6 +628,15 @@ def _run_books_forked(
                 payloads[name] = pickle.load(handle)  # noqa: S301
     sources = {name: BaselineSource(**dict(payloads[name]["source"])) for name in names}
     hashes = {name: str(payloads[name]["hash"]) for name in names}
+    provenance = tuple(
+        MarkProvenanceRecord(
+            baseline=str(row["baseline"]),
+            day=date.fromisoformat(str(row["day"])),
+            marks={str(k): str(v) for k, v in dict(row["mark_provenance"]).items()},
+        )
+        for name in names
+        for row in payloads[name]["provenance"]
+    )
     peaks = ", ".join(
         f"{name}={int(payloads[name]['peak_rss_bytes']) // (1024 * 1024)} MiB" for name in names
     )
@@ -581,7 +644,7 @@ def _run_books_forked(
         f"book workers={min(workers, len(names))} in {time.monotonic() - started:.1f}s "
         f"(per-worker peak RSS: {peaks})\n"
     )
-    return sources, hashes
+    return sources, hashes, provenance
 
 
 def _abort_workers(running: Mapping[int, str]) -> None:
@@ -892,46 +955,52 @@ def _header(
     days: Sequence[date],
     *,
     data_snapshots: Mapping[str, Any] | None = None,
+    span_note: Mapping[str, Any] | None = None,
 ) -> Mapping[str, Any]:
     commit = code_commit(REPO_ROOT, allow_dirty=True)
     parameters = inputs.parameters_or_raise
     sample = f"{min(days).isoformat()} .. {max(days).isoformat()}" if days else "none"
-    return MappingProxyType(
-        {
-            "report": "pb5_crypto_baselines",
-            "spec_path": str(spec_path),
-            "spec_status": str(spec.value("metadata.status")),
-            "spec_file_sha256": spec.sha256,
-            "spec_canonical_json_sha256": spec_hash(spec.tree),
-            "code_commit": commit,
-            "code_commit_short": commit[:7],
-            # the exact source that produced the run: a '-dirty' commit alone does not identify it
-            "source_digest": source_digest(REPO_ROOT / "src" / "aiquant"),
-            "venue": "binance_usdm (linear stablecoin-margined perpetuals; [G p.13])",
-            "sample_dates": sample,
-            "decision_days": len(days),
-            "fill_convention": (
-                "PD20/D83: the open of the first hourly bar opening one hour after the 00:00 UTC "
-                "decision; no fill occurs at the signal price"
-            ),
-            "precision": parameters.precision.text,
-            "annualization": ANNUALIZATION,
-            "cost_scenario": (
-                "declared conservative cost scenario (PD10: taker 5 bp + half-spread 2 bp + impact "
-                "3 bp per side at 1x/2x/3x)"
-            ),
-            "starting_equity_usd": str(parameters.starting_equity_usd),
-            "eligible_source": (
-                "the PB2 eligibility ledger (R-1: the baselines rank and trade that universe and "
-                "never re-decide it)"
-            ),
-            "data_snapshots": dict(data_snapshots or {}),
-            "verdict_label": "VENUE ADAPTATION (venue, sample and specification version stated)",
-            "no_flattering_window": (
-                "[G p.16]: every cost scenario is computed end to end; no window is selected"
-            ),
-        }
-    )
+    header: dict[str, Any] = {
+        "report": "pb5_crypto_baselines",
+        "spec_path": str(spec_path),
+        "spec_status": str(spec.value("metadata.status")),
+        "spec_file_sha256": spec.sha256,
+        "spec_canonical_json_sha256": spec_hash(spec.tree),
+        "code_commit": commit,
+        "code_commit_short": commit[:7],
+        # the exact source that produced the run: a '-dirty' commit alone does not identify it
+        "source_digest": source_digest(REPO_ROOT / "src" / "aiquant"),
+        "venue": "binance_usdm (linear stablecoin-margined perpetuals; [G p.13])",
+        "sample_dates": sample,
+        "decision_days": len(days),
+        "fill_convention": (
+            "PD20/D83: the open of the first hourly bar opening one hour after the 00:00 UTC "
+            "decision; no fill occurs at the signal price"
+        ),
+        "precision": parameters.precision.text,
+        "annualization": ANNUALIZATION,
+        "cost_scenario": (
+            "declared conservative cost scenario (PD10: taker 5 bp + half-spread 2 bp + impact "
+            "3 bp per side at 1x/2x/3x)"
+        ),
+        "starting_equity_usd": str(parameters.starting_equity_usd),
+        "eligible_source": (
+            "the PB2 eligibility ledger (R-1: the baselines rank and trade that universe and "
+            "never re-decide it)"
+        ),
+        "data_snapshots": dict(data_snapshots or {}),
+        "verdict_label": "VENUE ADAPTATION (venue, sample and specification version stated)",
+        "no_flattering_window": (
+            "[G p.16]: every cost scenario is computed end to end; no window is selected"
+        ),
+    }
+    if span_note is not None:
+        # class-11 decision: the effective span ends at the last decision day whose full cycle
+        # (the signal window and the next-hour fill) is archive-provable; the excluded days are
+        # recorded here, never silently dropped. A fixture run excludes nothing and adds nothing,
+        # so the frozen bytes never move.
+        header["decision_span"] = dict(span_note)
+    return MappingProxyType(header)
 
 
 # ----------------------------------------------------------------------------------- freeze
@@ -1691,9 +1760,62 @@ def _write_detail(run: FixtureRun, detail_dir: Path | str) -> tuple[str, int]:
     return hashlib.sha256(path.read_bytes()).hexdigest(), rows
 
 
+def _write_provenance(records: Sequence[MarkProvenanceRecord], path: Path | str) -> tuple[str, int]:
+    """Write the class-12 mark-provenance **sidecar** (deterministic gzip, gitignored).
+
+    One row per record that carries a non-default held-position mark (an incomplete day's own last
+    close, a venue no-trade day's held prior mark, a termination's last observed close), in the
+    report's baseline order and the records' own order. No frozen artifact gains a key: the audit
+    trail lives beside them, so the pinned report bytes never move. Returns the file's SHA-256 and
+    its row count for the printed header.
+    """
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    rows = 0
+    with (
+        target.open("wb") as raw,
+        gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as handle,
+    ):
+        for record in records:
+            line = json.dumps(dict(record.as_mapping()), sort_keys=True, ensure_ascii=False)
+            handle.write((line + "\n").encode("utf-8"))
+            rows += 1
+    return hashlib.sha256(target.read_bytes()).hexdigest(), rows
+
+
 def _utc_now_text() -> str:
     """The run's own clock, in the fixture's quoted-instant convention ([G p.16] freeze field)."""
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def _served_days(
+    inputs: BaselineInputs, days: Sequence[date]
+) -> tuple[tuple[date, ...], tuple[date, ...], tuple[date, ...]]:
+    """Split the log's decision days into (served, excluded leading, excluded trailing).
+
+    Class-11 decision: the effective decision span ends at the last day whose full cycle is
+    **archive-provable** - the day has archived klines rows, so the signal window's closes and the
+    next-hour PD20 fill both exist. The trailing day(s) past the archive's last served day are
+    excluded (their whole day is an acquisition hole, class-9(a): never valued) and recorded in
+    the header; the same rule applies at the start, should a log ever begin before the archive
+    does. The first/last days are read from the loaded bars themselves, so the boundary is stated
+    in terms of exactly what a run can use (never a manifest date read second-hand).
+    """
+    first_bar: date | None = None
+    last_bar: date | None = None
+    for bars in inputs.daily_bars.values():
+        if not bars:
+            continue
+        if first_bar is None or bars[0].day_utc < first_bar:
+            first_bar = bars[0].day_utc
+        if last_bar is None or bars[-1].day_utc > last_bar:
+            last_bar = bars[-1].day_utc
+    if first_bar is None or last_bar is None:
+        raise InputError("the loaded archive carries no daily bar at all: no decision is provable")
+    served = tuple(day for day in days if first_bar <= day <= last_bar)
+    leading = tuple(day for day in days if day < first_bar)
+    trailing = tuple(day for day in days if day > last_bar)
+    return served, leading, trailing
 
 
 def _load_extra_eligibility(path: Path | str | None) -> Mapping[date, Sequence[str]] | None:
@@ -1731,6 +1853,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     parser.add_argument("--detail-dir", type=Path, default=DEFAULT_DETAIL_DIR)
+    parser.add_argument(
+        "--publish-provenance",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "write the mark-provenance sidecar beside the report (real runs: on by default; a "
+            "--fixture run never writes it, so no frozen artifact gains a byte)"
+        ),
+    )
+    parser.add_argument(
+        "--provenance-out",
+        type=Path,
+        default=DEFAULT_PROVENANCE_OUT,
+        help="the sidecar's path (gitignored: the audit trail never enters a frozen artifact)",
+    )
     parser.add_argument("--freeze", action="store_true")
     parser.add_argument("--freeze-out", type=Path, default=DEFAULT_FREEZE_OUT)
     parser.add_argument("--membership-log", type=Path, default=DEFAULT_MEMBERSHIP_LOG)
@@ -1850,14 +1987,52 @@ def main(argv: Sequence[str] | None = None) -> int:
             ),
         }
         load_seconds = time.monotonic() - load_started
+        # class-11 decision: the effective span is the last decision day whose full cycle (the
+        # signal window and the next-hour fill) is archive-provable; a trailing day the archive
+        # cannot serve is EXCLUDED and the boundary recorded in the header, never valued (its whole
+        # day is an acquisition hole). The warm-up start already covers a leading deficit.
+        log_days = sorted(real.inputs.eligibility)
+        served, excluded_leading, excluded_trailing = _served_days(real.inputs, log_days)
+        span_note: Mapping[str, Any] | None = None
+        inputs = real.inputs
+        if excluded_leading or excluded_trailing:
+            kept = set(served)
+            inputs = dataclasses.replace(
+                real.inputs,
+                eligibility=MappingProxyType(
+                    {day: ids for day, ids in real.inputs.eligibility.items() if day in kept}
+                ),
+            )
+            span_note = MappingProxyType(
+                {
+                    "first_served_decision_day": min(served).isoformat(),
+                    "last_served_decision_day": max(served).isoformat(),
+                    "excluded_leading_days": [day.isoformat() for day in excluded_leading],
+                    "excluded_trailing_days": [day.isoformat() for day in excluded_trailing],
+                    "reason": (
+                        "the klines archive serves full decision cycles (the signal window and "
+                        "the next-hour PD20 fill) only from "
+                        f"{min(served).isoformat()} through {max(served).isoformat()}; the "
+                        "excluded day(s) lie outside that served span and are never valued "
+                        "(class-11 decision, [G p.14]: missing is never a zero)"
+                    ),
+                }
+            )
+            sys.stderr.write(
+                "decision span: "
+                f"{min(served).isoformat()}..{max(served).isoformat()} "
+                f"(excluded leading={[day.isoformat() for day in excluded_leading]}, "
+                f"trailing={[day.isoformat() for day in excluded_trailing]})\n"
+            )
         books_started = time.monotonic()
         run = _run_daily(
-            real.inputs,
+            inputs,
             spec,
             args.spec,
             participation_medians=real.participation_medians,
             data_snapshots=data_snapshots,
             workers=args.workers,
+            span_note=span_note,
         )
         sys.stderr.write(
             f"load={load_seconds:.1f}s books+report={time.monotonic() - books_started:.1f}s "
@@ -1868,12 +2043,25 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     json_hash, md_hash = write_report(run.report, args.out_dir)
     detail_hash, detail_rows = _write_detail(run, args.detail_dir)
+    provenance_hash: str | None = None
+    provenance_rows = 0
+    if args.publish_provenance and args.fixture is None:
+        # class-12 decision: the audit trail is a SIDECAR (gitignored) so that no frozen artifact
+        # gains a key; a fixture run never writes it (the fixture's bytes are law)
+        provenance_hash, provenance_rows = _write_provenance(
+            run.mark_provenance, args.provenance_out
+        )
     sys.stdout.write(
         f"baselines={len(run.report.sources)} days="
         f"{max(len(source.days) for source in run.report.sources.values())}\n"
         f"baselines.json sha256={json_hash}\nbaselines.md sha256={md_hash}\n"
         f"detail rows={detail_rows} sha256={detail_hash}\n"
         f"report digest={run.digest}\n"
+        + (
+            f"mark provenance rows={provenance_rows} sha256={provenance_hash}\n"
+            if provenance_hash is not None
+            else ""
+        )
     )
     frozen_at = _utc_now_text()
     try:

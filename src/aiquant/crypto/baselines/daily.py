@@ -78,6 +78,10 @@ BASELINE_NAMES = ("trend", "xsmom", "carry", "venue_benchmark")
 #: The no-cost variant's scenario key ([G p.16]: retained for arithmetic comparison).
 NO_COST_KEY = "no_cost"
 
+#: The mark-provenance prefix of a TERMINATED instrument (class-10 decision): the venue ended it,
+#: so the held position is closed at its last observed close (D52/D55) and dropped from the book.
+_TERMINATED_PREFIX = "terminated("
+
 
 @dataclass(frozen=True)
 class DailyBaselineRecord:
@@ -122,6 +126,11 @@ class DailyBaselineRecord:
     #: therefore exited at the PD20 open (the desired position is flat; costs are charged on the
     #: traded delta). Distinct from ``skipped``: an uncomputed/skipped instrument holds.
     exits: tuple[str, ...] = ()
+    #: The held positions CLOSED this day because the venue terminated their instrument (class-10
+    #: decision): ``(instrument_id, last observed day)`` sorted. The position is realized at that
+    #: day's close - the D52/D55 last-valid-close convention - with no cost (the venue no longer
+    #: trades; the cost model prices executed orders) and is gone from the book afterwards.
+    terminations: tuple[tuple[str, str], ...] = ()
     note: str = ""
 
     def as_mapping(self) -> Mapping[str, object]:
@@ -151,6 +160,10 @@ class DailyBaselineRecord:
                 ],
                 "missing_reason": self.missing_reason,
                 "exits": list(self.exits),
+                "terminations": [
+                    {"instrument_id": name, "last_observed_day": last}
+                    for name, last in self.terminations
+                ],
                 "mark_provenance": dict(sorted(self.mark_provenance.items())),
                 "note": self.note,
             }
@@ -288,8 +301,18 @@ def _trend_series(
         standing_pnl: dict[str, Fraction] = {}
         standing_gross = Fraction(0)
         standing_net = Fraction(0)
+        terminations: dict[str, str] = {}
         for instrument_id, quantity in standing.items():
-            close, _ = trend_module.held_mark(inputs, instrument_id, day)
+            close, provenance = trend_module.held_mark(inputs, instrument_id, day)
+            if provenance.startswith(_TERMINATED_PREFIX):
+                # class 10: the venue ENDED the instrument (the archive's last archived period is
+                # strictly before this day), so the position is CLOSED at this last observed close
+                # - the D52/D55 last-valid-close convention, realized here - and it is dropped from
+                # the book carried into tomorrow. No cost is charged: the cost model prices
+                # executed orders at a PD20 fill, and the venue no longer trades (there is no fill
+                # price, spread or participation to charge; [G p.18]'s "actual traded notional" is
+                # zero by construction - a termination is not an execution).
+                terminations[instrument_id] = provenance[len(_TERMINATED_PREFIX) : -1]
             fill_price = fill_prices.get(instrument_id)
             if fill_price is None:
                 # no PD20 fill bar: the standing position's own day is measured between the two
@@ -398,6 +421,12 @@ def _trend_series(
             f"{name}: the computed target is zero; the position is exited at the PD20 open (flat)"
             for name in sorted(exited)
         ]
+        notes += [
+            f"{name}: the venue TERMINATED the instrument (the archive ends after {last}); the "
+            "position is closed at that last observed close, realized with no cost (the venue no "
+            "longer trades; D52/D55's last-valid-close convention) and gone from the book"
+            for name, last in sorted(terminations.items())
+        ]
         if any(fill.capped for fill in execution.fills):
             notes.append(
                 "orders capped at 0.1 % of the trailing median hourly quote volume ([G p.18], "
@@ -425,21 +454,27 @@ def _trend_series(
                 turnover_equity_usd=equity_at_fill,
                 skipped=skipped,
                 exits=tuple(sorted(exited)),
+                terminations=tuple(sorted(terminations.items())),
                 mark_provenance=MappingProxyType(mark_provenance),
                 note="; ".join(notes),
             )
         )
         equity = equity_end
         # the book carried into tomorrow: the executed fills plus the standing positions (PD24), so
-        # a position whose order never filled is held into the next fill and never vanishes
-        if carried is not None and standing and previous is not None:
+        # a position whose order never filled is held into the next fill and never vanishes; a
+        # TERMINATED instrument's position is the one exception - it was closed at its last
+        # observed close today and must not be carried (class 10)
+        standing_into_tomorrow = {
+            name: quantity for name, quantity in standing.items() if name not in terminations
+        }
+        if carried is not None and standing_into_tomorrow and previous is not None:
             carried_fills = {fill.instrument_id: fill for fill in previous.fills}
             previous = replace(
                 execution,
                 fills=tuple(execution.fills)
                 + tuple(
                     replace(carried_fills[name], lot_rounded_quantity=quantity)
-                    for name, quantity in sorted(standing.items())
+                    for name, quantity in sorted(standing_into_tomorrow.items())
                     if name in carried_fills
                 ),
             )
@@ -621,18 +656,22 @@ def run_xsmom(
         marked = day_row.day_utc - timedelta(days=1)
         contributions: dict[str, Fraction] = {}
         mark_provenance: dict[str, str] = {}
+        terminations: dict[str, str] = {}
         for instrument_id, weight in day_row.pretrade_weights.items():
             growth_return = xsmom_module.day_return(inputs, instrument_id, marked)
             contributions[instrument_id] = (
                 day_row.equity_start_usd * weight * growth_return / account.denominator_usd
             )
             if weight != 0:
-                # the class-8/9 mark provenance of the held book's own day, recorded exactly as the
-                # trend driver records it, so a stale-mark audit sees where a held position was
-                # valued from an incomplete day's own close or held through a venue no-trade day
+                # the class-8/9/10 mark provenance of the held book's own day, recorded exactly as
+                # the trend driver records it, so a stale-mark audit sees where a held position was
+                # valued from an incomplete day's own close, held through a venue no-trade day, or
+                # closed at its last observed close because the venue terminated the instrument
                 _, provenance = trend_module.held_mark(inputs, instrument_id, marked)
                 if provenance != "usable_daily_close":
                     mark_provenance[instrument_id] = provenance
+                    if provenance.startswith(_TERMINATED_PREFIX):
+                        terminations[instrument_id] = provenance[len(_TERMINATED_PREFIX) : -1]
         skipped: tuple[tuple[str, str], ...] = tuple(
             (instrument_id, _reason_code(reason))
             for instrument_id, reason in decisions[index].ranking.skipped
@@ -659,6 +698,7 @@ def run_xsmom(
                 ),
                 contributions=MappingProxyType(contributions),
                 mark_provenance=MappingProxyType(mark_provenance),
+                terminations=tuple(sorted(terminations.items())),
                 signed_exposure=MappingProxyType(dict(day_row.target_weights)),
                 pretrade_weights=day_row.pretrade_weights,
                 skipped=skipped,
