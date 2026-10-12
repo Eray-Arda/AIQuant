@@ -282,6 +282,12 @@ def _daily_statistics(run: AccountRun) -> tuple[Fraction, Fraction, str, str]:
         )
     variance = sum(((value - mean) ** 2 for value in returns), Fraction(0)) / (len(returns) - 1)
     sd_text = sqrt_decimal_text(variance)
+    if variance == 0:
+        raise EvaluationInputError(
+            "a zero-variance net series has no defined Sharpe ratio (the annualized mean over a "
+            "zero dispersion is refused, never a number): the C6 campaign records the candidate as "
+            "an evaluation without a defined statistic"
+        )
     with localcontext() as ctx:
         ctx.prec = _WORKING_PRECISION
         sd = (Decimal(variance.numerator) / Decimal(variance.denominator)).sqrt()

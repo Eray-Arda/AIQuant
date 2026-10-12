@@ -1,0 +1,188 @@
+"""The scripted [G p.28] critic, behind the interface Phase 1's LLM critic will use.
+
+[G p.28]: "The critic checks whether the mechanism is coherent, already represented or dependent on
+unavailable information"; a proposal must also "write a falsifiable hypothesis". PD40's
+``proposer.critic_checks`` freezes the four check names
+(:data:`aiquant.campaigns.critic.CRITIC_CHECKS`), and C0 requires the scripted 0C critic to sit
+behind the same interface as Phase 1's.
+
+Every check is **deterministic and inspectable**: it reads the proposal's declared text, its family
+and its hypothesis card - never a performance number. The critic runs before any evaluation, so no
+selection information can flow back to the proposer ([G p.21]'s information rule).
+
+"Already represented" is measured against the campaign's **selection history**: a family already
+represented there is refused, which is how the protocol's stopping rule ("reopening a family is a
+new campaign carrying its selection history", [G p.28]) becomes mechanical.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from typing import Final
+
+from aiquant.campaigns.interfaces import CritiqueOutcome, Proposal, Variant
+
+__all__ = [
+    "AVAILABLE_TOKENS",
+    "CRITIC_CHECKS",
+    "CRITIC_VERSION",
+    "ScriptedCritic",
+    "already_represented",
+    "depends_on_unavailable_inputs",
+    "falsifiable",
+    "mechanism_coherent",
+    "variant_of",
+]
+
+#: The frozen check names (``specs/search_spec.yaml`` ``proposer.critic_checks``; [G p.28]).
+CRITIC_CHECKS: Final[tuple[str, ...]] = (
+    "mechanism_coherence",
+    "already_represented",
+    "dependent_on_unavailable_inputs",
+    "falsifiability",
+)
+
+#: The scripted critic's version, recorded in the campaign record.
+CRITIC_VERSION: Final = "scripted-critic-pd40-v1"
+
+#: The seven [G p.27] block keys, their declared values and the declaration keywords: a strategy
+#: block is allowed to name them, and they are not inputs.
+_BLOCK_KEYWORDS: Final[frozenset[str]] = frozenset(
+    {
+        "strategy",
+        "score",
+        "mask",
+        "portfolio",
+        "gross_limit",
+        "decision",
+        "execution",
+        "top_bottom_quintile",
+        "daily_00_UTC",
+        "next_hour_with_delay_costs",
+        "days",
+        "n",
+        "universe",
+    }
+)
+
+#: The fields and operators the 0C pipeline can read (the M2 tables through the frozen DSL). A
+#: proposal that names anything else depends on an input the pipeline does not have [G p.28].
+AVAILABLE_TOKENS: Final[frozenset[str]] = frozenset(
+    {
+        "close",
+        "ret_1d",
+        "volatility",
+        "quote_volume",
+        "dollar_volume",
+        "funding_rate",
+        "past_funding_sum",
+        "eligible",
+        "lag",
+        "trailing_mean",
+        "trailing_sd",
+        "delta",
+        "momentum",
+        "rank",
+        "zscore",
+        "sign",
+        "clip",
+    }
+)
+
+
+def _tokens(source: str) -> frozenset[str]:
+    """The identifier-like tokens of a proposal's source (the critic never evaluates it)."""
+    text = source
+    for punctuation in "(),=*+/<>-":
+        text = text.replace(punctuation, " ")
+    return frozenset(
+        token for token in text.split() if token and (token[0].isalpha() or token[0] == "_")
+    )
+
+
+def mechanism_coherent(proposal: Proposal) -> tuple[bool, str]:
+    """The mechanism check: the card states what is predicted, for a declared family."""
+    predicted = proposal.card.value("what_is_predicted")
+    if predicted is None or not predicted.strip():
+        return (False, "the hypothesis card states no prediction")
+    if proposal.family not in proposal.variant.name:
+        return (
+            False,
+            f"the variant {proposal.variant.name!r} does not belong to the family "
+            f"{proposal.family!r}",
+        )
+    return (True, "a prediction is stated for a declared family")
+
+
+def depends_on_unavailable_inputs(proposal: Proposal) -> tuple[bool, str]:
+    """The unavailable-input check: every named field is one the pipeline has."""
+    unknown = sorted(
+        token
+        for token in _tokens(proposal.variant.source)
+        if token not in AVAILABLE_TOKENS and token not in _BLOCK_KEYWORDS
+    )
+    if unknown:
+        return (False, f"the proposal names unavailable inputs: {unknown}")
+    return (True, "every named field and operator is declared")
+
+
+def already_represented(proposal: Proposal, *, history: frozenset[str]) -> tuple[bool, str]:
+    """The duplication check: the family is in the campaign's declared selection history."""
+    if proposal.family in history:
+        return (
+            False,
+            f"the family {proposal.family!r} is already represented in the selection history",
+        )
+    return (True, "the family is not in the selection history")
+
+
+def falsifiable(proposal: Proposal) -> tuple[bool, str]:
+    """The falsifiability check ([G p.28]): the card states what would refute it."""
+    refutation = proposal.card.value("what_would_refute_it")
+    if refutation is None or not refutation.strip():
+        return (False, "the card states no falsification condition")
+    return (True, "a falsification condition is stated")
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptedCritic:
+    """The scripted critic: the four [G p.28] checks, with the campaign's selection history."""
+
+    version: str = CRITIC_VERSION
+    #: The families already represented in the selection history ([G p.28]).
+    represented_families: frozenset[str] = field(default_factory=frozenset)
+    #: The variant names already accepted, so a repeated variant is refused, never double-counted.
+    accepted_variants: frozenset[str] = field(default_factory=frozenset)
+
+    def review(self, proposal: Proposal) -> CritiqueOutcome:
+        """Review one proposal; returns one row per check plus the decision."""
+        mechanism = mechanism_coherent(proposal)
+        duplicate = already_represented(proposal, history=self.represented_families)
+        unavailable = depends_on_unavailable_inputs(proposal)
+        refusal = falsifiable(proposal)
+        if proposal.variant.name in self.accepted_variants:
+            duplicate = (False, "the declared variant was already accepted in this campaign")
+        checks = (
+            ("mechanism_coherence", mechanism[0]),
+            ("already_represented", duplicate[0]),
+            ("dependent_on_unavailable_inputs", unavailable[0]),
+            ("falsifiability", refusal[0]),
+        )
+        failures = [text for ok, text in (mechanism, duplicate, unavailable, refusal) if not ok]
+        accepted = all(passed for _, passed in checks)
+        return CritiqueOutcome(
+            proposal_id=proposal.attempt_id,
+            checks=checks,
+            accepted=accepted,
+            code=None if accepted else "CRITIC_REJECTED",
+            detail="every check passed" if accepted else "; ".join(failures),
+        )
+
+    def accept(self, proposal: Proposal) -> ScriptedCritic:
+        """A copy of this critic with the proposal's variant remembered as accepted."""
+        return replace(self, accepted_variants=self.accepted_variants | {proposal.variant.name})
+
+
+def variant_of(proposal: Proposal) -> Variant:
+    """The proposal's declared variant (a convenience for a caller that stores the two apart)."""
+    return proposal.variant

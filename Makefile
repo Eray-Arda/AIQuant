@@ -254,11 +254,34 @@ search-spec:
 nulls:
 	uv run python -m aiquant.nulls.cli $(NULLS_ARGS)
 
+# C6: the campaign runner's phases. `--phase calibration|certification|power` runs one phase over
+# the C5 worlds and prints the per-design bound, the calibration margin (C6-A1), the power cells
+# (PD50/C6-A2) and the [G p.33] runtime estimate; `--records-out` writes the per-campaign records.
+# The FROZEN mode is the default and requires FROZEN_v1, the locked partition (C0b), the C6-A3 seed
+# draw procedure and the measured MERNE: today's spec is DRAFT_v1, so the real command REFUSES with
+# SPEC_NOT_FROZEN - which is correct and is tested (tests/unit/campaigns/test_c6_cli.py). The
+# fixture mode (--fixture-scale, the D46 pattern) runs the same code on the fixture worlds with
+# DECLARED counts into --out-dir (never reports/gate_c/); it still requires a FROZEN_v1 document.
+# Run it twice: the printed records_sha256 must not change. Examples:
+#   CALIBRATE_ARGS="--phase certification --workers 2"
+#   CALIBRATE_ARGS="--fixture-scale --spec <frozen fixture spec> --worlds zero_edge \
+#     --campaigns-per-design 2 --power-runs-per-cell 2 --out-dir data/reports/campaigns"
 calibrate:
-	@echo "not implemented yet: C6 (campaign runner; CALIBRATE_ARGS=--phase calibration|certification|power)"; exit 2
+	uv run python -m aiquant.campaigns.cli --command calibrate $(CALIBRATE_ARGS)
 
+# C6: the Gate C record ([G p.34] C1/C2 rows; reports/gate_c/README.md). It runs the calibration,
+# the certification and the power phases, computes the bound PER DESIGN (pooled reported only),
+# carries every open exception of docs/exceptions.md on page one and in the appendix, writes
+# gate_c.json / manifest.json / gate_c.md / evidence/S1..S33.json and validates the record against
+# reports/gate_c/record_schema.json. The record is written UNSIGNED (G13-4: the
+# CONTROLLER-SIGNOFF-REQUIRED marker with a null name and date). A bit-identical regeneration is
+# NOT the acceptance: content_assertions_passed must be true. Run it twice: the artefacts must be
+# byte-identical. The real mode writes into reports/gate_c/; the fixture mode (--fixture-scale)
+# writes into --out-dir (default data/reports/gate_c_fixture) and validates against a DERIVED schema
+# whose two count constants are the declared fixture counts (printed and recorded in manifest.json):
+# a fixture-scale run is not the [G p.25] certification.
 gate-c:
-	@echo "not implemented yet: C6 (signed Gate C record into reports/gate_c per reports/gate_c/record_schema.json)"; exit 2
+	uv run python -m aiquant.campaigns.cli --command gate-c $(GATE_C_ARGS)
 # WP12 (Gate A3): the equity reconciliation packet. Reads the COMMITTED runner reports
 # (reports/runner/performance.json, reports/runner/account_performance.json), the WP11
 # accounting-factor report for the definition table's LIMITED/E3 diagnostic rows, and the FROZEN
