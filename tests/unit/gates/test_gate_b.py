@@ -1079,6 +1079,22 @@ def test_the_record_local_limitations_are_carried_and_are_not_register_rows(
     assert by_id["L-0C-CAMPAIGN-GATE"]["closed_on"] is None
 
 
+def test_a_closed_exception_shows_its_closure_in_both_halves(record: dict[str, Any]) -> None:
+    """A closed limitation is history, and the human record says so where it is listed."""
+    markdown = gb.render_markdown(record)
+    page_one = _page_one(markdown)
+    appendix = _appendix(markdown)
+    by_id = {row["id"]: row for row in record["exceptions"]}
+    closed = by_id["L-PB5-MANIFEST-FORM"]
+    assert closed["closed_on"] == "2026-10-12"
+    for half in (page_one, appendix):
+        assert "L-PB5-MANIFEST-FORM" in half
+        assert "closed 2026-10-12" in half
+    assert "closure evidence:" in appendix
+    assert closed["closure_evidence"][:40] in appendix
+    assert "closed" not in f"`{by_id['E5']['id']}`"
+
+
 def test_the_closed_e7_limitation_is_not_attached_to_a_row(
     record: dict[str, Any],
 ) -> None:

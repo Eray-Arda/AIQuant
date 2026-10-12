@@ -2370,9 +2370,11 @@ def _exception_table(rows: Sequence[Mapping[str, Any]]) -> list[str]:
         "closure condition |",
         "|---|---|---|---|---|---|---|",
     ]
+    template = "| `{id}`{closed} | {gate} | {missing} | {claim} | {work} | {fallback} | {closure} |"
     lines.extend(
-        "| `{id}` | {gate} | {missing} | {claim} | {work} | {fallback} | {closure} |".format(
+        template.format(
             id=_cell(row["id"]),
+            closed=f" (closed {row['closed_on']})" if row["closed_on"] else "",
             gate=_cell(row["gate_wp"]),
             missing=_cell(row["missing_evidence"]),
             claim=_cell(row["claim_prevented"]),
@@ -2747,6 +2749,11 @@ def render_markdown(record: Mapping[str, Any]) -> str:
             f"- fallback: {_cell(row['fallback'])}",
             f"- closure condition: {_cell(row['closure_condition'])}",
         ]
+        if row["closed_on"]:
+            lines.append(
+                f"- closed on {row['closed_on']} — closure evidence: "
+                f"{_cell(row['closure_evidence'])}"
+            )
 
     lines += ["", "### E. The B1/B2 evidence", ""]
     for key in GATE_KEYS:
