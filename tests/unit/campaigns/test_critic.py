@@ -18,6 +18,8 @@ have is still refused by the same check with a comparable message.
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 from aiquant.campaigns.critic import (
     CRITIC_CHECKS,
     ScriptedCritic,
@@ -65,12 +67,19 @@ def _proposal(
     family: str = "trend",
     name: str = "trend_w1",
     card: HypothesisCard | None = None,
+    declared_parameters: tuple[tuple[str, Fraction], ...] = (),
 ) -> Proposal:
-    """One proposal with a declared card (the scripted card unless a test overrides it)."""
+    """One proposal with a declared card and its declared parameters (R20; empty by default)."""
     return Proposal(
         attempt_id="C-1",
         family=family,
-        variant=Variant(family=family, name=name, source=source, declared_windows_days=(1,)),
+        variant=Variant(
+            family=family,
+            name=name,
+            source=source,
+            declared_windows_days=(1,),
+            declared_parameters=declared_parameters,
+        ),
         card=hypothesis_card(family) if card is None else card,
     )
 
@@ -148,6 +157,78 @@ def test_the_self_consistency_is_not_a_critic_that_accepts_everything() -> None:
     assert bare.accepted is False
     assert bare.failed_checks == ("dependent_on_unavailable_inputs",)
     assert "['news_sentiment_score']" in bare.detail
+
+
+def test_no_scripted_variant_declares_a_parameter() -> None:
+    """The neutrality premise of the declared-parameter ruling: 0C declares none.
+
+    Every scripted source is therefore judged by exactly the rule it was judged by before (a
+    declared symbol never occurs), and the acceptance path the ruling adds is exercised only by the
+    declared cases above. The LLM fake echoes these very variants (``providers._proposals``), so the
+    premise carries to the Phase-1 mirror; the conformance suite pins the agreement with a declared
+    parameter in play.
+    """
+    for family in FAMILY_NAMES:
+        for variant in declared_variants(family):
+            assert variant.declared_parameters == (), variant.name
+    for _, request in REQUESTS:
+        for proposal in ScriptedProposer().propose(request):
+            assert proposal.variant.declared_parameters == ()
+
+
+# --------------------------------------------------- declared parameters (the controller ruling)
+#: [G p.27]'s own illustrative block: the mask compares against ``cap``, the guide's tunable
+#: economic parameter ("The funding cap has to be declared before evaluation").
+_CAP_BLOCK = (
+    "strategy: trend_v1\n"
+    "score: rank(momentum(close, days=1d))\n"
+    "mask: eligible AND past_funding_sum(days=7d) < cap\n"
+    "portfolio: top_bottom_quintile\n"
+    "gross_limit: 0.98\n"
+    "decision: daily_00_UTC\n"
+    "execution: next_hour_with_delay_costs\n"
+)
+
+#: The declaration that makes ``cap`` a declared parameter (R20; exact value, declared not fitted).
+_CAP_DECLARED: tuple[tuple[str, Fraction], ...] = (("cap", Fraction(1, 100)),)
+
+
+def test_a_declared_parameter_symbol_is_a_declaration_and_is_accepted() -> None:
+    """[G p.27]'s ``cap``: the DSL classifies it as a symbol (R20); the variant's declaration
+    makes the check accept it, exactly as a block key is accepted."""
+    undeclared = _proposal(_CAP_BLOCK)
+    passed, detail = depends_on_unavailable_inputs(undeclared)
+    assert (passed, detail) == (False, "the proposal names unavailable inputs: ['cap']")
+    declared = _proposal(_CAP_BLOCK, declared_parameters=_CAP_DECLARED)
+    assert depends_on_unavailable_inputs(declared)[0] is True
+    outcome = ScriptedCritic().review(declared)
+    assert outcome.accepted is True
+    assert outcome.detail == "every check passed"
+    # a declaration of a *different* name does not excuse the symbol
+    other = _proposal(_CAP_BLOCK, declared_parameters=(("floor", Fraction(1, 10)),))
+    assert depends_on_unavailable_inputs(other) == (
+        False,
+        "the proposal names unavailable inputs: ['cap']",
+    )
+    # and the symbol is only a symbol where the DSL says so: a call is not a parameter reference
+    called = _proposal("score: rank(cap(close, days=3d))", declared_parameters=_CAP_DECLARED)
+    assert depends_on_unavailable_inputs(called)[0] is False
+    assert "not a frozen operator" in depends_on_unavailable_inputs(called)[1]
+
+
+def test_an_undeclared_symbol_is_refused_however_it_is_spelled() -> None:
+    """The refusing twin of the ruling: without the declaration the name is an unavailable input."""
+    for source in (
+        "score: rank(news_sentiment_score, days=3d)",
+        "mask: eligible AND news_flow > 0",
+        "score: rank(close * cap, days=3d)",
+    ):
+        passed, detail = depends_on_unavailable_inputs(_proposal(source))
+        assert passed is False, source
+        assert detail.startswith("the proposal names unavailable inputs: ['"), source
+    # the same source with the declaration is accepted, so the difference is the declaration alone
+    accepted = _proposal("score: rank(close * cap, days=3d)", declared_parameters=_CAP_DECLARED)
+    assert depends_on_unavailable_inputs(accepted)[0] is True
 
 
 # --------------------------------------------------------- the traps this check must keep refusing

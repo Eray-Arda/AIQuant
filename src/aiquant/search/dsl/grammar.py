@@ -48,7 +48,6 @@ __all__ = [
     "TokenKind",
     "parse_expression",
     "parse_unit",
-    "referenced_inputs",
     "tokenize",
 ]
 
@@ -879,47 +878,3 @@ def _check_declaration(key: str, value: str, text: str) -> None:
             text,
             RefusalStage.PARSE,
         )
-
-
-# --------------------------------------------------------------------------- inputs read
-def referenced_inputs(source: str) -> tuple[str, ...]:
-    """Every input identifier a compilation unit references, in source order, deduplicated.
-
-    The **parse stage only**: this touches neither the typed layer, nor the limits, nor the
-    evaluator, so it never judges what an expression means - it reports what it *reads*. The names
-    returned are the unit's input references:
-
-    * a field reference (``close``, ``eligible``, ...), including a declared windowed field's
-      ``name(days=..)`` call form (``past_funding_sum``, ``volatility``; R13);
-    * a declared parameter symbol (R20): a name outside the field table is, by the design's own
-      rule, a declared tunable parameter, and it is part of what the unit reads.
-
-    Nothing else is an input. A block key and its declared value (the strategy name, portfolio,
-    gross_limit, decision, execution) is a *declaration*, never a reference (CR7); a window
-    argument's keyword (``days``, ``n``, ``universe``) is a declaration too, while its value is
-    collected when it is itself a reference (``universe=eligible``); and an operator call's name
-    (``rank``, ``lag``, ``+``, ``AND``, ...) is the grammar's own vocabulary, not an input -
-    :func:`parse_unit` has already refused any call outside the frozen operator set ([G p.27]).
-
-    Raises:
-        DslRefusalError: the unit does not parse; the parse-stage refusals of :func:`parse_unit`.
-    """
-    found: list[str] = []
-    for _, expr in parse_unit(source).expressions:
-        _collect_input_references(expr, found)
-    return tuple(found)
-
-
-def _collect_input_references(expr: Expr, found: list[str]) -> None:
-    """Collect one expression's input references into ``found`` (source order, deduplicated)."""
-    if expr.kind is ExprKind.REFERENCE:
-        if expr.name not in found:
-            found.append(expr.name)
-        return
-    if expr.kind is ExprKind.CALL and expr.name in WINDOWED_FIELDS and expr.name not in found:
-        found.append(expr.name)
-        # its days= argument is a declaration keyword; the walk below adds nothing for it
-    for child in expr.args:
-        _collect_input_references(child, found)
-    for _, value in expr.kwargs:
-        _collect_input_references(value, found)

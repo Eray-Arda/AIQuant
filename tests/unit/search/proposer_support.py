@@ -274,6 +274,44 @@ def block_variant_proposal(
     )
 
 
+def declared_parameter_proposal(
+    *, attempt_id: str = "P1-TEST-0001-A0001", family: str = "trend"
+) -> Proposal:
+    """A proposal whose source uses a **declared** tunable parameter (R20; [G p.27]'s ``cap``).
+
+    The critic's unavailable-input check must treat the declared symbol as a declaration (the
+    controller's ruling of 2026-10-12), and the Phase-1 mirror must do the same: its prompt carries
+    ``declared_parameters`` and the fake rebuilds the proposal from the request block, so this
+    proposal is what proves the two implementations agree *with a parameter in play*.
+    """
+    from fractions import Fraction
+
+    from aiquant.campaigns.interfaces import Variant
+    from aiquant.campaigns.proposer import hypothesis_card
+
+    source = (
+        f"strategy: {family}_v1\n"
+        "score: rank(momentum(close, days=2d))\n"
+        "mask: eligible AND past_funding_sum(days=7d) < cap\n"
+        "portfolio: top_bottom_quintile\n"
+        "gross_limit: 0.98\n"
+        "decision: daily_00_UTC\n"
+        "execution: next_hour_with_delay_costs\n"
+    )
+    return Proposal(
+        attempt_id=attempt_id,
+        family=family,
+        variant=Variant(
+            family=family,
+            name=f"{family}_cap",
+            source=source,
+            declared_windows_days=(2,),
+            declared_parameters=(("cap", Fraction(1, 100)),),
+        ),
+        card=hypothesis_card(family),
+    )
+
+
 def _variant(*, family: str, source: str) -> Any:
     from aiquant.campaigns.interfaces import Variant
 

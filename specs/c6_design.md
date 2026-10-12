@@ -293,6 +293,24 @@ unsigned; the controller signs later. `reports/gate_c/README.md` records the rev
   families with an accepted variant so far"; this entry records the same rule **evaluated across
   rounds** (which is what its own sentence scopes: "across the campaign's proposal rounds"), with
   the mid-round measurement as the reason it is not applied within one round.
+  The same ruling of 2026-10-12 fixed **what the critic counts as a declaration** (the second half
+  of [G p.28]'s check, "dependent on unavailable information"): the unavailable-input check reads
+  what a source **references** through the frozen DSL's own name resolution (`dsl.unit_inputs`, the
+  parse stage: no typing, no limits, no evaluation) and accepts a name that is a *declaration*,
+  never one that is an input the pipeline lacks. Declarations are the seven [G p.27] block keys and
+  their declared values (the strategy name, portfolio, gross_limit, decision, execution - CR7)
+  **and every declared parameter symbol** (R20): a name the DSL classifies as outside the declared
+  field table, accepted exactly when the proposal's variant carries it in
+  `Variant.declared_parameters` ([G p.27]: "Use at most two tunable economic parameters in the
+  pilot … The funding cap has to be declared before evaluation"). An undeclared name is refused
+  however it is spelled, and a call outside the frozen operator set still fails closed at the parse
+  stage - a declared symbol never excuses `news_flow(...)`, because R20 makes a *bare* name a
+  symbol, not a function. The neutral case is 0C's own: no scripted variant declares a parameter and
+  the LLM fake echoes the scripted declarations, so the ruling moves no recorded number, while
+  [G p.27]'s illustrative `cap` block is now reviewable instead of refused. The mirror needs no
+  separate rule - it calls the same check over the proposal it rebuilds from the prompt, which
+  carries `declared_parameters` - and the conformance suite pins the agreement with a declared
+  parameter in play.
 
 ## 8. Campaign-level parallelism (designed in from day one)
 

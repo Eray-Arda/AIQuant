@@ -18,12 +18,15 @@ campaign.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from fractions import Fraction
 
 import pytest
 from proposer_support import (
     SEED,
     bare_variant_proposal,
     block_variant_proposal,
+    declared_parameter_proposal,
     discovery_summary,
     frozen_fixture_spec,
     limits_for,
@@ -178,6 +181,9 @@ def critic_pair(
         bare_variant_proposal(),
         block_variant_proposal(),
         block_variant_proposal(attempt_id="P1-TEST-0001-A0002", family="cross_sectional_momentum"),
+        # a declared tunable parameter (R20; [G p.27]'s cap): the mirror must read the variant's
+        # declaration exactly as the scripted check does (the controller's ruling of 2026-10-12)
+        declared_parameter_proposal(),
     ],
 )
 @pytest.mark.parametrize(
@@ -186,6 +192,7 @@ def critic_pair(
         (frozenset(), frozenset()),
         (frozenset({"trend"}), frozenset()),
         (frozenset(), frozenset({"trend_w1"})),
+        (frozenset(), frozenset({"trend_cap"})),
     ],
 )
 def test_the_two_critics_agree_over_the_same_proposals(
@@ -204,6 +211,26 @@ def test_the_two_critics_agree_over_the_same_proposals(
     assert right.proposal_id == proposal.attempt_id
     assert [name for name, _ in right.checks] == list(CRITIC_CHECKS_DECLARED)
     assert scripted.version != llm.version
+
+
+def test_the_declared_parameter_review_is_accepted_by_both_critics() -> None:
+    """The declared-symbol case, stated positively: both critics accept the declared ``cap``.
+
+    The fake reads the request block's ``declared_parameters`` (the prompt carries them), so the
+    mirror accepts what the scripted critic accepts - and would refuse the same source with the
+    declaration removed, which is what makes this assertion non-vacuous.
+    """
+    scripted, llm = critic_pair()
+    declared = declared_parameter_proposal()
+    assert declared.variant.declared_parameters == (("cap", Fraction(1, 100)),)
+    assert scripted.review(declared).accepted is True
+    assert llm.review(declared).accepted is True
+    undeclared = replace(
+        declared,
+        variant=replace(declared.variant, declared_parameters=()),
+    )
+    assert scripted.review(undeclared).failed_checks == ("dependent_on_unavailable_inputs",)
+    assert llm.review(undeclared).failed_checks == ("dependent_on_unavailable_inputs",)
 
 
 def test_the_critique_covers_both_verdicts() -> None:

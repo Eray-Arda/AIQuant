@@ -41,6 +41,7 @@ from aiquant.search.dsl.grammar import (
     WINDOWED_FIELDS,
     Expr,
     ExprKind,
+    parse_unit,
 )
 
 __all__ = [
@@ -56,6 +57,7 @@ __all__ = [
     "TypeContext",
     "TypeState",
     "UnitDimension",
+    "UnitInputs",
     "binary_result",
     "check_node",
     "classify_availability",
@@ -68,6 +70,7 @@ __all__ = [
     "resolve_alias",
     "specification_unit_code",
     "unit_dimension_of",
+    "unit_inputs",
     "validate_field_table",
 ]
 
@@ -614,6 +617,77 @@ def parameter_symbols(expr: Expr) -> tuple[str, ...]:
     found: list[str] = []
     _collect_symbols(expr, found)
     return tuple(found)
+
+
+# --------------------------------------------------------------------------- inputs read
+@dataclass(frozen=True, slots=True)
+class UnitInputs:
+    """What one compilation unit reads, split by the DSL's own name resolution (R20).
+
+    ``names`` is every referenced name (fields and symbols together), in source order,
+    deduplicated; ``fields`` is the subset the declared field table carries, and ``symbols`` the
+    subset outside it - by R20 those are **declared parameter symbols**, whose values come from the
+    caller's declaration (``Variant.declared_parameters``; [G p.27]: "Use at most two tunable
+    economic parameters in the pilot ... The funding cap has to be declared before evaluation"),
+    never from a table. A caller that checks "does this unit read an input I do not have" needs the
+    split: a field read is excused by the readable set, a symbol only by its own declaration.
+    """
+
+    names: tuple[str, ...]
+    fields: tuple[str, ...]
+    symbols: tuple[str, ...]
+
+
+def unit_inputs(source: str) -> UnitInputs:
+    """The inputs a compilation unit references, classified against the declared field table.
+
+    The **parse stage only**: this touches neither the typing rules, nor the limits, nor the
+    evaluator, so it never judges what an expression means - it reports what it *reads*. What is
+    read:
+
+    * a field reference (``close``, ``eligible``, ...), including a declared windowed field's
+      ``name(days=..)`` call form (``past_funding_sum``, ``volatility``; R13) - reported in
+      :attr:`UnitInputs.fields`;
+    * a name outside the field table - reported in :attr:`UnitInputs.symbols`: a declared parameter
+      symbol (R20), not a data read.
+
+    Nothing else is an input. A block key and its declared value (the strategy name, portfolio,
+    gross_limit, decision, execution) is a *declaration*, never a reference (CR7); a window
+    argument's keyword (``days``, ``n``, ``universe``) is a declaration too, while its value is
+    collected when it is itself a reference (``universe=eligible``); and an operator call's name
+    (``rank``, ``lag``, ``+``, ``AND``, ...) is the grammar's own vocabulary, not an input -
+    :func:`~aiquant.search.dsl.grammar.parse_unit` has already refused any call outside the frozen
+    operator set ([G p.27]).
+
+    Raises:
+        DslRefusalError: the unit does not parse; the parse-stage refusals of ``parse_unit``.
+    """
+    ordered: list[str] = []
+    symbols: list[str] = []
+    for _, expr in parse_unit(source).expressions:
+        _collect_unit_inputs(expr, ordered, symbols)
+    return UnitInputs(
+        names=tuple(ordered),
+        fields=tuple(name for name in ordered if name not in set(symbols)),
+        symbols=tuple(symbols),
+    )
+
+
+def _collect_unit_inputs(expr: Expr, ordered: list[str], symbols: list[str]) -> None:
+    """Collect one expression's input references (source order, deduplicated, field table split)."""
+    if expr.kind is ExprKind.REFERENCE:
+        if expr.name not in ordered:
+            ordered.append(expr.name)
+            if field_spec(expr.name) is None:
+                symbols.append(expr.name)
+        return
+    if expr.kind is ExprKind.CALL and expr.name in WINDOWED_FIELDS and expr.name not in ordered:
+        # a declared field carrying its own trailing window (R13): a field read, not a call
+        ordered.append(expr.name)
+    for child in expr.args:
+        _collect_unit_inputs(child, ordered, symbols)
+    for _, value in expr.kwargs:
+        _collect_unit_inputs(value, ordered, symbols)
 
 
 def _collect_symbols(expr: Expr, found: list[str]) -> None:

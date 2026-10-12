@@ -16,13 +16,16 @@ new campaign carrying its selection history", [G p.28]) becomes mechanical.
 
 **The unavailable-input check reads references, never raw text.** What a source *names* is
 extracted by the frozen C2 parser
-(:func:`aiquant.search.dsl.referenced_inputs`, the parse stage only: no typing, no limits, no
-evaluation). The seven [G p.27] block keys and their declared values (the strategy name,
-``portfolio``, ``gross_limit``, ``decision``, ``execution``) are declarations and are never
-references, and an operator name is the grammar's own vocabulary; so a strategy block that declares
-itself is checked on exactly the inputs its ``score``/``mask`` expressions read. A source the
-grammar cannot parse fails **closed**: the check cannot read its references, so it never certifies
-one (a source the critic cannot parse is one the compiler would refuse in any case).
+(:func:`aiquant.search.dsl.unit_inputs`, the parse stage only: no typing, no limits, no
+evaluation), which classifies every name against the declared field table. The seven [G p.27] block
+keys and their declared values (the strategy name, ``portfolio``, ``gross_limit``, ``decision``,
+``execution``) are declarations and are never references, and an operator name is the grammar's own
+vocabulary; so a strategy block that declares itself is checked on exactly the inputs its
+``score``/``mask`` expressions read. A **declared parameter symbol** (R20, e.g. [G p.27]'s ``cap``)
+is a declaration too: the check accepts it exactly when the proposal's variant carries it in
+``declared_parameters``, and refuses an undeclared name however it is spelled. A source the grammar
+cannot parse fails **closed**: the check cannot read its references, so it never certifies one (a
+source the critic cannot parse is one the compiler would refuse in any case).
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ from dataclasses import dataclass, field, replace
 from typing import Final
 
 from aiquant.campaigns.interfaces import CritiqueOutcome, Proposal, Variant
-from aiquant.search.dsl import DslRefusalError, referenced_inputs
+from aiquant.search.dsl import DslRefusalError, unit_inputs
 
 __all__ = [
     "AVAILABLE_TOKENS",
@@ -100,12 +103,18 @@ def mechanism_coherent(proposal: Proposal) -> tuple[bool, str]:
 def depends_on_unavailable_inputs(proposal: Proposal) -> tuple[bool, str]:
     """The unavailable-input check: every input the source references is one the pipeline has.
 
-    The references come from the frozen C2 **parse stage** (``referenced_inputs``), so the check
-    reads what the source *references* and never a token of its raw text; it never evaluates the
-    expression. A source the grammar refuses fails closed (see the module docstring).
+    The references come from the frozen C2 **parse stage** (``unit_inputs``), so the check reads
+    what the source *references* and never a token of its raw text; it never evaluates the
+    expression. A name the DSL classifies as a **declared parameter symbol** (R20: a name outside
+    the declared field table) is a *declaration*, not a data read - exactly like a block key - so
+    it is accepted when the proposal's variant declares it
+    (``Variant.declared_parameters``; [G p.27]: "Use at most two tunable economic parameters in the
+    pilot ... The funding cap has to be declared before evaluation") and refused when it does not.
+    An undeclared name is an unavailable input however it is spelled. A source the grammar refuses
+    fails closed (see the module docstring).
     """
     try:
-        references = referenced_inputs(proposal.variant.source)
+        references = unit_inputs(proposal.variant.source)
     except DslRefusalError as exc:
         refusal = exc.refusal
         return (
@@ -113,7 +122,13 @@ def depends_on_unavailable_inputs(proposal: Proposal) -> tuple[bool, str]:
             "the proposal names unavailable inputs: its source does not parse under the frozen DSL "
             f"({refusal.code} at the {refusal.refused_at} stage: {refusal.detail})",
         )
-    unknown = sorted(name for name in references if name not in AVAILABLE_TOKENS)
+    symbols = frozenset(references.symbols)
+    declared = {name for name, _ in proposal.variant.declared_parameters}
+    unknown = sorted(
+        name
+        for name in references.names
+        if name not in AVAILABLE_TOKENS and not (name in symbols and name in declared)
+    )
     if unknown:
         return (False, f"the proposal names unavailable inputs: {unknown}")
     return (True, "every named field and operator is declared")

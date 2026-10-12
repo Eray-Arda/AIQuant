@@ -22,7 +22,6 @@ from aiquant.search.dsl import (
     RefusalStage,
     parse_expression,
     parse_unit,
-    referenced_inputs,
     tokenize,
 )
 
@@ -227,51 +226,3 @@ def test_expression_keyword_helpers() -> None:
     assert expr.keyword("universe") is not None
     windowed = parse_expression("past_funding_sum(days=7)")
     assert windowed.keyword_names() == ("days",)
-
-
-def test_referenced_inputs_are_the_names_the_unit_reads() -> None:
-    """The extractor reports field reads (windowed call form included) and parameter symbols."""
-    assert referenced_inputs("score: rank(momentum(close, days=30))") == ("close",)
-    assert referenced_inputs("mask: eligible AND past_funding_sum(days=7) < cap") == (
-        "eligible",
-        "past_funding_sum",
-        "cap",
-    )
-    # a bare fragment has no block binding; the window argument's keyword is a declaration
-    assert referenced_inputs("lag(volatility(days=3), 1)") == ("volatility",)
-    # ``universe=eligible`` names a field: its *value* is a reference, the keyword is not
-    assert referenced_inputs("score: rank(close, universe=eligible)") == ("close", "eligible")
-
-
-_BLOCK_INPUTS_EXAMPLE = (
-    "strategy: trend_v1\n"
-    "score: rank(momentum(close, days=1d))\n"
-    "mask: eligible\n"
-    "portfolio: top_bottom_quintile\n"
-    "gross_limit: 0.98\n"
-    "decision: daily_00_UTC\n"
-    "execution: next_hour_with_delay_costs\n"
-)
-
-
-def test_referenced_inputs_exclude_declarations_and_operators() -> None:
-    """No block key, no declared block value and no operator name is an input reference.
-
-    The seven-key block of [G p.27] declares itself; only its ``score``/``mask`` expressions read
-    inputs, and the operators of those expressions belong to the grammar.
-    """
-    assert referenced_inputs(_BLOCK_INPUTS_EXAMPLE) == ("close", "eligible")
-    two_reads = "strategy: s\nscore: rank(momentum(close, days=2)) + lag(ret_1d, 1)"
-    assert referenced_inputs(two_reads) == ("close", "ret_1d")
-    # an operator name used as a *bare* reference is a declared parameter symbol (R20), nothing else
-    assert referenced_inputs("score: rank(close) AND sign") == ("close", "sign")
-
-
-def test_referenced_inputs_are_ordered_deduplicated_and_refuse_unparsable_units() -> None:
-    """Source order, first occurrence kept, and the parse-stage refusal is propagated."""
-    assert referenced_inputs("score: clip(close, ret_1d, close)") == ("close", "ret_1d")
-    assert refusal_of("score: rank(text_sentiment(close))").refusal.code is (
-        RefusalCode.UNRESTRICTED_CODE_EXECUTION
-    )
-    with pytest.raises(DslRefusalError):
-        referenced_inputs("score: read_csv('/etc/passwd')")
