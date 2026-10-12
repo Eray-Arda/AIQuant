@@ -442,7 +442,18 @@ def xsmom_account(
             )
         )
         equity = equity_end
-        weights = targets
+        # class 10: a held position whose instrument the venue TERMINATED was closed at its last
+        # observed close (the mark above realizes it with a zero return) and leaves the book: the
+        # next day's carried book excludes it, so no exposure, drift or funding is carried on an
+        # instrument that no longer trades
+        closed = terminated_names(inputs, weights, marked)
+        weights = (
+            targets
+            if not closed
+            else MappingProxyType(
+                {name: value for name, value in targets.items() if name not in closed}
+            )
+        )
     scenarios = {
         f"x{multiplier}": scenario_returns(inputs, decisions, starting, multiplier=multiplier)
         for multiplier in ledger.cost_scenario_multipliers
@@ -519,6 +530,26 @@ def day_return(inputs: BaselineInputs, instrument_id: str, day: date) -> Fractio
     current, _ = trend_module.held_mark(inputs, instrument_id, day)
     previous, _ = trend_module.held_mark(inputs, instrument_id, day - timedelta(days=1))
     return current / previous - 1
+
+
+def terminated_names(
+    inputs: BaselineInputs, weights: Mapping[str, Fraction], day: date
+) -> frozenset[str]:
+    """The held names whose instrument the venue TERMINATED on or before ``day`` (class 10).
+
+    The archive of a terminated instrument ends (its last archived period is strictly before the
+    day), so the held position is closed at its last observed close and must leave the book: the
+    marks already realize the close (the class-9/10 hold gives a zero return on that day), and this
+    set is what the account drops from the book it carries forward.
+    """
+    closed: set[str] = set()
+    for instrument_id, weight in weights.items():
+        if weight == 0:
+            continue
+        _, provenance = trend_module.held_mark(inputs, instrument_id, day)
+        if provenance.startswith("terminated("):
+            closed.add(instrument_id)
+    return frozenset(closed)
 
 
 def funding_of_interval(
@@ -617,7 +648,15 @@ def scenario_returns(
         equity_end = equity + gross_pnl - funding - cost
         out.append((equity_end - equity) / starting)
         equity = equity_end
-        weights = targets
+        # class 10, the same closure as the primary series: a terminated held name leaves the book
+        closed = terminated_names(inputs, weights, marked)
+        weights = (
+            targets
+            if not closed
+            else MappingProxyType(
+                {name: value for name, value in targets.items() if name not in closed}
+            )
+        )
     return tuple(out)
 
 

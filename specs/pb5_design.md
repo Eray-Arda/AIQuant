@@ -298,6 +298,11 @@ and `reports/pb5/baseline_freeze.json`; per-day per-instrument detail goes to th
   with the manifest guard and the frozen-spec refusal; prints one SHA-256 for the report.
 * **`--freeze`**: additionally writes `reports/pb5/baseline_freeze.json` ([G p.16]: saved before any
   agent search).
+* **Span boundary and provenance sidecar (classes 11-12)**: the real path trims the log's days to
+  the archive-provable span and records the boundary in the header's `decision_span` note (absent
+  when nothing is excluded, so the fixture bytes never move), and every real run publishes
+  `data/reports/pb5/mark_provenance.jsonl.gz` (gitignored) - the per-record held-position marks of
+  classes 8-10. A `--fixture` run writes no sidecar and adds no header key.
 * Exit 0 only if the manifest is intact, the spec is frozen, and two computations of the same inputs
   agree.
 
@@ -455,6 +460,52 @@ and `reports/pb5/baseline_freeze.json`; per-day per-instrument detail goes to th
     decision's `eligible_ids` lists it with a complete window; the production ranking includes it
     (value 0, rank 13/14, never in a leg), so the fixture's order is asserted as a subsequence and
     the lone extra name is pinned.
+
+### 9.1 Controller decisions after the real-run probes (classes 8-12)
+
+12. **Class 8 — a held position on an incomplete day.** An incomplete day that traded at least one
+    hour is valued at that day's own last traded close, with the provenance recorded
+    (`incomplete_day_last_close(hours=..,reason=..)`); the incomplete bar stays unusable for
+    signals, fills, eligibility and the benchmark composition, the next complete day reverts, and a
+    day with no traded close at all refuses. Implemented in `trend.held_mark`, routed to every
+    valuation of an already-held position (`trend_account`, `scenario_returns`,
+    `carry_into_fill`, the driver's standing/exit marks).
+13. **Class 9 — a row-less venue no-trade day.** The mark is UNCHANGED and the day's P&L
+    contribution is exactly zero, with the provenance `venue_no_trade_day(prior_mark=<day>)`
+    recorded. One hard disambiguation, never blurred: a missing month the manifest carries no
+    entry for that lies INSIDE the symbol's traded span is an acquisition hole and refuses loudly;
+    the day must be inside the archived month's coverage for the held reading to apply. The
+    xsmom held book routes its day returns through the same marks (`xsmom.day_return`), so the
+    rule cannot differ between books.
+14. **Class 10 — a held position in a TERMINATED instrument.** The venue ended the instrument (its
+    klines archive stops: the day's month is strictly after the symbol's last archived period -
+    LENDUSDT's tape ends 2020-11-10T08:59:59Z and 136 symbols end before 2026-09, the pattern the
+    other 135 corroborate). The held position is **closed at its last observed close**, the P&L
+    realized and recorded with the provenance `terminated(<last usable day>)`, and the instrument
+    is gone from the book afterwards (its membership is permanently ineligible in the PB2 log, so
+    the signal side needs nothing). This is the D52/D55 equity-side terminal convention's
+    last-valid-close reading; **cost treatment: none** - the PB5 cost model charges executed
+    orders at the PD20 fill ([G p.18]'s actual traded notional), and a venue that stopped trading
+    produces no fill, spread or participation to charge, so a termination is not an execution.
+    A day missing INSIDE the traded span is still an acquisition hole (class 9). Implemented in
+    `trend.held_mark` + the trend driver's carried-book closure and `xsmom.terminated_names` + the
+    xsmom account's carried-book closure.
+15. **Class 11 — the provable decision span.** The effective span ends at the last decision day
+    whose full cycle (the signal window and the next-hour PD20 fill) is archive-provable, read from
+    the loaded bars themselves (`baselines_cli._served_days`). The trailing day(s) the archive
+    cannot serve are EXCLUDED and recorded in the report header's `decision_span` note (first/last
+    served day, the excluded days, the reason); the same rule trims a leading day should a log
+    ever begin before the archive does (the warm-up start already covers a leading deficit). A run
+    that excludes nothing adds NO header key, so the frozen fixture bytes cannot move. The full
+    PB2 log's last day (2026-10-01) is one day past the klines archive (last period 2026-09) and is
+    excluded this way; the trailing exclusion is a span definition, never a valuation of a day the
+    archive cannot serve.
+16. **Class 12 — provenance publication is a SIDECAR.** No artifact gains a provenance key: a
+    real run writes `data/reports/pb5/mark_provenance.jsonl.gz` (gitignored; one row per record
+    with a non-default held-position mark: `{baseline, day, mark_provenance}`, deterministic
+    gzip), enabled by default (`--publish-provenance`, `--provenance-out`) and **never** written by
+    a `--fixture` run, so the pinned report and detail bytes stay law while a frozen run still
+    carries its stale-mark audit trail. The sidecar's own digest and row count are printed.
 
 ## 10. Plan conformance — [G p.15]/[G p.16] provisions and where each is satisfied
 

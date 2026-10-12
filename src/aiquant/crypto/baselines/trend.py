@@ -1058,18 +1058,39 @@ def held_mark(inputs: BaselineInputs, instrument_id: str, day: date) -> tuple[Fr
     publish it (``incomplete_day_last_close`` with the hour count), and a bar with no traded close
     at all still refuses: there is nothing real to observe.
 
+    A day the archive cannot serve resolves through the class-9/class-10 disambiguation:
+    ``venue_no_trade_day(prior_mark=<day>)`` - the archived month has no rows for the day, the
+    venue produced no new information, so the truthful value change is zero; or
+    ``terminated(<last day>)`` - the day's month is strictly after the symbol's last archived
+    period, the venue ENDED the instrument, and the position is closed at that last observed close
+    (the caller realizes it; D52/D55's last-valid-close convention). An acquisition hole - a
+    missing month inside the traded span, or no declared coverage at all - refuses.
+
     Raises:
-        InputError: the bar is absent, carries no positive close, or has no hourly slots at all.
+        InputError: the bar is absent under the disambiguation above (an acquisition hole), carries
+            no positive close, has no hourly slots at all, or a held day has no prior observation.
     """
     bar = inputs.daily_bar(instrument_id, day)
     if bar is None:
-        # class 9, one hard disambiguation: a month the manifest carries no entry for is an
-        # ACQUISITION hole and refuses loudly (a data problem is never masked); a day the archived
-        # month simply has no rows for is a venue NO-TRADE day - the venue produced no new
-        # information, so the truthful value change is zero and the position keeps its prior mark,
-        # recorded. Nothing is invented: the prior mark is the last observed price.
+        # class 9/10, one hard disambiguation: the class-9 decision keeps a venue NO-TRADE day
+        # (the archived month simply has no rows) at its prior mark, and the class-10 decision
+        # closes a TERMINATED instrument (the archive ENDS - the day's month is strictly after the
+        # symbol's last archived period, a venue fact: the venue stopped publishing the instrument)
+        # at its last observed close; a hole INSIDE the traded span, or a world that declares no
+        # coverage at all, is an ACQUISITION hole and refuses loudly (a data problem is never
+        # masked). Nothing is invented in either held case: the prior mark is the last observed
+        # price, and the terminal close is that same observation.
         covered = inputs.archive_periods.get(instrument_id)
-        if not covered or (day.year, day.month) not in covered:
+        if not covered:
+            raise InputError(
+                f"{instrument_id} {day.isoformat()}: the archive manifest carries no entry for "
+                f"{day.year:04d}-{day.month:02d}, so the missing day is an acquisition hole - the "
+                "held position is not marked from an unarchived month (never an invented price)"
+            )
+        if (day.year, day.month) > max(covered):
+            last_day, last_close = _prior_mark(inputs, instrument_id, day)
+            return last_close, f"terminated({last_day.isoformat()})"
+        if (day.year, day.month) not in covered:
             raise InputError(
                 f"{instrument_id} {day.isoformat()}: the archive manifest carries no entry for "
                 f"{day.year:04d}-{day.month:02d}, so the missing day is an acquisition hole - the "

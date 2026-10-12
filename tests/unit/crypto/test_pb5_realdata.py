@@ -716,3 +716,125 @@ def test_medians_reach_the_driver_and_a_missing_day_refuses(tmp_path: Path) -> N
     assert daily_module._medians_for_day(medians, unanswered) == {}
     # a world without a volume series (the fixture path) resolves to None: no cap is applied
     assert daily_module._medians_for_day(None, days[0]) is None
+
+
+def test_the_decision_span_excludes_days_the_archive_cannot_serve() -> None:
+    """Class 11: the effective span keeps only days whose full cycle the archive can serve.
+
+    The boundary is read from the loaded bars themselves: a trailing decision day past the
+    archive's last bar is excluded (its whole day is an acquisition hole) and recorded in the
+    header; the same rule trims a leading day a log might carry before the archive starts. A run
+    with nothing to exclude adds NO header key at all - that is what keeps the fixture's bytes
+    frozen.
+    """
+    from tests.unit.crypto.pb5_world import tiny_world
+
+    from aiquant.crypto.baselines_cli import _header, _served_days
+
+    spec = load_crypto_spec(SPEC_PATH)
+    parameters = BaselineParameters.from_spec(spec, spec_path=SPEC_PATH)
+    world = tiny_world(parameters, days=40, symbols=("AAAUSDT", "BBBUSDT"))
+    log_days = (
+        date(2025, 12, 31),
+        *sorted(world.eligibility),
+        date(2026, 2, 10),
+        date(2026, 2, 11),
+    )
+    served, leading, trailing = _served_days(world, log_days)
+    assert served == tuple(sorted(world.eligibility))
+    assert leading == (date(2025, 12, 31),)
+    assert trailing == (date(2026, 2, 10), date(2026, 2, 11))
+    # a world the archive serves end to end excludes nothing
+    clean, no_leading, no_trailing = _served_days(world, sorted(world.eligibility))
+    assert clean == tuple(sorted(world.eligibility))
+    assert not no_leading
+    assert not no_trailing
+    # the header carries the note only when a day was actually excluded
+    plain = _header(spec, SPEC_PATH, world, sorted(world.eligibility))
+    assert "decision_span" not in plain
+    noted = _header(
+        spec,
+        SPEC_PATH,
+        world,
+        served,
+        span_note={
+            "first_served_decision_day": served[0].isoformat(),
+            "last_served_decision_day": served[-1].isoformat(),
+            "excluded_leading_days": [day.isoformat() for day in leading],
+            "excluded_trailing_days": [day.isoformat() for day in trailing],
+            "reason": "the klines archive ends before the trailing day(s)",
+        },
+    )
+    assert noted["decision_span"]["last_served_decision_day"] == "2026-02-09"
+    assert noted["decision_span"]["excluded_trailing_days"] == ["2026-02-10", "2026-02-11"]
+    assert "archive" in noted["decision_span"]["reason"]
+
+
+def test_the_mark_provenance_sidecar_is_deterministic_and_fixture_free(
+    tmp_path: Path,
+) -> None:
+    """Class 12: the provenance audit trail is a gitignored SIDECAR, never a frozen artifact key.
+
+    One row per record with a non-default held-position mark; the same payload written twice is
+    byte-identical (deterministic gzip); a fixture run never writes it, so the pinned report and
+    detail bytes cannot move.
+    """
+    from types import SimpleNamespace
+
+    from aiquant.crypto.baselines_cli import (
+        MarkProvenanceRecord,
+        _records_provenance,
+        _write_provenance,
+    )
+    from aiquant.crypto.baselines_cli import main as cli_main
+
+    records = (
+        SimpleNamespace(day=date(2026, 2, 3), mark_provenance={}),
+        SimpleNamespace(
+            day=date(2026, 2, 4),
+            mark_provenance={"binance_usdm:AAAUSDT": "venue_no_trade_day(prior_mark=2026-02-03)"},
+        ),
+        SimpleNamespace(
+            day=date(2026, 2, 5),
+            mark_provenance={"binance_usdm:AAAUSDT": "terminated(2026-02-04)"},
+        ),
+    )
+    rows = _records_provenance("trend", records)
+    assert [row.day for row in rows] == [date(2026, 2, 4), date(2026, 2, 5)]
+    first = tmp_path / "first.jsonl.gz"
+    second = tmp_path / "second.jsonl.gz"
+    digest, count = _write_provenance(rows, first)
+    again, same_count = _write_provenance(rows, second)
+    assert (digest, count) == (again, same_count) == (again, 2)
+    assert first.read_bytes() == second.read_bytes()
+    with gzip.open(first, "rt", encoding="utf-8") as handle:
+        lines = [json.loads(line) for line in handle]
+    assert lines[0] == {
+        "baseline": "trend",
+        "day": "2026-02-04",
+        "mark_provenance": {"binance_usdm:AAAUSDT": "venue_no_trade_day(prior_mark=2026-02-03)"},
+    }
+    assert lines[1]["mark_provenance"]["binance_usdm:AAAUSDT"] == "terminated(2026-02-04)"
+    assert isinstance(rows[0], MarkProvenanceRecord)
+    # the fixture CLI never writes the sidecar, even when the flag is passed explicitly
+    sidecar = tmp_path / "prov.jsonl.gz"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("sys.argv", ["baselines"])
+        code = cli_main(
+            [
+                "--fixture",
+                "pb5",
+                "--publish-provenance",
+                "--provenance-out",
+                str(sidecar),
+                "--out-dir",
+                str(tmp_path / "out"),
+                "--detail-dir",
+                str(tmp_path / "detail"),
+                "--freeze-out",
+                str(tmp_path / "freeze.json"),
+            ]
+        )
+    assert code == 0
+    assert not sidecar.exists()
+    assert not (tmp_path / "detail" / "mark_provenance.jsonl.gz").exists()

@@ -980,7 +980,7 @@ def test_venue_no_trade_day_holds_the_prior_mark(parameters: BaselineParameters)
     """
     from dataclasses import replace as dataclass_replace
 
-    world = tiny_world(parameters, days=100, signed=("AAAUSDT", "BBBUSDT", "CCCUSDT"))
+    world = tiny_world(parameters, days=140, signed=("AAAUSDT", "BBBUSDT", "CCCUSDT"))
     days = daily_module.consecutive_days(_warm_trend_days(world))
     quiet = days[2]
     instrument_id = "binance_usdm:AAAUSDT"
@@ -1060,6 +1060,130 @@ def test_venue_no_trade_day_holds_the_prior_mark(parameters: BaselineParameters)
         )
 
 
+def test_a_terminated_instrument_closes_at_its_last_observed_mark(
+    parameters: BaselineParameters,
+) -> None:
+    """Class 10: the venue ENDED the instrument - the held position closes at its last mark.
+
+    A month strictly after the symbol's last archived period is a venue FACT (the archive ends),
+    never an acquisition hole (a hole inside the traded span). The held position is realized at
+    the last observed close - the D52/D55 last-valid-close convention - with no cost (the venue no
+    longer trades, so there is no executed order to charge; [G p.18]'s actual traded notional is
+    zero by construction) and is gone from the book afterwards.
+    """
+    world = tiny_world(parameters, days=140, signed=("AAAUSDT", "BBBUSDT", "CCCUSDT"))
+    days = daily_module.consecutive_days(_warm_trend_days(world))
+    instrument_id = "binance_usdm:AAAUSDT"
+    ended = next(day for day in days if day.month == 5)
+    bars = world.daily_bars[instrument_id]
+    observed = tuple(bar for bar in bars if bar.day_utc < ended)
+    last_day = observed[-1].day_utc
+    hours = tuple(
+        bar for bar in world.hourly_bars[instrument_id] if bar.open_time_utc.date() < ended
+    )
+    funding = dict(world.funding)
+    # a terminated venue has no further settlements: the funding tape ends with the instrument
+    funding[instrument_id] = tuple(
+        row for row in funding[instrument_id] if row.calc_time_utc.date() < ended
+    )
+    covered = replace(
+        world,
+        daily_bars=MappingProxyType({**dict(world.daily_bars), instrument_id: observed}),
+        hourly_bars=MappingProxyType({**dict(world.hourly_bars), instrument_id: hours}),
+        funding=MappingProxyType(funding),
+        archive_periods=MappingProxyType(
+            {instrument_id: frozenset((bar.day_utc.year, bar.day_utc.month) for bar in observed)}
+        ),
+    )
+    assert trend_module.held_mark(covered, instrument_id, ended) == (
+        observed[-1].close_usd,
+        f"terminated({last_day.isoformat()})",
+    )
+    index = days.index(ended)
+    records = daily_module.run_trend(covered, days[: index + 2])
+    closing = records[index]
+    # the position was held into the terminating day: it is closed at the last observed close
+    assert closing.terminations == ((instrument_id, last_day.isoformat()),)
+    assert closing.mark_provenance == {instrument_id: f"terminated({last_day.isoformat()})"}
+    assert closing.contributions.get(instrument_id, Fraction(0)) == 0
+    assert "no cost" in closing.note
+    # ... and it is GONE from the book afterwards: no contribution, no mark, no carry
+    after = records[index + 1]
+    assert after.terminations == ()
+    assert after.mark_provenance == {}
+    assert instrument_id not in after.contributions
+    # the same missing day inside the traded span is an ACQUISITION hole and refuses (the
+    # disambiguation: the archive ENDS after the last period, a hole sits inside it)
+    inside = replace(
+        covered,
+        archive_periods=MappingProxyType(
+            {
+                instrument_id: frozenset(
+                    (year, month)
+                    for year, month in ((bar.day_utc.year, bar.day_utc.month) for bar in observed)
+                    if (year, month) != (ended.year, ended.month)
+                )
+                | {(ended.year + 1, ended.month)}
+            }
+        ),
+    )
+    with pytest.raises(InputError, match="acquisition hole"):
+        trend_module.held_mark(inside, instrument_id, ended)
+
+
+def test_xsmom_closes_a_terminated_held_name(parameters: BaselineParameters) -> None:
+    """Class 10, xsmom path: the terminated held name is closed and leaves the book."""
+    symbols = tuple(f"X{index:02d}USDT" for index in range(23))
+    world = tiny_world(parameters, days=80, signed=("AAAUSDT", "BBBUSDT", *symbols))
+    days = sorted(world.eligibility)
+    instrument_id = "binance_usdm:AAAUSDT"
+    bars = world.daily_bars[instrument_id]
+    ended = next(bar.day_utc for bar in bars if bar.day_utc.month == 3)
+    observed = tuple(bar for bar in bars if bar.day_utc < ended)
+    last_day = observed[-1].day_utc
+    hours = tuple(
+        bar for bar in world.hourly_bars[instrument_id] if bar.open_time_utc.date() < ended
+    )
+    funding = dict(world.funding)
+    funding[instrument_id] = tuple(
+        row for row in funding[instrument_id] if row.calc_time_utc.date() < ended
+    )
+    covered = replace(
+        world,
+        daily_bars=MappingProxyType({**dict(world.daily_bars), instrument_id: observed}),
+        hourly_bars=MappingProxyType({**dict(world.hourly_bars), instrument_id: hours}),
+        funding=MappingProxyType(funding),
+        archive_periods=MappingProxyType(
+            {instrument_id: frozenset((bar.day_utc.year, bar.day_utc.month) for bar in observed)}
+        ),
+    )
+    decisions = [xsmom_module.xsmom_decision(covered, day) for day in days]
+    account = xsmom_module.xsmom_account(covered, decisions)
+    # the xsmom marks the PREVIOUS decision's day, so the first decision whose marked day falls
+    # past the archive's end is the one that closes the position
+    index = next(
+        position
+        for position, day in enumerate(days)
+        if (day - timedelta(days=1)).month > last_day.month
+    )
+    marked = days[index] - timedelta(days=1)
+    assert instrument_id in account.days[index].pretrade_weights
+    # the mark is the last observed close, the day's return is exactly zero, and the name is gone
+    # from the book carried past the terminating day
+    _, provenance = trend_module.held_mark(covered, instrument_id, marked)
+    assert provenance == f"terminated({last_day.isoformat()})"
+    assert xsmom_module.day_return(covered, instrument_id, marked) == 0
+    assert xsmom_module.terminated_names(
+        covered, account.days[index].pretrade_weights, marked
+    ) == frozenset({instrument_id})
+    assert instrument_id not in account.days[index + 1].pretrade_weights
+    records = daily_module.run_xsmom(covered, days[: index + 1])
+    closing = records[index]
+    assert closing.terminations == ((instrument_id, last_day.isoformat()),)
+    assert closing.mark_provenance == {instrument_id: f"terminated({last_day.isoformat()})"}
+    assert closing.contributions[instrument_id] == 0
+
+
 def test_xsmom_held_book_marks_a_venue_no_trade_day_unchanged(
     parameters: BaselineParameters,
 ) -> None:
@@ -1072,7 +1196,7 @@ def test_xsmom_held_book_marks_a_venue_no_trade_day_unchanged(
     and a day with no prior observation still refuse.
     """
     symbols = tuple(f"X{index:02d}USDT" for index in range(23))
-    world = tiny_world(parameters, days=40, signed=("AAAUSDT", "BBBUSDT", *symbols))
+    world = tiny_world(parameters, days=80, signed=("AAAUSDT", "BBBUSDT", *symbols))
     days = sorted(world.eligibility)
     decisions = [xsmom_module.xsmom_decision(world, day) for day in days]
     account = xsmom_module.xsmom_account(world, decisions)
