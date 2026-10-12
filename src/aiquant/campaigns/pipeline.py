@@ -1,0 +1,633 @@
+"""The campaign pipeline: admission → dedup → compile → evaluate → screen → freeze → primary test.
+
+Design: ``specs/c6_design.md`` sections 5 and 6. Authority: ``docs/search_protocol.md`` §(e)'s
+frozen decision-function stage table, [G p.22, 24, 25] (one code path) and PD49 (the promotion
+event).
+
+**The one-code-path contract.** This module implements stages 0-7 and takes the proposals as an
+argument; it imports **no proposer and no critic** (the AST test in
+``tests/unit/campaigns/test_c6_runner.py`` asserts the import set). Phase 1 runs the identical
+function with the LLM proposer behind the same protocol - the proposer is the only swappable
+component [G p.28].
+
+Every draw takes an explicit seed (the bootstrap plan's), a duplicate reuses its cached evaluation
+and consumes no new unique evaluation ([G p.26]), a candidate that failed before a return vector
+carries none while still counting as an attempt ([G p.26]), and C1's budget authority refuses beyond
+the ceiling ([G p.28]).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from fractions import Fraction
+from typing import Any, Final, Protocol
+
+from aiquant.campaigns.errors import CampaignError, CampaignRefusal
+from aiquant.campaigns.interfaces import Proposal
+from aiquant.campaigns.record import StageCounts
+from aiquant.campaigns.screen import (
+    CostOutcome,
+    FeasibilityOutcome,
+    NeighborhoodOutcome,
+    cost_screen,
+    feasibility_screen,
+    neighborhood_screen,
+    neighborhood_slots,
+)
+from aiquant.crypto.ledger.costs import CostModel
+from aiquant.holdout.seal import AccessContext
+from aiquant.search.dsl import CompiledProgram, DslError, DslLimits, compile_source
+from aiquant.search.eval import (
+    EvaluationOutcome,
+    EvaluationRequest,
+    FeatureCache,
+    FrozenPortfolioSpec,
+    evaluate_trial,
+    evaluation_cost_model,
+)
+from aiquant.search.eval.errors import EvaluationError
+from aiquant.search.eval.world import WorldTables
+from aiquant.search.stats.bootstrap import SeededPlan
+from aiquant.search.stats.primary import PrimaryTestReport, primary_test
+from aiquant.search.stats.spec import C4Parameters
+
+__all__ = [
+    "DECISION_REJECTED",
+    "SHORTLIST_CAP_HELD",
+    "BudgetAuthority",
+    "CampaignExecution",
+    "CampaignRequest",
+    "CandidateOutcome",
+    "execute_campaign",
+]
+
+#: The reason the shortlist cap records for a family it held ([G p.28]; the protocol's own label).
+SHORTLIST_CAP_HELD: Final = "shortlist_cap_held"
+
+#: The Holm step's own decision text for a rejected hypothesis (C4's ``holm_correction``).
+DECISION_REJECTED: Final = "rejected"
+
+#: The fields the C3 evaluator's decision panel carries (``build_decision_panel``'s own three
+#: columns: close, eligible, quote_volume, over the M2 tables). A compiled program declaring any
+#: other field is rejected at the feasibility screen with ``reliance_on_an_unavailable_input``
+#: before it is evaluated ([G p.29]; the reading is recorded in ``specs/c6_design.md`` §6).
+READABLE_FIELDS: Final = frozenset({"close", "eligible", "quote_volume"})
+
+
+class BudgetAuthority(Protocol):
+    """The evaluation budget the scheduler consults ([G p.28]).
+
+    C1's ledger (through :class:`aiquant.campaigns.budget.RegistryBudget`) and the pure counter
+    (:class:`aiquant.campaigns.budget.InMemoryBudget`) both satisfy it: ``authorize`` either
+    returns, or raises ``CampaignError(BUDGET_CEILING_REACHED)``.
+    """
+
+    def authorize(self, canonical_hash: str, *, code_commit: str) -> None:
+        """Authorize one evaluation, or refuse by raising (a duplicate adds nothing)."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignRequest:
+    """Everything one campaign is a pure function of.
+
+    The proposer is **not** here: the caller (``runner.run_campaign``) proposes, which is what makes
+    the proposer the only swappable component of the pipeline.
+    """
+
+    campaign_id: str
+    code_commit: str
+    seed: int
+    proposals: tuple[Proposal, ...]
+    world: WorldTables
+    decision_days: tuple[str, ...]
+    return_days: tuple[str, ...]
+    baseline_returns: tuple[Fraction, ...]
+    context: AccessContext
+    limits: DslLimits
+    portfolio: FrozenPortfolioSpec
+    parameters: C4Parameters
+    bootstrap_seed: int
+    bootstrap_repetitions: int
+    block_length_days: int
+    unique_evaluations_max: int
+    neighborhood_max_slots: int
+    neighborhood_max_evaluations: int
+    shortlist_cap: int
+    baseline_note: str = ""
+    cache: FeatureCache | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CandidateOutcome:
+    """One candidate's whole path through the campaign (the raw material of the counts)."""
+
+    attempt_id: str
+    canonical_hash: str | None
+    compiled: bool
+    refused_code: str | None
+    evaluation: EvaluationOutcome | None
+    net_mean_1x: Fraction | None
+    net_mean_2x: Fraction | None
+    net_mean_3x: Fraction | None
+    feasibility: FeasibilityOutcome | None
+    cost: CostOutcome | None
+    neighborhood: NeighborhoodOutcome | None
+    adjusted_p: Fraction | None
+    frozen_for_validation: bool
+    duplicate_of: str | None = None
+    family: str = ""
+
+    def with_values(self, **changes: Any) -> CandidateOutcome:
+        """A copy of this outcome with the named fields replaced (the dataclass is frozen)."""
+        values: dict[str, Any] = {
+            "attempt_id": self.attempt_id,
+            "canonical_hash": self.canonical_hash,
+            "compiled": self.compiled,
+            "refused_code": self.refused_code,
+            "evaluation": self.evaluation,
+            "net_mean_1x": self.net_mean_1x,
+            "net_mean_2x": self.net_mean_2x,
+            "net_mean_3x": self.net_mean_3x,
+            "feasibility": self.feasibility,
+            "cost": self.cost,
+            "neighborhood": self.neighborhood,
+            "adjusted_p": self.adjusted_p,
+            "frozen_for_validation": self.frozen_for_validation,
+            "duplicate_of": self.duplicate_of,
+            "family": self.family,
+        }
+        values.update(changes)
+        return CandidateOutcome(**values)
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignExecution:
+    """One campaign's result: its candidates, its counts and its primary-test report."""
+
+    campaign_id: str
+    candidates: tuple[CandidateOutcome, ...]
+    counts: StageCounts
+    primary: PrimaryTestReport | None
+    frozen_candidates: tuple[str, ...]
+    frozen_families: tuple[str, ...]
+    held_families: tuple[str, ...]
+    notes: tuple[str, ...] = field(default_factory=tuple)
+
+    @property
+    def unique_evaluations_used(self) -> int:
+        """The campaign's distinct evaluated specifications, neighborhood included (R4)."""
+        return self.counts.unique_evaluations_used
+
+
+def _check_alignment(request: CampaignRequest) -> None:
+    """The primary test's inputs must be aligned (no silent truncation, no zero-fill)."""
+    if len(request.baseline_returns) != len(request.return_days):
+        raise CampaignError(
+            f"the baseline series has {len(request.baseline_returns)} rows for "
+            f"{len(request.return_days)} return days",
+            CampaignRefusal.BASELINE_MISSING,
+        )
+    if len(request.decision_days) != len(request.return_days):
+        raise CampaignError(
+            f"{len(request.decision_days)} decisions but {len(request.return_days)} return days",
+            CampaignRefusal.BASELINE_MISSING,
+        )
+
+
+def _history_days(world: WorldTables, decision_days: Sequence[str]) -> int:
+    """The daily-bar history the world holds strictly before its first decision."""
+    if not decision_days:
+        return 0
+    first = min(decision_days)
+    return sum(1 for day_iso in world.day_dates.values() if day_iso < first)
+
+
+def _evaluate(
+    request: CampaignRequest,
+    program: CompiledProgram,
+    *,
+    multiplier: int,
+    cost_model: CostModel,
+) -> EvaluationOutcome:
+    """One evaluation through the C3 entry point (the only accepted compiled form)."""
+    return evaluate_trial(
+        EvaluationRequest(
+            program=program,
+            portfolio=request.portfolio,
+            world=request.world,
+            decision_days=request.decision_days,
+            cost_model=cost_model,
+            return_days=request.return_days,
+            cost_multiplier=multiplier,
+            cache=request.cache,
+            materialize_packet_at="screened",
+        )
+    )
+
+
+@dataclass(slots=True)
+class _Ledger:
+    """The campaign's running counts (the pipeline's own bookkeeping, not the budget's)."""
+
+    programs: dict[str, CompiledProgram]
+    proposals: dict[str, Proposal]
+    evaluated: dict[str, EvaluationOutcome]
+    unique_hashes: list[str]
+    proposal_distinct: list[str]
+    duplicates: int = 0
+    failed_proposals: int = 0
+    failed_neighborhood: int = 0
+    pre_rejected: int = 0
+    failure_reasons: list[str] = field(default_factory=list)
+    neighborhood_evaluations: int = 0
+    neighborhood_slots: int = 0
+    neighborhood_rejected: int = 0
+
+
+def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> CampaignExecution:
+    """Run one campaign's stages 0-7 over the declared proposals.
+
+    Raises:
+        CampaignError: a boundary refusal; a proposal that does not compile is **recorded** with its
+            refusal code rather than raised, and the budget ceiling raises
+            ``BUDGET_CEILING_REACHED`` ([G p.28]).
+    """
+    _check_alignment(request)
+    cost_model = evaluation_cost_model()
+    ledger = _Ledger(
+        programs={},
+        proposals={},
+        evaluated={},
+        unique_hashes=[],
+        proposal_distinct=[],
+    )
+    feasibility_rejected = 0
+    cost_rejected = 0
+    outcomes: list[CandidateOutcome] = []
+    history = _history_days(request.world, request.decision_days)
+
+    for proposal in request.proposals:
+        try:
+            program = compile_source(proposal.variant.source, limits=request.limits)
+        except DslError as exc:
+            outcomes.append(
+                CandidateOutcome(
+                    attempt_id=proposal.attempt_id,
+                    canonical_hash=None,
+                    compiled=False,
+                    refused_code=type(exc).__name__,
+                    evaluation=None,
+                    net_mean_1x=None,
+                    net_mean_2x=None,
+                    net_mean_3x=None,
+                    feasibility=None,
+                    cost=None,
+                    neighborhood=None,
+                    adjusted_p=None,
+                    frozen_for_validation=False,
+                    family=proposal.family,
+                )
+            )
+            continue
+        digest = program.canonical_hash
+        ledger.programs[digest] = program
+        ledger.proposals[digest] = proposal
+        if digest in ledger.evaluated:
+            ledger.duplicates += 1
+            reused = ledger.evaluated[digest]
+            outcomes.append(
+                CandidateOutcome(
+                    attempt_id=proposal.attempt_id,
+                    canonical_hash=digest,
+                    compiled=True,
+                    refused_code=None,
+                    evaluation=reused,
+                    net_mean_1x=reused.summary.daily_mean,
+                    net_mean_2x=None,
+                    net_mean_3x=None,
+                    feasibility=None,
+                    cost=None,
+                    neighborhood=None,
+                    adjusted_p=None,
+                    frozen_for_validation=False,
+                    duplicate_of=digest,
+                    family=proposal.family,
+                )
+            )
+            continue
+        ledger.proposal_distinct.append(digest)
+        unavailable = sorted(set(program.dependency_graph.field_ids) - READABLE_FIELDS)
+        if unavailable:
+            ledger.pre_rejected += 1
+            outcomes.append(
+                CandidateOutcome(
+                    attempt_id=proposal.attempt_id,
+                    canonical_hash=digest,
+                    compiled=True,
+                    refused_code="reliance_on_an_unavailable_input",
+                    evaluation=None,
+                    net_mean_1x=None,
+                    net_mean_2x=None,
+                    net_mean_3x=None,
+                    feasibility=FeasibilityOutcome(
+                        candidate=digest,
+                        passed=False,
+                        code="reliance_on_an_unavailable_input",
+                        detail=(
+                            f"the compiled program reads {unavailable}, which the evaluator's "
+                            "decision panel does not carry"
+                        ),
+                    ),
+                    cost=None,
+                    neighborhood=None,
+                    adjusted_p=None,
+                    frozen_for_validation=False,
+                    family=proposal.family,
+                )
+            )
+            continue
+        _authorize(budget, digest, request)
+        try:
+            outcome = _evaluate(request, program, multiplier=1, cost_model=cost_model)
+        except EvaluationError as exc:
+            ledger.failed_proposals += 1
+            ledger.failure_reasons.append(type(exc).__name__)
+            # the evaluation ran (it was authorized and consumed a slot): it counts as a unique
+            # evaluation used, and it carries no return vector ([G p.26])
+            ledger.unique_hashes.append(digest)
+            outcomes.append(
+                CandidateOutcome(
+                    attempt_id=proposal.attempt_id,
+                    canonical_hash=digest,
+                    compiled=True,
+                    refused_code=type(exc).__name__,
+                    evaluation=None,
+                    net_mean_1x=None,
+                    net_mean_2x=None,
+                    net_mean_3x=None,
+                    feasibility=None,
+                    cost=None,
+                    neighborhood=None,
+                    adjusted_p=None,
+                    frozen_for_validation=False,
+                    family=proposal.family,
+                )
+            )
+            continue
+        ledger.evaluated[digest] = outcome
+        ledger.unique_hashes.append(digest)
+        feasible = feasibility_screen(
+            candidate=digest,
+            program=program,
+            legs=outcome.legs,
+            summary=outcome.summary,
+            day_records=outcome.result.day_records,
+            world=request.world,
+            portfolio=request.portfolio,
+            history_days_available=history,
+            available_fields=READABLE_FIELDS,
+        )
+        cost: CostOutcome | None = None
+        if feasible.passed:
+            two = _evaluate(request, program, multiplier=2, cost_model=cost_model)
+            three = _evaluate(request, program, multiplier=3, cost_model=cost_model)
+            cost = cost_screen(
+                candidate=digest,
+                net_mean_1x=outcome.summary.daily_mean,
+                net_mean_2x=two.summary.daily_mean,
+                net_mean_3x=three.summary.daily_mean,
+            )
+            if not cost.passed:
+                cost_rejected += 1
+        else:
+            feasibility_rejected += 1
+        outcomes.append(
+            CandidateOutcome(
+                attempt_id=proposal.attempt_id,
+                canonical_hash=digest,
+                compiled=True,
+                refused_code=None,
+                evaluation=outcome,
+                net_mean_1x=outcome.summary.daily_mean,
+                net_mean_2x=cost.net_mean_2x if cost else None,
+                net_mean_3x=cost.net_mean_3x if cost else None,
+                feasibility=feasible,
+                cost=cost,
+                neighborhood=None,
+                adjusted_p=None,
+                frozen_for_validation=False,
+                family=proposal.family,
+            )
+        )
+
+    survivors = [
+        candidate
+        for candidate in outcomes
+        if candidate.compiled
+        and candidate.duplicate_of is None
+        and candidate.cost is not None
+        and candidate.cost.passed
+        and candidate.canonical_hash is not None
+    ]
+    updated: dict[str, CandidateOutcome] = {
+        candidate.attempt_id: candidate for candidate in outcomes
+    }
+    primary_family: dict[str, tuple[Fraction, ...]] = {}
+    neighborhood_evaluations = 0
+
+    for survivor in survivors:
+        survivor_hash = survivor.canonical_hash
+        if survivor_hash is None:  # pragma: no cover - the selection above requires a hash
+            raise CampaignError(
+                "a surviving candidate carries no canonical hash",
+                CampaignRefusal.CANDIDATE_NOT_COMPILED,
+            )
+        # the survivor's own hash (a new name: the loop above already binds ``digest``)
+        candidate_digest: str = survivor_hash
+        program = ledger.programs[candidate_digest]
+        declared = ledger.proposals[candidate_digest].variant.declared_windows_days
+        slot_sources = neighborhood_slots(
+            source=program.canonical_text,
+            declared_windows_days=declared,
+            declared_parameters=ledger.proposals[candidate_digest].variant.declared_parameters,
+            limits=request.limits,
+        )
+        if len(slot_sources) > request.neighborhood_max_slots:
+            raise CampaignError(
+                f"the neighborhood declares {len(slot_sources)} slots, above PD52's cap "
+                f"{request.neighborhood_max_slots}",
+                CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+            )
+        ledger.neighborhood_slots += len(slot_sources)
+        hashed: list[str | None] = []
+        means: dict[str, Fraction] = {
+            candidate_digest: ledger.evaluated[candidate_digest].summary.daily_mean
+        }
+        for slot in slot_sources:
+            try:
+                slot_program = compile_source(slot, limits=request.limits)
+            except DslError:
+                hashed.append(None)
+                continue
+            slot_digest = slot_program.canonical_hash
+            hashed.append(slot_digest)
+            if slot_digest in means:
+                continue
+            if slot_digest in ledger.evaluated:
+                means[slot_digest] = ledger.evaluated[slot_digest].summary.daily_mean
+                continue
+            if neighborhood_evaluations >= request.neighborhood_max_evaluations:
+                raise CampaignError(
+                    f"the neighborhood exceeds PD52's {request.neighborhood_max_evaluations} "
+                    "evaluations per campaign",
+                    CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+                )
+            _authorize(budget, slot_digest, request)
+            try:
+                slot_outcome = _evaluate(request, slot_program, multiplier=1, cost_model=cost_model)
+            except EvaluationError as exc:
+                ledger.failed_neighborhood += 1
+                ledger.failure_reasons.append(f"neighborhood:{type(exc).__name__}")
+                continue
+            ledger.evaluated[slot_digest] = slot_outcome
+            ledger.unique_hashes.append(slot_digest)
+            means[slot_digest] = slot_outcome.summary.daily_mean
+            neighborhood_evaluations += 1
+        neighborhood = neighborhood_screen(
+            candidate=candidate_digest,
+            slots=slot_sources,
+            canonical_hashes=hashed,
+            selected_net_mean=means[candidate_digest],
+            slot_net_means=means,
+            max_slots=request.neighborhood_max_slots,
+        )
+        ledger.neighborhood_evaluations += neighborhood.evaluations_run
+        updated[survivor.attempt_id] = survivor.with_values(neighborhood=neighborhood)
+        if not neighborhood.passed:
+            ledger.neighborhood_rejected += 1
+            continue
+        evaluation = survivor.evaluation
+        if evaluation is None:  # pragma: no cover - a survivor always carries an evaluation
+            raise CampaignError(
+                f"the surviving candidate {digest} carries no evaluation",
+                CampaignRefusal.CANDIDATE_NOT_COMPILED,
+            )
+        primary_family[candidate_digest] = tuple(evaluation.result.series.net_returns)
+
+    report: PrimaryTestReport | None = None
+    adjusted: dict[str, Fraction] = {}
+    frozen: list[str] = []
+    if primary_family:
+        differential = {
+            candidate: tuple(
+                value - request.baseline_returns[index] for index, value in enumerate(returns)
+            )
+            for candidate, returns in primary_family.items()
+        }
+        report = primary_test(
+            differential,
+            block_length=min(request.block_length_days, len(request.return_days)),
+            plan=SeededPlan(seed=request.bootstrap_seed, repetitions=request.bootstrap_repetitions),
+            parameters=request.parameters,
+            region=request.context.declared_region,
+        )
+        adjusted = {outcome.candidate: Fraction(outcome.adjusted) for outcome in report.outcomes}
+        frozen = [
+            outcome.candidate
+            for outcome in report.outcomes
+            if outcome.decision == DECISION_REJECTED
+            and adjusted[outcome.candidate] <= request.parameters.alpha_one_sided
+        ]
+
+    frozen_families = sorted({ledger.proposals[digest].family for digest in frozen})
+    held_families = tuple(frozen_families[request.shortlist_cap :])
+    counted_frozen = [
+        digest for digest in frozen if ledger.proposals[digest].family not in set(held_families)
+    ]
+    for attempt_id, candidate in list(updated.items()):
+        candidate_hash = candidate.canonical_hash
+        updated[attempt_id] = candidate.with_values(
+            adjusted_p=None if candidate_hash is None else adjusted.get(candidate_hash),
+            frozen_for_validation=candidate_hash is not None and candidate_hash in counted_frozen,
+        )
+
+    counts = StageCounts(
+        proposals=len(request.proposals),
+        attempts_logged=len(request.proposals),
+        duplicate_attempts=ledger.duplicates,
+        distinct_specifications=len(ledger.proposal_distinct),
+        evaluations_attempted=len(ledger.proposal_distinct) - ledger.pre_rejected,
+        evaluations_completed=(
+            len(ledger.proposal_distinct) - ledger.pre_rejected - ledger.failed_proposals
+        ),
+        evaluations_failed=ledger.failed_proposals,
+        failure_reasons=tuple(sorted(set(ledger.failure_reasons))),
+        # the feasibility screen's denominator is every distinct candidate that produced a
+        # specification and could be screened: the pre-rejected ones (a declared field the panel
+        # does not carry) are rejected BY the screen, while a candidate that failed to produce a
+        # return vector is stage 1's business and never reaches the screen (the fixture's rule)
+        feasibility_reaching=len(ledger.proposal_distinct) - ledger.failed_proposals,
+        feasibility_rejected=feasibility_rejected + ledger.pre_rejected,
+        cost_reaching=(
+            len(ledger.proposal_distinct)
+            - ledger.failed_proposals
+            - feasibility_rejected
+            - ledger.pre_rejected
+        ),
+        cost_rejected=cost_rejected,
+        neighborhood_reaching=len(survivors),
+        neighborhood_variant_slots=ledger.neighborhood_slots if survivors else None,
+        neighborhood_evaluations=ledger.neighborhood_evaluations,
+        neighborhood_rejected=(ledger.neighborhood_rejected if survivors else None),
+        primary_reaching=len(primary_family),
+        primary_family_size=len(primary_family),
+        primary_not_rejected=(None if not primary_family else len(primary_family) - len(frozen)),
+        frozen_for_validation=len(counted_frozen),
+        shortlist_reaching=len(counted_frozen),
+        frozen_families=len({ledger.proposals[digest].family for digest in counted_frozen}),
+        held_for_shortlist_cap=len(held_families),
+        unique_evaluations_used=len(set(ledger.unique_hashes)),
+        hypothesis_families=len({proposal.family for proposal in request.proposals}),
+        declared_variants_per_family=_declared_variants_per_family(request),
+        failures_reason=None if ledger.failure_reasons else "no_failure_in_this_campaign",
+    )
+    notes = (request.baseline_note,) if request.baseline_note else ()
+    return CampaignExecution(
+        campaign_id=request.campaign_id,
+        candidates=tuple(updated.values()),
+        counts=counts,
+        primary=report,
+        frozen_candidates=tuple(counted_frozen),
+        frozen_families=tuple(
+            family for family in frozen_families if family not in set(held_families)
+        ),
+        held_families=held_families,
+        notes=notes,
+    )
+
+
+def _declared_variants_per_family(request: CampaignRequest) -> int:
+    """The largest number of declared variants any one family contributed to this campaign."""
+    counts: dict[str, int] = {}
+    for proposal in request.proposals:
+        counts[proposal.family] = counts.get(proposal.family, 0) + 1
+    return max(counts.values(), default=1)
+
+
+def _authorize(budget: BudgetAuthority, digest: str, request: CampaignRequest) -> None:
+    """Authorize one evaluation through the budget authority ([G p.28]: the scheduler refuses).
+
+    Raises:
+        CampaignError: the authority refused (the ceiling is exhausted).
+    """
+    try:
+        budget.authorize(digest, code_commit=request.code_commit)
+    except CampaignError:
+        raise
+    except Exception as exc:  # a foreign authority that refuses by raising: never a silent pass
+        raise CampaignError(
+            f"the budget authority refused evaluation of {digest}: {exc}",
+            CampaignRefusal.BUDGET_CEILING_REACHED,
+        ) from None

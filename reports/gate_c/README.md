@@ -8,6 +8,11 @@ reported, never faked; [G p.2, 34]).
 
 ## Files (created by C6; none is written before the certification runs exist)
 
+A **fixture-scale** run (`GATE_C_ARGS=--fixture-scale`, the D46 pattern) never writes here: it
+writes into `data/reports/gate_c_fixture/` (gitignored) and validates against a **derived** schema
+whose two certification-count constants are the declared fixture counts, with the substitution
+printed and recorded in `manifest.json` — a fixture-scale run is not the [G p.25] certification.
+
 | File | Content | Authority |
 |---|---|---|
 | `gate_c.json` | The machine-readable Gate C record, conforming to `record_schema.json` | [G p.2, 25, 34] |
@@ -29,6 +34,13 @@ reported, never faked; [G p.2, 34]).
 5. The certified budget and its relation to Phase 1 (`real_search_budget_must_match_null` [G p.35]).
 6. Every open exception, in the [G p.34] narrow form, on page one **and** in the appendix.
 7. Sign-off roles, names and dates ([G p.34]); the statement that no independent review is claimed.
+   **Schema revision (C6-A5, written reason in `specs/c6_design.md` §7).** C0a's `sign_offs` required
+   `name` (minLength 1) and `date` (YYYY-MM-DD), which the G13-4 convention (`docs/decision_log.md`
+   D134; `reports/gate_a/record_schema.json`) cannot satisfy: a builder never signs, so a record
+   written unsigned could not validate. Each row now carries `signature_status` ∈
+   {`CONTROLLER-SIGNOFF-REQUIRED`, `SIGNED`} with `name` and `date` present but `null` unless signed.
+   The lite validator supports no `if`/`then`, so the conditional is enforced by
+   `aiquant.gate_c.validate_sign_offs` (and its test).
 8. The [G p.21] limitation statement (a sealed historical test controls project access but cannot
    establish that a model had no prior knowledge) and the [G p.36] enduring rule verbatim.
 9. The per-S-item evidence mapping (where each `docs/plan_phase0c.md` §6.0 row is satisfied).

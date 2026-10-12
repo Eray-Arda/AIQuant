@@ -1,0 +1,307 @@
+"""The whole-campaign runner: propose (swappable) then the shared pipeline ([G p.24, 25, 28]).
+
+Design: ``specs/c6_design.md`` sections 5 and 6. The runner:
+
+1. refuses to start without a **FROZEN** spec (``aiquant.search.spec.require_frozen``), a **locked
+   partition** (the three ``C0B-MEASURED`` leaves resolved) and a **campaign manifest seeded from
+   the frozen seed block** (the seed must be a member of the block the caller claims);
+2. asks the proposer for the campaign's proposals (the only swappable component);
+3. hands them to :func:`aiquant.campaigns.pipeline.execute_campaign` with C1's budget authority;
+4. builds the campaign record from the pipeline's counts.
+
+No clock, no network, no hidden global: every input is a declared argument, and the campaign's
+manifest carries the spec hash, the code commit, the seed, the world manifest and the spec status.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from aiquant.campaigns.baseline import venue_series
+from aiquant.campaigns.critic import CRITIC_VERSION
+from aiquant.campaigns.errors import CampaignError, CampaignRefusal
+from aiquant.campaigns.interfaces import FeedbackPayload, Proposer, ProposerRequest
+from aiquant.campaigns.pipeline import (
+    BudgetAuthority,
+    CampaignExecution,
+    CampaignRequest,
+    execute_campaign,
+)
+from aiquant.campaigns.record import campaign_record
+from aiquant.campaigns.seeds import CALIBRATION, unused_seed_probe
+from aiquant.nulls.manifest import WorldIndexRow, WorldManifest, world_index
+from aiquant.search.dsl import DslLimits
+from aiquant.search.eval import FeatureCache, FrozenPortfolioSpec, frozen_portfolio_specification
+from aiquant.search.eval.world import WorldTables
+from aiquant.search.spec import FROZEN_STATUS, SearchSpec, require_frozen
+from aiquant.search.stats.spec import C4Parameters
+
+__all__ = [
+    "CampaignOutcome",
+    "CampaignSettings",
+    "declared_feedback",
+    "require_locked_partition",
+    "run_campaign",
+]
+
+#: The C0B-MEASURED leaves the partition lock fills (C0b; PD30; [G p.21]).
+_PARTITION_LOCK_PATHS: tuple[str, ...] = (
+    "partition.market_data_cutoff",
+    "partition.first_discovery_date",
+    "partition.coverage_digest",
+)
+
+
+def require_locked_partition(spec: SearchSpec) -> None:
+    """Refuse a campaign while the partition lock is unresolved (the three C0B-MEASURED leaves).
+
+    Raises:
+        CampaignError: a leaf carries no value (``PARTITION_NOT_LOCKED``).
+    """
+    missing: list[str] = []
+    for path in _PARTITION_LOCK_PATHS:
+        try:
+            spec.value(path)
+        except KeyError:
+            missing.append(path)
+    if missing:
+        raise CampaignError(
+            f"the partition lock is not filled: {missing} carry no value (C0B-MEASURED; PD30; "
+            "[G p.21]); a campaign never runs against an unlocked partition",
+            CampaignRefusal.PARTITION_NOT_LOCKED,
+        )
+
+
+def declared_feedback(spec: SearchSpec) -> Mapping[str, object]:
+    """The feedback the proposer is given ([G p.28], PD40: fixed and recorded per campaign).
+
+    The payload names the discovery-only summaries exposed (the ``proposer.interface`` leaf), the
+    frozen ``[G p.35]`` no-validation-feedback rule and the critic's declared check list.
+    """
+    return {
+        "frequency": "once per campaign, after the campaign budget is exhausted",
+        "content": [
+            "discovery-only summaries: missingness, exposure, costs, the fixed scorecard, "
+            "rejection reasons"
+        ],
+        "interface": str(spec.value("proposer.interface")),
+        "validation_feedback_to_proposer": str(
+            spec.value("search.validation_feedback_to_proposer")
+        ),
+        "critic_checks": [str(check) for check in spec.value("proposer.critic_checks")],
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignSettings:
+    """The frozen settings one campaign is configured by (read from the spec, never hard-coded)."""
+
+    spec: SearchSpec
+    spec_path: str
+    code_commit: str
+    limits: DslLimits
+    parameters: C4Parameters
+    portfolio: FrozenPortfolioSpec
+    bootstrap_repetitions: int
+    block_length_days: int
+    unique_evaluations_max: int
+    max_hypotheses: int
+    max_variants_per_hypothesis: int
+    neighborhood_max_slots: int
+    neighborhood_max_evaluations: int
+    shortlist_cap: int
+    scale: str = "frozen"
+
+    @classmethod
+    def from_spec(
+        cls,
+        spec: SearchSpec,
+        *,
+        spec_path: str,
+        code_commit: str,
+        limits: DslLimits,
+        parameters: C4Parameters,
+        scale: str = "frozen",
+    ) -> CampaignSettings:
+        """Read every setting from the frozen spec ([G p.35], PD40, PD52)."""
+        block_lengths: Any = spec.value("bootstrap.block_lengths_days")
+        return cls(
+            spec=spec,
+            spec_path=spec_path,
+            code_commit=code_commit,
+            limits=limits,
+            parameters=parameters,
+            portfolio=frozen_portfolio_specification(),
+            bootstrap_repetitions=int(spec.value("bootstrap.diagnostic_repetitions")),
+            block_length_days=min(int(day) for day in block_lengths),
+            unique_evaluations_max=int(spec.value("search.unique_evaluations_max")),
+            max_hypotheses=int(spec.value("search.hypotheses_max")),
+            max_variants_per_hypothesis=int(spec.value("proposer.variants_per_hypothesis_max")),
+            neighborhood_max_slots=int(spec.value("neighborhood.variants_per_candidate_max")),
+            neighborhood_max_evaluations=int(
+                spec.value("neighborhood.evaluations_per_campaign_max")
+            ),
+            shortlist_cap=int(spec.value("promotion.shortlist_cap_families")),
+            scale=scale,
+        )
+
+    def require_frozen(self) -> None:
+        """The campaign-path freeze gate (``SPEC_NOT_FROZEN`` when the spec is a draft).
+
+        Raises:
+            CampaignError: the spec's status is not ``FROZEN_v1``.
+        """
+        try:
+            require_frozen(self.spec)
+        except Exception as exc:
+            raise CampaignError(str(exc), CampaignRefusal.SPEC_NOT_FROZEN) from None
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignOutcome:
+    """One campaign's record and the pipeline execution behind it."""
+
+    record: Mapping[str, Any]
+    execution: CampaignExecution
+
+
+def run_campaign(
+    *,
+    settings: CampaignSettings,
+    campaign_id: str,
+    seed: int,
+    expected_block: str,
+    design: str,
+    world: WorldTables,
+    manifest: WorldManifest,
+    world_root: Path,
+    decisions: tuple[str, ...],
+    return_days: tuple[str, ...],
+    proposer: Proposer,
+    budget: BudgetAuthority,
+    seed_manifest: Any | None = None,
+    declared_baseline_note: str = "",
+    cache: FeatureCache | None = None,
+) -> CampaignOutcome:
+    """Run one campaign end to end and return its record.
+
+    Args:
+        settings: the frozen settings (spec, code commit, limits, portfolio).
+        campaign_id: the campaign's identity (``[G p.26]`` "a campaign_id above the search").
+        seed: the campaign's declared seed (from the frozen manifest's block).
+        expected_block: the block the seed must belong to (``calibration``/``certification``).
+        design: the design id the campaign certifies (PD38's principal designs).
+        world: the loaded world (its region is the caller's declared context).
+        manifest: the world's manifest ([G p.25]: generator parameters and seed per campaign).
+        world_root: where the world's M2 tables are written (recorded for the receipt).
+        decisions: the decision days of the campaign.
+        return_days: the return days, aligned with ``decisions``.
+        proposer: the (swappable) proposer.
+        budget: the budget authority (C1's ledger for a recorded campaign).
+        seed_manifest: the frozen manifest: when given, the seed is proved to belong to its block.
+        declared_baseline_note: a free-text note for a declared baseline artefact.
+        cache: an optional feature cache (the evaluator's own, region-gated).
+
+    Raises:
+        CampaignError: any boundary refusal of ``specs/c6_design.md`` §6.
+    """
+    settings.require_frozen()
+    require_locked_partition(settings.spec)
+    if seed_manifest is not None:
+        unused_seed_probe(seed_manifest, seed, expects=expected_block)
+    elif expected_block not in (CALIBRATION, "certification"):
+        raise CampaignError(
+            f"the block {expected_block!r} is neither calibration nor certification (PD39)",
+            CampaignRefusal.SEED_MANIFEST_MISMATCH,
+        )
+    row: WorldIndexRow = world_index(manifest.world_id)
+    request = ProposerRequest(
+        campaign_id=campaign_id,
+        world_id=manifest.world_id,
+        seed=seed,
+        max_hypotheses=settings.max_hypotheses,
+        max_variants_per_hypothesis=settings.max_variants_per_hypothesis,
+        feedback=FeedbackPayload(
+            frequency="once per campaign, after the campaign budget is exhausted",
+            content=(
+                "discovery-only summaries: missingness, exposure, costs, the fixed scorecard, "
+                "rejection reasons",
+            ),
+            validation_feedback_to_proposer=str(
+                settings.spec.value("search.validation_feedback_to_proposer")
+            ),
+        ),
+    )
+    proposals = proposer.propose(request)
+    baseline_returns, baseline_note = venue_series(
+        world, decisions=decisions, return_days=return_days
+    )
+    if declared_baseline_note:
+        baseline_note = f"{baseline_note}; {declared_baseline_note}"
+    execution = execute_campaign(
+        CampaignRequest(
+            campaign_id=campaign_id,
+            code_commit=settings.code_commit,
+            seed=seed,
+            proposals=proposals,
+            world=world,
+            decision_days=decisions,
+            return_days=return_days,
+            baseline_returns=baseline_returns,
+            context=world.context,
+            limits=settings.limits,
+            portfolio=settings.portfolio,
+            parameters=settings.parameters,
+            bootstrap_seed=seed,
+            bootstrap_repetitions=settings.bootstrap_repetitions,
+            block_length_days=settings.block_length_days,
+            unique_evaluations_max=settings.unique_evaluations_max,
+            neighborhood_max_slots=settings.neighborhood_max_slots,
+            neighborhood_max_evaluations=settings.neighborhood_max_evaluations,
+            shortlist_cap=settings.shortlist_cap,
+            baseline_note=baseline_note,
+            cache=cache,
+        ),
+        budget=budget,
+    )
+    record = campaign_record(
+        campaign_id=campaign_id,
+        world=manifest,
+        row=row,
+        design=design,
+        seed=seed,
+        proposals=proposals,
+        counts=execution.counts,
+        spec_path=settings.spec_path,
+        spec_status_required=FROZEN_STATUS,
+        spec_sha256=settings.spec.sha256,
+        code_commit=settings.code_commit,
+        proposer_policy_version=proposer.policy_version,
+        proposer_seed=proposer.proposer_seed,
+        proposer_seed_reason=proposer.proposer_seed_reason,
+        critic_version=CRITIC_VERSION,
+        feedback=declared_feedback(settings.spec),
+        runtime_cost=None,
+        scale=settings.scale,
+    )
+    record["budget"] = {
+        "hypothesis_proposals": execution.counts.proposals,
+        "hypothesis_proposals_max": settings.max_hypotheses,
+        "unique_evaluations_used": execution.counts.unique_evaluations_used,
+        "unique_evaluations_max": settings.unique_evaluations_max,
+        "scheduler_ceiling_respected": (
+            execution.counts.unique_evaluations_used <= settings.unique_evaluations_max
+        ),
+    }
+    record["world_root"] = str(world_root)
+    record["baseline"] = {
+        "note": baseline_note,
+        "decision_scenario": str(settings.spec.value("costs.decision_scenario")),
+        "scenarios_reported": list(settings.spec.value("costs.all_scenarios_reported")),
+    }
+    record["held_families"] = list(execution.held_families)
+    record["frozen_families"] = list(execution.frozen_families)
+    return CampaignOutcome(record=record, execution=execution)
