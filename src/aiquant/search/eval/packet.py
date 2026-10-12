@@ -17,7 +17,11 @@ the 200-character house limit is published as a 15-significant-digit decimal plu
 of its exact fraction string; the annualized mean is rendered at 20 significant digits and always
 appears beside the sample length, the frequency convention and the series' lag-1 autocorrelation
 (`[G p.20]`'s own reporting rule). A field that does not exist is ``None`` with a named reason —
-never a zero (missing is never zero).
+never a zero (missing is never zero). The rule covers a statistic that **cannot exist** as well as a
+missing observation: on a sample whose standard deviation is exactly zero the mean and the standard
+deviation are published (``0`` is a measured value there) and the Sharpe ratio and the lag-1
+autocorrelation are ``None`` with :data:`ZERO_VARIANCE_SAMPLE_REASON`, because dividing by an
+undefined dispersion is not a computation ([G p.7]; `specs/c3_design.md` section 10).
 """
 
 from __future__ import annotations
@@ -70,6 +74,18 @@ NO_DRAWDOWN_REASON = "no_drawdown_interval"
 #: The reason a never-held instrument's funding contribution is absent ([G p.7]; C3-A4).
 NO_POSITION_REASON = "no_position"
 
+#: The reason a daily statistic that divides by the sample's dispersion carries when that dispersion
+#: is exactly zero: the annualized Sharpe (``mean/sd``) and the lag-1 autocorrelation (a zero
+#: denominator) both cease to exist on a constant series. `[G p.7]`'s discipline ("Do not encode
+#: missing values as zero. Keep a reason code") governs a statistic that cannot exist exactly as it
+#: governs a missing observation; ``specs/c3_design.md`` section 10 states the C3 rule ("Undefined
+#: never becomes zero, and no statistic is computed on an undefined denominator") and section 12.4
+#: repeats it. The condition is the one C4's own vocabulary calls ``zero_variance`` ([G p.23]'s four
+#: refusal categories) and the runner's `[G p.20]` Sharpe calls ``zero_standard_deviation``; this
+#: packet names it after the sample it was measured on. Recorded by C5 (`specs/c5_design.md`
+#: section 14 reading 10: a flat book reached ``decimal.InvalidOperation`` here).
+ZERO_VARIANCE_SAMPLE_REASON = "zero_variance_sample"
+
 
 def significant_decimal(value: Decimal, digits: int = _SIGNIFICANT_DIGITS) -> str:
     """``value`` rendered with ``digits`` significant decimal digits (``ROUND_HALF_EVEN``)."""
@@ -119,6 +135,30 @@ def sqrt365_decimal(per_period: Decimal) -> Decimal:
         return per_period * Decimal(365).sqrt()
 
 
+def _lag1_autocorrelation_or_none(returns: Sequence[Fraction]) -> Fraction | None:
+    """The lag-1 autocorrelation, or ``None`` when its denominator does not exist.
+
+    The denominator is ``sum((x - mean)^2)``: exactly zero on a constant series, where the
+    autocorrelation is undefined rather than zero (the callers that must publish a value refuse;
+    the ones that publish a field carry :data:`ZERO_VARIANCE_SAMPLE_REASON`).
+
+    Raises:
+        EvaluationInputError: fewer than two observations (a lag-1 autocorrelation is not defined
+            there either, and the caller's own refusal names it).
+    """
+    if len(returns) < 2:
+        raise EvaluationInputError("a lag-1 autocorrelation needs at least two observations")
+    mean = sum(returns, Fraction(0)) / len(returns)
+    squared = sum(((value - mean) ** 2 for value in returns), Fraction(0))
+    if squared == 0:
+        return None
+    numerator = sum(
+        ((returns[index] - mean) * (returns[index - 1] - mean) for index in range(1, len(returns))),
+        Fraction(0),
+    )
+    return numerator / squared
+
+
 def autocorrelation_lag1(returns: Sequence[Fraction]) -> Fraction:
     """The lag-1 autocorrelation of a return series (`[G p.20]`: report it beside the metric).
 
@@ -129,19 +169,12 @@ def autocorrelation_lag1(returns: Sequence[Fraction]) -> Fraction:
         EvaluationInputError: fewer than two observations or a zero variance (an undefined
             denominator is refused, never turned into a number).
     """
-    if len(returns) < 2:
-        raise EvaluationInputError("a lag-1 autocorrelation needs at least two observations")
-    mean = sum(returns, Fraction(0)) / len(returns)
-    squared = sum(((value - mean) ** 2 for value in returns), Fraction(0))
-    if squared == 0:
+    value = _lag1_autocorrelation_or_none(returns)
+    if value is None:
         raise EvaluationInputError(
             "a lag-1 autocorrelation has no defined denominator (zero variance)"
         )
-    numerator = sum(
-        ((returns[index] - mean) * (returns[index - 1] - mean) for index in range(1, len(returns))),
-        Fraction(0),
-    )
-    return numerator / squared
+    return value
 
 
 def _fraction_fields(value: Fraction) -> Mapping[str, str | int]:
@@ -170,7 +203,10 @@ class SummaryMoments:
     """The always-stored summary: the daily series' own moments and totals.
 
     Everything here is derived from the series the evaluator already produced, so no extra data
-    access exists on this path.
+    access exists on this path. ``daily_mean`` and ``daily_sd_decimal`` are defined on every sample
+    of two or more days (a zero standard deviation is a measured value, not a missing one);
+    ``sharpe_decimal`` and ``autocorrelation_lag1_decimal`` are ``None`` on a zero-variance sample,
+    where those two statistics do not exist (`[G p.7]`; section 10).
     """
 
     days: int
@@ -178,9 +214,9 @@ class SummaryMoments:
     cumulative_return: Fraction
     daily_mean: Fraction
     daily_sd_decimal: str
-    sharpe_decimal: str
+    sharpe_decimal: str | None
     sample_length_days: int
-    autocorrelation_lag1_decimal: str
+    autocorrelation_lag1_decimal: str | None
     turnover_total: Fraction
     costs_total: Fraction
     funding_total: Fraction
@@ -207,12 +243,14 @@ class ResultPacket:
     daily_sd_decimal: str
     daily_sd_divisor: str
     variance_fields: Mapping[str, str | int]
-    sharpe: str
+    sharpe: str | None
+    sharpe_reason: str | None
     sharpe_frequency_convention: str
     sharpe_uncertainty: str | None
     sharpe_uncertainty_reason: str | None
-    autocorrelation_lag1: Fraction
-    autocorrelation_lag1_decimal: str
+    autocorrelation_lag1: Fraction | None
+    autocorrelation_lag1_decimal: str | None
+    autocorrelation_lag1_reason: str | None
     exposures_gross: Mapping[str, Fraction]
     exposures_net: Mapping[str, Fraction]
     exposures_gross_weight: Mapping[str, Fraction]
@@ -243,7 +281,8 @@ class ResultPacket:
 
         The three rows the fixture pins are the drawdown duration, the Sharpe uncertainty and the
         never-held instruments' funding contributions; the shape is generic so a future world adds a
-        row rather than a code path.
+        row rather than a code path. A zero-variance daily sample adds two: the Sharpe itself and
+        the lag-1 autocorrelation, both with :data:`ZERO_VARIANCE_SAMPLE_REASON`.
         """
         rows: list[tuple[str, str | None, str | None]] = []
         if self.max_drawdown_duration_days is None:
@@ -254,12 +293,22 @@ class ResultPacket:
                     self.max_drawdown_duration_reason,
                 )
             )
+        if self.sharpe is None:
+            rows.append(("sharpe", self.sharpe_reason, self.sharpe_reason))
         if self.sharpe_uncertainty is None:
             rows.append(
                 (
                     "sharpe.uncertainty",
                     self.sharpe_uncertainty_reason,
                     self.sharpe_uncertainty_reason,
+                )
+            )
+        if self.autocorrelation_lag1 is None:
+            rows.append(
+                (
+                    "autocorrelation_lag1",
+                    self.autocorrelation_lag1_reason,
+                    self.autocorrelation_lag1_reason,
                 )
             )
         for name, value in sorted(self.funding_per_instrument.items()):
@@ -269,8 +318,22 @@ class ResultPacket:
         return tuple(rows)
 
 
-def _daily_statistics(run: AccountRun) -> tuple[Fraction, Fraction, str, str]:
-    """``(mean, variance, sd_text, sharpe_text)`` of the net series with the frozen renderings."""
+def _daily_statistics(run: AccountRun) -> tuple[Fraction, Fraction, str, str | None]:
+    """``(mean, variance, sd_text, sharpe_text)`` of the net series with the frozen renderings.
+
+    The mean and the sample standard deviation exist on every sample of two or more observations:
+    on a constant series the standard deviation is **exactly zero**, which is a measured value and
+    is published as the exact zero it is (the runner's own `[G p.20]` Sharpe makes the same choice —
+    it keeps ``mean_daily`` and ``sd_daily = 0`` and refuses only the ratio). The annualized Sharpe
+    ``mean/sd * sqrt(365)`` is the statistic that cannot exist there: with ``sd = 0`` the division
+    has no defined result, so it is ``None`` with :data:`ZERO_VARIANCE_SAMPLE_REASON`, never a raw
+    ``decimal.InvalidOperation`` ([G p.7]; ``specs/c3_design.md`` sections 10 and 12.4).
+
+    Raises:
+        EvaluationInputError: no observation at all, or a single one (a sample standard deviation
+            needs two observations; a single day has no defined dispersion and is refused rather
+            than filled with a number).
+    """
     returns = run.net_returns
     if not returns:
         raise EvaluationInputError("a packet needs at least one return day")
@@ -282,6 +345,10 @@ def _daily_statistics(run: AccountRun) -> tuple[Fraction, Fraction, str, str]:
         )
     variance = sum(((value - mean) ** 2 for value in returns), Fraction(0)) / (len(returns) - 1)
     sd_text = sqrt_decimal_text(variance)
+    if variance == 0:
+        # Every return equals the mean, so the dispersion the ratio divides by is exactly zero:
+        # the Sharpe is undefined, not infinite and not zero.
+        return mean, variance, sd_text, None
     with localcontext() as ctx:
         ctx.prec = _WORKING_PRECISION
         sd = (Decimal(variance.numerator) / Decimal(variance.denominator)).sqrt()
@@ -291,8 +358,14 @@ def _daily_statistics(run: AccountRun) -> tuple[Fraction, Fraction, str, str]:
 
 
 def summarise(run: AccountRun) -> SummaryMoments:
-    """The always-stored summary of one run: moments, totals and the largest identity residual."""
+    """The always-stored summary of one run: moments, totals and the largest identity residual.
+
+    A statistic that cannot exist is ``None`` with its named reason, never a number and never an
+    exception: on a zero-variance sample the Sharpe and the lag-1 autocorrelation are absent
+    (`[G p.7]`; section 10). The mean and the standard deviation stay, because both exist there.
+    """
     mean, _variance, sd_text, sharpe_text = _daily_statistics(run)
+    autocorrelation = _lag1_autocorrelation_or_none(run.net_returns)
     return SummaryMoments(
         days=len(run.days),
         cumulative_equity=run.equity_path[-1] if run.equity_path else run.starting_equity,
@@ -301,8 +374,8 @@ def summarise(run: AccountRun) -> SummaryMoments:
         daily_sd_decimal=sd_text,
         sharpe_decimal=sharpe_text,
         sample_length_days=len(run.days),
-        autocorrelation_lag1_decimal=significant_decimal(
-            _decimal_of(autocorrelation_lag1(run.net_returns))
+        autocorrelation_lag1_decimal=(
+            None if autocorrelation is None else significant_decimal(_decimal_of(autocorrelation))
         ),
         turnover_total=sum((day.turnover for day in run.days), Fraction(0)),
         costs_total=sum((day.costs.total for day in run.days), Fraction(0)),
@@ -432,6 +505,7 @@ def materialize_packet(run: AccountRun, *, stage: str = FULL_PACKET_REQUIRED_FRO
         )
     summary = summarise(run)
     mean, variance, sd_text, sharpe_text = _daily_statistics(run)
+    autocorrelation = _lag1_autocorrelation_or_none(run.net_returns)
     weeks = _week_returns(run, run.starting_equity)
     worst_week_key = min(weeks, key=lambda key: weeks[key]) if weeks else None
     worst_day = min(
@@ -486,11 +560,20 @@ def materialize_packet(run: AccountRun, *, stage: str = FULL_PACKET_REQUIRED_FRO
         daily_sd_divisor=f"n-1 (sample), n = {len(run.days)}",
         variance_fields=_fraction_fields(variance),
         sharpe=sharpe_text,
+        sharpe_reason=None if sharpe_text is not None else ZERO_VARIANCE_SAMPLE_REASON,
         sharpe_frequency_convention="daily returns, sqrt(365)",
         sharpe_uncertainty=None,
-        sharpe_uncertainty_reason=NO_UNCERTAINTY_REASON,
-        autocorrelation_lag1=autocorrelation_lag1(run.net_returns),
+        # A null uncertainty usually states PD37's block rule; on a zero-variance sample the
+        # statistic it would qualify does not exist, so the reason is the Sharpe's own (a reason
+        # that names a bootstrap rule that was never reached would be a false statement).
+        sharpe_uncertainty_reason=(
+            NO_UNCERTAINTY_REASON if sharpe_text is not None else ZERO_VARIANCE_SAMPLE_REASON
+        ),
+        autocorrelation_lag1=autocorrelation,
         autocorrelation_lag1_decimal=summary.autocorrelation_lag1_decimal,
+        autocorrelation_lag1_reason=(
+            None if autocorrelation is not None else ZERO_VARIANCE_SAMPLE_REASON
+        ),
         exposures_gross=exposures_gross,
         exposures_net=exposures_net,
         exposures_gross_weight=exposures_weight,
