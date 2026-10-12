@@ -10,8 +10,10 @@ input and a synthetic PB5 report as MERNE's.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import replace
+from datetime import date
 from fractions import Fraction
 from pathlib import Path
 
@@ -264,6 +266,29 @@ def spec_note(plan: c0b.FreezePlan) -> str:
     return str(tree["merne"]["measured_daily_cost_drag"]["note"])
 
 
+def test_the_discovery_region_end_is_the_frozen_partition_not_the_cutoff(tmp_path: Path) -> None:
+    """The MERNE window's END is ``partition.discovery_end``, never the market-data cutoff.
+
+    The mutation ``discovery_last_day=lock.market_data_cutoff`` (2026-09-30 instead of
+    2023-12-31) must fail: the artifact's region end and its calendar-day count both name the
+    frozen partition's own end, and the covered-day count stays the series' own.
+    """
+    measurement = _complete_measurement(tmp_path)
+    body = measurement.as_mapping()
+    merne_body = body["merne"]
+    assert merne_body["discovery_region"] == {
+        "first_day": "2020-01-01",
+        "last_day": "2023-12-31",  # the frozen discovery end, NOT the 2026-09-30 cutoff
+    }
+    drag = merne_body["drag"]
+    assert drag["region_days"] == (date(2023, 12, 31) - date(2020, 1, 1)).days + 1 == 1461
+    assert drag["last_day"] == "2020-01-05"  # the synthetic series' own last covered day
+    assert drag["days_covered"] == 5
+    # and the same wiring through the module object (not only the rendered body)
+    assert measurement.merne.discovery_last_day == date(2023, 12, 31)  # type: ignore[union-attr]
+    assert measurement.merne.drag.region_days == 1461  # type: ignore[union-attr]
+
+
 # -------------------------------------------------------------------------- the freeze (copies)
 def test_the_flip_on_a_copy_lands_frozen_and_passes_c6s_readers(tmp_path: Path) -> None:
     measurement = _complete_measurement(tmp_path)
@@ -305,6 +330,172 @@ def test_the_flip_is_deterministic_on_copies(tmp_path: Path) -> None:
     assert apply_fills(real_spec_text(), first_plan.fills) == apply_fills(
         real_spec_text(), second_plan.fills
     )
+
+
+def test_a_concurrently_edited_spec_refuses_the_flip(tmp_path: Path) -> None:
+    """The staleness probe: the flip never writes the pins of a text it did not measure.
+
+    Two drifts are refused: a byte change the canonical hash cannot see (the probe's appended
+    comment) and a semantic change of a leaf (the canonical hash moves).
+    """
+    measurement = _complete_measurement(tmp_path)
+    spec_path = Path(measurement.spec_path)
+    original = spec_path.read_text(encoding="utf-8")
+    spec_path.write_text(
+        original + "\n# a concurrent edit after the measurement\n", encoding="utf-8"
+    )
+    with pytest.raises(c0b.C0bError) as exc_info:
+        c0b.plan_freeze(measurement, spec_path=spec_path)
+    assert exc_info.value.code is c0b.C0bRefusal.SPEC_DRIFT
+    assert "bytes changed since the measurement" in str(exc_info.value)
+    assert "# a concurrent edit" in spec_path.read_text(encoding="utf-8")  # untouched
+    # a semantic edit (a leaf value) moves the canonical hash and refuses on that check
+    spec_path.write_text(
+        original.replace("  spec_version:\n    value: 1", "  spec_version:\n    value: 2", 1),
+        encoding="utf-8",
+    )
+    with pytest.raises(c0b.C0bError) as exc_info:
+        c0b.plan_freeze(measurement, spec_path=spec_path)
+    assert exc_info.value.code is c0b.C0bRefusal.SPEC_DRIFT
+    assert "not the hash the measurement was made from" in str(exc_info.value)
+
+
+def test_a_failed_stage_leaves_no_pending_file_and_no_flip(tmp_path: Path) -> None:
+    """The staged flip is verified before it replaces the spec and clean up after itself."""
+    measurement = _complete_measurement(tmp_path)
+    spec_path = Path(measurement.spec_path)
+    plan = c0b.plan_freeze(measurement, spec_path=spec_path)
+    broken = replace(plan, after_sha256="0" * 64)  # the staged text cannot reproduce this hash
+    with pytest.raises(c0b.C0bError) as exc_info:
+        c0b.apply_freeze(broken)
+    assert exc_info.value.code is c0b.C0bRefusal.STAGED_SPEC_INVALID
+    assert not list(spec_path.parent.glob("*.c0b-pending"))
+    assert parse_search_spec(spec_path.read_text(encoding="utf-8")).value("metadata.status") == (
+        "DRAFT_v1"
+    )  # the real spec was never replaced
+
+
+def test_the_artifact_manifest_names_the_text_that_was_flipped(tmp_path: Path) -> None:
+    """The freeze stage records its own plan's before/after hashes (never a later text's)."""
+    measurement = _complete_measurement(tmp_path)
+    out_dir = tmp_path / "out"
+    code = c0b_cli.main(
+        [
+            "--phase",
+            "freeze",
+            "--spec",
+            measurement.spec_path,
+            "--matrix",
+            str(REAL_MATRIX),
+            "--report",
+            measurement.merne.report_path,  # type: ignore[union-attr]
+            "--freeze-manifest",
+            measurement.merne.freeze_path,  # type: ignore[union-attr]
+            "--out-dir",
+            str(out_dir),
+            "--manifest-id",
+            MANIFEST_ID,
+            "--manifest-frozen-at",
+            MANIFEST_FROZEN_AT,
+        ]
+    )
+    assert code == c0b_cli.EXIT_OK
+    frozen = load_search_spec(measurement.spec_path)
+    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["spec"]["sha256_after"] == frozen.sha256
+    assert manifest["spec"]["status_after"] == FROZEN_STATUS
+    # the before-hash names the DRAFT bytes that were actually replaced, and the canonical hash
+    # of the tree the measured values came from rides beside it
+    assert manifest["spec"]["sha256_before"] != frozen.sha256
+    assert (
+        manifest["spec"]["sha256_before"]
+        == hashlib.sha256(real_spec_text().encode("utf-8")).hexdigest()
+    )
+    assert manifest["spec"]["sha256_before_canonical"] == parse_search_spec(real_spec_text()).sha256
+
+
+def test_a_post_flip_rewrite_that_contradicts_the_frozen_leaves_refuses(tmp_path: Path) -> None:
+    """The post-flip probe: regenerated baselines can never publish evidence against the record."""
+    measurement = _complete_measurement(tmp_path)
+    out_dir = tmp_path / "out"
+    assert (
+        c0b_cli.main(
+            [
+                "--phase",
+                "freeze",
+                "--spec",
+                measurement.spec_path,
+                "--matrix",
+                str(REAL_MATRIX),
+                "--report",
+                measurement.merne.report_path,  # type: ignore[union-attr]
+                "--freeze-manifest",
+                measurement.merne.freeze_path,  # type: ignore[union-attr]
+                "--out-dir",
+                str(out_dir),
+                "--manifest-id",
+                MANIFEST_ID,
+                "--manifest-frozen-at",
+                MANIFEST_FROZEN_AT,
+            ]
+        )
+        == c0b_cli.EXIT_OK
+    )
+    frozen = load_search_spec(measurement.spec_path)
+    assert frozen.value("merne.merne_value") == "23/2500"
+    # the PB5 report is regenerated with different numbers (a re-run of the baselines job)
+    write_json(
+        Path(measurement.merne.report_path),  # type: ignore[union-attr]
+        synth_report_document(no_cost=["0.02", "0.02", "0.02", "0.01", "0.05"]),
+    )
+    report_path = measurement.merne.report_path  # type: ignore[union-attr]
+    freeze_path = measurement.merne.freeze_path  # type: ignore[union-attr]
+    code = c0b_cli.main(
+        [
+            "--phase",
+            "write",
+            "--spec",
+            measurement.spec_path,
+            "--matrix",
+            str(REAL_MATRIX),
+            "--report",
+            report_path,
+            "--freeze-manifest",
+            freeze_path,
+            "--out-dir",
+            str(out_dir),
+            "--manifest-id",
+            MANIFEST_ID,
+            "--manifest-frozen-at",
+            MANIFEST_FROZEN_AT,
+        ]
+    )
+    assert code == c0b_cli.EXIT_REFUSED
+    # the artifact on disk still carries the frozen measurement, never the contradicting one
+    merne_body = json.loads((out_dir / "merne.json").read_text(encoding="utf-8"))
+    assert merne_body["merne_value"] == frozen.value("merne.merne_value")
+
+
+def test_a_post_flip_write_of_the_same_measurement_passes(tmp_path: Path) -> None:
+    """The recovery path: re-running --phase write after a successful flip is consistent."""
+    measurement = _complete_measurement(tmp_path)
+    plan = c0b.plan_freeze(measurement, spec_path=measurement.spec_path)
+    c0b.apply_freeze(plan)
+    frozen = load_search_spec(measurement.spec_path)
+    re_measured = c0b.measure(
+        spec_path=measurement.spec_path,
+        matrix_path=REAL_MATRIX,
+        report_path=measurement.merne.report_path,  # type: ignore[union-attr]
+        freeze_path=measurement.merne.freeze_path,  # type: ignore[union-attr]
+        manifest_id=MANIFEST_ID,
+        manifest_frozen_at=MANIFEST_FROZEN_AT,
+    )
+    assert re_measured.complete
+    assert c0b.frozen_leaf_contradictions(re_measured) == ()
+    written = c0b.write_artifacts(re_measured, out_dir=tmp_path / "out")
+    assert all(path.is_file() for path in written)
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["spec"]["sha256_before"] == frozen.sha256  # the state the write found
 
 
 def test_an_already_frozen_copy_refuses_the_flip(tmp_path: Path) -> None:
@@ -454,3 +645,54 @@ def test_the_cli_freezes_a_copy_end_to_end(tmp_path: Path) -> None:
 def test_the_cli_refuses_a_missing_spec(tmp_path: Path) -> None:
     code = c0b_cli.main(["--phase", "measure", "--spec", str(tmp_path / "absent.yaml")])
     assert code == c0b_cli.EXIT_REFUSED
+
+
+def test_the_cli_boundary_refuses_an_untyped_value_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The command boundary never leaks a traceback: a bare ValueError is refused with its text."""
+
+    def exploding(**kwargs: object) -> c0b.C0bMeasurement:
+        raise ValueError("an untyped dependency defect")
+
+    monkeypatch.setattr(c0b_cli, "measure", exploding)
+    assert c0b_cli.main(["--phase", "measure"]) == c0b_cli.EXIT_REFUSED
+    assert "REFUSED: an untyped dependency defect" in capsys.readouterr().err
+
+
+def test_the_flip_commits_before_the_artifacts_are_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed artifact write leaves the flip committed (recoverable by --phase write)."""
+    measurement = _complete_measurement(tmp_path)
+
+    def exploding(*args: object, **kwargs: object) -> tuple[Path, ...]:
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(c0b_cli, "write_artifacts", exploding)
+    code = c0b_cli.main(
+        [
+            "--phase",
+            "freeze",
+            "--spec",
+            measurement.spec_path,
+            "--matrix",
+            str(REAL_MATRIX),
+            "--report",
+            measurement.merne.report_path,  # type: ignore[union-attr]
+            "--freeze-manifest",
+            measurement.merne.freeze_path,  # type: ignore[union-attr]
+            "--out-dir",
+            str(tmp_path / "out"),
+            "--manifest-id",
+            MANIFEST_ID,
+            "--manifest-frozen-at",
+            MANIFEST_FROZEN_AT,
+        ]
+    )
+    assert code == c0b_cli.EXIT_REFUSED
+    # the flip itself landed (the staging file was validated and committed), so nothing asserts a
+    # freeze that did not happen and --phase write can recover the artifacts
+    assert load_search_spec(measurement.spec_path).value("metadata.status") == FROZEN_STATUS
+    assert not list(Path(measurement.spec_path).parent.glob("*.c0b-pending"))
+    assert (tmp_path / "out" / "manifest.json").is_file() is False

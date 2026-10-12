@@ -15,7 +15,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from aiquant.runs.numbers import exact_number_json
+from aiquant.runs.numbers import exact_number_json, exact_text
 from aiquant.search.partition import MATRIX_SCHEMA, REQUIRED_FEEDS, PartitionRequest
 
 REPO = Path(__file__).resolve().parents[3]
@@ -279,10 +279,24 @@ def encoded_item(value: Fraction, *, limit: int = 0) -> dict[str, Any]:
 
     ``limit=0`` forces the digest form for every value (any exact text is longer than 0
     characters); pass ``FRACTION_CHARS_LIMIT`` to exercise the writer's real threshold instead.
+    This is the shape the merged PB5 writer emits for the **consumed per-day series** and every
+    ``cost_scenarios`` scenario (``crypto/baselines/exact.py::exact_number``).
     """
     encoded = exact_number_json(value, max_fraction_chars=limit)
     assert "fraction_sha256" in encoded, encoded  # the test asked for the encoded form
     return encoded
+
+
+def opaque_text_item(value: Fraction, *, limit: int = 0) -> dict[str, Any]:
+    """One scalar in the writer's **opaque** digest form (``runs.numbers.exact_text``).
+
+    ``baselines/exact.py::exact_text`` wraps this function with its 200-character limit; above the
+    limit it publishes ``{fraction_chars, fraction_sha256}`` with **no** readable decimal — the
+    shape the PB5 writer uses for ``denominator_usd``/``starting_equity_usd``/``equity_usd``.
+    """
+    rendered = exact_text(value, max_fraction_chars=limit)
+    assert isinstance(rendered, dict), rendered  # the test asked for the opaque form
+    return rendered
 
 
 def write_report_and_freeze(directory: Path, **overrides: Any) -> tuple[Path, Path]:

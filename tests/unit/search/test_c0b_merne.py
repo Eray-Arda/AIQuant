@@ -22,6 +22,7 @@ from c0b_support import (
     SYNTH_NO_COST,
     encoded_item,
     freeze_document,
+    opaque_text_item,
     synth_report_document,
     write_json,
     write_report_and_freeze,
@@ -231,6 +232,38 @@ def test_a_freeze_from_another_run_refuses(tmp_path: Path) -> None:
     assert _refusal_code(exc_info) is MerneRefusal.FREEZE_REPORT_MISMATCH
 
 
+def test_a_forged_report_freeze_pair_refuses(tmp_path: Path) -> None:
+    """The reviewer's forgery: a report at commit 'a…' with a freeze at 'b…' must never measure."""
+    report = write_json(tmp_path / "baselines.json", synth_report_document())
+    freeze = write_json(tmp_path / "baseline_freeze.json", freeze_document(code_commit="b" * 40))
+    with pytest.raises(MerneError) as exc_info:
+        compute_merne(
+            report_path=report,
+            freeze_path=freeze,
+            discovery_first_day=DISCOVERY_FIRST,
+            discovery_last_day=DISCOVERY_LAST,
+        )
+    assert _refusal_code(exc_info) is MerneRefusal.FREEZE_REPORT_MISMATCH
+    assert "code_commit" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "commit",
+    [
+        pytest.param("a" * 40 + "-dirty", id="dirty"),
+        pytest.param("a" * 7, id="short"),
+        pytest.param("A" * 40, id="uppercase"),
+        pytest.param("", id="empty"),
+    ],
+)
+def test_a_freeze_without_a_clean_full_commit_refuses(tmp_path: Path, commit: str) -> None:
+    """design C0b-8: a -dirty or abbreviated freeze can never be accepted ([G p.16])."""
+    freeze = write_json(tmp_path / "baseline_freeze.json", freeze_document(code_commit=commit))
+    with pytest.raises(MerneError) as exc_info:
+        read_freeze(freeze)
+    assert _refusal_code(exc_info) is MerneRefusal.FREEZE_SCHEMA_UNSUPPORTED
+
+
 def test_a_freeze_not_before_search_refuses(tmp_path: Path) -> None:
     write_json(tmp_path / "baselines.json", synth_report_document())
     freeze = write_json(
@@ -289,6 +322,29 @@ def test_the_published_x1_arm_must_be_the_net_arm(tmp_path: Path) -> None:
     with pytest.raises(MerneError) as exc_info:
         _measure(tmp_path, cost_scenarios={"x1": drifting})
     assert _refusal_code(exc_info) is MerneRefusal.X1_ARM_MISMATCH
+
+
+def test_a_length_mismatched_x1_arm_refuses_typed(tmp_path: Path) -> None:
+    """A shorter/longer 1x arm IS a disagreement — refused, never an untyped IndexError."""
+    short = list(SYNTH_NET[:4])
+    with pytest.raises(MerneError) as exc_info:
+        _measure(tmp_path, cost_scenarios={"x1": short})
+    assert _refusal_code(exc_info) is MerneRefusal.X1_ARM_MISMATCH
+    assert "length mismatch" in str(exc_info.value)
+    long = [*SYNTH_NET, "0.05"]
+    with pytest.raises(MerneError) as exc_info:
+        _measure(tmp_path, cost_scenarios={"x1": long})
+    assert _refusal_code(exc_info) is MerneRefusal.X1_ARM_MISMATCH
+
+
+def test_a_non_mapping_cost_scenarios_refuses(tmp_path: Path) -> None:
+    document = synth_report_document()
+    document["baselines"]["xsmom"]["cost_scenarios"] = ["x1"]
+    report = write_json(tmp_path / "baselines.json", document)
+    with pytest.raises(MerneError) as exc_info:
+        xsmom_daily_series(read_report(report))
+    assert _refusal_code(exc_info) is MerneRefusal.REPORT_SCHEMA_UNSUPPORTED
+    assert "never silently ignored" in str(exc_info.value)
 
 
 def test_a_matching_x1_arm_is_recorded_and_does_not_refuse(tmp_path: Path) -> None:
@@ -592,7 +648,7 @@ def test_an_unparseable_item_refuses_naming_its_index(tmp_path: Path) -> None:
 
 
 def test_an_encoded_denominator_is_accepted(tmp_path: Path) -> None:
-    """The denominator takes the same two shapes (recorded once, never sliced by the region)."""
+    """The readable encoded shape is accepted wherever a scalar carries it (recorded once)."""
     document = synth_report_document()
     document["baselines"]["xsmom"]["denominator_usd"] = encoded_item(Fraction(100000))
     report = write_json(tmp_path / "baselines.json", document)
@@ -602,3 +658,74 @@ def test_an_encoded_denominator_is_accepted(tmp_path: Path) -> None:
     assert series.precision("denominator_usd").count("encoded_decimal_exact") == 1
     measurement = _measure(tmp_path)
     assert measurement.drag.decimal_rounded_items == 0  # the denominator is exact
+
+
+def test_the_opaque_denominator_digest_is_accepted_only_when_verified(tmp_path: Path) -> None:
+    """The writer's scalar form (``exact_text``) carries no decimal: verified via the companion."""
+    opaque = opaque_text_item(Fraction(100000))
+    # the writer's scalar shape is the single-key digest (`fraction_chars` is deliberately absent
+    # there: runs.numbers.exact_text documents the cost), so no readable value is published at all
+    assert set(opaque) == {"fraction_sha256"}
+    document = synth_report_document()
+    record = document["baselines"]["xsmom"]
+    record["denominator_usd"] = opaque
+    source = record.get("starting_equity_usd", "100000")
+    assert Fraction(str(source)) == Fraction(100000)  # the companion is the same value
+    report = write_json(tmp_path / "baselines.json", document)
+    series = xsmom_daily_series(read_report(report))
+    assert series.denominator_usd == Fraction(100000)
+    precision = series.precision("denominator_usd")
+    assert precision.count("opaque_digest_verified") == 1
+    assert precision.exact_items == 1
+    # ... and the drag's precision summary counts it as exact (the digest proved the value)
+    measurement = _measure(tmp_path)
+    assert measurement.drag.decimal_rounded_items == 0
+    assert measurement.drag.drag_inputs_exact is True
+
+
+def test_an_opaque_denominator_that_no_readable_field_verifies_refuses(tmp_path: Path) -> None:
+    """A digest is never taken on faith: without a matching readable field the run refuses."""
+    document = synth_report_document()
+    record = document["baselines"]["xsmom"]
+    record["denominator_usd"] = opaque_text_item(Fraction(99999))  # the companion says 100000
+    report = write_json(tmp_path / "baselines.json", document)
+    with pytest.raises(MerneError) as exc_info:
+        xsmom_daily_series(read_report(report))
+    assert _refusal_code(exc_info) is MerneRefusal.NUMBER_SHAPE_UNSUPPORTED
+    assert "never used" in str(exc_info.value)
+
+
+def test_an_opaque_denominator_with_an_unreadable_companion_refuses(tmp_path: Path) -> None:
+    """Two opaque digests carry no number: the denominator cannot be established, so it refuses."""
+    document = synth_report_document()
+    record = document["baselines"]["xsmom"]
+    record["denominator_usd"] = opaque_text_item(Fraction(100000))
+    record["starting_equity_usd"] = {"fraction_sha256": "a" * 64}  # opaque too
+    report = write_json(tmp_path / "baselines.json", document)
+    with pytest.raises(MerneError) as exc_info:
+        xsmom_daily_series(read_report(report))
+    assert _refusal_code(exc_info) is MerneRefusal.NUMBER_SHAPE_UNSUPPORTED
+    assert "companion is unreadable" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("item", "message"),
+    [
+        pytest.param({"fraction_sha256": "a" * 64, "note": "x"}, "unknown keys", id="unknown_key"),
+        pytest.param({"fraction_chars": 5}, "opaque digest form", id="chars_only"),
+        pytest.param({"fraction_sha256": "abc"}, "64-hex", id="short_digest"),
+        pytest.param(
+            {"fraction_sha256": "a" * 64, "fraction_chars": "5"}, "positive int", id="chars_string"
+        ),
+    ],
+)
+def test_an_unsupported_opaque_denominator_refuses(
+    tmp_path: Path, item: object, message: str
+) -> None:
+    document = synth_report_document()
+    document["baselines"]["xsmom"]["denominator_usd"] = item
+    report = write_json(tmp_path / "baselines.json", document)
+    with pytest.raises(MerneError) as exc_info:
+        xsmom_daily_series(read_report(report))
+    assert _refusal_code(exc_info) is MerneRefusal.NUMBER_SHAPE_UNSUPPORTED
+    assert message in str(exc_info.value)

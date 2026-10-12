@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Final
 
 from aiquant.campaigns.errors import CampaignError
+from aiquant.holdout.seal import SealedAccessError
 from aiquant.search.c0b import (
     ARTIFACT_FILES,
     DEFAULT_OUT_DIR,
@@ -76,12 +77,13 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _summary(measurement: C0bMeasurement) -> list[str]:
+def _summary(measurement: C0bMeasurement, *, phase: str) -> list[str]:
     lines = [
-        f"phase: {PHASE_MEASURE}",
+        f"phase: {phase}",
         f"spec: {measurement.spec_path}",
         f"status: {measurement.spec_status}",
         f"sha256: {measurement.spec_sha256}",
+        f"spec_file_sha256: {measurement.spec_file_sha256}",
     ]
     if measurement.lock is not None:
         lock = measurement.lock
@@ -138,10 +140,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 sys.stdout.write(payload + "\n")
             else:
-                sys.stdout.write("".join(line + "\n" for line in _summary(measurement)))
+                sys.stdout.write(
+                    "".join(line + "\n" for line in _summary(measurement, phase=args.phase))
+                )
             return EXIT_OK if measurement.complete else EXIT_REFUSED
         if not measurement.complete:
-            sys.stdout.write("".join(line + "\n" for line in _summary(measurement)))
+            sys.stdout.write(
+                "".join(line + "\n" for line in _summary(measurement, phase=args.phase))
+            )
             sys.stderr.write(
                 "REFUSED: the phase needs a complete measurement (the partition lock, MERNE and "
                 "the drawn certification manifest)\n"
@@ -149,14 +155,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             return EXIT_REFUSED
         if args.phase == PHASE_WRITE:
             write_artifacts(measurement, out_dir=args.out_dir)
-            sys.stdout.write("".join(line + "\n" for line in _summary(measurement)))
+            sys.stdout.write(
+                "".join(line + "\n" for line in _summary(measurement, phase=args.phase))
+            )
             sys.stdout.write("".join(line + "\n" for line in _write_lines(args.out_dir, None)))
             return EXIT_OK
+        # the freeze flips FIRST (staged, verified, committed), then writes the artifacts that
+        # name that exact flip: a failed flip can never leave artifacts asserting a freeze that
+        # did not happen, and a successful flip is recoverable by re-running --phase write
         plan = plan_freeze(measurement, spec_path=args.spec)
-        write_artifacts(measurement, out_dir=args.out_dir, spec_sha256_after=plan.after_sha256)
         apply_freeze(plan)
         spec = validate_frozen_spec(plan)
-        lines = _summary(measurement)
+        write_artifacts(
+            measurement,
+            out_dir=args.out_dir,
+            spec_sha256_before=plan.before_sha256,
+            spec_sha256_after=plan.after_sha256,
+        )
+        lines = _summary(measurement, phase=args.phase)
         lines += _write_lines(args.out_dir, plan.after_sha256)
         lines += [
             f"frozen: {plan.spec_path}",
@@ -178,7 +194,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         SpecFillError,
         SearchSpecError,
         CampaignError,
+        SealedAccessError,
         OSError,
+        # the CLI boundary: any remaining ValueError (a malformed input that no reader typed yet)
+        # is refused with its message, never leaked as a traceback (design §5)
+        ValueError,
     ) as exc:
         sys.stderr.write(f"REFUSED: {exc}\n")
         return EXIT_REFUSED

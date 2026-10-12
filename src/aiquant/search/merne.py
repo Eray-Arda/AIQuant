@@ -66,7 +66,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any, Final
 
-from aiquant.runs.numbers import fraction_sha256
+from aiquant.runs.numbers import exact_fraction_chars, fraction_sha256
 
 __all__ = [
     "DEFAULT_FREEZE_PATH",
@@ -111,18 +111,42 @@ DRAG_INPUT_SERIES: Final[tuple[str, ...]] = (
 ENCODED_ITEM_KEYS: Final[frozenset[str]] = frozenset(
     {"fraction", "fraction_sha256", "fraction_chars", "decimal", "decimal_is_exact"}
 )
+#: The keys of the **opaque** digest form (``runs.numbers.exact_text`` above the limit): no
+#: decimal reading at all. The PB5 writer publishes it for scalars such as ``denominator_usd``.
+OPAQUE_TEXT_KEYS: Final[frozenset[str]] = frozenset({"fraction_sha256", "fraction_chars"})
+#: The readable published field an opaque ``denominator_usd`` digest is verified against.
+DENOMINATOR_COMPANION: Final = "starting_equity_usd"
 #: The item kinds the provenance records (one per published item).
 _KIND_PLAIN_TEXT: Final = "plain_text"
 _KIND_ENCODED_FRACTION: Final = "encoded_fraction"
 _KIND_ENCODED_DECIMAL_EXACT: Final = "encoded_decimal_exact"
 _KIND_ENCODED_DECIMAL_ROUNDED: Final = "encoded_decimal_rounded"
+_KIND_OPAQUE_DIGEST_VERIFIED: Final = "opaque_digest_verified"
 ITEM_KINDS: Final[tuple[str, ...]] = (
     _KIND_PLAIN_TEXT,
     _KIND_ENCODED_FRACTION,
     _KIND_ENCODED_DECIMAL_EXACT,
     _KIND_ENCODED_DECIMAL_ROUNDED,
+    _KIND_OPAQUE_DIGEST_VERIFIED,
+)
+#: The report and freeze fields that must agree for the pair to be one frozen run (C0b-8).
+FREEZE_IDENTITY_KEYS: Final[tuple[str, ...]] = (
+    "spec_path",
+    "spec_status",
+    "spec_file_sha256",
+    "spec_canonical_json_sha256",
+    "code_commit",
 )
 _SHA256_RE: Final = re.compile(r"^[0-9a-f]{64}$")
+_COMMIT_RE: Final = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _brief(value: object, limit: int = 60) -> str:
+    """A value as a bounded excerpt for a refusal message (a full-span reading is huge)."""
+    text = repr(value)
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}… ({len(text)} chars)"
 
 
 class MerneRefusal(StrEnum):
@@ -221,7 +245,9 @@ def read_freeze(path: Path | str = DEFAULT_FREEZE_PATH) -> Pb5Freeze:
 
     Raises:
         MerneError: ``FREEZE_MISSING`` (absent/unreadable/not JSON) or
-            ``FREEZE_SCHEMA_UNSUPPORTED`` (no ``frozen_before_search``/``spec_*`` identity).
+            ``FREEZE_SCHEMA_UNSUPPORTED`` (no ``frozen_before_search``/``spec_*`` identity, or a
+            ``code_commit`` that is not a full 40-hex commit — a ``-dirty`` or abbreviated freeze
+            is refused, [G p.16]: the freeze pins the **committed** source).
     """
     document = _load_json(path, code=MerneRefusal.FREEZE_MISSING, label="baseline freeze manifest")
     if document.get("frozen_before_search") is not True:
@@ -230,12 +256,20 @@ def read_freeze(path: Path | str = DEFAULT_FREEZE_PATH) -> Pb5Freeze:
             "whose freeze is not before the search cannot preregister MERNE ([G p.16])",
             MerneRefusal.FREEZE_SCHEMA_UNSUPPORTED,
         )
-    for key in ("spec_path", "spec_status", "spec_file_sha256", "spec_canonical_json_sha256"):
+    for key in FREEZE_IDENTITY_KEYS:
         if not isinstance(document.get(key), str) or not document.get(key):
             raise MerneError(
                 f"{path}: the freeze manifest lacks {key!r}",
                 MerneRefusal.FREEZE_SCHEMA_UNSUPPORTED,
             )
+    commit = str(document.get("code_commit"))
+    if _COMMIT_RE.fullmatch(commit) is None:
+        raise MerneError(
+            f"{path}: the freeze manifest's code_commit is {commit!r}, not a full 40-hex commit; "
+            "a -dirty or abbreviated freeze is refused (the baselines' freeze must pin the "
+            "committed source, [G p.16])",
+            MerneRefusal.FREEZE_SCHEMA_UNSUPPORTED,
+        )
     return Pb5Freeze(path=str(path), sha256=file_sha256(path), document=document)
 
 
@@ -270,11 +304,12 @@ class SeriesPrecision:
 
     @property
     def exact_items(self) -> int:
-        """Items whose published reading is exact (plain text, ``fraction``, or exact decimal)."""
+        """Items whose published reading is exact (plain text, ``fraction``, exact or opaque)."""
         return (
             self.count(_KIND_PLAIN_TEXT)
             + self.count(_KIND_ENCODED_FRACTION)
             + self.count(_KIND_ENCODED_DECIMAL_EXACT)
+            + self.count(_KIND_OPAQUE_DIGEST_VERIFIED)
         )
 
     @property
@@ -283,9 +318,22 @@ class SeriesPrecision:
         return self.count(_KIND_ENCODED_DECIMAL_ROUNDED)
 
     def select(self, indices: Sequence[int]) -> SeriesPrecision:
-        """The provenance of the locked discovery region's items (a scalar is unchanged)."""
+        """The provenance of the locked discovery region's items (a scalar is unchanged).
+
+        Raises:
+            MerneError: an index outside this series' items — a series published at a different
+                length than the day series is refused typed, never an untyped ``IndexError``
+                (design §5).
+        """
         if not self.per_day:
             return self
+        if any(not 0 <= index < len(self.kinds) for index in indices):
+            raise MerneError(
+                f"{self.series}: the provenance carries {len(self.kinds)} items against a day "
+                f"index reaching {max(indices) if indices else -1}; the series was published at a "
+                "different length than the decision days and no statistic is computed over it",
+                MerneRefusal.REPORT_SCHEMA_UNSUPPORTED,
+            )
         return SeriesPrecision(
             series=self.series, kinds=tuple(self.kinds[index] for index in indices)
         )
@@ -335,24 +383,34 @@ class XsmomDailySeries:
 
 
 def _parse_exact_text(raw: object, *, series: str, index: int | None) -> Fraction:
-    """One exact number text as a Fraction, refusing floats, bools and unparseable entries."""
+    """One exact number text as a Fraction, refusing floats, bools and unparseable entries.
+
+    A reading beyond CPython's int-to-str digit guard (4300 digits by default) cannot be parsed
+    into an ``int`` and is refused typed rather than crashing. The bound is documented, not
+    worked around (no ``sys.set_int_max_str_digits`` call exists in this package): the published
+    decimals of the frozen baseline's per-day returns are 15 significant digits and the exact
+    terminating readings stay far below the guard, so the bound is unreachable for realistic
+    magnitudes — the writer's own ``baselines.exact`` renders past it, and such a value could only
+    be published in the digest form, which this reader takes without converting it to text.
+    """
     where = series if index is None else f"{series}[{index}]"
     if isinstance(raw, (float, bool)):
         raise MerneError(
-            f"the xsmom {where} carries a float or bool ({raw!r}); the report's exact-number "
-            "readings are required (a float would round the measurement)",
+            f"the xsmom {where} carries a float or bool ({_brief(raw)}); the report's "
+            "exact-number readings are required (a float would round the measurement)",
             MerneRefusal.REPORT_SCHEMA_UNSUPPORTED,
         )
     if not isinstance(raw, str) or not raw.strip():
         raise MerneError(
-            f"the xsmom {where} carries {raw!r}, not an exact number",
+            f"the xsmom {where} carries {_brief(raw)}, not an exact number",
             MerneRefusal.REPORT_SCHEMA_UNSUPPORTED,
         )
     try:
         return Fraction(raw)
     except (ValueError, ZeroDivisionError):
         raise MerneError(
-            f"the xsmom {where} carries {raw!r}, not an exact number",
+            f"the xsmom {where} carries {_brief(raw)}, not an exact number (a reading beyond "
+            "CPython's int-to-str digit guard cannot be parsed and is refused, not approximated)",
             MerneRefusal.REPORT_SCHEMA_UNSUPPORTED,
         ) from None
 
@@ -370,8 +428,8 @@ def _exact_item(raw: object, *, series: str, index: int | None = None) -> tuple[
         return _parse_exact_text(raw, series=series, index=index), _KIND_PLAIN_TEXT
     if not isinstance(raw, Mapping):
         raise MerneError(
-            f"the xsmom {series}[{index}] is {type(raw).__name__} ({raw!r}); an item is either a "
-            "plain exact string or the encoded number mapping "
+            f"the xsmom {series}[{index}] is {type(raw).__name__} ({_brief(raw)}): an item is "
+            "either a plain exact string or the encoded number mapping "
             "{fraction | fraction_sha256(+fraction_chars), decimal, decimal_is_exact} "
             "(C0b-18) — an item is never silently skipped",
             MerneRefusal.NUMBER_SHAPE_UNSUPPORTED,
@@ -467,6 +525,73 @@ def _exact_item(raw: object, *, series: str, index: int | None = None) -> tuple[
     return value, _KIND_ENCODED_DECIMAL_ROUNDED
 
 
+def _resolve_denominator(record: Mapping[str, Any]) -> tuple[Fraction, str]:
+    """The xsmom denominator's value and kind, accepting the writer's shapes for a scalar.
+
+    The writer publishes a scalar through ``baselines.exact.exact_text`` →
+    ``runs.numbers.exact_text``: a plain string, or above the character limit the **opaque** digest
+    form ``{fraction_chars, fraction_sha256}`` with no readable value at all (unlike the encoded
+    readable form of the per-day series). An opaque digest is accepted only when a readable
+    published field of the same value verifies it — for the xsmom source its
+    :data:`DENOMINATOR_COMPANION` ``starting_equity_usd`` *is* the denominator (both are the
+    frozen starting equity), so the digest is re-derived from that field and matched; a digest no
+    readable field verifies is refused, never guessed.
+
+    Raises:
+        MerneError: ``NUMBER_SHAPE_UNSUPPORTED`` (any other shape, or an opaque digest that no
+            readable published field verifies) or the refusals of :func:`_exact_item`.
+    """
+    raw = record.get("denominator_usd")
+    if isinstance(raw, Mapping) and "decimal" not in raw:
+        unknown = sorted(str(key) for key in raw if key not in OPAQUE_TEXT_KEYS)
+        if unknown or "fraction_sha256" not in raw:
+            raise MerneError(
+                f"the xsmom denominator_usd is {_brief(dict(raw))}: neither a published exact "
+                f"reading nor the opaque digest form (keys {sorted(OPAQUE_TEXT_KEYS)}; unknown "
+                f"keys {unknown}) (C0b-18)",
+                MerneRefusal.NUMBER_SHAPE_UNSUPPORTED,
+            )
+        digest = raw.get("fraction_sha256")
+        if not isinstance(digest, str) or _SHA256_RE.fullmatch(digest) is None:
+            raise MerneError(
+                f"the xsmom denominator_usd's opaque digest is {_brief(digest)}, not a lowercase "
+                "64-hex digest (C0b-18)",
+                MerneRefusal.NUMBER_SHAPE_UNSUPPORTED,
+            )
+        chars = raw.get("fraction_chars")
+        if chars is not None and (
+            not isinstance(chars, int) or isinstance(chars, bool) or chars < 1
+        ):
+            raise MerneError(
+                f"the xsmom denominator_usd's opaque form carries fraction_chars={_brief(chars)}, "
+                "not a positive int (C0b-18)",
+                MerneRefusal.NUMBER_SHAPE_UNSUPPORTED,
+            )
+        try:
+            companion, _kind = _exact_item(
+                record.get(DENOMINATOR_COMPANION), series=DENOMINATOR_COMPANION
+            )
+        except MerneError as exc:
+            raise MerneError(
+                f"the xsmom denominator_usd is published as an opaque digest with no readable "
+                f"value and its {DENOMINATOR_COMPANION} companion is unreadable ({exc}); a "
+                "denominator that cannot be established from a readable published field is "
+                "refused, never guessed (C0b-18)",
+                MerneRefusal.NUMBER_SHAPE_UNSUPPORTED,
+            ) from None
+        derived = fraction_sha256(companion)
+        if derived != digest or (chars is not None and exact_fraction_chars(companion) != chars):
+            raise MerneError(
+                f"the xsmom denominator_usd's opaque digest {digest} is not the digest of the "
+                f"report's {DENOMINATOR_COMPANION} ({derived}); an opaque value no readable "
+                "published field verifies is refused, never used (C0b-18)",
+                MerneRefusal.NUMBER_SHAPE_UNSUPPORTED,
+            )
+        return companion, _KIND_OPAQUE_DIGEST_VERIFIED
+    value, kind = _exact_item(raw, series="denominator_usd")
+    return value, kind
+
+
 def _exact_series(raw: object, *, series: str) -> tuple[tuple[Fraction, ...], SeriesPrecision]:
     """A published series as Fractions plus its precision provenance; no item may be skipped.
 
@@ -477,7 +602,7 @@ def _exact_series(raw: object, *, series: str) -> tuple[tuple[Fraction, ...], Se
     if not isinstance(raw, list) or not raw:
         raise MerneError(
             f"the xsmom baseline's {series!r} series is "
-            f"{type(raw).__name__} ({raw!r}), not a non-empty list of published items",
+            f"{type(raw).__name__} ({_brief(raw)}), not a non-empty list of published items",
             MerneRefusal.REPORT_SCHEMA_UNSUPPORTED,
         )
     values: list[Fraction] = []
@@ -581,9 +706,7 @@ def xsmom_daily_series(report: Pb5Report) -> XsmomDailySeries:
             "never computed across misaligned arms",
             MerneRefusal.REPORT_SCHEMA_UNSUPPORTED,
         )
-    denominator, denominator_kind = _exact_item(
-        record.get("denominator_usd"), series="denominator_usd"
-    )
+    denominator, denominator_kind = _resolve_denominator(record)
     denominator_precision = SeriesPrecision(
         series="denominator_usd", kinds=(denominator_kind,), per_day=False
     )
@@ -625,10 +748,26 @@ def xsmom_daily_series(report: Pb5Report) -> XsmomDailySeries:
         costs_precision,
         denominator_precision,
     ]
-    if isinstance(scenarios, Mapping) and isinstance(scenarios.get("x1"), list):
-        x1, x1_precision = _exact_series(scenarios["x1"], series="cost_scenarios.x1")
-        precisions.append(x1_precision)
-        if len(x1) == len(net):
+    if "cost_scenarios" in record:
+        scenarios = record.get("cost_scenarios")
+        if not isinstance(scenarios, Mapping):
+            raise MerneError(
+                f"{report.path}: the xsmom cost_scenarios is "
+                f"{type(scenarios).__name__} ({_brief(scenarios)}), not a mapping of scenarios; a "
+                "present field is never silently ignored (C0b-18)",
+                MerneRefusal.REPORT_SCHEMA_UNSUPPORTED,
+            )
+        if scenarios.get("x1") is not None:
+            x1, x1_precision = _exact_series(scenarios["x1"], series="cost_scenarios.x1")
+            if len(x1) != len(net):
+                raise MerneError(
+                    f"{report.path}: the published 'x1' cost scenario carries {len(x1)} items "
+                    f"against daily_net_account_returns' {len(net)}; a length mismatch IS a "
+                    "disagreement — the drag is measured at 1x costs (PD46) and the report's own "
+                    "1x arm must be the net arm it reads, item for item",
+                    MerneRefusal.X1_ARM_MISMATCH,
+                )
+            precisions.append(x1_precision)
             x1_matches = x1 == net
             if not x1_matches:
                 rounded = x1_precision.decimal_rounded_items + net_precision.decimal_rounded_items
@@ -858,14 +997,13 @@ def compute_merne(
     freeze = read_freeze(freeze_path)
     header = _require_mapping(report.document.get("header"), "header")
     mismatched = sorted(
-        key
-        for key in ("spec_path", "spec_status", "spec_file_sha256", "spec_canonical_json_sha256")
-        if str(header.get(key)) != str(freeze.document.get(key))
+        key for key in FREEZE_IDENTITY_KEYS if str(header.get(key)) != str(freeze.document.get(key))
     )
     if mismatched:
         raise MerneError(
             f"{report.path} and {freeze.path} disagree on {mismatched}: the report is not the "
-            "report of that freeze; MERNE reads one frozen run (C0b-8)",
+            "report of that freeze; MERNE reads one frozen run (C0b-8: the pair's spec identity "
+            "and code commit must agree, so a forged or mixed pair can never be measured)",
             MerneRefusal.FREEZE_REPORT_MISMATCH,
         )
     series = xsmom_daily_series(report)

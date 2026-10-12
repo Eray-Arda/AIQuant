@@ -108,6 +108,9 @@ class C0bRefusal(StrEnum):
 
     SPEC_MISSING = "SPEC_MISSING"
     SPEC_ALREADY_FROZEN = "SPEC_ALREADY_FROZEN"
+    SPEC_DRIFT = "SPEC_DRIFT"
+    STAGED_SPEC_INVALID = "STAGED_SPEC_INVALID"
+    FROZEN_LEAVES_CONTRADICTION = "FROZEN_LEAVES_CONTRADICTION"
     MANIFEST_IDENTITY_NOT_DECLARED = "MANIFEST_IDENTITY_NOT_DECLARED"
     MEASUREMENT_INCOMPLETE = "MEASUREMENT_INCOMPLETE"
 
@@ -127,6 +130,7 @@ class C0bMeasurement:
     spec_path: str
     spec_status: str | None
     spec_sha256: str | None
+    spec_file_sha256: str | None = None
     lock: PartitionLock | None = None
     merne: MerneMeasurement | None = None
     manifest: DrawnCertificationManifest | None = None
@@ -146,6 +150,7 @@ class C0bMeasurement:
                 "path": self.spec_path,
                 "status": self.spec_status,
                 "sha256": self.spec_sha256,
+                "file_sha256": self.spec_file_sha256,
             },
             "partition_lock": self.lock.as_mapping() if self.lock is not None else None,
             "merne": self.merne.as_mapping() if self.merne is not None else None,
@@ -178,8 +183,10 @@ def measure(
     spec_text: str | None = None
     status: str | None = None
     digest: str | None = None
+    file_digest: str | None = None
     try:
         spec_text = Path(spec_path).read_text(encoding="utf-8")
+        file_digest = hashlib.sha256(spec_text.encode("utf-8")).hexdigest()
         spec = parse_search_spec(spec_text)
         digest = spec.sha256
         try:
@@ -253,6 +260,7 @@ def measure(
         spec_path=str(spec_path),
         spec_status=status,
         spec_sha256=digest,
+        spec_file_sha256=file_digest,
         lock=lock,
         merne=merne_measurement,
         manifest=drawn,
@@ -582,9 +590,17 @@ def render_markdown(name: str, measurement: C0bMeasurement) -> str:
 
 
 def artifact_mappings(
-    measurement: C0bMeasurement, *, spec_sha256_after: str | None = None
+    measurement: C0bMeasurement,
+    *,
+    spec_sha256_before: str | None = None,
+    spec_sha256_after: str | None = None,
 ) -> Mapping[str, Mapping[str, Any]]:
     """The JSON artifact bodies (the manifest.json carries the dependency identities).
+
+    The ``spec`` block records the flip's own hashes when the caller knows them (the freeze stage
+    passes its plan's before/after): ``sha256_before`` is the hash of the text that was actually
+    flipped, never a hash of some later text, and ``sha256_after`` is the frozen spec's canonical
+    hash. A standalone ``--phase write`` passes neither and the block states the state it found.
 
     Raises:
         C0bError: ``MEASUREMENT_INCOMPLETE`` while a block is unmeasured.
@@ -609,14 +625,29 @@ def artifact_mappings(
             "spec": {
                 "path": measurement.spec_path,
                 "status_before": measurement.spec_status,
-                "sha256_before": measurement.spec_sha256,
+                "sha256_before": (
+                    spec_sha256_before
+                    if spec_sha256_before is not None
+                    else measurement.spec_sha256
+                ),
                 "status_after": FROZEN_STATUS if spec_sha256_after is not None else None,
                 "sha256_after": spec_sha256_after,
+                "sha256_before_canonical": measurement.spec_sha256,
+                "sha256_before_note": (
+                    "sha256_before is the raw hash of the text the flip actually replaced (the "
+                    "freeze plan's before_sha256, which plan_freeze has verified these bytes "
+                    "against); sha256_before_canonical is the tree the measured values came from"
+                    if spec_sha256_before is not None
+                    else "no flip ran with this write: sha256_before is the hash of the spec the "
+                    "measurement read (the freeze stage records the plan's own before/after "
+                    "hashes here)"
+                ),
                 "sha256_after_note": (
                     "null until the freeze stage writes the filled spec; the flip's fills are "
                     "listed in the freeze plan printed by the CLI"
                     if spec_sha256_after is None
-                    else "the canonical hash the filled spec must re-derive"
+                    else "the canonical hash the filled spec must re-derive (verified before the "
+                    "staged file replaced the spec)"
                 ),
             },
             "partition_lock": {
@@ -651,27 +682,96 @@ def artifact_mappings(
     }
 
 
+def frozen_leaf_contradictions(measurement: C0bMeasurement) -> tuple[tuple[str, str, str], ...]:
+    """``(path, frozen value, measured value)`` for every enumerated leaf a frozen spec contradicts.
+
+    The freeze is a one-way transition, so a stage that runs after it publishes **evidence for the
+    frozen record**: this check compares the measurement's own leaf values against the leaves the
+    frozen spec carries and reports every disagreement. A spec that is absent, unparseable or still
+    ``DRAFT_v1`` has no frozen record to contradict and yields no rows (the first write of a fresh
+    flip).
+    """
+    target = Path(measurement.spec_path)
+    try:
+        spec = parse_search_spec(target.read_text(encoding="utf-8"))
+    except (OSError, SearchSpecError):
+        return ()
+    try:
+        status = str(spec.value("metadata.status"))
+    except KeyError:
+        return ()
+    if status != FROZEN_STATUS:
+        return ()
+    rows: list[tuple[str, str, str]] = []
+    for fill in spec_fills(measurement):
+        try:
+            frozen = str(spec.value(fill.path))
+        except KeyError:
+            rows.append((fill.path, "<absent>", fill.value))
+            continue
+        if frozen != fill.value:
+            rows.append((fill.path, frozen, fill.value))
+    return tuple(rows)
+
+
 def write_artifacts(
     measurement: C0bMeasurement,
     *,
     out_dir: Path | str = DEFAULT_OUT_DIR,
+    spec_sha256_before: str | None = None,
     spec_sha256_after: str | None = None,
 ) -> tuple[Path, ...]:
     """Write the artifact set (JSON + markdown + the manifest) and return the paths.
 
+    Each file is written through its own temporary file and ``os.replace`` (per-file atomic: a
+    reader never sees a half-written artifact), and every artifact is validated against a frozen
+    spec before anything is written.
+
     Raises:
-        C0bError: ``MEASUREMENT_INCOMPLETE``; the files are then not written at all.
+        C0bError: ``MEASUREMENT_INCOMPLETE`` (a block is missing) or
+            ``FROZEN_LEAVES_CONTRADICTION`` (the spec is ``FROZEN_v1`` and this measurement's leaf
+            values disagree with the frozen ones — a re-run against a regenerated report can never
+            silently publish evidence that contradicts the frozen record); the files are then not
+            written at all.
     """
-    bodies = artifact_mappings(measurement, spec_sha256_after=spec_sha256_after)
+    if not measurement.complete:
+        raise C0bError(
+            "the artifacts are written only from a complete measurement",
+            C0bRefusal.MEASUREMENT_INCOMPLETE,
+        )
+    contradictions = frozen_leaf_contradictions(measurement)
+    if contradictions:
+        detail = "; ".join(
+            f"{path}: frozen {frozen!r} vs measured {measured!r}"
+            for path, frozen, measured in contradictions[:4]
+        )
+        raise C0bError(
+            f"the spec at {measurement.spec_path} is {FROZEN_STATUS} and this measurement "
+            f"contradicts {len(contradictions)} of its frozen leaves ({detail}); the artifacts "
+            "never publish evidence against the frozen record (the report or the declared "
+            "identity changed after the flip)",
+            C0bRefusal.FROZEN_LEAVES_CONTRADICTION,
+        )
+    bodies = artifact_mappings(
+        measurement, spec_sha256_before=spec_sha256_before, spec_sha256_after=spec_sha256_after
+    )
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     for name in ARTIFACT_FILES:
         path = directory / name
-        if name.endswith(".json"):
-            path.write_text(_dump_json(bodies[name]), encoding="utf-8")
-        else:
-            path.write_text(render_markdown(name, measurement), encoding="utf-8")
+        body = (
+            _dump_json(bodies[name])
+            if name.endswith(".json")
+            else render_markdown(name, measurement)
+        )
+        pending = path.with_name(path.name + ".pending")
+        try:
+            pending.write_text(body, encoding="utf-8")
+            os.replace(pending, path)
+        except BaseException:
+            pending.unlink(missing_ok=True)
+            raise
         written.append(path)
     return tuple(written)
 
@@ -694,10 +794,12 @@ def plan_freeze(
     """Build the filled spec text and its hashes **without writing anything**.
 
     Raises:
-        C0bError: ``MEASUREMENT_INCOMPLETE`` (a block is missing), ``SPEC_MISSING``, or
+        C0bError: ``MEASUREMENT_INCOMPLETE`` (a block is missing), ``SPEC_MISSING``,
             ``SPEC_ALREADY_FROZEN`` (the flip is a one-way transition; [G p.9]/the spec's own
             ``metadata.changes_need_new_version`` means a frozen spec changes only by a new
-            version with a written reason, never by re-running the flip).
+            version with a written reason, never by re-running the flip) or ``SPEC_DRIFT`` (the
+            text on disk is not the text the measurement was made from — a concurrent edit or a
+            stale measurement is refused, never flipped).
         SpecFillError: the spec's shape cannot be spliced safely.
         CampaignError: C6's readers refused the filled text (``MANIFEST_NOT_FROZEN`` /
             ``SEED_MANIFEST_MISMATCH``) — nothing is written.
@@ -720,6 +822,24 @@ def plan_freeze(
             "(metadata.changes_need_new_version; [G p.9])",
             C0bRefusal.SPEC_ALREADY_FROZEN,
         )
+    if measurement.spec_sha256 is None or current.sha256 != measurement.spec_sha256:
+        raise C0bError(
+            f"{target}: the spec's canonical hash {current.sha256} is not the hash the "
+            f"measurement was made from ({measurement.spec_sha256}); the flip never writes the "
+            "pins of a text it did not measure (a concurrent edit or a stale measurement is "
+            "refused — re-run the measure stage)",
+            C0bRefusal.SPEC_DRIFT,
+        )
+    file_digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    if measurement.spec_file_sha256 is None or file_digest != measurement.spec_file_sha256:
+        raise C0bError(
+            f"{target}: the spec's bytes changed since the measurement (canonical "
+            f"{current.sha256} unchanged, file {file_digest} against "
+            f"{measurement.spec_file_sha256}); the flip records the before-hash of the text it "
+            "actually flips, so a text that drifted — comments included — is re-measured, never "
+            "spliced (C0b-19)",
+            C0bRefusal.SPEC_DRIFT,
+        )
     filled = apply_fills(text, fills)
     parsed = parse_search_spec(filled)
     # C6's own readers must accept the filled text and re-derive the pinned identity BEFORE it is
@@ -735,11 +855,33 @@ def plan_freeze(
 
 
 def apply_freeze(plan: FreezePlan) -> str:
-    """Write the planned text atomically (temp file + ``os.replace``) and return the path."""
+    """Stage, validate, then commit the flip (``os.replace``); a failure leaves no trace.
+
+    The staged file is re-loaded and re-verified (**FROZEN_v1**, the planned canonical hash, C6's
+    identity round trip) before it replaces the real spec, and the staging file is removed on any
+    failure — a failed flip never leaves a ``.c0b-pending`` beside the spec or a half-flipped one
+    in place.
+
+    Raises:
+        C0bError: ``STAGED_SPEC_INVALID`` (the staged text did not reproduce the planned hash).
+        SearchSpecError, CampaignError: the loader's or C6's refusals on the staged text.
+    """
     target = Path(plan.spec_path)
     pending = target.with_name(target.name + ".c0b-pending")
-    pending.write_text(plan.filled_text, encoding="utf-8")
-    os.replace(pending, target)
+    try:
+        pending.write_text(plan.filled_text, encoding="utf-8")
+        staged = load_frozen_search_spec(pending)
+        if staged.sha256 != plan.after_sha256:
+            raise C0bError(
+                f"{pending}: the staged flip's canonical hash {staged.sha256} is not the planned "
+                f"{plan.after_sha256}; the real spec is left untouched",
+                C0bRefusal.STAGED_SPEC_INVALID,
+            )
+        require_round_trip(staged)
+        os.replace(pending, target)
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        raise
     return plan.spec_path
 
 
