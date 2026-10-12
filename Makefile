@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec nulls calibrate gate-c recon-packet
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec c0b nulls calibrate gate-c recon-packet
 
 check: lint format-check typecheck oracles test
 
@@ -237,6 +237,25 @@ gate-b:
 # `make calibrate` (C6) uses. Run it twice: the printed hash must not change.
 search-spec:
 	uv run python -m aiquant.search.spec_cli --spec specs/search_spec.yaml
+
+# C0b (plan_phase0c C0; PD30, PD39, PD46; specs/c0b_design.md): the MEASURED partition lock and
+# MERNE, the drawn certification seed manifest and the spec freeze. `--phase measure` (the
+# default) is READ-ONLY: it measures the lock from the committed PB1 source-by-instrument matrix
+# (reports/pb1/source_by_instrument.json), MERNE from the frozen PB5 baselines
+# (reports/pb5/baselines.json + baseline_freeze.json, the discovery-region drag, never a
+# full-sample figure) and the certification manifest (requires --manifest-id/--manifest-frozen-at:
+# C6-R13 has no default identity), prints a summary (--json for the full mapping) and EXITS 2
+# while a block is unavailable, naming it - an incomplete C0b is never a fake success.
+# `--phase write` writes reports/gate_c/c0b/ artifacts only from a complete measurement;
+# `--phase freeze` additionally applies the enumerated leaf fills to specs/search_spec.yaml
+# (byte-preserving: no comment, blank line or other leaf moves), writes it atomically and then
+# re-loads it, requiring FROZEN_v1 and C6's frozen-manifest identity round trip. Phase 1 of C0b
+# (before the PB5 freeze) runs `measure` only: no real spec or artifact is written.
+# Run it twice: every printed digest and the artifacts must not change. Examples:
+#   C0B_ARGS="--phase measure --json"
+#   C0B_ARGS="--phase freeze --manifest-id <id> --manifest-frozen-at <instant>"
+c0b:
+	uv run python -m aiquant.search.c0b_cli $(C0B_ARGS)
 
 # The 0C targets below: `nulls` became real in C5 (its recipe documents the command); `calibrate`
 # and `gate-c` remain deliberate stubs (the acquire/gate-a pattern): they print what will implement
