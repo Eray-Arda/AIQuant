@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import json
 from datetime import date, timedelta
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from aiquant.runs.numbers import exact_number_json
 from aiquant.search.partition import MATRIX_SCHEMA, REQUIRED_FEEDS, PartitionRequest
 
 REPO = Path(__file__).resolve().parents[3]
@@ -261,6 +263,26 @@ def synth_report_document(**overrides: Any) -> dict[str, Any]:
     }
     values.update(overrides)
     return report_document(**values)
+
+
+# --------------------------------------------------- the encoded number form (runs.numbers)
+#: The writer's character limit in the PB5 report: a fraction whose text is longer is encoded.
+FRACTION_CHARS_LIMIT = 200
+#: A value whose exact text far exceeds the limit and whose decimal is exact (a terminating one).
+LONG_EXACT = Fraction(1, 10**250)
+#: A value whose exact text far exceeds the limit and whose decimal is a rounded rendering.
+LONG_ROUNDED = Fraction(10**250 + 1, 3)
+
+
+def encoded_item(value: Fraction, *, limit: int = 0) -> dict[str, Any]:
+    """One item in the writer's own encoded form (``runs.numbers.exact_number_json``).
+
+    ``limit=0`` forces the digest form for every value (any exact text is longer than 0
+    characters); pass ``FRACTION_CHARS_LIMIT`` to exercise the writer's real threshold instead.
+    """
+    encoded = exact_number_json(value, max_fraction_chars=limit)
+    assert "fraction_sha256" in encoded, encoded  # the test asked for the encoded form
+    return encoded
 
 
 def write_report_and_freeze(directory: Path, **overrides: Any) -> tuple[Path, Path]:

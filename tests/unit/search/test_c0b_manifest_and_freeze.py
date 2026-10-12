@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from c0b_support import (
     REAL_MATRIX,
+    encoded_item,
     freeze_document,
     real_spec_text,
     synth_report_document,
@@ -83,16 +84,19 @@ def _provisional_spec(tmp_path: Path) -> Path:
     return path
 
 
-def _synthetic_pb5(tmp_path: Path) -> tuple[Path, Path]:
+def _synthetic_pb5(tmp_path: Path, **overrides: object) -> tuple[Path, Path]:
     """A PB5 report/freeze pair whose days lie inside the real locked discovery window."""
-    report = write_json(tmp_path / "baselines.json", synth_report_document())
+    report = write_json(
+        tmp_path / "baselines.json",
+        synth_report_document(**overrides),  # type: ignore[arg-type]
+    )
     freeze = write_json(tmp_path / "baseline_freeze.json", freeze_document())
     return report, freeze
 
 
-def _complete_measurement(tmp_path: Path) -> c0b.C0bMeasurement:
+def _complete_measurement(tmp_path: Path, **overrides: object) -> c0b.C0bMeasurement:
     """A complete phase-1 rehearsal: the real matrix's lock, a synthetic MERNE, a drawn manifest."""
-    report, freeze = _synthetic_pb5(tmp_path)
+    report, freeze = _synthetic_pb5(tmp_path, **overrides)
     measurement = c0b.measure(
         spec_path=_draft_copy(tmp_path),
         matrix_path=REAL_MATRIX,
@@ -232,6 +236,32 @@ def test_the_enumerated_fill_set_is_exactly_the_designs_set(tmp_path: Path) -> N
     assert values["metadata.status"] == FROZEN_STATUS
     # no filled note carries the C0B-MEASURED marker any more (it marks unfilled blocks)
     assert all("C0B-MEASURED" not in (fill.note or "") for fill in fills)
+
+
+def test_the_merne_note_carries_the_precision_provenance(tmp_path: Path) -> None:
+    """C0b-18: the frozen drag leaf states whether its inputs were exact or rounded readings."""
+    exact_measurement = _complete_measurement(tmp_path)
+    exact_note = spec_note(
+        c0b.plan_freeze(exact_measurement, spec_path=exact_measurement.spec_path)
+    )
+    assert "Precision: every one of the" in exact_note
+    assert "published exactly" in exact_note
+    # a rounded (encoded) contributing item switches the clause to the declared approximation
+    rounded_dir = tmp_path / "rounded"
+    rounded_dir.mkdir()
+    rounded = _complete_measurement(
+        rounded_dir, funding=["10", "-20", encoded_item(Fraction(1, 3)), "0", "40"]
+    )
+    rounded_note = spec_note(c0b.plan_freeze(rounded, spec_path=rounded.spec_path))
+    assert "15-significant-digit renderings" in rounded_note
+    assert "used as published" in rounded_note
+    assert "15-significant-digit renderings" not in exact_note
+
+
+def spec_note(plan: c0b.FreezePlan) -> str:
+    """The ``merne.measured_daily_cost_drag`` note of a planned flip."""
+    tree = parse_search_spec(plan.filled_text).tree
+    return str(tree["merne"]["measured_daily_cost_drag"]["note"])
 
 
 # -------------------------------------------------------------------------- the freeze (copies)

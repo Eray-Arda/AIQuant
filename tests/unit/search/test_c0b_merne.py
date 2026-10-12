@@ -20,6 +20,7 @@ from c0b_support import (
     SYNTH_FUNDING,
     SYNTH_NET,
     SYNTH_NO_COST,
+    encoded_item,
     freeze_document,
     synth_report_document,
     write_json,
@@ -27,6 +28,7 @@ from c0b_support import (
 )
 
 from aiquant.search.merne import (
+    ITEM_KINDS,
     MerneError,
     MerneRefusal,
     compute_merne,
@@ -56,6 +58,27 @@ def _measure(tmp_path: Path, **overrides: object) -> object:
         discovery_first_day=DISCOVERY_FIRST,
         discovery_last_day=DISCOVERY_LAST,
     )
+
+
+def _report_with_item(
+    tmp_path: Path, item: object, *, series: str = "funding", index: int = 4
+) -> Path:
+    """A report whose ``series`` carries ``item`` at ``index`` (the rest left as declared)."""
+    document = synth_report_document()
+    record = document["baselines"]["xsmom"]
+    items = list(record[series])
+    items[index] = item
+    record[series] = items
+    return write_json(tmp_path / "baselines.json", document)
+
+
+def _refusal_for_item(
+    tmp_path: Path, item: object, *, series: str = "funding", index: int = 4
+) -> pytest.ExceptionInfo[MerneError]:
+    path = _report_with_item(tmp_path, item, series=series, index=index)
+    with pytest.raises(MerneError) as exc_info:
+        xsmom_daily_series(read_report(path))
+    return exc_info
 
 
 # -------------------------------------------------------------------------------- the happy path
@@ -237,7 +260,6 @@ def test_an_absent_xsmom_refuses(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "overrides",
     [
-        pytest.param({"net": ["0.01", 0.02, "0.03", "0.0", "0.04"]}, id="float_in_series"),
         pytest.param({"funding": ["10", "20"]}, id="unequal_lengths"),
         pytest.param({"denominator": "0"}, id="zero_denominator"),
         pytest.param({"denominator": "abc"}, id="unparseable_denominator"),
@@ -249,6 +271,16 @@ def test_a_malformed_report_refuses(tmp_path: Path, overrides: dict[str, object]
     with pytest.raises(MerneError) as exc_info:
         xsmom_daily_series(read_report(report))
     assert _refusal_code(exc_info) is MerneRefusal.REPORT_SCHEMA_UNSUPPORTED
+
+
+def test_a_float_item_refuses_as_an_unsupported_shape(tmp_path: Path) -> None:
+    """A float is neither documented item shape: refused loudly, never coerced (C0b-18)."""
+    document = synth_report_document(net=["0.01", 0.02, "0.03", "0.0", "0.04"])
+    report = write_json(tmp_path / "baselines.json", document)
+    with pytest.raises(MerneError) as exc_info:
+        xsmom_daily_series(read_report(report))
+    assert _refusal_code(exc_info) is MerneRefusal.NUMBER_SHAPE_UNSUPPORTED
+    assert "never silently skipped" in str(exc_info.value)
 
 
 def test_the_published_x1_arm_must_be_the_net_arm(tmp_path: Path) -> None:
@@ -324,3 +356,249 @@ def test_the_series_reader_exposes_the_report_fields(tmp_path: Path) -> None:
         fraction_text(value) for value in series.trading_costs_usd
     ]
     assert synth_report_document()["header"]["decision_days"] == len(SYNTH_DAYS)
+
+
+# ------------------------------------------------- the encoded number form (runs.numbers; C0b-18)
+def test_the_mixed_item_shapes_are_accepted_and_recorded(tmp_path: Path) -> None:
+    """Early days plain, later days encoded — the shape the real report carries from ~day 71."""
+    net = [
+        "0.01",
+        "-0.02",
+        encoded_item(Fraction("0.03")),
+        "0.0",
+        encoded_item(Fraction("0.04")),
+    ]
+    no_cost = [
+        "0.011",
+        "-0.019",
+        encoded_item(Fraction("0.031")),
+        "0.01",
+        encoded_item(Fraction("0.05")),
+    ]
+    measurement = _measure(tmp_path, net=net, no_cost=no_cost)
+    drag = measurement.drag  # type: ignore[attr-defined]
+    assert drag.days_covered == 3
+    assert drag.drag_daily == Fraction(1, 1000)  # the same value as the all-plain series
+    assert drag.drag_inputs_exact is True
+    assert drag.decimal_rounded_items == 0
+    net_precision = next(
+        row for row in drag.precisions if row.series == "daily_net_account_returns"
+    )
+    assert net_precision.items == 3  # the window's days, never the whole series
+    assert net_precision.count("plain_text") == 2
+    assert net_precision.count("encoded_decimal_exact") == 1
+    assert net_precision.exact_items == 3
+    # every kind is one of the named item kinds (the provenance cannot invent a category)
+    assert all(kind in ITEM_KINDS for row in drag.precisions for kind in row.kinds)
+
+
+def test_an_encoded_rounded_item_is_used_as_published_and_recorded(tmp_path: Path) -> None:
+    """A decimal_is_exact=false item enters the drag as its 15-digit decimal, recorded as such."""
+    rounded = encoded_item(Fraction(1, 3))
+    assert rounded["decimal"] == "0.333333333333333"
+    assert rounded["decimal_is_exact"] is False
+    funding = ["10", "-20", rounded, "0", "40"]  # the rounded item is INSIDE the window
+    measurement = _measure(tmp_path, funding=funding)
+    drag = measurement.drag  # type: ignore[attr-defined]
+    # the published 15-digit reading enters the mean exactly as published (never re-derived)
+    published = Fraction("0.333333333333333")
+    assert drag.funding_daily == (Fraction(10) - 20 + published) / 100000 / 3
+    assert drag.decimal_rounded_items == 1
+    assert drag.drag_inputs_exact is False  # the funding decomposition is approximate
+    funding_precision = next(row for row in drag.precisions if row.series == "funding")
+    assert (funding_precision.items, funding_precision.exact_items) == (3, 2)
+    assert funding_precision.count("encoded_decimal_rounded") == 1
+    # the drag itself (no_cost - net, all plain here) stays exact and says so in the artifact
+    body = measurement.as_mapping()  # type: ignore[attr-defined]
+    precision = body["drag"]["precision"]
+    assert precision["drag_inputs_exact"] is False
+    assert precision["decimal_rounded_items"] == 1
+    assert "15-significant-digit" in precision["note"]
+    assert body["drag"]["drag_daily"] == "1/1000"
+
+
+def test_a_rounded_item_outside_the_window_does_not_touch_the_drag(tmp_path: Path) -> None:
+    rounded = encoded_item(Fraction(1, 3))
+    sample = _measure(tmp_path, funding=["10", "-20", "30", "0", rounded])
+    drag = sample.drag  # type: ignore[attr-defined]
+    assert drag.drag_inputs_exact is True
+    assert drag.decimal_rounded_items == 0
+    # ... but the same report read over a wider window carries the approximation
+    report, freeze = write_report_and_freeze(tmp_path, funding=["10", "-20", "30", "0", rounded])
+    wider = compute_merne(
+        report_path=report,
+        freeze_path=freeze,
+        discovery_first_day=DISCOVERY_FIRST,
+        discovery_last_day=date(2020, 1, 5),
+    )
+    assert wider.drag.days_covered == 5
+    assert wider.drag.decimal_rounded_items == 1
+    assert wider.drag.drag_inputs_exact is False
+
+
+def test_an_exact_decimal_item_is_digest_verified(tmp_path: Path) -> None:
+    """decimal_is_exact=true: the digest is re-derived with the writer's own function."""
+    item = encoded_item(Fraction("0.01"))
+    assert set(item) == {"decimal", "decimal_is_exact", "fraction_chars", "fraction_sha256"}
+    measurement = _measure(tmp_path, funding=["10", "-20", item, "0", "40"])
+    drag = measurement.drag  # type: ignore[attr-defined]
+    funding_precision = next(row for row in drag.precisions if row.series == "funding")
+    assert funding_precision.count("encoded_decimal_exact") == 1
+    assert funding_precision.count("encoded_decimal_rounded") == 0
+
+
+def test_a_tampered_exact_digest_refuses(tmp_path: Path) -> None:
+    item = encoded_item(Fraction("0.01"))
+    tampered = dict(item)
+    tampered["fraction_sha256"] = "0" * 64
+    exc_info = _refusal_for_item(tmp_path, tampered)
+    assert _refusal_code(exc_info) is MerneRefusal.NUMBER_DIGEST_MISMATCH
+    assert "re-derived" in str(exc_info.value)
+
+
+def test_the_fraction_carrying_item_is_accepted_as_exact_text(tmp_path: Path) -> None:
+    item = {"fraction": "1/3", "decimal": "0.333333333333333", "decimal_is_exact": False}
+    funding = ["10", "-20", "30", "0", item]
+    report, _ = write_report_and_freeze(tmp_path, funding=funding)
+    series = xsmom_daily_series(read_report(report))
+    assert series.funding_usd[-1] == Fraction(1, 3)  # the exact text wins over the rounding
+    assert series.precision("funding").count("encoded_fraction") == 1
+    # a fraction and an "exact" decimal that disagree refuse
+    bad = {"fraction": "1/3", "decimal": "0.3", "decimal_is_exact": True}
+    exc_info = _refusal_for_item(tmp_path, bad)
+    assert _refusal_code(exc_info) is MerneRefusal.NUMBER_SHAPE_UNSUPPORTED
+    assert "disagrees" in str(exc_info.value)
+
+
+def test_an_encoded_x1_arm_compares_and_is_recorded(tmp_path: Path) -> None:
+    encoded_net = [encoded_item(Fraction(value)) for value in SYNTH_NET]
+    report, freeze = write_report_and_freeze(tmp_path, cost_scenarios={"x1": encoded_net})
+    series = xsmom_daily_series(read_report(report))
+    assert series.x1_matches_net is True
+    assert series.precision("cost_scenarios.x1").count("encoded_decimal_exact") == 5
+    measurement = compute_merne(
+        report_path=report,
+        freeze_path=freeze,
+        discovery_first_day=DISCOVERY_FIRST,
+        discovery_last_day=DISCOVERY_LAST,
+    )
+    # the x1 arm is a comparison input, not a drag input: it never enters drag_inputs_exact
+    assert measurement.drag.drag_inputs_exact is True
+    assert any(row.series == "cost_scenarios.x1" for row in measurement.drag.precisions)
+    assert measurement.drag.decimal_rounded_items == 0
+
+
+@pytest.mark.parametrize(
+    ("item", "message"),
+    [
+        pytest.param(
+            {"exact_square": "1/4", "decimal": "0.5", "decimal_is_exact": True},
+            "unknown keys",
+            id="unknown_key",
+        ),
+        pytest.param(
+            {"decimal": "0.01", "decimal_is_exact": True},
+            "neither",
+            id="decimal_only",
+        ),
+        pytest.param(
+            {"fraction_sha256": "a" * 64},
+            "no decimal",
+            id="bare_digest",
+        ),
+        pytest.param(
+            {"fraction_sha256": "a" * 64, "decimal": "0.01"},
+            "not a bool",
+            id="flag_missing",
+        ),
+        pytest.param(
+            {"fraction_sha256": "a" * 64, "decimal": "0.01", "decimal_is_exact": "true"},
+            "not a bool",
+            id="flag_not_bool",
+        ),
+        pytest.param(
+            {
+                "fraction": "1/3",
+                "fraction_sha256": "a" * 64,
+                "decimal": "0.3",
+                "decimal_is_exact": False,
+            },
+            "both",
+            id="fraction_and_digest",
+        ),
+        pytest.param(
+            {"fraction_chars": 5, "decimal": "0.01", "decimal_is_exact": True},
+            "without 'fraction_sha256'",
+            id="chars_without_digest",
+        ),
+        pytest.param(
+            {"fraction_sha256": "abc", "decimal": "0.01", "decimal_is_exact": False},
+            "64-hex",
+            id="short_digest",
+        ),
+        pytest.param(
+            {"fraction_sha256": "A" * 64, "decimal": "0.01", "decimal_is_exact": False},
+            "64-hex",
+            id="uppercase_digest",
+        ),
+        pytest.param(
+            {
+                "fraction_sha256": "a" * 64,
+                "fraction_chars": "5",
+                "decimal": "0.01",
+                "decimal_is_exact": False,
+            },
+            "positive int",
+            id="chars_string",
+        ),
+        pytest.param(
+            {
+                "fraction_sha256": "a" * 64,
+                "fraction_chars": 0,
+                "decimal": "0.01",
+                "decimal_is_exact": False,
+            },
+            "positive int",
+            id="chars_zero",
+        ),
+        pytest.param(
+            {"decimal": 0.01, "decimal_is_exact": True, "fraction": "1/100"},
+            "no decimal",
+            id="decimal_not_string",
+        ),
+        pytest.param(
+            {"fraction": "", "decimal": "0.3", "decimal_is_exact": False},
+            "not the exact text",
+            id="empty_fraction",
+        ),
+        pytest.param(["0.01"], "never silently skipped", id="list_item"),
+        pytest.param(3, "never silently skipped", id="int_item"),
+        pytest.param(None, "never silently skipped", id="null_item"),
+        pytest.param(True, "never silently skipped", id="bool_item"),
+    ],
+)
+def test_unsupported_item_shapes_refuse(tmp_path: Path, item: object, message: str) -> None:
+    exc_info = _refusal_for_item(tmp_path, item)
+    assert _refusal_code(exc_info) is MerneRefusal.NUMBER_SHAPE_UNSUPPORTED
+    assert message in str(exc_info.value)
+    assert "funding[4]" in str(exc_info.value)
+
+
+def test_an_unparseable_item_refuses_naming_its_index(tmp_path: Path) -> None:
+    """No item is ever skipped: the failure names the item, and the series keeps its length."""
+    exc_info = _refusal_for_item(tmp_path, "not-a-number", index=3)
+    assert _refusal_code(exc_info) is MerneRefusal.REPORT_SCHEMA_UNSUPPORTED
+    assert "funding[3]" in str(exc_info.value)
+
+
+def test_an_encoded_denominator_is_accepted(tmp_path: Path) -> None:
+    """The denominator takes the same two shapes (recorded once, never sliced by the region)."""
+    document = synth_report_document()
+    document["baselines"]["xsmom"]["denominator_usd"] = encoded_item(Fraction(100000))
+    report = write_json(tmp_path / "baselines.json", document)
+    series = xsmom_daily_series(read_report(report))
+    assert series.denominator_usd == Fraction(100000)
+    assert series.precision("denominator_usd").items == 1
+    assert series.precision("denominator_usd").count("encoded_decimal_exact") == 1
+    measurement = _measure(tmp_path)
+    assert measurement.drag.decimal_rounded_items == 0  # the denominator is exact

@@ -266,6 +266,22 @@ def _evidence_note(measurement: C0bMeasurement, artifact: str) -> str:
     return f"Evidence: {DEFAULT_OUT_DIR.as_posix()}/{artifact} (C0b)."
 
 
+def _merne_precision_clause(measurement: MerneMeasurement) -> str:
+    """The drag's precision provenance as spec-note text (C0b-18; the artifact has the detail)."""
+    summary = measurement.drag.precision_summary()
+    rounded = summary["decimal_rounded_items"]
+    if rounded == 0:
+        return (
+            f"every one of the {summary['items']} contributing items was published exactly "
+            "(plain exact strings or digest-verified encoded items); "
+        )
+    return (
+        f"{summary['exact_items']} of the {summary['items']} contributing items are exact "
+        f"readings and {rounded} are the writer's 15-significant-digit renderings "
+        "(decimal_is_exact=false), used as published; "
+    )
+
+
 def _procedure_fill(shape: ManifestShape) -> LeafFill:
     """The ``seeds.certification_draw_procedure`` leaf fill (C6-A3; inserted at the seeds end)."""
     return LeafFill(
@@ -416,7 +432,8 @@ def spec_fills(measurement: C0bMeasurement) -> tuple[LeafFill, ...]:
                 f"the locked discovery-region days ({drag.first_day.isoformat()}.."
                 f"{drag.last_day.isoformat()}, {drag.days_covered} days covered) of "
                 "no_cost_daily_net_returns minus daily_net_account_returns of the frozen xsmom "
-                "baseline at 1x costs (exact fraction; PD46). "
+                "baseline at 1x costs (exact fraction; PD46). Precision: "
+                + _merne_precision_clause(merne_measurement)
                 + _evidence_note(measurement, "merne.json")
             ),
         ),
