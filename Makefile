@@ -33,6 +33,7 @@ oracles:
 	cd tests/fixtures/hand/c3 && sha256sum -c --quiet MANIFEST.sha256
 	cd tests/fixtures/hand/c4 && sha256sum -c --quiet MANIFEST.sha256
 	cd tests/fixtures/hand/c5 && sha256sum -c --quiet MANIFEST.sha256
+	cd tests/fixtures/hand/c6 && sha256sum -c --quiet MANIFEST.sha256
 	uv run python tests/fixtures/hand/wp3/verify_derivations.py
 	cd tests/fixtures/hand/wp3_u23 && sha256sum -c --quiet MANIFEST.sha256
 	uv run python tests/fixtures/hand/wp3_u23/verify_oracle.py
@@ -54,6 +55,7 @@ oracles:
 	uv run python tests/fixtures/hand/c3/verify_oracle.py
 	uv run python tests/fixtures/hand/c4/verify_oracle.py
 	uv run python tests/fixtures/hand/c5/verify_oracle.py
+	uv run python tests/fixtures/hand/c6/verify_oracle.py
 
 test:
 	uv run pytest -q
