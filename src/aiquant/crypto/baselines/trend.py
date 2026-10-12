@@ -25,6 +25,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from fractions import Fraction
 from types import MappingProxyType
 
+from aiquant.crypto.baselines.exact import ExactText, exact_text, exact_text_list, exact_text_map
 from aiquant.crypto.baselines.panels import (
     BaselineInputs,
     BaselineParameters,
@@ -79,8 +80,9 @@ TREND_DENOMINATOR_LABEL = (
 )
 
 
-def _fraction_text(value: Fraction | None) -> str | None:
-    return None if value is None else str(value)
+def _fraction_text(value: Fraction | None) -> ExactText | None:
+    """The published text of a fraction (the class-7 route; ``None`` stays ``None``)."""
+    return None if value is None else exact_text(value)
 
 
 @dataclass(frozen=True)
@@ -579,28 +581,28 @@ class TrendFill:
             {
                 "instrument_id": self.instrument_id,
                 "target_weight": weight_text(self.target_weight),
-                "sized_weight": str(self.sized_weight),
-                "desired_quantity": str(self.desired_quantity),
-                "lot_rounded_quantity": str(self.lot_rounded_quantity),
-                "decision_price_usd": str(self.decision_price_usd),
-                "fill_price_usd": str(self.fill_price_usd),
-                "filled_notional_usd": str(self.filled_notional_usd),
-                "fee_usd": str(self.fee_usd),
-                "half_spread_usd": str(self.half_spread_usd),
-                "slippage_impact_usd": str(self.slippage_impact_usd),
-                "total_cost_usd": str(self.total_cost_usd),
+                "sized_weight": exact_text(self.sized_weight),
+                "desired_quantity": exact_text(self.desired_quantity),
+                "lot_rounded_quantity": exact_text(self.lot_rounded_quantity),
+                "decision_price_usd": exact_text(self.decision_price_usd),
+                "fill_price_usd": exact_text(self.fill_price_usd),
+                "filled_notional_usd": exact_text(self.filled_notional_usd),
+                "fee_usd": exact_text(self.fee_usd),
+                "half_spread_usd": exact_text(self.half_spread_usd),
+                "slippage_impact_usd": exact_text(self.slippage_impact_usd),
+                "total_cost_usd": exact_text(self.total_cost_usd),
                 "side": self.side,
                 "dropped": self.dropped,
                 "dropped_because": self.dropped_because,
                 "participation_median_hourly_quote_volume": (
                     None
                     if self.participation_median_hourly_quote_volume is None
-                    else str(self.participation_median_hourly_quote_volume)
+                    else exact_text(self.participation_median_hourly_quote_volume)
                 ),
                 "participation_cap_notional_usd": (
                     None
                     if self.participation_cap_notional_usd is None
-                    else str(self.participation_cap_notional_usd)
+                    else exact_text(self.participation_cap_notional_usd)
                 ),
                 "capped": self.capped,
                 "refused": self.refused,
@@ -675,10 +677,10 @@ class TrendExecution:
                 "decision_instant_utc": self.decision_instant_utc.isoformat(),
                 "fill_instant_utc": self.fill_instant_utc.isoformat(),
                 "fills": [dict(fill.as_mapping()) for fill in self.fills],
-                "total_filled_notional_usd": str(self.total_filled_notional_usd),
-                "zero_latency_notional_usd": str(self.zero_latency_notional_usd),
+                "total_filled_notional_usd": exact_text(self.total_filled_notional_usd),
+                "zero_latency_notional_usd": exact_text(self.zero_latency_notional_usd),
                 "cost_scenarios_usd": {
-                    f"x{multiplier}": str(self.cost_usd(multiplier))
+                    f"x{multiplier}": exact_text(self.cost_usd(multiplier))
                     for multiplier in self.multipliers
                 },
                 "unfilled": list(self.unfilled),
@@ -874,14 +876,14 @@ class TrendAccountDay:
         return MappingProxyType(
             {
                 "day": self.day_utc.isoformat(),
-                "daily_net_account_return": str(self.daily_net_return),
-                "gross_pnl_usd": str(self.gross_pnl_usd),
-                "funding_usd": str(self.funding_usd),
-                "trading_costs_usd": str(self.trading_costs_usd),
-                "equity_start_usd": str(self.equity_start_usd),
-                "equity_end_usd": str(self.equity_end_usd),
-                "gross_exposure_usd": str(self.gross_exposure_usd),
-                "net_exposure_usd": str(self.net_exposure_usd),
+                "daily_net_account_return": exact_text(self.daily_net_return),
+                "gross_pnl_usd": exact_text(self.gross_pnl_usd),
+                "funding_usd": exact_text(self.funding_usd),
+                "trading_costs_usd": exact_text(self.trading_costs_usd),
+                "equity_start_usd": exact_text(self.equity_start_usd),
+                "equity_end_usd": exact_text(self.equity_end_usd),
+                "gross_exposure_usd": exact_text(self.gross_exposure_usd),
+                "net_exposure_usd": exact_text(self.net_exposure_usd),
             }
         )
 
@@ -912,14 +914,14 @@ class TrendAccount:
         return MappingProxyType(
             {
                 "days": [dict(day.as_mapping()) for day in self.days],
-                "starting_equity_usd": str(self.starting_equity_usd),
-                "denominator_usd": str(self.denominator_usd),
+                "starting_equity_usd": exact_text(self.starting_equity_usd),
+                "denominator_usd": exact_text(self.denominator_usd),
                 "denominator_label": self.denominator_label,
                 "cost_scenarios": {
-                    name: [str(value) for value in values]
+                    name: exact_text_list(values)
                     for name, values in sorted(self.cost_scenarios.items())
                 },
-                "no_cost_daily_returns": [str(value) for value in self.no_cost_returns],
+                "no_cost_daily_returns": exact_text_list(self.no_cost_returns),
                 "precision": self.precision_text,
             }
         )
@@ -1184,12 +1186,10 @@ class TrendCarryIn:
                 "day": self.day_utc.isoformat(),
                 "previous_decision_day": self.previous_decision_day.isoformat(),
                 "fill_instant_utc": self.fill_instant_utc.isoformat(),
-                "gross_pnl_usd": str(self.gross_pnl_usd),
-                "funding_usd": str(self.funding_usd),
-                "per_instrument_pnl_usd": {
-                    name: str(value) for name, value in sorted(self.per_instrument_pnl_usd.items())
-                },
-                "quantities": {name: str(value) for name, value in sorted(self.quantities.items())},
+                "gross_pnl_usd": exact_text(self.gross_pnl_usd),
+                "funding_usd": exact_text(self.funding_usd),
+                "per_instrument_pnl_usd": exact_text_map(self.per_instrument_pnl_usd),
+                "quantities": exact_text_map(self.quantities),
                 "unmarked": list(self.unmarked),
             }
         )

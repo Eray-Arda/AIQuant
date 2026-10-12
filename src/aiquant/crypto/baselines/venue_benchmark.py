@@ -23,6 +23,7 @@ from itertools import pairwise
 from types import MappingProxyType
 from typing import Final
 
+from aiquant.crypto.baselines.exact import exact_text, exact_text_list, exact_text_map
 from aiquant.crypto.baselines.panels import BaselineInputs
 from aiquant.crypto.ledger.costs import turnover
 from aiquant.crypto.ledger.errors import InputError
@@ -109,7 +110,7 @@ class BenchmarkMembership:
                 "membership_decision_day": self.membership_decision_day.isoformat(),
                 "ids": list(self.ids),
                 "n": self.n,
-                "weight": str(self.weight),
+                "weight": exact_text(self.weight),
                 "lag": "one daily decision (PD18)",
             }
         )
@@ -138,15 +139,13 @@ class BenchmarkDay:
         return MappingProxyType(
             {
                 "comparison_day": self.comparison_day.isoformat(),
-                "benchmark_return": str(self.benchmark_return),
+                "benchmark_return": exact_text(self.benchmark_return),
                 "n": self.n,
                 "valued_n": self.valued_n,
                 "excluded": [
                     {"instrument_id": name, "reason_code": code} for name, code in self.excluded
                 ],
-                "contributions": {
-                    name: str(value) for name, value in sorted(self.contributions.items())
-                },
+                "contributions": exact_text_map(self.contributions),
             }
         )
 
@@ -166,14 +165,10 @@ class BenchmarkTurnover:
         return MappingProxyType(
             {
                 "comparison_day": self.comparison_day.isoformat(),
-                "turnover": str(self.turnover),
-                "growth_factor": str(self.growth_factor),
-                "pretrade_weights": {
-                    name: str(value) for name, value in sorted(self.pretrade_weights.items())
-                },
-                "target_weights": {
-                    name: str(value) for name, value in sorted(self.target_weights.items())
-                },
+                "turnover": exact_text(self.turnover),
+                "growth_factor": exact_text(self.growth_factor),
+                "pretrade_weights": exact_text_map(self.pretrade_weights),
+                "target_weights": exact_text_map(self.target_weights),
             }
         )
 
@@ -202,7 +197,7 @@ class VenueBenchmark:
                 "memberships": [dict(item.as_mapping()) for item in self.memberships],
                 "days": [dict(item.as_mapping()) for item in self.days],
                 "turnover": [dict(item.as_mapping()) for item in self.turnover],
-                "cumulative_return": str(self.cumulative_return),
+                "cumulative_return": exact_text(self.cumulative_return),
                 "label": self.label,
             }
         )
@@ -377,9 +372,9 @@ class BtcBuyAndHold:
                 "instrument_id": self.instrument_id,
                 "information_instant_utc": _instant_text(self.information_instant_utc),
                 "valuation_instant_utc": _instant_text(self.valuation_instant_utc),
-                "information_close_usd": str(self.information_close_usd),
-                "valuation_close_usd": str(self.valuation_close_usd),
-                "two_point_return": str(self.two_point_return),
+                "information_close_usd": exact_text(self.information_close_usd),
+                "valuation_close_usd": exact_text(self.valuation_close_usd),
+                "two_point_return": exact_text(self.two_point_return),
                 "costs": "none (a buy-and-hold price series, [G p.15])",
             }
         )
@@ -445,8 +440,8 @@ class CashComparator:
         return MappingProxyType(
             {
                 "days": [day.isoformat() for day in self.days],
-                "daily_returns": [str(value) for value in self.daily_returns],
-                "cumulative_return": str(self.cumulative_return),
+                "daily_returns": exact_text_list(self.daily_returns),
+                "cumulative_return": exact_text(self.cumulative_return),
                 "note": "no Treasury yield on collateral by default ([G p.19]; PD12)",
             }
         )

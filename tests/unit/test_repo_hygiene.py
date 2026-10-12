@@ -14,8 +14,14 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-#: Generated/committed outputs must stay small (the largest legitimate committed JSON is ~0.5 MB).
-DATA_BUDGET_BYTES = 10 * 1024 * 1024
+#: Generated/committed outputs must stay small. Raised 10 -> 24 MiB by the controller on
+#: 2026-10-12 for the PB5 frozen baselines (the one committed artifact that is per-day detailed by
+#: design): measured on the real 200-day probe under the class-7 serialization rules, the report is
+#: ~2.7 MiB span-invariant identity header + 3.0-5.5 KiB/day, so the full 2,376-day span estimates
+#: to 13-16 MiB (the markdown twin stays ~2 MiB: its 2 MB header is span-invariant). The absolute
+#: cap below still catches the accidents this test exists for (68.9 MB / 276 MB incidents). If the
+#: real artifact exceeds 24 MiB, the documented lever is summarizing the header's snapshot_ids.
+DATA_BUDGET_BYTES = 24 * 1024 * 1024
 #: Everything (source PDFs included) must stay under the repository-size absolute cap.
 ABSOLUTE_BUDGET_BYTES = 50 * 1024 * 1024
 

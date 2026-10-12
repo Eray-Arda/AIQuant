@@ -31,6 +31,7 @@ from types import MappingProxyType
 from typing import Any, Final
 
 from aiquant.crypto.baselines.carry import CarryClose, CarryLedgerFlows, CarryOpen, CarryPayment
+from aiquant.crypto.baselines.exact import exact_number_list, exact_text, exact_text_list
 from aiquant.crypto.baselines.panels import (
     BaselineInputs,
     TargetPrecision,
@@ -236,42 +237,60 @@ class BaselineSource:
                 - (self.trading_costs_usd[index])
             )
             if running != equity:
+                # the offending values are rendered through the class-7 route: on a full-span run a
+                # raw f-string of either would raise the very int-to-str ValueError this refusal is
+                # meant to report (a >1000-digit value is never converted to text)
                 raise InputError(
                     f"{self.name} {day.isoformat()}: the reported equity path does not reconcile "
-                    f"with its own P&L flows ({equity} != {running}); the [G p.17] identity must "
-                    "hold on every record"
+                    f"with its own P&L flows ({exact_text(equity)} != {exact_text(running)}); the "
+                    "[G p.17] identity must hold on every record"
                 )
 
     def as_mapping(self) -> Mapping[str, object]:
-        """The [G p.16] per-baseline fields (exact fractions as strings)."""
+        """The [G p.16] per-baseline fields (exact fractions as strings, or their published forms).
+
+        Every exact series goes through :func:`~aiquant.crypto.baselines.exact.exact_text`: a
+        full-span value whose exact fraction is longer than the established limit is published as
+        its digest (`the class-7 rule <aiquant.crypto.baselines.exact>`), so the report stays small
+        and the two runs of the pair byte-compare; values under the limit render exactly as before.
+
+        The four **consumed** per-day series (``daily_net_account_returns``,
+        ``no_cost_daily_net_returns``, ``funding``, ``trading_costs``) and every ``cost_scenarios``
+        scenario go through :func:`~aiquant.crypto.baselines.exact.exact_number` instead: above the
+        limit they carry the encoded readable form (`{"decimal", "decimal_is_exact",
+        "fraction_chars", "fraction_sha256"}`, the exact shape C0b's MERNE reader accepts and
+        re-verifies), because C0b's MERNE reader (PD46) reads those series as **numbers**
+        off the frozen report (the controller's ruling, 2026-10-12, option (b)). The digest keeps
+        the entry injective, so the pair still byte-compares.
+        """
         return MappingProxyType(
             {
-                "daily_net_account_returns": [str(value) for value in self.net_returns],
-                "no_cost_daily_net_returns": [str(value) for value in self.no_cost_returns],
-                "gross_pnl": [str(value) for value in self.gross_pnl_usd],
-                "funding": [str(value) for value in self.funding_usd],
-                "trading_costs": [str(value) for value in self.trading_costs_usd],
+                "daily_net_account_returns": exact_number_list(self.net_returns),
+                "no_cost_daily_net_returns": exact_number_list(self.no_cost_returns),
+                "gross_pnl": exact_text_list(self.gross_pnl_usd),
+                "funding": exact_number_list(self.funding_usd),
+                "trading_costs": exact_number_list(self.trading_costs_usd),
                 "exposure": {
-                    "gross": [str(value) for value in self.gross_exposure],
-                    "net": [str(value) for value in self.net_exposure],
+                    "gross": exact_text_list(self.gross_exposure),
+                    "net": exact_text_list(self.net_exposure),
                 },
-                "turnover": [str(value) for value in self.turnover],
+                "turnover": exact_text_list(self.turnover),
                 "drawdown": _drawdown_mapping(self.net_returns),
                 "missing_data_decisions": [dict(item.as_mapping()) for item in self.missing_data],
                 "eligible_count": {
                     day.isoformat(): count for day, count in sorted(self.eligible_counts.items())
                 },
                 "cost_scenarios": {
-                    name: [str(value) for value in values]
+                    name: exact_number_list(values)
                     for name, values in sorted(self.cost_scenarios.items())
                 },
                 "costs_by_component": {
-                    name: str(value)
+                    name: exact_text(value)
                     for name, value in sorted(_costs_by_component(self.cost_components).items())
                 },
-                "equity_usd": [str(value) for value in self.equity_usd],
-                "starting_equity_usd": str(self.starting_equity_usd),
-                "denominator_usd": str(self.denominator_usd),
+                "equity_usd": exact_text_list(self.equity_usd),
+                "starting_equity_usd": exact_text(self.starting_equity_usd),
+                "denominator_usd": exact_text(self.denominator_usd),
                 "denominator_label": self.denominator_label,
                 "label": self.label,
                 "precision": self.precision_text,
@@ -314,24 +333,30 @@ class BaselinePacket:
     turnover: Fraction
     costs_by_component: Mapping[str, Fraction]
     funding_contribution: Fraction
-    instrument_concentration: Mapping[str, Mapping[str, str]]
+    instrument_concentration: Mapping[str, Mapping[str, object]]
     cost_scenarios: Mapping[str, Fraction]
 
     def as_mapping(self) -> Mapping[str, object]:
-        """A JSON-safe record of the packet."""
+        """A JSON-safe record of the packet (exact fractions as strings, or their digests).
+
+        The packet's ratios are read from the account equity path, so on the full-span run several
+        of them carry hundreds of thousands of digits; each is rendered through
+        :func:`~aiquant.crypto.baselines.exact.exact_text` (`the class-7 rule
+        <aiquant.crypto.baselines.exact>`), the readable rendering staying in the markdown.
+        """
         return MappingProxyType(
             {
                 "cumulative_equity": {
-                    "usd": str(self.cumulative_equity_usd),
-                    "return": str(self.cumulative_return),
-                    "starting_equity_usd": str(self.starting_equity_usd),
-                    "denominator_usd": str(self.denominator_usd),
+                    "usd": exact_text(self.cumulative_equity_usd),
+                    "return": exact_text(self.cumulative_return),
+                    "starting_equity_usd": exact_text(self.starting_equity_usd),
+                    "denominator_usd": exact_text(self.denominator_usd),
                     "denominator_label": self.denominator_label,
                     "basis": (
                         "the account's own equity path (every record's equity_end; the [G p.17] "
                         "identity closes on it)"
                     ),
-                    "arithmetic_constant_denominator_return": str(
+                    "arithmetic_constant_denominator_return": exact_text(
                         self.arithmetic_constant_denominator_return
                     ),
                     "arithmetic_series_label": (
@@ -341,7 +366,7 @@ class BaselinePacket:
                     ),
                 },
                 "maximum_drawdown_and_duration": {
-                    "max_drawdown": str(self.max_drawdown),
+                    "max_drawdown": exact_text(self.max_drawdown),
                     "duration_days": self.max_drawdown_duration_days,
                     "start": self.max_drawdown_start.isoformat()
                     if self.max_drawdown_start
@@ -350,74 +375,79 @@ class BaselinePacket:
                     "denominator": "the net account return series on the named denominator",
                 },
                 "worst_day_and_week": {
-                    "worst_day": str(self.worst_day),
+                    "worst_day": exact_text(self.worst_day),
                     "worst_day_date": self.worst_day_date.isoformat()
                     if self.worst_day_date
                     else None,
-                    "worst_week": str(self.worst_week),
+                    "worst_week": exact_text(self.worst_week),
                     "worst_week_start": self.worst_week_start.isoformat()
                     if self.worst_week_start
                     else None,
                 },
                 "daily_mean_and_standard_deviation": {
-                    "mean": str(self.daily_mean),
-                    "std": str(self.daily_std),
+                    "mean": exact_text(self.daily_mean),
+                    "std": exact_text(self.daily_std),
                     "frequency_convention": "daily (the primary inference unit, [G p.16])",
                     "annualization": ANNUALIZATION,
-                    "annual_mean": str(self.annual_mean),
+                    "annual_mean": exact_text(self.annual_mean),
                     "n_days": self.n_days,
                 },
                 "sharpe_with_uncertainty": {
-                    "sharpe": str(self.sharpe),
-                    "stderr": str(self.sharpe_stderr),
+                    "sharpe": exact_text(self.sharpe),
+                    "stderr": exact_text(self.sharpe_stderr),
                     "n_days": self.n_days,
                     "annualization": "annual_mean / (daily_std . sqrt(365))",
                     "stderr_derivation": (
                         "sqrt(annualization / n_days): the annualized mean's standard error "
                         "(daily_std/sqrt(n)) divided by the same daily_std; no fitted constant"
                     ),
-                    "autocorrelation_1": str(self.autocorrelation_1),
+                    "autocorrelation_1": exact_text(self.autocorrelation_1),
                     "denominator_label": self.denominator_label,
                 },
                 "monthly_return_panels": {
-                    key: str(value) for key, value in sorted(self.monthly_returns.items())
+                    key: exact_text(value) for key, value in sorted(self.monthly_returns.items())
                 },
                 "long_only_and_short_only_contributions": {
-                    "long": str(self.long_contribution),
-                    "short": str(self.short_contribution),
+                    "long": exact_text(self.long_contribution),
+                    "short": exact_text(self.short_contribution),
                     "basis": "signed per-instrument contributions over the same denominator",
                 },
                 "gross_and_net_exposure": {
                     "denominator_label": self.denominator_label,
                 },
                 "turnover": {
-                    "total": str(self.turnover),
+                    "total": exact_text(self.turnover),
                     "definition": "sum |target - pretrade| per rebalance ([G p.18])",
                 },
                 "costs_by_component": {
-                    key: str(value) for key, value in sorted(self.costs_by_component.items())
+                    key: exact_text(value) for key, value in sorted(self.costs_by_component.items())
                 },
                 "funding_contribution": {
-                    "total": str(self.funding_contribution),
+                    "total": exact_text(self.funding_contribution),
                     "sign": "positive = paid away ([G p.16])",
                 },
                 "instrument_concentration": {
                     key: dict(value) for key, value in sorted(self.instrument_concentration.items())
                 },
                 "cost_scenarios_totals": {
-                    key: str(value) for key, value in sorted(self.cost_scenarios.items())
+                    key: exact_text(value) for key, value in sorted(self.cost_scenarios.items())
                 },
             }
         )
 
 
-def _drawdown_mapping(returns: Sequence[Fraction]) -> Mapping[str, str]:
-    """The drawdown record of a return series (nested inside the [G p.16] field list)."""
+def _drawdown_mapping(returns: Sequence[Fraction]) -> Mapping[str, object]:
+    """The drawdown record of a return series (nested inside the [G p.16] field list).
+
+    The drawdown is read off the compounded return series, so on the full-span run it is as long
+    as the equity it is measured on; it goes through
+    :func:`~aiquant.crypto.baselines.exact.exact_text` like every other exact value.
+    """
     equity = _equity_curve(returns)
     drawdown, duration, start, end = max_drawdown(equity)
     return MappingProxyType(
         {
-            "max_drawdown": str(drawdown),
+            "max_drawdown": exact_text(drawdown),
             "max_drawdown_duration_days": str(duration),
             "start": start.isoformat() if start else "",
             "end": end.isoformat() if end else "",
@@ -819,12 +849,17 @@ def _compounded(returns: Sequence[Fraction]) -> Fraction:
 
 def _contributions(
     source: BaselineSource,
-) -> tuple[Fraction, Fraction, Mapping[str, Mapping[str, str]]]:
+) -> tuple[Fraction, Fraction, Mapping[str, Mapping[str, object]]]:
     """The long/short contributions and the per-instrument concentration of one baseline.
 
     Each day's contribution map is signed P&L as a fraction of the denominator; a positive value is
     a long contribution and a negative one a short contribution, so "a failing leg cannot hide
     behind market direction" ([G p.20]).
+
+    The published per-instrument cells are exact values like every other report field, so they go
+    through :func:`~aiquant.crypto.baselines.exact.exact_text`: on the full-span run the xsmom's
+    contributions are dollar P&L on the compounded equity and run to hundreds of thousands of
+    digits (the class-7 family), where a text rendering is both impossible and quadratic.
     """
     long_total = Fraction(0)
     short_total = Fraction(0)
@@ -842,15 +877,15 @@ def _contributions(
                 long_total += value
             elif value < 0:
                 short_total += value
-    out: dict[str, Mapping[str, str]] = {}
+    out: dict[str, Mapping[str, object]] = {}
     for instrument_id, record in per_instrument.items():
         days_held = record["days_held"]
         mean_weight = record["weight_sum"] / days_held if days_held else Fraction(0)
         out[instrument_id] = MappingProxyType(
             {
                 "days_held": str(days_held),
-                "mean_weight": str(mean_weight),
-                "contribution": str(record["sum"]),
+                "mean_weight": exact_text(mean_weight),
+                "contribution": exact_text(record["sum"]),
             }
         )
     return long_total, short_total, MappingProxyType(out)
@@ -1396,9 +1431,9 @@ def write_report(report: BaselineReport, out_dir: Path | str) -> tuple[str, str]
 
 
 def _jsonable(value: Any) -> Any:
-    """Convert fractions to strings recursively so ``json.dumps`` never emits a float."""
+    """Convert fractions for ``json.dumps`` (the digest form above the limit, never a float)."""
     if isinstance(value, Fraction):
-        return str(value)
+        return exact_text(value)
     if isinstance(value, Mapping):
         return {str(key): _jsonable(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
