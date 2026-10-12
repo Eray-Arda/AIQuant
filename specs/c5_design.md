@@ -13,9 +13,10 @@ refusal surfaces) → `specs/search_spec.yaml` (DRAFT_v1: `nulls.*`, `generator.
 `power.*`, `seeds.*`, `region_scoping.*`) → `specs/crypto_spec.yaml` `eligibility.*` (the PB2 gate
 the worlds publish) → 0B PD5/PD9/PD10/PD19/PD20/PD21/PD31 + D83/D86/D98/D128.
 
-Before this document froze, on this host: `python3 tests/fixtures/hand/c5/verify_oracle.py` →
-**637 checks, ALL AGREE**; `shasum -a 256 -c MANIFEST.sha256` → all files OK; the nine recorded
-mutation probes are detected (fixture SCHEMA §9). Every value the code compares against a fixture
+On this host: `python3 tests/fixtures/hand/c5/verify_oracle.py` →
+**728 checks, ALL AGREE** (the corrected fixture, commit `6408c77`); `shasum -a 256 -c
+MANIFEST.sha256` → all files OK; the thirteen recorded mutation probes are detected (fixture SCHEMA
+§9). Every value the code compares against a fixture
 was re-derived from the fixture's own declared inputs before the code was written (the arithmetic of
 §4/§5 below), and the two numeric conventions that are *not* obvious (the 12-significant-digit CSV
 price rendering and the 25-significant-digit fit-report convention) were reproduced bit-exactly
@@ -497,37 +498,34 @@ the receipt). **65 tests** in total; every name below is a landed test.
    `fitted_source` text) reproduces all four bit-exactly. The code follows the fixture; the
    full-precision value is kept for `implied_simple_mean_AAA_milli`, which the fixture publishes
    from full precision (verified: it matches exactly).
-4. **The shuffle witness's `gates_passed` count.** `01_zero_edge.yaml`
-   `independent_shuffle_witness` publishes four gate rows (G1 pass, G2 pass, G3 fail, G4 pass) and
-   then `gates_passed: '2'`, which contradicts its own rows (three pass) and its derivation ("the
-   witness is caught ONLY by G3 and not by G4"). The oracle machine-checks only the booleans
-   (`g1b and g2b and not g3b`), not the count. The code computes the count **from the gates**, so
-   the test asserts `3` and records that the fixture publishes `'2'` — nothing is bent to match the
-   inconsistent cell; the mismatch is reported here for the fixture author.
-5. **The fit report's `liquidity_dispersion` cell.** The same section's `moment_fit_report` row
-   publishes `fitted: '[19200000, 24000000, 12000000]'` with the derivation "the gate input values
-   of the eligible set: AAA 19,200,000; BBB 24,000,000; CCC 12,000,000 (`ze_universe_member.csv`)",
-   while that CSV publishes 21,600,000 / 18,000,000 / 14,400,000 for the eligible instruments (and
-   the file's own oracle checks those values, not the fit row's). The world derives the row from the
-   **ledger** (one source of truth, PD45's "eligibility is routed through the gate"); the test
-   asserts the derived vector and records that the fixture's cell differs — reported for the fixture
-   author, no value silently absorbed.
-6. **T2's `earlier_decisions_unchanged` list.** The fixture lists
-   `[2026-07-03T00:00:00.000Z, 2026-07-04T00:00:00.000Z]` as "earlier decisions unchanged", while
-   its own `eligible_d04_before_delay = true` / `eligible_d04_after_delay = false` cells change the
-   2026-07-04 decision's row — the two statements cannot both hold, and the list's own derivation
-   says "decisions **before** 2026-07-04T00:00:00.000Z are unaffected". The substantive cells (the
-   three eligibility flags, the first-seeing decision, the PB2 reason) are consistent and are what
-   the oracle machine-checks; the implementation asserts them, asserts the **changed** set is
-   exactly {2026-07-04, 2026-07-05} and the unchanged set is {2026-07-03} strictly before the first
-   change, and reports the fixture's list as an inconsistency for the fixture author (a suspected
-   defect goes back to the author for a documented re-derivation; no value is bent here).
-7. **T3a/T3b's `stage` labels.** `04_traps.yaml` labels the negative-shift and centered-window traps
-   `stage: type_check`; the C2 fixture (`03_rejections.yaml` R02/R03) and `specs/c2_design.md` §7
-   refuse both at **parse** (the structural reject surfaces precede typing). The codes
-   (`NEGATIVE_SHIFT`, `CENTERED_ROLLING_WINDOW`) are the binding part and are referenced from C2;
-   the trap records publish the stage the compiler actually reports and the discrepancy is reported
-   here. T3c's `limit_check` and T3d's `runtime_read` agree with their mechanisms.
+4. **The shuffle witness's `gates_passed` count (closed by the fixture author).**
+   `01_zero_edge.yaml` `independent_shuffle_witness` now publishes `gates_passed: '3'`, the count of
+   its own four gate rows (G1 pass, G2 pass, G3 fail, G4 pass), so the cell, the derivation ("caught
+   ONLY by G3") and the code's count **from the gates** agree (fixture SCHEMA §10 item 2, commit
+   `6408c77`). The oracle now derives the count from the gates for all three worlds; the test
+   asserts the computed count and the published cell are equal.
+5. **The fit report's `liquidity_dispersion` cell (closed by the fixture author).** The row now
+   publishes `fitted: '[21600000, 18000000, 14400000]'` — the cited ledger's eligible set in
+   lagged-rank order (AAA 21.6M, BBB 18M, CCC 14.4M), rebuilt by the fixture author from
+   `ze_universe_member.csv` and the medians of `ze_bars_daily.csv` (fixture SCHEMA §10 item 3,
+   commit `6408c77`). The world derives the row from the same **ledger** (one source of truth,
+   PD45's "eligibility is routed through the gate"); the test asserts the published cell and the
+   derived vector are equal.
+6. **T2's `earlier_decisions_unchanged` and `changed_decisions` sets (closed by the fixture
+   author).** The fixture now declares `changed_decisions: '[2026-07-04T00:00:00.000Z,
+   2026-07-05T00:00:00.000Z]'` and `earlier_decisions_unchanged: '[2026-07-03T00:00:00.000Z]'`, plus
+   `decision_d03` and `coverage_demand_starts_at` (fixture SCHEMA §10 item 4, commit `6408c77`): d04
+   and d05 flip (`true → false`), d06 is `true → true`, and the earlier decisions are exactly those
+   strictly before the first change (d04) — the changed d04 cannot appear there. The test asserts
+   both sets: the trap's changed decisions equal the published `changed_decisions`, and the
+   published `earlier_decisions_unchanged` equals the declared decision universe strictly before the
+   first change.
+7. **T3a/T3b's `stage` labels (closed by the fixture author).** `04_traps.yaml` now labels the
+   negative-shift and centered-window traps `stage: parse`, matching the C2 fixture
+   (`03_rejections.yaml` R02/R03) and `specs/c2_design.md` §7 (the structural reject surfaces precede
+   typing) (fixture SCHEMA §10 item 5, commit `6408c77`). The codes (`NEGATIVE_SHIFT`,
+   `CENTERED_ROLLING_WINDOW`) are unchanged and still referenced from C2. T3c's `limit_check` and
+   T3d's `runtime_read` are unchanged and agree with their mechanisms.
 8. **C5-A5's realized weights** (±0.10, not ±0.5) are inherited from c3's frozen specification
    (c3-A1, already open); the planted arithmetic uses the realized weights, as the fixture declares.
 9. **W-XS's world hash equals W-ZE's tables hash by construction** (§5.5). This is stated in the
