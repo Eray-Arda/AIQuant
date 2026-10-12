@@ -1273,3 +1273,63 @@ def test_xsmom_held_book_marks_a_venue_no_trade_day_unchanged(
             instrument_id,
             FIRST_DAY,
         )
+
+
+def test_a_settlement_whose_mark_the_venue_does_not_publish_is_recorded(
+    parameters: BaselineParameters,
+) -> None:
+    """Class 13: a settlement with no published D98 mark is skipped, recorded and published.
+
+    The venue's mark tape genuinely does not carry the hour (the class-13 re-acquisition filled
+    everything it publishes), so the settlement is never valued at a guessed number: a run that
+    carries a ledger skips it and records the [G p.7] code, while a caller with no ledger keeps
+    the D98 refusal (nothing observable is never invented).
+    """
+    from dataclasses import replace as dataclass_replace
+    from datetime import UTC
+
+    from aiquant.crypto.baselines.panels import HourlyBar, SettlementLedger, format_instant
+
+    world = tiny_world(parameters, days=12, symbols=("BTCUSDT",), mark_source="hourly")
+    instrument_id = "binance_usdm:BTCUSDT"
+    settlements = [row.calc_time_utc for row in world.funding[instrument_id]]
+    assert len(settlements) >= 3
+    marks = {
+        instrument_id: tuple(
+            HourlyBar(
+                instrument_id=instrument_id,
+                open_time_utc=instant,
+                close_time_utc=instant + timedelta(hours=1),
+                open_usd=Fraction(100),
+                close_usd=Fraction(100),
+                quote_volume_usd=Fraction(1_000_000),
+            )
+            for instant in settlements
+        )
+    }
+    holed_instant = settlements[-2]
+    holed = dataclass_replace(
+        world,
+        mark_bars=MappingProxyType(
+            {
+                instrument_id: tuple(
+                    bar for bar in marks[instrument_id] if bar.open_time_utc != holed_instant
+                )
+            }
+        ),
+    )
+    instant = (
+        settlements[-1].replace(tzinfo=UTC) if settlements[-1].tzinfo is None else settlements[-1]
+    )
+    ledger = SettlementLedger()
+    condition = carry_module.carry_condition(
+        holed, instrument_id, instant, window_hours=48, ledger=ledger
+    )
+    # the hole is recorded with its [G p.7] code and never charged; the other settlements are read
+    assert ledger.as_holes() == ((instrument_id, format_instant(holed_instant), "outage"),)
+    assert ledger.marks_read == 1
+    assert condition.rate_sum is not None
+    assert len(condition.settlements) == 1
+    # a caller without a ledger keeps the D98 refusal (the default discipline is unchanged)
+    with pytest.raises(InputError, match="cannot be read and is never guessed"):
+        carry_module.carry_condition(holed, instrument_id, instant, window_hours=48)

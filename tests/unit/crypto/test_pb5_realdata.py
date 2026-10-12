@@ -789,15 +789,18 @@ def test_the_mark_provenance_sidecar_is_deterministic_and_fixture_free(
     from aiquant.crypto.baselines_cli import main as cli_main
 
     records = (
-        SimpleNamespace(day=date(2026, 2, 3), mark_provenance={}),
+        SimpleNamespace(day=date(2026, 2, 3), mark_provenance={}, settlement_holes=()),
         SimpleNamespace(
             day=date(2026, 2, 4),
             mark_provenance={"binance_usdm:AAAUSDT": "venue_no_trade_day(prior_mark=2026-02-03)"},
+            settlement_holes=(),
         ),
         SimpleNamespace(
             day=date(2026, 2, 5),
             mark_provenance={"binance_usdm:AAAUSDT": "terminated(2026-02-04)"},
+            settlement_holes=(("binance_usdm:AAAUSDT", "2026-02-05T08:00:00Z", "outage"),),
         ),
+        SimpleNamespace(day=date(2026, 2, 6), mark_provenance={}, settlement_holes=()),
     )
     rows = _records_provenance("trend", records)
     assert [row.day for row in rows] == [date(2026, 2, 4), date(2026, 2, 5)]
@@ -813,8 +816,17 @@ def test_the_mark_provenance_sidecar_is_deterministic_and_fixture_free(
         "baseline": "trend",
         "day": "2026-02-04",
         "mark_provenance": {"binance_usdm:AAAUSDT": "venue_no_trade_day(prior_mark=2026-02-03)"},
+        "settlement_holes": [],
     }
     assert lines[1]["mark_provenance"]["binance_usdm:AAAUSDT"] == "terminated(2026-02-04)"
+    # class 13: a settlement the venue's tape does not carry rides in the same sidecar row
+    assert lines[1]["settlement_holes"] == [
+        {
+            "instrument_id": "binance_usdm:AAAUSDT",
+            "instant_utc": "2026-02-05T08:00:00Z",
+            "reason_code": "outage",
+        }
+    ]
     assert isinstance(rows[0], MarkProvenanceRecord)
     # the fixture CLI never writes the sidecar, even when the flag is passed explicitly
     sidecar = tmp_path / "prov.jsonl.gz"
@@ -838,3 +850,39 @@ def test_the_mark_provenance_sidecar_is_deterministic_and_fixture_free(
     assert code == 0
     assert not sidecar.exists()
     assert not (tmp_path / "detail" / "mark_provenance.jsonl.gz").exists()
+
+
+def test_the_header_publishes_funding_coverage_only_when_a_hole_exists() -> None:
+    """Class 13: the funding coverage (rows found / expected) is a conditional header key.
+
+    A run with no documented hole adds NO key - the fixture's bytes cannot move - while a hole
+    publishes the per-baseline coverage so a freeze carries the limitation.
+    """
+    from tests.unit.crypto.pb5_world import tiny_world
+
+    from aiquant.crypto.baselines_cli import FundingCoverage, _header
+
+    spec = load_crypto_spec(SPEC_PATH)
+    parameters = BaselineParameters.from_spec(spec, spec_path=SPEC_PATH)
+    world = tiny_world(parameters, days=40, symbols=("AAAUSDT", "BBBUSDT"))
+    days = sorted(world.eligibility)
+    clean = _header(spec, SPEC_PATH, world, days)
+    assert "funding_coverage" not in clean
+    covered = _header(
+        spec,
+        SPEC_PATH,
+        world,
+        days,
+        funding_coverage=(
+            FundingCoverage("trend", days[0], settlements_found=7, settlement_holes=0),
+            FundingCoverage("trend", days[1], settlements_found=5, settlement_holes=2),
+            FundingCoverage("carry", days[1], settlements_found=1, settlement_holes=0),
+        ),
+    )
+    totals = covered["funding_coverage"]["baselines"]
+    assert totals["trend"]["settlements_found"] == 12
+    assert totals["trend"]["settlements_missing"] == 2
+    assert totals["trend"]["settlements_expected"] == 14
+    assert totals["trend"]["coverage"] == "12/14"
+    assert totals["carry"]["coverage"] == "1/1"
+    assert "sidecar" in totals["trend"]["holes_listed_in"]

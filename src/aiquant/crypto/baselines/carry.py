@@ -26,7 +26,9 @@ from fractions import Fraction
 from types import MappingProxyType
 
 from aiquant.crypto.baselines.panels import (
+    SETTLEMENT_HOLE_REASON,
     BaselineInputs,
+    SettlementLedger,
     fill_instant_utc,
     settlement_mark_read,
 )
@@ -112,12 +114,18 @@ def carry_condition(
     decision_instant_utc: datetime,
     *,
     window_hours: int | None = None,
+    ledger: SettlementLedger | None = None,
 ) -> CarryCondition:
     """The PD19 trailing realized-funding condition of one instrument at one decision.
 
+    A settlement the venue's mark tape does not carry (class 13) is skipped and recorded: PD19's
+    sum is over the OBSERVED settlements, and a ledger-carrying run publishes the holes instead of
+    refusing (the default keeps the refusal for a caller with no ledger).
+
     Raises:
-        InputError: a settlement inside the window has no mark bar at its settlement hour (the
-            mark-weighted alternative cannot be computed and the venue's number is never guessed).
+        InputError: a settlement inside the window has no mark bar at its settlement hour and no
+            ledger records the hole (the mark-weighted alternative cannot be computed and the
+            venue's number is never guessed).
     """
     parameters = inputs.parameters_or_raise
     hours = parameters.carry_window_hours if window_hours is None else window_hours
@@ -132,7 +140,16 @@ def carry_condition(
     settlements: list[tuple[datetime, Fraction]] = []
     for row in rows:
         rate_sum += row.rate_decimal
-        mark = settlement_mark_read(inputs, instrument_id, row.calc_time_utc)
+        mark = settlement_mark_read(
+            inputs, instrument_id, row.calc_time_utc, allow_missing=ledger is not None
+        )
+        if ledger is not None:
+            ledger.record(instrument_id, row.calc_time_utc, mark)
+        if mark is None:
+            # class 13: the venue carries no mark for this settlement; it is skipped and recorded
+            # (PD19's own wording: the trailing sum is over the OBSERVED settlements, and missing
+            # is never zero - the hole is published, not filled with a guessed mark)
+            continue
         mark_weighted += mark.venue_mark_usd * row.rate_decimal
         settlements.append((row.calc_time_utc, row.rate_decimal))
     return CarryCondition(
@@ -260,14 +277,21 @@ class CarryOpen:
 
 @dataclass(frozen=True)
 class CarryPayment:
-    """One funding settlement of the held window ([G p.17], D98 primary + D86 alternative)."""
+    """One funding settlement of the held window ([G p.17], D98 primary + D86 alternative).
+
+    A settlement the venue's mark tape does not carry (class 13) is a **hole**: no mark, no charge,
+    and the [G p.7] reason code recorded - the payment row publishes the missing settlement instead
+    of a guessed number.
+    """
 
     instant_utc: datetime
     rate_decimal: Fraction
-    settlement_mark_d98_usd: Fraction
-    settlement_mark_d86_usd: Fraction
+    settlement_mark_d98_usd: Fraction | None
+    settlement_mark_d86_usd: Fraction | None
     charged_d98_usd: Fraction
     charged_d86_usd: Fraction
+    #: The [G p.7] code when the settlement's mark is a documented hole, else ``None``.
+    missing_reason: str | None = None
 
     @property
     def mark_difference_usd(self) -> Fraction:
@@ -280,11 +304,20 @@ class CarryPayment:
             {
                 "instant_utc": self.instant_utc.isoformat(),
                 "rate": str(self.rate_decimal),
-                "settlement_mark_d98_usd": str(self.settlement_mark_d98_usd),
-                "settlement_mark_d86_usd": str(self.settlement_mark_d86_usd),
+                "settlement_mark_d98_usd": (
+                    None
+                    if self.settlement_mark_d98_usd is None
+                    else str(self.settlement_mark_d98_usd)
+                ),
+                "settlement_mark_d86_usd": (
+                    None
+                    if self.settlement_mark_d86_usd is None
+                    else str(self.settlement_mark_d86_usd)
+                ),
                 "charged_d98_usd": str(self.charged_d98_usd),
                 "charged_d86_usd": str(self.charged_d86_usd),
                 "mark_difference_usd": str(self.mark_difference_usd),
+                "missing_reason": self.missing_reason,
             }
         )
 
@@ -500,6 +533,7 @@ def carry_payments(
     *,
     until_utc: datetime,
     start_utc: datetime | None = None,
+    ledger: SettlementLedger | None = None,
 ) -> tuple[CarryPayment, ...]:
     """The settlements inside the holding window, charged on the position held.
 
@@ -521,7 +555,29 @@ def carry_payments(
         # opening fill settles on the position held before the pair existed, so it does not
         if not (start < row.calc_time_utc <= until_utc):
             continue
-        mark = settlement_mark_read(inputs, open_state.instrument_id, row.calc_time_utc)
+        mark = settlement_mark_read(
+            inputs,
+            open_state.instrument_id,
+            row.calc_time_utc,
+            allow_missing=ledger is not None,
+        )
+        if ledger is not None:
+            ledger.record(open_state.instrument_id, row.calc_time_utc, mark)
+        if mark is None:
+            # class 13: the settlement is skipped and recorded (missing is never zero; the payment
+            # row carries the hole instead of a guessed charge)
+            out.append(
+                CarryPayment(
+                    instant_utc=row.calc_time_utc,
+                    rate_decimal=row.rate_decimal,
+                    settlement_mark_d98_usd=None,
+                    settlement_mark_d86_usd=None,
+                    charged_d98_usd=Fraction(0),
+                    charged_d86_usd=Fraction(0),
+                    missing_reason=SETTLEMENT_HOLE_REASON,
+                )
+            )
+            continue
         quantity = open_state.perp_position
         out.append(
             CarryPayment(
