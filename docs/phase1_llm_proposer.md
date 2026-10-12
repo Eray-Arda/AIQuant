@@ -1,0 +1,172 @@
+# Phase 1 (P1) — the LLM proposer and the LLM critic
+
+Status: **P1 build, dated 2026-10-12.** Authority: the plan's P1 bullet and PD53–PD55
+(`docs/plan_phase1.md`), the [G p.28] process contract frozen in `docs/search_protocol.md` section 9,
+the frozen `specs/search_spec.yaml` (`proposer.*`) and `specs/c6_design.md` (the campaign path).
+[G] = `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf`; `[G p.N]` is the printed
+page number (= the PDF page index). This document is the operator's page for the Phase-1 roles: what
+they record, how to dry-run them, and the manual smoke procedure for a live provider. It adds no
+threshold and restates no number the spec owns.
+
+## 1. What P1 is, in one paragraph
+
+The 0C campaign path already fixes the two swappable roles: the `Proposer` and `Critic` protocols of
+`aiquant.campaigns.interfaces`, implemented in 0C by `aiquant.campaigns.proposer.ScriptedProposer`
+and `aiquant.campaigns.critic.ScriptedCritic`. PD53: "The 0C scripted proposer and Phase 1's LLM
+proposer sit behind the same request/response contract; swapping in the LLM changes no downstream
+code path." P1 adds `aiquant.search.proposer`: an LLM proposer, an LLM critic and their provider
+layer. Nothing downstream changes — the pipeline (`aiquant.campaigns.pipeline`) still imports neither
+role — and what *does* change is what gets **recorded** (section 3) and the ability to run the loop
+offline (section 4).
+
+## 2. The [G p.28] contract, mapped to code
+
+| [G p.28] contract element | Where it lives |
+|---|---|
+| Request: discovery-only summaries + the recorded feedback payload | `PromptEnvelope` (summary: C1's `ProposerContext`; feedback: `FeedbackPayload`) |
+| Response: proposals carrying the hypothesis card | `parse_response` + `HypothesisCard` (seven fields, frozen order) |
+| The seven card fields | `aiquant.search.proposer.prompt.CARD_FIELDS` = `proposer.hypothesis_card_fields` |
+| "at most five declared variants each", 20 hypotheses | `ProposalLimits` (read from the spec by `from_spec`); the request's ceilings are the operative ones |
+| The four critic checks | `CRITIC_CHECKS_DECLARED` = `proposer.critic_checks` = `aiquant.campaigns.critic.CRITIC_CHECKS` |
+| A falsifiable hypothesis | the `falsifiability` check + the card's `what_would_refute_it` (null only with a reason) |
+| No model invents a result | the model emits proposal *text*; every statistic comes from the deterministic evaluator |
+
+**Nullable-with-reason is enforced, never assumed.** A card field that is missing, empty, null
+without a reason, or carries a reason beside a stated value is a typed refusal
+(`CARD_FIELD_MISSING` / `CARD_FIELD_EMPTY` / `CARD_NULL_WITHOUT_REASON` /
+`CARD_REASON_WITHOUT_NULL`); a response that exceeds a frozen ceiling is refused, never truncated
+(`PROPOSAL_LIMIT_EXCEEDED`, `VARIANT_LIMIT_EXCEEDED`).
+
+**The prompt is discovery-only by construction** (PD55; [G p.21]: "It receives no validation ranking
+or holdout metrics"). `build_prompt` takes exactly one `PromptEnvelope`, whose summary field is C1's
+`ProposerContext` — the type whose closed field set and recursive redaction (every mapping key,
+sequence element and string) make a validation or holdout *value* unrepresentable — and whose
+feedback field is the campaign's recorded `FeedbackPayload`. A raw mapping is refused at runtime
+(`PROMPT_CONTEXT_NOT_REDACTED`), so the isolation is not a convention the caller is trusted to keep.
+
+**The critic cannot move a candidate** (PD54; [G p.35]). Its verdicts are `CritiqueOutcome` rows:
+recorded evidence, no more. The campaign path takes no critic at all, and the guard is asserted both
+by an AST scan (no `src/aiquant/campaigns` module outside the critic's own and the interface module
+names the verdict type or reads `.accepted`) and behaviourally (the same planted campaign records the
+same digest under a critic that rejects every proposal and one that accepts every proposal, with the
+frozen-rule promotion `R_b ≥ 1` intact in both).
+
+## 3. What every call records ([G p.25], [G p.32], PD53)
+
+`LlmProposer` implements the frozen `Proposer` protocol and adds recording. Per completed call
+(`CallRecord`, published by `ProposerRecording.to_mapping()`):
+
+| Field | Meaning |
+|---|---|
+| `prompt_hash` | SHA-256 over the canonical JSON of the **exact two messages** (`canonical_prompt_hash`); a campaign's value is that hash, or the digest over the ordered hashes when a campaign needed several calls |
+| `response_sha256` | SHA-256 of the response text (the proposals themselves are recorded as proposals) |
+| `provider`, `model_id`, `model_version` | the declared provider, the explicit model id sent as `model`, and the model string the provider reported |
+| `proposer_seed` / `proposer_seed_reason` | the seed sent, or the reason none was (`provider_accepts_no_seed_parameter`) |
+| `prompt_tokens`, `completion_tokens` / `tokens_reason` | the reported counts, or null with `provider_reported_no_usage` (missing is never zero) |
+| `cost_estimate` / `cost_reason` | tokens × the declared price table, or null with the reason |
+
+A call that **did not complete** records nothing: the provider call and the response parse both
+finish before the recorder is touched, so a timeout, an HTTP error, a malformed body or a card
+refusal leaves no partial row.
+
+**The campaign record's live fields.** `run_campaign` reads the provenance of any proposer that
+implements `aiquant.campaigns.interfaces.ProposerProvenance` (a read-only `prompt_hash` /
+`prompt_hash_reason` pair). With the LLM proposer the record carries the canonical hash and
+`prompt_hash_reason: None`; with the scripted proposer it keeps the 0C pair (`None` +
+`no_llm_in_0c`). The record builder refuses a hash without provenance or a null without a reason, so
+the field cannot be half-live. `run_campaign` additionally accepts `critic_version`, so a record
+names the critic that actually reviewed the campaign (`llm-p1-critic-v1`) instead of the scripted
+default.
+
+**Cost where the C6 runtime expects it** ([G p.32]: "Measure … model cost per campaign"):
+`aiquant.campaigns.runtime.measurement_field_rows(model_cost_per_campaign=...)` publishes the value
+in the `model_cost_per_campaign` row (unit `currency`, denominator "one campaign"); without a value
+the row keeps `None` + `no_llm_in_0c`, which is the correct 0C reading.
+
+**The price table is a declared input, not a measurement.** `aiquant.search.proposer.PRICE_TABLE`
+holds US dollars per million tokens for the declared model ids, each with its `source` label. It is
+operator-maintained: **check it against the vendor's published price list before a live call.** A
+model with no entry records its cost as null with `no_declared_price_for_the_model` rather than
+guessing.
+
+## 4. The dry run (no campaign, no real data, no live call)
+
+```console
+$ uv run python -m aiquant.search.proposer.cli --dry-run --provider fake \
+      --spec <a FROZEN search spec> [--seed 20261012] [--out-dir <dir>]
+```
+
+It runs **one** propose → critique cycle against the **fixture-scale** null world (the nulls
+generator's own `zero_edge` site, built in a temporary directory and never written), prints the
+request, the provider's response text, the proposals with their attempt ids and card fill counts, the
+critic's verdicts, the recorded fields and the cost line, and exits 0. Exit codes follow the campaign
+CLI: 0 ok, 2 input missing, 3 refused.
+
+Two refusals are deliberate:
+
+* **a DRAFT spec is refused.** The dry run reads the spec through the campaign-path gate
+  (`require_frozen`), exactly as a campaign does; today `specs/search_spec.yaml` is `DRAFT_v1`, so the
+  dry run needs an explicit frozen spec. Build one the way the C6 tests do
+  (`tests/unit/campaigns/support.py:frozen_spec_file`: the real tree with the declared fixture
+  overrides, re-validated through the real loader).
+* **a live provider is refused** unless `--allow-live-call` is given *and* its key is present. Even
+  then the command performs **one** cycle and never a campaign.
+
+[G p.32] governs the whole path: "implement a minimal proposer/compiler loop before null
+certification, **without exposing it to real discovery performance**". A dry run views no discovery
+performance, real or simulated: the fake's responses are declared texts, no evaluation runs, and the
+campaign's own statistics are never computed.
+
+## 5. Manual smoke procedure (a live provider, operator-run)
+
+This is a **manual** procedure. It is not part of `make check`, no test performs it, and no Phase-1
+artifact may depend on it.
+
+1. **Keys.** `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` exist only in the gitignored `.env` (or the
+   operator's shell). Never put a key in a file, a log, a commit or a command line: this repo's keys
+   are read from the environment only (`ProviderKey.from_env`), and a redacted `repr` is all anything
+   prints. To export from `.env` for one shell: `set -a; . ./.env; set +a`.
+2. **Prices.** Check `PRICE_TABLE` against the vendor's published list before spending anything.
+3. **Spec.** Use a FROZEN spec file (section 4); the real spec's status is still `DRAFT_v1`.
+4. **Run one cycle.**
+   ```console
+   $ uv run python -m aiquant.search.proposer.cli --dry-run --provider deepseek \
+         --allow-live-call --spec <a FROZEN search spec> --out-dir /tmp/p1-smoke
+   ```
+   The cost line prints the estimated spend for the cycle (one proposer call plus one critic call per
+   proposal); a 12-proposal cycle is 13 calls, which at the declared prices and roughly 1k prompt /
+   2k completion tokens per call is a few US cents.
+5. **Check, then record.** The output must show `status=FROZEN_v1`, a 64-hex `prompt_hash`, the
+   model version the provider reported, the token counts and a non-null cost. **Verify by hand that
+   the response's card fields are honest rationales** ([G p.28]: "A story written after seeing a
+   winning chart is not a preregistered rationale") — a live smoke call is a check of the plumbing,
+   never evidence of an effect, and its output must not be presented as a discovery.
+6. **Stop.** One cycle. No campaign is run from a smoke call; the certified campaign is P2's, at the
+   frozen budget.
+
+## 6. Known finding reported to the controller (0C, not P1)
+
+While building the dry run, the **scripted** critic was run against the **scripted** proposer's own
+output for the first time (the 0C critic is delivered but not wired into any campaign path):
+`ScriptedCritic().review(...)` refuses **all 12** of `ScriptedProposer().propose(...)`'s proposals
+with `dependent_on_unavailable_inputs`, naming `['decision:', 'execution:', 'gross_limit:', 'mask:',
+'portfolio:', 'score:', 'strategy:', '<family>_v1']`. The cause is the tokenizer: `_tokens` strips
+`(),=*+/<>-` but **not** `:` or newlines, so the block keys (`strategy:`, `score:`, …) survive as
+unknown tokens, and the strategy *name* value on the `strategy:` line (`trend_v1`) is not in
+`AVAILABLE_TOKENS`/`_BLOCK_KEYWORDS` either. The two 0C deliverables are therefore mutually
+inconsistent; the fix belongs to the 0C work package (it changes `aiquant/campaigns/critic.py`
+behaviour and its fixture readings, which this work package must not touch). Phase-1 code is not
+affected: the LLM critic's own contract (the four frozen checks, a typed refusal when one is
+missing, recorded verdicts) is independent of it, and the in-process fake **mirrors** the scripted
+checks faithfully — which is why a dry run prints `dependent_on_unavailable_inputs` failures rather
+than a clean sweep. The conformance suite cross-checks the two critics over the same proposals, so
+whichever way the controller resolves it, drift between the pair will fail that suite.
+
+## 7. Boundaries
+
+* No campaign is run by P1 code, and no real crypto data is read: the dry run's world is the
+  generator's own fixture-scale null, and every test is offline.
+* No API key is needed to build, test or dry-run: the providers that would use one are opt-in and
+  refused by default, and the suite asserts the refusal.
+* The LLM roles change neither the frozen decision function, nor the budget, nor the region rules;
+  the historian of this work is `docs/plan_phase1.md` P1 and PD53–PD55.

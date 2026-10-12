@@ -29,6 +29,7 @@ __all__ = [
     "HypothesisCard",
     "Proposal",
     "Proposer",
+    "ProposerProvenance",
     "ProposerRequest",
     "Variant",
 ]
@@ -176,6 +177,32 @@ class Proposer(Protocol):
 
     def propose(self, request: ProposerRequest) -> tuple[Proposal, ...]:
         """The proposals for one campaign, deterministic given the request."""
+        ...
+
+
+@runtime_checkable
+class ProposerProvenance(Protocol):
+    """The optional [G p.25] provenance a proposer exposes beside its proposals.
+
+    The scripted 0C proposer records nothing (``prompt_hash`` is null with reason
+    ``no_llm_in_0c``); a Phase-1 proposer that records its calls (PD53: "model choice and prompts
+    are recorded per campaign") exposes the canonical prompt hash here, so
+    :func:`aiquant.campaigns.runner.run_campaign` fills the record's field **without importing any
+    proposer** - the runner's import rule (``tests/unit/campaigns/test_c6_runner.py``) stays intact,
+    and the campaign pipeline is unchanged by the role swap.
+
+    Both members are read-only and nullable-with-reason: a hash is present exactly when its reason
+    is absent (missing is never an empty hash).
+    """
+
+    @property
+    def prompt_hash(self) -> str | None:
+        """The campaign's canonical prompt hash, or ``None`` with :attr:`prompt_hash_reason`."""
+        ...
+
+    @property
+    def prompt_hash_reason(self) -> str | None:
+        """Why no prompt hash is recorded, or ``None`` when one is."""
         ...
 
 

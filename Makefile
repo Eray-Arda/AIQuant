@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec c0b nulls calibrate gate-c recon-packet
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec c0b nulls calibrate gate-c recon-packet phase1-dry-run
 
 check: lint format-check typecheck oracles test
 
@@ -311,6 +311,17 @@ calibrate:
 # a fixture-scale run is not the [G p.25] certification.
 gate-c:
 	uv run python -m aiquant.campaigns.cli --command gate-c $(GATE_C_ARGS)
+
+# P1 (docs/phase1_llm_proposer.md): the Phase-1 LLM proposer/critic DRY RUN. One propose -> critique
+# cycle on the FIXTURE-SCALE null world with the in-process fake provider: no campaign, no real
+# crypto data, no live call, no API key ([G p.32]: no real discovery performance is viewed). It
+# reads the spec through the campaign-path freeze gate, so SPEC must name a FROZEN spec file - the
+# repo's own specs/search_spec.yaml is DRAFT_v1 and is refused, exactly as a campaign refuses it
+# (the C6 tests' `frozen_spec_file` builder writes one). A live provider is opt-in and manual:
+#   uv run python -m aiquant.search.proposer.cli --dry-run --provider deepseek \
+#     --allow-live-call --spec <a FROZEN search spec>
+phase1-dry-run:
+	uv run python -m aiquant.search.proposer.cli --dry-run --provider fake --spec "$(SPEC)"
 # WP12 (Gate A3): the equity reconciliation packet. Reads the COMMITTED runner reports
 # (reports/runner/performance.json, reports/runner/account_performance.json), the WP11
 # accounting-factor report for the definition table's LIMITED/E3 diagnostic rows, and the FROZEN

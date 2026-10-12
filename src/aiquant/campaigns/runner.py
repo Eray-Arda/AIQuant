@@ -23,14 +23,19 @@ from typing import Any
 from aiquant.campaigns.baseline import venue_series
 from aiquant.campaigns.critic import CRITIC_VERSION
 from aiquant.campaigns.errors import CampaignError, CampaignRefusal
-from aiquant.campaigns.interfaces import FeedbackPayload, Proposer, ProposerRequest
+from aiquant.campaigns.interfaces import (
+    FeedbackPayload,
+    Proposer,
+    ProposerProvenance,
+    ProposerRequest,
+)
 from aiquant.campaigns.pipeline import (
     BudgetAuthority,
     CampaignExecution,
     CampaignRequest,
     execute_campaign,
 )
-from aiquant.campaigns.record import campaign_record
+from aiquant.campaigns.record import PROMPT_HASH_REASON_NO_LLM, campaign_record
 from aiquant.campaigns.seeds import CALIBRATION, unused_seed_probe
 from aiquant.nulls.manifest import DesignRole, WorldIndexRow, WorldManifest, design_index
 from aiquant.search.dsl import DslLimits
@@ -221,6 +226,7 @@ def run_campaign(
     seed_manifest: Any | None = None,
     declared_baseline_note: str = "",
     cache: FeatureCache | None = None,
+    critic_version: str | None = None,
 ) -> CampaignOutcome:
     """Run one campaign end to end and return its record.
 
@@ -240,6 +246,8 @@ def run_campaign(
         seed_manifest: the frozen manifest: when given, the seed is proved to belong to its block.
         declared_baseline_note: a free-text note for a declared baseline artefact.
         cache: an optional feature cache (the evaluator's own, region-gated).
+        critic_version: the critic that reviewed the campaign, when one did (Phase 1's LLM critic
+            records its own version, PD54); the 0C scripted critic's version is the default.
 
     Raises:
         CampaignError: any boundary refusal of ``specs/c6_design.md`` §6.
@@ -303,6 +311,9 @@ def run_campaign(
         ),
         budget=budget,
     )
+    provenance: ProposerProvenance | None = (
+        proposer if isinstance(proposer, ProposerProvenance) else None
+    )
     record = campaign_record(
         campaign_id=campaign_id,
         world=manifest,
@@ -318,10 +329,14 @@ def run_campaign(
         proposer_policy_version=proposer.policy_version,
         proposer_seed=proposer.proposer_seed,
         proposer_seed_reason=proposer.proposer_seed_reason,
-        critic_version=CRITIC_VERSION,
+        critic_version=CRITIC_VERSION if critic_version is None else critic_version,
         feedback=declared_feedback(settings.spec),
         runtime_cost=None,
         scale=settings.scale,
+        prompt_hash=None if provenance is None else provenance.prompt_hash,
+        prompt_hash_reason=(
+            PROMPT_HASH_REASON_NO_LLM if provenance is None else provenance.prompt_hash_reason
+        ),
     )
     record["budget"] = {
         "hypothesis_proposals": execution.counts.proposals,
