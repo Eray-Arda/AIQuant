@@ -1,23 +1,30 @@
-"""The class-7 full-span serialization rule: exact text under the limit, the digest above it.
+# ruff: noqa: S311 - seeded random.Random builds synthetic corpora only (reproducible, not security)
+"""The class-7 full-span serialization rule: exact text under the limit, the published form above.
 
 The real full-span PB5 run compounds price ratios day after day, so a late-span exact value is a
 fraction whose terms run to hundreds of thousands of digits: ``str(Fraction)`` raised
 ``ValueError: Exceeds the limit (200000 digits)`` on the 2,376th-day venue-benchmark equity (both
 concurrent runs, while serializing the daily records for the digest), and the quadratic text
-conversion made a 634-day probe's report phase run for hours. These tests pin the two properties
-the fix must have:
+conversion made a 634-day probe's report phase run for hours. These tests pin the properties the
+fix must have:
 
 * every value under :data:`~aiquant.crypto.baselines.exact.MAX_FRACTION_CHARS` renders exactly what
   it rendered before — the fixtures' and the earlier runs' bytes cannot move (the fixture-level
   byte comparison is the integration test's job; here the rule itself is pinned);
-* every value above it routes to the documented digest form, quickly, and never raises — including
-  a >300,000-digit value, which is never converted to text anywhere in these tests.
+* every value above it takes its site's documented form, quickly, and never raises — including a
+  >300,000-digit value, which is never converted to text anywhere in these tests;
+* the **encoded readable** form (the controller's ruling of 2026-10-12, option (b)) is used exactly
+  where a consumed series needs numbers — the packet's ``daily_net_account_returns``,
+  ``no_cost_daily_net_returns``, ``funding``, ``trading_costs`` and every ``cost_scenarios``
+  scenario, and the daily record's ``equity_start_usd``/``equity_end_usd`` — and it is parseable,
+  correctly rounded, injective and as cheap as the opaque digest.
 """
 
 from __future__ import annotations
 
 import gzip
 import json
+import random
 import time
 from datetime import date, timedelta
 from fractions import Fraction
@@ -27,13 +34,22 @@ from aiquant.crypto.baselines import daily as daily_module
 from aiquant.crypto.baselines import report as report_module
 from aiquant.crypto.baselines.exact import (
     MAX_FRACTION_CHARS,
+    _significant_decimal,
+    exact_number,
+    exact_number_list,
     exact_text,
     exact_text_list,
     exact_text_map,
 )
 from aiquant.crypto.baselines_cli import FixtureRun, _write_detail
 from aiquant.engine.canonical import events_hash
-from aiquant.runs.numbers import fraction_bytes_sha256, fraction_sha256, sha256_text
+from aiquant.runs.numbers import (
+    _digit_bounds,
+    decimal_text,
+    fraction_bytes_sha256,
+    fraction_sha256,
+    sha256_text,
+)
 
 #: A numerator with >300,000 decimal digits (built by exponentiation; never rendered as text).
 HUGE: Fraction = Fraction(3**628_000, 7**210_000)
@@ -91,6 +107,175 @@ def test_exact_text_map_sorts_its_keys_like_the_rendering_it_replaces() -> None:
     assert list(exact_text_map({"b": Fraction(2), "a": Fraction(1)})) == ["a", "b"]
 
 
+# ------------------------------------------------------------------- the encoded readable form
+def test_exact_number_under_the_limit_is_still_the_plain_text() -> None:
+    """The encoded form is value-dependent exactly like the opaque one (no fixture byte moves)."""
+    for value in (Fraction(0), Fraction(8), Fraction(-5, 42), Fraction(10**199)):
+        assert exact_number(value) == str(value)
+        assert exact_number(value) == exact_text(value)
+    above = Fraction(10**200)
+    assert exact_number(above) == exact_number_list([above])[0]
+    assert not isinstance(exact_number(above), str)
+
+
+def test_the_encoded_form_is_the_documented_encoding_and_parseable() -> None:
+    """``{decimal, decimal_is_exact, fraction_chars, fraction_sha256}``: the C0b-18 item shape."""
+    producible = Fraction(10**200)  # a 201-character text: the count is checkable directly
+    encoded = exact_number(producible)
+    assert isinstance(encoded, dict)
+    assert list(encoded) == ["decimal", "decimal_is_exact", "fraction_chars", "fraction_sha256"]
+    assert encoded["fraction_chars"] == len(str(producible)) == 201
+    assert encoded["fraction_sha256"] == fraction_sha256(producible) == sha256_text(str(producible))
+    assert Fraction(encoded["decimal"]) == producible  # a terminating expansion: the exact value
+    assert encoded["decimal_is_exact"] is True
+
+    encoded = exact_number(PAST_THE_GUARD)  # past the int-str guard: the byte digest, no text
+    assert isinstance(encoded, dict)
+    assert list(encoded) == ["decimal", "decimal_is_exact", "fraction_chars", "fraction_sha256"]
+    assert encoded["fraction_sha256"] == fraction_bytes_sha256(PAST_THE_GUARD)
+    assert encoded["decimal_is_exact"] is False
+    # the count is bracketed by the bit-length bounds, independently of the count itself
+    numerator_low, numerator_high = _digit_bounds(PAST_THE_GUARD.numerator)
+    denominator_low, denominator_high = _digit_bounds(PAST_THE_GUARD.denominator)
+    assert numerator_low + 1 + denominator_low <= encoded["fraction_chars"]
+    assert encoded["fraction_chars"] <= numerator_high + 1 + denominator_high
+    rendered = Fraction(encoded["decimal"])  # the C0b MERNE reader's own operation
+    # 15 significant digits: the relative error is below one unit in the last kept place
+    within_one_unit = abs(rendered - PAST_THE_GUARD) * 10**14 <= abs(PAST_THE_GUARD)
+    assert within_one_unit
+
+
+def test_the_encoded_form_uses_only_the_readers_key_vocabulary() -> None:
+    """No additional keys: C0b's reader refuses any key outside its documented vocabulary.
+
+    The vocabulary is ``aiquant.search.merne.ENCODED_ITEM_KEYS`` (C0b-18, committed in the C0b
+    workstream): ``fraction`` / ``fraction_sha256`` + ``fraction_chars`` with ``decimal`` and
+    ``decimal_is_exact``. This writer emits the four-key digest branch, nothing else.
+    """
+    reader_keys = {"fraction", "fraction_sha256", "fraction_chars", "decimal", "decimal_is_exact"}
+    for value in (PAST_THE_GUARD, Fraction(1, 2**800), Fraction(10**200)):
+        encoded = exact_number(value)
+        assert isinstance(encoded, dict)
+        assert set(encoded) <= reader_keys, value
+        assert set(encoded) == {"decimal", "decimal_is_exact", "fraction_chars", "fraction_sha256"}
+
+
+def test_a_terminating_value_above_the_limit_encodes_its_exact_decimal() -> None:
+    """``decimal_is_exact: true`` iff the expansion terminates; the decimal then IS the value.
+
+    This is the property C0b's reader re-derives: for an exact flag it computes
+    ``fraction_sha256(Fraction(decimal))`` and refuses a mismatch — so the writer's digest must be
+    ``fraction_sha256`` of that decimal's value, which is the exact value itself.
+    """
+    terminating = Fraction(1, 2**800)  # 243 characters of text, exactly representable
+    assert len(str(terminating)) > MAX_FRACTION_CHARS
+    encoded = exact_number(terminating)
+    assert isinstance(encoded, dict)
+    assert encoded["decimal_is_exact"] is True
+    assert Fraction(encoded["decimal"]) == terminating
+    assert encoded["fraction_sha256"] == fraction_sha256(Fraction(encoded["decimal"]))
+    assert encoded["fraction_chars"] == len(str(terminating))
+    assert encoded["fraction_sha256"] == fraction_sha256(Fraction(str(terminating)))
+    # the documented renderer's own terminating branch truncates this expansion at the ambient
+    # decimal precision while still flagging it exact; the encoded form must not (the reader
+    # refuses such an item), which is why the writer renders the terminating case itself
+    truncated, flagged_exact = decimal_text(terminating)
+    assert flagged_exact is True
+    assert Fraction(truncated) != terminating
+    significant = str(truncated).replace("-", "").replace(".", "").lstrip("0")
+    assert len(significant) <= 28  # the ambient decimal context precision
+
+
+def test_the_encoded_form_is_injective() -> None:
+    """Two different exact values never share an entry: the digest part separates them.
+
+    Two values with identical 15-significant-digit decimals (they differ far below the reading's
+    resolution) still differ in ``fraction_sha256`` — the pair is injective, so the frozen report's
+    entries identify their exact values and two runs can byte-compare.
+    """
+    first = Fraction(3**300 + 1, 7 * 3**300)
+    second = Fraction(3**300 + 2, 7 * 3**300)
+    one, two = exact_number(first), exact_number(second)
+    assert isinstance(one, dict)
+    assert isinstance(two, dict)
+    assert one["decimal"] == two["decimal"]  # below the reading's resolution
+    assert one["fraction_sha256"] != two["fraction_sha256"]
+    assert one != two
+    assert one == exact_number(first)
+    assert two == exact_number(second)
+    # equal values always render equal entries (a reduced and an unreduced spelling)
+    assert exact_number(PAST_THE_GUARD) == exact_number(PAST_THE_GUARD * Fraction(3, 3))
+
+
+def test_the_encoded_decimal_is_the_documented_rendering() -> None:
+    """The fast integer rendering equals ``runs.numbers.decimal_text`` on a broad corpus.
+
+    Sizes, signs, terminating and non-terminating expansions, exact ties at the 15th digit,
+    magnitudes from ``1e-25`` to ``1e+25``, and one >100,000-digit value (where the documented
+    renderer takes seconds and the integer one milliseconds).
+
+    The corpus holds only terminating expansions **shorter than the ambient decimal context
+    precision**: longer ones differ by design (the documented renderer truncates them at 28
+    significant digits, the encoded form stays exact — see
+    ``test_a_terminating_value_above_the_limit_encodes_its_exact_decimal``).
+    """
+    random.seed(20261012)
+    cases = [
+        Fraction(2, 3),
+        Fraction(1, 7),
+        Fraction(-22, 7),
+        Fraction(1, 3),
+        Fraction(-1, 3),
+        Fraction(10**40 + 1, 3),
+        Fraction(10**40, 7),
+        Fraction(1, 3 * 10**25),
+        Fraction(7, 3 * 10**30),
+        Fraction(-1, 7 * 10**25),
+        Fraction(1, 2**3 * 5**7),  # a short terminating expansion: both renderers exact
+        Fraction(5, 9 * 10**120),
+        Fraction(2 * 10**15 + 1, 4 * 10**15),  # an exact half at the 16th digit
+        Fraction(10**15, 3),  # a rounding carry into a new digit
+        Fraction(-(10**15), 3),
+    ]
+    for _ in range(600):
+        size = random.choice([1, 2, 3, 5, 8, 12, 40, 200, 800])
+        numerator = random.randint(1, 10**size) * random.choice([1, -1])
+        denominator = random.randint(1, 10**size) * random.choice(
+            [2, 3, 7, 11, 13, 10 ** random.randint(0, 5)]
+        )
+        cases.append(Fraction(numerator, denominator))
+    for value in cases:
+        assert _significant_decimal(value) == decimal_text(value), value
+    large = Fraction(3**90_000, 7**20_000)
+    assert _significant_decimal(large) == decimal_text(large)
+    # long terminating expansions: the encoded form is exact (the contract), whatever the size
+    for value in (Fraction(1, 2**500), Fraction(1, 2**800), Fraction(-3, 2**300)):
+        text, is_exact = _significant_decimal(value)
+        assert is_exact is True
+        assert Fraction(text) == value
+
+
+def test_the_encoded_form_of_a_full_span_value_is_fast_and_never_raises() -> None:
+    """The 300,000-digit case through the encoded route: quick, no raise, no text conversion.
+
+    This value's *magnitude* is astronomically large too (the synthetic fraction is ~1e122,162),
+    so the fixed-point reading is a long string of digits; nothing here converts it to an integer
+    (the shape and the printable text are all the test looks at), and the real sites' values are
+    account-scale (magnitudes ~1e-3..1e6, so their readings are ~20 characters).
+    """
+    started = time.perf_counter()
+    encoded = exact_number(HUGE)
+    elapsed = time.perf_counter() - started
+    assert isinstance(encoded, dict)
+    assert list(encoded) == ["decimal", "decimal_is_exact", "fraction_chars", "fraction_sha256"]
+    assert encoded["decimal_is_exact"] is False
+    assert encoded["fraction_sha256"] == fraction_bytes_sha256(HUGE)
+    digits_only = encoded["decimal"].replace("-", "").replace(".", "")
+    assert digits_only.isdigit()  # fixed-point text, never the fraction text
+    assert len(digits_only) >= 15
+    assert elapsed < 1.0
+
+
 def _huge_record(equity: Fraction) -> daily_module.DailyBaselineRecord:
     """A benchmark-style daily record whose closing equity is the full-span value."""
     return daily_module.DailyBaselineRecord(
@@ -115,13 +300,18 @@ def _huge_record(equity: Fraction) -> daily_module.DailyBaselineRecord:
 
 
 def test_the_daily_record_digest_step_survives_a_full_span_equity() -> None:
-    """The crash site: ``as_mapping`` on a >200,000-digit equity, then the book digest."""
+    """The crash site: ``as_mapping`` on a >200,000-digit equity, then the book digest.
+
+    The equity pair is the enumerated encoded site: above the limit it carries the readable
+    ``{decimal, decimal_is_exact, fraction_sha256}`` form, and every other field of the record
+    keeps the opaque digest form (or plain text under the limit).
+    """
     record = _huge_record(HUGE)
     mapping = dict(record.as_mapping())
-    assert mapping["equity_end_usd"] == exact_text(HUGE)  # the digest form, never str()
+    assert mapping["equity_end_usd"] == exact_number(HUGE)
     assert mapping["equity_start_usd"] == "100000"
     assert mapping["turnover"] == "1/50"
-    assert mapping["turnover_equity_usd"] == exact_text(HUGE)
+    assert mapping["turnover_equity_usd"] == exact_text(HUGE)  # not an enumerated encoded site
     assert mapping["gross_pnl_usd"] == exact_text(HUGE - Fraction(100_000))
     assert mapping["pretrade_weights"] == {"binance_usdm:BTCUSDT": "1/2"}
     assert mapping["cost_scenarios"] == {"no_cost": "1/100", "x1": "1/100"}
@@ -131,21 +321,25 @@ def test_the_daily_record_digest_step_survives_a_full_span_equity() -> None:
 
 
 def _huge_source(days: int = 3) -> report_module.BaselineSource:
-    """A source whose turnover, costs and contributions carry the full-span values.
+    """A source whose consumed series, costs and maps carry the full-span values.
 
-    The return/equity series stays at ordinary return scale (the packet's statistics are taken on
-    it); the full-span values ride in the fields a real run fills with compounded-equity terms —
-    the turnover, the cost components and the contribution / signed-exposure maps.
+    The four enumerated series (``daily_net_account_returns``, ``no_cost_daily_net_returns``,
+    ``funding``, ``trading_costs``) and every ``cost_scenarios`` scenario hold the full-span values
+    — they are the encoded readable sites; the turnover, the equity path, the cost components and
+    the per-instrument maps hold them too, to pin that those sites keep the opaque digest form.
+    The [G p.17] identity closes on every record (gross P&L is the equity step plus the day's
+    charges), so the constructor's own reconciliation check passes.
     """
     start = Fraction(100_000)
     equity = [start]
-    returns: list[Fraction] = []
-    for index in range(days):
-        step = Fraction(1, 1000 + index)
-        returns.append(step)
+    steps = [Fraction(1, 1000 + index) for index in range(days)]
+    for step in steps:
         equity.append(equity[-1] * (1 + step))
     first_day = date(2026, 9, 1)
     day_list = tuple(first_day + timedelta(days=index) for index in range(days))
+    huge_returns = tuple(PAST_THE_GUARD + Fraction(index, 10**6) for index in range(days))
+    huge_funding = tuple(PAST_THE_GUARD for _ in range(days))
+    huge_costs = tuple(PAST_THE_GUARD for _ in range(days))
     return report_module.BaselineSource(
         name="venue_benchmark",
         label="test",
@@ -155,15 +349,14 @@ def _huge_source(days: int = 3) -> report_module.BaselineSource:
         starting_equity_usd=start,
         equity_usd=tuple(equity[1:]),
         days=day_list,
-        net_returns=tuple(returns),
-        no_cost_returns=tuple(returns),
-        # the [G p.17] identity closes on every record: gross P&L is the equity step plus the
-        # day's charges, so the constructor's own reconciliation check passes
+        net_returns=huge_returns,
+        no_cost_returns=tuple(PAST_THE_GUARD for _ in range(days)),
         gross_pnl_usd=tuple(
-            equity[index + 1] - equity[index] + PAST_THE_GUARD for index in range(days)
+            equity[index + 1] - equity[index] + huge_funding[index] + huge_costs[index]
+            for index in range(days)
         ),
-        funding_usd=tuple(Fraction(0) for _ in range(days)),
-        trading_costs_usd=tuple(PAST_THE_GUARD for _ in range(days)),
+        funding_usd=huge_funding,
+        trading_costs_usd=huge_costs,
         gross_exposure=tuple(Fraction(1) for _ in range(days)),
         net_exposure=tuple(Fraction(1) for _ in range(days)),
         turnover=tuple(PAST_THE_GUARD for _ in range(days)),
@@ -175,22 +368,54 @@ def _huge_source(days: int = 3) -> report_module.BaselineSource:
             }
             for day in day_list
         },
+        cost_scenarios={
+            "x1": huge_returns,
+            "x2": tuple(PAST_THE_GUARD * 2 for _ in range(days)),
+            "no_cost": tuple(PAST_THE_GUARD for _ in range(days)),
+        },
         contributions={day_list[-1]: {"binance_usdm:BTCUSDT": PAST_THE_GUARD}},
         signed_exposure={day_list[-1]: {"binance_usdm:BTCUSDT": PAST_THE_GUARD}},
         eligible_counts=dict.fromkeys(day_list, 3),
     )
 
 
-def test_the_published_report_publishes_digest_forms_and_stays_small(tmp_path: Path) -> None:
-    """The report path: the source mapping, the packet mapping, ``write_report``, no raise."""
+def test_the_published_report_publishes_the_enumerated_sites_as_encoded_numbers(
+    tmp_path: Path,
+) -> None:
+    """The report path: the consumed series encoded, every other site opaque, nothing raises."""
     source = _huge_source()
     report = report_module.baseline_report(
         header={"report": "pb5_crypto_baselines"}, sources=[source]
     )
     mapping = dict(report.sources["venue_benchmark"].as_mapping())
+    # the enumerated consumed series: the encoded readable form above the limit
+    for name in (
+        "daily_net_account_returns",
+        "no_cost_daily_net_returns",
+        "funding",
+        "trading_costs",
+    ):
+        for entry in mapping[name]:
+            assert isinstance(entry, dict), name
+            assert list(entry) == [
+                "decimal",
+                "decimal_is_exact",
+                "fraction_chars",
+                "fraction_sha256",
+            ], name
+            assert entry["decimal_is_exact"] is False
+    assert mapping["daily_net_account_returns"] == exact_number_list(source.net_returns)
+    # the same value renders the same shape in both series the reader compares (its 1x guard)
+    assert mapping["cost_scenarios"]["x1"] == mapping["daily_net_account_returns"]
+    for scenario, values in mapping["cost_scenarios"].items():
+        assert values == exact_number_list(source.cost_scenarios[scenario]), scenario
+        assert isinstance(values[0], dict)
+    # every other published site keeps the opaque digest (or the exact text under the limit)
     assert mapping["turnover"][-1] == exact_text(PAST_THE_GUARD)
-    assert mapping["daily_net_account_returns"][0] == "1/1000"
+    assert list(mapping["turnover"][-1]) == ["fraction_sha256"]
     assert mapping["equity_usd"][-1] == exact_text(source.equity_usd[-1])
+    assert mapping["gross_pnl"][-1] == exact_text(source.gross_pnl_usd[-1])
+    assert mapping["eligible_count"] == {day.isoformat(): 3 for day in source.days}
     packet = dict(report.packets["venue_benchmark"].as_mapping())
     assert packet["turnover"]["total"] == exact_text(PAST_THE_GUARD * 3)
     assert packet["costs_by_component"]["fee"] == exact_text(PAST_THE_GUARD * 3)
@@ -202,10 +427,23 @@ def test_the_published_report_publishes_digest_forms_and_stays_small(tmp_path: P
     assert len(json_hash) == len(md_hash) == 64
     payload = json.loads((tmp_path / "baselines.json").read_text(encoding="utf-8"))
     baseline = payload["baselines"]["venue_benchmark"]
+    assert baseline["daily_net_account_returns"] == mapping["daily_net_account_returns"]
+    return_entries = baseline["daily_net_account_returns"]
+    assert all(
+        list(entry) == ["decimal", "decimal_is_exact", "fraction_chars", "fraction_sha256"]
+        for entry in return_entries
+    )
+    # the parseable reading round-trips: the reader's own operation gives a number, not a string
+    assert Fraction(return_entries[0]["decimal"]) > 0
     assert list(baseline["turnover"][-1]) == ["fraction_sha256"]
-    assert baseline["turnover"][-1] == exact_text(PAST_THE_GUARD)
-    # the published numbers are all short: a digest replaces thousands of digits of text
-    assert (tmp_path / "baselines.json").stat().st_size < 10_000
+    # the published numbers are all short: the published forms replace thousands of digits of text
+    size = (tmp_path / "baselines.json").stat().st_size
+    # each published item is a short object, never the exact text it stands for
+    published = list(mapping["daily_net_account_returns"]) + [
+        item for values in mapping["cost_scenarios"].values() for item in values
+    ]
+    assert all(len(json.dumps(item, sort_keys=True)) < 200 for item in published)
+    assert size < 20_000
     assert "fraction_sha256" not in (tmp_path / "baselines.md").read_text(encoding="utf-8")
 
 

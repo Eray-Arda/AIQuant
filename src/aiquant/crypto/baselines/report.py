@@ -31,7 +31,7 @@ from types import MappingProxyType
 from typing import Any, Final
 
 from aiquant.crypto.baselines.carry import CarryClose, CarryLedgerFlows, CarryOpen, CarryPayment
-from aiquant.crypto.baselines.exact import exact_text, exact_text_list
+from aiquant.crypto.baselines.exact import exact_number_list, exact_text, exact_text_list
 from aiquant.crypto.baselines.panels import (
     BaselineInputs,
     TargetPrecision,
@@ -247,20 +247,29 @@ class BaselineSource:
                 )
 
     def as_mapping(self) -> Mapping[str, object]:
-        """The [G p.16] per-baseline fields (exact fractions as strings, or their digests).
+        """The [G p.16] per-baseline fields (exact fractions as strings, or their published forms).
 
         Every exact series goes through :func:`~aiquant.crypto.baselines.exact.exact_text`: a
         full-span value whose exact fraction is longer than the established limit is published as
         its digest (`the class-7 rule <aiquant.crypto.baselines.exact>`), so the report stays small
         and the two runs of the pair byte-compare; values under the limit render exactly as before.
+
+        The four **consumed** per-day series (``daily_net_account_returns``,
+        ``no_cost_daily_net_returns``, ``funding``, ``trading_costs``) and every ``cost_scenarios``
+        scenario go through :func:`~aiquant.crypto.baselines.exact.exact_number` instead: above the
+        limit they carry the encoded readable form (`{"decimal", "decimal_is_exact",
+        "fraction_chars", "fraction_sha256"}`, the exact shape C0b's MERNE reader accepts and
+        re-verifies), because C0b's MERNE reader (PD46) reads those series as **numbers**
+        off the frozen report (the controller's ruling, 2026-10-12, option (b)). The digest keeps
+        the entry injective, so the pair still byte-compares.
         """
         return MappingProxyType(
             {
-                "daily_net_account_returns": exact_text_list(self.net_returns),
-                "no_cost_daily_net_returns": exact_text_list(self.no_cost_returns),
+                "daily_net_account_returns": exact_number_list(self.net_returns),
+                "no_cost_daily_net_returns": exact_number_list(self.no_cost_returns),
                 "gross_pnl": exact_text_list(self.gross_pnl_usd),
-                "funding": exact_text_list(self.funding_usd),
-                "trading_costs": exact_text_list(self.trading_costs_usd),
+                "funding": exact_number_list(self.funding_usd),
+                "trading_costs": exact_number_list(self.trading_costs_usd),
                 "exposure": {
                     "gross": exact_text_list(self.gross_exposure),
                     "net": exact_text_list(self.net_exposure),
@@ -272,7 +281,7 @@ class BaselineSource:
                     day.isoformat(): count for day, count in sorted(self.eligible_counts.items())
                 },
                 "cost_scenarios": {
-                    name: exact_text_list(values)
+                    name: exact_number_list(values)
                     for name, values in sorted(self.cost_scenarios.items())
                 },
                 "costs_by_component": {

@@ -53,7 +53,7 @@ from types import MappingProxyType
 from aiquant.crypto.baselines import carry as carry_module
 from aiquant.crypto.baselines import trend as trend_module
 from aiquant.crypto.baselines import xsmom as xsmom_module
-from aiquant.crypto.baselines.exact import exact_text, exact_text_map
+from aiquant.crypto.baselines.exact import exact_number, exact_text, exact_text_map
 from aiquant.crypto.baselines.panels import BaselineInputs, SettlementLedger, fill_instant_utc
 from aiquant.crypto.baselines.venue_benchmark import VenueBenchmark, venue_benchmark
 from aiquant.crypto.ledger.costs import CostModel, execution_cost
@@ -148,12 +148,19 @@ class DailyBaselineRecord:
         class-7 crash was this method's ``str`` on a 2,376th-day equity), so an exact fraction
         longer than the established limit is published as its digest instead of its text. Values
         under the limit render exactly as before.
+
+        The two **equity** fields go through
+        :func:`~aiquant.crypto.baselines.exact.exact_number` instead: above the limit they carry
+        the encoded readable form (`{"decimal", "decimal_is_exact", "fraction_chars",
+        "fraction_sha256"}`), so the
+        record's own account level stays a number a reader can parse (the controller's ruling,
+        2026-10-12, option (b)); the digest keeps the record injective.
         """
         return MappingProxyType(
             {
                 "day": self.day.isoformat(),
-                "equity_start_usd": exact_text(self.equity_start_usd),
-                "equity_end_usd": exact_text(self.equity_end_usd),
+                "equity_start_usd": exact_number(self.equity_start_usd),
+                "equity_end_usd": exact_number(self.equity_end_usd),
                 "daily_net_account_return": exact_text(self.net_return),
                 "no_cost_daily_net_return": exact_text(self.no_cost_return),
                 "gross_pnl_usd": exact_text(self.gross_pnl_usd),
