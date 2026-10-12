@@ -22,7 +22,7 @@ and a :class:`~aiquant.search.dsl.limits.DslLimits` value (the structural guard 
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final
 
 from aiquant.search.dsl.canonical import (
@@ -73,13 +73,16 @@ __all__ = [
     "DependencyGraph",
     "FieldResolution",
     "FoldBinding",
+    "ScalerFit",
     "StrategyBlock",
     "TypedNode",
     "ValidationReport",
     "WindowUse",
     "accept_for_evaluation",
     "compile_source",
+    "compile_with_folds",
     "try_compile_source",
+    "validate_scaler_fold_scoping",
 ]
 
 #: The compiler version recorded per trial in the registry's ``trial_specification`` [G p.26].
@@ -1057,6 +1060,113 @@ def try_compile_source(text: str, *, limits: DslLimits) -> CompiledProgram | Ref
         return compile_source(text, limits=limits)
     except DslRefusalError as exc:
         return exc.refusal
+
+
+# ------------------------------------------------------------------ the fold obligation (C5-A4)
+@dataclass(frozen=True, slots=True)
+class ScalerFit:
+    """A declared learned-scaler fit ([G p.27]'s fold obligation).
+
+    ``fold_id`` names the fold; ``training_start_utc``/``training_end_utc`` are the **training
+    segment** the scaler was fitted inside; ``fitted_parameters`` are the stored parameters. A fit
+    with no fold, no segment, or a segment covering the whole declared sample is refused
+    (``SCALER_NOT_FOLD_SCOPED``): [G p.27] requires "fit only within the permitted training segment
+    and store its parameters as part of that fold", and a full-sample fit has no such segment.
+    """
+
+    fold_id: str | None
+    training_start_utc: str | None
+    training_end_utc: str | None
+    fitted_parameters: tuple[tuple[str, str], ...] = ()
+
+
+def validate_scaler_fold_scoping(
+    fit: ScalerFit,
+    *,
+    sample_start_utc: str,
+    sample_end_utc: str,
+    node: str = "scaler",
+) -> FoldBinding:
+    """Accept only a fold-scoped scaler fit; refuse the full-sample one.
+
+    The check is a **compile-time** declaration check (``refused_at = limit_check``): what is
+    rejected is the fit's declared scope, not its behaviour on data. It refuses, in this order: an
+    absent or empty fold id; an absent training segment; a segment equal to the whole declared
+    sample (any order of its bounds); a segment outside the declared sample.
+
+    Raises:
+        DslRefusalError: with ``SCALER_NOT_FOLD_SCOPED`` and the refused-at stage ``limit_check``.
+    """
+
+    def refuse(detail: str) -> DslRefusalError:
+        return DslRefusalError(
+            Refusal(
+                code=RefusalCode.SCALER_NOT_FOLD_SCOPED,
+                detail=detail,
+                node=node,
+                refused_at=RefusalStage.LIMIT_CHECK,
+            )
+        )
+
+    if fit.fold_id is None or not fit.fold_id.strip():
+        raise refuse(
+            "the scaler fit declares no fold id; [G p.27] requires its parameters to be stored as "
+            "part of a fold"
+        )
+    if fit.training_start_utc is None or fit.training_end_utc is None:
+        raise refuse(
+            "the scaler fit declares no training segment; [G p.27] requires fitting only within "
+            "the permitted training segment"
+        )
+    start, end = fit.training_start_utc, fit.training_end_utc
+    if end < start:
+        raise refuse(f"the training segment {start}..{end} is inverted")
+    if (start, end) == (sample_start_utc, sample_end_utc):
+        raise refuse(
+            f"the scaler is fitted on the full declared sample "
+            f"{sample_start_utc}..{sample_end_utc}; "
+            "a full-sample fit has no fold's training segment ([G p.27])"
+        )
+    if start < sample_start_utc or end > sample_end_utc:
+        raise refuse(
+            f"the training segment {start}..{end} reaches outside the declared sample "
+            f"{sample_start_utc}..{sample_end_utc}"
+        )
+    return FoldBinding(
+        fold_id=fit.fold_id,
+        training_start_utc=start,
+        training_end_utc=end,
+        fitted_parameters=tuple(fit.fitted_parameters),
+    )
+
+
+def compile_with_folds(
+    text: str,
+    *,
+    limits: DslLimits,
+    scaler_fits: tuple[ScalerFit, ...] = (),
+    sample_start_utc: str,
+    sample_end_utc: str,
+) -> CompiledProgram:
+    """Compile ``text`` and attach only fold-scoped scaler fits (the C5-A4 compile-time check).
+
+    ``compile_source``'s own signature is unchanged; this entry runs the ordinary compile and then
+    the fold check, so a full-sample fit refuses with ``SCALER_NOT_FOLD_SCOPED`` at ``limit_check``
+    while every other refusal keeps its own code and stage.
+
+    Raises:
+        DslRefusalError: the compilation unit or one of its scaler fits was refused.
+    """
+    program = compile_source(text, limits=limits)
+    bindings = tuple(
+        validate_scaler_fold_scoping(
+            fit, sample_start_utc=sample_start_utc, sample_end_utc=sample_end_utc
+        )
+        for fit in scaler_fits
+    )
+    if not bindings:
+        return program
+    return replace(program, folds=bindings)
 
 
 def accept_for_evaluation(candidate: object) -> CompiledProgram:

@@ -36,13 +36,16 @@ from aiquant.search.dsl.compiler import (
     DependencyGraph,
     FieldResolution,
     FoldBinding,
+    ScalerFit,
     StrategyBlock,
     TypedNode,
     ValidationReport,
     WindowUse,
     accept_for_evaluation,
     compile_source,
+    compile_with_folds,
     try_compile_source,
+    validate_scaler_fold_scoping,
 )
 from aiquant.search.dsl.errors import (
     MISSING_MARKERS,
@@ -130,6 +133,7 @@ __all__ = [
     "Refusal",
     "RefusalCode",
     "RefusalStage",
+    "ScalerFit",
     "StrategyBlock",
     "Token",
     "TokenKind",
@@ -145,6 +149,7 @@ __all__ = [
     "canonical_text",
     "classify_availability",
     "compile_source",
+    "compile_with_folds",
     "derive_returns",
     "evaluate",
     "evaluate_all",
@@ -161,4 +166,5 @@ __all__ = [
     "tokenize",
     "try_compile_source",
     "validate_field_table",
+    "validate_scaler_fold_scoping",
 ]

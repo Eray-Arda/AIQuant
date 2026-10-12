@@ -1,10 +1,21 @@
 """The C2 refusal envelope, the closed refusal-code list and the missing-value vocabulary.
 
 Fixture ``tests/fixtures/hand/c2/SCHEMA.md`` sections 3 and 5 are the authority: every refusal
-carries exactly one code from a closed 18-code list, the class string of that table, a
-machine-readable detail, the offending sub-expression and the stage it was refused at
+carries exactly one code from a closed list, the class string of that table, a machine-readable
+detail, the offending sub-expression and the stage it was refused at
 (``parse | type_check | limit_check``); no partial compiled object is produced and nothing is
 cached. The list is closed -- adding a code is a schema version bump.
+
+**The C5-A4 written-reason extension (19th code).** ``SCALER_NOT_FOLD_SCOPED`` is added to the list
+by controller ratification (C5, ``docs/plan_phase0c.md`` section 6 C5; the C5 hand fixture
+``tests/fixtures/hand/c5/04_traps.yaml`` T3c): the full-sample-scaler rejection is a hard
+``[G p.27]`` requirement ("For a learned scaler, fit only within the permitted training segment and
+store its parameters as part of that fold") and the c2 fixture arrays no refusal row for it, so the
+trap had no named code. The c2 fixture directory is not edited (fixtures are owned by the
+fixture-author and manifest-locked); the addition is recorded in ``specs/c5_design.md`` section 8
+and its class string is the mechanism's own wording. The code's site is the compiler's fold check
+(``refused_at = limit_check``): what is rejected is a *declaration* on the compiled object's folds,
+so the check is compile-time, not fold-behavioural.
 
 Missing values are never zero. A missing value carries either one of the seven [G p.7] reason codes
 or one of the two named markers that are **not** missing-data codes (reading R17 / ambiguity
@@ -58,6 +69,8 @@ class RefusalCode(StrEnum):
     TYPE_INCOMPATIBLE_COMPARISON = "TYPE_INCOMPATIBLE_COMPARISON"
     TYPE_SQUARED_UNIT_NOT_IN_SET = "TYPE_SQUARED_UNIT_NOT_IN_SET"
     TYPE_REQUIRES_BOOLEAN_MASK = "TYPE_REQUIRES_BOOLEAN_MASK"
+    #: C5-A4: a learned scaler that is not scoped to a fold (the [G p.27] fold obligation).
+    SCALER_NOT_FOLD_SCOPED = "SCALER_NOT_FOLD_SCOPED"
 
 
 class RefusalStage(StrEnum):
@@ -92,6 +105,9 @@ _CLASS_OF: Final[dict[RefusalCode, str]] = {
     RefusalCode.TYPE_INCOMPATIBLE_COMPARISON: "a comparison across types",
     RefusalCode.TYPE_SQUARED_UNIT_NOT_IN_SET: "`*` of two same-type numerics",
     RefusalCode.TYPE_REQUIRES_BOOLEAN_MASK: "`AND`/`OR`/`NOT` on a non-mask",
+    RefusalCode.SCALER_NOT_FOLD_SCOPED: (
+        "a learned scaler not fit inside a declared fold's training segment"
+    ),
 }
 
 
