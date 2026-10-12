@@ -1,0 +1,639 @@
+# C6 -- the per-campaign record of [G p.25] (plan section 6 C6). A tiny WORKED CAMPAIGN over a
+# c5-world-shaped pocket: TWO campaigns whose every count is a DECLARED fixture input (the
+# docs/search_protocol.md "worked promotion example" pattern: "illustrative data; the arithmetic is
+# exact"), so the whole per-stage chain and the promotion event are hand-checkable with a calculator.
+# Nothing here is a measurement: runtime, cost, memory and recovery are typed as MEASURED-ONLY fields
+# and left null with a reason (see 04_runtime_and_cost.yaml). No file under src/ was read; no project
+# code is imported anywhere in this directory.
+schema_version: 1
+fixture: c6/00_campaign_record
+purpose: 'the [G p.25] per-campaign record fields with hand-computed values: stage counts, the
+  promotion event I_b, candidate-level pass rates, FDR V/max(R,1) with known truth, runtime/cost
+  field typing'
+guide_refs:
+- 'G p.25 "Count the correct event": R_b, I_b, candidate-level pass rates kept separate from
+  campaign-level error, FDP V/max(R,1) with known truth, power recorded separately'
+- 'G p.25 "Separate calibration seeds from certification seeds ... Record model randomness,
+  data-generator parameters and prompts as part of each campaign so repeated runs can be assessed."'
+- 'G p.28 "Pilot campaign budget" (20 hypothesis proposals, at most five declared variants each, hard
+  total ceiling of 1,000 unique evaluations; record rejected, duplicate and failed proposals);
+  "Economic hypothesis card"; "Stopping rules" (shortlist of three families)'
+- 'G p.26 record groups (attempt / trial / hypothesis / campaign) and "exact duplicates can reuse a
+  cached evaluation, but every attempt remains in the log"'
+plan_refs:
+- 'docs/plan_phase0c.md section 6 C6 (the per-campaign record bullet, in full)'
+- 'docs/plan_phase0c.md section 6.0 rows S19, S20, S27'
+- 'docs/plan_phase0c.md section 5: PD38 (design roles), PD40 (budget), PD49 (the promotion event),
+  PD52 (the neighborhood study)'
+- 'docs/search_protocol.md section (e) stage table 0-7 and "Not promotion"; section (d) the frozen family'
+- 'tests/fixtures/hand/c5/00_worlds.yaml (world ids, roles, seeds, runtime_sizing) and
+  tests/fixtures/hand/c5/02_planted_edge.yaml (the PD46 plant algebra)'
+spec_refs:
+- 'specs/search_spec.yaml promotion.promotion_event, promotion.promotion_state,
+  promotion.final_decision_phase1_only, promotion.candidate_level_pass_rates_separate,
+  promotion.fdr_definition, promotion.power_measured_separately, promotion.shortlist_cap_families'
+- 'specs/search_spec.yaml budget.*, proposer.*, costs.*, nulls.principal_designs,
+  seeds.per_campaign_record_seed'
+- 'specs/search_spec.yaml certification.* ([G p.35] values)'
+
+placeholder_conventions:
+  note: 'Two different kinds of "no value" appear in this directory and must never be confused.'
+  rules:
+    null_with_reason: 'The quantity does not exist yet (a measured-only field, a C0b-measured value, a
+      Phase-1 field). It is null and carries a reason. Missing is never zero.'
+    exemplar_placeholder: 'The field is REQUIRED to be a digest by reports/gate_c/record_schema.json or
+      by the record contract, and this fixture cannot supply one without inventing it. The value is the
+      literal placeholder shown with value_status: exemplar_placeholder_not_a_digest. A real record
+      replaces it with a computed digest.'
+
+guide_transcription:
+  note: 'Verbatim from [G p.25] and [G p.28]; the record field list below is the plan C6 bullet, which
+    is the [G] text turned into field names.'
+  quotes:
+    campaign_error: 'For null campaign b, let R_b be the number of promoted candidates. Record I_b = 1
+      if R_b > 0, otherwise zero. The mean of I_b estimates the probability that a complete no-edge
+      search promotes anything.'
+    candidate_pass_rates: 'Also report candidate-level pass rates at every gate, but do not confuse
+      that denominator with campaign-level error.'
+    fdr: 'In mixed worlds with known true and false candidates, false discovery proportion is
+      V/max(R,1) where V is false promotions and R is all promotions. Average that quantity over
+      repeated campaigns to estimate FDR. Record power separately: how often an eligible planted
+      signal is recovered and promoted at its specified effect size.'
+    seeds_and_randomness: 'Separate calibration seeds from certification seeds. Use calibration worlds
+      to fix leaks and choose the frozen procedure. Then evaluate untouched certification seeds.
+      Reusing the same worlds while tightening gates overfits the test harness. Record model
+      randomness, data-generator parameters and prompts as part of each campaign so repeated runs can
+      be assessed.'
+    budget_g28: 'Use 20 hypothesis proposals, at most five declared variants each, plus a fixed
+      neighborhood study, with a hard total ceiling of 1,000 unique evaluations. This is a suggested
+      pilot ceiling, not a target to fill with duplicates. The scheduler refuses further evaluations
+      when the budget is exhausted. Record rejected, duplicate and failed proposals as well as valid
+      runs.'
+    shortlist_g28: 'Limit that shortlist to three strategy families or one predetermined ensemble to
+      preserve review capacity.'
+
+record_field_list:
+  note: 'plan section 6 C6, the per-campaign record bullet: one row per record field, with the [G p.25]
+    or [G] page that requires it. Every row is discharged by the worked campaign below (value) or typed
+    as measured-only (null + reason).'
+  rows:
+  - {field: campaign_id, source: 'plan C6', discharged_by: 'campaigns[].campaign_id'}
+  - {field: world, source: '[G p.24] six worlds; PD38 roles', discharged_by: 'campaigns[].world'}
+  - {field: generator_parameters, source: '[G p.25] "data-generator parameters"', discharged_by: 'campaigns[].generator_parameters (measured rows null + reason, per c5 PD45)'}
+  - {field: campaign_seed, source: '[G p.25] "model randomness"', discharged_by: 'campaigns[].campaign_seed'}
+  - {field: proposer_policy_version, source: '[G p.28] scripted proposer; plan C6', discharged_by: 'campaigns[].proposer_policy_version'}
+  - {field: proposer_seed, source: '[G p.25] "model randomness"', discharged_by: 'campaigns[].proposer_seed (null + reason: the scripted proposer has no RNG)'}
+  - {field: feedback_frequency_and_content, source: '[G p.28] "Feedback frequency and content are part of the search algorithm"', discharged_by: 'campaigns[].feedback_exposed'}
+  - {field: prompt_hash, source: '[G p.25] "prompts"', discharged_by: 'campaigns[].prompt_hash (null + reason no_llm_in_0c)'}
+  - {field: spec_hash, source: '[G p.26] reproducibility receipt; plan C6', discharged_by: 'campaigns[].spec_sha256'}
+  - {field: code_commit, source: '[G p.26] reproducibility receipt', discharged_by: 'campaigns[].code_commit'}
+  - {field: per_stage_counts, source: 'plan C6 "including the number of candidates reaching each stage"', discharged_by: 'campaigns[].stages'}
+  - {field: campaigns_reaching_primary_test, source: 'plan C6; reports/gate_c/record_schema.json', discharged_by: 'campaign_aggregate.campaigns_reaching_primary_test'}
+  - {field: hypothesis_family_count_and_structure, source: 'plan C6; [G p.25] "number of hypothesis families"', discharged_by: 'campaigns[].hypothesis_families'}
+  - {field: campaign_error_event, source: '[G p.25] I_b = 1[R_b > 0]', discharged_by: 'campaigns[].promotion'}
+  - {field: candidate_level_pass_rates, source: '[G p.25]', discharged_by: 'campaigns[].candidate_level_pass_rates'}
+  - {field: fdr_v_over_max_r_1, source: '[G p.25]', discharged_by: 'fdp_fdr'}
+  - {field: power_per_planted_strength, source: '[G p.25] "Record power separately"', discharged_by: '01_seeds_calibration_power.yaml power_cells'}
+  - {field: runtime_and_cost, source: '[G p.25] "Publish runtime and cost alongside error/power estimates"; [G p.32]', discharged_by: 'runtime_cost_field_types (all null + reason); 04_runtime_and_cost.yaml'}
+
+campaigns:
+- campaign_id: C6-CAMP-0001
+  world: W-ZE
+  design: zero_edge
+  design_role: 'principal null design (PD38/specs/search_spec.yaml nulls.principal_designs)'
+  generator_parameters:
+    values:
+      world_tape: '4 instruments x 8 innovation days = 32 cells (c5/00_worlds.yaml runtime_sizing.world_tape_cells_wze)'
+      moment_vector_measured: null
+      moment_vector_fitted: 'c5/01_zero_edge.yaml moment_fit_report fitted values (referenced, not duplicated)'
+    null_reasons:
+      moment_vector_measured: C0B_MEASURED_not_available
+    derivations:
+      world_tape: 'c5/00_worlds.yaml runtime_sizing.values.world_tape_cells_wze = 32 = 4 x 8'
+      moment_vector_measured: 'PD45: the moments are fitted on the locked discovery-region panel (PB2/PB5); that panel does not exist while 0C builds offline, so the measured cell is null + reason (c5 C5-A2)'
+      moment_vector_fitted: 'the fitted (realized) vector belongs to the world fixture; repeating it here would create a second source of truth'
+  campaign_seed: 200000
+  campaign_seed_derivation: 'the first certification seed of the zero_edge block of 01_seeds_calibration_power.yaml (SEED-C6-ALL-0001 certification.zero_edge.first = 200000)'
+  proposer_policy_version: scripted-pd40-v1
+  proposer_seed: null
+  proposer_seed_reason: deterministic_scripted_proposer_no_rng
+  proposer_seed_derivation: 'the 0C proposer is the scripted [G p.28] proposer; it runs no RNG, so there is no proposer seed to record (the c5 replay-seed precedent, C5 R8/00_worlds.yaml W-ACC "deterministic_replay_no_rng"); the LLM proposer is Phase 1 and fills this field without a schema change [G p.28]'
+  feedback_exposed:
+    frequency: 'once per campaign, after the campaign budget is exhausted'
+    content: 'discovery-only summaries: missingness, exposure, costs, the fixed scorecard, rejection reasons (specs/search_spec.yaml proposer.interface)'
+    validation_feedback_to_proposer: forbidden
+    derivation: 'specs/search_spec.yaml proposer.interface and [G p.35] validation_feedback_to_proposer: forbidden; [G p.28] "Feedback frequency and content are part of the search algorithm. They must match the null campaigns"'
+  prompt_hash: null
+  prompt_hash_reason: no_llm_in_0c
+  prompt_hash_derivation: 'plan ambiguity 9 / section 6 C6: the 0C proposer is scripted, so there is no prompt to hash; the field exists now so Phase 1 fills it without a schema change. A hash of nothing is not the empty hash: missing is never zero.'
+  spec_path: specs/search_spec.yaml
+  spec_status_required: FROZEN_v1
+  spec_sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+  spec_sha256_value_status: exemplar_placeholder_not_a_digest
+  spec_sha256_derivation: 'the campaign runner refuses to start without a FROZEN spec ([G p.3], plan C6), so the real record always carries a computed sha256 of the frozen file; the fixture cannot supply one without inventing a digest, so it carries the labelled placeholder'
+  code_commit: '0000000000000000000000000000000000000000'
+  code_commit_value_status: exemplar_placeholder_not_a_digest
+  hypothesis_families:
+    count: 4
+    declared_variants_per_family: 3
+    structure:
+    - {family: F1, name: trend, declared_variants: 3}
+    - {family: F2, name: cross_sectional_momentum, declared_variants: 3}
+    - {family: F3, name: reversal_with_cost_limit, declared_variants: 3}
+    - {family: F4, name: past_funding_interaction, declared_variants: 3}
+    derivation_count: 'the [G p.28] start list names exactly these four: "Start with trend, cross-sectional momentum, reversal with cost limits, and past-funding interactions"; 1 family per name -> 4'
+    derivation_variants_per_family: 'declared before evaluation (PD52 "Neighborhoods are chosen before evaluation"); 3 <= [G p.35] hypotheses_max/5 declared variants per proposal, and 3 <= 5'
+  budget:
+    hypothesis_proposals: 12
+    hypothesis_proposals_max: 20
+    unique_evaluations_used: 16
+    unique_evaluations_max: 1000
+    scheduler_ceiling_respected: true
+    derivations:
+      hypothesis_proposals: 'F1..F4 x 3 declared variants = 4 x 3 = 12'
+      hypothesis_proposals_max: '[G p.35] hypotheses_max = 20; 12 <= 20'
+      unique_evaluations_used: '10 distinct executable specifications (this campaign''s stages[0].distinct_specifications) + 6 distinct neighborhood evaluations (stages[3].neighborhood_evaluations) = 16'
+      unique_evaluations_max: '[G p.35] unique_evaluations_max = 1000; 16 <= 1000, so the scheduler never had to refuse ([G p.28] "The scheduler refuses further evaluations when the budget is exhausted")'
+      scheduler_ceiling_respected: '16 <= 1000, and the campaign is far below the ceiling: [G p.28] calls the ceiling "a suggested pilot ceiling, not a target to fill with duplicates"'
+  stages:
+  - stage: 0
+    name: admission
+    reaching: 12
+    rejected: 0
+    passed_to_next: 12
+    note: 'every proposal gets an attempt_id before compilation [G p.26]'
+    derivations:
+      reaching: '12 proposals (4 families x 3 declared variants)'
+      rejected: 'nothing is rejected at admission: a duplicate reuses a cached evaluation and still remains an attempt ([G p.26])'
+      passed_to_next: '12 - 0 = 12'
+  - stage: 0
+    name: dedup
+    attempts_logged: 12
+    duplicate_attempts: 2
+    distinct_specifications: 10
+    derivations:
+      attempts_logged: 'the 12 proposals of stage 0, every one kept in the log'
+      duplicate_attempts: 'a declared input of this hypothetical registry state: 2 of the 12 attempts carry a canonical hash already seen'
+      distinct_specifications: '12 - 2 = 10; an exact duplicate reuses the cached evaluation and does not consume a new unique evaluation ([G p.26]: "Exact duplicates can reuse a cached evaluation, but every attempt remains in the log")'
+  - stage: 1
+    name: evaluation
+    evaluations_attempted: 10
+    evaluations_completed: 9
+    evaluations_failed: 1
+    failure_reason: results_unreadable
+    derivations:
+      evaluations_attempted: 'the 10 distinct specifications'
+      evaluations_failed: 'a declared input: 1 evaluation produced a torn/checksum-mismatched array, so the trial is marked results_unreadable, never silently skipped (plan C1 acceptance)'
+      evaluations_completed: '10 - 1 = 9; a candidate that failed before producing a return vector contributes to the attempt counts and carries no vector ([G p.26])'
+      failure_reason: 'plan C1: "a torn or checksum-mismatched array is detected and the trial is marked results_unreadable"'
+  - stage: 2
+    name: feasibility_screen
+    order: 1
+    reaching: 9
+    rejected: 5
+    passed: 4
+    derivations:
+      reaching: 'this campaign''s stages[1].evaluations_completed = 9 (a candidate with no return vector cannot be screened)'
+      rejected: 'a declared input: insufficient valid history, impossible orders, unidentified return sources, excessive concentration, reliance on an unavailable input (the [G p.29] reject list)'
+      passed: '9 - 5 = 4'
+  - stage: 3
+    name: cost_screen
+    order: 2
+    reaching: 4
+    rejected: 3
+    passed: 1
+    scenarios_reported: ['1x', '2x', '3x']
+    decision_scenario: '1x'
+    derivations:
+      reaching: 'this campaign''s stages[2].passed = 4'
+      rejected: 'a declared input: the candidates depended on a favorable funding window or on a single crisis day and needed their specific explanation, not a generic threshold ([G p.29])'
+      passed: '4 - 3 = 1'
+      scenarios_reported: 'PD42: the decision uses the 1x scenario; 2x and 3x are computed for every evaluated trial and reported; no scenario switching'
+      decision_scenario: 'specs/search_spec.yaml costs.decision_scenario = 1x'
+  - stage: 4
+    name: neighborhood_study
+    order: 3
+    reaching: 1
+    neighborhood_variant_slots: 7
+    neighborhood_evaluations: 6
+    rejected: 0
+    passed: 1
+    derivations:
+      reaching: 'this campaign''s stages[3].passed = 1'
+      neighborhood_variant_slots: 'PD52 on the candidate''s declared grid: declared windows {7, 14} -> +/- 1 window-grid step each = 2 + 2 = 4 slots; 1 declared parameter -> +/- 1 step = 2 slots; + 1 universe variant = 4 + 2 + 1 = 7 slots <= 8 (PD52 cap)'
+      neighborhood_evaluations: 'the 7 slots name 6 DISTINCT specifications: the window-7 "+1 step" and the window-14 "-1 step" are both window 10 (PD43 grid ... 7, 10, 14 ...), so {5, 10, 21} are 3 distinct windows and 3 + 2 + 1 = 6; the duplicate slot reuses the cached evaluation ([G p.26])'
+      rejected: 'a declared input: 0 rejected (the single candidate''s neighborhood median retained at least half the selected variant''s positive net mean under identical risk normalization, [G p.29])'
+      passed: '1 - 0 = 1'
+  - stage: 5
+    name: primary_test
+    order: 4
+    reaching: 1
+    family_size_m: 1
+    one_sided_alpha: '1/20'
+    holm_threshold_step_1: '1/20'
+    candidate_p: '1/25'
+    holm_adjusted_p: '1/25'
+    formula: '1/25'
+    holm_adjusted_p: '1/25'
+    not_rejected: 0
+    frozen_for_validation: 1
+    derivations:
+      reaching: 'this campaign''s stages[4].passed = 1; the family is the registered set of the campaign''s unique evaluated candidates that reach the primary test (docs/search_protocol.md section (d))'
+      family_size_m: 'the family size is recorded BEFORE the correction is applied: 1 candidate reached the test -> m = 1'
+      one_sided_alpha: 'PD33: one-sided alpha = 0.05 = 1/20'
+      holm_threshold_step_1: 'Holm step 1 compares the smallest p against alpha/m = (1/20)/1 = 1/20'
+      candidate_p: 'a declared input of this hypothetical registry state: the candidate''s one-sided p-value is 0.04 = 1/25'
+      holm_adjusted_p: 'm = 1 so the single step is min(1, m*p_(1)) = min(1, 1 x 1/25) = 1/25'
+      not_rejected: '1/25 <= 1/20, so the null is rejected at stage 5 and 0 candidates are "not rejected" at this stage'
+      frozen_for_validation: 'the freeze rule: a candidate whose Holm-adjusted one-sided p-value <= 0.05 and which passed stages 1-3 transitions to frozen_for_validation'
+  - stage: 6
+    name: freeze_rule
+    order: 5
+    reaching: 1
+    frozen_for_validation: 1
+    derivations:
+      reaching: 'this campaign''s stages[5].frozen_for_validation = 1'
+      frozen_for_validation: 'the Holm-adjusted p (1/25) <= alpha (1/20) and stages 1-3 passed, so 1 candidate transitions to frozen_for_validation; the freeze is by frozen-decision-function outcome, not by rank of raw performance'
+  - stage: 7
+    name: shortlist_cap
+    order: 6
+    reaching: 1
+    frozen_families: 1
+    held_for_shortlist_cap: 0
+    cap: 3
+    derivations:
+      reaching: 'this campaign''s stages[6].frozen_for_validation = 1'
+      frozen_families: 'the single frozen candidate belongs to 1 family'
+      held_for_shortlist_cap: '1 <= 3, so the cap does not bind and 0 families are held ([G p.28] "Limit that shortlist to three strategy families")'
+      cap: 'specs/search_spec.yaml promotion.shortlist_cap_families = 3'
+  margin_arithmetic:
+    note: 'the "margin" behind the promotion: how far the candidate''s p sat from the Holm threshold, and
+      how the answer flips with the recorded family size. This is why the family size is recorded BEFORE
+      the correction.'
+    values:
+      alpha: '1/20'
+      family_size_m: 1
+      threshold: '1/20'
+      p: '1/25'
+      margin: '1/100'
+      threshold_if_m_were_2: '1/40'
+      promoted_if_m_were_2: false
+    derivations:
+      alpha: 'PD33 one-sided alpha = 0.05'
+      family_size_m: 'stages[5].family_size_m = 1 (recorded before the correction)'
+      threshold: 'alpha/m = (1/20)/1 = 1/20 = 0.05'
+      p: 'stages[5].candidate_p = 1/25 = 0.04'
+      margin: '1/20 - 1/25 = (25 - 20)/500 = 5/500 = 1/100 = 0.01: one percentage point of margin'
+      threshold_if_m_were_2: 'if the recorded family had been m = 2 the Holm step-1 threshold would be (1/20)/2 = 1/40 = 0.025'
+      promoted_if_m_were_2: 'p = 0.04 > 0.025, so the same candidate would NOT be promoted: the promotion hinges on the recorded family size, which is exactly why docs/search_protocol.md section (d) fixes that m is recorded before the correction'
+  promotion:
+    R_b: 1
+    I_b: 1
+    final_decision: null
+    final_decision_reason: final_decision_is_phase_1_only
+    derivations:
+      R_b: 'the number of the campaign''s candidates whose frozen decision function outcome is frozen_for_validation = this campaign''s stages[6].frozen_for_validation = 1 (PD49)'
+      I_b: '[G p.25]: I_b = 1[R_b > 0]; 1 > 0 -> 1'
+      final_decision: 'PD49: final_decision is Phase-1-only and is never counted in 0C, so the field is null here with a reason rather than a zero'
+      final_decision_reason: 'PD49 / plan C6'
+  candidate_level_pass_rates:
+    note: '[G p.25] "report candidate-level pass rates at every gate, but do not confuse that denominator
+      with campaign-level error". Each rate is passed/reaching at that stage, kept separate from I_b.'
+    rows:
+    - {gate: feasibility_screen, reached: 9, passed: 4, rate: '4/9'}
+    - {gate: cost_screen, reached: 4, passed: 1, rate: '1/4'}
+    - {gate: neighborhood_study, reached: 1, passed: 1, rate: '1/1'}
+    - {gate: primary_test, reached: 1, passed: 1, rate: '1/1'}
+    - {gate: overall_promotion, reached: 10, passed: 1, rate: '1/10'}
+    derivations:
+      feasibility_screen: 'stages[2]: 4/9'
+      cost_screen: 'stages[3]: 1/4'
+      neighborhood_study: 'stages[4]: 1/1'
+      primary_test: 'stages[5]: 1/1'
+      overall_promotion: 'candidate-level denominator = the campaign''s distinct specifications = 10; promoted candidates = 1 -> 1/10; NOT the campaign-level error (that denominator is the 100 campaigns of the design)'
+  reached_primary_test: true
+  reached_primary_test_derivation: 'stages[5].reaching = 1 > 0, so this campaign reached the primary test'
+
+- campaign_id: C6-CAMP-0002
+  world: W-XS
+  design: cross_sectional
+  design_role: 'principal null design (PD38/specs/search_spec.yaml nulls.principal_designs)'
+  generator_parameters:
+    values:
+      world_tape: '4 instruments x 8 innovation days = 32 cells (the W-ZE tape with within-date permutation; c5/00_worlds.yaml)'
+      permutation_rule: 'within date and comparable liquidity/risk groups, eligibility preserved (c5/00_worlds.yaml W-XS)'
+      moment_vector_measured: null
+    null_reasons:
+      moment_vector_measured: C0B_MEASURED_not_available
+    derivations:
+      world_tape: 'the cross-sectional null permutes the W-ZE tape within date, so its tape is the W-ZE tape: 32 cells'
+      permutation_rule: '[G p.24] "the only place permutation is legitimate"; c5/00_worlds.yaml W-XS row'
+      moment_vector_measured: 'as C6-CAMP-0001'
+  campaign_seed: 202000
+  campaign_seed_derivation: 'the first certification seed of the cross_sectional block of 01_seeds_calibration_power.yaml (SEED-C6-ALL-0001 certification.cross_sectional.first = 202000)'
+  proposer_policy_version: scripted-pd40-v1
+  proposer_seed: null
+  proposer_seed_reason: deterministic_scripted_proposer_no_rng
+  proposer_seed_derivation: 'as C6-CAMP-0001'
+  feedback_exposed:
+    frequency: 'once per campaign, after the campaign budget is exhausted'
+    content: 'discovery-only summaries: missingness, exposure, costs, the fixed scorecard, rejection reasons'
+    validation_feedback_to_proposer: forbidden
+    derivation: 'identical feedback construction in null campaigns and Phase 1 ([G p.28]); the same rows as C6-CAMP-0001'
+  prompt_hash: null
+  prompt_hash_reason: no_llm_in_0c
+  prompt_hash_derivation: 'as C6-CAMP-0001'
+  spec_path: specs/search_spec.yaml
+  spec_status_required: FROZEN_v1
+  spec_sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+  spec_sha256_value_status: exemplar_placeholder_not_a_digest
+  spec_sha256_derivation: 'as C6-CAMP-0001'
+  code_commit: '0000000000000000000000000000000000000000'
+  code_commit_value_status: exemplar_placeholder_not_a_digest
+  hypothesis_families:
+    count: 3
+    declared_variants_per_family: 3
+    structure:
+    - {family: F1, name: trend, declared_variants: 3}
+    - {family: F2, name: reversal_with_cost_limit, declared_variants: 3}
+    - {family: F5, name: liquidity_conditioned_reversal, declared_variants: 3}
+    derivation_count: 'the campaign declares 3 families of the [G p.28] start list (two of its four names) plus one reopening-as-a-new-campaign family: 3'
+    derivation_variants_per_family: '3 declared variants each; 3 <= 5'
+  budget:
+    hypothesis_proposals: 9
+    hypothesis_proposals_max: 20
+    unique_evaluations_used: 9
+    unique_evaluations_max: 1000
+    scheduler_ceiling_respected: true
+    derivations:
+      hypothesis_proposals: '3 families x 3 declared variants = 9'
+      hypothesis_proposals_max: '[G p.35] hypotheses_max = 20; 9 <= 20'
+      unique_evaluations_used: '9 distinct specifications, 0 duplicates, and NO neighborhood evaluation: no candidate passed the cost screen, so the neighborhood study (PD52) was never entered'
+      unique_evaluations_max: '[G p.35] 1000; 9 <= 1000'
+      scheduler_ceiling_respected: '9 <= 1000'
+  stages:
+  - stage: 0
+    name: admission
+    reaching: 9
+    rejected: 0
+    passed_to_next: 9
+    derivations:
+      reaching: '3 families x 3 declared variants = 9'
+      rejected: '0'
+      passed_to_next: '9 - 0 = 9'
+  - stage: 0
+    name: dedup
+    attempts_logged: 9
+    duplicate_attempts: 0
+    distinct_specifications: 9
+    derivations:
+      attempts_logged: 'the 9 proposals'
+      duplicate_attempts: 'a declared input: no exact duplicate in this campaign'
+      distinct_specifications: '9 - 0 = 9'
+  - stage: 1
+    name: evaluation
+    evaluations_attempted: 9
+    evaluations_completed: 9
+    evaluations_failed: 0
+    failure_reason: null
+    failure_reason_reason: no_failure_in_this_campaign
+    derivations:
+      evaluations_attempted: 'the 9 distinct specifications'
+      evaluations_failed: 'a declared input: 0'
+      evaluations_completed: '9 - 0 = 9'
+      failure_reason: 'no failure occurred, so there is no reason code: null with a reason, never a 0-code'
+      failure_reason_reason: 'the campaign recorded 0 failed evaluations'
+  - stage: 2
+    name: feasibility_screen
+    order: 1
+    reaching: 9
+    rejected: 7
+    passed: 2
+    derivations:
+      reaching: 'this campaign''s stages[1].evaluations_completed = 9'
+      rejected: 'a declared input: the cross-sectional null preserves eligibility but destroys ranking power, so 7 candidates are rejected on the [G p.29] list'
+      passed: '9 - 7 = 2'
+  - stage: 3
+    name: cost_screen
+    order: 2
+    reaching: 2
+    rejected: 2
+    passed: 0
+    scenarios_reported: ['1x', '2x', '3x']
+    decision_scenario: '1x'
+    derivations:
+      reaching: 'this campaign''s stages[2].passed = 2'
+      rejected: 'a declared input: both candidates'' net means turn negative once the declared cost drag is charged at 1x'
+      passed: '2 - 2 = 0'
+      scenarios_reported: 'PD42'
+      decision_scenario: 'PD42 / specs/search_spec.yaml costs.decision_scenario'
+  - stage: 4
+    name: neighborhood_study
+    order: 3
+    reaching: 0
+    neighborhood_variant_slots: null
+    neighborhood_evaluations: 0
+    rejected: null
+    passed: 0
+    null_reasons:
+      neighborhood_variant_slots: no_candidate_reached_the_stage
+      rejected: no_candidate_reached_the_stage
+    derivations:
+      reaching: 'this campaign''s stages[3].passed = 0'
+      neighborhood_variant_slots: 'no candidate was screened, so no declared neighborhood existed: null with a reason, never 0 slots'
+      neighborhood_evaluations: '0 evaluations were run: the neighborhood study never started (this is a count, so it is 0, not null)'
+      rejected: 'no candidate could be rejected at a stage nobody reached: null with a reason'
+      passed: '0'
+  - stage: 5
+    name: primary_test
+    order: 4
+    reaching: 0
+    family_size_m: 0
+    one_sided_alpha: '1/20'
+    holm_threshold_step_1: null
+    candidate_p: null
+    holm_adjusted_p: null
+    rejected: null
+    passed: 0
+    null_reasons:
+      holm_threshold_step_1: no_candidate_reached_the_stage
+      candidate_p: no_candidate_reached_the_stage
+      holm_adjusted_p: no_candidate_reached_the_stage
+      rejected: no_candidate_reached_the_stage
+    derivations:
+      reaching: 'this campaign''s stages[4].passed = 0: this is the emptiness a complete-null campaign normally produces, and it is never presumed (docs/search_protocol.md section (d))'
+      family_size_m: '0 candidates reached the primary test, so the recorded family size is 0; the family is recorded BEFORE any correction'
+      one_sided_alpha: 'PD33'
+      holm_threshold_step_1: 'there is no step 1 with no p-values: null with a reason'
+      candidate_p: 'no candidate reached the test, so there is no p-value: null with a reason (a missing result is never a passing probability, [G p.23])'
+      holm_adjusted_p: 'as candidate_p'
+      rejected: 'as candidate_p'
+      passed: '0'
+  - stage: 6
+    name: freeze_rule
+    order: 5
+    reaching: 0
+    frozen_for_validation: 0
+    derivations:
+      reaching: 'stages[5].reaching = 0'
+      frozen_for_validation: '0 candidates reached the freeze rule, so 0 transitions'
+  - stage: 7
+    name: shortlist_cap
+    order: 6
+    reaching: 0
+    frozen_families: 0
+    held_for_shortlist_cap: 0
+    cap: 3
+    derivations:
+      reaching: 'stages[6].frozen_for_validation = 0'
+      frozen_families: '0'
+      held_for_shortlist_cap: '0 <= 3, so nothing is held'
+      cap: 'specs/search_spec.yaml promotion.shortlist_cap_families = 3'
+  promotion:
+    R_b: 0
+    I_b: 0
+    final_decision: null
+    final_decision_reason: final_decision_is_phase_1_only
+    derivations:
+      R_b: 'stages[6].frozen_for_validation = 0'
+      I_b: '[G p.25]: 1[R_b > 0] = 1[0 > 0] = 0'
+      final_decision: 'PD49: Phase-1-only'
+      final_decision_reason: 'PD49'
+  candidate_level_pass_rates:
+    note: 'a rate over an empty denominator is NOT 0: it is null with a reason ([G p.23] "a missing
+      result must not become a passing probability").'
+    rows:
+    - {gate: feasibility_screen, reached: 9, passed: 2, rate: '2/9'}
+    - {gate: cost_screen, reached: 2, passed: 0, rate: '0/2'}
+    - {gate: neighborhood_study, reached: 0, passed: 0, rate: null, null_reason: no_candidate_reached_the_stage}
+    - {gate: primary_test, reached: 0, passed: 0, rate: null, null_reason: no_candidate_reached_the_stage}
+    - {gate: overall_promotion, reached: 9, passed: 0, rate: '0/9'}
+    derivations:
+      feasibility_screen: 'stages[2]: 2/9'
+      cost_screen: 'stages[3]: 0/2 = 0, and 0 over 2 IS defined (the denominator is not empty)'
+      neighborhood_study: 'stages[4].reaching = 0, so the denominator is empty: null + reason, never 0/0'
+      primary_test: 'stages[5].reaching = 0, so the denominator is empty: null + reason'
+      overall_promotion: 'distinct specifications 9, promoted 0 -> 0/9'
+  reached_primary_test: false
+  reached_primary_test_derivation: 'stages[5].reaching = 0, so this campaign did not reach the primary test: the record must still publish that fact (plan C6), never hide it'
+
+campaign_aggregate:
+  note: 'the two campaigns are the whole pocket. The aggregate exists to pin the AGGREGATE field the
+    Gate C record carries, not to estimate anything (2 campaigns cannot estimate an error rate).'
+  values:
+    campaigns: 2
+    campaigns_reaching_primary_test: 1
+    promotions_R: 1
+    campaign_error_events_I: 1
+    mean_I: '1/2'
+  derivations:
+    campaigns: 'C6-CAMP-0001 + C6-CAMP-0002 = 2'
+    campaigns_reaching_primary_test: 'C6-CAMP-0001 reached (stages[5].reaching = 1 > 0), C6-CAMP-0002 did not (0): 1 + 0 = 1; the field is published even when it is 0 (plan C6, reports/gate_c/record_schema.json)'
+    promotions_R: 'R_b(C6-CAMP-0001) + R_b(C6-CAMP-0002) = 1 + 0 = 1'
+    campaign_error_events_I: 'I_b(C6-CAMP-0001) + I_b(C6-CAMP-0002) = 1 + 0 = 1'
+    mean_I: '1/2 = 1/2; [G p.25] "The mean of I_b estimates the probability that a complete no-edge search promotes anything". With 2 campaigns this is an illustration of the estimator, not an estimate: the certification requirement is 100 campaigns per design and a computed bound.'
+  number_of_campaigns_vs_100: 'the certification design runs 100 campaigns per principal design ([G p.25, 35]); this pocket has 2, so its mean_I is NOT a bound and no gate may be decided from it'
+
+fdp_fdr:
+  note: '[G p.25]: "In mixed worlds with known true and false candidates, false discovery proportion is
+    V/max(R,1) where V is false promotions and R is all promotions. Average that quantity over repeated
+    campaigns to estimate FDR." The two campaigns above run on COMPLETE-null worlds, so their truth is
+    known: every promotion is false.'
+  complete_null_case:
+    values:
+      V_C6-CAMP-0001: 1
+      R_C6-CAMP-0001: 1
+      fdp_C6-CAMP-0001: '1/1'
+      V_C6-CAMP-0002: 0
+      R_C6-CAMP-0002: 0
+      fdp_C6-CAMP-0002: '0/1'
+      fdr_average_of_fdp: '1/2'
+      pooled_V_over_max_R_1: '1/1'
+    derivations:
+      V_C6-CAMP-0001: 'on a complete-null world any promotion is false, so V = R = 1 (this is the [G p.3] correction: a per-trial false-positive rate is not the FDR, but under a complete null every discovery is false)'
+      R_C6-CAMP-0001: 'stages[6].frozen_for_validation = 1'
+      fdp_C6-CAMP-0001: 'V/max(R,1) = 1/max(1,1) = 1/1 = 1'
+      V_C6-CAMP-0002: 'no promotion -> no false promotion: 0'
+      R_C6-CAMP-0002: 'stages[6].frozen_for_validation = 0'
+      fdp_C6-CAMP-0002: 'V/max(R,1) = 0/max(0,1) = 0/1 = 0: the max(R,1) denominator is exactly what keeps a zero-promotion campaign defined instead of 0/0'
+      fdr_average_of_fdp: 'the [G p.25] estimator: (1/1 + 0/1)/2 = (1 + 0)/2 = 1/2'
+      pooled_V_over_max_R_1: 'for information only, the pooled ratio is V_total/max(R_total,1) = 1/max(1,1) = 1/1 = 1, which DIFFERS from the [G p.25] average 1/2: the guide says to average the per-campaign quantity, so the pooled ratio is not the estimator'
+  mixed_truth_example:
+    note: 'the "mixed worlds with known true and false candidates" case. A complete-null campaign cannot
+      demonstrate it, and the only mixed world of c5 is the planted-edge world, which carries no
+      PER-CANDIDATE truth label; the truth vector below is therefore a declared fixture input, and the
+      missing per-candidate truth label in the world contract is escalated (reading C6-R2).'
+    truth_vector_is_a_fixture_input: true
+    campaigns:
+    - {campaign: M-1, R: 1, V: 1, T: 0, fdp: '1/1'}
+    - {campaign: M-2, R: 2, V: 0, T: 2, fdp: '0/2'}
+    - {campaign: M-3, R: 1, V: 0, T: 1, fdp: '0/1'}
+    campaigns_derivations:
+      M-1: 'V/max(R,1) = 1/max(1,1) = 1/1; a mixed world can promote a false candidate (the leak this measurement exists to expose)'
+      M-2: 'V/max(R,1) = 0/max(2,1) = 0/2 = 0'
+      M-3: 'V/max(R,1) = 0/max(1,1) = 0/1 = 0'
+    values:
+      fdr_average_of_fdp: '1/3'
+      pooled_V_over_max_R_1: '1/4'
+      recovered_true_promotions: 3
+      eligible_planted_signals: 6
+      power_recovery: '1/2'
+    derivations:
+      fdr_average_of_fdp: '(1/1 + 0/2 + 0/1)/3 = (1 + 0 + 0)/3 = 1/3'
+      pooled_V_over_max_R_1: 'V_total = 1 + 0 + 0 = 1, R_total = 1 + 2 + 1 = 4 -> 1/max(4,1) = 1/4; it differs from the average 1/3, so the distinction is observable on this example'
+      recovered_true_promotions: 'T(M-2) + T(M-3) = 2 + 1 = 3'
+      eligible_planted_signals: 'a declared input: 6 eligible planted signals were run across the three campaigns'
+      power_recovery: '3/6 = 1/2: [G p.25] "Record power separately: how often an eligible planted signal is recovered and promoted at its specified effect size" -- the power denominator is the eligible planted signals, never the promotions'
+
+runtime_cost_field_types:
+  note: 'plan C6 requires runtime and cost in the per-campaign record; [G p.25] "Publish runtime and cost
+    alongside error/power estimates" and [G p.32] "Measure evaluation seconds, memory peak, failed-job
+    rate and model cost per campaign." These are MEASURED-ONLY: no campaign run exists while 0C builds,
+    so every value is null with a reason and only the definition is pinned (04_runtime_and_cost.yaml
+    carries the extrapolation discipline).'
+  rows:
+  - field: seconds_per_evaluation
+    value: null
+    reason: measured_only_no_campaign_run_exists_in_0c
+    unit: seconds/evaluation
+    definition: 'wall-clock seconds to evaluate one unique specification, measured on a slice before committing a budget ([G p.32])'
+  - field: memory_peak_mib
+    value: null
+    reason: measured_only_no_campaign_run_exists_in_0c
+    unit: MiB
+    definition: 'peak resident memory of one campaign process; [G p.32] "Measure memory on a representative slice and cap concurrent workers"'
+  - field: failed_job_rate
+    value: null
+    reason: measured_only_no_campaign_run_exists_in_0c
+    unit: 'evaluations_failed / evaluations_attempted'
+    definition: 'failed evaluations divided by attempted evaluations; the denominator is named because 1 of 10 and 1 of 16 are different rates'
+  - field: per_campaign_cost
+    value: null
+    reason: measured_only_no_campaign_run_exists_in_0c
+    unit: 'host cost units'
+    definition: 'the compute cost of one campaign; the MODEL cost of the same field is null with reason no_llm_in_0c'
+  derivations:
+    seconds_per_evaluation: 'the field is defined now and measured at calibration; [G p.32] "Measure evaluation seconds ... per campaign"'
+    memory_peak_mib: '[G p.32]'
+    failed_job_rate: '[G p.32]; the denominator rule is this fixture''s (reading C6-R3)'
+    per_campaign_cost: '[G p.32] "model cost per campaign"; in 0C there is no model call (prompt_hash reason no_llm_in_0c), so the model component is null with reason no_llm_in_0c and the compute component is measured'
+
+open_readings:
+- id: C6-R1
+  reading: 'the campaign-level error and the candidate-level pass rates use different denominators
+    (100 campaigns per design vs the campaign''s own candidates), so they are reported side by side and
+    never merged.'
+  status: 'stated by [G p.25] ("do not confuse that denominator with campaign-level error"); no ratification needed'
+- id: C6-R2
+  reading: 'the mixed-world FDP of [G p.25] needs a KNOWN truth label per candidate; the c5 planted-edge
+    world declares a plant but no per-candidate truth vector, so this fixture declares one as an input.'
+  status: 'needs ratification (a c5 contract addition or a C6-side declared truth vector)'
+- id: C6-R3
+  reading: 'failed_job_rate = failed evaluations / attempted evaluations, where attempted counts every
+    distinct specification the scheduler ran (neighborhood evaluations included).'
+  status: 'needs ratification ([G p.32] names the rate, not its denominator)'
+- id: C6-R4
+  reading: 'the PD52 neighborhood cap "at most 8 variants per candidate" is counted over declared
+    VARIANT SLOTS (this fixture: 7 slots), while the evaluations actually run are deduplicated by
+    canonical hash (6 distinct).'
+  status: 'needs ratification (PD52 names the cap, not whether slots or distinct specs are counted)'

@@ -1,0 +1,246 @@
+# C6 -- the bound decision per design ([G p.34] C2 row; [G p.25]); plan PD38/PD41.
+# The three reference rows (0, 1 and 2 failures in 100) are the c4 fixture's arithmetic and are
+# REFERENCED, not re-derived. The additional (k, n) rows are derived here, each with a bracket check so
+# a reader can confirm the root with a calculator. The worked per-design-vs-pooled example is the
+# PD38 pool-only reporting case: a pooled pass cannot rescue a failing design.
+schema_version: 1
+fixture: c6/02_bound_per_design
+purpose: 'the per-design certification bound: the rule, the reference rows, the new (k, n) rows with
+  bracket checks, and the worked per-design-vs-pooled case'
+guide_refs:
+- 'G p.25 "Run 100 independent certification campaigns per principal null design at the pilot search
+  budget. Require the one-sided 95% binomial upper bound on campaign false-promotion probability to be
+  <= 5% ... If a failure occurs, calculate the bound rather than treating the whole exercise as
+  automatically passed or failed by intuition."'
+- 'G p.34 gate ledger: C2 row "Fresh-seed campaign bounds, planted-signal recovery" / decision if
+  missing "Repair or retain a smaller certified budget."'
+- 'G p.34 "Exceptions must be narrow" (the on-failure path sentence is [G p.25])'
+- 'G p.35 certification block: fresh_null_campaigns_per_design: 100, campaign_error_upper_95_max: 0.05'
+plan_refs:
+- 'docs/plan_phase0c.md section 5 PD38 (decided PER DESIGN; pooling reported only), PD41 (100 campaigns
+  never reduced)'
+- 'docs/plan_phase0c.md section 6 C6 (the bound bullet), section 6.0 rows S20, S22'
+- 'docs/search_protocol.md section (e) "Bound (Gate C C2 evidence)"'
+- 'tests/fixtures/hand/c4/05_binomial_bound.yaml (the 0/1/2-in-100 and 0/400 bounds)'
+spec_refs:
+- 'specs/search_spec.yaml certification.campaign_error_upper_95_max, certification.bound_method,
+  certification.decided_per_design, certification.fresh_null_campaigns_per_design, nulls.pooled_bound_role'
+- 'reports/gate_c/record_schema.json certification.* (the record fields these rows fill)'
+
+rule:
+  statement: 'b(k, n) = the p solving P(X <= k; n, p) = 0.05, X ~ Binomial(n, p); equivalently the 0.95
+    quantile of Beta(k + 1, n - k): the exact one-sided 95% Clopper-Pearson upper bound on the campaign
+    false-promotion probability.'
+  requirement: 'b(k, n) <= 0.05 ([G p.35] campaign_error_upper_95_max = 0.05)'
+  computed_not_counted: '[G p.25] "If a failure occurs, calculate the bound rather than treating the
+    whole exercise as automatically passed or failed by intuition."'
+  per_design: 'the bound is computed per principal null design (4 designs x 100 campaigns); pooling is
+    reported for information only and a pooled pass cannot rescue a failing design (PD38).'
+  denotations:
+    k: 'the number of certification campaigns of that design whose I_b = 1 (a campaign false promotion)'
+    n: 'the number of certification campaigns of that design (100), or the pooled count (400)'
+  derivations:
+    statement: 'the Clopper-Pearson one-sided upper bound is the standard exact binomial bound; the
+      c4/05_binomial_bound.yaml definition is identical'
+    requirement: '[G p.25, 35]; specs/search_spec.yaml certification.campaign_error_upper_95_max = 0.05'
+    computed_not_counted: '[G p.25] verbatim'
+    per_design: 'PD38, specs/search_spec.yaml certification.decided_per_design = true and
+      nulls.pooled_bound_role'
+    denotations: '[G p.25]: "For null campaign b, let R_b be the number of promoted candidates. Record
+      I_b = 1 if R_b > 0, otherwise zero." A campaign failure is therefore I_b = 1, and k counts them.'
+
+per_design_reference_rows:
+  note: 'the three rows the plan and the c4 fixture fix. The VALUES and their derivations live in
+    tests/fixtures/hand/c4/05_binomial_bound.yaml and are referenced here: the C6 fixture adds the
+    DECISION column and the record binding, and does not duplicate the c4 arithmetic.'
+  rows:
+  - {k: 0, n: 100, bound: '0.0295130496070399', percent: '2.9513', passes: true, gate_derivation: '2.9513% <= 5%', c4_source: 'c4/05_binomial_bound.yaml rows[0] (exact form 1 - 0.05^(1/100))'}
+  - {k: 1, n: 100, bound: '0.0465598114535389', percent: '4.6560', passes: true, gate_derivation: '4.6560% <= 5%; any observed failure additionally triggers the on-failure diagnosis path, never an automatic pass or fail', c4_source: 'c4/05_binomial_bound.yaml rows[1] (exact form (1-p)^99 (1 + 99p) = 0.05)'}
+  - {k: 2, n: 100, bound: '0.0616192003960407', percent: '6.1619', passes: false, gate_derivation: '6.1619% > 5%: the design fails the bound', c4_source: 'c4/05_binomial_bound.yaml rows[2] (exact form (1-p)^98 (1 + 98p + 4851p^2) = 0.05)'}
+  derivations:
+    rows: 'the c4 fixture stores these to 16 significant decimals; this fixture quotes the same
+      strings, so a drift is caught by the oracle, which re-solves the three polynomials itself'
+    gate_derivation: 'the rule above'
+
+extended_rows:
+  note: 'rows this fixture derives: the pooled and calibration counts the other two C6 files need, and
+    the (k, n) pairs the pool-only example uses. Each carries a bracket check: the tail probability at a
+    lower and an upper trial value straddles 0.05, so the root is bracketed without trusting any code.'
+  rows:
+  - k: 2
+    n: 200
+    exact_form: 'P(X <= 2; 200, p) = (1 - p)^198 * [1 + 198p + 19701 p^2] = 0.05'
+    exact_form_derivation: '(1-p)^200 + 200p(1-p)^199 + 19900 p^2 (1-p)^198 = (1-p)^198[(1-p)^2 + 200p(1-p) + 19900p^2] = (1-p)^198[1 + 198p + 19701p^2]; p coefficient -2 + 200 = 198, p^2 coefficient 1 - 200 + 19900 = 19701 (the same recombination as c4''s n=100 row, at n=200)'
+    bound: '0.0311425994140837'
+    percent: '3.1143'
+    bracket_check:
+      lower: {p: '0.03114', P_le: '0.0500195152709385', relation: '> 0.05'}
+      upper: {p: '0.03115', P_le: '0.0499444782489659', relation: '< 0.05'}
+    use: 'the two-design pooled row of per_design_vs_pooled_worked_example'
+    derivation: 'solve (1 - p)^198 [1 + 198p + 19701p^2] = 0.05 by bisection on the polynomial; the root lies in (0.03114, 0.03115)'
+  - k: 2
+    n: 400
+    bound: '0.0156551799364682'
+    percent: '1.5655'
+    bracket_check:
+      lower: {p: '0.01565', P_le: '0.0500767889646287', relation: '> 0.05'}
+      upper: {p: '0.01566', P_le: '0.0499286442843588', relation: '< 0.05'}
+    use: 'the PD38 sentence "2/400 pooled passes while 2/100 fails"'
+    derivation: 'solve P(X <= 2; n=400, p) = 0.05 by bisection; the root lies in (0.01565, 0.01566)'
+  - k: 3
+    n: 400
+    bound: '0.0192692292830882'
+    percent: '1.9269'
+    bracket_check:
+      lower: {p: '0.01926', P_le: '0.0501251799888714', relation: '> 0.05'}
+      upper: {p: '0.01928', P_le: '0.0498542749815950', relation: '< 0.05'}
+    use: 'the four-design pooled row of the Gate C record exemplar'
+    derivation: 'solve P(X <= 3; n=400, p) = 0.05 by bisection; the root lies in (0.01926, 0.01928)'
+  - k: 1
+    n: 400
+    bound: '0.0118043044539870'
+    percent: '1.1804'
+    bracket_check:
+      lower: {p: '0.01180', P_le: '0.0500719094337745', relation: '> 0.05'}
+      upper: {p: '0.01181', P_le: '0.0499050024142792', relation: '< 0.05'}
+    use: 'the pooled row of the Gate C record exemplar (1 failure in 400)'
+    derivation: 'solve P(X <= 1; n=400, p) = 0.05 by bisection; the root lies in (0.01180, 0.01181)'
+  - k: 0
+    n: 400
+    bound: '0.0074613555287996'
+    percent: '0.7461'
+    c4_source: 'c4/05_binomial_bound.yaml pooled_row (k=0, n=400)'
+    use: 'the plan facts-table pooled value; PD38 "400 campaigns, 0 failures -> 0.75%"'
+    derivation: 'closed form 1 - 0.05^(1/400), quoted from c4; the oracle re-derives it and compares'
+  - k: 0
+    n: 20
+    exact_form: 'P(X <= 0; 20, p) = (1 - p)^20 = 0.05'
+    bound: '0.1391083406682652'
+    percent: '13.9108'
+    bracket_check:
+      lower: {p: '0.1391', P_le: '0.0500096892981752', relation: '> 0.05'}
+      upper: {p: '0.1392', P_le: '0.0498936373938162', relation: '< 0.05'}
+    use: 'one calibration design of 20 campaigns (01_seeds_calibration_power.yaml pd49_calibration_margin)'
+    derivation: '1 - 0.05^(1/20) = 1 - 0.8608916593317348; the closed form is exact and the bracket confirms the root'
+  - k: 1
+    n: 20
+    bound: '0.2161061642068473'
+    percent: '21.6106'
+    bracket_check:
+      lower: {p: '0.2161', P_le: '0.0500063238707574', relation: '> 0.05'}
+      upper: {p: '0.2162', P_le: '0.0499038218997839', relation: '< 0.05'}
+    exact_form: 'P(X <= 1; 20, p) = (1 - p)^19 (1 + 19p) = 0.05'
+    use: 'one calibration design of 20 campaigns with a single promotion (the reading the fixture does NOT assert; recorded so the cost of one calibration failure is visible)'
+    derivation: '(1-p)^20 + 20p(1-p)^19 = (1-p)^19[(1-p) + 20p] = (1-p)^19(1 + 19p); solve = 0.05 by bisection, root in (0.2161, 0.2162)'
+  - k: 0
+    n: 80
+    exact_form: 'P(X <= 0; 80, p) = (1 - p)^80 = 0.05'
+    bound: '0.0367541977799823'
+    percent: '3.6754'
+    bracket_check:
+      lower: {p: '0.03675', P_le: '0.0500174348132399', relation: '> 0.05'}
+      upper: {p: '0.03676', P_le: '0.0499759112796234', relation: '< 0.05'}
+    use: 'the whole calibration block pooled (4 x 20 = 80 campaigns), reported for information only'
+    derivation: '1 - 0.05^(1/80); the closed form is exact and the bracket confirms the root'
+
+passing_counts_in_100:
+  note: 'the certification band, read off the rule alone: which failure counts a design can carry.'
+  values:
+    largest_passing_k: 1
+    first_failing_k: 2
+    passing_set: '{0, 1}'
+    failing_set: '{2, ..., 100}'
+    margin_at_k_0_pp: '2.0487'
+    margin_at_k_1_pp: '0.3440'
+  derivations:
+    largest_passing_k: 'k = 1 -> 4.6560% <= 5%; k = 2 -> 6.1619% > 5%, so 1 is the largest passing count'
+    first_failing_k: 'k = 2'
+    passing_set: 'the bound is increasing in k, so the passing set is the prefix {0, 1}'
+    failing_set: 'the complement: {2, ..., 100}'
+    margin_at_k_0_pp: '0.05 - 0.0295130496070399 = 0.0204869503929601 -> 2.0487 pp'
+    margin_at_k_1_pp: '0.05 - 0.0465598114535389 = 0.0034401885464611 -> 0.3440 pp'
+  consequence: 'a design with 1 failure still PASSES but the on-failure diagnosis path still runs
+    ([G p.25], plan ambiguity 10): the bound decides the gate, the diagnosis path decides what to fix.'
+
+per_design_vs_pooled_worked_example:
+  note: 'the PD38 pool-only reporting case, worked on a two-design certification instead of four so a
+    reader can follow it in one line per row. The four-design analogue is the plan''s own sentence.'
+  two_design_case:
+    designs:
+    - {design: zero_edge, campaigns: 100, failures: 2, bound: '0.0616192003960407', percent: '6.1619', passes: false}
+    - {design: broken_link, campaigns: 100, failures: 0, bound: '0.0295130496070399', percent: '2.9513', passes: true}
+    pooled:
+      campaigns: 200
+      failures: 2
+      bound: '0.0311425994140837'
+      percent: '3.1143'
+      passes: true
+    per_design_decision: 'FAIL: one design (zero_edge) fails its own bound'
+    pooled_decision_if_it_were_the_rule: 'pass (3.1143% <= 5%)'
+    record_verdict: 'the record states decided_per_design: true and
+      pooled_reported_for_information_only: true, reports both, and decides FAIL'
+    derivations:
+      zero_edge: '2 failures in 100 -> extended_rows / per_design_reference_rows row k=2, n=100 (c4)'
+      broken_link: '0 failures in 100 -> row k=0, n=100 (c4)'
+      pooled: 'failures add: 2 + 0 = 2; campaigns add: 100 + 100 = 200; 2/200 -> extended_rows k=2, n=200'
+      per_design_decision: 'PD38: "Gate C is decided PER DESIGN"; 6.1619% > 5% for zero_edge'
+      pooled_decision_if_it_were_the_rule: '3.1143% <= 5%; this is exactly why the pooled number is only
+        informational'
+      record_verdict: 'PD38: "a pooled pass cannot rescue a failing design"'
+  four_design_analogue:
+    note: 'the plan''s own numbers (PD38: "2/400 pooled passes while 2/100 fails").'
+    designs:
+    - {design: zero_edge, campaigns: 100, failures: 2, bound: '0.0616192003960407', percent: '6.1619', passes: false}
+    - {design: broken_link, campaigns: 100, failures: 0, bound: '0.0295130496070399', percent: '2.9513', passes: true}
+    - {design: cross_sectional, campaigns: 100, failures: 0, bound: '0.0295130496070399', percent: '2.9513', passes: true}
+    - {design: funding, campaigns: 100, failures: 0, bound: '0.0295130496070399', percent: '2.9513', passes: true}
+    pooled:
+      campaigns: 400
+      failures: 2
+      bound: '0.0156551799364682'
+      percent: '1.5655'
+      passes: true
+    per_design_decision: 'FAIL'
+    derivations:
+      designs: 'failures add to 2 + 0 + 0 + 0 = 2; campaigns add to 4 x 100 = 400'
+      pooled: 'extended_rows k=2, n=400'
+      per_design_decision: 'zero_edge carries 2 failures in 100 -> 6.1619% > 5% -> the design fails; PD38 makes the per-design result the decision'
+  asymmetry_note: 'pooling can only MASK a failing design, never rescue it: for equal per-design rates the
+    pooled bound is smaller (more data), so a pooled pass beside a per-design fail is the case the rule
+    must survive, and it is the only case the record''s two flags exist for.'
+
+on_failure_path:
+  statement: '[G p.25]: "On failure, freeze real search, diagnose the earliest incorrect gate, repair it
+    and recertify with untouched seeds."'
+  steps:
+  - 'freeze the real search: no Phase 1 campaign starts while the certification is failing'
+  - 'diagnose the EARLIEST incorrect gate in the frozen decision function (stage 0 admission -> stage 7 shortlist), not the loudest symptom'
+  - 'repair the gate and the code path the runner and Phase 1 share (the proposer is the only swappable component)'
+  - 'recertify on UNTOUCHED seeds: the same certification block, never a redrawn one (PD39)'
+  derivations:
+    steps: 'plan C6 "any observed failure triggers the on-failure path: freeze the real search, diagnose
+      the earliest incorrect gate, repair, recertify with untouched seeds [G p.25]"'
+    untouched_seeds: 'PD39: "any seed shared across blocks invalidates the certification"; redrawing the
+      certification block after seeing failures is the tight-gate reuse [G p.25] warns about'
+  what_it_is_not: 'an observed failure is NOT an automatic fail and NOT an automatic pass: the bound is
+    computed first ([G p.25]), and the diagnosis path runs whatever the bound says (1 failure in 100 still passes the bound).'
+
+record_binding:
+  note: 'how these rows fill reports/gate_c/record_schema.json (the record has no free text in these
+    fields: it carries the computed bound as a quoted decimal string).'
+  rows:
+  - {record_path: 'certification.decided_per_design', value: true, source: 'PD38'}
+  - {record_path: 'certification.pooled_reported_for_information_only', value: true, source: 'PD38'}
+  - {record_path: 'certification.designs[].campaigns', value: 100, source: '[G p.35] fresh_null_campaigns_per_design'}
+  - {record_path: 'certification.designs[].bound_upper_95', value: 'a quoted decimal string like 0.0295130496070399', source: 'this fixture, computed not counted'}
+  - {record_path: 'certification.designs[].bound_method', value: exact_one_sided_95_clopper_pearson, source: 'specs/search_spec.yaml certification.bound_method'}
+  - {record_path: 'certification.designs[].passes', value: 'bound_upper_95 <= 0.05', source: 'this fixture'}
+  - {record_path: 'certification.pooled.campaigns', value: 400, source: '4 x 100'}
+  - {record_path: 'certification.pooled.bound_upper_95', value: 'computed over the pooled counts', source: 'PD38 (information only)'}
+
+open_readings:
+- id: C6-A4
+  reading: 'the pooled bound is computed over the POOLED COUNTS (sum the failures, sum the campaigns) --
+    which is what PD38''s "2/400" implies -- not as an average of the per-design bounds. The distinction
+    is material: the mean of four 2.9513%-style bounds is not the bound of the pooled counts.'
+  status: 'reading stated by PD38''s own "2/400" example; recorded so it is not silently re-interpreted'
