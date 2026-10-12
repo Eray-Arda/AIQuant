@@ -666,9 +666,10 @@ def unit_inputs(source: str) -> UnitInputs:
     symbols: list[str] = []
     for _, expr in parse_unit(source).expressions:
         _collect_unit_inputs(expr, ordered, symbols)
+    declared_symbols = frozenset(symbols)
     return UnitInputs(
         names=tuple(ordered),
-        fields=tuple(name for name in ordered if name not in set(symbols)),
+        fields=tuple(name for name in ordered if name not in declared_symbols),
         symbols=tuple(symbols),
     )
 
