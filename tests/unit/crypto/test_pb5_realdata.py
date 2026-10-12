@@ -201,7 +201,15 @@ def _archive(
     kline_entries: list[dict[str, object]] = []
     for symbol, volume in (("AAAUSDT", 1000), ("BTCUSDT", 5000), ("CCCUSDT", 7)):
         snapshot_id = f"{PROVIDER}-{symbol}-202602"
-        kline_entries.append({"symbol": symbol, "snapshot_id": snapshot_id})
+        kline_entries.append(
+            {
+                "symbol": symbol,
+                "snapshot_id": snapshot_id,
+                # the real PB1 manifest's own declared period ("YYYY-MM"); the loader derives the
+                # archive's declared coverage from it (the class-9 disambiguation)
+                "period": FIRST_HOUR.strftime("%Y-%m"),
+            }
+        )
         _write_snapshot(
             raw_root,
             snapshot_id,
@@ -292,6 +300,10 @@ def test_load_real_inputs_streams_the_universe_and_the_marks(tmp_path: Path) -> 
     assert real.mark_bars_loaded == len(needed)  # type: ignore[attr-defined]
     # the daily bars are the universe's own history
     assert len(inputs.daily_bars["binance_usdm:AAAUSDT"]) >= 96
+    # the archive's DECLARED coverage is a real-path property: the class-9 no-trade/acquisition
+    # disambiguation reads it, and an EMPTY mapping turns every missing day into a refusal - the
+    # real 2026-10-12 pair died on LENDUSDT 2020-11-11 because a merge dropped this wiring
+    assert (FIRST_HOUR.year, FIRST_HOUR.month) in inputs.archive_periods["binance_usdm:AAAUSDT"]
     # the carry leg's spot tape is materialised from the spot_klines feed (the arm's own bars),
     # and its terms come from the spot exchangeInfo snapshot ([G p.13], [G p.16])
     spot_id = "binance_spot:BTCUSDT_SPOT"

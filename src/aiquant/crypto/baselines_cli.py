@@ -1435,6 +1435,15 @@ def load_real_inputs(
             for entry in entries:
                 rows = _parse_zip_rows(raw_root, mark_provider, entry, Feed.UM_MARK_PRICE_KLINES)
                 marks.extend(_mark_rows(instrument_id, rows, wanted))
+    # the archive's DECLARED coverage (the klines manifest's own periods per symbol): the
+    # class-9 disambiguation between a venue no-trade day and an acquisition hole
+    periods: dict[str, set[tuple[int, int]]] = {}
+    for symbol, entries in klines.items():
+        instrument_id = _instrument_id(symbol)
+        for entry in entries:
+            period = str(entry.get("period", ""))
+            if len(period) == 7 and period[4] == "-":
+                periods.setdefault(instrument_id, set()).add((int(period[:4]), int(period[5:7])))
     inputs = BaselineInputs(
         daily_bars=index_by_instrument(daily),
         hourly_bars=index_by_instrument(hourly),
@@ -1443,6 +1452,9 @@ def load_real_inputs(
         terms=MappingProxyType({row.instrument_id: row for row in terms}),
         eligibility=eligibility,
         parameters=parameters,
+        archive_periods=MappingProxyType(
+            {name: frozenset(values) for name, values in sorted(periods.items())}
+        ),
     )
     return RealData(
         inputs=inputs,
@@ -2029,6 +2041,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--raw-root", type=Path, default=Path("data/raw/binance-um"))
     args = parser.parse_args(argv)
+    # D129's production radicals keep the algebra closed in exact rationals, so a real report
+    # publishes fractions whose terms run past CPython's 4300-digit integer->str guard (that guard
+    # protects against untrusted input; these values are computed, never parsed). The bound is
+    # raised for the run - never a published value rounded, that is a controller reading - and
+    # restored afterwards, so an in-process caller (the tests) sees no interpreter-wide leak.
+    previous_int_str_limit = (
+        sys.get_int_max_str_digits() if hasattr(sys, "get_int_max_str_digits") else None
+    )
+    if previous_int_str_limit is not None and previous_int_str_limit < 200_000:
+        sys.set_int_max_str_digits(200_000)
+    try:
+        return _main(args)
+    finally:
+        if previous_int_str_limit is not None:
+            sys.set_int_max_str_digits(previous_int_str_limit)
+
+
+def _main(args: argparse.Namespace) -> int:
+    """The run itself (``main`` parses, bounds and restores the int->str guard around this)."""
     if not 1 <= args.workers <= MAX_WORKERS:
         raise SystemExit(f"--workers must lie in 1..{MAX_WORKERS}, got {args.workers}")
 
