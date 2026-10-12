@@ -1,0 +1,366 @@
+# C6 -- calibration vs certification bookkeeping (PD38, PD39, PD49, PD50) and the PD50 power cells.
+# The seed blocks, the disjointness rule, the reused-seed invalidation case, the canonical manifest hash
+# and the margin arithmetic are all exact: every number is an arithmetic progression, a count, a
+# binomial bound or an algebra step, and the oracle re-derives all of them. The power cells' RECOVERY
+# values are measurements and do not exist while 0C builds: they are null with a reason, and only the
+# rule, its decision boundary and one fully worked CI exemplar are pinned.
+schema_version: 1
+fixture: c6/01_seeds_calibration_power
+purpose: 'the calibration/certification seed manifest (two disjoint blocks), the reused-seed
+  invalidation, the canonical manifest hash, the PD49 calibration margin and the PD50 power-cell rule'
+guide_refs:
+- 'G p.25 "Separate calibration seeds from certification seeds. Use calibration worlds to fix leaks and
+  choose the frozen procedure. Then evaluate untouched certification seeds. Reusing the same worlds
+  while tightening gates overfits the test harness."'
+- 'G p.25 "Run 100 independent certification campaigns per principal null design at the pilot search
+  budget ... With zero failures in 100 independent campaigns, the bound is 1 - 0.05^(1/100),
+  approximately 2.95%; zero observed failures does not mean zero risk."'
+- 'G p.25 "Plant several strengths, including zero, weak and stronger effects, across more than one
+  holding horizon ... Choose a minimum economically relevant net effect and document the sample size
+  supporting its recovery." and "Suggested target: at least 80% recovery at the preregistered relevant
+  effect, with a confidence interval. Do not require every realization of a weak planted signal to
+  pass."'
+- 'G p.24 the planted-edge world; G p.35 the certification block of the starter manifest'
+plan_refs:
+- 'docs/plan_phase0c.md section 5: PD38 (four principal designs x 100), PD39 (20 calibration + 100
+  certification, no seed reuse), PD46 (MERNE and the strength grid), PD49 (the promotion event and the
+  calibration acceptance), PD50 (the power-cell rule)'
+- 'docs/plan_phase0c.md section 6 C6 (calibration then certification; the power bullet) and section 6.0
+  rows S20, S21'
+- 'docs/search_protocol.md section (e) "Bound (Gate C C2 evidence)" and section 10 (threshold index)'
+- 'tests/fixtures/hand/c5/02_planted_edge.yaml (the (2*A*m - 1)*c chain), c5/00_worlds.yaml (designs,
+  roles, seeds)'
+- 'tests/fixtures/hand/c4/05_binomial_bound.yaml (the 0/1/2-in-100 and pooled-400 bounds; referenced,
+  not re-derived here)'
+spec_refs:
+- 'specs/search_spec.yaml seeds.*, nulls.principal_designs, nulls.campaigns_per_design, promotion.*,
+  power.*, merne.power_grid_multipliers, merne.power_horizons_days, certification.*'
+
+seed_blocks_full_shape:
+  note: 'the SHAPE of the frozen [G p.25]/PD39 seed manifest over the four principal designs of PD38.
+    The seeds are arithmetic progressions so every range is checkable by a calculator; the real manifest
+    is frozen (with its canonical hash stored in the frozen spec and in the receipt at freeze time).'
+  design_order: ['zero_edge', 'broken_link', 'cross_sectional', 'funding']
+  values:
+    calibration_campaigns_per_design: 20
+    certification_campaigns_per_design: 100
+    designs: 4
+    calibration_seeds_total: 80
+    certification_seeds_total: 400
+    campaigns_total: 480
+  derivations:
+    calibration_campaigns_per_design: 'specs/search_spec.yaml seeds.calibration_campaigns_per_design = 20 (PD39)'
+    certification_campaigns_per_design: 'specs/search_spec.yaml certification.fresh_null_campaigns_per_design = 100 ([G p.25, 35])'
+    designs: 'specs/search_spec.yaml nulls.principal_designs = [zero_edge, broken_link, cross_sectional, funding] (PD38): 4'
+    calibration_seeds_total: '4 designs x 20 = 80'
+    certification_seeds_total: '4 designs x 100 = 400'
+    campaigns_total: '80 + 400 = 480'
+  blocks:
+  - block: calibration
+    design: zero_edge
+    first: 100000
+    count: 20
+    step: 1
+    last: 100019
+  - block: calibration
+    design: broken_link
+    first: 101000
+    count: 20
+    step: 1
+    last: 101019
+  - block: calibration
+    design: cross_sectional
+    first: 102000
+    count: 20
+    step: 1
+    last: 102019
+  - block: calibration
+    design: funding
+    first: 103000
+    count: 20
+    step: 1
+    last: 103019
+  - block: certification
+    design: zero_edge
+    first: 200000
+    count: 100
+    step: 1
+    last: 200099
+  - block: certification
+    design: broken_link
+    first: 201000
+    count: 100
+    step: 1
+    last: 201099
+  - block: certification
+    design: cross_sectional
+    first: 202000
+    count: 100
+    step: 1
+    last: 202099
+  - block: certification
+    design: funding
+    first: 203000
+    count: 100
+    step: 1
+    last: 203099
+  block_derivations:
+    last: 'last = first + (count - 1) x step: zero_edge calibration 100000 + 19 x 1 = 100019; certification 200000 + 99 = 200099'
+    blocks: 'the two blocks per design are separated by 100000, so no calibration seed can collide with a certification seed by construction'
+  disjointness:
+    values:
+      calibration_min: 100000
+      calibration_max: 103019
+      certification_min: 200000
+      certification_max: 203099
+      blocks_are_disjoint: true
+      union_size: 480
+    derivations:
+      calibration_min: 'the smallest first of the four calibration blocks = 100000'
+      calibration_max: 'the largest last of the four calibration blocks = 103019 (funding)'
+      certification_min: 'the smallest first of the four certification blocks = 200000'
+      certification_max: 'the largest last of the four certification blocks = 203099 (funding)'
+      blocks_are_disjoint: 'the seed spaces are ordered and non-overlapping: 103019 < 200000, so no calibration seed is a certification seed'
+      union_size: 'the inclusion-exclusion identity |cal| + |cert| = 80 + 400 = 480 = |cal UNION cert| holds exactly when |cal INTERSECT cert| = 0, which is the disjointness requirement ([G p.25]; specs/search_spec.yaml seeds.seed_reuse_across_blocks_invalidates)'
+
+reused_seed_invalidation:
+  note: 'one worked invalidation. The rule is "any seed shared across blocks invalidates the
+    certification" (PD39); it is NOT a per-campaign repair, because a reused world is exactly what
+    [G p.25] says overfits the harness.'
+  values:
+    mutation: 'the funding certification block is redefined as first 203000, step 1, count 99 plus the single seed 103007 (a calibration seed of the same design)'
+    mutated_certification_count: 100
+    intersection_size: 1
+    intersection_element: 103007
+    union_size: 479
+    detection: 'refused'
+    code: SEED_REUSED_ACROSS_BLOCKS
+    scope: 'the whole certification, not the one campaign'
+  derivations:
+    mutation: 'a declared input: one seed of the certification block is replaced by a seed drawn from the calibration block'
+    mutated_certification_count: 'the mutated block still holds 99 + 1 = 100 seeds, so a count check alone cannot catch it'
+    intersection_size: '103007 lies in [103000, 103019] (the calibration funding block) and in the mutated certification block: |intersect| = 1'
+    intersection_element: 'the shared seed is 103007'
+    union_size: '80 + 400 - 1 = 479 < 480, so the union-size identity fails by exactly the intersection size'
+    detection: 'the manifest loader refuses the manifest: PD39 "any seed shared across blocks invalidates the certification"'
+    code: 'the fixture-local code for the refusal; PD39 states the rule, not a code name (the code list is the C6 design''s to fix, this fixture pins the semantics)'
+    scope: 'PD39: the reuse invalidates THE CERTIFICATION; re-drawing the certification block requires a new freeze, never a quiet substitution'
+
+small_hand_built_manifest:
+  note: 'a SMALL manifest whose only purpose is to pin the canonical-hash procedure (the c5 receipt
+    pattern: sorted keys, separators (",", ":") with no whitespace, ensure_ascii false). It is NOT the
+    real manifest: it carries 2 designs with 3 calibration and 4 certification seeds each instead of
+    4 x (20, 100), so that a reader can rebuild it by hand.'
+  manifest:
+    manifest_id: SEED-C6-TOY-0001
+    schema_version: 1
+    frozen_at: '2026-10-12T00:00:00Z'
+    designs: ['broken_link', 'zero_edge']
+    campaigns_per_design: 100
+    calibration_campaigns_per_design: 20
+    blocks:
+      calibration:
+        broken_link: [101000, 101001, 101002]
+        zero_edge: [100000, 100001, 100002]
+      certification:
+        broken_link: [201000, 201001, 201002, 201003]
+        zero_edge: [200000, 200001, 200002, 200003]
+  values:
+    canonical_json: '{"blocks":{"calibration":{"broken_link":[101000,101001,101002],"zero_edge":[100000,100001,100002]},"certification":{"broken_link":[201000,201001,201002,201003],"zero_edge":[200000,200001,200002,200003]}},"calibration_campaigns_per_design":20,"campaigns_per_design":100,"designs":["broken_link","zero_edge"],"frozen_at":"2026-10-12T00:00:00Z","manifest_id":"SEED-C6-TOY-0001","schema_version":1}'
+    canonical_bytes: 394
+    manifest_sha256: 35849e8d8cf5e950887838f55729ec8905796c60c3e6367a6ddf533eeadb570f
+  derivations:
+    canonical_json: 'keys sorted by code point at every level (blocks, calibration, broken_link, certification, zero_edge, calibration_campaigns_per_design, campaigns_per_design, designs, frozen_at, manifest_id, schema_version); separators (",", ":") with no whitespace; ensure_ascii false; the arrays keep their declared order'
+    canonical_bytes: 'the UTF-8 length of canonical_json; the oracle asserts this equals len(canonical_json.encode())'
+    manifest_sha256: 'sha256 over the 394 canonical bytes; the oracle rebuilds the mapping from manifest: above and re-hashes, so a drift in any field breaks the digest (the seed_manifest_sha256 field of the Gate C record and of the frozen spec carries this value)'
+
+pd49_calibration_margin:
+  note: 'PD49: "on calibration seeds, zero promotions across the 20 calibration campaigns per design".
+    The calibration block is never counted in the bound (PD39); what it must SHOW is the margin, and the
+    margin quantity is not named by PD49 -- see the escalation C6-A1 at the end of this file. Every
+    candidate reading is computed below so the controller can choose one.'
+  calibration_runs:
+    values:
+      campaigns: 80
+      per_design: 20
+      designs: 4
+      promotions_observed: 0
+      mean_I_b: '0/20'
+    derivations:
+      campaigns: '4 x 20 = 80 (the full calibration block)'
+      per_design: 'PD39'
+      designs: 'PD38'
+      promotions_observed: 'PD49: zero promotions across the 20 calibration campaigns per design'
+      mean_I_b: '0 promotions in 20 campaigns = 0/20 = 0; the calibration point estimate is exactly 0'
+  bound_candidates:
+    rows:
+    - {row: '0 failures in 20 campaigns (per design)', bound: '0.1391083406682652', percent: '13.9108', at_a_design: true, derivation: 'b(0) = 1 - 0.05^(1/20); equivalently the p solving (1-p)^20 = 0.05; bracket check: p = 0.1391 -> P(X<=0) = 0.0500096892981752 > 0.05 and p = 0.1392 -> P(X<=0) = 0.0498936373938162 < 0.05'}
+    - {row: '0 failures in 80 campaigns (whole calibration block, pooled)', bound: '0.0367541977799823', percent: '3.6754', at_a_design: false, derivation: 'b(0) = 1 - 0.05^(1/80); bracket check: p = 0.03675 -> P(X<=0) = 0.0500174348132399 > 0.05 and p = 0.03676 -> P(X<=0) = 0.0499759112796234 < 0.05'}
+    - {row: '0 failures in 400 campaigns (the pooled certification block)', bound: '0.0074613555287996', percent: '0.7461', at_a_design: false, derivation: 'c4/05_binomial_bound.yaml pooled_row (k=0, n=400) and PD38: reported for information only'}
+    - {row: '0 failures in 100 campaigns (one design, certification)', bound: '0.0295130496070399', percent: '2.9513', at_a_design: true, derivation: 'c4/05_binomial_bound.yaml row k=0, n=100; [G p.25] states it as approximately 2.95%'}
+    - {row: '1 failure in 100 campaigns', bound: '0.0465598114535389', percent: '4.6560', at_a_design: true, derivation: 'c4/05_binomial_bound.yaml row k=1, n=100'}
+    - {row: '2 failures in 100 campaigns', bound: '0.0616192003960407', percent: '6.1619', at_a_design: true, derivation: 'c4/05_binomial_bound.yaml row k=2, n=100'}
+  margin_arithmetic:
+    values:
+      ceiling: '0.05'
+      bound_at_0_of_100: '0.0295130496070399'
+      margin_at_0_of_100_pp: '2.0487'
+      bound_at_1_of_100: '0.0465598114535389'
+      margin_at_1_of_100_pp: '0.3440'
+      largest_failing_count_that_still_passes_in_100: 1
+      first_failing_count_in_100: 2
+      bound_at_0_of_20: '0.1391083406682652'
+      calibration_block_bound_exceeds_the_ceiling: true
+    derivations:
+      ceiling: '[G p.35] campaign_error_upper_95_max = 0.05'
+      bound_at_0_of_100: 'c4 row k=0, n=100'
+      margin_at_0_of_100_pp: '0.05 - 0.0295130496070399 = 0.0204869503929601; x 100 = 2.04869503929601 -> 2.0487 percentage points'
+      bound_at_1_of_100: 'c4 row k=1, n=100'
+      margin_at_1_of_100_pp: '0.05 - 0.0465598114535389 = 0.0034401885464611; x 100 = 0.34401885464611 -> 0.3440 percentage points'
+      largest_failing_count_that_still_passes_in_100: 'k = 0 -> 2.9513% passes; k = 1 -> 4.6560% passes; k = 2 -> 6.1619% fails, so the last passing failure count is 1'
+      first_failing_count_in_100: 'k = 2'
+      bound_at_0_of_20: 'the row above'
+      calibration_block_bound_exceeds_the_ceiling: '0.1391083406682652 > 0.05, so the 20-campaign calibration block CANNOT by itself demonstrate the 5% ceiling: that is what the 100-campaign certification is for. The guide states the same asymmetry: "zero observed failures does not mean zero risk" [G p.25].'
+
+power_cells:
+  note: 'PD46/PD50: the strength grid x the holding horizons, 100 planted runs per cell, Clopper-Pearson
+    CI, the pass rule at 1x MERNE. The RECOVERY of a cell is a measurement and does not exist while 0C
+    builds; only the rule, its decision boundary and one worked CI exemplar are pinned here. The daily
+    net arithmetic per cell is the c5 (2*A*m - 1)*c chain and IS exact.'
+  pass_rule:
+    statement: '[G p.25] "Suggested target: at least 80% recovery at the preregistered relevant effect,
+      with a confidence interval. Do not require every realization of a weak planted signal to pass."'
+    point_recovery_min: '0.80'
+    ci_lower_bound_min: '0.65'
+    applies_at: '1x MERNE (the preregistered relevant effect of PD46)'
+    pass_requirement_scope: 'the 1x MERNE cells only; every other cell is reported without a pass requirement (PD50 "weaker cells are reported without a pass requirement"; reading C6-R5 for the stronger cells)'
+    derivations:
+      point_recovery_min: '[G p.25] "at least 80% recovery"; specs/search_spec.yaml power.pass_point_recovery_min = 0.80'
+      ci_lower_bound_min: 'PD50: "a controller default: 100 runs give a +/-~8 pp band; the floor keeps the gate falsifiable"; specs/search_spec.yaml power.pass_ci_lower_bound_min = 0.65'
+      applies_at: 'PD46 preregisters the relevant effect as 1x MERNE'
+      pass_requirement_scope: 'specs/search_spec.yaml power.weaker_cells_informational = true; the stronger cells are unnamed by [G p.25] and PD50, so the fixture applies the requirement to the named effect only'
+  shape:
+    values:
+      multipliers: ['0', '1/2', '1', '2', '4']
+      horizons_days: ['1', '5']
+      cells: 10
+      runs_per_cell: 100
+      planted_runs_total: 1000
+      ci_method: clopper_pearson
+      recovery_measured: null
+    null_reasons:
+      recovery_measured: no_certification_runs_exist_while_0c_builds
+    derivations:
+      multipliers: 'specs/search_spec.yaml merne.power_grid_multipliers = [0, 0.5, 1, 2, 4] (PD46)'
+      horizons_days: 'specs/search_spec.yaml merne.power_horizons_days = [1, 5] (PD46; [G p.25] "across more than one holding horizon")'
+      cells: '5 multipliers x 2 horizons = 10 cells'
+      runs_per_cell: 'specs/search_spec.yaml power.runs_per_cell = 100 (PD50)'
+      planted_runs_total: '10 x 100 = 1000, matching c5/00_worlds.yaml runtime_sizing.power_runs = 1000'
+      ci_method: 'specs/search_spec.yaml power.ci_method = clopper_pearson (PD50)'
+      recovery_measured: 'the recovery of a cell is measured by the power phase; no run exists yet, so no cell carries a recovery value in this fixture'
+  cell_grid:
+    note: 'daily net per cell from c5/02_planted_edge.yaml: daily net = A*m*M - drag, with M = 2c, so
+      net = (2*A*m - k)*c where k = 1 at the 1-day horizon and k = 1/5 at the 5-day horizon.'
+    rows:
+    - {cell: '0x MERNE, 1 day', multiplier: '0', horizon_days: '1', daily_net_coefficient_of_c: '-1', break_even_related: 'a pure cost drag: the weakest cell', pass_rule_applies: false}
+    - {cell: '0x MERNE, 5 days', multiplier: '0', horizon_days: '5', daily_net_coefficient_of_c: '-1/5', break_even_related: 'a fifth of the drag of the 1-day cell', pass_rule_applies: false}
+    - {cell: '0.5x MERNE, 1 day', multiplier: '1/2', horizon_days: '1', daily_net_coefficient_of_c: '0', break_even_related: 'exactly break-even at 1-day costs', pass_rule_applies: false}
+    - {cell: '0.5x MERNE, 5 days', multiplier: '1/2', horizon_days: '5', daily_net_coefficient_of_c: '4/5', break_even_related: 'clears the 5-day drag', pass_rule_applies: false}
+    - {cell: '1x MERNE, 1 day', multiplier: '1', horizon_days: '1', daily_net_coefficient_of_c: '1', break_even_related: 'the preregistered relevant effect: +c = +M/2 per day', pass_rule_applies: true}
+    - {cell: '1x MERNE, 5 days', multiplier: '1', horizon_days: '5', daily_net_coefficient_of_c: '9/5', break_even_related: 'the same strength at the longer horizon', pass_rule_applies: true}
+    - {cell: '2x MERNE, 1 day', multiplier: '2', horizon_days: '1', daily_net_coefficient_of_c: '3', break_even_related: 'stronger', pass_rule_applies: false}
+    - {cell: '2x MERNE, 5 days', multiplier: '2', horizon_days: '5', daily_net_coefficient_of_c: '19/5', break_even_related: 'stronger', pass_rule_applies: false}
+    - {cell: '4x MERNE, 1 day', multiplier: '4', horizon_days: '1', daily_net_coefficient_of_c: '7', break_even_related: 'strongest', pass_rule_applies: false}
+    - {cell: '4x MERNE, 5 days', multiplier: '4', horizon_days: '5', daily_net_coefficient_of_c: '39/5', break_even_related: 'strongest', pass_rule_applies: false}
+    derivations:
+      daily_net_coefficient_of_c_1day: 'net = A*m*M - c = A*m*(2c) - c = (2*A*m - 1)*c; A*m = 0 -> -1; 1/2 -> 0; 1 -> 1; 2 -> 3; 4 -> 7 (c5/02_planted_edge.yaml power_grid.daily_net_1day_coefficients_of_c)'
+      daily_net_coefficient_of_c_5day: 'net = A*m*M - c/5 = (2*A*m - 1/5)*c; 0 -> -1/5; 1/2 -> 4/5; 1 -> 9/5; 2 -> 19/5; 4 -> 39/5 (c5/02_planted_edge.yaml power_grid.daily_net_5day_coefficients_of_c)'
+      pass_rule_applies: 'only the two 1x MERNE cells carry the pass rule (the cell shape, not the values)'
+  recovery_decision_boundary_at_n_100:
+    note: 'the rule''s decision boundary, derived from the rule alone: no measurement is needed to say
+      which counts pass. recovery = k/100, so the point rule needs k >= 80; the CI floor then needs
+      Clopper-Pearson LB(k, 100) >= 0.65.'
+    values:
+      point_rule_min_k: 80
+      lb_at_80: '0.7227997503290864'
+      lb_at_79: '0.7118650844593977'
+      smallest_k_with_lb_at_least_0_65: 74
+      lb_at_74: '0.6580081981639758'
+      lb_at_73: '0.6473846839831676'
+      lb_at_72: '0.6368063137322282'
+      ci_floor_is_slack_at_n_100: true
+      passing_counts: 'k in {80, ..., 100}'
+    derivations:
+      point_rule_min_k: 'k/100 >= 0.80 -> k >= 80; k = 79 gives 0.79 < 0.80 and fails on the point estimate alone'
+      lb_at_80: 'solve P(X >= 80; n=100, p) = 0.05 by bisection: p = 0.7227997503290864, i.e. 72.27997503290864%'
+      lb_at_79: 'solve P(X >= 79; n=100, p) = 0.05: 0.7118650844593977'
+      smallest_k_with_lb_at_least_0_65: 'the LB is increasing in k: k = 73 -> 0.6473846839831676 < 0.65; k = 74 -> 0.6580081981639758 >= 0.65, so 74 is the smallest count whose LB clears the floor'
+      lb_at_74: 'solve P(X >= 74; n=100, p) = 0.05: 0.6580081981639758'
+      lb_at_73: 'solve P(X >= 73; n=100, p) = 0.05: 0.6473846839831676'
+      lb_at_72: 'solve P(X >= 72; n=100, p) = 0.05: 0.6368063137322282'
+      ci_floor_is_slack_at_n_100: 'the pass set is k >= 80 and the smallest LB in that set is LB(80) = 0.7228 > 0.65, so the CI floor can never bind at 100 runs; it would bind only at k in {74..79}, all of which the point rule already fails. FINDING for the controller: the PD50 floor is not falsifiable at 100 runs (see C6-A2).'
+      passing_counts: 'k >= 80 and k <= 100: {80, ..., 100}, 21 counts'
+  worked_ci_exemplar:
+    note: 'ONE cell, fully worked: the preregistered relevant effect (1x MERNE, 1-day horizon). The
+      recovery count is a declared EXEMPLAR input (a hypothetical run), labelled as such; the two CI
+      bounds are then re-solved exactly.'
+    cell: '1x MERNE, 1 day'
+    values:
+      runs: 100
+      recovered_k: 84
+      recovery: '0.84'
+      ci_lower: '0.7671841649934807'
+      ci_upper: '0.8969888004843476'
+      pass_point_rule: true
+      pass_ci_floor: true
+      pass_cell: true
+      recovery_value_status: exemplar_declared_input_not_a_measurement
+    derivations:
+      runs: 'PD50: 100 planted runs per cell'
+      recovered_k: 'a declared exemplar input: 84 of the 100 runs promoted the planted signal'
+      recovery: '84/100 = 0.84; 21/25 in lowest terms'
+      ci_lower: 'the Clopper-Pearson one-sided 95% lower bound for k=84, n=100: the p solving P(X >= 84; n=100, p) = 0.05 by bisection -> 0.7671841649934807'
+      ci_upper: 'the Clopper-Pearson one-sided 95% upper bound for k=84, n=100: the p solving P(X <= 84; n=100, p) = 0.05 by bisection -> 0.8969888004843476'
+      pass_point_rule: '0.84 >= 0.80'
+      pass_ci_floor: '0.7671841649934807 >= 0.65'
+      pass_cell: 'both conditions hold, so the cell passes the PD50 rule'
+      recovery_value_status: 'the recovery count is an arithmetic exemplar so that the CI can be checked; the real record fills it from the power phase'
+  power_measurement_fields:
+    note: 'what the record must publish beside the recovery, per [G p.25].'
+    rows:
+    - {field: realized_population_ic, value: null, reason: measured_only_no_power_run_exists}
+    - {field: simulation_ic, value: null, reason: measured_only_no_power_run_exists}
+    - {field: turnover, value: null, reason: measured_only_no_power_run_exists}
+    - {field: cost_burden, value: null, reason: measured_only_no_power_run_exists}
+    - {field: sample_size_supporting_recovery, value: '100 runs per cell (PD50)', reason: null}
+    derivations:
+      realized_population_ic: '[G p.25] "Measure the realized population/simulation IC, turnover and cost burden"; no run exists'
+      simulation_ic: '[G p.25]'
+      turnover: '[G p.25]'
+      cost_burden: '[G p.25]'
+      sample_size_supporting_recovery: '[G p.25] "Choose a minimum economically relevant net effect and document the sample size supporting its recovery"; the documented sample size is the PD50 cell size'
+
+open_readings:
+- id: C6-A1
+  reading: 'PD49 says the calibration acceptance is "zero promotions across the 20 calibration campaigns
+    per design (the bound has margin)" but names no margin quantity, and the candidate quantities do not
+    agree: the 0-of-20 bound is 13.9108% and EXCEEDS the 5% ceiling, while the pooled 0-of-80 bound is
+    3.6754% and the 0-of-100 certification bound is 2.9513%.'
+  status: 'spec ambiguity -- escalated, no value chosen. The fixture pins every candidate quantity and
+    the exact identity of the disagreement; the controller states which one "the bound has margin" means.'
+- id: C6-A2
+  reading: 'the PD50 CI floor (lower bound >= 0.65) cannot bind at 100 runs: the point rule already
+    requires k >= 80 and LB(80) = 0.7227997503290864 > 0.65. The floor is therefore not falsifiable at
+    the frozen cell size.'
+  status: 'finding for the controller (PD50''s stated purpose is "the floor keeps the gate falsifiable")'
+- id: C6-A3
+  reading: 'the certification seed manifest is described as "drawn after the procedure is frozen"; the
+    DRAW PROCEDURE (who draws, from what space, and how the freeze is evidenced) is unnamed by [G p.25]
+    and PD39, which fix only the separation and the counts.'
+  status: 'spec ambiguity -- escalated, no draw procedure invented; this fixture derives the blocks as
+    disjoint arithmetic progressions purely so every range is checkable'
+- id: C6-R5
+  reading: 'PD50 says "weaker cells are reported without a pass requirement"; the stronger cells (2x and
+    4x MERNE) are unnamed by [G p.25] and PD50, so this fixture applies the pass rule only to the 1x
+    MERNE cells and reports the rest.'
+  status: 'needs ratification'

@@ -1,0 +1,181 @@
+# C6 -- runtime and cost reporting ([G p.25, 32], [G p.33] Days 9-10) and the extrapolation discipline.
+# The measured fields are typed and null (04's rows are the shapes; no run exists to measure them), and
+# the extrapolation is pinned on a tiny declared slice so a reader can redo the arithmetic in one line.
+schema_version: 1
+fixture: c6/04_runtime_and_cost
+purpose: 'the runtime/cost fields published beside the error/power estimates ([G p.25]), the [G p.32]
+  measurement list, and the [G p.33] Days-9-10 estimate extrapolated to the FULL certification plus
+  calibration plus power cells, never to 100 campaigns'
+guide_refs:
+- 'G p.25 "Publish runtime and cost alongside error/power estimates." and "A 1,000-evaluation null
+  campaign cannot certify a 100,000-evaluation real search. Match candidate budgets, adaptive feedback
+  and number of hypothesis families. If full certification is expensive, keep Phase 1 at the smaller
+  budget."'
+- 'G p.32 "Store daily strategy returns for statistical screening and reconstruct high-resolution
+  ledgers for finalists. Cache shared primitives by versioned keys. Measure evaluation seconds, memory
+  peak, failed-job rate and model cost per campaign. Increase the trial budget only when throughput,
+  storage and matched-budget null controls have all been demonstrated."'
+- 'G p.32 compute planning: "At 100 instruments and six years of hourly data there are about 5.26
+  million instrument-bars. Eight dense Float64 fields alone occupy about 337 MB before indices, masks,
+  caches and copies. Derived features and parallel workers can multiply that footprint. Measure memory
+  on a representative slice and cap concurrent workers; do not assume the workstation can retain every
+  expression matrix."'
+- 'G p.33 Days 9-10: "Draft the null generator and whole-campaign runner. Estimate runtime for 100
+  matched-budget certification campaigns before committing a search budget."'
+plan_refs:
+- 'docs/plan_phase0c.md section 9 ("Compute budget guidance", in full)'
+- 'docs/plan_phase0c.md section 6 C6 (the runtime and cost bullet), section 6.0 rows S22, S28'
+- 'tests/fixtures/hand/c5/00_worlds.yaml runtime_sizing (400 certification campaigns, 80 calibration
+  campaigns, 1,000 power runs)'
+- 'tests/fixtures/hand/c6/00_campaign_record.yaml budget.unique_evaluations_used (the realized
+  per-campaign count this extrapolation uses)'
+spec_refs:
+- 'specs/search_spec.yaml budget.publish_runtime_and_cost_beside_estimates,
+  budget.certified_budget_rule, power.planted_campaigns_included_in_runtime_estimate'
+- 'reports/gate_c/record_schema.json runtime_and_cost (runtime_hours number, cost_note string)'
+
+fields_to_publish:
+  note: '[G p.25] "Publish runtime and cost alongside error/power estimates"; [G p.32] names the four
+    measurements. They are MEASURED-ONLY: no calibration, certification or power run exists while 0C
+    builds, so every value is null with a reason and only the definition and the denominator are pinned
+    (the 00_campaign_record.yaml runtime_cost_field_types rows are the per-campaign form).'
+  rows:
+  - {field: seconds_per_evaluation, value: null, reason: measured_only_no_campaign_run_exists_in_0c, unit: 'seconds/evaluation', denominator: 'one unique specification evaluated'}
+  - {field: memory_peak_mib, value: null, reason: measured_only_no_campaign_run_exists_in_0c, unit: 'MiB', denominator: 'one campaign process, concurrent workers capped'}
+  - {field: failed_job_rate, value: null, reason: measured_only_no_campaign_run_exists_in_0c, unit: 'ratio', denominator: 'failed evaluations / attempted evaluations'}
+  - {field: per_campaign_cost, value: null, reason: measured_only_no_campaign_run_exists_in_0c, unit: 'host cost units', denominator: 'one campaign'}
+  - {field: model_cost_per_campaign, value: null, reason: no_llm_in_0c, unit: 'currency', denominator: 'one campaign'}
+  - {field: certification_runtime_hours, value: null, reason: measured_only_no_campaign_run_exists_in_0c, unit: 'hours', denominator: 'the full 4-design x 100-campaign certification'}
+  - {field: calibration_runtime_hours, value: null, reason: measured_only_no_campaign_run_exists_in_0c, unit: 'hours', denominator: 'the 4-design x 20-campaign calibration block'}
+  - {field: power_runtime_hours, value: null, reason: measured_only_no_campaign_run_exists_in_0c, unit: 'hours', denominator: 'the 1,000 planted power runs (PD50: planted campaigns are included in the published runtime estimate)'}
+  derivations:
+    seconds_per_evaluation: '[G p.32] "Measure evaluation seconds ... per campaign"; the denominator is named because a per-campaign second is not a per-evaluation second'
+    memory_peak_mib: '[G p.32] "Measure memory on a representative slice and cap concurrent workers"'
+    failed_job_rate: '[G p.32]; the denominator rule is reading C6-R3 of 00_campaign_record.yaml'
+    per_campaign_cost: '[G p.32] "model cost per campaign"'
+    model_cost_per_campaign: 'plan C6 / ambiguity 9: the 0C proposer is scripted (prompt_hash reason no_llm_in_0c), so there is no model call to cost; the field is null with its own reason, not with the measurement reason'
+    certification_runtime_hours: '[G p.25, 35]: 100 campaigns per design x 4 designs'
+    calibration_runtime_hours: 'PD39: 20 campaigns per design x 4 designs'
+    power_runtime_hours: 'specs/search_spec.yaml power.planted_campaigns_included_in_runtime_estimate = true; PD50: 10 cells x 100 runs'
+
+g32_memory_reference:
+  note: '[G p.32]''s own sizing figure, quoted and checked arithmetically. It is a REFERENCE for the
+    slice measurement (the 0C search reads daily bars; the [G p.32] sizing applies to the hourly store),
+    not a 0C measurement.'
+  values:
+    instrument_bars: '5260000'
+    dense_float64_fields: '8'
+    bytes_per_float64: '8'
+    bytes_total: '336640000'
+    megabytes_decimal: '336.64'
+    g32_stated_megabytes: '337'
+  derivations:
+    instrument_bars: '[G p.32] "At 100 instruments and six years of hourly data there are about 5.26 million instrument-bars"'
+    dense_float64_fields: '[G p.32] "Eight dense Float64 fields"'
+    bytes_per_float64: 'binary64 = 8 bytes'
+    bytes_total: '5260000 x 8 x 8 = 5260000 x 64 = 336,640,000 bytes'
+    megabytes_decimal: '336,640,000 / 1,000,000 = 336.64 MB'
+    g32_stated_megabytes: '[G p.32] "about 337 MB before indices, masks, caches and copies"; 336.64 rounds to 337, so the guide''s figure is consistent with its own inputs (this is a check of [G p.32], not a 0C number)'
+
+extrapolation_discipline:
+  note: 'the [G p.33] Days-9-10 estimate. [G p.33] literally says "Estimate runtime for 100 matched-budget
+    certification campaigns"; plan section 9 binds the COMMITTED estimate to the full certification (4
+    designs x 100) plus the 20-per-design calibration plus the power cells, because the budget is
+    committed for all of them. Both numbers are pinned below, with the gap between them.'
+  declared_slice_measurement:
+    note: 'a DECLARED input (a hypothetical slice measurement, labelled as such): one campaign on one
+      world, at the realized per-campaign budget of the worked campaign.'
+    values:
+      campaigns_measured: 1
+      evaluations_in_the_campaign: 16
+      wall_clock_seconds: 48
+      seconds_per_evaluation: '3'
+    derivations:
+      campaigns_measured: 'one campaign on one world is the [G p.32] slice (measure on a representative slice first)'
+      evaluations_in_the_campaign: '00_campaign_record.yaml C6-CAMP-0001 budget.unique_evaluations_used = 16 (10 distinct specifications + 6 neighborhood evaluations)'
+      wall_clock_seconds: 'a declared hypothetical measurement: the slice took 48 s'
+      seconds_per_evaluation: '48 / 16 = 3 s per evaluation'
+  campaign_counts:
+    values:
+      certification_campaigns: 400
+      calibration_campaigns: 80
+      power_runs: 1000
+      total_units: 1480
+    derivations:
+      certification_campaigns: '4 principal designs (PD38) x 100 campaigns per design ([G p.25, 35]) = 400'
+      calibration_campaigns: '4 designs x 20 calibration campaigns (PD39) = 80'
+      power_runs: '10 cells x 100 planted runs per cell (PD50) = 1000'
+      total_units: '400 + 80 + 1000 = 1480: the units the estimate must cover'
+  extrapolation:
+    steps:
+    - {stage: certification, units: 400, evaluations_per_unit: 16, evaluations: 6400, seconds: 19200, hours: '5.3333333333'}
+    - {stage: calibration, units: 80, evaluations_per_unit: 16, evaluations: 1280, seconds: 3840, hours: '1.0666666667'}
+    - {stage: power, units: 1000, evaluations_per_unit: 16, evaluations: 16000, seconds: 48000, hours: '13.3333333333'}
+    - {stage: total, units: 1480, evaluations_per_unit: 16, evaluations: 23680, seconds: 71040, hours: '19.7333333333'}
+    derivations:
+      certification: '400 x 16 = 6,400 evaluations; x 3 s = 19,200 s; / 3600 = 5.333333... h = 5 h 20 m 0 s'
+      calibration: '80 x 16 = 1,280 evaluations; x 3 s = 3,840 s; / 3600 = 1.066666... h = 1 h 4 m 0 s'
+      power: '1,000 x 16 = 16,000 evaluations; x 3 s = 48,000 s; / 3600 = 13.333333... h = 13 h 20 m 0 s'
+      total: 'evaluations 6,400 + 1,280 + 16,000 = 23,680; seconds 23,680 x 3 = 71,040; / 3600 = 19.733333... h = 19 h 44 m 0 s'
+  the_wrong_estimate:
+    note: 'the discipline this fixture pins: extrapolating to ONE design''s 100 campaigns (or to "100
+      campaigns" as if that were the whole exercise) understates the committed runtime by a factor that
+      depends only on the campaign counts.'
+    values:
+      units: 100
+      evaluations: 1600
+      seconds: 4800
+      hours: '1.3333333333'
+      understatement_factor: '14.8'
+    derivations:
+      units: '[G p.33] literally: "100 matched-budget certification campaigns" -- one design''s block'
+      evaluations: '100 x 16 = 1,600'
+      seconds: '1,600 x 3 = 4,800 s'
+      hours: '4,800 / 3600 = 1.333333... h = 1 h 20 m 0 s'
+      understatement_factor: '23,680 / 1,600 = 14.8 (equivalently 71,040 / 4,800 = 14.8); and 1,480 / 100 = 14.8, so the factor is (certification + calibration + power units) / 100 and does NOT depend on the per-campaign evaluation count'
+  ceiling_case:
+    note: 'the other end: if every campaign filled the [G p.35] ceiling instead of its realized budget.'
+    values:
+      evaluations: '400000'
+      seconds: '1200000'
+      hours: '333.3333333333'
+    derivations:
+      evaluations: '400 campaigns x 1,000 unique evaluations ([G p.35] unique_evaluations_max) = 400,000 (the plan section 9 figure)'
+      seconds: '400,000 x 3 = 1,200,000 s'
+      hours: '1,200,000 / 3600 = 333.333333... h = 333 h 20 m 0 s'
+    consequence: 'the ceiling is 400,000 / 23,680 = 16.891891... times the realized estimate, which is why PD41 caps Phase 1 at the REALIZED certified budget (16 here) instead of the ceiling'
+  rules:
+  - 'the estimate covers the full 4-design x 100-campaign certification, the 20-per-design calibration block and the 1,000 power runs: never 100 campaigns (plan section 9)'
+  - 'the per-campaign count used is the REALIZED unique-evaluation count of the certification runs, not the ceiling (PD41)'
+  - 'the estimate is published BESIDE the error/power estimates, in the same record ([G p.25])'
+  - 'the trial budget is increased only when throughput, storage and matched-budget null controls have all been demonstrated ([G p.32]); a faster host is not by itself a reason'
+  - 'the model cost is null with reason no_llm_in_0c, so the published cost in 0C is compute only'
+  derivations:
+    rule_1: 'plan section 9: "the [G p.33] Days 9-10 estimate must extrapolate to the 4-design x 100-campaign certification plus 20-per-design calibration plus the power cells, not to 100 campaigns"'
+    rule_2: 'PD41; specs/search_spec.yaml budget.certified_budget_rule'
+    rule_3: '[G p.25]; specs/search_spec.yaml budget.publish_runtime_and_cost_beside_estimates'
+    rule_4: '[G p.32] verbatim'
+    rule_5: 'plan C6 / ambiguity 9 (prompt_hash reason no_llm_in_0c)'
+
+gate_c_record_binding:
+  note: 'how this file fills reports/gate_c/record_schema.json runtime_and_cost.'
+  runtime_hours:
+    value: '19.7333333333'
+    derivation: 'the extrapolation total above; the schema declares the field as a JSON number and the fixture keeps a decimal string (the house rule: no YAML float anywhere in the fixture directories)'
+  cost_note:
+    value: 'the total covers the 400 certification campaigns + the 80 calibration campaigns + the 1,000 planted power runs; compute only, because the model cost is null with reason no_llm_in_0c'
+    derivation: '[G p.25] "Publish runtime and cost alongside error/power estimates"; plan section 9'
+
+open_readings:
+- id: C6-R6
+  reading: 'the committed estimate uses the REALIZED per-campaign unique-evaluation count of the
+    certification runs; while the certification runs happen the count is measured, so the published
+    estimate is refreshed after certification rather than preregistered.'
+  status: 'needs ratification (PD41 says the realized count is what Phase 1 is capped at; the guide does
+    not say whether the published runtime is the pre-run projection, the post-run measurement, or both)'
+- id: C6-R7
+  reading: 'the [G p.33] literal ("Estimate runtime for 100 matched-budget certification campaigns") and
+    the plan section 9 scope (the full 4-design x 100-campaign certification plus the 20-per-design
+    calibration plus the power cells) are BOTH published, each labelled with its source, so a reader sees
+    the 14.8x gap rather than one number that hides the other.'
+  status: 'the plan states the wider scope; recorded here so every published runtime line carries its scope'

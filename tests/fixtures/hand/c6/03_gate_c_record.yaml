@@ -1,0 +1,321 @@
+# C6 -- the Gate C record ([G p.34] C1/C2 rows; [G p.2, 25, 35, 36]). The record's shape is FIXED by
+# C0a (reports/gate_c/record_schema.json, reports/gate_c/README.md); this file pins the shape of a
+# worked record, every required field, the [G p.34] texts, the sign-off convention and two
+# schema-expressiveness findings. The exemplar's counts are DECLARED inputs derived from the other C6
+# files (the per-design bounds from 02, the power cells' rule from 01, the runtime extrapolation from
+# 04, the seed-manifest hash from 01) so a reader can follow every number to its source.
+schema_version: 1
+fixture: c6/03_gate_c_record
+purpose: 'a tiny worked Gate C record: every required field present, the [G p.34] decision-if-missing
+  texts verbatim, the limitation statement, the enduring rule, the campaigns that reached the primary
+  test, the exceptions rule and the unsigned sign-off rows'
+record_authority:
+  schema: reports/gate_c/record_schema.json
+  contract: reports/gate_c/README.md
+  files_written: [gate_c.json, manifest.json, gate_c.md, evidence/]
+  note: 'no record exists yet: C0a writes none (reports/gate_c/README.md), and the record is written
+    only after the certification runs exist. Everything below is marked as an exemplar.'
+guide_refs:
+- 'G p.34 gate ledger: the C1 row ("Forbidden operators and sealed-path access fail safely" / "Block all
+  real search.") and the C2 row ("Fresh-seed campaign bounds, planted-signal recovery" / "Repair or
+  retain a smaller certified budget.")'
+- 'G p.34 "Exceptions must be narrow": the five fields of an exception, "put that exception on the
+  report''s first-page summary as well as in the technical appendix", "An exception that affects a
+  finalist''s net return or tradability cannot be hidden in a footnote."'
+- 'G p.34 "Who signs what": the four reviewer roles and "should seek an independent review before
+  presenting strong performance claims"; "A solo developer can perform these reviews at different times
+  using fresh checklists"'
+- 'G p.25 Gate C''s content: "Gate C requires all structural traps to fail safely, accounting fixtures to
+  pass, acceptable campaign error bounds, useful measured power, and reproduction on fresh seeds."'
+- 'G p.21 the limitation (a sealed historical test controls project access but cannot establish that the
+  model had no prior knowledge); G p.36 the enduring project rule'
+- 'G p.3 the correction discharged by this record: "the fraction of all null trials passing is a
+  per-trial false-positive rate. It is not generally the false discovery rate. Under a complete-null
+  campaign, any discovery is false, so the probability of at least one promotion is the relevant
+  campaign error. Page 25 makes that measurable."'
+plan_refs:
+- 'docs/plan_phase0c.md section 6 C6 (the Gate C record bullet, in full), section 6.0 rows S19-S22,
+  S29, S30, S33'
+- 'docs/plan_phase0c.md section 1 rule 12 ("Exceptions are narrow and visible") and section 2 ("Agent
+  output is not a sign-off")'
+- 'docs/decision_log.md D134 (G13-4: the record stays awaiting_controller_signature with the greppable
+  CONTROLLER-SIGNOFF-REQUIRED marker and a null name/date)'
+- 'docs/traceability.md T168 (the [G p.3] row discharged by C6)'
+- 'docs/exceptions.md (the register continues at E6; no exception is opened at drafting)'
+
+record_status:
+  value: awaiting_controller_signature
+  convention: 'G13-4 (docs/decision_log.md D134): the builder fills the record and does NOT sign it; the
+    gate DECISION is a controller decision-log row made under the user AFK mandate (user review pending),
+    and the record''s four sign-off rows stay reserved for the controller''s explicit signature. "Agent
+    output is not a sign-off" (plan section 2, [G p.34]).'
+  marker: CONTROLLER-SIGNOFF-REQUIRED
+  derivation: 'D134 / G13-4; reports/gate_a/gate_a.json sign_offs[].signature_status is the precedent:
+    every row carries the marker with signer and date null.'
+
+# ----------------------------------------------------------------------------------------------------
+# The worked record. One key per required top-level property of reports/gate_c/record_schema.json.
+# ----------------------------------------------------------------------------------------------------
+record_exemplar:
+  exemplar: true
+  exemplar_note: 'DECLARED INPUTS, not measurements: the certification counts, the campaigns that reached
+    the primary test and the power recoveries are inputs chosen so the arithmetic is checkable; the
+    runtime hours are derived in 04_runtime_and_cost.yaml; the digests are either computed from the
+    small declared objects in the other C6 files or the labelled placeholder. A real record replaces
+    every one of them with the measured/derived value.'
+  schema_version: 1
+  record_type: gate_c
+  status: proceed_to_phase_1_at_certified_budget
+  spec:
+    path: specs/search_spec.yaml
+    status: FROZEN_v1
+    sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+    sha256_value_status: exemplar_placeholder_not_a_digest
+  code_commit: '0000000000000000000000000000000000000000'
+  code_commit_value_status: exemplar_placeholder_not_a_digest
+  seed_manifest_sha256: 35849e8d8cf5e950887838f55729ec8905796c60c3e6367a6ddf533eeadb570f
+  partition_lock:
+    discovery_end: '2023-12-31'
+    validation_start: '2024-01-01'
+    validation_end: '2025-03-31'
+    holdout_start: '2025-04-01'
+    holdout_end: '2026-09-30'
+    market_data_cutoff: 'C0B-MEASURED (the placeholder string below stands for the C0b-filled date)'
+    first_discovery_date: 'C0B-MEASURED (the placeholder string below stands for the C0b-filled date)'
+    coverage_evidence_digest: '0000000000000000000000000000000000000000000000000000000000000000'
+    coverage_evidence_digest_value_status: exemplar_placeholder_not_a_digest
+    derivation: 'PD30 / [G p.21]: the illustrative partition dates; market_data_cutoff and
+      first_discovery_date are the two C0B-MEASURED leaves (docs/search_protocol.md section (a)) and the
+      digest is the SHA-256 of PB1''s source-by-instrument matrix restricted to the partition evidence.'
+  gates:
+    c1:
+      required_evidence: 'Forbidden operators and sealed-path access fail safely'
+      decision_if_missing: 'Block all real search.'
+      verdict: pass
+      evidence: 'the C1 access-control suite (search queries, report generators, feature-cache builders,
+        plot/cache writers each fail closed; per-store region tests) and the C5 structural-trap suite
+        (the six mandatory [G p.24] traps, each one named test), which plan section 6 C5 makes the C1
+        gate acceptance; witnesses in tests/fixtures/hand/c1/ and tests/fixtures/hand/c5/04_traps.yaml'
+    c2:
+      required_evidence: 'Fresh-seed campaign bounds, planted-signal recovery'
+      decision_if_missing: 'Repair or retain a smaller certified budget.'
+      verdict: pass
+      evidence: 'the per-design bounds of certification below (no design above 0.05), the power cells at
+        1x MERNE (pass rule met), and the certification seed block, which 01_seeds_calibration_power.yaml
+        proves disjoint from the calibration block'
+  certification:
+    decided_per_design: true
+    pooled_reported_for_information_only: true
+    designs:
+    - {design: zero_edge, campaigns: 100, failures: 0, bound_upper_95: '0.0295130496070399', bound_method: exact_one_sided_95_clopper_pearson, passes: true}
+    - {design: broken_link, campaigns: 100, failures: 1, bound_upper_95: '0.0465598114535389', bound_method: exact_one_sided_95_clopper_pearson, passes: true}
+    - {design: cross_sectional, campaigns: 100, failures: 0, bound_upper_95: '0.0295130496070399', bound_method: exact_one_sided_95_clopper_pearson, passes: true}
+    - {design: funding, campaigns: 100, failures: 0, bound_upper_95: '0.0295130496070399', bound_method: exact_one_sided_95_clopper_pearson, passes: true}
+    pooled:
+      campaigns: 400
+      failures: 1
+      bound_upper_95: '0.0118043044539870'
+  campaigns_reaching_primary_test: 137
+  power:
+    runs_per_cell: 100
+    ci_method: clopper_pearson
+    pass_at_1x_merne: true
+    cells:
+    - {planted_multiple_of_merne: '0', horizon_days: 1, runs: 100, recovery: '0.00', ci_lower: '0.00', ci_upper: '0.0295130496070399', pass_rule_applies: false}
+    - {planted_multiple_of_merne: '0', horizon_days: 5, runs: 100, recovery: '0.01', ci_lower: '0.0005128014162623', ci_upper: '0.0465598114535389', pass_rule_applies: false}
+    - {planted_multiple_of_merne: '0.5', horizon_days: 1, runs: 100, recovery: '0.03', ci_lower: '0.0082258291076527', ci_upper: '0.0757107937498301', pass_rule_applies: false}
+    - {planted_multiple_of_merne: '0.5', horizon_days: 5, runs: 100, recovery: '0.41', ci_lower: '0.3269858501591507', ci_upper: '0.4971082083517166', pass_rule_applies: false}
+    - {planted_multiple_of_merne: '1', horizon_days: 1, runs: 100, recovery: '0.84', ci_lower: '0.7671841649934807', ci_upper: '0.8969888004843476', pass_rule_applies: true}
+    - {planted_multiple_of_merne: '1', horizon_days: 5, runs: 100, recovery: '0.93', ci_lower: '0.8725419844170297', ci_upper: '0.9666880843823680', pass_rule_applies: true}
+    - {planted_multiple_of_merne: '2', horizon_days: 1, runs: 100, recovery: '0.97', ci_lower: '0.9242892062501699', ci_upper: '0.9917741708923473', pass_rule_applies: false}
+    - {planted_multiple_of_merne: '2', horizon_days: 5, runs: 100, recovery: '0.99', ci_lower: '0.9534401885464611', ci_upper: '0.9994871985837377', pass_rule_applies: false}
+    - {planted_multiple_of_merne: '4', horizon_days: 1, runs: 100, recovery: '1.00', ci_lower: '0.9704869503929601', ci_upper: '1.00', pass_rule_applies: false}
+    - {planted_multiple_of_merne: '4', horizon_days: 5, runs: 100, recovery: '1.00', ci_lower: '0.9704869503929601', ci_upper: '1.00', pass_rule_applies: false}
+  accounting_fixtures_verdict: pass
+  structural_traps_verdict: pass
+  runtime_and_cost:
+    runtime_hours: '19.7333333333'
+    cost_note: 'derived in 04_runtime_and_cost.yaml from the declared slice measurement: the total covers the 400 certification campaigns + the 80 calibration campaigns + the 1,000 planted power runs, and the model cost is null with reason no_llm_in_0c'
+  certified_budget:
+    unique_evaluations_max: 16
+    hypothesis_family_count: 4
+    neighborhood_size: 6
+    phase_1_relation: real_search_budget_must_match_null
+  exceptions: []
+  sign_offs:
+  - {role: data_reviewer, name: null, name_reason: controller_signature_pending, date: null, signature_status: CONTROLLER-SIGNOFF-REQUIRED, checklist: 'snapshots and mappings: the crypto releases, the eligibility ledger and the partition coverage evidence'}
+  - {role: implementation_reviewer, name: null, name_reason: controller_signature_pending, date: null, signature_status: CONTROLLER-SIGNOFF-REQUIRED, checklist: 'deterministic fixtures: the hand oracles and the runner''s bit-identical regeneration'}
+  - {role: statistical_reviewer, name: null, name_reason: controller_signature_pending, date: null, signature_status: CONTROLLER-SIGNOFF-REQUIRED, checklist: 'split, null and inference code: C4''s split/null machinery and the C6 campaign bound and power rules'}
+  - {role: final_reviewer, name: null, name_reason: controller_signature_pending, date: null, signature_status: CONTROLLER-SIGNOFF-REQUIRED, checklist: 'holdout access and disposition: the sealed boundary, the one-use receipt and the 0C disposition (real holdout uses in 0C = 0)'}
+  limitations:
+    sealed_historical_test_statement: 'a sealed historical test controls project access but cannot establish that the model had no prior knowledge'
+    independent_review_claimed: false
+  s_item_evidence:
+    exemplar_note: 'SHAPE, NOT VERDICTS: 33 rows as reports/gate_c/record_schema.json requires
+      (minProperties 33, propertyNames ^S[0-9]{1,2}$). In a real record each status is set from the
+      evidence file under reports/gate_c/evidence/; the pointers below name where the row is satisfied.'
+    rows:
+      S1: {status: satisfied, pointer: 'C3 packet-completeness fixture'}
+      S2: {status: satisfied, pointer: 'C3 report-header test (sample length, autocorrelation, frequency)'}
+      S3: {status: satisfied, pointer: 'C3 IC fixture + overlap-flag test'}
+      S4: {status: satisfied, pointer: 'C4 bootstrap fixtures + seed/operation separation test'}
+      S5: {status: satisfied, pointer: 'C0 partition-lock test against the PB1 matrix'}
+      S6: {status: satisfied, pointer: 'C0 spec row + lock evidence'}
+      S7: {status: satisfied, pointer: 'C1 access-control suite (queries, report generators, caches)'}
+      S8: {status: satisfied, pointer: 'C1/C0 purge and embargo fixtures'}
+      S9: {status: satisfied, pointer: 'docs/charter_phase0c.md prospective-region statement + this record''s limitations block'}
+      S10: {status: satisfied, pointer: 'C6 runner config test (expanding training, >= 4 six-month blocks)'}
+      S11: {status: satisfied, pointer: 'C4 CPCV fixtures + arrangement-freeze test'}
+      S12: {status: satisfied, pointer: 'C4 PBO fixtures + matrix-completeness test'}
+      S13: {status: satisfied, pointer: 'C4 formula fixtures (c4/01_psr_dsr.yaml)'}
+      S14: {status: satisfied, pointer: 'C4 rejection suite (undefined cases raise)'}
+      S15: {status: satisfied, pointer: 'C1 counts + C4 DSR sensitivity report'}
+      S16: {status: satisfied, pointer: 'C4 primary-test fixtures + rule-freeze test'}
+      S17: {status: satisfied, pointer: 'C5 world-coherence suite'}
+      S18: {status: satisfied, pointer: 'C5 structural-trap suite = the C1 gate acceptance'}
+      S19: {status: satisfied, pointer: 'C6 campaign-report fixtures (I_b, candidate-level pass rates, FDR) - 00_campaign_record.yaml'}
+      S20: {status: satisfied, pointer: 'C6 seed-manifest and bound tests - 01_seeds_calibration_power.yaml, 02_bound_per_design.yaml'}
+      S21: {status: satisfied, pointer: 'C6 power fixtures - 01_seeds_calibration_power.yaml power_cells'}
+      S22: {status: satisfied, pointer: 'C6 gate-record content assertions (this file, assertions) + 04_runtime_and_cost.yaml'}
+      S23: {status: satisfied, pointer: 'C1 registry suite (six record groups, append-only transitions, counts)'}
+      S24: {status: satisfied, pointer: 'C2 DSL rejection suite'}
+      S25: {status: satisfied, pointer: 'C2/C3 prefix, extreme-injection and later-listed-asset suites'}
+      S26: {status: satisfied, pointer: 'C2 compiler fixtures + reference-library test'}
+      S27: {status: satisfied, pointer: 'C6 budget + feedback tests (20 x <=5 variants + neighborhood, <= 1000)'}
+      S28: {status: satisfied, pointer: 'C6 published runtime/cost estimate - 04_runtime_and_cost.yaml'}
+      S29: {status: satisfied, pointer: 'this record: both gate rows with the [G p.34] decision texts'}
+      S30: {status: satisfied, pointer: 'docs/charter_phase0c.md role table + this record''s sign-off rows'}
+      S31: {status: satisfied, pointer: 'C0 verbatim transcription test of the [G p.35] manifest values'}
+      S32: {status: satisfied, pointer: 'C0 protocol-completeness test (label horizons, purge/embargo, benchmark, cost stress, missing data, final decision function)'}
+      S33: {status: satisfied, pointer: 'C1/C6 enduring-rule content assertion (this record''s enduring_rule block)'}
+  determinism:
+    manifest_sha256: b5d8225400268eb9bdd226503f21f02c942f7306e2b4f6b132d8fcfdad40b70d
+    regeneration_hash: ecb73ea96c113e86859b1bfafb80a15815da553d5c8acd5a9214699bb0d599a1
+    bit_identical: true
+    content_assertions_passed: true
+  enduring_rule: 'every reported return must connect to a known data version, a permitted decision, an actual simulated holding and a recorded selection history'
+
+exemplar_derivations:
+  status: 'the decision follows the gates: both gate rows are pass and no design fails its own bound, so the [G p.2] "insufficient evidence is never converted into a positive result" rule does not bite; the enum value proceed_to_phase_1_at_certified_budget is the clean case and repair_and_recertify is the other'
+  seed_manifest_sha256: 'the canonical SHA-256 of the small declared manifest in 01_seeds_calibration_power.yaml(small_hand_built_manifest): 35849e8d8cf5e950887838f55729ec8905796c60c3e6367a6ddf533eeadb570f over 394 canonical bytes'
+  certification_designs: 'four designs (PD38), 100 campaigns each ([G p.35]): failures 0 + 1 + 0 + 0 = 1; campaigns 4 x 100 = 400'
+  certification_design_bounds: '02_bound_per_design.yaml per_design_reference_rows: 0/100 = 2.9513%, 1/100 = 4.6560%, 2/100 = 6.1619%; every design here is at 0 or 1 failures, so every design passes; the 1-failure design additionally triggers the on-failure diagnosis path ([G p.25]) even though it passes'
+  pooled: 'failures add to 1, campaigns add to 400; 02_bound_per_design.yaml extended_rows k=1, n=400 = 0.0118043044539870 = 1.1804%, reported for information only'
+  campaigns_reaching_primary_test: '41 (zero_edge) + 33 (broken_link) + 36 (cross_sectional) + 27 (funding) = 137; declared inputs; the field is published even when it is 0 (the C6-CAMP-0002 case in 00_campaign_record.yaml)'
+  power: 'runs_per_cell 100 and ci_method clopper_pearson from specs/search_spec.yaml power.*; each cell''s ci_lower is the exact Clopper-Pearson one-sided 95% lower bound for that k and ci_upper the upper bound; the two 1x MERNE cells satisfy the pass rule (0.84 >= 0.80 and 0.7671841649934807 >= 0.65; 0.93 >= 0.80 and 0.8725419844170297 >= 0.65), so pass_at_1x_merne is true; see 01_seeds_calibration_power.yaml power_cells.worked_ci_exemplar for the fully worked cell'
+  accounting_fixtures_verdict: '[G p.25] "accounting fixtures to pass"; the accounting world is the c3 replay (c5/00_worlds.yaml W-ACC)'
+  structural_traps_verdict: '[G p.25] "all structural traps to fail safely"; the six mandatory traps of tests/fixtures/hand/c5/04_traps.yaml'
+  runtime_hours: '04_runtime_and_cost.yaml runtime_extrapolation: 23,680 evaluations x 3 seconds = 71,040 seconds = 19.733333... hours; the record field is a JSON number, the fixture keeps the decimal string (no YAML float anywhere in this directory)'
+  certified_budget: 'PD41: the certified budget is the pilot budget with the REALIZED per-campaign counts: unique_evaluations_max 16 (C6-CAMP-0001, 00_campaign_record.yaml budget.unique_evaluations_used), hypothesis_family_count 4, neighborhood_size 6 (the distinct neighborhood evaluations); phase_1_relation is the [G p.35] const real_search_budget_must_match_null; 16 is within the schema bounds 1..1000'
+  exceptions: 'the [G p.34] narrow form has five content fields; the array is EMPTY in this exemplar because the register carries no 0C exception at drafting (docs/exceptions.md), and the record still carries the block and the page-one rule. The worked shape of one row is below.'
+  sign_offs: 'four roles ([G p.34]); every row is unsigned per G13-4 (marker + null signer/date), and the record states that no independent review is claimed (limitations.independent_review_claimed = false)'
+  s_item_evidence: '33 rows; equals the number of section 6.0 rows S1..S33; the oracle asserts the row set is exactly S1..S33'
+  determinism: 'manifest_sha256 = the canonical SHA-256 of the small declared dependency manifest (this file, dependency_manifest_exemplar); regeneration_hash = the canonical SHA-256 of the small declared record body (this file, record_body_exemplar); a real record hashes its full manifest.json and its regenerated gate_c.json. Bit-identity alone is not the acceptance: content_assertions_passed is const true'
+  enduring_rule: '[G p.36] verbatim, and the same string reports/gate_c/record_schema.json constrains'
+
+dependency_manifest_exemplar:
+  note: 'the stand-in the determinism.manifest_sha256 above hashes (canonical JSON: sorted keys,
+    separators (",", ":"), ensure_ascii false). A real manifest resolves every dependency: spec hash,
+    code commit, snapshot/release ids, uv.lock hash, calendar version, schema mappings ([G p.26]).'
+  manifest:
+    calendar_version: cal-0c-1
+    release_ids: [REL-C6-0001]
+    schema_map_version: map-0c-1
+    snapshot_ids: [SNAP-C6-0001]
+    uv_lock_sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+  canonical_json: '{"calendar_version":"cal-0c-1","release_ids":["REL-C6-0001"],"schema_map_version":"map-0c-1","snapshot_ids":["SNAP-C6-0001"],"uv_lock_sha256":"0000000000000000000000000000000000000000000000000000000000000000"}'
+  canonical_bytes: 209
+  manifest_sha256: b5d8225400268eb9bdd226503f21f02c942f7306e2b4f6b132d8fcfdad40b70d
+  derivations:
+    canonical_bytes: 'the UTF-8 length of canonical_json; the oracle asserts the equality'
+    manifest_sha256: 'sha256 over the 209 canonical bytes; the oracle rebuilds the mapping from manifest: and re-hashes'
+
+record_body_exemplar:
+  note: 'the stand-in the determinism.regeneration_hash above hashes: a real record hashes the canonical
+    JSON of its regenerated gate_c.json (the whole record, the determinism block included).'
+  body:
+    record_type: gate_c
+    schema_version: 1
+    status: proceed_to_phase_1_at_certified_budget
+  canonical_json: '{"record_type":"gate_c","schema_version":1,"status":"proceed_to_phase_1_at_certified_budget"}'
+  canonical_bytes: 93
+  regeneration_hash: ecb73ea96c113e86859b1bfafb80a15815da553d5c8acd5a9214699bb0d599a1
+  derivations:
+    canonical_bytes: 'the UTF-8 length of canonical_json; the oracle asserts the equality'
+    regeneration_hash: 'sha256 over the 93 canonical bytes; in a real record the same procedure is
+      applied to the regenerated record bytes, and bit_identical is true only if two runs agree'
+
+exceptions_rule:
+  fields: [id, missing_evidence, claim_prevented, work_still_permitted, fallback, closure_condition, on_page_one]
+  required_form: 'five content fields per [G p.34]: missing evidence, the claim it prevents, the work
+    still permitted, the chosen fallback, the condition for closure -- plus the record flag on_page_one
+    (const true in reports/gate_c/record_schema.json).'
+  required_form_derivation: '[G p.34] "For each exception write the missing evidence, the claim it
+    prevents, the work still permitted, the chosen fallback and the condition for closure." The id and
+    the on_page_one flag are the record schema''s own two additions.'
+  page_one: 'every open exception appears on the first-page summary of gate_c.md AND in the technical
+    appendix ([G p.34]; plan section 1 rule 12).'
+  footnote_prohibition: '[G p.34] "An exception that affects a finalist''s net return or tradability
+    cannot be hidden in a footnote."'
+  empty_case: 'open_exceptions_count = 0 in this exemplar (docs/exceptions.md: no 0C exception is opened
+    at drafting); the record still carries the block and the page-one statement, so the rule is
+    dischargeable when the first exception is opened at the register''s next free row E6.'
+  worked_shape_example:
+    illustrative_only: true
+    illustrative_note: 'the SHAPE of one narrow-form row ([G p.34]), not a register entry: opening E6 is
+      the controller''s call, and this fixture neither asserts nor pre-empts it.'
+    row: {id: E6, missing_evidence: 'a claim about X rests on evidence Y that does not exist', claim_prevented: 'the claim that X is verified', work_still_permitted: 'everything that does not depend on Y', fallback: 'the declared fallback used in place of Y', closure_condition: 'Y exists and the fixture or test that consumes it passes', on_page_one: true}
+  count_in_exemplar: 0
+
+content_assertions:
+  note: 'the plan C6 acceptance: "a bit-identical regeneration alone must NOT satisfy this acceptance".
+    These are the assertions the record must pass IN ADDITION to bit-identity (the PB6 pattern).'
+  rows:
+  - {id: A1, assertion: 'both gate rows present with the [G p.34] required_evidence and decision_if_missing strings verbatim', discharged_by: 'record_exemplar.gates'}
+  - {id: A2, assertion: 'the computed bound sits beside the campaign counts and the decision is PER DESIGN; pooling is present and flagged informational', discharged_by: 'record_exemplar.certification + 02_bound_per_design.yaml'}
+  - {id: A3, assertion: 'the number of campaigns that actually reached the primary test is present, even when 0', discharged_by: 'record_exemplar.campaigns_reaching_primary_test; the 0 case is C6-CAMP-0002 in 00_campaign_record.yaml'}
+  - {id: A4, assertion: 'the power cells and the 1x MERNE pass rule are present with their CI method', discharged_by: 'record_exemplar.power + 01_seeds_calibration_power.yaml'}
+  - {id: A5, assertion: 'the accounting-fixtures verdict and the structural-trap verdict are present', discharged_by: 'record_exemplar.accounting_fixtures_verdict, .structural_traps_verdict'}
+  - {id: A6, assertion: 'the certified budget and its Phase-1 relation are stated', discharged_by: 'record_exemplar.certified_budget'}
+  - {id: A7, assertion: 'every open exception is in the narrow form, on page one AND in the appendix', discharged_by: 'exceptions_rule'}
+  - {id: A8, assertion: 'the four sign-off roles are present and unsigned (marker + null signer/date)', discharged_by: 'record_exemplar.sign_offs'}
+  - {id: A9, assertion: 'the [G p.21] limitation and the [G p.36] enduring rule are verbatim', discharged_by: 'record_exemplar.limitations, .enduring_rule'}
+  - {id: A10, assertion: 'the per-S-item evidence mapping has exactly S1..S33', discharged_by: 'record_exemplar.s_item_evidence'}
+  - {id: A11, assertion: 'the runtime and cost lines are published beside the error/power estimates', discharged_by: 'record_exemplar.runtime_and_cost + 04_runtime_and_cost.yaml'}
+  - {id: A12, assertion: 'the [G p.3] correction is discharged: the campaign error is the probability of at least one promotion under a complete null, not a per-trial false-positive rate', discharged_by: 'g3_correction_discharge'}
+
+g3_correction_discharge:
+  quote: '[G p.3]: "the fraction of all null trials passing is a per-trial false-positive rate. It is
+    not generally the false discovery rate. Under a complete-null campaign, any discovery is false, so
+    the probability of at least one promotion is the relevant campaign error. Page 25 makes that
+    measurable."'
+  discharge:
+  - 'the measured quantity is the campaign-level event I_b = 1[R_b > 0] over 100 independent campaigns per design ([G p.25]), whose bound is computed (2.9513% at 0 failures)'
+  - 'candidate-level pass rates are published at every gate with their own denominator and are NOT the campaign error ([G p.25]; 00_campaign_record.yaml campaigns[].candidate_level_pass_rates)'
+  - 'the mixed-world false discovery proportion V/max(R,1) is defined only where truth is known, and power is recorded separately with the eligible-planted-signal denominator'
+  register_row: 'docs/traceability.md T168 / row C3 ("Discharged in Phase 0C: ... the campaign error event I_b and the per-design one-sided 95% binomial bound ... candidate-level pass rates are kept separate, and the mixed-world FDR is reported as V/max(R,1) with known truth")'
+  derivation: 'the three bullets are exactly the three constructions the [G p.3] correction separates; the record carries the correction so that no reader can collapse them back into one number'
+
+schema_findings:
+  note: 'two expressiveness findings in reports/gate_c/record_schema.json (fixed by C0a). Neither blocks
+    a real record, because both fields have a value by the time the record is written; both are recorded
+    so the shape is not silently misread.'
+  findings:
+  - id: C6-A5
+    field: sign_offs
+    finding: 'the schema requires name (string, minLength 1) and date (YYYY-MM-DD), while the G13-4
+      convention (docs/decision_log.md D134; reports/gate_a/record_schema.json) requires the greppable
+      CONTROLLER-SIGNOFF-REQUIRED marker with a NULL signer and date.'
+    consequence: 'a real record cannot satisfy both literals; this fixture carries the marker form
+      (name/date null + signature_status) and reports the conflict rather than picking a side.'
+    resolution_needed: 'controller: either the C0a schema gains the G13-4 three-field form, or the Gate C
+      record departs from the Gate A precedent. Not decided here.'
+  - id: C6-A6
+    field: partition_lock.market_data_cutoff, partition_lock.first_discovery_date, partition_lock.coverage_evidence_digest
+    finding: 'the schema requires plain strings (the digest also a 64-hex pattern), so the C0B-MEASURED
+      unresolved state of C0a cannot be expressed in the record -- unlike the hand fixtures, where the
+      same leaves are null with reason C0B_MEASURED_not_available.'
+    consequence: 'no real conflict: the record is written after C0b fills the partition lock, so the
+      fields always have values. The fixture marks its exemplar values as placeholders instead of
+      inventing a date or a digest.'
+    resolution_needed: 'none required; recorded for completeness'
