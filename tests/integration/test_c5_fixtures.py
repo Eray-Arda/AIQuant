@@ -94,6 +94,14 @@ def frac(text: str) -> Fraction:
     return Fraction(text)
 
 
+def instant_cells(text: str) -> list[str]:
+    """A fixture bracket-list cell (``'[2026-07-03T00:00:00.000Z]'``) as its instant strings."""
+    body = text.strip()
+    assert body.startswith("[")
+    assert body.endswith("]")
+    return [cell.strip() for cell in body[1:-1].split(",") if cell.strip()]
+
+
 def published_decimal(cell: Any) -> Decimal:
     """The published decimal of an irrational cell (a mapping or a plain number string)."""
     if isinstance(cell, Mapping):
@@ -407,12 +415,10 @@ def test_zero_edge_coherence_gates_and_witnesses() -> None:
     assert shuffle_verdict.g2_factor_path
     assert not shuffle_verdict.g3_clustering
     assert shuffle_verdict.g4_risk_structure
-    # The fixture's four gate rows (G1 pass, G2 pass, G3 fail, G4 pass) say three gates passed;
-    # its `gates_passed: "2"` cell contradicts its own rows and its derivation ("caught ONLY by
-    # G3"). The code computes the count from the gates, so the test asserts 3 and records that the
-    # published count is "2" -- reported, never silently absorbed (design section 11).
-    assert shuffle_verdict.gates_passed == 3
-    assert shuffle_fixture["gates_passed"] == "2"
+    # The fixture's four gate rows (G1 pass, G2 pass, G3 fail, G4 pass) say three gates passed, and
+    # the published count is now derived from those rows (fixture SCHEMA section 10 item 2), so the
+    # code's computed count and the published cell agree (design section 11 item 4, closed).
+    assert shuffle_verdict.gates_passed == int(shuffle_fixture["gates_passed"]) == 3
     assert [str(value) for value in shuffle_verdict.ar1_by_instrument] == [
         str(frac(cell)) for cell in shuffle_fixture["ar1_squared"]
     ]
@@ -474,13 +480,12 @@ def test_zero_edge_moment_fit_report_reproduces_the_fixture() -> None:
         assert row.measured_null_reason == fixture_row["measured_null_reason"]
         fitted = fixture_row.get("fitted_milli", fixture_row.get("fitted"))
         if moment == "liquidity_dispersion":
-            # The fixture's fitted cell [19200000, 24000000, 12000000] contradicts its own
-            # derivation and the ze_universe_member.csv ledger it cites (the ledger publishes
-            # 21,600,000 / 18,000,000 / 14,400,000). The world derives the row from the ledger
-            # (one source of truth); the test asserts the derived values and records the mismatch
-            # (design section 11).
+            # The corrected fixture (SCHEMA section 10 item 3) publishes the cited
+            # ze_universe_member.csv ledger's eligible set in lagged-rank order; the world derives
+            # the row from the same ledger (one source of truth, PD45), so the cells are equal
+            # (design section 11 item 5, closed).
             assert row.fitted == "[21600000, 18000000, 14400000]"
-            assert str(fitted) != row.fitted
+            assert str(fitted) == row.fitted
             continue
         if isinstance(fitted, Mapping):
             assert row.fitted == fitted["decimal"]
@@ -744,6 +749,18 @@ def test_traps_fixture_expectations() -> None:
         == published_t2["first_decision_seeing_the_delayed_forecast"]
     )
     assert t2.exclusion_reason == published_t2["exclusion_reason"]
+    # The corrected fixture (SCHEMA section 10 item 4) declares both sets: the changed decisions are
+    # the trap's own, and the earlier decisions -- the declared universe strictly before the first
+    # change -- are the witnesses whose rows never move (design section 11 item 6, closed).
+    assert [f"{decision}T00:00:00.000Z" for decision in t2.changed_decisions] == instant_cells(
+        published_t2["changed_decisions"]
+    )
+    declared_universe = [published_t2[f"decision_d0{day}"][:10] for day in (3, 4, 5, 6)]
+    assert [
+        f"{decision}T00:00:00.000Z"
+        for decision in declared_universe
+        if decision < t2.changed_decisions[0]
+    ] == instant_cells(published_t2["earlier_decisions_unchanged"])
 
     limits = load_limits(SPEC)
     rows = {row["trap"]: row for row in list_values(document, "T3_reject_traps", "rows")}
