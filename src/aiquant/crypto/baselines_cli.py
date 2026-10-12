@@ -59,6 +59,7 @@ from typing import Any
 import yaml
 
 from aiquant.crypto.baselines import daily as daily_module
+from aiquant.crypto.baselines.exact import exact_text
 from aiquant.crypto.baselines.panels import (
     REASON_CODES,
     BaselineInputs,
@@ -1176,8 +1177,14 @@ def print_freeze(
 
 
 def _jsonable(value: Any) -> Any:
+    """Convert fractions for ``json.dumps`` (the digest form above the limit, never a float).
+
+    The freeze/manifest payloads are built from the report's own values, so their exact fractions
+    take the same class-7 route as the report's
+    (:func:`~aiquant.crypto.baselines.exact.exact_text`).
+    """
     if isinstance(value, Fraction):
-        return str(value)
+        return exact_text(value)
     if isinstance(value, Mapping):
         return {str(key): _jsonable(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
@@ -1882,8 +1889,12 @@ def _write_detail(run: FixtureRun, detail_dir: Path | str) -> tuple[str, int]:
                             "baseline": name,
                             "day": record.isoformat(),
                             "instrument_id": instrument_id,
-                            "contribution": None if value is None else str(value),
-                            "signed_exposure": None if exposure is None else str(exposure),
+                            # the full-span detail carries compounded-equity terms with hundreds of
+                            # thousands of digits: the exact text under the established limit, the
+                            # documented digest above it (the class-7 rule), never ``str`` on a
+                            # huge ``Fraction``
+                            "contribution": None if value is None else exact_text(value),
+                            "signed_exposure": None if exposure is None else exact_text(exposure),
                             "eligible_count": source.eligible_counts.get(record),
                         },
                         sort_keys=True,

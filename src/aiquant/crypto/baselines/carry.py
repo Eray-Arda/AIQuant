@@ -25,6 +25,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from fractions import Fraction
 from types import MappingProxyType
 
+from aiquant.crypto.baselines.exact import ExactText, exact_text
 from aiquant.crypto.baselines.panels import (
     SETTLEMENT_HOLE_REASON,
     BaselineInputs,
@@ -97,8 +98,8 @@ class CarryCondition:
                 "window_start_utc": self.window_start_utc.isoformat(),
                 "window_hours": self.window_hours,
                 "settlement_count": self.settlement_count,
-                "rate_sum": str(self.rate_sum),
-                "mark_weighted_sum": str(self.mark_weighted_sum),
+                "rate_sum": exact_text(self.rate_sum),
+                "mark_weighted_sum": exact_text(self.mark_weighted_sum),
                 "condition_met": self.condition_met,
                 "boundary_rule": (
                     "settlements with calc_time in [t - window, t) count; one exactly at t does "
@@ -248,25 +249,25 @@ class CarryOpen:
                 "spot_instrument_id": self.spot_instrument_id,
                 "decision_day": self.decision_day.isoformat(),
                 "fill_instant_utc": self.fill_instant_utc.isoformat(),
-                "matched_quantity": str(self.matched_quantity),
-                "spot_fill_price_usd": str(self.spot_fill_price_usd),
-                "perp_fill_price_usd": str(self.perp_fill_price_usd),
-                "spot_notional_usd": str(self.spot_notional_usd),
-                "perp_notional_usd": str(self.perp_notional_usd),
-                "collateral_reserved_usd": str(self.collateral_reserved_usd),
-                "committed_capital_deployed_usd": str(self.committed_capital_deployed_usd),
-                "committed_capital_pd16_usd": str(self.committed_capital_pd16_usd),
-                "cash_left_usd": str(self.cash_left_usd),
-                "entry_costs_usd": str(self.entry_costs_usd),
+                "matched_quantity": exact_text(self.matched_quantity),
+                "spot_fill_price_usd": exact_text(self.spot_fill_price_usd),
+                "perp_fill_price_usd": exact_text(self.perp_fill_price_usd),
+                "spot_notional_usd": exact_text(self.spot_notional_usd),
+                "perp_notional_usd": exact_text(self.perp_notional_usd),
+                "collateral_reserved_usd": exact_text(self.collateral_reserved_usd),
+                "committed_capital_deployed_usd": exact_text(self.committed_capital_deployed_usd),
+                "committed_capital_pd16_usd": exact_text(self.committed_capital_pd16_usd),
+                "cash_left_usd": exact_text(self.cash_left_usd),
+                "entry_costs_usd": exact_text(self.entry_costs_usd),
                 "participation_median_hourly_quote_volume": (
                     None
                     if self.participation_median_hourly_quote_volume is None
-                    else str(self.participation_median_hourly_quote_volume)
+                    else exact_text(self.participation_median_hourly_quote_volume)
                 ),
                 "participation_cap_notional_usd": (
                     None
                     if self.participation_cap_notional_usd is None
-                    else str(self.participation_cap_notional_usd)
+                    else exact_text(self.participation_cap_notional_usd)
                 ),
                 "capped": self.capped,
                 "denominator_label": CARRY_DENOMINATOR_LABEL,
@@ -303,20 +304,20 @@ class CarryPayment:
         return MappingProxyType(
             {
                 "instant_utc": self.instant_utc.isoformat(),
-                "rate": str(self.rate_decimal),
+                "rate": exact_text(self.rate_decimal),
                 "settlement_mark_d98_usd": (
                     None
                     if self.settlement_mark_d98_usd is None
-                    else str(self.settlement_mark_d98_usd)
+                    else exact_text(self.settlement_mark_d98_usd)
                 ),
                 "settlement_mark_d86_usd": (
                     None
                     if self.settlement_mark_d86_usd is None
-                    else str(self.settlement_mark_d86_usd)
+                    else exact_text(self.settlement_mark_d86_usd)
                 ),
-                "charged_d98_usd": str(self.charged_d98_usd),
-                "charged_d86_usd": str(self.charged_d86_usd),
-                "mark_difference_usd": str(self.mark_difference_usd),
+                "charged_d98_usd": exact_text(self.charged_d98_usd),
+                "charged_d86_usd": exact_text(self.charged_d86_usd),
+                "mark_difference_usd": exact_text(self.mark_difference_usd),
                 "missing_reason": self.missing_reason,
             }
         )
@@ -354,18 +355,18 @@ class CarryClose:
             {
                 "instrument_id": self.instrument_id,
                 "exit_instant_utc": self.exit_instant_utc.isoformat(),
-                "exit_spot_price_usd": str(self.exit_spot_price_usd),
-                "exit_perp_price_usd": str(self.exit_perp_price_usd),
-                "spot_exit_notional_usd": str(self.spot_exit_notional_usd),
-                "perp_exit_notional_usd": str(self.perp_exit_notional_usd),
-                "exit_costs_usd": str(self.exit_costs_usd),
-                "closed_quantity": str(self.closed_quantity),
-                "residual_quantity": str(self.residual_quantity),
+                "exit_spot_price_usd": exact_text(self.exit_spot_price_usd),
+                "exit_perp_price_usd": exact_text(self.exit_perp_price_usd),
+                "spot_exit_notional_usd": exact_text(self.spot_exit_notional_usd),
+                "perp_exit_notional_usd": exact_text(self.perp_exit_notional_usd),
+                "exit_costs_usd": exact_text(self.exit_costs_usd),
+                "closed_quantity": exact_text(self.closed_quantity),
+                "residual_quantity": exact_text(self.residual_quantity),
                 "capped": self.capped,
                 "participation_cap_notional_usd": (
                     None
                     if self.participation_cap_notional_usd is None
-                    else str(self.participation_cap_notional_usd)
+                    else exact_text(self.participation_cap_notional_usd)
                 ),
             }
         )
@@ -397,14 +398,14 @@ class CarryLedgerFlows:
         """A JSON-safe record of the flows with the denominator explicitly named."""
         return MappingProxyType(
             {
-                "spot_leg_price_pnl_usd": str(self.spot_leg_price_pnl_usd),
-                "perp_leg_price_pnl_usd": str(self.perp_leg_price_pnl_usd),
-                "basis_change_usd": str(self.basis_change_usd),
-                "funding_usd": str(self.funding_usd),
-                "costs_usd": str(self.costs_usd),
-                "net_to_equity_usd": str(self.net_to_equity_usd),
-                "committed_capital_usd": str(self.committed_capital_usd),
-                "return_on_committed_capital": str(self.return_on_committed_capital),
+                "spot_leg_price_pnl_usd": exact_text(self.spot_leg_price_pnl_usd),
+                "perp_leg_price_pnl_usd": exact_text(self.perp_leg_price_pnl_usd),
+                "basis_change_usd": exact_text(self.basis_change_usd),
+                "funding_usd": exact_text(self.funding_usd),
+                "costs_usd": exact_text(self.costs_usd),
+                "net_to_equity_usd": exact_text(self.net_to_equity_usd),
+                "committed_capital_usd": exact_text(self.committed_capital_usd),
+                "return_on_committed_capital": exact_text(self.return_on_committed_capital),
                 "denominator_label": CARRY_DENOMINATOR_LABEL,
                 "research_framing": RESEARCH_FRAMING,
             }
@@ -700,9 +701,9 @@ def carry_ledger_flows(
     )
 
 
-def funding_sum_text(payments: Sequence[CarryPayment]) -> str:
+def funding_sum_text(payments: Sequence[CarryPayment]) -> ExactText:
     """The held window's total charge as text (positive = paid away; a record, not a decision)."""
-    return str(sum((payment.charged_d98_usd for payment in payments), Fraction(0)))
+    return exact_text(sum((payment.charged_d98_usd for payment in payments), Fraction(0)))
 
 
 def _floor_to_lot(quantity: Fraction, lot_step: Fraction) -> Fraction:

@@ -24,6 +24,7 @@ from itertools import pairwise
 from types import MappingProxyType
 
 from aiquant.crypto.baselines import trend as trend_module
+from aiquant.crypto.baselines.exact import exact_text, exact_text_list, exact_text_map
 from aiquant.crypto.baselines.panels import (
     BaselineInputs,
     return_window,
@@ -70,8 +71,8 @@ class XsmomRank:
             {
                 "rank": self.rank,
                 "instrument_id": self.instrument_id,
-                "cumulative_30d": str(self.cumulative_30d),
-                "arithmetic_30d": str(self.arithmetic_30d),
+                "cumulative_30d": exact_text(self.cumulative_30d),
+                "arithmetic_30d": exact_text(self.arithmetic_30d),
             }
         )
 
@@ -134,11 +135,9 @@ class XsmomLegs:
                 "bottom_leg": list(self.bottom),
                 "available": self.available,
                 "suspension_reason": self.suspension_reason,
-                "target_weights": {
-                    name: str(value) for name, value in sorted(self.target_weights.items())
-                },
-                "gross_weight": str(self.gross_weight),
-                "net_weight": str(self.net_weight),
+                "target_weights": exact_text_map(self.target_weights),
+                "gross_weight": exact_text(self.gross_weight),
+                "net_weight": exact_text(self.net_weight),
             }
         )
 
@@ -289,23 +288,19 @@ class XsmomAccountDay:
                 "day": self.day_utc.isoformat(),
                 "suspended": self.suspended,
                 "suspension_reason": self.suspension_reason,
-                "pretrade_weights": {
-                    name: str(value) for name, value in sorted(self.pretrade_weights.items())
-                },
-                "target_weights": {
-                    name: str(value) for name, value in sorted(self.target_weights.items())
-                },
-                "turnover": str(self.turnover),
-                "growth_factor": str(self.growth_factor),
-                "gross_pnl_usd": str(self.gross_pnl_usd),
-                "funding_usd": str(self.funding_usd),
-                "trading_costs_usd": str(self.trading_costs_usd),
-                "daily_net_account_return": str(self.net_return),
-                "no_cost_daily_net_return": str(self.no_cost_return),
-                "gross_exposure_usd": str(self.gross_exposure_usd),
-                "net_exposure_usd": str(self.net_exposure_usd),
-                "equity_start_usd": str(self.equity_start_usd),
-                "equity_end_usd": str(self.equity_end_usd),
+                "pretrade_weights": exact_text_map(self.pretrade_weights),
+                "target_weights": exact_text_map(self.target_weights),
+                "turnover": exact_text(self.turnover),
+                "growth_factor": exact_text(self.growth_factor),
+                "gross_pnl_usd": exact_text(self.gross_pnl_usd),
+                "funding_usd": exact_text(self.funding_usd),
+                "trading_costs_usd": exact_text(self.trading_costs_usd),
+                "daily_net_account_return": exact_text(self.net_return),
+                "no_cost_daily_net_return": exact_text(self.no_cost_return),
+                "gross_exposure_usd": exact_text(self.gross_exposure_usd),
+                "net_exposure_usd": exact_text(self.net_exposure_usd),
+                "equity_start_usd": exact_text(self.equity_start_usd),
+                "equity_end_usd": exact_text(self.equity_end_usd),
             }
         )
 
@@ -328,14 +323,14 @@ class XsmomAccount:
         return MappingProxyType(
             {
                 "days": [dict(day.as_mapping()) for day in self.days],
-                "starting_equity_usd": str(self.starting_equity_usd),
-                "denominator_usd": str(self.denominator_usd),
+                "starting_equity_usd": exact_text(self.starting_equity_usd),
+                "denominator_usd": exact_text(self.denominator_usd),
                 "denominator_label": self.denominator_label,
                 "cost_scenarios": {
-                    name: [str(value) for value in values]
+                    name: exact_text_list(values)
                     for name, values in sorted(self.cost_scenarios.items())
                 },
-                "no_cost_daily_returns": [str(value) for value in self.no_cost_returns],
+                "no_cost_daily_returns": exact_text_list(self.no_cost_returns),
                 "precision": self.precision_text,
                 "label": self.label,
             }
