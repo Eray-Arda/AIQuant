@@ -32,6 +32,7 @@ oracles:
 	cd tests/fixtures/hand/c1 && sha256sum -c --quiet MANIFEST.sha256
 	cd tests/fixtures/hand/c3 && sha256sum -c --quiet MANIFEST.sha256
 	cd tests/fixtures/hand/c4 && sha256sum -c --quiet MANIFEST.sha256
+	cd tests/fixtures/hand/c5 && sha256sum -c --quiet MANIFEST.sha256
 	uv run python tests/fixtures/hand/wp3/verify_derivations.py
 	cd tests/fixtures/hand/wp3_u23 && sha256sum -c --quiet MANIFEST.sha256
 	uv run python tests/fixtures/hand/wp3_u23/verify_oracle.py
@@ -52,6 +53,7 @@ oracles:
 	uv run python tests/fixtures/hand/c1/verify_oracle.py
 	uv run python tests/fixtures/hand/c3/verify_oracle.py
 	uv run python tests/fixtures/hand/c4/verify_oracle.py
+	uv run python tests/fixtures/hand/c5/verify_oracle.py
 
 test:
 	uv run pytest -q
@@ -234,10 +236,21 @@ gate-b:
 search-spec:
 	uv run python -m aiquant.search.spec_cli --spec specs/search_spec.yaml
 
-# The three 0C targets below are deliberate stubs (the acquire/gate-a pattern): they print what
-# will implement them, exit 2 and never fake success. Each becomes real in its work package.
+# The 0C targets below: `nulls` became real in C5 (its recipe documents the command); `calibrate`
+# and `gate-c` remain deliberate stubs (the acquire/gate-a pattern): they print what will implement
+# them, exit 2 and never fake success. Each becomes real in its work package.
+# C5 (real from this WP): generate the eight null worlds of [G p.24] plus the funding/friction
+# cases, print every world's manifest and tables hash, the zero-edge coherence gates and the
+# exhaustive single-row shuffle enumeration (26,880 arrangements, 0 undetected alternatives), the
+# PD45 moment-fit report (measured null + reason until C0b), the seven structural-trap outcomes
+# ([G p.24]: future-row, delayed-forecast, negative shift, centered window, full-sample scaler,
+# holdout path read, the execution-delay sensitivity) and the S28 runtime counts. It reads only the
+# frozen documents (specs/search_spec.yaml) and the c3 fixture directory the accounting replay
+# consumes; it writes nothing. Run it twice: every printed digest must not change (determinism).
+# NULLS_ARGS="--plant-shift <fraction>" sets the illustrative W-PE plant scale of the smoke run
+# (the project value is C0b's measured MERNE, PD46).
 nulls:
-	@echo "not implemented yet: C5 (null world generation and the structural-trap suite)"; exit 2
+	uv run python -m aiquant.nulls.cli $(NULLS_ARGS)
 
 calibrate:
 	@echo "not implemented yet: C6 (campaign runner; CALIBRATE_ARGS=--phase calibration|certification|power)"; exit 2
