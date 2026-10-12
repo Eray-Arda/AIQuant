@@ -1,0 +1,17 @@
+universe_id,decision_time,instrument_id,eligible,lagged_rank,lagged_median_daily_quote_volume,exclusion_reasons,supporting_information_cutoff
+starter_universe,2026-06-06T00:00:00.000Z,binance_usdm:AAAUSDT,true,1,21600000,,2026-06-05T23:59:59.999Z
+starter_universe,2026-06-06T00:00:00.000Z,binance_usdm:BBBUSDT,true,2,18000000,,2026-06-05T23:59:59.999Z
+starter_universe,2026-06-06T00:00:00.000Z,binance_usdm:CCCUSDT,true,3,14400000,,2026-06-05T23:59:59.999Z
+starter_universe,2026-06-06T00:00:00.000Z,binance_usdm:DDDUSDT,false,4,7200000,below_median_daily_quote_volume,2026-06-05T23:59:59.999Z
+starter_universe,2026-06-07T00:00:00.000Z,binance_usdm:AAAUSDT,true,1,21600000,,2026-06-06T23:59:59.999Z
+starter_universe,2026-06-07T00:00:00.000Z,binance_usdm:BBBUSDT,true,2,18000000,,2026-06-06T23:59:59.999Z
+starter_universe,2026-06-07T00:00:00.000Z,binance_usdm:CCCUSDT,true,3,14400000,,2026-06-06T23:59:59.999Z
+starter_universe,2026-06-07T00:00:00.000Z,binance_usdm:DDDUSDT,false,4,7200000,below_median_daily_quote_volume,2026-06-06T23:59:59.999Z
+starter_universe,2026-06-08T00:00:00.000Z,binance_usdm:AAAUSDT,true,1,21600000,,2026-06-07T23:59:59.999Z
+starter_universe,2026-06-08T00:00:00.000Z,binance_usdm:BBBUSDT,true,2,18000000,,2026-06-07T23:59:59.999Z
+starter_universe,2026-06-08T00:00:00.000Z,binance_usdm:CCCUSDT,true,3,14400000,,2026-06-07T23:59:59.999Z
+starter_universe,2026-06-08T00:00:00.000Z,binance_usdm:DDDUSDT,false,4,7200000,below_median_daily_quote_volume,2026-06-07T23:59:59.999Z
+starter_universe,2026-06-09T00:00:00.000Z,binance_usdm:AAAUSDT,true,1,21600000,,2026-06-08T23:59:59.999Z
+starter_universe,2026-06-09T00:00:00.000Z,binance_usdm:BBBUSDT,true,2,18000000,,2026-06-08T23:59:59.999Z
+starter_universe,2026-06-09T00:00:00.000Z,binance_usdm:CCCUSDT,true,3,14400000,,2026-06-08T23:59:59.999Z
+starter_universe,2026-06-09T00:00:00.000Z,binance_usdm:DDDUSDT,false,4,7200000,below_median_daily_quote_volume,2026-06-08T23:59:59.999Z

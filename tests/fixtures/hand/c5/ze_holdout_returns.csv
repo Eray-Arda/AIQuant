@@ -1,0 +1,9 @@
+instrument_id,date,net_return
+binance_usdm:AAAUSDT,2026-06-08,0.006
+binance_usdm:AAAUSDT,2026-06-09,0.01
+binance_usdm:BBBUSDT,2026-06-08,0.008
+binance_usdm:BBBUSDT,2026-06-09,0.012
+binance_usdm:CCCUSDT,2026-06-08,0.001
+binance_usdm:CCCUSDT,2026-06-09,0.006
+binance_usdm:DDDUSDT,2026-06-08,0.003
+binance_usdm:DDDUSDT,2026-06-09,0.008

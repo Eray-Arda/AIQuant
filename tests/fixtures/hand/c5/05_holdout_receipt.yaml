@@ -1,0 +1,148 @@
+# C5 -- synthetic holdouts and the receipt. [G p.24]: "Use synthetic holdouts here; never consume the
+# real sealed market holdout to debug the tests." The receipt rules (canonical JSON, manifest fields,
+# one use per (holdout, freeze) pair, the ordering rule, the negative paths) are the C1 fixture's
+# (tests/fixtures/hand/c1/03_receipt_and_seal.yaml and c1/SCHEMA.md sections 1, 3, 4) and are REFERENCED
+# here, not re-derived. This file supplies what C5 owns: each world's own synthetic holdout region and ONE
+# hand-computed receipt digest over the smallest world's manifest.
+schema_version: 1
+fixture: c5/05_holdout_receipt
+purpose: 'the per-world synthetic holdout regions and one fully hand-computed receipt over the W-ZE holdout artefact'
+guide_refs:
+- 'G p.24 "Use synthetic holdouts here; never consume the real sealed market holdout to debug the tests."'
+- 'G p.21 the one-time access receipt; "Access-control tests should verify that search queries, report generators and caches cannot fetch sealed returns."'
+- 'G p.7 "Give holdout files a separate storage boundary unavailable to the search worker."'
+- 'G p.35 historical_holdout_uses: 1'
+plan_refs:
+- docs/plan_phase0c.md section 6 C5 (synthetic holdouts), section 5 PD51, section 11 (the real holdout is never read in 0C)
+- tests/fixtures/hand/c1/03_receipt_and_seal.yaml (the receipt protocol), c1/SCHEMA.md sections 1, 3, 4
+- specs/search_spec.yaml region_scoping.*
+
+world_holdout_regions:
+  note: 'every world carries its own synthetic holdout so the freeze/seal path is exercised; the region
+    map is authoritative in 00_worlds.yaml holds.rows and is repeated here only as the index this file''s
+    digest belongs to.'
+  values:
+    W-ACC: {holdout_region: 'declared by the c3/c1 fixtures, not re-declared here', sealed_artefact: 'c1/03_receipt_and_seal.yaml sealed_artefact (referenced)'}
+    W-ZE: {holdout_region: '2026-06-08..2026-06-09 (tape days 7..8)', sealed_artefact: 'ze_holdout_returns.csv (this directory)'}
+    W-BL: {holdout_region: '2026-06-08..2026-06-09 (the W-ZE tape)', sealed_artefact: 'inherits W-ZE'}
+    W-XS: {holdout_region: '2026-06-08..2026-06-09 (the W-ZE tape)', sealed_artefact: 'inherits W-ZE'}
+    W-PE: {holdout_region: '2026-07-06..2026-07-07 (tape days 5..6)', sealed_artefact: 'not materialised here (the plant''s holdout is a region declaration; the W-ZE artefact is the one the digest covers)'}
+    W-LK: {holdout_region: '2026-07-06..2026-07-07 (the W-PE tape)', sealed_artefact: 'inherits W-PE'}
+    W-FN: {holdout_region: '2026-06-08..2026-06-09 (the W-ZE tape)', sealed_artefact: 'inherits W-ZE'}
+    W-FR: {holdout_region: 'none (a scenario world is never certified and never sealed)', sealed_artefact: 'none'}
+  derivations:
+    W-ACC: 'the accounting world replays the c3 fixtures; c1 already fixtures a sealed synthetic artefact and its receipt, so re-declaring it here would create a second source of truth'
+    W-ZE: 'the smallest world this directory owns (4 instruments x 2 holdout days = 8 rows), so it is the one the hand-computed digest below covers'
+    W-BL: 'the broken-link world reads the W-ZE tape with a shifted pairing: same days, same regions'
+    W-XS: 'the cross-sectional null permutes within date over the whole tape: same regions'
+    W-PE: 'the planted world''s last two days; the fixture declares the region and does not materialise a second sealed artefact (the digest requirement is satisfied once, on the smallest world)'
+    W-LK: 'the leakage world is the W-PE tables plus injected columns: same regions'
+    W-FN: 'the funding null is the W-ZE tape with a zero-rate funding table: same regions'
+    W-FR: 'a scenario world has no certification campaign, so a sealed region would be an invented one'
+  smallest_world: 'W-ZE (32 tape cells, 8 holdout rows, 333 artefact bytes)'
+
+sealed_artefact:
+  artefact_id: sealed-results-store/W-ZE/holdout_daily_net_returns
+  path: sealed/synthetic/W-ZE/daily_net_returns.csv
+  file_in_this_directory: ze_holdout_returns.csv
+  store: sealed_results_store
+  store_location: 'outside the repository working tree (PD51; specs/search_spec.yaml region_scoping.sealed_region)'
+  region: holdout
+  holdout_id: HOLD-SYN-2
+  row_count: '8'
+  bytes: '333'
+  sha256: fd5a0e96e4df26d77678e7527815a193cd822a165760edaa200248af70517883
+  content_note: 'the exact bytes are ze_holdout_returns.csv in this directory; the oracle hashes the file
+    on disk and compares with the pinned digest, so a whitespace or line-ending drift is caught'
+  derivations:
+    artefact_id: 'the fixture-local id of the sealed artefact the receipt covers (c1''s shape)'
+    path: 'the sealed path form of c1/03_receipt_and_seal.yaml (sealed/synthetic/<world>/<table>.csv)'
+    file_in_this_directory: 'the fixture keeps the exact bytes in the repository so the digest is reproducible without a sealed store; the store itself lives outside the working tree (PD51)'
+    store: 'specs/search_spec.yaml region_scoping.sealed_region: holdout-period rows of every real store plus the sealed-results store outside the repository'
+    store_location: 'PD51; the static guard (c1 SEALED_ROOT_REFERENCE) is the enforcement'
+    region: 'the artefact''s rows are tape days 7..8, inside the W-ZE synthetic holdout 2026-06-08..2026-06-09'
+    holdout_id: 'HOLD-SYN-2 (c1 uses HOLD-SYN-1 for its own artefact; the ids are disjoint so neither can be mistaken for the other)'
+    row_count: '4 instruments x 2 holdout days = 8 data rows (the header is not a row)'
+    bytes: 'header "instrument_id,date,net_return" = 29 characters; eight data rows 37+36+37+37+37+37+37+37 = 295 characters (AAA 2026-06-08 "binance_usdm:AAAUSDT,2026-06-08,0.006" = 37; AAA 2026-06-09 ends ",0.01" = 36; the remaining six = 37 each); nine line ends = 9; 29 + 295 + 9 = 333 bytes (ASCII, so characters = bytes)'
+    sha256: 'sha256 of the 333 UTF-8 bytes = fd5a0e96e4df26d77678e7527815a193cd822a165760edaa200248af70517883 (the oracle recomputes it from the file)'
+
+receipt_manifest:
+  note: 'the manifest as a mapping: the canonical JSON below is the serializer output of THIS mapping
+    (sorted keys, no whitespace, ensure_ascii false), and the pinned hash is over the canonical JSON, not
+    over the YAML (c1 SCHEMA section 1).'
+  access_id: HA-0001
+  access_index: 1
+  artefact_bytes: 333
+  artefact_path: sealed/synthetic/W-ZE/daily_net_returns.csv
+  artefact_sha256: fd5a0e96e4df26d77678e7527815a193cd822a165760edaa200248af70517883
+  freeze_id: FRZ-0001
+  holdout_id: HOLD-SYN-2
+  requested_at: '2026-10-12T09:00:00Z'
+  roles: ['data_reviewer:rev-1', 'final_reviewer:rev-1']
+  schema_version: 1
+  written_at: '2026-10-12T09:00:00Z'
+  canonical_json: '{"access_id":"HA-0001","access_index":1,"artefact_bytes":333,"artefact_path":"sealed/synthetic/W-ZE/daily_net_returns.csv","artefact_sha256":"fd5a0e96e4df26d77678e7527815a193cd822a165760edaa200248af70517883","freeze_id":"FRZ-0001","holdout_id":"HOLD-SYN-2","requested_at":"2026-10-12T09:00:00Z","roles":["data_reviewer:rev-1","final_reviewer:rev-1"],"schema_version":1,"written_at":"2026-10-12T09:00:00Z"}'
+  canonical_bytes: '405'
+  manifest_sha256: 4d9f267b65dc9a3cffd1a46c27033faea0dd1a76fc05d47428ca0a0779ee9cb7
+  derivations:
+    access_id: 'the first access of this (holdout, freeze) pair (c1 shape: HA-nnnn)'
+    access_index: '1 of 1 available use'
+    artefact_bytes: '3+3+3 = 333 bytes (sealed_artefact.bytes)'
+    artefact_path: 'the sealed path form (sealed_artefact.path)'
+    artefact_sha256: 'the digest of the exact artefact bytes (sealed_artefact.sha256)'
+    freeze_id: 'FRZ-0001: the first freeze of this fixture''s procedure; the one-use counter is per (holdout_id, freeze_id) pair (c1 SCHEMA section 6 item 5)'
+    holdout_id: 'HOLD-SYN-2, the synthetic holdout this access exposes'
+    requested_at: 'the fixture instant of the access request (0C date, a synthetic input)'
+    roles: '["data_reviewer:rev-1", "final_reviewer:rev-1"]: the roles of the accessor (c1 shape; the array keeps its order in the canonical JSON)'
+    schema_version: '1, the fixture schema version, inside the hashed JSON'
+    written_at: 'equal to requested_at: the receipt is written at the moment of the access, BEFORE any read is returned (the ordering rule)'
+    canonical_json: 'keys sorted by code point: access_id, access_index, artefact_bytes, artefact_path, artefact_sha256, freeze_id, holdout_id, requested_at, roles, schema_version, written_at; separators (",", ":") with no whitespace; ensure_ascii false; the roles array preserves its order'
+    canonical_bytes: 'the UTF-8 length of the canonical JSON string = 405 bytes (the oracle asserts this equals len(canonical_json.encode()))'
+    manifest_sha256: 'sha256 over the 405 canonical bytes = 4d9f267b65dc9a3cffd1a46c27033faea0dd1a76fc05d47428ca0a0779ee9cb7 (the oracle rebuilds the mapping from this file minus the three derived fields and re-hashes it, so a drift in any field breaks the digest)'
+
+receipt_protocol:
+  note: 'the protocol rows are c1''s; this file repeats only the frame that C5 must exercise on a synthetic
+    world and does NOT duplicate c1''s arithmetic.'
+  manifest_field_count: '11'
+  ordering_rule: 'the append-only holdout_access event and the receipt are written BEFORE any read is
+    returned ([G p.21]); a read that would be returned without a receipt refuses with RECEIPT_NOT_WRITTEN
+    (c1/SCHEMA.md section 4)'
+  one_use_rule: 'historical_holdout_uses: 1 ([G p.35]); the counter is per (holdout_id, freeze_id) pair,
+    so a second access under FRZ-0001 raises HOLDOUT_USE_EXHAUSTED and a NEW freeze starts a new pair with
+    one use (c1 SCHEMA section 6 item 5, referenced)'
+  uses_available_per_pair: '1'
+  signature_status: 'recorded, not cryptographically signed (sha256 over manifest, roles, timestamps and artefact hashes)'
+  rows:
+  - {step: 1, action: request_sealed_read, role: final_reviewer, freeze_id: FRZ-0001, access_index: 1, expected: allowed, code: null, receipt_written: true, read_returned: true}
+  - {step: 2, action: request_sealed_read, role: final_reviewer, freeze_id: FRZ-0001, access_index: 2, expected: refused, code: HOLDOUT_USE_EXHAUSTED, receipt_written: false, read_returned: false}
+  derivations:
+    manifest_field_count: 'access_id, access_index, artefact_bytes, artefact_path, artefact_sha256, freeze_id, holdout_id, requested_at, roles, schema_version, written_at = 11 fields, every one inside the hashed canonical JSON'
+    ordering_rule: 'c1/03_receipt_and_seal.yaml receipt_protocol.ordering_rule, referenced'
+    one_use_rule: 'c1 SCHEMA section 6 item 5, referenced: [G p.35] gives the count (1), not the reset rule; C1 adopted the per-(holdout, freeze) reading'
+    uses_available_per_pair: '1 pair = 1 use ([G p.35]); after step 1: 1 - 1 = 0 remaining'
+    signature_status: 'docs/plan_phase0c.md C1: the receipt is HMAC/sha256 over manifest, roles, timestamps and artefact hashes, recorded rather than signed'
+    rows: 'step 1: the pair has 1 use, so the read is allowed, exactly one receipt is written before the read; step 2: 0 uses remain for FRZ-0001 -> refused, no receipt, so "exactly one receipt per access" holds'
+
+negative_access_paths_reference:
+  note: 'the three [G p.21] negative paths (search queries, report generators, caches) and the four
+    per-store region tests are c1''s; C5 asserts only that a SYNTHETIC world is subject to them too.'
+  values:
+    paths: [search_queries, report_generators, caches]
+    per_store_tests: [raw_archive, normalized_bars, derived_daily_bars, feature_cache]
+    codes_source: 'c1/SCHEMA.md section 4 (SEALED_READ_REFUSED_SEARCH_QUERY, SEALED_READ_REFUSED_REPORT_GENERATOR, SEALED_READ_REFUSED_CACHE, REGION_OUT_OF_SCOPE) -- referenced, not re-derived'
+  derivations:
+    paths: '[G p.21] names the three; specs/search_spec.yaml region_scoping.access_control_negative_paths lists the same three'
+    per_store_tests: 'PD51: the seal is the holdout ROWS of every real store, so each store needs its own negative test; the synthetic worlds add no store of their own (they are fixtures)'
+    codes_source: 'the c1 fixture owns these refusals; re-deriving them here would duplicate C1''s arithmetic (the task rule)'
+
+zero_c_scope:
+  values:
+    real_holdout_uses_in_0c: '0'
+    synthetic_holdout_uses_here: '1'
+    worlds_with_a_declared_holdout_region: '6'
+    worlds_with_a_materialised_sealed_artefact: '1'
+  derivations:
+    real_holdout_uses_in_0c: 'specs/search_spec.yaml region_scoping.real_holdout_uses_in_0c = 0; plan section 11; [G p.24] "never consume the real sealed market holdout to debug the tests"'
+    synthetic_holdout_uses_here: 'one receipt row (step 1) over HOLD-SYN-2; the refused second access writes no receipt, so the count stays 1'
+    worlds_with_a_declared_holdout_region: 'W-ZE, W-BL, W-XS, W-PE, W-LK, W-FN = 6 (W-ACC defers to c1''s own declaration and W-FR has none, both stated in world_holdout_regions)'
+    worlds_with_a_materialised_sealed_artefact: '1 (W-ZE, the smallest world, per the task''s "one hand-computed receipt digest over YOUR smallest world''s manifest")'

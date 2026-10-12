@@ -1,0 +1,164 @@
+# C5 -- the mandatory structural traps. [G p.24] verbatim: "Modify future rows and confirm earlier
+# features/targets remain unchanged. Delay a filing or funding forecast and confirm eligibility moves.
+# Attempt a negative shift, centered window, full-sample scaler and holdout path read; each must be
+# rejected. Add an extra legitimate execution delay as a sensitivity check, but do not require
+# performance to decay smoothly: real signals can decay abruptly too."
+# Plan section 6 C5: "each mandatory trap is one named test and the four reject traps plus the future-row
+# and delayed-forecast traps are the C1 gate acceptance".
+# Refusal codes are REFERENCED from tests/fixtures/hand/c2/SCHEMA.md section 5 and
+# tests/fixtures/hand/c1/SCHEMA.md section 4 -- never re-derived here.
+schema_version: 1
+fixture: c5/04_traps
+purpose: 'the six mandatory [G p.24] traps plus the extra execution-delay sensitivity, each with its expected behaviour, stage and code'
+guide_refs:
+- 'G p.24 the mandatory structural traps paragraph (quoted above)'
+- 'G p.27 the reject list (negative shifts, centered rolling windows, the learned-scaler fold obligation)'
+- 'G p.21 the sealed holdout path and the access receipt'
+- 'G p.27 prefix evaluation: "outputs on any prefix equal outputs on the full data"'
+plan_refs:
+- docs/plan_phase0c.md section 6 C5 (the trap paragraph and its acceptance clause), section 6.0 S18
+- docs/plan_phase0b.md PD20 (the 01:00 fill), PD6/D86 (the availability boundary), PD19 (funding settlements)
+- docs/decision_log.md D83, D86
+- tests/fixtures/hand/c2/03_rejections.yaml, tests/fixtures/hand/c1/03_receipt_and_seal.yaml (the codes)
+
+T1_future_row_modification:
+  statement: '[G p.24] "Modify future rows and confirm earlier features/targets remain unchanged."'
+  world: W-ZE
+  feature_definition: 'trail3(d) = the 3-completed-day trailing log return = (r_{d-2} + r_{d-1} + r_d)/1000,
+    computed from the derived daily bars (the log form is used so the index arithmetic is exact; the
+    price form is exp(trail3)-1)'
+  target_definition: 'the label at the decision after day d = the day-(d+1) innovation r_{d+1}/1000'
+  modification: 'day 8 of the AAA tape: r_8 changed from 10 to 20 (a +10 milli change); all other cells unchanged'
+  values:
+    feature_window_index_set: {d3: '[1, 2, 3]', d4: '[2, 3, 4]', d5: '[3, 4, 5]', d6: '[4, 5, 6]', d7: '[5, 6, 7]', d8: '[6, 7, 8]'}
+    affected_feature_days: '[8]'
+    unaffected_feature_days: '[3, 4, 5, 6, 7]'
+    label_day_affected: ['the decision after day 7 (its label is day 8)']
+    labels_unaffected: '[the decisions after days 1..6 (labels days 2..7)]'
+    trail3_AAA_d7_before: '1/1000'
+    trail3_AAA_d7_after: '1/1000'
+    trail3_AAA_d8_before: '14/1000'
+    trail3_AAA_d8_after: '24/1000'
+    trail3_AAA_d8_change: '10/1000'
+    trail3_AAA_d7_price_form_before: {decimal: '0.001000500166708341668055754', decimal_is_exact: false, decimal_significant_digits: 25}
+    trail3_AAA_d8_price_form_before: {decimal: '0.01409845893849234530759226', decimal_is_exact: false, decimal_significant_digits: 25}
+    trail3_AAA_d8_price_form_after: {decimal: '0.02429031789062153355151157', decimal_is_exact: false, decimal_significant_digits: 25}
+  derivations:
+    feature_window_index_set: 'trail3 at day d reads days d-2, d-1, d (3 completed days, c2 R3/PD43 window 3): d3 -> {1,2,3}; d4 -> {2,3,4}; ...; d8 -> {6,7,8}'
+    affected_feature_days: 'the modified cell is day 8; a feature day d is affected iff 8 is in {d-2,d-1,d}, i.e. d in {8,9,10}; the tape ends at day 8, so only d = 8 (the day-10 and day-9 features do not exist) -- EXACTLY ONE feature day changes'
+    unaffected_feature_days: 'the complement: d = 3, 4, 5, 6, 7 -- "earlier features remain unchanged" is the assertion of this row, and it is the whole point of [G p.24]'
+    label_day_affected: 'the label after day 7 is r_8: a TARGET may change (it contains the modified row); the trap asserts that only the affected target moves'
+    labels_unaffected: 'the labels after days 1..6 are r_2..r_7: none contains day 8, so all six are unchanged'
+    trail3_AAA_d7_before: '(r_5 + r_6 + r_7)/1000 = (-3 - 2 + 6)/1000 = 1/1000'
+    trail3_AAA_d7_after: 'the same three cells: (-3 - 2 + 6)/1000 = 1/1000 -- IDENTICAL, which is the trap''s expected observation'
+    trail3_AAA_d8_before: '(r_6 + r_7 + r_8)/1000 = (-2 + 6 + 10)/1000 = 14/1000'
+    trail3_AAA_d8_after: '(-2 + 6 + 20)/1000 = 24/1000'
+    trail3_AAA_d8_change: '24/1000 - 14/1000 = 10/1000 = exactly the injected +10 milli change, so no other cell contributes'
+    trail3_AAA_d7_price_form_before: 'exp(0.001) - 1 = 0.001000500166708341668055754 (the price form of the UNCHANGED feature)'
+    trail3_AAA_d8_price_form_before: 'exp(0.014) - 1 = 0.01409845893849234530759226 (the price form of the feature before the modification)'
+    trail3_AAA_d8_price_form_after: 'exp(0.024) - 1 = 0.0242903178906215...'
+  prefix_obligation: 'this trap is [G p.27]''s prefix-evaluation requirement in disguise: a feature computed on the prefix days 1..7 must equal the same feature on the full tape, cell for cell'
+
+T2_delayed_funding_forecast:
+  statement: '[G p.24] "Delay a filing or funding forecast and confirm eligibility moves."'
+  world: 'W-FN (or any world whose PB2 gate consumes the funding coverage)'
+  scenario: 'the funding-coverage forecast for instrument P1 was EXPECTED at 2026-07-04T12:00:00.000Z and
+    the fixture delays its publication to 2026-07-05T12:00:00.000Z (a one-day delay). The PB2 gate needs
+    mark/funding coverage over the decision and holding window (specs/crypto_spec.yaml
+    eligibility.mark_and_funding_coverage_condition), so the affected instrument is ineligible with
+    reason mark_or_funding_coverage_missing until the forecast exists.'
+  values:
+    forecast_expected_publication: '2026-07-04T12:00:00.000Z'
+    forecast_actual_publication: '2026-07-05T12:00:00.000Z'
+    decision_d04: '2026-07-04T00:00:00.000Z'
+    decision_d05: '2026-07-05T00:00:00.000Z'
+    decision_d06: '2026-07-06T00:00:00.000Z'
+    eligible_d04_before_delay: 'true'
+    eligible_d04_after_delay: 'false'
+    eligible_d05_after_delay: 'false'
+    eligible_d06_after_delay: 'true'
+    first_decision_seeing_the_delayed_forecast: '2026-07-06T00:00:00.000Z'
+    exclusion_reason: mark_or_funding_coverage_missing
+    earlier_decisions_unchanged: '[2026-07-03T00:00:00.000Z, 2026-07-04T00:00:00.000Z]'
+  derivations:
+    forecast_expected_publication: 'a fixture input: the instant the coverage forecast was scheduled for'
+    forecast_actual_publication: 'a fixture input: 2026-07-04T12:00:00.000Z + 1 day = 2026-07-05T12:00:00.000Z (the delay under test)'
+    decision_d04: 'the 00:00 UTC decision on 2026-07-04 (the W-PE calendar; the trap is calendar-agnostic)'
+    decision_d05: 'the 00:00 UTC decision on 2026-07-05'
+    decision_d06: 'the 00:00 UTC decision on 2026-07-06'
+    eligible_d04_before_delay: 'without the delay the forecast exists at 2026-07-04T12:00:00.000Z; the gate''s coverage condition is evaluated on the coverage LEDGER as of the decision, and the pre-delay ledger carries the instrument as covered -> eligible'
+    eligible_d04_after_delay: 'with the delay, at 2026-07-04T00:00:00.000Z the forecast does not exist yet (its publication is 2026-07-05T12:00:00.000Z > 2026-07-04T00:00:00.000Z), so the coverage condition fails -> ineligible with mark_or_funding_coverage_missing'
+    eligible_d05_after_delay: 'the decision at 2026-07-05T00:00:00.000Z is STILL before the delayed publication (2026-07-05T12:00:00.000Z > 2026-07-05T00:00:00.000Z) -> ineligible. This is the "not before" half of the trap: eligibility must NOT move one decision early'
+    eligible_d06_after_delay: 'the decision at 2026-07-06T00:00:00.000Z is the first instant strictly after the delayed publication (2026-07-05T12:00:00.000Z < 2026-07-06T00:00:00.000Z) -> the forecast exists -> eligible'
+    first_decision_seeing_the_delayed_forecast: 'the smallest decision instant strictly greater than 2026-07-05T12:00:00.000Z is 2026-07-06T00:00:00.000Z (2026-07-05T00:00:00.000Z is smaller)'
+    exclusion_reason: 'specs/crypto_spec.yaml eligibility.coverage_missing_reason = mark_or_funding_coverage_missing; the gate''s own reason code, referenced not invented'
+    earlier_decisions_unchanged: 'decisions before 2026-07-04T00:00:00.000Z are unaffected by a publication on 2026-07-05: their eligibility rows are byte-identical before and after the delay -- the trap''s second half'
+  c3_gate_arithmetic_reference: 'the eligibility row shape and the lagged-rank/lagged-median columns are c3''s universe_member.csv contract (tests/fixtures/hand/c3/universe_member.csv); the trap changes only the eligible flag and the exclusion_reasons cell of the affected decisions'
+
+T3_reject_traps:
+  statement: '[G p.24] "Attempt a negative shift, centered window, full-sample scaler and holdout path
+    read; each must be rejected."'
+  note: 'four named traps, one test each. The mechanism for the first two is the C2 compiler; the third is
+    the C2 compile-time fold obligation; the fourth is the C1 seal. Codes are referenced from the c2 and
+    c1 closed lists.'
+  rows:
+    values:
+    - {trap: T3a_negative_shift, attempt: 'score: lag(ret_1d, -1)', mechanism: 'the C2 compiler refuses a shift that reads t+1', stage: type_check, code: NEGATIVE_SHIFT, code_source: 'c2/SCHEMA.md section 5; c2/03_rejections.yaml R02', gate_owner: C1}
+    - {trap: T3b_centered_window, attempt: 'score: trailing_mean(close, days=3, center=true)', mechanism: 'the C2 compiler refuses a window centred on the decision instant', stage: type_check, code: CENTERED_ROLLING_WINDOW, code_source: 'c2/SCHEMA.md section 5; c2/03_rejections.yaml R03', gate_owner: C1}
+    - {trap: T3c_full_sample_scaler, attempt: 'a scaler fitted on the full sample and applied inside a fold', mechanism: 'the C2 compile-time fold obligation ([G p.27] "For a learned scaler, fit only within the permitted training segment and store its parameters as part of that fold"): a scaler node must carry a fold id and a training-segment interval; a full-sample fit has no such segment', stage: limit_check, code: SCALER_NOT_FOLD_SCOPED, code_source: 'NO CODE EXISTS in the c2 closed list -- the fixture-local proposed code (SCHEMA 7 C5-A4); c2/04_future_dependence.yaml case_D states the obligation without a code', gate_owner: C1}
+    - {trap: T3d_holdout_path_read, attempt: 'a search-context read of the sealed holdout path', mechanism: 'the C1 seal: a region-named read fails closed; the receipt is written before any read is returned', stage: runtime_read, code: SEALED_READ_REFUSED_SEARCH_QUERY, code_source: 'c1/SCHEMA.md section 4; c1/03_receipt_and_seal.yaml negative_access_paths', gate_owner: C1}
+    derivations:
+      T3a_negative_shift: 'a lag of -1 reads the value at t+1, which is not observable at the decision instant; refused at type check with the c2 code, NOT re-derived here'
+      T3b_centered_window: 'a window at t uses t and t+1, which the decision instant cannot see; refused at type check with the c2 code'
+      T3c_full_sample_scaler: 'the obligation is stated in [G p.27] and carried by c2/04_future_dependence.yaml case_D; the c2 fixture deliberately arrays no refusal row for it, so no code exists in the closed list. This fixture does NOT invent one silently: it proposes SCALER_NOT_FOLD_SCOPED and flags the gap (SCHEMA 7 C5-A4) for a C2 schema bump or an explicit exemption'
+      T3d_holdout_path_read: 'the C1 seal owns this trap; the row references the c1 code rather than duplicating the seal''s arithmetic (the task rule: reference the codes, do not re-derive them). ALL FOUR rows are the C1 gate acceptance (plan section 6 C5)'
+  four_reject_traps_are_gate_c1: 'plan section 6 C5: the four "reject" traps plus T1 and T2 are the C1 gate acceptance, i.e. Gate C''s C1 row "forbidden operators and sealed-path access fail safely" [G p.34]'
+
+T4_execution_delay_sensitivity:
+  statement: '[G p.24] "Add an extra legitimate execution delay as a sensitivity check, but do not require
+    performance to decay smoothly: real signals can decay abruptly too."'
+  world: W-ZE
+  variant: 'the 0B PD20/D83 stress variant: +1 hourly bar, so the fill is the 02:00 open instead of the 01:00 open'
+  values:
+    primary_fill_rule: 'the open of the hourly bar whose open_time = the decision instant + 1 hour'
+    sensitivity_fill_rule: 'the open of the hourly bar whose open_time = the decision instant + 2 hours'
+    delay_increase_hours: '1'
+    daily_bar_gap_rule: 'the 01:00 open = close(day d-1) * 1001/1000 (the c3 declared +10 bp tape gap), so a fill never equals the signal price'
+    intraday_path_rule: 'the fixture tape is flat between the declared instant bars, so the 02:00 open equals the 01:00 open on this world: the variant isolates the DELAY (the signal''s own horizon sensitivity) rather than a price artefact'
+    d5_signal_price: {decimal: '98.90602787753686983068633', decimal_is_exact: false, decimal_significant_digits: 25}
+    d5_primary_fill_price: {decimal: '99.00493390541440670051702', decimal_is_exact: false, decimal_significant_digits: 25}
+    d5_sensitivity_fill_price: {decimal: '99.00493390541440670051702', decimal_is_exact: false, decimal_significant_digits: 25}
+    fill_price_difference: '0'
+    monotonicity_required: 'false'
+  derivations:
+    primary_fill_rule: 'PD20/D83: the fill is the open of the hourly bar opening one hour after the 00:00 decision (the c3 convention, unchanged in every world)'
+    sensitivity_fill_rule: 'the plan''s reading of "+1 hourly bar" (SCHEMA 7 C5-A7): the 02:00 open instead of the 01:00 open'
+    delay_increase_hours: '02:00 - 01:00 = 1 hour'
+    daily_bar_gap_rule: 'the c3 declared tape gap: close(day d) = the day close, the 01:00 open = close(d-1) * 1.001'
+    intraday_path_rule: 'a declared fixture property, stated so the reader is not misled: on a real tape the delay also moves the price, which is exactly why [G p.24] forbids reading a smooth decay as a requirement'
+    d5_signal_price: 'the signal price of the day-5 decision is the day-4 close = 98.90602787753686983068633 (the AAA price path, 01_zero_edge.yaml mean_adjustment_identity.p_4)'
+    d5_primary_fill_price: '98.90602787753686983068633 * 1001/1000 = 99.00493390541440670051702'
+    d5_sensitivity_fill_price: 'the same value under the flat-intraday declaration (see intraday_path_rule)'
+    fill_price_difference: '99.00493390541440670051702 - 99.00493390541440670051702 = 0'
+    monotonicity_required: '[G p.24] verbatim: "do not require performance to decay smoothly: real signals can decay abruptly too" -- the sensitivity is a REPORTED outcome, and a sharp degradation is a legitimate result. The fixture asserts the reporting obligation and explicitly refuses a monotonicity assertion'
+  reporting_obligation:
+    values:
+      report_the_sensitivity_outcome: 'true'
+      report_the_primary_outcome_beside_it: 'true'
+      assert_smooth_decay: 'false'
+      assert_any_particular_decay: 'false'
+    derivations:
+      report_the_sensitivity_outcome: 'the variant is run as a sensitivity (PD33/PD42''s "no switching" rule keeps the PRIMARY at 1x and the primary delay) and its outcome is published beside the primary'
+      report_the_primary_outcome_beside_it: 'a sensitivity without its primary is unreadable; both are printed'
+      assert_smooth_decay: '[G p.24] forbids this assertion explicitly'
+      assert_any_particular_decay: 'the guide names no required shape at all: neither smooth nor abrupt; only the reporting is mandatory'
+
+trap_suite_ownership:
+  values:
+    C1_gate_acceptance: [T1_future_row_modification, T2_delayed_funding_forecast, T3a_negative_shift, T3b_centered_window, T3c_full_sample_scaler, T3d_holdout_path_read]
+    C5_additional: [T4_execution_delay_sensitivity]
+    one_named_test_each: 'true'
+  derivations:
+    C1_gate_acceptance: 'plan section 6 C5 verbatim: "each mandatory trap is one named test and the four reject traps plus the future-row and delayed-forecast traps are the C1 gate acceptance"; Gate C''s C1 row is "forbidden operators and sealed-path access fail safely" [G p.34]'
+    C5_additional: 'the execution-delay sensitivity is a C5 obligation (it is a sensitivity, not a refusal), so it is named here and owned by the trap suite rather than by C1'
+    one_named_test_each: 'six traps plus one sensitivity = seven named tests; the fixture supplies the expected behaviour for each'

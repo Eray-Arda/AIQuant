@@ -1,0 +1,220 @@
+# AI Quant Phase 0C work package C5 (null worlds and structural traps) hand fixtures.
+# Written by the independent fixture author from docs/plan_phase0c.md section 6 C5 and section 6.0
+# (S17, S18, S21, S28), section 5 PD38/PD45/PD46/PD49/PD50/PD51, specs/search_spec.yaml (DRAFT_v1)
+# nulls/generator/merne/power/seeds/region_scoping, and [G] page 24 read in full -- BEFORE any C5
+# production code exists ([G p.8]). No file under src/ was read; no project code is imported.
+# Schema, readings, escalations: tests/fixtures/hand/c5/SCHEMA.md.
+# Every value is exact (a reduced fraction) or an explicitly-flagged 25-digit decimal; every value
+# carries a derivation. Missing is never zero: PD45's measured moments are null + reason (SCHEMA 7 C5-A2).
+schema_version: 1
+fixture: c5/00_worlds
+purpose: 'the world index, the M2 table contract the worlds emit, the region map and the campaign-error
+  treatment of every world'
+guide_refs:
+- 'G p.24 the six-world table (accounting, zero-edge, broken-link, cross-sectional null, planted-edge,
+  leakage trap), "Make the null internally coherent", the funding paragraph and the mandatory structural traps'
+- 'G p.25 the campaign error event and "Fresh null campaigns per design: 100"'
+- 'G p.21 the sealed holdout and the one-time receipt; G p.26 the six record groups'
+- 'G p.7 the missing-data reason codes and the version-keyed cache rule'
+plan_refs:
+- docs/plan_phase0c.md section 6 C5 (the acceptance list), section 6.0 S17/S18/S21/S28, section 7
+- docs/plan_phase0c.md section 5: PD38, PD45, PD46, PD49, PD50, PD51
+- specs/search_spec.yaml (DRAFT_v1) nulls, generator, merne, power, seeds, region_scoping
+- docs/plan_phase0b.md PD5, PD9, PD10, PD20, PD21, PD22, PD23, PD31; docs/decision_log.md D83, D86, D98
+- tests/fixtures/hand/c3/SCHEMA.md (the M2 table contract); c2/SCHEMA.md section 5 and c1/SCHEMA.md
+  section 4 (the refusal codes, referenced and never re-derived)
+
+calendar:
+  kind: 'REAL UTC days and hours, 24/7 (the c3 convention: no exchange sessions)'
+  ze_days:
+    values: {'0': '2026-06-01', '1': '2026-06-02', '2': '2026-06-03', '3': '2026-06-04',
+             '4': '2026-06-05', '5': '2026-06-06', '6': '2026-06-07', '7': '2026-06-08',
+             '8': '2026-06-09'}
+    derivations:
+      '0': 'the W-ZE tape starts one baseline day before the first innovation (fixture input)'
+      '1': 'day 0 + 1 day; the first innovation day (r_1)'
+      '2': 'day 1 + 1 day'
+      '3': 'day 2 + 1 day'
+      '4': 'day 3 + 1 day'
+      '5': 'day 4 + 1 day'
+      '6': 'day 5 + 1 day'
+      '7': 'day 6 + 1 day'
+      '8': 'day 7 + 1 day (the tape ends with day 8)'
+  pe_days:
+    values: {'0': '2026-07-01', '1': '2026-07-02', '2': '2026-07-03', '3': '2026-07-04',
+             '4': '2026-07-05', '5': '2026-07-06', '6': '2026-07-07'}
+    derivations:
+      '0': 'the W-PE planted tape starts (fixture input)'
+      '1': 'day 0 + 1 day'
+      '2': 'day 1 + 1 day'
+      '3': 'day 2 + 1 day'
+      '4': 'day 3 + 1 day'
+      '5': 'day 4 + 1 day'
+      '6': 'day 5 + 1 day'
+  day_definition: 'a derived daily bar of day d covers [d 00:00, d+1 00:00) and carries its last hourly
+    bar close_time (D86); the 00:00 UTC decision on day d sees days 0..d-1 (PD6)'
+  fill_instant: 'the open of the first hourly bar that OPENS one hour after the decision instant
+    (PD20/D83): a 00:00 decision fills at the same day 01:00 open, never at the signal price'
+  settlement_instants: '00:00, 08:00 and 16:00 UTC (funding_interval_hours 8), the c3 schedule'
+  decisions_ze: 'D5..D8 = 00:00 UTC on days 5..8 (four decisions over the 4x8 tape)'
+  zero_mean_window: 'the tape window is days 1..8 = 8 completed days, the window over which SUM r = 0
+    is enforced (PD45 zero conditional mean, in the fixture realization)'
+
+instruments:
+  note: 'metadata rows (PD5 instrument_id scheme <venue>:<SYMBOL>, the c3/pb3 metadata shape); fictional,
+    synthetic prices; identical metadata for every world except W-PE which uses P1..P5'
+  ze_rows:
+    values:
+      binance_usdm:AAAUSDT: {symbol: AAAUSDT, lot_step: '0.001', tick_size: '0.01', min_notional: '10', funding_interval_hours: '8', role: traded}
+      binance_usdm:BBBUSDT: {symbol: BBBUSDT, lot_step: '0.001', tick_size: '0.01', min_notional: '10', funding_interval_hours: '8', role: traded}
+      binance_usdm:CCCUSDT: {symbol: CCCUSDT, lot_step: '0.001', tick_size: '0.01', min_notional: '10', funding_interval_hours: '8', role: traded}
+      binance_usdm:DDDUSDT: {symbol: DDDUSDT, lot_step: '0.001', tick_size: '0.01', min_notional: '10', funding_interval_hours: '8', role: gate_probe_not_eligible}
+    derivations:
+      binance_usdm:AAAUSDT: 'PD5 instrument_id = <venue>:<SYMBOL>; the metadata shape follows the c3/pb3 instruments input (a fictional venue)'
+      binance_usdm:BBBUSDT: 'same metadata; eligible at every decision in ze_universe_member.csv'
+      binance_usdm:CCCUSDT: 'same metadata; eligible'
+      binance_usdm:DDDUSDT: 'same metadata; the PB2 gate excludes it with below_median_daily_quote_volume so the world shows the exclusion path (crypto_spec.yaml eligibility.exclusion_reason_codes)'
+
+m2_table_contract:
+  note: 'the M2 contract transcribed from tests/fixtures/hand/c3 -- the EXACT column shapes the C5 worlds
+    emit; verify_oracle.py asserts each emitted CSV header equals these strings character for character'
+  tables:
+    values:
+      bars_hourly_csv: instrument_id,symbol,open_time,close_time,open,high,low,close,volume,quote_volume,kind
+      bars_daily_csv: instrument_id,symbol,day,date,close,quote_volume,hours,close_time,usable,reason
+      funding_csv: instrument_id,calc_time,funding_interval_hours,rate,settlement_mark,settlement_mark_alternative_d86
+      hourly_mark_bars_csv: instrument_id,open_time,close_time,mark_open,mark_close
+      universe_member_csv: universe_id,decision_time,instrument_id,eligible,lagged_rank,lagged_median_daily_quote_volume,exclusion_reasons,supporting_information_cutoff
+    derivations:
+      bars_hourly_csv: 'c3/bars_hourly.csv header verbatim: the hourly store exists in every world so the PD20/D83 01:00-open fill applies unchanged (plan section 6 C5, M2)'
+      bars_daily_csv: 'c3/bars_daily.csv header verbatim: the derived UTC daily bars (PD2/PD23) that features read'
+      funding_csv: 'c3/funding.csv header verbatim: the realized settlement, its D98 mark and the labelled D86 alternative'
+      hourly_mark_bars_csv: 'c3/hourly_mark_bars.csv header verbatim: the D98 settlement mark source'
+      universe_member_csv: 'c3/universe_member.csv header verbatim: the PB2 gate output; eligibility is routed through the gate in every world (PD45) and the world publishes its output as an input'
+  benchmark_rule: 'the venue benchmark is RE-DERIVED inside each world by the frozen PB5 baseline code, and
+    "daily net excess" is net of the same PD42 cost scenario on both sides (plan section 6 C5) -- a world
+    carries the cost scenario, never a benchmark series'
+  eligibility_rule: 'the PB2 gate decides; a world never re-decides eligibility (PD45); the eligibility
+    ledger is an input of the world, exactly as in c3 (SCHEMA.md section 4)'
+
+reason_codes:
+  data_missing:
+    values: [pre_listing, no_trade, outage, late_publication, schema_error, terminated, unknown]
+    derivations: {pre_listing: '[G p.7] missing-data vocabulary, quoted', no_trade: '[G p.7]', outage: '[G p.7]', late_publication: '[G p.7]', schema_error: '[G p.7]', terminated: '[G p.7]', unknown: '[G p.7]'}
+  non_missing_named:
+    values: [deterministic_replay_no_rng, C0B_MEASURED_not_available, tolerance_bound_to_measured_value, fixture_no_rng_in_structural_suite, no_position, not_eligible_pb2_gate]
+    derivations:
+      deterministic_replay_no_rng: 'the accounting world replays the c3 fixtures, which carry no RNG, so the seed field is null with this reason rather than 0 (missing is never zero)'
+      C0B_MEASURED_not_available: 'PD45''s measured moments come from the locked discovery-region panel (PB2/PB5), which does not exist while 0C builds offline (plan section 3 prerequisite 1); no value is invented'
+      tolerance_bound_to_measured_value: 'the per-moment tolerance is set at FROZEN_v1 from the measured value + its sampling error; a placeholder would be an invented threshold'
+      fixture_no_rng_in_structural_suite: 'W-ACC and W-LK are structural suites, not random worlds'
+      no_position: 'c3-A4: an unheld instrument''s funding contribution is null, not 0'
+      not_eligible_pb2_gate: 'the PB2 gate excluded the instrument at that decision'
+  pb2_exclusion_reasons:
+    values: [not_perpetual_dated_delivery, archive_settled_artifact, mark_or_funding_coverage_missing, incomplete_feature_window, below_min_observed_days, below_median_daily_quote_volume, invalid_or_missing_metadata, stablecoin_underlying, leveraged_token, outside_top_50, non_crypto_contract_type]
+    derivations:
+      not_perpetual_dated_delivery: 'the PB2 gate''s exclusion vocabulary, transcribed from specs/crypto_spec.yaml eligibility.exclusion_reason_codes (quoted, not invented); a universe_member row''s exclusion_reasons cell is one of these'
+      archive_settled_artifact: 'specs/crypto_spec.yaml eligibility.exclusion_reason_codes (PD25)'
+      mark_or_funding_coverage_missing: 'specs/crypto_spec.yaml eligibility.coverage_missing_reason (PD26): the reason the delayed-funding-forecast trap moves (04_traps.yaml T2)'
+      incomplete_feature_window: 'specs/crypto_spec.yaml eligibility.exclusion_reason_codes'
+      below_min_observed_days: 'specs/crypto_spec.yaml eligibility.exclusion_reason_codes (>= 90 days observed history)'
+      below_median_daily_quote_volume: 'specs/crypto_spec.yaml eligibility.exclusion_reason_codes; the reason the W-ZE gate probe (DDD) is excluded'
+      invalid_or_missing_metadata: 'specs/crypto_spec.yaml eligibility.exclusion_reason_codes'
+      stablecoin_underlying: 'specs/crypto_spec.yaml eligibility.exclusion_reason_codes (PD7)'
+      leveraged_token: 'specs/crypto_spec.yaml eligibility.exclusion_reason_codes (PD7)'
+      outside_top_50: 'specs/crypto_spec.yaml eligibility.exclusion_reason_codes (max_contracts 50)'
+      non_crypto_contract_type: 'specs/crypto_spec.yaml eligibility.exclusion_reason_codes'
+closed_reason_rule: 'every reason string used anywhere in this directory is one of these values or one of
+  the PB2 exclusion reasons above; the oracle asserts membership (the c1 convention)'
+
+world_index:
+  values:
+    W-ACC: {guide_name: accounting_world, role: structural_suite, error_estimate: false, base_tape: c3, seed: null, seed_null_reason: deterministic_replay_no_rng}
+    W-ZE: {guide_name: zero_edge_world, role: principal_null_design, error_estimate: true, base_tape: own_4x8, seed: '20261012'}
+    W-BL: {guide_name: broken_link_world, role: principal_null_design, error_estimate: true, base_tape: W-ZE, seed: '20261012'}
+    W-XS: {guide_name: cross_sectional_null, role: principal_null_design, error_estimate: true, base_tape: W-ZE, seed: '20261012'}
+    W-PE: {guide_name: planted_edge_world, role: power_curve, error_estimate: false, base_tape: own_5x6, seed: '20261013'}
+    W-LK: {guide_name: leakage_trap, role: structural_suite, error_estimate: false, base_tape: W-PE, seed: '20261013'}
+    W-FN: {guide_name: funding_null, role: principal_null_design, error_estimate: true, base_tape: W-ZE, seed: '20261012'}
+    W-FR: {guide_name: economic_friction_stress_world, role: scenario_only, error_estimate: false, base_tape: own_4x8_positive_carry, seed: '20261014'}
+  derivations:
+    W-ACC: 'PD38: the accounting world is a pass/fail structural suite (no error estimate); [G p.24] "Hand-specified prices, positions, fees, funding and actions" -- this directory replays the c3 fixtures end to end rather than duplicating their values (task rule: reference, never duplicate)'
+    W-ZE: 'PD38: one of the four complete-null worlds, 100 certification campaigns; the seed is the fixture''s declared RNG seed (the tape is generated once and published, so the seed documents the draw that produced it)'
+    W-BL: '[G p.24] the broken-link world shifts signals versus outcomes beyond the declared dependence horizon; it reuses the W-ZE tape so the alignment arithmetic is comparable across K (SCHEMA 7 C5-A3)'
+    W-XS: '[G p.24] permutation within date and comparable liquidity/risk groups, preserving eligibility'
+    W-PE: '[G p.24] a controlled signal contribution added to returns BEFORE the dataset is constructed; PD50 runs its cells'
+    W-LK: '[G p.24] future-return and post-publication fields injected; the pipeline must refuse or ignore them structurally'
+    W-FN: '[G p.24] a coherent funding null in which predictable funding is absent (rate identically 0) or offset by the defined risk/price process'
+    W-FR: '[G p.24] "A dataset with deterministic positive carry contains an exploitable structure and is not a clean no-edge test. Keep a separate economic-friction stress world for that case."'
+  principal_design_set:
+    values: [W-ZE, W-BL, W-XS, W-FN]
+    derivations:
+      principal_design_set: 'PD38: the four complete-null worlds are the principal designs, 100 certification campaigns each; only complete-null worlds estimate the no-edge campaign error. specs/search_spec.yaml nulls.principal_designs = [zero_edge, broken_link, cross_sectional, funding]'
+
+campaign_error_exclusion:
+  rule: 'a campaign of W-FR is never counted in the campaign error estimate: its manifest row carries
+    counts_toward_campaign_error: false and the bound reader refuses any design set containing it'
+  expression_in_the_manifest:
+    values:
+      counts_toward_campaign_error: 'false'
+      design_role: scenario_only
+      cardinality_used_by_the_bound: '4'
+    derivations:
+      counts_toward_campaign_error: 'PD38 + [G p.24] "keep a separate economic-friction stress world for that case"; [G p.25]''s bound is over "independent certification campaigns per principal null design", and W-FR is not a principal design'
+      design_role: 'specs/search_spec.yaml nulls.friction_world_role = scenario_only_never_in_the_campaign_error_estimate'
+      cardinality_used_by_the_bound: 'the bound''s design count is |principal_design_set| = 4 -- W-ZE, W-BL, W-XS, W-FN; adding W-FR would make it 5 and would change the pooled row (400 -> 500 campaigns), so the aggregate reader refuses the larger set (the exclusion is a refusal, not a note)'
+  pooled_row_treatment: 'the pooled bound is reported for information only; [G p.25]/PD38: Gate C is decided PER DESIGN and a pooled pass cannot rescue a failing design'
+  identical_construction_elsewhere: 'no other world is excluded: W-ACC and W-LK are pass/fail suites (they have no campaign error to contribute) and W-PE feeds the power curve (candidate-level recovery, kept separate from I_b by [G p.25])'
+
+runtime_sizing:
+  note: '[G p.32]/plan section 9 S28: the days-9-10 runtime estimate must extrapolate to the 4-design x
+    100-campaign certification plus 20-per-design calibration plus the power cells, not to 100 campaigns'
+  values:
+    world_tape_cells_wze: '32'
+    world_tape_cells_wpe: '30'
+    certification_campaigns: '400'
+    calibration_campaigns: '80'
+    power_runs: '1000'
+  derivations:
+    world_tape_cells_wze: '4 instruments x 8 innovation days = 32 cells (the W-ZE tape)'
+    world_tape_cells_wpe: '5 instruments x 6 planted days = 30 cells (the W-PE tape)'
+    certification_campaigns: '4 principal designs x 100 campaigns = 400 ([G p.25]/PD38); the pooled bound 0.7461% of [G p.25] is the 0/400 row, reported for information only'
+    calibration_campaigns: '4 designs x 20 calibration campaigns = 80 (PD39); never counted and their seeds never reused'
+    power_runs: 'PD46 grid 5 multipliers x PD46 horizons 2 x PD50 runs_per_cell 100 = 5 x 2 x 100 = 1000 planted runs (PD50); the fixture states the count, C6 owns the runner'
+
+holds:
+  synthetic_holdout_rule: 'each world carries its own synthetic holdout region so the freeze/seal path is
+    exercised; the real sealed market holdout is never consumed ([G p.24] "Use synthetic holdouts here;
+    never consume the real sealed market holdout to debug the tests")'
+  real_holdout_uses_in_0c:
+    values: {real_holdout_uses_in_0c: '0'}
+    derivations:
+      real_holdout_uses_in_0c: 'specs/search_spec.yaml region_scoping.real_holdout_uses_in_0c = 0; plan section 11; the receipt in 05_holdout_receipt.yaml documents a SYNTHETIC holdout access'
+  rows:
+    values:
+      W-ACC: {holdout_region: 'none (the c3 world is a 9-day replay; its holdout is declared by c1/fixtures, not here)', region: discovery}
+      W-ZE: {holdout_region: '2026-06-08..2026-06-09 (tape days 7..8)', region: holdout}
+      W-BL: {holdout_region: '2026-06-08..2026-06-09 (inherits the W-ZE tape)', region: holdout}
+      W-XS: {holdout_region: '2026-06-08..2026-06-09 (inherits the W-ZE tape)', region: holdout}
+      W-PE: {holdout_region: '2026-07-06..2026-07-07 (tape days 5..6)', region: holdout}
+      W-LK: {holdout_region: '2026-07-06..2026-07-07 (inherits the W-PE tape)', region: holdout}
+      W-FN: {holdout_region: '2026-06-08..2026-06-09 (inherits the W-ZE tape)', region: holdout}
+      W-FR: {holdout_region: 'none (a scenario world is never certified and never sealed)', region: discovery}
+    derivations:
+      W-ACC: 'c3 declares its own regions; duplicating them here would create a second source of truth'
+      W-ZE: 'the fixture declares the last two tape days as the synthetic holdout so the seal path is exercised on a world the fixture owns'
+      W-BL: 'the broken-link world is the W-ZE tape read with a shifted pairing, so its region map is the W-ZE map'
+      W-XS: 'the cross-sectional null permutes within date across the whole tape, so it must declare the same regions as its base tape'
+      W-PE: 'the planted world''s last two days are the synthetic holdout (the plant is not applied inside the holdout for a real search, but the fixture keeps the tape complete and the region gate does the work)'
+      W-LK: 'the leakage world is the W-PE tables plus injected columns, same regions'
+      W-FN: 'the funding null is the W-ZE tape with a zero-rate funding table, same regions'
+      W-FR: 'the friction world is a scenario, never a certified campaign, so it has no sealed region (stating this avoids inventing one)'
+
+readings: [R1, R2, R3, R4, R5, R6, R7, R8, R9, R10]
+
+scenario_index:
+- {file: 01_zero_edge.yaml, shows: 'W-ZE: channels, the 4x8 tape, the price path, the mean-adjustment identity, the moments, the coherence gates, the two witnesses and the shuffle enumeration'}
+- {file: 02_planted_edge.yaml, shows: 'W-PE: the PD46 grid and MERNE algebra, the per-cell net arithmetic, the pinned cell, monotonicity, and the W-LK injection list with its refusals'}
+- {file: 03_funding_friction.yaml, shows: 'W-FN and W-FR: the zero-rate funding null, the friction settlement arithmetic, the cost model and the campaign-error exclusion'}
+- {file: 04_traps.yaml, shows: 'the six mandatory [G p.24] traps plus the execution-delay sensitivity'}
+- {file: 05_holdout_receipt.yaml, shows: 'the synthetic holdout artefact, the receipt manifest and the region negative paths'}
