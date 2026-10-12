@@ -19,7 +19,10 @@ record, D134) — the record is machine-readable, every [G] quotation is a schem
 input is digest-checked against the pin the verifier accepted, and **bit-identical regeneration alone
 is explicitly NOT the acceptance** (`docs/plan_phase0c.md` section 6 C6; the D122 lesson).
 
-Verbatim policy (PB6-1). Every [G] quotation in this record was extracted from the PDF's text layer
+Verbatim policy (PB6-1). Every [G] quotation in this record is the **complete** passage the page
+carries (the review found two silently truncated ones — the [G p.15] literature anchor's third
+sentence and the [G p.34] research-claim paragraph's last sentence — and both are restored).
+Quotations were extracted from the PDF's text layer
 (`pypdf` on `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf`) and transcribed with
 the characters the file itself carries (ordinary hyphens; no en-dash rewrites). Each quotation is a
 `schema const` in `reports/gate_b/record_schema.json`, so an edited quotation is a schema violation.
@@ -153,7 +156,8 @@ work packages the record rests on, and two **independent replays**:
 | `pb4_report_fixtures` | `tests/fixtures/hand/pb4/verify_oracle.py` | the cost/risk/stress oracle (648 checks) |
 | `pb5_baseline_fixtures` | `tests/fixtures/hand/pb5/verify_oracle.py` | the baselines oracle (8,766 checks) |
 | `pb3_ledger_replay` | `python -m aiquant.crypto.ledger_cli --fixture pb3` | slow reference vs fast engine over every pb3 program: per-program digest, largest single-event residual, total, applied tolerance, verdict, the five-component decomposition, and the `OVERALL` digest |
-| `pb4_tolerance_replay` | `python -m aiquant.crypto.ledger_cli --fixture pb4` | the PD13 v2 larger-ledger application (events, applied tolerance, verdict), the carry stress, the class-(iii) ordering sensitivity and the cost-scenario statement |
+| `pb4_tolerance_block` | `python -m aiquant.gates.tolerance_readout` | the pb4 report's own published tolerance block (`sum_of_per_event_bounds`, `materiality_cap`, `mean_account_equity`, `applied_total_tolerance`, the bound/cap flags, the unexplained events) as one canonical JSON line, plus the report digest |
+| `pb4_tolerance_replay` | `python -m aiquant.crypto.ledger_cli --fixture pb4` | the PD13 v2 larger-ledger application (events, applied tolerance, verdict), the carry stress, the class-(iii) ordering sensitivity and the cost-scenario statement; its printed tolerance line is cross-checked against the read-out's block |
 
 Each check first re-hashes every `MANIFEST.sha256` line of its fixture directory (the same guard
 `make oracles` applies) and refuses on any mismatch; then the command's exit status, success marker
@@ -233,10 +237,13 @@ and the final two sentences (`G_P19_ENGINE_AGREEMENT`, `G_P19_TOLERANCE`, `G_P19
 * `largest_observed_per_event_residual` — the maximum over the programs (with the program and event
   it occurred at), plus `applied_tolerances` (min/max/count) and a boolean
   `largest_residual_within_applied_tolerance`.
-* `materiality_cap_check` — from the pb4 replay: the event count, the applied total tolerance, the
-  mean account equity, the verdict, and `cap_binding` (= the applied tolerance equals
-  `min(sum of bounds, 1 bp x mean equity)` and the cap is the binding side — computed from the
-  parsed readings and the spec's cap row, not asserted).
+* `materiality_cap_check` — from the pb4 report's own published tolerance block (PB6-13): the
+  event count, `sum_of_per_event_bounds`, `materiality_cap`, `mean_account_equity`,
+  `applied_total_tolerance`, the bound/cap flags and the unexplained events, plus `cap_binding`
+  (= the materiality cap is the smaller side of the min). The build verifies
+  `applied == min(bounds, cap)` and `cap == 1 bp x mean equity` from those figures and
+  cross-checks the pb4 replay's printed line against the block; a block that breaks either
+  identity refuses.
 * `difference_decomposition` — one entry per [G p.19] component (`timing`, `fills`, `rounding`,
   `costs`, `margin_events`) plus the residual `unexplained` term, each with the maximum absolute
   measured value across the replays, a `verdict` and a `basis`. The verdict rule (PB6-6, stated in
@@ -255,6 +262,12 @@ and the final two sentences (`G_P19_ENGINE_AGREEMENT`, `G_P19_TOLERANCE`, `G_P19
 * `position_changes_funding_and_fees` — the [G p.19] statement that position changes, funding and
   fees reconcile exactly apart from declared rounding, with the measured basis (the residuals above,
   the per-event bounds, and the pb3 oracle's own agreement count).
+* `replay_stress_readings` — the pb4 replay's own printed readings (its digest, the cost-scenario
+  statement, the capacity line, the class-(iii) ordering sensitivity, the carry-stress outcome
+  and the trend refusal), published as one block.
+* `agreement_reading` (PB6-11, `recorded_for_ratification`) — the reading the record applies to
+  [G p.19] (the PB3/PB4 ledger pair IS the two implementations for the fixed baselines) with its
+  measured basis; it appears on page one.
 * `two_implementation_independence` — the writing requirement of plan PB3: `engine.py` must not
   import, call or share state with `reference.py`, checked by an AST/import scan test; the record
   points at that test and at the design statement.
@@ -396,6 +409,16 @@ list. The note records the D122 lesson: a bit-identical regeneration alone is NO
 
 Plan PB6 acceptance, verbatim requirement → test:
 
+**The committed record (F2).** `test_the_committed_record_regenerates_bit_identically` re-reads the
+committed `reports/gate_b/gate_b.json` and `.md`, validates the schema, asserts the whole content
+list below, re-hashes every pinned input live, checks the replay pins against
+`crypto_checks.ACCEPTED_REPLAY_DIGESTS`, and rebuilds the payload from the record's own recorded
+evidence (dropping only the fields that move with the live tree: `determinism`, the record's own
+`code_commit`/`code_source_sha256`, and the documents that grow by design). While the PB5 pins are
+unfilled the record cannot exist and the test **skips with that reason**; filling the pins (PB6-9)
+exercises it, so the plan's "content assertions, not just regeneration" is verified on the real
+artifact and not only on the synthetic tree.
+
 1. "the record regenerates bit-identically from the manifest" →
    `test_the_pure_builder_is_deterministic` (two builds, one canonical text) and, on the committed
    record, `test_the_committed_record_regenerates_bit_identically` (`make gate-b` twice; the printed
@@ -412,8 +435,10 @@ Plan PB6 acceptance, verbatim requirement → test:
 4. "the parity tolerance actually applied is stated with the largest observed per-event residual and
    the materiality cap check" → `test_the_parity_tolerance_and_the_largest_residual_are_published`
    (the readings equal the replay's parsed output; the largest residual is the max over programs and
-   sits inside the applied tolerance; the cap check is present with its binding statement) and
-   `test_the_replay_digests_are_the_recorded_ones` (pb3 `8707a619…`, pb4 `c8c8fb43…`).
+   sits inside the applied tolerance) and `test_the_live_replays_publish_the_recorded_digests`
+   (pb3 `8707a619…`, pb4 `ef92f426…` — the pb4 report publishes the spec identity, so its digest
+   moved with the v3 addendum; escalation 4). The cap figures are the pb4 report's own published
+   block, asserted by `test_the_materiality_cap_figures_are_the_pb4_reports_own`.
 5. "the engine-agreement difference decomposition reports its verdict per component (timing, fills,
    rounding, costs, margin) and states that unexplained residuals block promotion" →
    `test_the_decomposition_has_a_verdict_per_component` (exactly the five components plus the
@@ -430,7 +455,8 @@ Plan PB6 acceptance, verbatim requirement → test:
 8. "every baseline verdict traces to frozen artefacts (spec hash, code commit, snapshot ids)" →
    `test_every_baseline_verdict_traces_to_frozen_artefacts` (each row's `traces_to` equals the
    record's spec canonical hash and the freeze's code commit, and carries at least one snapshot id),
-   plus `test_the_pinned_inputs_still_carry_their_digests` against the live files.
+   plus `test_the_declared_pins_are_the_accepted_ones` and the committed-record test below against
+   the live files.
 9. "a bit-identical regeneration alone must NOT satisfy this acceptance" → requirement 2 above.
 
 Plan section 7 / 8 additions: the record's own suite is cited in `test_suites`
@@ -441,7 +467,8 @@ Refusals (plan: "typed refusals for every missing/unreadable input") →
 the register + the traceability file: the refusal names the input), `test_a_moved_pinned_byte_refuses`
 (a re-written pinned file refuses; the message names the pin), `test_an_unpinned_artifact_refuses`,
 `test_a_malformed_register_row_refuses`, `test_an_unmapped_pb6_traceability_row_refuses`,
-`test_a_failing_check_refuses_and_writes_nothing`, `test_the_record_is_validated_against_its_schema`
+`test_a_failing_check_refuses_and_writes_nothing` (F7: `main` exits 2, writes nothing, and the
+manifest-level refusal holds), `test_the_record_conforms_to_its_schema`
 (a mutated record fails schema validation), and `test_make_gate_b_refuses_today_naming_the_missing_baselines`
 (the recorded Phase-1 state: `make gate-b` exits 2 naming `reports/pb5/baselines.json` etc.).
 
@@ -503,7 +530,7 @@ injected (the fake tree has no fixtures). The production default path is the rea
 | a declared input is present but not JSON / not an object / missing a required key | the path and the key | `test_an_unreadable_input_refuses` |
 | a pinned artifact's bytes moved | the path, the accepted pin and the live digest | `test_a_moved_pinned_byte_refuses` |
 | an artifact is required but has no accepted pin recorded yet (the Phase-1 PB5 trio) | the path and the pending pin's source | `test_an_unpinned_artifact_refuses` |
-| the crypto spec is not `FROZEN_v2` | the spec path and its status | `test_a_spec_that_is_not_frozen_refuses` |
+| the crypto spec is not the loader's frozen status | the spec path and its status | `test_a_spec_that_is_not_frozen_refuses` |
 | a fixture manifest is not the frozen one | the manifest and the differing file | `test_a_failing_check_refuses_and_writes_nothing` |
 | an oracle exits non-zero or omits its marker | the check id and the tail of the output | idem |
 | a ledger replay exits non-zero (a blocking parity) | the check id and the printed problem | idem |
@@ -521,10 +548,10 @@ injected (the fake tree has no fixtures). The production default path is the rea
 * **PB6-2 Register/traceability parsing** — `gate_b.py` implements its own parsers instead of
   importing `gate_a`'s (which are bound to WP13 and raise `GateAError`), and a test asserts the two
   parsers agree field for field on the live register, so the formats cannot drift apart.
-* **PB6-3 The E7 `records.manifest_form` item** — carried as the record-local limitation
-  `L-PB5-MANIFEST-FORM`; the spec is **not** changed by this work package (the reasons in section
-  2.7). Flagged for the controller: the queued addendum is a spec-version decision, not a record
-  decision.
+* **PB6-3 The E7 `records.manifest_form` item** — **CLOSED 2026-10-12** by the controller's E7
+  decision and the v3 spec addendum (section 2.7, PB6-10): the spec carries the `records`
+  section, the loader requires `FROZEN_v3`, and the record-local row `L-PB5-MANIFEST-FORM` is
+  carried closed with its closure evidence. The controller still owes the D-row.
 * **PB6-4 The B-row verdict derivation** — derived from measured facts (section 2.3): `b1` is
   `satisfied` with E4 carried (the row's evidence exists; [G p.15] says Gate B may pass while
   marking exact LTW replication LIMITED); `b2` is `not_satisfied` when the measured [G p.19]
@@ -568,6 +595,42 @@ injected (the fake tree has no fixtures). The production default path is the rea
   D121 values stay the v2-era acceptance readings.
 
 ---
+
+* **PB6-11 THE ENGINE-AGREEMENT READING (the controller's F12 ruling, recorded for
+  ratification)** — the [G p.19] "agreement between two implementations" for the *fixed baselines*
+  is read as satisfied by the **PB3/PB4 ledger pair**: the baselines run on the ledger's single
+  exact path, so the two implementations compared are the slow event reference and the fast engine,
+  replayed over the committed fixture worlds at build time. The record publishes this explicitly
+  (`engine_agreement.agreement_reading`, `status: recorded_for_ratification`, with its measured
+  basis: every pb3 program PASSing its parity check, the pb4 PD13 v2 application and the pb4
+  tolerance-block read-out) rather than leaving the reading implicit; the finer-data replay of the
+  same section stays the open exception E5. Ratified or amended by the controller.
+* **PB6-12 THE STRICTER CONSUMER OF `data_snapshots` (F10)** — the crypto spec declares
+  `data_snapshots`/`comparators` *additive* ("never required", so a fixture run's frozen bytes
+  cannot move), while this record **requires** `data_snapshots` from the freeze: it is the identity
+  block every verdict traces to ([G p.5]). The real `--freeze` writer always emits it (the D135-era
+  header/freeze change), so the record is a stricter consumer of the same artifact, not a
+  contradiction; a freeze without it refuses, naming the missing block. Recorded here rather than
+  bumping the spec a second time.
+* **PB6-13 THE CAP FIGURES ARE THE PB4 REPORT'S OWN (F3)** — the materiality-cap arithmetic is
+  parsed from the pb4 report's published tolerance block by
+  `python -m aiquant.gates.tolerance_readout` (a manifest-guarded check), not derived from the
+  spec's starting equity: the record publishes the report's `sum_of_per_event_bounds`,
+  `materiality_cap`, `mean_account_equity` and `applied_total_tolerance`, verifies
+  `applied == min(bounds, cap)` and `cap == 1 bp x mean equity` at build time, and cross-checks the
+  replay's printed line against the block. A block that breaks either identity refuses.
+* **PB6-14 THE VERDICT RULES AFTER THE REVIEW (F1, F5, F6)** — (a) the unexplained term counts by
+  **magnitude** (`abs(...)`), and the section verdict includes the residual term's own verdict, so a
+  signed residual beyond the tolerance can no longer read as agreement; (b) the accepted replay
+  digests are **build-time pins** in `crypto_checks.ACCEPTED_REPLAY_DIGESTS` (a moved digest refuses
+  without a test), and the parsed pb3 reading must reproduce the replay's own `OVERALL` from its
+  per-program digests (a truncated or edited reading refuses); (c) the per-program total and the
+  "every program passed" terms are each covered by a killing test.
+* **PB6-15 THE COMMITTED-RECORD TEST AND THE NAMING (F2, F7, F8)** — the acceptance runs on the
+  committed artifact (`test_the_committed_record_regenerates_bit_identically`, skip-with-reason
+  while the PB5 pins are unfilled), the refusal tests are split into a check-level one and a
+  `main`-level one that proves nothing is written, and `decision.b_rows_not_fully_satisfied` replaces
+  the carried Gate A name `b_rows_with_an_open_exception` (which described a different condition).
 
 ## 9. Escalations (the last section by rule)
 

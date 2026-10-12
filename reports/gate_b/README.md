@@ -41,7 +41,10 @@ record anywhere (PB6 design section 8, PB6-9).
 2. The parity tolerance **actually applied** (small-fixture `$0.01`, the PD13 v2 per-event bound
    `max($0.01, 2 x lot-step notional)`, the 1 bp-of-mean-equity materiality cap), the **largest
    observed per-event residual** parsed from the pb3 replay, and the materiality-cap check parsed
-   from the pb4 replay.
+   from **the pb4 report's own published tolerance block** (`python -m
+   aiquant.gates.tolerance_readout`: `sum_of_per_event_bounds`, `materiality_cap`,
+   `mean_account_equity`, `applied_total_tolerance`), with `applied == min(bounds, cap)` and
+   `cap == 1 bp x mean equity` verified at build time. Nothing is derived from the spec's equity.
 3. The [G p.19] difference decomposition with a **verdict per component** (timing, fills, rounding,
    costs, margin) plus the residual term, and the explicit statement that unexplained P&L residuals
    block promotion.
@@ -68,8 +71,12 @@ record anywhere (PB6 design section 8, PB6-9).
 SHA-256 digests; two runs on one host must print the same pair. **Bit-identical regeneration alone
 is not the acceptance** (`docs/plan_phase0c.md` section 6 C6; the D122 lesson):
 `determinism.content_assertions_passed` must be `true` **and** `tests/unit/gates/test_gate_b.py`
-must pass, which re-reads the committed record, re-hashes every pinned input live, re-parses the
-register, and includes mutation probes proving the assertions are not vacuous.
+must pass, which re-reads the committed record, re-hashes every pinned input live, asserts the
+recorded replay pins against `crypto_checks.ACCEPTED_REPLAY_DIGESTS`, rebuilds the payload from
+the record's own recorded evidence, re-parses the register, and includes mutation probes proving
+the assertions are not vacuous. The committed-record test
+(`test_the_committed_record_regenerates_bit_identically`) skips **with its reason** until the PB5
+pins are filled, and is exercised by the fill-the-pins step.
 
 `source_manifest.code_commit` is the commit of the code that generated the record (the house
 `code_commit` rule every report follows), so it is necessarily the parent of the commit that adds
@@ -78,7 +85,11 @@ baselines' own code version is a separate field (`source_manifest.frozen_baselin
 the two are never conflated.
 
 The record is a committed aggregate: it reads no `data/` path (the membership log's identity is read
-from the pinned PB2 report, whose header publishes it) and it runs no shell.
+from the pinned PB2 report, whose header publishes it) and it runs no shell. It is also a
+**stricter consumer** of the freeze than the spec's `records.manifest_additive_blocks` row (which
+calls `data_snapshots`/`comparators` optional so a fixture run's bytes never move): the record
+requires `data_snapshots` because it is the identity block every verdict traces to ([G p.5]), and
+the real `--freeze` writer always emits it (specs/pb6_design.md PB6-12).
 
 ## What this record deliberately does not do
 

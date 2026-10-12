@@ -1,13 +1,16 @@
 """The checks the Gate B record runs ([G p.2] "checks performed"; plan PB6).
 
-Six checks, in the record's fixed order:
+Seven checks, in the record's fixed order:
 
 * the four committed, manifest-locked crypto fixture oracles (pb2 eligibility/universe, pb3 ledger,
   pb4 cost/risk/stress, pb5 baselines), each run exactly as ``make oracles`` runs them, so a broken
   oracle fails the record the same way it fails the gate; and
 * two **independent replays** ([G p.34] B2's "independent replay"): ``python -m
   aiquant.crypto.ledger_cli --fixture pb3`` (the slow event reference against the fast engine over
-  every pb3 program) and ``--fixture pb4`` (the PD13 v2 larger-ledger tolerance application).
+  every pb3 program) and ``--fixture pb4`` (the PD13 v2 larger-ledger tolerance application); and
+* one **read-out**: ``python -m aiquant.gates.tolerance_readout`` prints the pb4 report's own
+  published tolerance block, so the record's materiality-cap arithmetic is a parsed measurement
+  (F3) rather than an assumption about the fixture's equity.
 
 The replays publish their readings on standard output, so this module parses them into exact
 :class:`~fractions.Fraction` values (:func:`parse_pb3_replay`, :func:`parse_pb4_replay`) instead of
@@ -23,6 +26,8 @@ unchanged: :func:`run_replay_check` calls
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -34,17 +39,24 @@ from typing import Final, TypeVar
 
 from aiquant.gates import checks as ck
 from aiquant.gates.errors import GateBError
+from aiquant.gates.tolerance_readout import READOUT_MARKER
 from aiquant.runs.numbers import decimal_text
 
 __all__ = [
+    "ACCEPTED_REPLAY_DIGESTS",
     "CRYPTO_CHECKS",
     "CRYPTO_CHECK_BY_ID",
     "DECOMPOSITION_COMPONENTS",
+    "REPLAY_CHECKS",
+    "REQUIRED_CHECK_IDS",
     "LedgerProgramReading",
     "LedgerReplayReadings",
     "ToleranceApplicationReadings",
+    "ToleranceBlockReadings",
     "parse_pb3_replay",
     "parse_pb4_replay",
+    "parse_tolerance_readout",
+    "require_overall_consistency",
     "run_replay_check",
 ]
 
@@ -71,6 +83,24 @@ _ASSIGNMENT: Final = re.compile(r"(\w+)=(-?[0-9]+(?:\.[0-9]+)?)")
 _OVERALL_LINE: Final = re.compile(r"^OVERALL  ([0-9a-f]{64})$")
 
 _PB4_DIGEST_LINE: Final = re.compile(r"^pb4  ([0-9a-f]{64})$")
+
+#: The replay digests the verifier accepted: D121's ``OVERALL`` for the pb3 replay (its event
+#: hashes carry no spec field, so a spec version move does not touch it), and the pb4 report digest
+#: **as of the v3 spec addendum** — the D121 reading
+#: ``c8c8fb431e58f63aea574c6aee639fd4d227d09b309beab89de43e0aec3a04e7`` was the v2-era value, and
+#: that report publishes ``spec_status``/``spec_sha256``, so its digest is a function of the spec
+#: version by construction (specs/pb6_design.md escalation 4). A replay that prints anything else
+#: refuses at build time: ``make gate-b`` alone catches a moved digest.
+ACCEPTED_REPLAY_DIGESTS: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType(
+    {
+        "pb3_ledger_replay": MappingProxyType(
+            {"overall_sha256": "8707a61990479bc462f29fc393746977353c34411eba7d82f86b42cecf45ed98"}
+        ),
+        "pb4_tolerance_replay": MappingProxyType(
+            {"report_digest": "ef92f4260ab442092f41c46119f3ddf80fd0a96148d6bc1d367c08f464d86d4f"}
+        ),
+    }
+)
 _PB4_TOLERANCE_LINE: Final = re.compile(
     r"^    tolerance (\d+) events: applied (.+?), verdict (PASS|FAIL|BLOCK)$"
 )
@@ -131,6 +161,39 @@ class LedgerReplayReadings:
                 "regime": self.regime,
                 "overall_sha256": self.overall_sha256,
                 "programs": [dict(row.as_mapping()) for row in self.programs],
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ToleranceBlockReadings:
+    """The pb4 report's published tolerance block (the materiality-cap arithmetic, measured)."""
+
+    digest: str
+    events: int
+    sum_of_per_event_bounds: Fraction
+    materiality_cap: Fraction
+    mean_account_equity: Fraction
+    applied_total_tolerance: Fraction
+    per_event_bounds_satisfied: bool
+    cap_exceeded: bool
+    unexplained_events: tuple[int, ...]
+    verdict: str
+
+    def as_mapping(self) -> Mapping[str, object]:
+        """A JSON-safe record of the block (exact decimal strings)."""
+        return MappingProxyType(
+            {
+                "digest": self.digest,
+                "events": self.events,
+                "sum_of_per_event_bounds": _decimal_text(self.sum_of_per_event_bounds),
+                "materiality_cap": _decimal_text(self.materiality_cap),
+                "mean_account_equity": _decimal_text(self.mean_account_equity),
+                "applied_total_tolerance": _decimal_text(self.applied_total_tolerance),
+                "per_event_bounds_satisfied": self.per_event_bounds_satisfied,
+                "cap_exceeded": self.cap_exceeded,
+                "unexplained_events": list(self.unexplained_events),
+                "verdict": self.verdict,
             }
         )
 
@@ -332,6 +395,68 @@ def parse_pb4_replay(stdout: str) -> ToleranceApplicationReadings:
     )
 
 
+def parse_tolerance_readout(stdout: str) -> ToleranceBlockReadings:
+    """The pb4 report's tolerance block, parsed from the read-out's JSON line.
+
+    Raises:
+        GateBError: the marker or the JSON object is missing, or a value is malformed.
+    """
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    if READOUT_MARKER not in lines:
+        raise GateBError(f"the tolerance read-out printed no {READOUT_MARKER} marker")
+    index = lines.index(READOUT_MARKER)
+    if index + 1 >= len(lines):
+        raise GateBError("the tolerance read-out printed no JSON payload")
+    try:
+        payload = json.loads(lines[index + 1])
+    except json.JSONDecodeError as error:
+        raise GateBError(f"the tolerance read-out payload is not JSON: {error}") from error
+    if not isinstance(payload, Mapping):
+        raise GateBError("the tolerance read-out payload must be an object")
+    block = payload.get("tolerance")
+    if not isinstance(block, Mapping):
+        raise GateBError("the tolerance read-out payload carries no tolerance block")
+    for key in (
+        "events",
+        "sum_of_per_event_bounds",
+        "materiality_cap",
+        "mean_account_equity",
+        "applied_total_tolerance",
+        "per_event_bounds_satisfied",
+        "cap_exceeded",
+        "unexplained_events",
+        "verdict",
+    ):
+        if key not in block:
+            raise GateBError(f"the tolerance block is missing {key!r}")
+    digest = _text_of(payload.get("digest"), "digest")
+    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise GateBError(f"the tolerance read-out digest {digest!r} is not a SHA-256")
+    unexplained = block["unexplained_events"]
+    if not isinstance(unexplained, list):
+        raise GateBError("unexplained_events must be a list")
+    return ToleranceBlockReadings(
+        digest=digest,
+        events=int(block["events"]),
+        sum_of_per_event_bounds=_exact(str(block["sum_of_per_event_bounds"]), "sum of bounds"),
+        materiality_cap=_exact(str(block["materiality_cap"]), "materiality cap"),
+        mean_account_equity=_exact(str(block["mean_account_equity"]), "mean account equity"),
+        applied_total_tolerance=_exact(
+            str(block["applied_total_tolerance"]), "applied total tolerance"
+        ),
+        per_event_bounds_satisfied=bool(block["per_event_bounds_satisfied"]),
+        cap_exceeded=bool(block["cap_exceeded"]),
+        unexplained_events=tuple(int(item) for item in unexplained),
+        verdict=_text_of(block["verdict"], "verdict"),
+    )
+
+
+def _text_of(node: object, where: str) -> str:
+    if not isinstance(node, str) or not node:
+        raise GateBError(f"the tolerance read-out {where} must be a non-empty string")
+    return node
+
+
 _Readings = TypeVar("_Readings")
 
 
@@ -356,7 +481,51 @@ def run_replay_check(
         GateBError: the printed output cannot be parsed.
     """
     result, stdout = ck.execute_check(spec, repo_root, python)
-    return result, parser(stdout)
+    readings = parser(stdout)
+    _require_accepted_digests(spec.id, result)
+    if isinstance(readings, LedgerReplayReadings):
+        require_overall_consistency(readings)
+    return result, readings
+
+
+def require_overall_consistency(readings: LedgerReplayReadings) -> None:
+    """The published per-program digests must reproduce the replay's own ``OVERALL`` digest.
+
+    The pb3 command hashes ``"<program>:<digest>"`` per program (``aiquant.crypto.ledger_cli``),
+    so a reading whose program list was truncated or edited cannot carry the accepted overall
+    digest. This is the check that makes a mangled reading impossible to publish as the replay's.
+
+    Raises:
+        GateBError: the recomputed digest differs from the parsed ``OVERALL``.
+    """
+    joined = "\n".join(f"{row.program}:{row.digest}" for row in readings.programs)
+    recomputed = hashlib.sha256(joined.encode("utf-8")).hexdigest()
+    if recomputed != readings.overall_sha256:
+        raise GateBError(
+            f"the pb3 replay reading's {len(readings.programs)} program digests reproduce "
+            f"{recomputed}, not its published OVERALL {readings.overall_sha256}: the reading is "
+            "not the replay's own output"
+        )
+
+
+def _require_accepted_digests(check_id: str, result: ck.CheckResult) -> None:
+    """Refuse a replay whose printed digest is not the one the verifier accepted (F5).
+
+    Raises:
+        GateBError: the pin moved, naming the check, the pin and both digests.
+    """
+    accepted = ACCEPTED_REPLAY_DIGESTS.get(check_id)
+    if accepted is None:
+        return
+    printed = dict(result.pins)
+    for name, expected in accepted.items():
+        live = printed.get(name)
+        if live != expected:
+            raise GateBError(
+                f"the {check_id} replay printed {name}={live!r}, not the accepted {expected!r}: "
+                "the record never rebases a replay digest (a re-recorded digest is a controller "
+                "decision and this pin is updated deliberately with the reason)"
+            )
 
 
 #: The checks, in the record's fixed order: the four fixture oracles, then the two replays.
@@ -417,6 +586,17 @@ CRYPTO_CHECKS: Final[tuple[ck.CheckSpec, ...]] = (
         pins=(("overall_sha256", r"^OVERALL  ([0-9a-f]{64})$"),),
     ),
     ck.CheckSpec(
+        id="pb4_tolerance_block",
+        argv=("-m", "aiquant.gates.tolerance_readout"),
+        success_marker=READOUT_MARKER,
+        evidence=(
+            "src/aiquant/gates/tolerance_readout.py",
+            "tests/fixtures/hand/pb4/MANIFEST.sha256",
+        ),
+        manifests=("tests/fixtures/hand/pb4",),
+        pins=(("report_digest", r'^\{"digest": "([0-9a-f]{64})"'),),
+    ),
+    ck.CheckSpec(
         id="pb4_tolerance_replay",
         argv=("-m", "aiquant.crypto.ledger_cli", "--fixture", "pb4"),
         success_marker="verdict PASS",
@@ -432,9 +612,13 @@ CRYPTO_CHECKS: Final[tuple[ck.CheckSpec, ...]] = (
 #: The checks by id (a caller names a check; an unknown id raises).
 CRYPTO_CHECK_BY_ID: Final[Mapping[str, ck.CheckSpec]] = {spec.id: spec for spec in CRYPTO_CHECKS}
 
-#: The replay checks whose stdout this module parses (the fixture oracles publish no readings).
+#: The replay/read-out checks whose stdout this module parses (the oracles publish no readings).
 REPLAY_CHECKS: Final[Mapping[str, str]] = MappingProxyType(
-    {"pb3_ledger_replay": "pb3", "pb4_tolerance_replay": "pb4"}
+    {
+        "pb3_ledger_replay": "pb3",
+        "pb4_tolerance_replay": "pb4",
+        "pb4_tolerance_block": "pb4_block",
+    }
 )
 
 #: The checks a run must produce, in order (the record refuses a bundle that omits one).

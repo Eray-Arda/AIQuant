@@ -490,7 +490,7 @@
     },
     "checks_performed": {
       "type": "array",
-      "minItems": 6,
+      "minItems": 7,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -663,6 +663,8 @@
         "largest_observed_per_event_residual",
         "applied_tolerances",
         "materiality_cap_check",
+        "replay_stress_readings",
+        "agreement_reading",
         "difference_decomposition",
         "position_changes_funding_and_fees",
         "two_implementation_independence",
@@ -786,6 +788,7 @@
           }
         },
         "materiality_cap_check": {
+          "description": "The pb4 report's own published tolerance block: every figure is parsed from the report (the read-out check), and the record verifies applied == min(sum of bounds, cap) and cap == 1 bp x mean equity before publishing it.",
           "type": "object",
           "additionalProperties": false,
           "required": [
@@ -794,6 +797,10 @@
             "applied_total_tolerance",
             "mean_account_equity_usd",
             "materiality_cap_usd",
+            "sum_of_per_event_bounds",
+            "per_event_bounds_satisfied",
+            "cap_exceeded",
+            "unexplained_events",
             "cap_binding",
             "verdict",
             "basis"
@@ -804,9 +811,54 @@
             "applied_total_tolerance": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
             "mean_account_equity_usd": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
             "materiality_cap_usd": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
+            "sum_of_per_event_bounds": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
+            "per_event_bounds_satisfied": {"type": "boolean"},
+            "cap_exceeded": {"type": "boolean"},
+            "unexplained_events": {"type": "array", "items": {"type": "integer"}},
             "cap_binding": {"type": "boolean"},
             "verdict": {"enum": ["PASS", "FAIL", "BLOCK"]},
             "basis": {"type": "string", "minLength": 1}
+          }
+        },
+        "replay_stress_readings": {
+          "description": "The pb4 replay's own printed readings (the PD13 v2 application and the load-bearing stress lines), cross-checked against the tolerance block at build time.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "digest",
+            "events",
+            "applied_total_tolerance",
+            "verdict",
+            "cost_scenario",
+            "capacity",
+            "class_iii",
+            "carry_stress_survives",
+            "carry_transfer_from_spot",
+            "trend"
+          ],
+          "properties": {
+            "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "events": {"type": "integer", "minimum": 1},
+            "applied_total_tolerance": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
+            "verdict": {"enum": ["PASS", "FAIL", "BLOCK"]},
+            "cost_scenario": {"type": "string", "minLength": 1},
+            "capacity": {"type": "string", "minLength": 1},
+            "class_iii": {"type": "string", "minLength": 1},
+            "carry_stress_survives": {"type": "boolean"},
+            "carry_transfer_from_spot": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
+            "trend": {"type": "string", "minLength": 1}
+          }
+        },
+        "agreement_reading": {
+          "description": "PB6-11 (recorded for ratification): the [G p.19] reading the record applies, with its measured basis.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["statement", "status", "design_entry", "measured_basis"],
+          "properties": {
+            "statement": {"type": "string", "minLength": 1},
+            "status": {"const": "recorded_for_ratification"},
+            "design_entry": {"const": "specs/pb6_design.md PB6-11"},
+            "measured_basis": {"type": "string", "minLength": 1}
           }
         },
         "difference_decomposition": {
@@ -1091,7 +1143,7 @@
           }
         },
         "guide_anchor": {
-          "const": "Liu, Tsyvinski and Wu identify cryptocurrency market, size and momentum factors. Their asset-level crypto study is not a backtest of a modern single-venue perpetual universe."
+          "const": "Liu, Tsyvinski and Wu identify cryptocurrency market, size and momentum factors. Their asset-level crypto study is not a backtest of a modern single-venue perpetual universe. [S13] Preserve that distinction when carrying the original report's replication requirement into a free-data project."
         },
         "literature_note": {
           "const": "pin the paper version and any available author data/code. Transcribe its sample, price filters, market-cap inputs, return interval, sort timing, breakpoints, weights and missing-value rules into a definition sheet. Attempt numerical reconstruction only if those inputs and dates are available. Compare against the authors' portfolios on a common sample. If not, state which inputs prevent replication and retain the paper as an economic reference."
@@ -1207,7 +1259,7 @@
         "outcome",
         "outcome_basis",
         "b_row_verdicts",
-        "b_rows_with_an_open_exception",
+        "b_rows_not_fully_satisfied",
         "decision_if_missing_triggered",
         "insufficient_evidence_rule",
         "reproducibility_rule",
@@ -1233,7 +1285,8 @@
             "b2": {"type": "string", "minLength": 1}
           }
         },
-        "b_rows_with_an_open_exception": {
+        "b_rows_not_fully_satisfied": {
+          "description": "Rows whose verdict is not `satisfied` (F8: the Gate A name said 'with an open exception', a different condition).",
           "type": "array",
           "items": {"enum": ["b1", "b2"]}
         },
@@ -1358,7 +1411,7 @@
           "const": "A solo developer can perform these reviews at different times using fresh checklists, but should seek an independent review before presenting strong performance claims."
         },
         "research_claim": {
-          "const": "Use precise scope: an approximate SimFin factor reconstruction, a venue-specific perpetual benchmark, or a frozen candidate evaluated under the stated assumptions. Distinguish gross spreads from funded returns and historical evidence from prospective outcomes. Publish the negative findings and data restrictions."
+          "const": "Use precise scope: an approximate SimFin factor reconstruction, a venue-specific perpetual benchmark, or a frozen candidate evaluated under the stated assumptions. Distinguish gross spreads from funded returns and historical evidence from prospective outcomes. Publish the negative findings and data restrictions. A clean account of why the search found nothing is more informative than a selectively chosen equity curve."
         },
         "independent_review_claimed": {"const": false},
         "ltw_limited": {"type": "string", "minLength": 1},

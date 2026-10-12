@@ -24,8 +24,10 @@ Two layers:
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import json
+import re
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from pathlib import Path
@@ -41,6 +43,7 @@ from aiquant.gates.crypto_checks import (
     LedgerProgramReading,
     LedgerReplayReadings,
     ToleranceApplicationReadings,
+    ToleranceBlockReadings,
 )
 from aiquant.gates.errors import GateAError, GateBError
 from aiquant.gates.jsonschema_lite import SchemaError, validate_document
@@ -470,14 +473,20 @@ def _write_fake_tree(root: Path, status: str = "FROZEN_v3") -> str:
     return spec_canonical
 
 
+def _programs_overall(programs: Sequence[LedgerProgramReading]) -> str:
+    """The pb3 command's own OVERALL construction: sha256 of ``"<program>:<digest>"`` lines."""
+    joined = "\n".join(f"{row.program}:{row.digest}" for row in programs)
+    return hashlib.sha256(joined.encode("utf-8")).hexdigest()
+
+
 def _synthetic_checks() -> tuple[ck.CheckResult, ...]:
     """Six recorded check results of the declared ids, in the declared order."""
     results: list[ck.CheckResult] = []
     for index, spec in enumerate(cc.CRYPTO_CHECKS):
         pins: tuple[tuple[str, str], ...] = ()
         if spec.id == "pb3_ledger_replay":
-            pins = (("overall_sha256", PB3_OVERALL_SHA256),)
-        elif spec.id == "pb4_tolerance_replay":
+            pins = (("overall_sha256", _synthetic_pb3_overall()),)
+        elif spec.id in ("pb4_tolerance_replay", "pb4_tolerance_block"):
             pins = (("report_digest", PB4_REPORT_SHA256),)
         results.append(
             ck.CheckResult(
@@ -505,6 +514,42 @@ def _synthetic_checks() -> tuple[ck.CheckResult, ...]:
     return tuple(results)
 
 
+def _synthetic_pb3_overall() -> str:
+    """The synthetic pb3 programs' own overall digest (the fake is internally consistent)."""
+    zero = Fraction(0)
+    tiny = Fraction(1, 10**11)
+    return _programs_overall(
+        (
+            _program(
+                "s1_long",
+                tiny,
+                Fraction(1, 100) * 4,
+                {
+                    "timing": zero,
+                    "fills": zero,
+                    "rounding": zero,
+                    "costs": tiny / 2,
+                    "margin_events": zero,
+                    "unexplained": tiny / 2,
+                },
+            ),
+            _program(
+                "s2_short",
+                tiny / 2,
+                Fraction(1, 100) * 2,
+                {
+                    "timing": zero,
+                    "fills": zero,
+                    "rounding": zero,
+                    "costs": zero,
+                    "margin_events": zero,
+                    "unexplained": tiny / 2,
+                },
+            ),
+        )
+    )
+
+
 def _program(
     name: str, residual: Fraction, tolerance: Fraction, decomposition: Mapping[str, Fraction]
 ) -> LedgerProgramReading:
@@ -528,7 +573,7 @@ def _synthetic_readings() -> Mapping[str, Any]:
         "pb3": LedgerReplayReadings(
             family="pb3",
             regime="small_fixture",
-            overall_sha256=PB3_OVERALL_SHA256,
+            overall_sha256=_synthetic_pb3_overall(),
             programs=(
                 _program(
                     "s1_long",
@@ -569,6 +614,18 @@ def _synthetic_readings() -> Mapping[str, Any]:
             carry_stress_survives=True,
             carry_transfer_from_spot=Fraction(0),
             trend="refused (synthetic)",
+        ),
+        "pb4_block": ToleranceBlockReadings(
+            digest=PB4_REPORT_SHA256,
+            events=3,
+            sum_of_per_event_bounds=Fraction(8401, 100),
+            materiality_cap=Fraction(10),
+            mean_account_equity=Fraction(100000),
+            applied_total_tolerance=Fraction(10),
+            per_event_bounds_satisfied=True,
+            cap_exceeded=False,
+            unexplained_events=(),
+            verdict="PASS",
         ),
     }
 
@@ -669,10 +726,24 @@ def _violations(record: Mapping[str, Any], markdown: str) -> list[str]:
         cap["mean_account_equity_usd"]
     ):
         problems.append("the materiality cap is not 1 bp x mean account equity")
-    if cap["cap_binding"] != (
-        _fraction(cap["applied_total_tolerance"]) == _fraction(cap["materiality_cap_usd"])
+    if _fraction(cap["applied_total_tolerance"]) != min(
+        _fraction(cap["sum_of_per_event_bounds"]), _fraction(cap["materiality_cap_usd"])
     ):
-        problems.append("the cap-binding flag disagrees with the applied tolerance")
+        problems.append("the applied tolerance is not min(sum of bounds, materiality cap)")
+    if cap["cap_binding"] != (
+        _fraction(cap["materiality_cap_usd"]) <= _fraction(cap["sum_of_per_event_bounds"])
+    ):
+        problems.append("the cap-binding flag disagrees with the report's own figures")
+    problems.extend(
+        f"the materiality cap check's {key} is not a boolean"
+        for key in ("per_event_bounds_satisfied", "cap_exceeded")
+        if not isinstance(cap[key], bool)
+    )
+    if not _mapping(agreement["replay_stress_readings"])["cost_scenario"]:
+        problems.append("the pb4 replay's stress readings are empty")
+    reading = _mapping(agreement["agreement_reading"])
+    if reading["status"] != "recorded_for_ratification" or not reading["measured_basis"]:
+        problems.append("the [G p.19] agreement reading is not recorded for ratification")
 
     # 4. The difference decomposition: a verdict per component plus the residual term.
     decomposition = _mapping(agreement["difference_decomposition"])
@@ -689,9 +760,13 @@ def _violations(record: Mapping[str, Any], markdown: str) -> list[str]:
     if [row["component"] for row in residual] != ["unexplained"]:
         problems.append("the decomposition carries no unexplained residual term")
     replays = [_mapping(row) for row in _sequence(agreement["replays"])]
+    # F1: the unexplained term counts by MAGNITUDE — a signed residual beyond the tolerance
+    # (components can over-explain) is not "within" it, whatever its sign.
     inside_tolerance = all(
         row["verdict"] == "PASS"
         and _fraction(row["total_residual"]) <= _fraction(row["applied_tolerance"])
+        and abs(_fraction(_mapping(row["decomposition"])["unexplained"]))
+        <= _fraction(row["applied_tolerance"])
         for row in replays
     )
     for row in (*components, *residual):
@@ -833,6 +908,10 @@ def _violations(record: Mapping[str, Any], markdown: str) -> list[str]:
     )
     if decision["decision_if_missing_triggered"] != failing:
         problems.append("the decision-if-missing flag disagrees with the row verdicts")
+    if decision["b_rows_not_fully_satisfied"] != [
+        key for key, verdict in sorted(decision["b_row_verdicts"].items()) if verdict != "satisfied"
+    ]:
+        problems.append("b_rows_not_fully_satisfied disagrees with the row verdicts")
     expected = (
         gb.OUTCOME_BLOCK
         if "b2" in failing
@@ -1260,7 +1339,7 @@ def test_the_checks_performed_are_recorded_with_their_manifests(record: dict[str
             assert manifest["files"] >= 1
         assert check["marker"]
     pins = {check["id"]: check["pins"] for check in performed}
-    assert pins["pb3_ledger_replay"]["overall_sha256"] == PB3_OVERALL_SHA256
+    assert pins["pb3_ledger_replay"]["overall_sha256"] == _synthetic_pb3_overall()
     assert pins["pb4_tolerance_replay"]["report_digest"] == PB4_REPORT_SHA256
 
 
@@ -1455,7 +1534,8 @@ def test_an_unmapped_pb6_traceability_row_refuses(tmp_path: Path) -> None:
         gb.read_traceability(traceability)
 
 
-def test_a_failing_check_refuses_and_records_nothing(tmp_path: Path) -> None:
+def test_a_failing_oracle_refuses_at_the_check_level(tmp_path: Path) -> None:
+    """A non-zero exit or a missing marker refuses before any reading is parsed or published."""
     spec = ck.CheckSpec(
         id="never_passes",
         argv=("-c", "import sys; print('ran'); sys.exit(3)"),
@@ -1643,17 +1723,6 @@ def test_no_record_is_committed_while_the_frozen_baselines_are_absent() -> None:
     assert (REPO / "reports/gate_b/record_schema.json").is_file()
 
 
-def test_the_cli_refuses_and_writes_nothing(
-    fake_repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    out_dir = tmp_path / "would-be-record"
-    status = gb.main(["--repo-root", str(fake_repo), "--out-dir", str(out_dir), "--allow-dirty"])
-    assert status == 2
-    captured = capsys.readouterr()
-    assert "gate-b: REFUSED" in captured.err
-    assert not out_dir.exists()
-
-
 def test_the_crypto_checks_are_declared_once_and_in_a_fixed_order() -> None:
     ids = [spec.id for spec in cc.CRYPTO_CHECKS]
     assert ids == [
@@ -1662,6 +1731,7 @@ def test_the_crypto_checks_are_declared_once_and_in_a_fixed_order() -> None:
         "pb4_report_fixtures",
         "pb5_baseline_fixtures",
         "pb3_ledger_replay",
+        "pb4_tolerance_block",
         "pb4_tolerance_replay",
     ]
     assert len(ids) == len(set(ids))
@@ -1710,6 +1780,16 @@ def test_the_quoted_g_strings_are_the_pdf_text() -> None:
         "The original's broad Sharpe agreement rule is not enough: offsetting accounting errors "
         "can produce similar Sharpe ratios. Unexplained P&L residuals block promotion."
     )
+    assert gb.G_P15_LITERATURE_ANCHOR == (
+        "Liu, Tsyvinski and Wu identify cryptocurrency market, size and momentum factors. Their "
+        "asset-level crypto study is not a backtest of a modern single-venue perpetual universe. "
+        "[S13] Preserve that distinction when carrying the original report's replication "
+        "requirement into a free-data project."
+    )
+    assert gb.G_P34_RESEARCH_CLAIM.endswith(
+        "A clean account of why the search found nothing is more informative than a selectively "
+        "chosen equity curve."
+    )
     assert gb.G_P39_S13 == (
         "Liu, Y., Tsyvinski, A., and Wu, X. (2022). Common Risk Factors in Cryptocurrency. "
         "Journal of Finance, 77(2), 1133-1177."
@@ -1720,3 +1800,426 @@ def test_the_quoted_g_strings_are_the_pdf_text() -> None:
         gb.B_ROWS["b1"]["decision_if_missing"] == "Restrict the sample or market branch explicitly."
     )
     assert gb.B_ROWS["b2"]["decision_if_missing"] == "Block crypto strategy promotion."
+
+
+# --------------------------------------------------------------------------------------------------
+# The adversarial-review round (F1-F7, F12)
+# --------------------------------------------------------------------------------------------------
+def _reading_with(
+    residual: Fraction,
+    tolerance: Fraction,
+    decomposition: Mapping[str, Fraction],
+    verdict: str = "PASS",
+) -> LedgerReplayReadings:
+    """One-program pb3 reading with explicit values (the mutants' input)."""
+    program = _replace_program(
+        _program("s1_long", residual, tolerance, decomposition), verdict=verdict
+    )
+    return LedgerReplayReadings(
+        family="pb3",
+        regime="small_fixture",
+        overall_sha256=_programs_overall((program,)),
+        programs=(program,),
+    )
+
+
+def _record_with_replays(assembled: gb.EvidenceBundle, pb3: LedgerReplayReadings) -> dict[str, Any]:
+    readings = _synthetic_readings()
+    return gb.build_record(_replace(assembled, replays={**readings, "pb3": pb3}))
+
+
+def test_a_negative_unexplained_residual_beyond_the_tolerance_blocks(
+    assembled: gb.EvidenceBundle,
+) -> None:
+    """F1: the unexplained term counts by MAGNITUDE.
+
+    Components can over-explain (the frozen pb3 replay already publishes negative unexplained
+    values), so a signed residual beyond the tolerance must not read as "within" it: before the
+    fix this record published `within_the_applied_tolerance`, section `verified` and
+    `blocks_promotion: false`; after it, the section is blocked and the B2 row fails.
+    """
+    zero = Fraction(0)
+    only_unexplained = {
+        "timing": zero,
+        "fills": zero,
+        "rounding": zero,
+        "costs": zero,
+        "margin_events": zero,
+        "unexplained": Fraction(-1, 2),
+    }
+    record = _record_with_replays(
+        assembled, _reading_with(Fraction(0), Fraction(1, 100), only_unexplained)
+    )
+    validate_document(record, SCHEMA_PATH)
+    decomposition = record["engine_agreement"]["difference_decomposition"]
+    assert decomposition["verdict"] == "blocked_pending_investigation"
+    assert decomposition["blocks_promotion"] is True
+    term = decomposition["residual_term"][0]
+    assert term["measured_max_abs_decimal"] == "0.5"
+    assert term["verdict"] == "exceeds_the_applied_tolerance_blocks_promotion"
+    assert record["gate_ledger"]["b2"]["verdict"] == "not_satisfied"
+    assert record["decision"]["outcome"] == gb.OUTCOME_BLOCK
+    assert _violations(record, gb.render_markdown(record)) == []
+
+
+def test_a_negative_unexplained_residual_within_the_tolerance_stays_verified(
+    assembled: gb.EvidenceBundle,
+) -> None:
+    """The sign is irrelevant at the boundary: a magnitude inside the tolerance is inside it."""
+    zero = Fraction(0)
+    inside = {
+        "timing": zero,
+        "fills": zero,
+        "rounding": zero,
+        "costs": zero,
+        "margin_events": zero,
+        "unexplained": Fraction(-1, 1000),
+    }
+    record = _record_with_replays(assembled, _reading_with(Fraction(0), Fraction(1, 100), inside))
+    decomposition = record["engine_agreement"]["difference_decomposition"]
+    assert decomposition["verdict"] == "verified"
+    assert decomposition["blocks_promotion"] is False
+
+
+def test_a_program_total_beyond_its_tolerance_blocks(assembled: gb.EvidenceBundle) -> None:
+    """F6-a: the per-program total is part of the rule (mutant: drop it and this fails).
+
+    A program whose printed verdict is PASS but whose total residual exceeds its applied tolerance
+    is contradictory; the record must not call it agreement.
+    """
+    zero = Fraction(0)
+    one_component = {
+        "timing": zero,
+        "fills": zero,
+        "rounding": zero,
+        "costs": Fraction(1, 1000),
+        "margin_events": zero,
+        "unexplained": zero,
+    }
+    record = _record_with_replays(
+        assembled, _reading_with(Fraction(1), Fraction(1, 100), one_component)
+    )
+    decomposition = record["engine_agreement"]["difference_decomposition"]
+    assert decomposition["verdict"] == "blocked_pending_investigation"
+    assert decomposition["blocks_promotion"] is True
+    assert record["gate_ledger"]["b2"]["verdict"] == "not_satisfied"
+
+
+def test_a_blocked_program_with_a_zero_decomposition_still_blocks(
+    assembled: gb.EvidenceBundle,
+) -> None:
+    """F6-b: a BLOCKED program blocks even when the published decomposition shows nothing.
+
+    (Mutant: drop the `not all_pass` term from `blocks_promotion` and this record would publish
+    agreement over a parity check that refused.)
+    """
+    zero = Fraction(0)
+    clean = {
+        "timing": zero,
+        "fills": zero,
+        "rounding": zero,
+        "costs": zero,
+        "margin_events": zero,
+        "unexplained": zero,
+    }
+    record = _record_with_replays(
+        assembled, _reading_with(zero, Fraction(1, 100), clean, verdict="BLOCKED")
+    )
+    decomposition = record["engine_agreement"]["difference_decomposition"]
+    assert all(row["verdict"] == "no_measured_difference" for row in decomposition["components"])
+    assert decomposition["blocks_promotion"] is True
+    assert decomposition["verdict"] == "blocked_pending_investigation"
+    assert record["gate_ledger"]["b2"]["verdict"] == "not_satisfied"
+
+
+def test_an_empty_pb1_matrix_refuses(fake_repo: Path) -> None:
+    """F4: B1 needs BOTH sides; an empty source-by-instrument matrix is not evidence."""
+    for key, value in (
+        ("feeds", {}),
+        ("coverage", {}),
+        ("instruments", []),
+    ):
+        matrix = _pb1_source_by_instrument()
+        matrix[key] = value
+        _write(fake_repo / "reports/pb1/source_by_instrument.json", matrix)
+        bundle = gb.collect_evidence(
+            fake_repo,
+            inputs=_synthetic_pins(fake_repo),
+            spec_path=fake_repo / "specs/crypto_spec.yaml",
+            checks=(),
+            suite_specs=(),
+            allow_dirty=True,
+        )
+        assembled = _replace(
+            bundle,
+            checks=_synthetic_checks(),
+            replays=_synthetic_readings(),
+            suites=tuple(gb.SuiteResult(path=p, collected=10, role=r) for p, r in gb.TEST_SUITES),
+        )
+        with pytest.raises(GateBError, match=r"reports/pb1/source_by_instrument\.json"):
+            gb.build_record(assembled)
+    # the INFORMATIONAL lists may be empty: they are not the row's required evidence
+    for key, value in (
+        ("failures", []),
+        ("ambiguities", []),
+        ("symbols_with_month_gaps", {}),
+        ("metadata_evidence", []),
+    ):
+        matrix = _pb1_source_by_instrument()
+        matrix[key] = value
+        _write(fake_repo / "reports/pb1/source_by_instrument.json", matrix)
+        bundle = gb.collect_evidence(
+            fake_repo,
+            inputs=_synthetic_pins(fake_repo),
+            spec_path=fake_repo / "specs/crypto_spec.yaml",
+            checks=(),
+            suite_specs=(),
+            allow_dirty=True,
+        )
+        built = gb.build_record(
+            _replace(
+                bundle,
+                checks=_synthetic_checks(),
+                replays=_synthetic_readings(),
+                suites=tuple(
+                    gb.SuiteResult(path=p, collected=10, role=r) for p, r in gb.TEST_SUITES
+                ),
+            )
+        )
+        assert built["gate_ledger"]["b1"]["verdict"] == "satisfied", key
+    # restore the healthy matrix (the loop left the last variant in place)
+    _write(fake_repo / "reports/pb1/source_by_instrument.json", _pb1_source_by_instrument())
+
+
+def test_a_moved_replay_digest_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """F5: the accepted replay digests live in the builder, so `make gate-b` alone refuses."""
+    moved = {"pb3_ledger_replay": {"overall_sha256": "0" * 64}}
+    monkeypatch.setattr(cc, "ACCEPTED_REPLAY_DIGESTS", moved)
+    with pytest.raises(GateBError, match="never rebases a replay digest"):
+        cc.run_replay_check(cc.CRYPTO_CHECK_BY_ID["pb3_ledger_replay"], REPO, cc.parse_pb3_replay)
+    monkeypatch.undo()
+    result, readings = cc.run_replay_check(
+        cc.CRYPTO_CHECK_BY_ID["pb3_ledger_replay"], REPO, cc.parse_pb3_replay
+    )
+    assert result.pins == (
+        ("overall_sha256", cc.ACCEPTED_REPLAY_DIGESTS["pb3_ledger_replay"]["overall_sha256"]),
+    )
+    assert readings.overall_sha256 == PB3_OVERALL_SHA256
+
+
+def test_a_mangled_replay_reading_cannot_reproduce_the_overall_digest() -> None:
+    """The published program digests must reproduce the replay's own OVERALL (probe C's path)."""
+    full = _synthetic_readings()["pb3"]
+    cc.require_overall_consistency(full)  # the synthetic reading is internally consistent
+    truncated = LedgerReplayReadings(
+        family=full.family,
+        regime=full.regime,
+        overall_sha256=full.overall_sha256,
+        programs=full.programs[:1],
+    )
+    with pytest.raises(GateBError, match="not the replay's own output"):
+        cc.require_overall_consistency(truncated)
+
+
+def test_the_live_replay_reading_reproduces_its_overall_digest() -> None:
+    """The real replay's parsed reading passes the same check (and the accepted pin)."""
+    _, readings = cc.run_replay_check(
+        cc.CRYPTO_CHECK_BY_ID["pb3_ledger_replay"], REPO, cc.parse_pb3_replay
+    )
+    assert cc.require_overall_consistency(readings) is None
+    assert readings.overall_sha256 == PB3_OVERALL_SHA256
+
+
+def test_the_materiality_cap_figures_are_the_pb4_reports_own(
+    record: dict[str, Any],
+) -> None:
+    """F3: the cap arithmetic is parsed from the pb4 report, not assumed from the spec."""
+    cap = record["engine_agreement"]["materiality_cap_check"]
+    assert cap["mean_account_equity_usd"] == "100000"
+    assert cap["materiality_cap_usd"] == "10"
+    assert cap["sum_of_per_event_bounds"] == "84.01"
+    assert cap["applied_total_tolerance"] == "10"
+    assert cap["cap_binding"] is True
+    assert cap["per_event_bounds_satisfied"] is True
+    assert cap["cap_exceeded"] is False
+    assert cap["unexplained_events"] == []
+    assert "tolerance_readout" in cap["source"]
+    stress = record["engine_agreement"]["replay_stress_readings"]
+    assert stress["verdict"] == "PASS"
+    assert stress["carry_stress_survives"] is True
+    assert stress["carry_transfer_from_spot"] == "0"
+
+
+def test_a_tolerance_block_that_breaks_the_min_identity_refuses(
+    assembled: gb.EvidenceBundle,
+) -> None:
+    """The record verifies applied == min(sum of bounds, cap) before publishing the block."""
+    block = _synthetic_readings()["pb4_block"]
+    broken = _replace_pb4_block(block, applied_total_tolerance=Fraction(11))
+    readings = {**_synthetic_readings(), "pb4_block": broken}
+    with pytest.raises(GateBError, match=r"min\(sum of per-event bounds"):
+        gb.build_record(_replace(assembled, replays=readings))
+
+
+def test_a_tolerance_block_that_breaks_the_cap_rule_refuses(
+    assembled: gb.EvidenceBundle,
+) -> None:
+    """The 1-bp rule itself is checked against the report's own mean equity."""
+    block = _synthetic_readings()["pb4_block"]
+    broken = _replace_pb4_block(
+        block,
+        materiality_cap=Fraction(11),
+        applied_total_tolerance=Fraction(11),
+    )
+    readings = {**_synthetic_readings(), "pb4_block": broken}
+    with pytest.raises(GateBError, match="bp of its mean account equity"):
+        gb.build_record(_replace(assembled, replays=readings))
+
+
+def _replace_pb4_block(block: ToleranceBlockReadings, **changes: Any) -> ToleranceBlockReadings:
+    import dataclasses
+
+    return dataclasses.replace(block, **changes)
+
+
+def test_the_g19_agreement_reading_is_recorded_for_ratification(
+    record: dict[str, Any],
+) -> None:
+    """F12 (PB6-11): the reading the record applies is explicit, with its measured basis."""
+    reading = record["engine_agreement"]["agreement_reading"]
+    assert reading["status"] == "recorded_for_ratification"
+    assert reading["design_entry"] == "specs/pb6_design.md PB6-11"
+    assert "slow event reference" in reading["statement"]
+    assert "PB3" in reading["statement"] or "PB3/PB4" in reading["statement"]
+    assert "E5" in reading["measured_basis"]
+    page_one = _page_one(gb.render_markdown(record))
+    assert "recorded_for_ratification" in page_one
+
+
+def test_a_failing_check_refuses_and_writes_nothing(
+    fake_repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """F7: the refusal path of ``main`` writes nothing, not even a partial record."""
+    out_dir = tmp_path / "would-be-record"
+    status = gb.main(["--repo-root", str(fake_repo), "--out-dir", str(out_dir), "--allow-dirty"])
+    assert status == 2
+    captured = capsys.readouterr()
+    assert "gate-b: REFUSED" in captured.err
+    assert not out_dir.exists()
+    # the check-level half: a manifest that is not the frozen one refuses before any output
+    fixture = tmp_path / "fixture"
+    (fixture / "fixture").mkdir(parents=True)
+    (fixture / "MANIFEST.sha256").write_text(f"{'0' * 64}  a.yaml\n", encoding="utf-8")
+    (fixture / "a.yaml").write_text("value: 1\n", encoding="utf-8")
+    spec = ck.CheckSpec(
+        id="moved_fixture",
+        argv=("-c", "print('never runs')"),
+        success_marker="OK",
+        evidence=(),
+        manifests=(str(fixture),),
+    )
+    with pytest.raises(GateAError, match="not the frozen one"):
+        cc.run_replay_check(spec, tmp_path, cc.parse_pb3_replay)
+    assert not out_dir.exists()
+
+
+# --------------------------------------------------------------------------------------------------
+# F2: the committed record (the REAL artifact)
+# --------------------------------------------------------------------------------------------------
+COMMITTED_RECORD = REPO / "reports/gate_b/gate_b.json"
+COMMITTED_MARKDOWN = REPO / "reports/gate_b/gate_b.md"
+
+
+def _check_result_from_json(node: Mapping[str, Any]) -> ck.CheckResult:
+    """Rebuild a :class:`CheckResult` from the committed record's own entry."""
+    return ck.CheckResult(
+        id=str(node["id"]),
+        argv=tuple(node["argv"]),
+        evidence_sha256=tuple(sorted(_mapping(node["evidence_sha256"]).items())),
+        manifests=tuple(
+            ck.ManifestResult(path=m["path"], sha256=m["sha256"], files=m["files"])
+            for m in _sequence(node["manifests"])
+        ),
+        exit_code=int(node["exit_code"]),
+        checks=None if node["checks"] is None else int(node["checks"]),
+        pins=tuple(sorted(_mapping(node["pins"]).items())),
+        marker=str(node["marker"]),
+        stdout_sha256=str(node["stdout_sha256"]),
+    )
+
+
+def _payload_without_the_live_readings(record: Mapping[str, Any]) -> str:
+    """The payload with the fields that move with the LIVE tree removed.
+
+    Three groups move and none of them is part of the record's claim: ``determinism`` describes
+    this record's own text (including it would be circular); ``code_commit``/``code_source_sha256``
+    are the live HEAD and the live package digest (the record pins the commit that generated it,
+    and the programme keeps merging by design); and ``documents[*].sha256`` digests the documents
+    that grow by design (a new decision, verification or register row must not break the record).
+    """
+    document = copy.deepcopy(dict(record))
+    document.pop("determinism", None)
+    manifest = _mapping(document["source_manifest"])
+    manifest.pop("code_commit", None)
+    manifest.pop("code_source_sha256", None)
+    for entry in _sequence(manifest["documents"]):
+        entry.pop("sha256", None)
+    return gb.canonical_json(document)
+
+
+def test_the_committed_record_regenerates_bit_identically() -> None:
+    """F2: the REAL record — content assertions on the committed artifact, not just bytes.
+
+    Until the accepted PB5 pair fills the pins (design PB6-9) the record cannot exist and this
+    test skips **with the reason**; the fill-the-pins step exercises it. When the record exists it
+    re-reads it, re-hashes every pinned input live, asserts the plan's whole acceptance list, and
+    rebuilds the payload from the record's own recorded evidence.
+    """
+    if not COMMITTED_RECORD.is_file():
+        pytest.skip(
+            "reports/gate_b/gate_b.json does not exist yet: the PB5 pins are unfilled "
+            "(specs/pb6_design.md PB6-9); the record is generated once the accepted pair is "
+            "recorded, and this test is exercised by the fill-the-pins step"
+        )
+    record = _read(COMMITTED_RECORD)
+    markdown = COMMITTED_MARKDOWN.read_text(encoding="utf-8")
+    validate_document(record, SCHEMA_PATH)
+
+    # the plan's acceptance list, over the committed artifact
+    assert _violations(record, markdown) == []
+    assert gb.render_markdown(record) == markdown
+
+    # every pinned input still carries the digest the record publishes
+    for artifact in _sequence(_mapping(record["source_manifest"])["frozen_artifacts"]):
+        node = _mapping(artifact)
+        assert _sha256(REPO / str(node["path"])) == node["sha256"], node["path"]
+
+    # the committed checks are the declared ones, with the accepted replay digests
+    performed = [_mapping(node) for node in _sequence(record["checks_performed"])]
+    assert [node["id"] for node in performed] == list(cc.REQUIRED_CHECK_IDS)
+    pins = {str(node["id"]): _mapping(node["pins"]) for node in performed}
+    for check_id, accepted in cc.ACCEPTED_REPLAY_DIGESTS.items():
+        assert pins[check_id] == dict(accepted), check_id
+
+    # the payload digest covers what it says
+    digest = hashlib.sha256(gb.payload_json(record).encode("utf-8")).hexdigest()
+    determinism = _mapping(record["determinism"])
+    assert digest == determinism["regeneration_sha256"]
+    assert determinism["bit_identical"] is True
+    assert determinism["content_assertions_passed"] is True
+
+    # the record is a snapshot: its own recorded evidence rebuilds its payload
+    commit = str(_mapping(record["source_manifest"])["code_commit"])
+    assert re.fullmatch(r"[0-9a-f]{40}", commit), commit
+    live = gb.collect_evidence(REPO, allow_dirty=True, checks=cc.CRYPTO_CHECKS, suite_specs=())
+    recorded = tuple(_check_result_from_json(node) for node in performed)
+    suites = tuple(
+        gb.SuiteResult(
+            path=str(_mapping(node)["path"]),
+            collected=int(_mapping(node)["collected"]),
+            role=str(_mapping(node)["role"]),
+        )
+        for node in _sequence(record["test_suites"])
+    )
+    rebuilt = gb.build_record(dataclasses.replace(live, checks=recorded, suites=suites))
+    assert _payload_without_the_live_readings(rebuilt) == _payload_without_the_live_readings(record)

@@ -43,6 +43,7 @@ from aiquant.gates.crypto_checks import (
     LedgerProgramReading,
     LedgerReplayReadings,
     ToleranceApplicationReadings,
+    ToleranceBlockReadings,
 )
 from aiquant.gates.errors import GateAError, GateBError
 from aiquant.gates.jsonschema_lite import SchemaError, validate_document
@@ -127,7 +128,9 @@ G_P2_PHASE_PRODUCT: Final = "Historical universe, crypto baselines, event ledger
 
 G_P15_LITERATURE_ANCHOR: Final = (
     "Liu, Tsyvinski and Wu identify cryptocurrency market, size and momentum factors. Their "
-    "asset-level crypto study is not a backtest of a modern single-venue perpetual universe."
+    "asset-level crypto study is not a backtest of a modern single-venue perpetual universe. "
+    "[S13] Preserve that distinction when carrying the original report's replication requirement "
+    "into a free-data project."
 )
 G_P15_LITERATURE_NOTE: Final = (
     "pin the paper version and any available author data/code. Transcribe its sample, price "
@@ -223,7 +226,8 @@ G_P34_RESEARCH_CLAIM: Final = (
     "Use precise scope: an approximate SimFin factor reconstruction, a venue-specific perpetual "
     "benchmark, or a frozen candidate evaluated under the stated assumptions. Distinguish gross "
     "spreads from funded returns and historical evidence from prospective outcomes. Publish the "
-    "negative findings and data restrictions."
+    "negative findings and data restrictions. A clean account of why the search found nothing is "
+    "more informative than a selectively chosen equity curve."
 )
 
 G_P36_ENDURING: Final = (
@@ -970,6 +974,11 @@ def _run_replays(
         elif spec.id == "pb4_tolerance_replay":
             result, pb4 = cc.run_replay_check(spec, repo_root, cc.parse_pb4_replay, python=python)
             readings["pb4"] = pb4
+        elif spec.id == "pb4_tolerance_block":
+            result, block = cc.run_replay_check(
+                spec, repo_root, cc.parse_tolerance_readout, python=python
+            )
+            readings["pb4_block"] = block
         else:
             result = ck.run_check(spec, repo_root, python)
         results.append(result)
@@ -1073,7 +1082,7 @@ def _require_check_coverage(bundle: EvidenceBundle) -> None:
             f"the record requires exactly the declared checks in order: declared {declared}, got "
             f"{present}"
         )
-    missing = [key for key in ("pb3", "pb4") if key not in bundle.replays]
+    missing = [key for key in ("pb3", "pb4", "pb4_block") if key not in bundle.replays]
     if missing:
         raise GateBError(f"the replay readings are missing: {missing}")
 
@@ -1540,7 +1549,7 @@ def _component_verdict(
         row.verdict == "PASS" and row.total_residual <= row.applied_tolerance for row in readings
     )
     if inside and all(
-        row.decomposition.get("unexplained", Fraction(0)) <= row.applied_tolerance
+        abs(row.decomposition.get("unexplained", Fraction(0))) <= row.applied_tolerance
         for row in readings
     ):
         return (
@@ -1568,6 +1577,7 @@ def _engine_agreement(bundle: EvidenceBundle) -> dict[str, Any]:
     """The [G p.19] agreement section: tolerance applied, replays, decomposition verdicts."""
     pb3: LedgerReplayReadings = bundle.replay("pb3")
     pb4: ToleranceApplicationReadings = bundle.replay("pb4")
+    block: ToleranceBlockReadings = bundle.replay("pb4_block")
     small_fixture = _text(
         _spec_value(bundle.spec, "tolerance.small_fixture_cash_abs_usd"), "tolerance.small"
     )
@@ -1610,17 +1620,43 @@ def _engine_agreement(bundle: EvidenceBundle) -> dict[str, Any]:
 
     component_rows = [_row(name) for name in components]
     all_pass = all(row.verdict == "PASS" for row in programs)
+    unexplained_rows = [_row("unexplained")]
+    # the residual term counts too: a section cannot be "verified" while its own unexplained term
+    # is outside the applied tolerance (F1's structural half, beside the magnitude fix above)
     blocked = any(
-        row["verdict"] == "exceeds_the_applied_tolerance_blocks_promotion" for row in component_rows
+        row["verdict"] == "exceeds_the_applied_tolerance_blocks_promotion"
+        for row in (*component_rows, *unexplained_rows)
     )
     verdict = "verified" if (all_pass and not blocked) else "blocked_pending_investigation"
-    unexplained_rows = [_row("unexplained")]
-    cap_bp_fraction = Fraction(cap_bp, 10_000)
-    starting_equity = Fraction(
-        _integer(_spec_value(bundle.spec, "risk.starting_equity_usd"), "starting_equity_usd")
-    )
-    cap_usd = cap_bp_fraction * starting_equity
-    cap_binding = pb4.applied_total_tolerance == cap_usd
+    # F3: every cap figure is the pb4 report's OWN published reading, and the min() identity and
+    # 1-bp rule are checked here rather than assumed
+    minimal = min(block.sum_of_per_event_bounds, block.materiality_cap)
+    if block.applied_total_tolerance != minimal:
+        raise GateBError(
+            "the pb4 report's applied total tolerance "
+            f"{_decimal(block.applied_total_tolerance)} is not min(sum of per-event bounds "
+            f"{_decimal(block.sum_of_per_event_bounds)}, materiality cap "
+            f"{_decimal(block.materiality_cap)}): the record never re-states a tolerance it cannot "
+            "reproduce from the report's own numbers"
+        )
+    if block.materiality_cap != Fraction(cap_bp, 10_000) * block.mean_account_equity:
+        raise GateBError(
+            f"the pb4 report's materiality cap {_decimal(block.materiality_cap)} is not "
+            f"{cap_bp} bp of its mean account equity {_decimal(block.mean_account_equity)}: the "
+            "spec's cap rule and the report disagree"
+        )
+    # the two pb4 read-outs are the same run seen twice: they must agree
+    if (pb4.applied_total_tolerance, pb4.verdict) != (
+        block.applied_total_tolerance,
+        block.verdict,
+    ):
+        raise GateBError(
+            "the pb4 replay's printed tolerance line and the pb4 report's published tolerance "
+            f"block disagree (applied {_decimal(pb4.applied_total_tolerance)} vs "
+            f"{_decimal(block.applied_total_tolerance)}, verdict {pb4.verdict!r} vs "
+            f"{block.verdict!r}): the record never pairs two readings of different runs"
+        )
+    cap_binding = block.materiality_cap <= block.sum_of_per_event_bounds
     return {
         "requirement": G_P19_ENGINE_AGREEMENT,
         "tolerance_requirement": G_P19_TOLERANCE,
@@ -1669,21 +1705,29 @@ def _engine_agreement(bundle: EvidenceBundle) -> dict[str, Any]:
             ),
         },
         "materiality_cap_check": {
-            "source": "python -m aiquant.crypto.ledger_cli --fixture pb4 (the PD13 v2 application)",
-            "events": pb4.events,
-            "applied_total_tolerance": _decimal(pb4.applied_total_tolerance),
-            "mean_account_equity_usd": _decimal(starting_equity),
-            "materiality_cap_usd": _decimal(cap_usd),
+            "source": (
+                "python -m aiquant.gates.tolerance_readout (the pb4 report's own published "
+                "tolerance block; manifest-verified before it runs)"
+            ),
+            "events": block.events,
+            "applied_total_tolerance": _decimal(block.applied_total_tolerance),
+            "mean_account_equity_usd": _decimal(block.mean_account_equity),
+            "materiality_cap_usd": _decimal(block.materiality_cap),
+            "sum_of_per_event_bounds": _decimal(block.sum_of_per_event_bounds),
+            "per_event_bounds_satisfied": block.per_event_bounds_satisfied,
+            "cap_exceeded": block.cap_exceeded,
+            "unexplained_events": list(block.unexplained_events),
             "cap_binding": cap_binding,
-            "verdict": pb4.verdict,
+            "verdict": block.verdict,
             "basis": (
-                "the applied total tolerance is min(sum of per-event bounds, 1 bp x mean account "
-                "equity); this reading's applied tolerance "
+                "every figure is the pb4 report's own published reading (no value is re-derived "
+                "here): the applied total tolerance is min(sum of per-event bounds, 1 bp x mean "
+                "account equity) — verified at build time — and "
                 + (
-                    "equals the materiality cap, so the cap is the binding side of that min"
+                    "the materiality cap is the smaller (or equal) side, so it is the binding side "
+                    "of that min"
                     if cap_binding
-                    else "sits below the materiality cap, so the sum of per-event bounds is the "
-                    "binding side of that min"
+                    else "the sum of per-event bounds is the smaller side, so the bounds bind"
                 )
                 + "; the pb4 fixture world exercises the passing, cap-exceeding and "
                 "unexplained-blocking streams, which the pb4 report oracle verifies"
@@ -1699,6 +1743,23 @@ def _engine_agreement(bundle: EvidenceBundle) -> dict[str, Any]:
                 "decompositions by the rule stated in each basis; a broad Sharpe agreement rule is "
                 "not enough ('offsetting accounting errors can produce similar Sharpe ratios'), so "
                 "the components are published individually"
+            ),
+        },
+        "replay_stress_readings": dict(pb4.as_mapping()),
+        "agreement_reading": {
+            "statement": (
+                "the [G p.19] agreement between two implementations for the FIXED BASELINES is "
+                "satisfied by the PB3/PB4 ledger pair: the baselines run on the ledger's single "
+                "exact path, and the two implementations compared are the slow event reference and "
+                "the fast engine, replayed here over the committed fixture worlds"
+            ),
+            "status": "recorded_for_ratification",
+            "design_entry": "specs/pb6_design.md PB6-11",
+            "measured_basis": (
+                f"{len(programs)} pb3 programs replayed through both engines with every program "
+                "PASSing its parity check, plus the pb4 PD13 v2 application and the pb4 "
+                "tolerance-block read-out; the finer-data replay of the same [G p.19] section "
+                "remains the open exception E5"
             ),
         },
         "position_changes_funding_and_fees": {
@@ -1965,21 +2026,70 @@ def _exceptions_block(bundle: EvidenceBundle) -> list[dict[str, Any]]:
     ]
 
 
-def _gate_ledger(bundle: EvidenceBundle) -> dict[str, Any]:
-    """The [G p.34] B1/B2 rows, with verdicts derived from the measured evidence (PB6-4)."""
+def _require_market_matrix(bundle: EvidenceBundle) -> dict[str, int]:
+    """The B1 evidence, required from BOTH sides: the PB1 matrix and the PB2 audit (F4).
+
+    Returns:
+        The measured counts the row's basis and this record publish.
+
+    Raises:
+        GateBError: either side is empty (an empty source-by-instrument matrix is not evidence of
+            historical symbols, so the record refuses rather than publishing a green B1 row).
+    """
+    pb1 = bundle.report("reports/pb1/source_by_instrument.json")
     pb2 = bundle.report("reports/pb2/universe.json")
+    feeds = _mapping(pb1.get("feeds"), "pb1.feeds")
+    coverage = _mapping(pb1.get("coverage"), "pb1.coverage")
+    instruments = _sequence(pb1.get("instruments"), "pb1.instruments")
+    empty_feeds = [
+        name
+        for name, node in feeds.items()
+        if _integer(_mapping(node, name).get("symbols"), f"feeds.{name}.symbols") <= 0
+    ]
+    if not feeds:
+        raise GateBError(
+            "reports/pb1/source_by_instrument.json carries no feed: the B1 row's historical-symbol "
+            "evidence is absent"
+        )
+    if empty_feeds:
+        raise GateBError(
+            f"reports/pb1/source_by_instrument.json carries empty feeds {sorted(empty_feeds)}: the "
+            "B1 row's historical-symbol evidence is absent"
+        )
+    if not coverage:
+        raise GateBError("reports/pb1/source_by_instrument.json carries no coverage lists")
+    if not instruments:
+        raise GateBError("reports/pb1/source_by_instrument.json carries no instrument rows")
     pb2_header = _mapping(pb2.get("header"), "pb2.header")
     pb2_dataset = _mapping(pb2_header.get("dataset"), "pb2.header.dataset")
     decisions = _integer(pb2_dataset.get("decisions"), "pb2.decisions")
-    instruments = _integer(pb2_dataset.get("instruments"), "pb2.instruments")
+    pb2_instruments = _integer(pb2_dataset.get("instruments"), "pb2.instruments")
     membership = _mapping(pb2_dataset.get("membership_log"), "pb2.membership_log")
     membership_rows = _integer(membership.get("rows"), "membership.rows")
     coverage_rows = len(_sequence(pb2.get("coverage"), "pb2.coverage"))
-    if decisions <= 0 or instruments <= 0 or membership_rows <= 0 or coverage_rows <= 0:
+    if decisions <= 0 or pb2_instruments <= 0 or membership_rows <= 0 or coverage_rows <= 0:
         raise GateBError(
             "the PB2 audit carries no usable eligibility ledger (decisions/instruments/"
             "membership rows/coverage rows must all be positive)"
         )
+    return {
+        "pb1_instruments": len(instruments),
+        "pb1_feeds": len(feeds),
+        "coverage_lists": len(coverage),
+        "decisions": decisions,
+        "instruments": pb2_instruments,
+        "membership_rows": membership_rows,
+        "coverage_rows": coverage_rows,
+    }
+
+
+def _gate_ledger(bundle: EvidenceBundle) -> dict[str, Any]:
+    """The [G p.34] B1/B2 rows, with verdicts derived from the measured evidence (PB6-4)."""
+    matrix = _require_market_matrix(bundle)
+    decisions = matrix["decisions"]
+    instruments = matrix["instruments"]
+    membership_rows = matrix["membership_rows"]
+    coverage_rows = matrix["coverage_rows"]
     agreement = _engine_agreement(bundle)
     finer_status = _text(
         _mapping(agreement.get("finer_data_replay"), "finer_data_replay").get("status"),
@@ -2019,13 +2129,15 @@ def _gate_ledger(bundle: EvidenceBundle) -> dict[str, Any]:
             "b1",
             "satisfied",
             (
-                f"every item of the required evidence exists and is published: {instruments} "
-                f"historical instruments over {decisions} decisions in the pinned PB2 eligibility "
-                f"ledger ({membership_rows} membership rows, {coverage_rows} coverage rows), the "
-                "PB1 source-by-instrument matrix with its per-feed counts and gap lists, and a "
-                "gap classification whose absent days carry [G p.7] reason codes. E4 is carried "
-                "against this row, but [G p.15] states that Gate B can pass the venue engine while "
-                "marking exact LTW replication LIMITED"
+                f"every item of the required evidence exists and is published, derived from "
+                f"BOTH sides and required before the row is written: the PB1 matrix carries "
+                f"{matrix['pb1_instruments']} instrument rows over {matrix['pb1_feeds']} feeds "
+                f"with {matrix['coverage_lists']} coverage lists (an empty matrix refuses), and "
+                f"the PB2 eligibility ledger carries {instruments} instruments over {decisions} "
+                f"decisions ({membership_rows} membership rows, {coverage_rows} coverage rows) "
+                "with a gap classification whose absent days carry [G p.7] reason codes. E4 is "
+                "carried against this row, but [G p.15] states that Gate B can pass the venue "
+                "engine while marking exact LTW replication LIMITED"
             ),
             [
                 _artifact_evidence(
@@ -2116,7 +2228,9 @@ def _decision(ledger: Mapping[str, Any]) -> dict[str, Any]:
             "LIMITED"
         ),
         "b_row_verdicts": verdicts,
-        "b_rows_with_an_open_exception": partial,
+        # F8: the name says what it means — these rows are not FULLY satisfied (a carried name
+        # from the Gate A record said "with an open exception", which is a different condition)
+        "b_rows_not_fully_satisfied": partial,
         "decision_if_missing_triggered": failing,
         "insufficient_evidence_rule": G_P2_INSUFFICIENT,
         "reproducibility_rule": G_P2_REPRODUCIBLE,
@@ -2404,6 +2518,7 @@ def render_markdown(record: Mapping[str, Any]) -> str:
     frozen = _mapping(manifest["frozen_baselines"], "frozen_baselines")
     spec = _mapping(manifest["crypto_spec"], "crypto_spec")
     tolerance = _mapping(agreement["tolerance_applied"], "tolerance_applied")
+    _cap = _mapping(agreement["materiality_cap_check"], "materiality_cap_check")
     largest = _mapping(agreement["largest_observed_per_event_residual"], "largest")
     decomposition = _mapping(agreement["difference_decomposition"], "decomposition")
     finer = _mapping(agreement["finer_data_replay"], "finer_data_replay")
@@ -2456,12 +2571,14 @@ def render_markdown(record: Mapping[str, Any]) -> str:
         f"`{largest['decimal']}` (program `{largest['program']}`, event "
         f"{largest['event_index']}); inside its applied tolerance: "
         f"{largest['within_applied_tolerance']}",
+        "- Materiality cap check figures ([G p.19]; the pb4 report's own published block): "
+        f"sum of per-event bounds `{_cap['sum_of_per_event_bounds']}`, "
+        f"cap `{_cap['materiality_cap_usd']}`, applied `{_cap['applied_total_tolerance']}`",
         f"- Applied tolerances across the "
         f"{_mapping(agreement['applied_tolerances'], 'a')['count']} "
         f"replay programs: min `{_mapping(agreement['applied_tolerances'], 'a')['min_decimal']}`, "
         f"max `{_mapping(agreement['applied_tolerances'], 'a')['max_decimal']}`",
-        "- Materiality cap check: "
-        f"{_cell(_mapping(agreement['materiality_cap_check'], 'c')['basis'])}",
+        "- Materiality cap check: " + _cell(_cap["basis"]),
         f"- **The difference decomposition, verdict per component** — section verdict "
         f"`{decomposition['verdict']}`; unexplained residuals block promotion: "
         f"`{agreement['unexplained_residuals_block_promotion']}`",
@@ -2483,6 +2600,10 @@ def render_markdown(record: Mapping[str, Any]) -> str:
         )
     lines += [
         "",
+        f"- The reading applied ([G p.19], PB6-11 status `"
+        f"{_mapping(agreement['agreement_reading'], 'r')['status']}`): "
+        f"{_cell(_mapping(agreement['agreement_reading'], 'r')['statement'])} — "
+        f"{_cell(_mapping(agreement['agreement_reading'], 'r')['measured_basis'])}",
         f"- Finer-data replay ([G p.19], second comparison): `{finer['status']}` — "
         f"{_cell(finer['missing_evidence'])}; fallback: {_cell(finer['fallback'])} "
         f"(exception `{finer['exception']}`)",
