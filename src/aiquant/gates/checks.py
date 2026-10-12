@@ -1,4 +1,4 @@
-"""The checks the Gate A record performs, and the manifest verification that precedes them.
+"""The checks the gate records perform, and the manifest verification that precedes them.
 
 [G p.2] requires the phase record to carry **"the checks performed"**. This module makes that a
 measurement rather than a transcription: the record re-runs the committed, manifest-locked,
@@ -35,6 +35,7 @@ __all__ = [
     "CheckSpec",
     "ManifestResult",
     "check_result_json",
+    "execute_check",
     "manifest_result_json",
     "run_check",
     "run_checks",
@@ -155,8 +156,15 @@ def _match_first(pattern: str, text: str, what: str, check_id: str) -> str:
     return found.group(1)
 
 
-def run_check(spec: CheckSpec, repo_root: Path, python: str | None = None) -> CheckResult:
-    """Verify the manifests, run one oracle, and record exactly what it produced.
+def execute_check(
+    spec: CheckSpec, repo_root: Path, python: str | None = None
+) -> tuple[CheckResult, str]:
+    """Verify the manifests, run one oracle, and return its result **and** its captured stdout.
+
+    The Gate B record needs the standard output itself (the ledger replays publish their readings
+    there, ``src/aiquant/gates/crypto_checks.py``), while publishing exactly the same
+    :class:`CheckResult` both gates serialize. ``run_check`` is this function's first half, so the
+    two paths cannot drift apart.
 
     Raises:
         GateAError: a manifest mismatch, a missing evidence file, a non-zero exit, an absent
@@ -190,17 +198,30 @@ def run_check(spec: CheckSpec, repo_root: Path, python: str | None = None) -> Ch
         (name, _match_first(pattern, stdout, f"pin {name!r}", spec.id))
         for name, pattern in spec.pins
     )
-    return CheckResult(
-        id=spec.id,
-        argv=(INTERPRETER_LABEL, *spec.argv),
-        evidence_sha256=tuple(evidence),
-        manifests=manifests,
-        exit_code=completed.returncode,
-        checks=checks,
-        pins=pins,
-        marker=spec.success_marker,
-        stdout_sha256=hashlib.sha256(completed.stdout).hexdigest(),
+    return (
+        CheckResult(
+            id=spec.id,
+            argv=(INTERPRETER_LABEL, *spec.argv),
+            evidence_sha256=tuple(evidence),
+            manifests=manifests,
+            exit_code=completed.returncode,
+            checks=checks,
+            pins=pins,
+            marker=spec.success_marker,
+            stdout_sha256=hashlib.sha256(completed.stdout).hexdigest(),
+        ),
+        stdout,
     )
+
+
+def run_check(spec: CheckSpec, repo_root: Path, python: str | None = None) -> CheckResult:
+    """Verify the manifests, run one oracle, and record exactly what it produced.
+
+    Raises:
+        GateAError: a manifest mismatch, a missing evidence file, a non-zero exit, an absent
+            success marker, or a count/pin pattern that does not match.
+    """
+    return execute_check(spec, repo_root, python)[0]
 
 
 def run_checks(

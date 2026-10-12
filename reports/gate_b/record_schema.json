@@ -1,0 +1,1361 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiquant.local/reports/gate_b/record_schema.json",
+  "title": "AI Quant Gate B record (Phase 0B crypto mechanics)",
+  "description": "The machine-readable contract of reports/gate_b/gate_b.json, fixed in specs/pb6_design.md section 2 before the record was built. Authority: [G p.2, 15, 16, 19, 34, 36, 39]; docs/plan_phase0b.md PB6. Every [G] quotation the record transcribes is pinned here as a const, so an edited quotation is a schema violation and not a silent drift. The record is regenerated from the committed artifacts by `make gate-b`, and bit-identical regeneration alone is NOT the acceptance: content_assertions_passed must be true and tests/unit/gates/test_gate_b.py must pass.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record_type",
+    "phase",
+    "record_status",
+    "source_manifest",
+    "checks_performed",
+    "test_suites",
+    "gate_ledger",
+    "engine_agreement",
+    "baseline_verdicts",
+    "literature_anchor",
+    "exceptions",
+    "decision",
+    "next_permitted_work",
+    "prohibited_claims",
+    "sign_offs",
+    "limitations",
+    "evidence_map",
+    "determinism",
+    "enduring_rule",
+    "enduring_rule_body"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "record_type": {"const": "gate_b"},
+    "phase": {"const": "0B"},
+    "record_status": {
+      "description": "The record is filled by the builder and unsigned; [G p.2] requires a signed record and [G p.34] assigns the signature to the controller. Agent output is not a sign-off (D4/D134).",
+      "const": "awaiting_controller_signature"
+    },
+    "source_manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code_commit",
+        "code_source_sha256",
+        "uv_lock",
+        "python_version",
+        "package_version",
+        "crypto_spec",
+        "frozen_baselines",
+        "baselines_run_consistency",
+        "data_snapshots",
+        "market_data",
+        "shared_engine",
+        "frozen_artifacts",
+        "documents",
+        "documents_note"
+      ],
+      "properties": {
+        "code_commit": {"type": "string", "pattern": "^[0-9a-f]{40}(-dirty)?$"},
+        "code_source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "uv_lock": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "sha256"],
+          "properties": {
+            "path": {"const": "uv.lock"},
+            "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+          }
+        },
+        "python_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+        "package_version": {"type": "string", "minLength": 1},
+        "crypto_spec": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "status",
+            "file_sha256",
+            "canonical_sha256",
+            "note",
+            "pb2_audit_cross_check"
+          ],
+          "properties": {
+            "path": {"const": "specs/crypto_spec.yaml"},
+            "status": {
+              "description": "The only status a real-data pipeline may run on (aiquant.crypto.spec.FROZEN_STATUS).",
+              "const": "FROZEN_v2"
+            },
+            "file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "canonical_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "note": {"type": "string", "minLength": 1},
+            "pb2_audit_cross_check": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "recorded_canonical_sha256",
+                "recorded_status",
+                "matches_live_canonical_sha256"
+              ],
+              "properties": {
+                "recorded_canonical_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "recorded_status": {"type": "string", "pattern": "^FROZEN_[A-Za-z0-9]+$"},
+                "matches_live_canonical_sha256": {"type": "boolean"}
+              }
+            }
+          }
+        },
+        "frozen_baselines": {
+          "description": "The [G p.16] freeze as reports/pb5/baseline_freeze.json records it: the code version and the spec identity of the PUBLISHED numbers, distinct from this record's own code commit.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "code_commit",
+            "code_commit_short",
+            "frozen_at_utc",
+            "frozen_before_search",
+            "spec_path",
+            "spec_status",
+            "spec_file_sha256",
+            "spec_canonical_json_sha256",
+            "cost_scenario_label",
+            "annualization_convention",
+            "denominators",
+            "baselines",
+            "note"
+          ],
+          "properties": {
+            "code_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+            "code_commit_short": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+            "frozen_at_utc": {"type": "string", "minLength": 1},
+            "frozen_before_search": {"const": true},
+            "spec_path": {"const": "specs/crypto_spec.yaml"},
+            "spec_status": {"const": "FROZEN_v2"},
+            "spec_file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "spec_canonical_json_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "cost_scenario_label": {"type": "string", "minLength": 1},
+            "annualization_convention": {"type": "string", "minLength": 1},
+            "denominators": {
+              "type": "object",
+              "additionalProperties": {"type": "string", "minLength": 1},
+              "minProperties": 4
+            },
+            "baselines": {
+              "type": "array",
+              "minItems": 4,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "module", "canonical_hash"],
+                "properties": {
+                  "name": {"enum": ["carry", "trend", "venue_benchmark", "xsmom"]},
+                  "module": {
+                    "type": "string",
+                    "pattern": "^src/aiquant/crypto/baselines/[a-z_]+\\.py$"
+                  },
+                  "canonical_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+                }
+              }
+            },
+            "note": {"type": "string", "minLength": 1}
+          }
+        },
+        "baselines_run_consistency": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "report_spec_canonical_json_sha256",
+            "freeze_spec_canonical_json_sha256",
+            "report_code_commit",
+            "freeze_code_commit",
+            "agrees",
+            "note"
+          ],
+          "properties": {
+            "report_spec_canonical_json_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "freeze_spec_canonical_json_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "report_code_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+            "freeze_code_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+            "agrees": {"const": true},
+            "note": {"type": "string", "minLength": 1}
+          }
+        },
+        "data_snapshots": {
+          "description": "The freeze's own input identities (kline/funding/mark/spot manifest ids, the membership log, the exchangeInfo snapshots, the source digest): published verbatim, so every verdict traces to the exact inputs ([G p.5]).",
+          "type": "object"
+        },
+        "market_data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source_by_instrument", "slice_manifest", "universe"],
+          "properties": {
+            "source_by_instrument": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "sha256",
+                "schema",
+                "provider",
+                "adapter_commit",
+                "generated_at_utc",
+                "feeds",
+                "coverage_lists",
+                "instruments",
+                "failures",
+                "ambiguities",
+                "symbols_with_month_gaps",
+                "metadata_evidence",
+                "archive_vs_api"
+              ],
+              "properties": {
+                "path": {"const": "reports/pb1/source_by_instrument.json"},
+                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "schema": {"type": "string", "minLength": 1},
+                "provider": {"const": "binance"},
+                "adapter_commit": {"type": "string", "minLength": 7},
+                "generated_at_utc": {"type": "string", "minLength": 1},
+                "feeds": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["files", "rows", "row_count", "symbols"],
+                    "properties": {
+                      "files": {"type": "integer", "minimum": 1},
+                      "rows": {"type": "integer", "minimum": 1},
+                      "row_count": {"type": "integer", "minimum": 1},
+                      "symbols": {"type": "integer", "minimum": 1}
+                    }
+                  },
+                  "minProperties": 4
+                },
+                "coverage_lists": {
+                  "type": "object",
+                  "additionalProperties": {"type": "integer", "minimum": 0},
+                  "minProperties": 7
+                },
+                "instruments": {"type": "integer", "minimum": 1},
+                "failures": {"type": "integer", "minimum": 0},
+                "ambiguities": {"type": "integer", "minimum": 0},
+                "symbols_with_month_gaps": {"type": "integer", "minimum": 0},
+                "metadata_evidence": {"type": "integer", "minimum": 0},
+                "archive_vs_api": {"type": "string", "minLength": 1}
+              }
+            },
+            "slice_manifest": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "sha256",
+                "schema",
+                "adapter_commit_as_recorded",
+                "generated_at_utc",
+                "entries",
+                "symbols",
+                "failures",
+                "checksum_verified_entries",
+                "measurement",
+                "note"
+              ],
+              "properties": {
+                "path": {"const": "reports/pb1/archive_manifest.json"},
+                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "schema": {"type": "string", "minLength": 1},
+                "adapter_commit_as_recorded": {"type": "string", "minLength": 7},
+                "generated_at_utc": {"type": "string", "minLength": 1},
+                "entries": {"type": "integer", "minimum": 1},
+                "symbols": {"type": "integer", "minimum": 1},
+                "failures": {"type": "integer", "minimum": 0},
+                "checksum_verified_entries": {"type": "integer", "minimum": 1},
+                "measurement": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["files_measured", "data_bytes_measured", "workers"],
+                  "properties": {
+                    "files_measured": {"type": "integer", "minimum": 1},
+                    "data_bytes_measured": {"type": "integer", "minimum": 1},
+                    "workers": {"type": "integer", "minimum": 1}
+                  }
+                },
+                "note": {"type": "string", "minLength": 1}
+              }
+            },
+            "universe": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "sha256",
+                "schema",
+                "decisions",
+                "instruments",
+                "first_decision_day",
+                "last_decision_day",
+                "membership_log",
+                "inputs",
+                "coverage_rows",
+                "coverage_families",
+                "gap_classification",
+                "limitations_count",
+                "contract_family_counts"
+              ],
+              "properties": {
+                "path": {"const": "reports/pb2/universe.json"},
+                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "schema": {"type": "string", "minLength": 1},
+                "decisions": {"type": "integer", "minimum": 1},
+                "instruments": {"type": "integer", "minimum": 1},
+                "first_decision_day": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+                "last_decision_day": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+                "membership_log": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["file", "rows", "sha256"],
+                  "properties": {
+                    "file": {"const": "membership_log.jsonl.gz"},
+                    "rows": {"type": "integer", "minimum": 1},
+                    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+                  }
+                },
+                "inputs": {
+                  "type": "object",
+                  "additionalProperties": {"type": "string", "minLength": 1},
+                  "minProperties": 5
+                },
+                "coverage_rows": {"type": "integer", "minimum": 1},
+                "coverage_families": {
+                  "type": "object",
+                  "additionalProperties": {"type": "integer", "minimum": 0},
+                  "minProperties": 3
+                },
+                "gap_classification": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "absent_days_by_reason",
+                    "unusable_days_total",
+                    "coverage_complete_instruments"
+                  ],
+                  "properties": {
+                    "absent_days_by_reason": {
+                      "type": "object",
+                      "additionalProperties": {"type": "integer", "minimum": 0},
+                      "propertyNames": {
+                        "enum": [
+                          "pre_listing",
+                          "no_trade",
+                          "outage",
+                          "late_publication",
+                          "schema_error",
+                          "terminated",
+                          "unknown"
+                        ]
+                      }
+                    },
+                    "unusable_days_total": {"type": "integer", "minimum": 0},
+                    "coverage_complete_instruments": {"type": "integer", "minimum": 0}
+                  }
+                },
+                "limitations_count": {"type": "integer", "minimum": 1},
+                "contract_family_counts": {"type": "object"}
+              }
+            }
+          }
+        },
+        "shared_engine": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "sha256",
+            "schema",
+            "code_commit",
+            "run_kind",
+            "runs",
+            "complete_runs",
+            "segments",
+            "flat_segments",
+            "engine_raises_total",
+            "note"
+          ],
+          "properties": {
+            "source": {"type": "string", "minLength": 1},
+            "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "schema": {"type": "string", "minLength": 1},
+            "code_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+            "run_kind": {"const": "real_data"},
+            "runs": {"type": "integer", "minimum": 1},
+            "complete_runs": {"type": "integer", "minimum": 0},
+            "segments": {"type": "integer", "minimum": 0},
+            "flat_segments": {"type": "integer", "minimum": 0},
+            "engine_raises_total": {"type": "integer", "minimum": 0},
+            "note": {"type": "string", "minLength": 1}
+          }
+        },
+        "frozen_artifacts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "sha256", "recorded_in"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "recorded_in": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "documents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "sha256"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+            }
+          }
+        },
+        "documents_note": {"type": "string", "minLength": 1}
+      }
+    },
+    "checks_performed": {
+      "type": "array",
+      "minItems": 6,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "argv",
+          "evidence_sha256",
+          "manifests",
+          "exit_code",
+          "checks",
+          "pins",
+          "marker",
+          "stdout_sha256"
+        ],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "argv": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "evidence_sha256": {
+            "type": "object",
+            "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+          },
+          "manifests": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "sha256", "files"],
+              "properties": {
+                "path": {"type": "string", "pattern": "MANIFEST\\.sha256$"},
+                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "files": {"type": "integer", "minimum": 1}
+              }
+            }
+          },
+          "exit_code": {"const": 0},
+          "checks": {"type": ["integer", "null"]},
+          "pins": {
+            "type": "object",
+            "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+          },
+          "marker": {"type": "string", "minLength": 1},
+          "stdout_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        }
+      }
+    },
+    "test_suites": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "collected", "role"],
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "collected": {"type": "integer", "minimum": 0},
+          "role": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "gate_ledger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["b1", "b2"],
+      "properties": {
+        "b1": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "gate",
+            "required_evidence",
+            "decision_if_missing",
+            "verdict",
+            "verdict_basis",
+            "decision_if_missing_triggered",
+            "evidence",
+            "narrow_exceptions"
+          ],
+          "properties": {
+            "gate": {"const": "B1: market data"},
+            "required_evidence": {"const": "Historical symbols, eligibility ledger, gap classification"},
+            "decision_if_missing": {"const": "Restrict the sample or market branch explicitly."},
+            "verdict": {
+              "enum": ["satisfied", "partially_satisfied_with_exception", "not_satisfied"]
+            },
+            "verdict_basis": {"type": "string", "minLength": 1},
+            "decision_if_missing_triggered": {"type": "boolean"},
+            "evidence": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "pointer", "detail"],
+                "properties": {
+                  "kind": {
+                    "enum": ["check", "artifact", "decision", "reading", "exception", "test_suite"]
+                  },
+                  "pointer": {"type": "string", "minLength": 1},
+                  "detail": {"type": "string", "minLength": 1}
+                }
+              }
+            },
+            "narrow_exceptions": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "^(E[0-9]+|L-[A-Z0-9-]+)$"}
+            }
+          }
+        },
+        "b2": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "gate",
+            "required_evidence",
+            "decision_if_missing",
+            "verdict",
+            "verdict_basis",
+            "decision_if_missing_triggered",
+            "evidence",
+            "narrow_exceptions"
+          ],
+          "properties": {
+            "gate": {"const": "B2: mechanics"},
+            "required_evidence": {
+              "const": "Funding/mark/fee ledger, contract rounding, independent replay"
+            },
+            "decision_if_missing": {"const": "Block crypto strategy promotion."},
+            "verdict": {
+              "enum": ["satisfied", "partially_satisfied_with_exception", "not_satisfied"]
+            },
+            "verdict_basis": {"type": "string", "minLength": 1},
+            "decision_if_missing_triggered": {"type": "boolean"},
+            "evidence": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "pointer", "detail"],
+                "properties": {
+                  "kind": {
+                    "enum": ["check", "artifact", "decision", "reading", "exception", "test_suite"]
+                  },
+                  "pointer": {"type": "string", "minLength": 1},
+                  "detail": {"type": "string", "minLength": 1}
+                }
+              }
+            },
+            "narrow_exceptions": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "^(E[0-9]+|L-[A-Z0-9-]+)$"}
+            }
+          }
+        }
+      }
+    },
+    "engine_agreement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requirement",
+        "tolerance_requirement",
+        "finer_data_requirement",
+        "broad_sharpe_rule",
+        "unexplained_residuals_block_promotion",
+        "unexplained_rule",
+        "tolerance_applied",
+        "replays",
+        "largest_observed_per_event_residual",
+        "applied_tolerances",
+        "materiality_cap_check",
+        "difference_decomposition",
+        "position_changes_funding_and_fees",
+        "two_implementation_independence",
+        "finer_data_replay",
+        "shared_engine"
+      ],
+      "properties": {
+        "requirement": {
+          "const": "Run the fixed baselines on identical bars and fills in a slow event reference and the fast engine. Under identical assumptions, position changes, funding and fees should reconcile exactly apart from declared rounding. For a small fixture use $0.01 cash tolerance; for larger ledgers define tolerance from rounding units and event count."
+        },
+        "tolerance_requirement": {
+          "const": "For a small fixture use $0.01 cash tolerance; for larger ledgers define tolerance from rounding units and event count."
+        },
+        "finer_data_requirement": {
+          "const": "Only after that compare a realistic delayed/finer-data replay with the coarse simulator. Decompose the difference into timing, fills, rounding, costs and margin events."
+        },
+        "broad_sharpe_rule": {
+          "const": "The original's broad Sharpe agreement rule is not enough: offsetting accounting errors can produce similar Sharpe ratios. Unexplained P&L residuals block promotion."
+        },
+        "unexplained_residuals_block_promotion": {"const": true},
+        "unexplained_rule": {"type": "string", "minLength": 1},
+        "tolerance_applied": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "regime",
+            "small_fixture_cash_abs_usd",
+            "per_event_bound",
+            "parity_total_tolerance",
+            "materiality_cap_bp_of_mean_equity",
+            "unexplained_residual_action",
+            "source"
+          ],
+          "properties": {
+            "regime": {"enum": ["small_fixture", "pd13_v2"]},
+            "small_fixture_cash_abs_usd": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
+            "per_event_bound": {
+              "const": "max(0.01_usd, 2_x_lot_step_notional_at_that_events_price)"
+            },
+            "parity_total_tolerance": {
+              "const": "sum_of_per_event_bounds_additionally_capped_at_the_materiality_cap"
+            },
+            "materiality_cap_bp_of_mean_equity": {"const": 1},
+            "unexplained_residual_action": {"const": "blocks_promotion_regardless_of_totals"},
+            "source": {"type": "string", "minLength": 1}
+          }
+        },
+        "replays": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "program",
+              "digest",
+              "largest_single_event_residual",
+              "largest_single_event_index",
+              "total_residual",
+              "applied_tolerance",
+              "verdict",
+              "decomposition"
+            ],
+            "properties": {
+              "program": {"type": "string", "minLength": 1},
+              "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "largest_single_event_residual": {
+                "type": "string",
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+              },
+              "largest_single_event_index": {"type": ["integer", "null"]},
+              "total_residual": {"type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$"},
+              "applied_tolerance": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
+              "verdict": {"enum": ["PASS", "BLOCKED"]},
+              "decomposition": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+                },
+                "required": [
+                  "timing",
+                  "fills",
+                  "rounding",
+                  "costs",
+                  "margin_events",
+                  "unexplained",
+                  "total"
+                ]
+              }
+            }
+          }
+        },
+        "largest_observed_per_event_residual": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "decimal",
+            "program",
+            "event_index",
+            "within_applied_tolerance",
+            "basis"
+          ],
+          "properties": {
+            "decimal": {"type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$"},
+            "program": {"type": "string", "minLength": 1},
+            "event_index": {"type": ["integer", "null"]},
+            "within_applied_tolerance": {"type": "boolean"},
+            "basis": {"type": "string", "minLength": 1}
+          }
+        },
+        "applied_tolerances": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["count", "min_decimal", "max_decimal", "derivation"],
+          "properties": {
+            "count": {"type": "integer", "minimum": 1},
+            "min_decimal": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
+            "max_decimal": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
+            "derivation": {"type": "string", "minLength": 1}
+          }
+        },
+        "materiality_cap_check": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "events",
+            "applied_total_tolerance",
+            "mean_account_equity_usd",
+            "materiality_cap_usd",
+            "cap_binding",
+            "verdict",
+            "basis"
+          ],
+          "properties": {
+            "source": {"type": "string", "minLength": 1},
+            "events": {"type": "integer", "minimum": 1},
+            "applied_total_tolerance": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
+            "mean_account_equity_usd": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
+            "materiality_cap_usd": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
+            "cap_binding": {"type": "boolean"},
+            "verdict": {"enum": ["PASS", "FAIL", "BLOCK"]},
+            "basis": {"type": "string", "minLength": 1}
+          }
+        },
+        "difference_decomposition": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["components", "residual_term", "verdict", "blocks_promotion", "basis"],
+          "properties": {
+            "components": {
+              "type": "array",
+              "minItems": 5,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["component", "measured_max_abs_decimal", "verdict", "basis"],
+                "properties": {
+                  "component": {
+                    "enum": ["timing", "fills", "rounding", "costs", "margin_events"]
+                  },
+                  "measured_max_abs_decimal": {
+                    "type": "string",
+                    "pattern": "^[0-9]+(\\.[0-9]+)?$"
+                  },
+                  "verdict": {
+                    "enum": [
+                      "no_measured_difference",
+                      "within_the_applied_tolerance",
+                      "exceeds_the_applied_tolerance_blocks_promotion"
+                    ]
+                  },
+                  "basis": {"type": "string", "minLength": 1}
+                }
+              }
+            },
+            "residual_term": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["component", "measured_max_abs_decimal", "verdict", "basis"],
+                "properties": {
+                  "component": {"const": "unexplained"},
+                  "measured_max_abs_decimal": {
+                    "type": "string",
+                    "pattern": "^[0-9]+(\\.[0-9]+)?$"
+                  },
+                  "verdict": {
+                    "enum": [
+                      "no_measured_difference",
+                      "within_the_applied_tolerance",
+                      "exceeds_the_applied_tolerance_blocks_promotion"
+                    ]
+                  },
+                  "basis": {"type": "string", "minLength": 1}
+                }
+              }
+            },
+            "verdict": {"enum": ["verified", "blocked_pending_investigation"]},
+            "blocks_promotion": {"type": "boolean"},
+            "basis": {"type": "string", "minLength": 1}
+          }
+        },
+        "position_changes_funding_and_fees": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["statement", "reconcile", "basis"],
+          "properties": {
+            "statement": {"type": "string", "minLength": 1},
+            "reconcile": {"type": "boolean"},
+            "basis": {"type": "string", "minLength": 1}
+          }
+        },
+        "two_implementation_independence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["statement", "evidence"],
+          "properties": {
+            "statement": {"type": "string", "minLength": 1},
+            "evidence": {"type": "string", "minLength": 1}
+          }
+        },
+        "finer_data_replay": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "exception", "missing_evidence", "fallback"],
+          "properties": {
+            "status": {"const": "unavailable"},
+            "exception": {"const": "E5"},
+            "missing_evidence": {"type": "string", "minLength": 1},
+            "fallback": {"type": "string", "minLength": 1}
+          }
+        },
+        "shared_engine": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pointer", "statement"],
+          "properties": {
+            "pointer": {"const": "source_manifest.shared_engine"},
+            "statement": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    },
+    "baseline_verdicts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict_label",
+        "venue",
+        "sample",
+        "spec_version",
+        "spec_canonical_sha256",
+        "code_commit",
+        "source_digest",
+        "decision_days",
+        "source",
+        "frozen_before_search",
+        "labels",
+        "forbidden_label_absent",
+        "baselines",
+        "comparators",
+        "baseline_report_requirement",
+        "benchmark_label_requirement"
+      ],
+      "properties": {
+        "verdict_label": {
+          "description": "[G p.15]: the venue adaptation's label; the market-wide label does not apply.",
+          "const": "VENUE ADAPTATION"
+        },
+        "venue": {"type": "string", "minLength": 1},
+        "sample": {"type": "string", "minLength": 1},
+        "spec_version": {"const": "FROZEN_v2"},
+        "spec_canonical_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "code_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "source_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "decision_days": {"type": "integer", "minimum": 1},
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["baselines_json", "baselines_md", "baseline_freeze"],
+          "properties": {
+            "baselines_json": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "sha256"],
+              "properties": {
+                "path": {"const": "reports/pb5/baselines.json"},
+                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+              }
+            },
+            "baselines_md": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "sha256"],
+              "properties": {
+                "path": {"const": "reports/pb5/baselines.md"},
+                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+              }
+            },
+            "baseline_freeze": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "sha256"],
+              "properties": {
+                "path": {"const": "reports/pb5/baseline_freeze.json"},
+                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+              }
+            }
+          }
+        },
+        "frozen_before_search": {"const": true},
+        "labels": {
+          "type": "object",
+          "additionalProperties": {"type": "string", "minLength": 1},
+          "minProperties": 1
+        },
+        "forbidden_label_absent": {
+          "description": "[G p.15]: 'It must not be called the total crypto market return unless its weighting inputs and coverage justify that label' - the report asserts the string absent.",
+          "const": true
+        },
+        "baselines": {
+          "type": "array",
+          "minItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "label",
+              "denominator_usd",
+              "denominator_label",
+              "module",
+              "canonical_hash",
+              "freeze_denominator_label",
+              "verdict",
+              "cost_scenarios",
+              "no_flattering_window",
+              "traces_to"
+            ],
+            "properties": {
+              "name": {"enum": ["carry", "trend", "venue_benchmark", "xsmom"]},
+              "label": {"type": "string", "minLength": 1},
+              "denominator_usd": {"type": "string", "pattern": "^[0-9]+(/[0-9]+)?$"},
+              "denominator_label": {"type": "string", "minLength": 1},
+              "module": {"type": "string", "pattern": "^src/aiquant/crypto/baselines/[a-z_]+\\.py$"},
+              "canonical_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "freeze_denominator_label": {"type": "string", "minLength": 1},
+              "verdict": {"const": "computed_under_venue_adaptation"},
+              "cost_scenarios": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+              "no_flattering_window": {"const": true},
+              "traces_to": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "spec_canonical_sha256",
+                  "code_commit",
+                  "snapshot_ids",
+                  "frozen_artifact"
+                ],
+                "properties": {
+                  "spec_canonical_sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "code_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+                  "snapshot_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {"type": "string", "minLength": 1}
+                  },
+                  "frozen_artifact": {"const": "reports/pb5/baselines.json"}
+                }
+              }
+            }
+          }
+        },
+        "comparators": {"type": "object"},
+        "baseline_report_requirement": {
+          "const": "For each rule show daily net account returns, gross price P&L, funding, trading costs, exposure, turnover, drawdown, missing-data decisions and eligible count. Evaluate 1x/2x/3x execution-cost scenarios without selecting the most flattering window. Save these fixed baselines before agent search; all later comparisons use their exact frozen versions."
+        },
+        "benchmark_label_requirement": {
+          "const": "A venue return benchmark can be equal-weighted across eligible instruments using lagged membership, or weighted by another declared implementable rule. It must not be called the total crypto market return unless its weighting inputs and coverage justify that label. Keep BTC buy-and-hold and cash as additional simple comparators."
+        }
+      }
+    },
+    "literature_anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "citation",
+        "guide_anchor",
+        "literature_note",
+        "definition_sheet",
+        "what_prevents_replication",
+        "numerical_reconstruction_attempted",
+        "economic_reference",
+        "liquidity_sort_rule",
+        "prohibited_labels",
+        "venue_adaptation",
+        "exception"
+      ],
+      "properties": {
+        "citation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reference", "note", "source", "author_data_or_code_acquired"],
+          "properties": {
+            "reference": {
+              "description": "[G p.39] [S13], transcribed from the PDF text layer.",
+              "const": "Liu, Y., Tsyvinski, A., and Wu, X. (2022). Common Risk Factors in Cryptocurrency. Journal of Finance, 77(2), 1133-1177."
+            },
+            "note": {
+              "const": "NBER working-paper landing page provides the public research anchor and published-version citation. Supports market, size and momentum as literature benchmarks; the venue-specific rules in this guide are explicitly adaptations."
+            },
+            "source": {"const": "[G p.39] [S13]"},
+            "author_data_or_code_acquired": {"const": false}
+          }
+        },
+        "guide_anchor": {
+          "const": "Liu, Tsyvinski and Wu identify cryptocurrency market, size and momentum factors. Their asset-level crypto study is not a backtest of a modern single-venue perpetual universe."
+        },
+        "literature_note": {
+          "const": "pin the paper version and any available author data/code. Transcribe its sample, price filters, market-cap inputs, return interval, sort timing, breakpoints, weights and missing-value rules into a definition sheet. Attempt numerical reconstruction only if those inputs and dates are available. Compare against the authors' portfolios on a common sample. If not, state which inputs prevent replication and retain the paper as an economic reference."
+        },
+        "definition_sheet": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fields", "source", "statement"],
+          "properties": {
+            "fields": {
+              "type": "array",
+              "minItems": 8,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["field", "status", "note"],
+                "properties": {
+                  "field": {
+                    "enum": [
+                      "sample",
+                      "price_filters",
+                      "market_cap_inputs",
+                      "return_interval",
+                      "sort_timing",
+                      "breakpoints",
+                      "weights",
+                      "missing_value_rules"
+                    ]
+                  },
+                  "status": {"enum": ["unavailable_in_0b", "transcribed"]},
+                  "note": {"type": "string", "minLength": 1}
+                }
+              }
+            },
+            "source": {"type": "string", "minLength": 1},
+            "statement": {"type": "string", "minLength": 1}
+          }
+        },
+        "what_prevents_replication": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "numerical_reconstruction_attempted": {"const": false},
+        "economic_reference": {"type": "string", "minLength": 1},
+        "liquidity_sort_rule": {
+          "const": "Coin market capitalization needs historical circulating supply and price with credible availability metadata. Exchange quote volume, contract open interest and today's circulating supply are different quantities. If a trustworthy PIT market-cap panel is unavailable, do not call a low-volume-minus-high-volume portfolio the LTW size factor. Name it a liquidity sort and report the true size replication as unavailable."
+        },
+        "prohibited_labels": {
+          "type": "array",
+          "minItems": 2,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "venue_adaptation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["requirement", "verdict", "labelled"],
+          "properties": {
+            "requirement": {
+              "const": "build deterministic benchmarks using the actual perpetual universe and funding ledger. Label them with venue, sample and specification version. Their purpose is to validate mechanics and provide a target-market baseline; no numerical correlation with the published factor is required when the samples and instruments differ."
+            },
+            "verdict": {
+              "const": "Gate B can pass the venue engine while marking exact LTW replication LIMITED. It cannot claim the original requirement was completed exactly when market-cap or author-sample data are missing. Keep this exception prominent in the final gate packet."
+            },
+            "labelled": {"const": "VENUE ADAPTATION"}
+          }
+        },
+        "exception": {"const": "E4"}
+      }
+    },
+    "exceptions": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "source",
+          "register_row",
+          "opened_on",
+          "missing_evidence",
+          "claim_prevented",
+          "work_still_permitted",
+          "fallback",
+          "closure_condition",
+          "gate_wp",
+          "closed_on",
+          "closure_evidence",
+          "on_page_one"
+        ],
+        "properties": {
+          "id": {"type": "string", "pattern": "^(E[0-9]+|L-[A-Z0-9-]+)$"},
+          "source": {"type": "string", "minLength": 1},
+          "register_row": {"type": "boolean"},
+          "opened_on": {"type": "string", "minLength": 1},
+          "missing_evidence": {"type": "string", "minLength": 1},
+          "claim_prevented": {"type": "string", "minLength": 1},
+          "work_still_permitted": {"type": "string", "minLength": 1},
+          "fallback": {"type": "string", "minLength": 1},
+          "closure_condition": {"type": "string", "minLength": 1},
+          "gate_wp": {"type": "string", "minLength": 1},
+          "closed_on": {"type": ["string", "null"]},
+          "closure_evidence": {"type": ["string", "null"]},
+          "on_page_one": {"const": true}
+        }
+      }
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "outcome_basis",
+        "b_row_verdicts",
+        "b_rows_with_an_open_exception",
+        "decision_if_missing_triggered",
+        "insufficient_evidence_rule",
+        "reproducibility_rule",
+        "phase_question",
+        "phase_product",
+        "signed_by_controller"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "accept_gate_b_with_documented_limitations",
+            "restrict_the_sample_or_market_branch_explicitly",
+            "block_crypto_strategy_promotion"
+          ]
+        },
+        "outcome_basis": {"type": "string", "minLength": 1},
+        "b_row_verdicts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["b1", "b2"],
+          "properties": {
+            "b1": {"type": "string", "minLength": 1},
+            "b2": {"type": "string", "minLength": 1}
+          }
+        },
+        "b_rows_with_an_open_exception": {
+          "type": "array",
+          "items": {"enum": ["b1", "b2"]}
+        },
+        "decision_if_missing_triggered": {
+          "type": "array",
+          "items": {"enum": ["b1", "b2"]}
+        },
+        "insufficient_evidence_rule": {
+          "const": "Insufficient independent evidence must not be converted into a positive result by relaxing a threshold."
+        },
+        "reproducibility_rule": {
+          "const": "The same person may fill every role, but the artifacts should allow another researcher to reproduce the decision."
+        },
+        "phase_question": {
+          "const": "Does the engine account correctly for the target crypto market?"
+        },
+        "phase_product": {"const": "Historical universe, crypto baselines, event ledger"},
+        "signed_by_controller": {"const": false}
+      }
+    },
+    "next_permitted_work": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "permitted", "statement", "authority", "conditions"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "permitted": {"type": "boolean"},
+          "statement": {"type": "string", "minLength": 1},
+          "authority": {"type": "string", "minLength": 1},
+          "conditions": {"type": "array", "items": {"type": "string", "minLength": 1}}
+        }
+      }
+    },
+    "prohibited_claims": {
+      "type": "array",
+      "minItems": 14,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "statement", "authority"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^Q[0-9]+$"},
+          "statement": {"type": "string", "minLength": 1},
+          "authority": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "sign_offs": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "scope", "evidence", "signature_status", "signed_by", "signed_on_utc"],
+        "properties": {
+          "role": {
+            "enum": [
+              "data_reviewer",
+              "implementation_reviewer",
+              "statistical_reviewer",
+              "final_reviewer"
+            ]
+          },
+          "scope": {"type": "string", "minLength": 1},
+          "evidence": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "signature_status": {
+            "description": "[G p.34] with D4/D134: the builder never signs, and the rows stay reserved for the user's explicit signature.",
+            "const": "CONTROLLER-SIGNOFF-REQUIRED"
+          },
+          "signed_by": {
+            "description": "Reserved for the user: a builder never writes a value here.",
+            "type": "null"
+          },
+          "signed_on_utc": {
+            "description": "Reserved for the user: a builder never writes a value here.",
+            "type": "null"
+          }
+        }
+      }
+    },
+    "limitations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_requirement",
+        "insufficiency_rule",
+        "exception_rule",
+        "exception_form",
+        "signoff_rule",
+        "solo_developer_note",
+        "research_claim",
+        "independent_review_claimed",
+        "ltw_limited",
+        "labels_are_load_bearing",
+        "missing_is_never_zero",
+        "spec_frozen_before_results",
+        "finer_data_unavailable",
+        "not_pinned_documents",
+        "unsigned_by_construction"
+      ],
+      "properties": {
+        "record_requirement": {
+          "const": "Each phase ends with a signed gate record containing the source snapshot, code version, checks performed, exceptions, decision, and next permitted work."
+        },
+        "insufficiency_rule": {
+          "const": "Insufficient independent evidence must not be converted into a positive result by relaxing a threshold."
+        },
+        "exception_rule": {
+          "const": "A limitation can permit unrelated progress. Missing historical equity market capitalization need not prevent testing crypto funding arithmetic. It does prevent claiming that the size/value-weighted equity construction is verified. Missing mark prices might allow a descriptive unlevered return comparison; they do not establish realistic liquidation modeling."
+        },
+        "exception_form": {
+          "const": "For each exception write the missing evidence, the claim it prevents, the work still permitted, the chosen fallback and the condition for closure. Put that exception on the report's first-page summary as well as in the technical appendix. An exception that affects a finalist's net return or tradability cannot be hidden in a footnote."
+        },
+        "signoff_rule": {
+          "const": "The data reviewer signs snapshots and mappings; the implementation reviewer signs deterministic fixtures; the statistical reviewer signs split, null and inference code; the final reviewer signs holdout access and disposition."
+        },
+        "solo_developer_note": {
+          "const": "A solo developer can perform these reviews at different times using fresh checklists, but should seek an independent review before presenting strong performance claims."
+        },
+        "research_claim": {
+          "const": "Use precise scope: an approximate SimFin factor reconstruction, a venue-specific perpetual benchmark, or a frozen candidate evaluated under the stated assumptions. Distinguish gross spreads from funded returns and historical evidence from prospective outcomes. Publish the negative findings and data restrictions."
+        },
+        "independent_review_claimed": {"const": false},
+        "ltw_limited": {"type": "string", "minLength": 1},
+        "labels_are_load_bearing": {"type": "string", "minLength": 1},
+        "missing_is_never_zero": {"type": "string", "minLength": 1},
+        "spec_frozen_before_results": {"type": "string", "minLength": 1},
+        "finer_data_unavailable": {"type": "string", "minLength": 1},
+        "not_pinned_documents": {"type": "string", "minLength": 1},
+        "unsigned_by_construction": {"type": "string", "minLength": 1}
+      }
+    },
+    "evidence_map": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "rows"],
+      "properties": {
+        "source": {"type": "string", "minLength": 1},
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "provision", "page", "work_package", "status", "pointer"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^T[0-9]+$"},
+              "provision": {"type": "string", "minLength": 1},
+              "page": {"type": "string", "minLength": 1},
+              "work_package": {"type": "string", "pattern": "PB6"},
+              "status": {"const": "satisfied"},
+              "pointer": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    },
+    "determinism": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "regeneration_sha256",
+        "bit_identical",
+        "content_assertions_passed",
+        "note"
+      ],
+      "properties": {
+        "regeneration_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "bit_identical": {"const": true},
+        "content_assertions_passed": {"const": true},
+        "note": {"type": "string", "minLength": 1}
+      }
+    },
+    "enduring_rule": {
+      "const": "The enduring project rule is simple: every reported return must connect to a known data version, a permitted decision, an actual simulated holding and a recorded selection history."
+    },
+    "enduring_rule_body": {
+      "description": "The same string reports/gate_c/record_schema.json pins, so all three gate records agree word for word on the rule.",
+      "const": "every reported return must connect to a known data version, a permitted decision, an actual simulated holding and a recorded selection history"
+    }
+  }
+}

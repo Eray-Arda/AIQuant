@@ -227,8 +227,25 @@ crypto-ledger:
 crypto-baselines:
 	uv run python -m aiquant.crypto.baselines_cli $(CRYPTO_BASELINES_ARGS)
 
+# PB6: the Gate B record (Phase 0B crypto mechanics, [G p.2, 15, 19, 34, 36]). Reads the COMMITTED
+# artifacts, each digest-checked against the pin the verifier accepted (the PB1 source-by-instrument
+# matrix a961e63b..., the PB2 audit pair ea417ba8.../b1d9eca2... per D116, the D131 account pair
+# 8b7eed17..., and the PB5 baselines pair + freeze, whose pins are filled here once the controller
+# records the accepted two-run pair) so a moved byte refuses instead of rebasing; re-runs the four
+# committed, manifest-locked crypto oracles plus the two ledger replays (the slow reference against
+# the fast engine over the pb3 programs, and the pb4 PD13 v2 tolerance application), recording what
+# each produced (count, pins, stdout digest) and parsing the replays' published residuals, applied
+# tolerances and difference decompositions so the record traces the [G p.19] agreement to measured
+# numbers; parses the exceptions register and the PB6 traceability rows live; validates the record
+# against reports/gate_b/record_schema.json; writes reports/gate_b/gate_b.{json,md} (committed
+# aggregates) and prints both SHA-256. Until the frozen baselines exist this target REFUSES cleanly
+# and names them - it never fabricates a record. The record is NOT signed: every signature row
+# carries CONTROLLER-SIGNOFF-REQUIRED with a null name and date ([G p.34], D4/D134), and every open
+# exception is on page one and in the appendix. Run it twice: the two printed SHA-256 must not
+# change (determinism).
+# GATE_B_ARGS=--allow-dirty records '<sha>-dirty' for uncommitted code.
 gate-b:
-	@echo "not implemented yet: PB6 (signed Gate B record and the LTW limitation note)"; exit 2
+	uv run python -m aiquant.gates.gate_b $(GATE_B_ARGS)
 
 # Phase 0C (plan_phase0c section 8). `search-spec` is real from C0a (C0 owns the spec): it
 # validates specs/search_spec.yaml with the aiquant.search.spec loader and prints the canonical
