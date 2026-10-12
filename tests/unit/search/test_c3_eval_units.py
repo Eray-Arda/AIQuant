@@ -31,6 +31,7 @@ from aiquant.search.eval import (
     data_version_of,
     drifting_weights,
     evaluation_cost_model,
+    exact_twenty_sig,
     frozen_portfolio_specification,
     iso_week_key,
     node_key_of,
@@ -196,6 +197,24 @@ def test_significant_decimal_rounds_half_even_at_the_declared_digits() -> None:
         context.prec = 80
         value = Decimal(1) / Decimal(3)
     assert significant_decimal(value, digits=25) == "0.3333333333333333333333333"
+
+
+def test_exact_twenty_sig_publishes_zero_as_the_module_zero() -> None:
+    """A flat book's daily mean is exactly zero: the 20-significant-digit rendering is ``"0"``.
+
+    ``Decimal(0).adjusted()`` is 0 for a zero of any exponent, so the generic quantum rendered
+    ``"0E-19"`` — a string that names no significant digit and that disagreed with
+    :func:`significant_decimal` and ``aiquant.runs.numbers.decimal_text``, both of which publish
+    ``"0"`` for zero. The C5 flat-book reading reaches this path: the daily mean is 0, so is its
+    365x annualization.
+    """
+    assert exact_twenty_sig(Decimal(0)) == "0"
+    assert exact_twenty_sig(Decimal("-0")) == "0"
+    assert exact_twenty_sig(Decimal("0.00")) == "0"
+    assert exact_twenty_sig(Decimal("0E-19")) == "0"
+    assert significant_decimal(Decimal(0)) == "0"  # the convention it matches
+    # A non-zero value keeps the exact 20-significant-digit rendering (the C3 fixture's own value).
+    assert exact_twenty_sig(Decimal("0.86047262461337954889")) == "0.86047262461337954889"
 
 
 def test_iso_week_key_uses_iso_weeks() -> None:

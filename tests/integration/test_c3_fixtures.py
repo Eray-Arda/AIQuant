@@ -650,6 +650,10 @@ def test_c3_02_packet_statistics(outcome: Any) -> None:
     assert exact_annualized == Decimal("0.86047262461337954889")
     assert Decimal(packet.annualized_mean_x365) == exact_annualized
     assert Decimal(packet.annualized_mean_x365_exact) == exact_annualized
+    # and byte for byte: a non-zero value renders exactly as the fixture stores it (the zero
+    # convention added to the renderer must not move this string)
+    assert packet.annualized_mean_x365 == mean["ann_mean_x365"] == "0.86047262461337954889"
+    assert packet.annualized_mean_x365_exact == mean["ann_mean_x365"]
     assert fixture_twenty_sig(exact_annualized) == mean["ann_mean_x365_float64"]
     sd = values_of(expected["daily_sd"])
     assert packet.daily_sd_decimal == sd["decimal_25sig"]
@@ -804,6 +808,10 @@ def test_c3_02_a_zero_variance_sample_is_typed_never_a_decimal_error(
     packet = _packet_or_fail(run)
     assert packet.daily_mean_decimal == "0"
     assert Decimal(packet.annualized_mean_x365) == 0
+    # the module's zero convention, not the "0E-19" the generic 20-significant-digit quantum
+    # produced for a zero of any exponent (Decimal("0E-19") == 0 hid it from the line above)
+    assert packet.annualized_mean_x365 == "0"
+    assert packet.annualized_mean_x365_exact == "0"
     assert packet.daily_sd_decimal == "0"
     assert packet.sharpe is None
     assert packet.sharpe_reason == ZERO_VARIANCE_SAMPLE_REASON

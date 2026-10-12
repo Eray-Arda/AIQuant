@@ -123,7 +123,16 @@ def fixture_twenty_sig(value: Decimal) -> str:
 
 
 def exact_twenty_sig(value: Decimal) -> str:
-    """The exact value's 20-significant-digit decimal (the rendering this project prefers)."""
+    """The exact value's 20-significant-digit decimal (the rendering this project prefers).
+
+    Zero is the module's zero convention, ``"0"`` — the same string :func:`significant_decimal` and
+    :func:`aiquant.runs.numbers.decimal_text` publish. ``Decimal(0).adjusted()`` is 0 for a zero of
+    any exponent, so the generic quantum below would render ``"0E-19"``: a string that names no
+    significant digit and that disagrees with every other zero in the packet. The case is reachable
+    — a flat book's daily mean is exactly zero, so the annualized product is too.
+    """
+    if value == 0:
+        return "0"
     quantum = Decimal(1).scaleb(value.adjusted() - 19)
     return str(value.quantize(quantum, rounding=ROUND_HALF_EVEN))
 
