@@ -3,7 +3,9 @@
 The record regenerates bit-identically from the committed artifacts, and **that alone is not the
 acceptance** (`docs/plan_phase0c.md` section 6 C6; the 0B PB6 pattern; the D122 lesson). These tests
 re-read the committed ``reports/gate_a/gate_a.json`` and assert what it may and may not say: the
-[G p.34] A-row texts character for character, every pinned digest against the live file, the
+[G p.34] A-row texts character for character, every *frozen* artifact's digest against the live file
+(those must not move), the code pin against the commit the record itself names (``git archive`` —
+the record is a **snapshot**, and the working tree keeps moving as the programme merges), the
 packet's own comparison numbers, the register's exceptions on page one and in the appendix, the
 unsigned signature rule, and the statements the record must carry.
 
@@ -18,6 +20,8 @@ import dataclasses
 import hashlib
 import json
 import re
+import subprocess
+import tarfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -77,6 +81,59 @@ def markdown() -> str:
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _git(*argv: str) -> bytes:
+    """The bytes ``git`` writes for ``argv`` in this repository (a git failure fails the test)."""
+    return subprocess.run(  # noqa: S603  (constant argument vector, no shell)
+        ["git", *argv],  # noqa: S607
+        cwd=REPO,
+        check=True,
+        capture_output=True,
+    ).stdout
+
+
+def _commit_exists(commit: str) -> bool:
+    """Whether ``commit`` is a commit object of this repository."""
+    verified = subprocess.run(  # noqa: S603  (constant argument vector, no shell)
+        ["git", "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"],  # noqa: S607
+        cwd=REPO,
+        check=False,
+        capture_output=True,
+    )
+    return verified.returncode == 0
+
+
+def _recorded_commit(record: Mapping[str, Any]) -> str:
+    """The commit the record names as its own: a clean 40-hex SHA that exists in this repository.
+
+    A ``-dirty`` stamp is refused rather than skipped: the record's pin would then cover
+    uncommitted bytes, so no commit could reproduce it and the record would not be rebuildable
+    from its own recorded evidence.
+    """
+    commit = str(record["source_manifest"]["code_commit"])
+    assert re.fullmatch(r"[0-9a-f]{40}", commit), (
+        f"code_commit {commit!r} is not a clean commit: a dirty tree's source pin covers "
+        "uncommitted bytes and no commit can rebuild it"
+    )
+    assert _commit_exists(commit), f"the recorded commit {commit} is not in this repository"
+    return commit
+
+
+def _archived_tree(commit: str, paths: Sequence[str], tmp_path: Path) -> Path:
+    """The tree ``commit`` carries for ``paths``, extracted under ``tmp_path`` (``git archive``).
+
+    The record digests the tree that *generated* it. The working directory has moved on since —
+    the programme keeps merging, and a snapshot record must not become a mirror of today's
+    checkout — so the recorded commit's own bytes are the only honest comparison.
+    """
+    archive = tmp_path / f"recorded-tree-{commit[:12]}.tar"
+    archive.write_bytes(_git("archive", "--format=tar", commit, *paths))
+    root = tmp_path / f"recorded-tree-{commit[:12]}"
+    root.mkdir(exist_ok=True)
+    with tarfile.open(archive) as tar:
+        tar.extractall(root, filter="data")
+    return root
 
 
 def _page_one(markdown: str) -> str:
@@ -619,30 +676,87 @@ def test_the_pure_builder_is_deterministic(record: dict[str, Any]) -> None:
     assert ga.payload_json(ga.build_record(other)) != ga.payload_json(first)
 
 
-def _payload_without_the_code_stamp(record: Mapping[str, Any]) -> str:
-    """The payload with ``code_commit`` removed: the only field that moves when the record lands.
+def _payload_without_the_live_readings(record: Mapping[str, Any]) -> str:
+    """The payload with the fields that move with the *live* tree removed.
 
-    The record pins the commit of the code that generated it (the house ``code_commit`` rule, the
-    same as every other report); committing the record itself necessarily moves HEAD past that
-    commit, so the content assertion excludes it. Everything else must still be reproducible.
+    Three groups move and none of them is part of the record's claim:
+
+    * ``determinism`` describes this record's own text (including it would be circular);
+    * ``code_commit`` and ``code_source_sha256`` are the *live* HEAD and the *live* package digest.
+      The record pins both for the commit that generated it — the programme keeps merging by
+      design, which is what makes it a snapshot — and the pin itself is asserted against
+      ``git archive <code_commit>`` in
+      :func:`test_the_record_pins_the_source_digest_of_its_recorded_commit`;
+    * ``documents[*].sha256`` digests ``docs/decision_log.md``, ``docs/verification_log.md`` and
+      the rest, which grow by design: the design records them and does **not** pin them
+      (``specs/wp13_design.md`` section 2.2), and the recorded reading is asserted against the
+      record's own commit in :func:`test_the_growing_documents_are_recorded_but_never_pinned`.
+
+    Everything else — the frozen artifacts, the checks, the suites, the conclusions, the ledger,
+    the exceptions and the decision — is a pure function of the recorded evidence.
     """
     document = copy.deepcopy(dict(record))
     document.pop("determinism", None)
-    document["source_manifest"].pop("code_commit", None)
+    manifest = document["source_manifest"]
+    manifest.pop("code_commit", None)
+    manifest.pop("code_source_sha256", None)
+    for entry in manifest["documents"]:
+        entry.pop("sha256", None)
     return ga.canonical_json(document)
 
 
 def test_the_record_is_rebuildable_from_its_own_recorded_evidence(record: dict[str, Any]) -> None:
-    """The payload is a pure function of (live artifacts, recorded checks): the record's claims
+    """The payload is a pure function of (frozen artifacts, recorded checks): the record's claims
     can be reproduced without re-running a single oracle."""
     rebuilt = ga.build_record(_bundle_with_recorded_checks(record))
-    assert _payload_without_the_code_stamp(rebuilt) == _payload_without_the_code_stamp(record)
+    assert _payload_without_the_live_readings(rebuilt) == _payload_without_the_live_readings(record)
     assert re.fullmatch(r"[0-9a-f]{40}(-dirty)?", record["source_manifest"]["code_commit"])
 
 
-def test_the_record_pins_the_live_source_digest(record: dict[str, Any]) -> None:
-    """``code_source_sha256`` is the digest of the package that produced the record."""
-    assert record["source_manifest"]["code_source_sha256"] == source_digest(REPO / "src/aiquant")
+def test_the_record_pins_the_source_digest_of_its_recorded_commit(
+    record: dict[str, Any], tmp_path: Path
+) -> None:
+    """``code_source_sha256`` is the digest of the package **as committed** at ``code_commit``.
+
+    The record is a snapshot: it digests the tree that generated it. Comparing the pin with the
+    live ``src/aiquant`` would instead make the record a mirror of the working directory and would
+    fail as soon as the programme merges the next work package — normal, and exactly the failure
+    the design's "read and digest, never pin" rule exists to avoid for the growing documents.
+    ``git archive`` reads the recorded commit's own bytes, so the record's own claim is checked and
+    stays true however far the tree moves on.
+    """
+    manifest = record["source_manifest"]
+    tree = _archived_tree(_recorded_commit(record), ("src/aiquant",), tmp_path)
+    assert source_digest(tree / "src/aiquant") == manifest["code_source_sha256"]
+
+
+def test_the_growing_documents_are_recorded_but_never_pinned(
+    record: dict[str, Any], tmp_path: Path
+) -> None:
+    """The record digests the documents it reads and pins none of them (``specs/wp13_design.md``
+    section 2.2: *recorded, not pinned — they grow by design*).
+
+    Equality with the live files is therefore **not** the claim: a new decision row must not break
+    ``make gate-a``, and it does not break this record. Two claims are checked instead — the
+    record's own reading (every recorded digest is the digest of that document as committed at the
+    record's own commit) and the live documents' existence and parseability by the record's own
+    parsers. The check is not vacuous: ``docs/decision_log.md`` and ``docs/verification_log.md``
+    have moved since the record was built, so their live digests differ from the recorded ones.
+    """
+    recorded = record["source_manifest"]["documents"]
+    assert {"docs/decision_log.md", "docs/verification_log.md"} <= {
+        entry["path"] for entry in recorded
+    }
+    tree = _archived_tree(
+        _recorded_commit(record), tuple(entry["path"] for entry in recorded), tmp_path
+    )
+    for entry in recorded:
+        assert re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]), entry["path"]
+        assert (REPO / entry["path"]).is_file(), entry["path"]
+        assert _sha256(tree / entry["path"]) == entry["sha256"], entry["path"]
+    read = ga.read_exceptions(REPO / "docs/exceptions.md")
+    assert [row.id for row in read] == ["E1", "E2", "E3", "E4", "E5"]
+    assert ga.read_traceability(REPO / "docs/traceability.md")
 
 
 def test_a_failing_check_raises_and_records_nothing(tmp_path: Path) -> None:
