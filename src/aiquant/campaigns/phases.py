@@ -28,6 +28,7 @@ from aiquant.campaigns.baseline import BASELINE_NOTE
 from aiquant.campaigns.bound import PerDesignDecision, decide_per_design
 from aiquant.campaigns.budget import InMemoryBudget, RegistryBudget
 from aiquant.campaigns.calibration import CalibrationMargin, calibration_margin
+from aiquant.campaigns.critic import ScriptedCritic
 from aiquant.campaigns.errors import CampaignError, CampaignRefusal
 from aiquant.campaigns.parallel import map_declared, worker_cap
 from aiquant.campaigns.power import PowerGrid, power_grid_from_spec, power_rule_from_spec
@@ -400,7 +401,9 @@ def _worker(task: _Task) -> Mapping[str, Any]:
     """The module-level pool worker: one campaign, no registry, no shared handle.
 
     The worker writes nothing (its site's tables were written by the parent) and returns the
-    campaign's record as plain data, so the parallel result equals the serial one exactly.
+    campaign's record as plain data, so the parallel result equals the serial one exactly. The
+    campaign's scripted critic is constructed **inside** the worker (reading C6-R15): it is a fresh
+    per-campaign instance, so no verdict state crosses a campaign boundary or a process boundary.
     """
     outcome: CampaignOutcome = run_campaign(
         settings=task.settings,
@@ -416,6 +419,7 @@ def _worker(task: _Task) -> Mapping[str, Any]:
         proposer=ScriptedProposer(),
         budget=InMemoryBudget(ceiling=task.settings.unique_evaluations_max),
         seed_manifest=task.seed_manifest,
+        critic=ScriptedCritic(),
     )
     return outcome.record
 
@@ -457,6 +461,7 @@ def _run_tasks(
             proposer=ScriptedProposer(),
             budget=_budget_for(task, registry),
             seed_manifest=task.seed_manifest,
+            critic=ScriptedCritic(),
         )
         records.append(outcome.record)
     return (tuple(records), 1, reason)

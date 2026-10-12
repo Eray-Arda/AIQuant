@@ -219,7 +219,7 @@ def test_the_other_three_checks_keep_their_own_verdicts() -> None:
 
 
 def test_the_accept_path_records_one_row_per_check_and_accept_propagates() -> None:
-    """A passing review plus ``accept``: the variant is remembered in the critic's copy."""
+    """A passing review plus ``accept``: the variant **and its family** join the campaign state."""
     critic = ScriptedCritic()
     proposal = Proposal(
         attempt_id="C-9",
@@ -231,5 +231,9 @@ def test_the_accept_path_records_one_row_per_check_and_accept_propagates() -> No
     assert outcome.accepted is True
     assert outcome.proposal_id == "C-9"
     updated = critic.accept(proposal)
+    assert updated.accepted_variants == {proposal.variant.name}
+    assert updated.represented_families == {"trend"}
     assert updated.review(proposal).failed_checks == ("already_represented",)
-    assert critic.review(proposal).accepted is True, "the original critic is untouched"
+    assert critic.accepted_variants == frozenset(), "the original critic is untouched"
+    assert critic.represented_families == frozenset()
+    assert critic.review(proposal).accepted is True

@@ -178,13 +178,15 @@ def run_fixture_campaign(
     campaign_id: str = "P1-CAMP-0001",
     seed: int = 200000,
     critic_version: str | None = None,
+    critic: Any = None,
 ) -> Any:
     """Run one fixture-scale campaign through the C6 runner (the planted world promotes a plant).
 
     The declared inputs are the C6 runner test's own (``tests/unit/campaigns/test_c6_runner.py``):
     the planted W-PE world at 1x MERNE, the frozen fixture spec, the fixture seed manifest and an
     in-memory 1,000-evaluation budget. Nothing here is real crypto data and no evaluation leaves the
-    fixture world.
+    fixture world. ``critic`` is the optional [G p.28] propose-stage filter (reading C6-R15); the
+    default runs no filter, which is what the PD54 tests need.
     """
     from fractions import Fraction
 
@@ -235,6 +237,7 @@ def run_fixture_campaign(
         budget=InMemoryBudget(ceiling=1000),
         seed_manifest=manifest,
         critic_version=critic_version,
+        critic=critic,
     )
 
 

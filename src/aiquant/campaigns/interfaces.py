@@ -208,7 +208,13 @@ class ProposerProvenance(Protocol):
 
 @runtime_checkable
 class Critic(Protocol):
-    """The critic role ([G p.28]): scripted checks in 0C, an LLM critic in Phase 1."""
+    """The critic role ([G p.28]): scripted checks in 0C, an LLM critic in Phase 1.
+
+    The role is the campaign's **propose-stage filter** (reading C6-R15): the runner reviews every
+    proposal before the pipeline sees anything and passes only the accepted ones on. The critic
+    never enters the frozen decision function: a refusal drops a proposal before evaluation, an
+    acceptance promotes nothing (PD54).
+    """
 
     @property
     def version(self) -> str:
@@ -218,4 +224,15 @@ class Critic(Protocol):
     def review(self, proposal: Proposal) -> CritiqueOutcome:
         """Review one proposal: mechanism coherence, already represented, unavailable inputs,
         falsifiability."""
+        ...
+
+    def accept(self, proposal: Proposal) -> Critic:
+        """A copy of this critic with the proposal accepted: variant and family remembered.
+
+        The runner's propose-stage filter advances the critic through this method after each
+        accepted proposal, so a later round sees the variant as already accepted and the family as
+        already represented ([G p.28]'s selection history: "reopening a family is a new campaign
+        carrying its selection history"). A refused proposal is never passed here, so a refusal
+        leaves the campaign state untouched.
+        """
         ...

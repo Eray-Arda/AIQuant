@@ -5,15 +5,21 @@ recorded evidence; the frozen decision function (screens, freeze rule, primary t
 the only thing that promotes [G p.35]. A critic veto cannot override a frozen-rule
 promotion, and a critic approval cannot promote."
 
-The property is asserted three ways, so it cannot pass vacuously:
+Reading C6-R15 (``specs/c6_design.md``; the controller's ruling of 2026-10-12) refined the role:
+the runner now takes an optional critic as the **propose-stage filter** (it reviews every proposal
+before the pipeline sees anything and drops the refused ones), the CLI/phase driver constructs the
+scripted critic, and the review is recorded in the campaign record. PD54's property survives the
+refinement and is what these tests pin:
 
-1. **structurally** - the campaign path takes no critic: ``execute_campaign`` has no critic
-   parameter, the only critic-named parameter of ``run_campaign`` is the recorded version *string*,
-   and no module outside the critic's own module (and the interface module that defines the type)
-   so much as names ``CritiqueOutcome``;
-2. **behaviourally** - the same planted campaign records the same digest whether its proposals were
-   reviewed by a critic that rejects every one of them or by one that accepts every one, and the
-   frozen promotion (``R_b``) is there in both cases;
+1. **structurally** - the frozen decision function takes no critic: ``execute_campaign`` has no
+   critic-named parameter, and no decision-function module (the pipeline, the screens, the budget,
+   the record, the Gate C report) names ``CritiqueOutcome`` or reads a verdict field. The runner's
+   critic-named parameters are the filter object and the recorded version *string*, and the filter
+   is the runner's only use of a verdict;
+2. **behaviourally** - a critic that accepts every proposal reproduces the no-critic promotion
+   exactly (an approval promotes nothing), and a critic that rejects every proposal drops every
+   proposal *before* evaluation (a veto demotes nothing, because nothing the frozen rules promoted
+   is ever touched - the pipeline sees no proposal at all);
 3. **by the record** - the verdict rows exist, carry ``overrides_promotion: False``, and the
    campaign's promotion block is the pipeline's own count.
 """
@@ -32,13 +38,12 @@ from proposer_support import (
     SEED,
     discovery_summary,
     limits_from_spec,
-    proposer_request,
     run_fixture_campaign,
 )
 
 from aiquant.campaigns.critic import CRITIC_VERSION
 from aiquant.campaigns.pipeline import execute_campaign
-from aiquant.campaigns.record import PROMPT_HASH_REASON_NO_LLM, campaign_record, record_sha256
+from aiquant.campaigns.record import PROMPT_HASH_REASON_NO_LLM, campaign_record
 from aiquant.campaigns.runner import run_campaign
 from aiquant.campaigns.runtime import MODEL_COST_REASON, measurement_field_rows
 from aiquant.search.proposer import (
@@ -97,39 +102,50 @@ def llm_proposer() -> LlmProposer:
     return LlmProposer(FakeProvider(), limits, seed=SEED, summary=discovery_summary())
 
 
-def campaign_requests(campaign_id: str) -> Any:
-    """The request the campaign issues (rebuilt from the same declared inputs)."""
-    return proposer_request(campaign_id=campaign_id, limits=limits_from_spec())
-
-
 # ------------------------------------------------------------------- the structural half
-def test_the_pipeline_takes_no_critic_and_the_runner_only_a_version_string() -> None:
-    """No campaign-path function has a parameter that could receive a verdict."""
+#: The frozen decision function's own modules (PD54/C6-R15): none of them may name a verdict.
+DECISION_FUNCTION_MODULES = (
+    "pipeline.py",
+    "screen.py",
+    "budget.py",
+    "record.py",
+    "gate_c.py",
+    "calibration.py",
+    "bound.py",
+    "power.py",
+    "runtime.py",
+    "baseline.py",
+)
+
+
+def test_the_frozen_decision_function_takes_no_critic_and_the_runner_only_the_filter() -> None:
+    """No decision function can receive a verdict; the runner takes the filter (C6-R15)."""
     pipeline_locals = set(execute_campaign.__code__.co_varnames)
     assert not [name for name in pipeline_locals if "critic" in name]
-    assert "critic" not in run_campaign.__code__.co_varnames
     assert [name for name in run_campaign.__code__.co_varnames if "critic" in name] == [
-        "critic_version"
+        "critic_version",
+        "critic",
     ]
     assert run_campaign.__annotations__["critic_version"] == "str | None"
+    assert run_campaign.__annotations__["critic"] == "Critic | None"
+    assert "critic" not in run_campaign.__code__.co_varnames[:2]
 
 
-def test_no_campaign_path_module_consumes_a_critique_outcome() -> None:
-    """The verdict type is named by the critic and the interface only, never by the campaign path.
+def test_no_decision_function_module_consumes_a_critique_outcome() -> None:
+    """The verdict type is read by the critic, the interface and the runner's filter only.
 
-    The scan covers ``src/aiquant/campaigns``: the runner, the pipeline, the phases, the screens,
-    the budget, the record and the Gate C report. None of them may reference the verdict type or
-    read one of its decision fields; the critic's own module and the interface module (which
-    defines the type) are the exceptions, and the assertion that they do name it keeps the guard
-    non-vacuous.
+    The scan covers the frozen decision function's modules (C6-R15/PD54): the pipeline, the
+    screens, the budget, the record and the Gate C report may not name the verdict type or read one
+    of its decision fields. The critic's own module, the interface module that defines the type and
+    the runner (whose only use is the propose-stage filter) are the exceptions, and the assertions
+    below keep the guard non-vacuous by naming what was scanned and what the runner does with it.
     """
     campaigns = REPO / "src" / "aiquant" / "campaigns"
     assert "CritiqueOutcome" in (campaigns / "critic.py").read_text(encoding="utf-8")
-    allowed = {"critic.py", "interfaces.py"}
     offenders: list[str] = []
-    for path in sorted(campaigns.rglob("*.py")):
-        if path.name in allowed:
-            continue
+    for name in DECISION_FUNCTION_MODULES:
+        path = campaigns / name
+        assert path.is_file(), f"the decision-function module {name} is missing"
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Name) and node.id == "CritiqueOutcome":
@@ -141,31 +157,50 @@ def test_no_campaign_path_module_consumes_a_critique_outcome() -> None:
             }:
                 offenders.append(f"{path.relative_to(REPO)} reads .{node.attr}")
     assert offenders == []
+    # the runner's critic use is the propose-stage filter, never a decision input
+    runner_source = (campaigns / "runner.py").read_text(encoding="utf-8")
+    assert "review_proposals(critic, proposed)" in runner_source
+    assert runner_source.count("execute_campaign(") == 1
+    assert "critic=critic" not in runner_source, "the filter is never handed to the pipeline"
 
 
 # ------------------------------------------------------------------- the behavioural half
-def test_a_veto_cannot_demote_and_an_approval_cannot_promote(tmp_path: Path) -> None:
-    """Identical records, opposite verdicts, the same frozen promotion."""
-    rejecting = LlmCritic(FixedVerdictProvider(accept=False))
+def test_an_approval_cannot_promote_and_a_veto_only_drops_before_evaluation(tmp_path: Path) -> None:
+    """PD54 under the C6-R15 filter: approval reproduces the no-critic promotion; veto drops all."""
     accepting = LlmCritic(FixedVerdictProvider(accept=True))
-    vetoed = run_fixture_campaign(tmp_path, llm_proposer(), campaign_id="P1-CAMP-PD54")
-    approved = run_fixture_campaign(tmp_path, llm_proposer(), campaign_id="P1-CAMP-PD54")
-    assert record_sha256(vetoed.record) == record_sha256(approved.record), (
-        "the critic's verdicts changed nothing in the campaign record"
+    rejecting = LlmCritic(FixedVerdictProvider(accept=False))
+    plain = run_fixture_campaign(tmp_path, llm_proposer(), campaign_id="P1-CAMP-PD54")
+    approved = run_fixture_campaign(
+        tmp_path, llm_proposer(), campaign_id="P1-CAMP-PD54", critic=accepting
     )
-    assert vetoed.record["promotion"]["R_b"] >= 1, "the frozen decision function promoted a plant"
-    assert vetoed.record["promotion"]["R_b"] == approved.record["promotion"]["R_b"]
-    assert vetoed.record["frozen_families"] == approved.record["frozen_families"]
-    proposals = llm_proposer().propose(campaign_requests("P1-CAMP-PD54"))
-    assert [rejecting.review(proposal).accepted for proposal in proposals] == [False] * len(
-        proposals
+    vetoed = run_fixture_campaign(
+        tmp_path, llm_proposer(), campaign_id="P1-CAMP-PD54", critic=rejecting
     )
-    assert [accepting.review(proposal).accepted for proposal in proposals] == [True] * len(
-        proposals
+    # an approval promotes nothing: the frozen rules produce exactly the same promotion
+    assert plain.record["promotion"]["R_b"] >= 1, "the frozen decision function promoted a plant"
+    assert approved.record["promotion"] == plain.record["promotion"]
+    assert approved.record["frozen_families"] == plain.record["frozen_families"]
+    assert approved.record["reached_primary_test"] == plain.record["reached_primary_test"] is True
+    # the accepting review really ran (12 verdicts, all accepted) and is recorded
+    assert approved.record["critic"]["reviewed"] == 12
+    assert approved.record["critic"]["accepted"] == 12
+    assert approved.record["critic"]["refused"] == 0
+    assert approved.record["critic_version"] == LLM_CRITIC_VERSION, (
+        "the object that reviewed names itself in the record"
     )
-    assert [row["accepted"] for row in rejecting.evidence] == [False] * len(proposals)
-    assert [row["accepted"] for row in accepting.evidence] == [True] * len(proposals)
+    assert accepting.ledger.verdicts != []
+    # a veto demotes nothing: there is no promoted candidate to touch - the pipeline never sees one
+    assert vetoed.record["promotion"]["R_b"] == 0
+    assert vetoed.record["promotion"]["I_b"] == 0
+    assert vetoed.record["reached_primary_test"] is False
+    assert vetoed.execution.counts.proposals == 0
+    assert vetoed.execution.counts.unique_evaluations_used == 0
+    assert vetoed.record["critic"]["reviewed"] == 12
+    assert vetoed.record["critic"]["accepted"] == 0
+    assert vetoed.record["critic"]["refused"] == 12
     assert all(row["overrides_promotion"] is False for row in rejecting.evidence)
+    assert [row["accepted"] for row in rejecting.evidence] == [False] * 12
+    assert [row["accepted"] for row in accepting.evidence] == [True] * 12
     assert rejecting.ledger.verdicts != accepting.ledger.verdicts, (
         "the two critics really did record different evidence"
     )

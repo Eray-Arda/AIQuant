@@ -267,6 +267,32 @@ unsigned; the controller signs later. `reports/gate_c/README.md` records the rev
   campaign-level failed-job denominator includes the neighborhood's *successful* runs; the pipeline
   reports the neighborhood's runs at its own stage and in `unique_evaluations_used`, and counts its
   failures in the evaluation stage (the review's finding).
+* **C6-R15 (new, the critic's role; recorded for ratification).** [G p.28] makes the critic a
+  **propose-stage** role ("The critic checks whether the mechanism is coherent, already represented
+  or dependent on unavailable information"), and [G p.32]'s skeleton is not faithful while nothing
+  runs it. The runner therefore takes an optional `critic` (`runner.run_campaign(..., critic=...)`)
+  and reviews **every** proposal one proposer call emitted **before the pipeline sees anything**; a
+  refused proposal is dropped and never evaluated, and the review is recorded per campaign (the
+  `critic` block: role `propose_stage_filter`, the reviewed/accepted/refused counts, the
+  per-check refusal counts, and one board row per proposal with its failed checks and detail -
+  `critic_version` still names the critic). The CLI/phase driver constructs the scripted critic
+  (`ScriptedCritic`) per campaign, so calibration/certification/power run with the filter, in the
+  serial and the pooled path alike (a fresh instance per campaign: no verdict state crosses a
+  campaign or a process boundary); Phase 1's LLM critic plugs into the same parameter. **The frozen
+  decision function is untouched** (PD54): the pipeline takes no critic and consumes no verdict, a
+  refusal can only *drop* a proposal before evaluation, and an acceptance promotes nothing. The
+  filter advances the critic **at the round boundary**: all proposals of a round are reviewed
+  against the state the round starts with, and the accepted ones then advance it through `accept`
+  (`accepted_variants` is the within-campaign duplicate guard, `represented_families` the
+  campaign's selection history - [G p.28] "reopening a family is a new campaign carrying its
+  selection history"). Recorded for ratification: advancing the state **mid-round** would make a
+  family's own sibling variants "already represented" and refuse them; measured on the fixture
+  campaign the scripted critic then drops 8 of 12 proposals and `R_b` falls from 4 to 2, so the
+  round boundary is the reading that keeps [G p.28]'s "at most five declared variants each" and the
+  recorded fixture arithmetic intact. The controller's ruling asked for "represented families =
+  families with an accepted variant so far"; this entry records the same rule **evaluated across
+  rounds** (which is what its own sentence scopes: "across the campaign's proposal rounds"), with
+  the mid-round measurement as the reason it is not applied within one round.
 
 ## 8. Campaign-level parallelism (designed in from day one)
 

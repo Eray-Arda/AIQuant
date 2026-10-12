@@ -172,8 +172,18 @@ class ScriptedCritic:
         )
 
     def accept(self, proposal: Proposal) -> ScriptedCritic:
-        """A copy of this critic with the proposal's variant remembered as accepted."""
-        return replace(self, accepted_variants=self.accepted_variants | {proposal.variant.name})
+        """A copy of this critic with the proposal accepted: its variant and its family remembered.
+
+        The runner's propose-stage filter advances the critic with this after every accepted
+        proposal (reading C6-R15), so a later round of the same campaign finds the variant in
+        ``accepted_variants`` and the family in ``represented_families``; a refused proposal is
+        never passed here, so a refusal leaves the campaign state untouched.
+        """
+        return replace(
+            self,
+            accepted_variants=self.accepted_variants | {proposal.variant.name},
+            represented_families=self.represented_families | {proposal.family},
+        )
 
 
 def variant_of(proposal: Proposal) -> Variant:

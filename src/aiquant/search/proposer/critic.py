@@ -179,11 +179,18 @@ class LlmCritic:
         return NO_SEED_REASON_PROVIDER_UNSUPPORTED
 
     def accept(self, proposal: Proposal) -> LlmCritic:
-        """A copy of this critic with the proposal's variant remembered as accepted.
+        """A copy of this critic with the proposal accepted: its variant and its family remembered.
 
-        The copy shares :attr:`ledger`, so the evidence of both critics stays in one ordered list.
+        The runner's propose-stage filter advances the critic with this after every accepted
+        proposal (reading C6-R15), exactly as the scripted critic does, so the two implementations
+        carry the same campaign state and a later round sees the family as represented. The copy
+        shares :attr:`ledger`, so the evidence of both critics stays in one ordered list.
         """
-        return replace(self, accepted_variants=self.accepted_variants | {proposal.variant.name})
+        return replace(
+            self,
+            accepted_variants=self.accepted_variants | {proposal.variant.name},
+            represented_families=self.represented_families | {proposal.family},
+        )
 
     def build_prompt(self, proposal: Proposal) -> str:
         """The user message of one review: the proposal plus the declared selection history.
