@@ -306,8 +306,9 @@ independent_shuffle_witness:
 shuffle_enumeration:
   note: 'the statistic and its tolerance, made hand-computable: enumerate the distinct SINGLE-ROW cell
     permutations of the W-ZE tape (the "shuffling cells independently" family, restricted to one row at a
-    time so the count is exhaustive) and count how many pass all four gates. The tolerance is exact: any
-    count above the identity is a detection failure.'
+    time so the count is exhaustive) and count how many pass all four gates. The tolerance is exact and
+    SINGLE-ROW SCOPED: any count above the identity is a detection failure in THIS family, and the
+    `two_row_family` block below publishes a second family whose tolerance is NOT 0.'
   values:
     arrangements_per_row: '6720'
     arrangements_per_row_derivation_key: '8!/3! = 40320/6 = 6720 for each row: every row has 8 cells of which one value repeats three times (AAA -3; BBB -5; CCC 1/2; DDD -3/2)'
@@ -328,9 +329,40 @@ shuffle_enumeration:
     rows_enumerated: 'AAA, BBB, CCC, DDD -- each enumerated independently with the other three rows held at their W-ZE values'
     total_arrangements: '4 x 6720 = 26880'
     total_detected: '4 x 6719 = 26876'
-    total_undetected_alternatives: '26880 - 26876 = 4, and all four are the four identities (the world itself) -- 0 alternative worlds pass'
-    tolerance: 'the detection claim is exact: the count of passing ALTERNATIVES must be 0. No decimal band is needed because G1 and G2 are exact equalities and the enumeration is finite'
-  full_family_note: 'the FULL four-row shuffle family has 6720^4 = 2.039e15 arrangements and is NOT enumerated; the fixture says so explicitly rather than claiming a count it did not compute. The witness above shows detection of a full-family member, the single-row family is enumerated exhaustively, and G2''s argument extends to any permutation pair for which the day-sum vector must stay fixed'
+    total_undetected_alternatives: '26880 - 26876 = 4, and all four are the four identities (the world itself) -- 0 alternative worlds pass IN THE SINGLE-ROW FAMILY; the two-row family below carries 168 undetected non-identity alternatives and does not contradict this count'
+    tolerance: 'the detection claim is exact FOR THE SINGLE-ROW FAMILY: the count of passing ALTERNATIVES must be 0 there -- a per-row permutation can only stay on the declared factor path by being the identity. No decimal band is needed because G1 and G2 are exact equalities and the enumeration is finite. The two-row family is published separately in `two_row_family` and carries no exact-0 tolerance'
+  full_family_note: 'the FULL four-row shuffle family has 6720^4 = 2.039e15 arrangements and is NOT enumerated; the fixture says so explicitly rather than claiming a count it did not compute. The witness above shows detection of a full-family member, the single-row family is enumerated exhaustively, and the TWO-ROW family is enumerated in `two_row_family` below: 174 arrangements pass all four gates, 6 are the identities and 168 undetected non-identity alternatives remain. NO claim is made that G2''s argument extends to arbitrary permutation pairs -- it does NOT: with two rows in play, a pair can move a value on one day and compensate on another and keep every day sum fixed. Families permuting three or more rows are not enumerated and carry no detection claim'
+
+two_row_family:
+  note: 'the SECOND enumeration, published separately because its tolerance is NOT 0: enumerate every
+    JOINT arrangement of a PAIR of rows (the other two rows held at their W-ZE values; 6720 distinct
+    arrangements per row, so 6720^2 members per pair and six pairs) and score every member on the same
+    four gates G1-G4. G2 fixes only each day''s PAIR sum, so -- unlike the single-row family -- moving a
+    value within row i on one day and compensating within row j on another can keep every day sum fixed;
+    the passers are enumerated, never argued away, and each one that is not the world itself is an
+    undetected ALTERNATIVE world.'
+  values:
+    pairs_enumerated: '6'
+    members_per_pair: '45158400'
+    total_arrangements: '270950400'
+    gates_passing: '174'
+    identities: '6'
+    undetected_alternatives: '168'
+    per_row_pair: {AAA_BBB: '4', AAA_CCC: '3', AAA_DDD: '120', BBB_CCC: '40', BBB_DDD: '3', CCC_DDD: '4'}
+  derivations:
+    pairs_enumerated: 'the six unordered pairs of the four rows: AAA_BBB, AAA_CCC, AAA_DDD, BBB_CCC, BBB_DDD, CCC_DDD'
+    members_per_pair: '6720 x 6720 = 45,158,400: the distinct arrangements of one row of the pair times the distinct arrangements of the other, both 8!/3! = 6720'
+    total_arrangements: '6 x 45,158,400 = 270,950,400 -- the complete two-row product family. The enumeration walks the COMPLEMENT: G2 forces y = s - x pointwise (s = the pair''s day sums), so each of the 6720 arrangements x of row i admits AT MOST ONE row-j arrangement; testing, for all 6720 x, whether s - x rearranges the other row visits every member that can pass G2 and nothing else'
+    gates_passing: 'the six per_row_pair counts summed: 4 + 3 + 120 + 40 + 3 + 4 = 174. The intermediate count is 254 members passing G2 (4 + 3 + 120 + 120 + 3 + 4); only the (BBB,CCC) pair loses members to the remaining gates -- 40 of its 120 pass, 80 fail G3 on the CCC row (per_row_pair.BBB_CCC)'
+    identities: '6 = one per pair: both rows left unpermuted, i.e. the world itself (x = row i and y = row j). Every other passer is a NON-IDENTITY arrangement: no other member reproduces the tape'
+    undetected_alternatives: '174 - 6 = 168 non-identity arrangements pass all four gates: 3 + 2 + 119 + 39 + 2 + 3 = 168 (each pair''s count minus its one identity)'
+    per_row_pair:
+      AAA_BBB: 'G2 first: pair sums 14 and 22 on days 7-8 force (6,8) and (10,12). Days 1-6 carry sums (-8,-6,-4,-4,-8,-6) and AAA''s remaining values are (-3,-3,-3,-1,-4,-2): days 2 and 6 (pair sum -6 each) take (-1,-2) in one of 2 orders (x=-1 pairs with BBB -5, x=-2 with BBB -4), and days 1, 3, 4, 5 take (-3,-3,-3,-4). A -4 on day 1 or 5 would leave days 3 and 4 the values (-3,-3), whose partners are both -1, but BBB''s row carries one -1; the -4 therefore sits on day 3 or day 4 (2 orders): 2 x 2 = 4 members pass G2. All 4 pass G3 and G4: every row''s ar1 lies in [-22253/316440, 22189/62856] inside [-1/10, 2/5], and all six covariances are positive (minimum 113/16)'
+      AAA_CCC: 'G2 first: day 7 = 6+1 and day 8 = 10+6 are forced. Day 2 (pair sum -1/2) can only take -1 (giving CCC 1/2; -3 would need 5/2, -2 would need 3/2, -4 would need 7/2, none in CCC''s row) and day 4 (pair sum -17/2) can only take -4 (giving -9/2). Days 1, 3, 5, 6 then carry AAA''s remaining (-3,-3,-3,-2): the -2 sits on day 1, 5 or 6 (3 ways) so that day 3 keeps a -3 and gives CCC -7/2 (a -2 on day 3 would need a second -9/2, which CCC carries once), and the three -3s give CCC the two 1/2s and the -1/2, exactly its remaining multiset. 3 members pass G2; all 3 pass G3 and G4 (every row''s ar1 in [-22253/316440, 205/648]; all six covariances positive, minimum 111/16)'
+      AAA_DDD: 'G2 first: day 7 = 6+3 and day 8 = 10+8 are forced. Days 1-6 all carry the pair sum -9/2, and AAA''s remaining (-3,-3,-3,-1,-4,-2) pairs one-to-one onto DDD''s (-3/2,-3/2,-3/2,-7/2,-1/2,-5/2): -3 with -3/2, -1 with -7/2, -4 with -1/2, -2 with -5/2. So every assignment of the six values to days 1-6 passes G2: 6!/3! = 120. All 120 pass G3: AAA''s squared deviations from the fixed mean 23 are (-14,-14,-14,-22,-7,-19), all negative, so the five internal adjacency products are positive (each in [98, 418]); the ar1 numerator = internal sum (in [490, 2090]) + 13 x (day-6 deviation, in [-22, -7]) + 13 x 77 = 1001 lies in [490-286+1001, 2090-91+1001] = [1205, 3000] over the fixed denominator 7580, so the ar1 lies in [1205/7580, 3000/7580] = [0.159, 0.396] inside [-1/10, 2/5]; DDD''s squared deviations are one-signed too. All 120 pass G4 as well (all six covariances positive, minimum 111/16)'
+      BBB_CCC: 'G2 first: day 7 = 8+1 and day 8 = 12+6 are forced. Days 1-6 all carry the pair sum -9/2, and BBB''s remaining (-5,-5,-5,-1,0,-4) pairs one-to-one onto CCC''s (1/2,1/2,1/2,-7/2,-9/2,-1/2): -5 with 1/2, -1 with -7/2, 0 with -9/2, -4 with -1/2. So all 6!/3! = 120 assignments pass G2. The G3 filter bites here and only here: the CCC row''s ar1 = (its adjacency-product sum over 16-scaled deviations)/316440 over the 120 members; 40 of them lie in the band (ar1 values 21587, 4051, -18413, -19949, -22253 over 316440, multiplicities 4/4/4/4/24) and 80 fail on the CCC row alone (ar1 values -37549, -39853, -53549, -57389, -79853, -81389, -83693 over 316440, multiplicities 4/12/4/12/12/12/24), the two sets separated by the band edge -1/10 = -31644/316440. Worked members: the identity CCC row (1/2, 1/2, -7/2, -9/2, 1/2, -1/2, 1, 6) has ar1 = -22253/316440 = -0.0703, the tape''s own published CCC value; BBB (-4, 0, -5, -1, -5, -5, 8, 12) with CCC (-1/2, -9/2, 1/2, -7/2, 1/2, 1/2, 1, 6) has ar1 = -83693/316440 = -0.2645 < -1/10 and is caught by G3 alone. No member fails G1, G2 or G4 (all six covariances positive, minimum 111/16)'
+      BBB_DDD: 'G2 first: day 7 = 8+3 and day 8 = 12+8 are forced. Day 2 (pair sum -17/2) can only take -5 (giving DDD -7/2; -1, 0, -4 would need -15/2, -17/2, -9/2, none in DDD''s row); day 4 (pair sum -1/2) can only take 0 (giving -1/2; -5, -1, -4 would need 9/2, 1/2, 7/2); day 3 (pair sum -5/2) then takes -1 (giving -3/2; 0 is used). Days 1, 5, 6 (pair sum -13/2 each) take BBB''s remaining (-5,-5,-4): the -5s give DDD -3/2 and the -4 gives -5/2 (3!/2! = 3 placements), which is exactly DDD''s remaining (-3/2,-3/2,-5/2). 3 members pass G2; all 3 pass G3 and G4 (every row''s ar1 in [-22253/316440, 22189/62856]; all six covariances positive, minimum 111/16)'
+      CCC_DDD: 'G2 first: day 7 = 1+3 and day 8 = 6+8 are forced. Days 1 and 5 (pair sum -1) take 1/2 (giving -3/2; the -1/2 alternative would spend DDD''s only -1/2 before days 3 and 4 can use it). Days 2 and 6 (pair sum -3) take (1/2,-1/2) in one of 2 orders, giving -5/2 and -7/2; days 3 and 4 (pair sum -5) take (-7/2,-9/2) in one of 2 orders, giving -3/2 and -1/2. 1 x 2 x 2 = 4 members pass G2; all 4 pass G3 and G4 (every row''s ar1 in [-22253/316440, 205/648]; all six covariances positive, minimum 113/16)'
 
 broken_link_alignment:
   note: '[G p.24] "Shift signals versus outcomes in calendar blocks beyond their dependence horizon";

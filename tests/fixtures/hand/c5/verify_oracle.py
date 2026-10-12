@@ -458,6 +458,81 @@ eq(SE["total_undetected_alternatives"], "0", "01_zero_edge: no undetected altern
 eq(total, 26880, "01_zero_edge: enumerated total")
 eq(detected, 26876, "01_zero_edge: enumerated detected")
 
+# the TWO-ROW family: every JOINT arrangement of a PAIR of rows (the other two held at their W-ZE
+# values). G2 forces y = s - x pointwise (s = R[i] + R[j], the pair's day sums), so each of the 6720
+# arrangements x of row i admits AT MOST ONE row-j arrangement; walking all 6720 x and testing whether
+# s - x rearranges the other row enumerates every member of the 45,158,400-per-pair family that can
+# pass G2 (the exhaustive complement argument -- nothing is sampled and nothing is skipped).
+pair_g2, pair_pass, pair_ident, pair_bad = {}, {}, {}, {}
+for i, j, key in pairs:
+    s = [R[i][d] + R[j][d] for d in range(8)]
+    want = sorted(R[j])
+    seen_two = set()
+    for perm in itertools.permutations(range(8)):
+        x = tuple(R[i][p] for p in perm)
+        if x in seen_two:
+            continue
+        seen_two.add(x)
+        y = tuple(s[d] - x[d] for d in range(8))
+        if sorted(y) != want:
+            continue
+        M = [list(R[k]) for k in range(4)]
+        M[i], M[j] = list(x), list(y)
+        gg = gate_values(M)
+        pair_g2[key] = pair_g2.get(key, 0) + 1
+        if all(gg[:4]):
+            pair_pass[key] = pair_pass.get(key, 0) + 1
+            if x == tuple(R[i]):
+                pair_ident[key] = pair_ident.get(key, 0) + 1
+        else:
+            pair_bad.setdefault(key, []).append(gg[:4])
+    eq(len(seen_two), 6720, "01_zero_edge: two-row family: distinct arrangements row %s" % NAMES[i])
+TRF = ZE["two_row_family"]["values"]
+eq(TRF["pairs_enumerated"], "6", "01_zero_edge: two-row family: six pairs")
+eq(TRF["members_per_pair"], str(6720 * 6720), "01_zero_edge: two-row family: 6720^2 members per pair")
+eq(TRF["total_arrangements"], str(6 * 6720 * 6720), "01_zero_edge: two-row family: 6 x 6720^2 total")
+eq(TRF["gates_passing"], str(sum(pair_pass.values())), "01_zero_edge: two-row family: the enumerated passers")
+eq(TRF["identities"], str(sum(pair_ident.values())), "01_zero_edge: two-row family: one identity per pair")
+eq(TRF["identities"], TRF["pairs_enumerated"], "01_zero_edge: two-row family: the identities ARE the six pairs")
+eq(TRF["undetected_alternatives"], str(int(TRF["gates_passing"]) - int(TRF["identities"])),
+   "01_zero_edge: two-row family: undetected = passing - identities")
+ok(int(TRF["undetected_alternatives"]) > 0,
+   "01_zero_edge: two-row family: it DOES contain undetected non-identity alternatives")
+for key in sorted(pair_pass):
+    eq(TRF["per_row_pair"][key], str(pair_pass[key]), "01_zero_edge: two-row family passers %s" % key)
+eq(sorted(TRF["per_row_pair"]), sorted(pair_pass), "01_zero_edge: two-row family: the six pairs published")
+eq(str(sum(int(v) for v in TRF["per_row_pair"].values())), TRF["gates_passing"],
+   "01_zero_edge: two-row family: the per-pair counts sum to gates_passing")
+eq(sum(pair_g2.values()), 254, "01_zero_edge: two-row family: 254 members pass G2 in total")
+eq(pair_g2["BBB_CCC"], 120, "01_zero_edge: two-row family: (BBB,CCC) has 120 G2 members")
+eq(pair_pass["BBB_CCC"], 40, "01_zero_edge: two-row family: 40 of the 120 pass all four gates")
+for key in sorted(pair_g2):
+    if key != "BBB_CCC":
+        eq(pair_g2[key], pair_pass[key], "01_zero_edge: two-row family: no loss outside (BBB,CCC) for %s" % key)
+eq(sorted(pair_bad), ["BBB_CCC"], "01_zero_edge: two-row family: only the (BBB,CCC) pair loses members")
+eq(sorted({gg for bad in pair_bad.values() for gg in bad}), [(True, True, False, True)],
+   "01_zero_edge: two-row family: the lost members fail G3 alone")
+eq(len(pair_bad.get("BBB_CCC", [])), 80, "01_zero_edge: two-row family: 80 of the 120 fail G3 on the CCC row")
+
+# the corrected scope wording: the full_family_note claimed G2's argument extends to any permutation
+# pair, which the pair enumeration above falsifies; the single-row claims are now scoped by wording
+# (their KEYS and VALUES are untouched -- the integration test and the unit test consume them).
+FFN = ZE["shuffle_enumeration"]["full_family_note"]
+ok("extends to any permutation pair" not in FFN,
+   "01_zero_edge: full_family_note: the false arbitrary-pair claim is absent")
+ok("TWO-ROW" in FFN and "168 undetected non-identity alternatives" in FFN,
+   "01_zero_edge: full_family_note: states the two-row family and its 168")
+ok("three or more rows" in FFN,
+   "01_zero_edge: full_family_note: the three-plus-row families carry no claim")
+ok("SINGLE-ROW" in ZE["shuffle_enumeration"]["note"],
+   "01_zero_edge: the enumeration note scopes itself to the single-row family")
+ok("SINGLE-ROW" in ZE["shuffle_enumeration"]["derivations"]["total_undetected_alternatives"],
+   "01_zero_edge: total_undetected_alternatives is scoped to the single-row family")
+ok("SINGLE-ROW" in ZE["shuffle_enumeration"]["derivations"]["tolerance"],
+   "01_zero_edge: the tolerance is scoped to the single-row family")
+ok("tolerance is NOT 0" in ZE["two_row_family"]["note"],
+   "01_zero_edge: the two-row note states its tolerance is not 0")
+
 # ---------------------------------------------------------------- 8. planted edge
 set_section("02_planted_edge")
 PG = PE["power_grid"]["values"]
