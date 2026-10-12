@@ -265,9 +265,22 @@ gate-c:
 recon-packet:
 	uv run python -m aiquant.recon.packet $(RECON_ARGS)
 
+# WP13: the Gate A record (Phase 0A closure, [G p.2, 12, 34]). Reads the COMMITTED artifacts, each
+# digest-checked against the pin the verifier accepted (the WP12 packet 5e9dc279..., the runner
+# performance pair 6540eaee..., the D131 account pair 8b7eed17..., the WP11 and WP8 reports, the WP4
+# audit) so a moved byte refuses instead of rebasing; re-runs the 12 committed, manifest-locked
+# oracles of the evidence rows and records what they produced (count, pins, stdout digest); parses
+# the exceptions register and the WP13 traceability rows live; validates the record against
+# reports/gate_a/record_schema.json; writes reports/gate_a/gate_a.{json,md} (committed aggregates,
+# about 35 s since it runs the oracles) and prints both SHA-256. The packet is an INPUT here and is
+# never regenerated: `make recon-packet` needs the gitignored data/raw benchmarks and would overwrite
+# a frozen artifact. The record is NOT signed - every signature row carries CONTROLLER-SIGNOFF-
+# REQUIRED with a null name and date ([G p.34], D4) - and every open exception is on page one and in
+# the appendix. Run it twice: the two printed SHA-256 must not change (determinism).
+# GATE_A_ARGS=--allow-dirty records '<sha>-dirty' for uncommitted code.
+gate-a:
+	uv run python -m aiquant.gates.gate_a $(GATE_A_ARGS)
+
 # The targets below are deliberate stubs: they exit 2 and never fake success.
 acquire:
 	@echo "not implemented yet; SimFin: make acquire-simfin; public benchmarks: make acquire-benchmarks"; exit 2
-
-gate-a:
-	@echo "not implemented yet: WP13 (the signed Gate A record); the WP12 reconciliation packet is 'make recon-packet'"; exit 2
