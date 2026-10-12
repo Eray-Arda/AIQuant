@@ -1,0 +1,157 @@
+# C5 -- W-FN (the coherent funding null) and W-FR (the separate economic-friction stress world).
+# [G p.24]: "For funding, choose a coherent null in which predictable funding is absent or offset by the
+# defined risk/price process. A dataset with deterministic positive carry contains an exploitable
+# structure and is not a clean no-edge test. Keep a separate economic-friction stress world for that
+# case." [G p.17]: the funding cash flow is -q*M*f charged on the position actually held at settlement.
+schema_version: 1
+fixture: c5/03_funding_friction
+purpose: 'the funding null, the friction stress world and the proof that the friction world never enters the campaign error estimate'
+guide_refs:
+- 'G p.24 the funding paragraph (quoted above)'
+- 'G p.17 "Funding is charged on the position actually held at settlement, not the next target"; the cash flow -q*M*f'
+- 'G p.18 "several settlements in a day must be added"'
+- 'G p.25 the campaign error event I_b and the per-design bound'
+plan_refs:
+- docs/plan_phase0c.md section 6 C5; section 5 PD38 (design roles), PD49 (the promotion event), PD51 (regions)
+- docs/plan_phase0b.md PD10 (the cost decomposition), PD19 (funding settles strictly before the decision),
+  PD21 (the 2 % buffer), PD26 (mark/funding coverage); docs/decision_log.md D98 (the settlement mark)
+- tests/fixtures/hand/c3/funding.csv and SCHEMA.md (the funding table shape and the D98 mark rule)
+
+W_FN_funding_null:
+  construction: 'the W-ZE tape with a funding table whose rate is identically 0 at every settlement of
+    every instrument. Predictable funding is ABSENT -- the first branch of [G p.24]''s "absent or offset
+    by the defined risk/price process".'
+  values:
+    rate_every_settlement: '0'
+    settlements_per_day: '3'
+    tape_days: '8'
+    settlements_total: '24'
+    instruments: '4'
+    funding_rows: '96'
+    funding_cash_flow_p1_long: '0'
+    funding_cash_flow_p1_short: '0'
+    predictable_component_milli: '0'
+    min_abs_predictable_funding_function: '0'
+  derivations:
+    rate_every_settlement: 'the declared funding rate of every W-FN settlement (fixture input): the null branch is implemented by removing the predictable component entirely'
+    settlements_per_day: 'funding_interval_hours 8 -> settlements at 00:00, 08:00 and 16:00 UTC (the c3 schedule)'
+    tape_days: 'the W-ZE tape has 8 innovation days (00_worlds.yaml calendar.zero_mean_window)'
+    settlements_total: '3 settlements/day * 8 days = 24 settlement instants'
+    instruments: 'AAA, BBB, CCC, DDD (00_worlds.yaml instruments.ze_rows)'
+    funding_rows: '4 instruments * 24 settlements = 96 rows of the funding table (fixture states the size; the CSV here carries the asserted window, days 7-8, per the c5 trim rule)'
+    funding_cash_flow_p1_long: 'cash flow = -q*M*f = -q*M*0 = 0 for ANY position: no settlement moves cash'
+    funding_cash_flow_p1_short: 'a short position receives +q*M*f = +q*M*0 = 0: symmetric, so no side is favoured'
+    predictable_component_milli: 'the funding-rate series is identically 0, so its best linear predictor (a constant) is 0 and the residual is 0: zero predictable funding in the fixture realization'
+    min_abs_predictable_funding_function: 'any predictor of the next settlement rate returns 0; |0| = 0 -- the fixture publishes the exact zero rather than a tolerance, because the rate is exactly constant'
+  offset_branch_reading:
+    note: '[G p.24] allows a second branch: predictable funding "offset by the defined risk/price
+      process". The fixture takes the ABSENT branch. A non-zero-rate null would have to demonstrate the
+      offset (a defined price-drift component exactly compensating the expected funding), which needs the
+      measured risk premium from C0b -- recorded as an escalation rather than guessed.'
+    escalation: 'needs ratification at FROZEN_v1: the production funding null picks branch 1 (absent) or
+      branch 2 (offset); the fixture pins branch 1 and states the branch-2 requirement'
+  funding_feature_rule:
+    values: {funding_features_read: 'past realized settlements only', availability_rule: 'settlement instant < the decision instant', dsl_refusal_for_a_future_settlement: AVAILABILITY_AFTER_DECISION}
+    derivations:
+      funding_features_read: '[G p.24]/PD19: "funding features in the DSL read only past realized settlements" (plan section 6 C5); a rate published after the decision is not an input'
+      availability_rule: 'PD19 + D86: a settlement is usable at a decision only if its instant is strictly before the decision instant'
+      dsl_refusal_for_a_future_settlement: 'the C2 availability check refuses a field whose available_at is after the decision instant (c2/SCHEMA.md section 5); referenced, not re-derived'
+
+  settlement_mark_rule:
+    note: 'the D98 rule applied to this world: the settlement mark is the OPEN of the hourly mark bar at
+      the settlement instant; the W-ZE intraday path is declared FLAT at the previous day close until the
+      day ends (the same declaration the 01:00 fill uses in 04_traps.yaml T4 and the same piecewise-flat
+      convention c3 declares), so the mark at the 00:00, 08:00 and 16:00 settlements of a day equals the
+      close of the PREVIOUS day -- no same-day close can leak into a settlement mark.'
+    values:
+      mark_at_the_three_settlements_of_a_day: 'the close of the previous day'
+      first_settlement_date: '2026-06-07'
+      first_settlement_mark_AAA: {decimal: '98.6097544263', decimal_is_exact: false, decimal_significant_digits: 12}
+      d86_alternative_offset: '1/4'
+      d86_alternative_first_settlement_AAA: {decimal: '98.8597544263', decimal_is_exact: false, decimal_significant_digits: 12}
+    derivations:
+      mark_at_the_three_settlements_of_a_day: 'the intraday path is flat at the previous close, so the mark bar opening at any instant inside day X carries the close of day X-1 (D98: the OPEN of the mark bar at the settlement instant)'
+      first_settlement_date: 'the funding table here covers the two holdout-adjacent days 2026-06-07 and 2026-06-08 (the asserted window; the full world has 3 settlements x 8 days x 4 instruments = 96 rows)'
+      first_settlement_mark_AAA: 'AAA''s close on 2026-06-06 (tape day 5) = 98.6097544263 (12 significant digits of 100*exp((-3-1-3-4-3)/1000)); the same-day close (99.0049833749, day 6) is NOT usable at 00:00 on 2026-06-07 -- using it would be a look-ahead'
+      d86_alternative_offset: 'the labelled D86 alternative mark = the settlement mark + 1/4 (c3''s declared mark/trade dislocation), published beside the used mark and NOT used by any value here'
+      d86_alternative_first_settlement_AAA: '98.6097544263 + 0.25 = 98.8597544263'
+
+W_FR_friction_world:
+  construction: 'a DETERMINISTIC POSITIVE CARRY: every settlement pays a constant rate f = 1/10000 =
+    0.01 % = 1 bp on the position''s notional, at all three settlements of every day, for every
+    instrument. It is deliberately NOT a null ([G p.24]: "an exploitable structure and is not a clean
+    no-edge test").'
+  values:
+    rate_f: '1/10000'
+    settlements_per_day: '3'
+    daily_carry_bp_of_notional: '3'
+    equity_start: '100000'
+    instrument_cap_weight: '1/10'
+    mark_M: '100'
+    notional_per_name: '10000'
+    contracts_q: '100'
+    settlement_cash_flow_long: '-1'
+    settlement_cash_flow_short: '1'
+    settlement_cash_flow_short_bp_of_notional: '1'
+    daily_carry_short_bp_of_notional: '3'
+    holding_days_from_first_decision: '4'
+    holding_window_carry_bp_of_notional: '12'
+    holding_window_round_trip_cost_bp: '20'
+    holding_window_net_bp: '-8'
+    cost_per_side_bp: '10'
+    round_trip_cost_bp: '20'
+  derivations:
+    rate_f: 'the declared constant rate (fixture input): 1/10000 = 0.0001 = 1 bp'
+    settlements_per_day: 'funding_interval_hours 8 -> 00:00, 08:00, 16:00 UTC (the c3 schedule)'
+    daily_carry_bp_of_notional: '3 settlements * 1 bp = 3 bp per day on the notional held'
+    equity_start: 'PD21/c3: the fixture starting equity 100,000 (a level only)'
+    instrument_cap_weight: '[G p.19]/c3 SCHEMA section 6: the 10 % instrument cap binds on the c3 world, so a name is held at 0.10 of equity'
+    mark_M: 'the settlement mark of the W-FR tape is declared 100 for every instrument at every settlement (the c3 D98 rule reads the OPEN of the hourly mark bar; the fixture pins the mark so the arithmetic is exact)'
+    notional_per_name: '0.10 * 100,000 = 10,000 USDT notional per name'
+    contracts_q: 'q = notional / (multiplier * mark) = 10,000 / (1 * 100) = 100 contracts (linear USDT-margined perpetual, multiplier 1)'
+    settlement_cash_flow_long: 'cash flow = -q*M*f = -100 * 100 * (1/10000) = -1.00 USDT ([G p.17]): the LONG pays 1 USDT per settlement on this position'
+    settlement_cash_flow_short: 'the same position short receives +q*M*f = +1.00 USDT per settlement'
+    settlement_cash_flow_short_bp_of_notional: '1.00 USDT / 10,000 USDT notional = 1e-4 = 1 bp of NOTIONAL per settlement (the field is in bp OF NOTIONAL; the same 1.00 USDT is 0.1 bp of the 100,000 equity)'
+    daily_carry_short_bp_of_notional: '3 settlements * 1 bp = 3 bp per day of notional, deterministic, market-risk free (0.3 bp/day of equity at the 10 % cap)'
+    holding_days_from_first_decision: 'the first decision of the W-ZE calendar is the 00:00 UTC decision on day 5 (00_worlds.yaml calendar.decisions_ze); the tape ends after day 8, so the position is held on days 5, 6, 7, 8 = 4 days'
+    holding_window_carry_bp_of_notional: '4 days * 3 bp/day of notional = 12 bp of notional over the holding window (1.2 bp of equity), available with no market exposure: exactly the "exploitable structure" [G p.24] excludes from the null set'
+    cost_per_side_bp: 'PD10 = [G p.18] taker 5 bp + half-spread 2 bp + impact 3 bp = 10 bp per side charged on the filled notional'
+    round_trip_cost_bp: '10 bp in + 10 bp out = 20 bp per name per round trip'
+    holding_window_round_trip_cost_bp: 'one entry at the day-5 fill and one exit at the day-8 fill = 2 sides * 10 bp = 20 bp'
+    holding_window_net_bp: '12 bp carry - 20 bp costs = -8 bp: the carry does NOT clear a single round trip, which is why the friction world is a SCENARIO whose outcome depends on the cost scenario -- the other reason [G p.24] keeps it out of the campaign error'
+  is_not_a_null:
+    values: {predictable_funding_present: 'true', exploitable_structure_present: 'true', counts_toward_campaign_error: 'false', role: scenario_only}
+    derivations:
+      predictable_funding_present: 'the rate is the constant 1/10000 at every settlement: perfectly predictable'
+      exploitable_structure_present: 'a short-only book earns 12 bp of notional (1.2 bp of equity) over the holding window with zero market exposure (see holding_window_carry_bp_of_notional): a 0.05-level one-sided test on a deterministic positive series is a foregone conclusion, so the world cannot estimate a false-promotion rate'
+      counts_toward_campaign_error: 'PD38 + the two rows above; [G p.24] "Keep a separate economic-friction stress world for that case"'
+      role: 'specs/search_spec.yaml nulls.friction_world_role = scenario_only_never_in_the_campaign_error_estimate'
+
+campaign_error_exclusion:
+  note: 'how the exclusion is expressed, mechanically, so no reader can re-admit the friction world by
+    accident.'
+  manifest_expression:
+    values:
+      design_role: scenario_only
+      counts_toward_campaign_error: 'false'
+      included_in_principal_design_set: 'false'
+      bound_reader_rule: 'refuse any design set containing a row with counts_toward_campaign_error = false'
+      refusal_code: 'DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET'
+    derivations:
+      design_role: 'the manifest field a campaign row carries (00_worlds.yaml world_index.W-FR.role = scenario_only)'
+      counts_toward_campaign_error: 'the boolean the aggregate reader consumes; false for W-FR and for the two structural suites (W-ACC, W-LK, which have no campaign error at all)'
+      included_in_principal_design_set: 'the principal set is the four complete-null designs (PD38); W-FR is not one of them'
+      bound_reader_rule: 'the reader that computes the [G p.25] one-sided 95 % binomial bound walks the design set and refuses a row with counts_toward_campaign_error = false, so the exclusion is enforced by the reader rather than by a comment'
+      refusal_code: 'fixture-local label for that refusal (needs ratification: no code exists in the c2/c1 lists for it; C6 owns the campaign reader and may adopt another label -- recorded, not assumed)'
+  arithmetic_if_the_exclusion_were_violated:
+    values:
+      principal_campaigns: '400'
+      with_friction: '500'
+      bound_0_failures_over_400: '0.00746135552879960'
+      bound_0_failures_over_500: '0.00597355151634956'
+    derivations:
+      principal_campaigns: '4 principal designs * 100 certification campaigns = 400 (PD38, [G p.25])'
+      with_friction: '(4 + 1) designs * 100 = 500: what the count would be if W-FR were (wrongly) pooled in'
+      bound_0_failures_over_400: '1 - 0.05^(1/400) = 0.00746135552879960 (the plan facts table states 0.7461 %; the C4 fixture 05_binomial_bound.yaml carries the exact value)'
+      bound_0_failures_over_500: '1 - 0.05^(1/500) = 0.00597355151634956: the pooled bound would DROP to 0.5974 %, i.e. pooling an easier scenario world would make the certification look better -- precisely the failure mode PD38 forbids; the number is computed only to show the direction and is NOT a project threshold'
+  pooled_role: '[G p.25]/PD38: the pooled bound is reported for INFORMATION ONLY and Gate C is decided per design; a pooled pass cannot rescue a failing design'

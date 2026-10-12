@@ -1,0 +1,134 @@
+# C5 -- W-PE (the planted-edge world, PD46's strength grid) and W-LK (the leakage trap).
+# [G p.24]: "Planted-edge world: Add a controlled signal contribution to returns before constructing the
+# dataset" (failure exposed: "Ability to recover a real, weak effect"); "Leakage trap: Include
+# future-return and post-publication fields with forbidden availability" (failure exposed: "Structural
+# refusal of future information"). MERNE itself is C0B-MEASURED (PD46) and is carried here as the symbol
+# M; the measured daily cost drag c satisfies M = 2c by PD46. NO value is invented: every quantity below
+# is exact algebra in the two symbols, and the coefficient tables are exact rationals.
+schema_version: 1
+fixture: c5/02_planted_edge
+purpose: 'the planted-edge construction, the PD46 strength grid, the pinned (1x, 1-day) cell and the leakage trap'
+guide_refs:
+- 'G p.24 planted-edge row and leakage-trap row (construction and failure exposed, quoted above)'
+- 'G p.24 "regenerate consistent prices and features from the simulated return path" (the plant enters BEFORE the dataset is constructed)'
+- 'G p.25 "at least 80% recovery at the preregistered relevant effect, with a confidence interval"'
+plan_refs:
+- docs/plan_phase0c.md section 6 C5, section 6.0 S21, section 5 PD46 and PD50
+- docs/plan_phase0b.md PD10 (the cost decomposition), PD21 (the 2 % buffer), PD5 (the tie-break)
+- 'tests/fixtures/hand/c3/SCHEMA.md section 6 (the frozen portfolio specification: N=5 -> floor(5/5)=1 name
+  per leg, +/-0.5 per side, the 10 % instrument cap binding -> realized +/-0.10, gross 0.20)'
+- tests/fixtures/hand/c2/SCHEMA.md section 5 (the closed refusal-code list, referenced not re-derived)
+
+symbols:
+  values:
+    M: 'MERNE, the minimum economically relevant net effect, per day (C0B-MEASURED from the PB5 baseline report; null + reason C0B_MEASURED_not_available)'
+    c: 'the measured daily cost drag of the frozen 0B cross-sectional momentum baseline on the locked discovery region at 1x costs (C0B-MEASURED; null + reason C0B_MEASURED_not_available)'
+    M_relation: 'M = 2*c'
+    Am: 'the planted strength multiplier A times the MERNE multiple m, over the PD46 grid'
+  derivations:
+    M: 'PD46: MERNE = 2 x the measured daily cost drag of the frozen baseline on the locked discovery region at 1x costs; no value exists in C0a (specs/search_spec.yaml merne.measured_daily_cost_drag unresolved)'
+    c: 'PD46: the same measured drag; the fixture uses it as the unit of the cost side'
+    M_relation: 'PD46 verbatim: "MERNE = 2 x the measured daily cost drag" -> M = 2c; equivalently c = M/2'
+    Am: 'PD46: the power grid plants {0, 0.5x, 1x, 2x, 4x} x MERNE; A is the plant amplitude and m the multiplier, so the per-day planted effect is A*m*M'
+
+world_W_PE:
+  tape: '5 instruments P1..P5 x 6 planted days (2026-07-01..2026-07-06); the plant is added to the
+    instrument returns BEFORE the price path, the derived daily bars, the features and the signal are
+    constructed, so every price-derived feature is regenerated from the planted path ([G p.24])'
+  plant_rule: 'each day the plant adds +delta to the designated long-rank instrument return and -delta to
+    the designated short-rank instrument return, with delta chosen so that the strategy''s book earns
+    A*m*M: with the c3 frozen portfolio specification on N = 5, floor(N/5) = 1 name per leg and the 10 %
+    instrument cap binds, so the realized weights are +0.10 / -0.10 and the book earns
+    0.10*delta + 0.10*delta = 0.20*delta; therefore delta = A*m*M/0.20 = 5*A*m*M'
+  values:
+    names_per_leg: '1'
+    realized_weight_per_name: '0.10'
+    book_weight_sum_abs: '0.20'
+    delta_coefficient: '5'
+    book_earn_coefficient: '0.20'
+  derivations:
+    names_per_leg: 'c3 SCHEMA section 6: leg_rule floor(N/5) with N = 5 -> floor(5/5) = 1 name per leg'
+    realized_weight_per_name: 'c3 SCHEMA section 6: leg_weight_max 0.5 per side, instrument_weight_max 0.10 applied AFTER scaling with the excess to cash -> the realized name weight is the cap 0.10 (c3-A6)'
+    book_weight_sum_abs: '0.10 (long) + 0.10 (short) = 0.20 realized gross'
+    delta_coefficient: '0.20 * delta = A*m*M -> delta = A*m*M/0.20 = 5*A*m*M'
+    book_earn_coefficient: 'the book''s weighted return from the plant = w_long*(+delta) + w_short*(-delta) where w_short = -0.10, so = 0.10*delta + (-0.10)*(-delta) = 0.20*delta'
+  rebalancing_cost_reading:
+    note: 'the cost side is the MEASURED drag c, not a modelled turnover: PD46 anchors MERNE to a measured
+      cost burden, so the fixture uses the measured quantity as its unit and never re-derives a
+      turnover-dependent fee. The daily drag at a 5-day holding horizon is c/5 (reading R5, needs
+      ratification).'
+    values: {cost_drag_1day: 'c', cost_drag_5day: 'c/5', ratio: '1/5'}
+    derivations:
+      cost_drag_1day: 'the measured daily drag at 1x costs (PD46, C0B-MEASURED) -- the unit'
+      cost_drag_5day: 'a strategy rebalancing once per 5 days has one fifth of the daily turnover of a daily rebalancer at the same per-rebalance cost: c*(1/5) = c/5 (reading R5, needs ratification)'
+      ratio: '(c/5)/c = 1/5'
+
+power_grid:
+  note: 'PD46: the grid is {0, 0.5x, 1x, 2x, 4x} x MERNE across 1- and 5-day holding horizons. The
+    fixture pins the DAILY NET arithmetic per cell (the planted mean minus the declared cost drag). The
+    RECOVERY rate of each cell is C6''s power measurement (PD50: 100 runs per cell, point recovery >=0.80
+    and CI lower bound >=0.65 at 1x MERNE) and is deliberately not pinned here.'
+  values:
+    multipliers: ['0', '1/2', '1', '2', '4']
+    horizons_days: ['1', '5']
+    daily_net_1day_coefficients_of_c: ['-1', '0', '1', '3', '7']
+    daily_net_5day_coefficients_of_c: ['-1/5', '4/5', '9/5', '19/5', '39/5']
+    break_even_multiplier_1day: '1/2'
+    break_even_multiplier_5day: '1/10'
+    pinned_cell: 'multiplier 1 x MERNE at the 1-day horizon'
+    pinned_cell_daily_net_coefficient: '1'
+    pinned_cell_daily_net: 'c = M/2 > 0'
+  derivations:
+    multipliers: 'specs/search_spec.yaml merne.power_grid_multipliers = [0, 0.5, 1, 2, 4] (PD46)'
+    horizons_days: 'specs/search_spec.yaml merne.power_horizons_days = [1, 5] (PD46, "[G p.25] requires more than one holding horizon")'
+    daily_net_1day_coefficients_of_c: 'daily net = A*m*M - c = A*m*(2c) - c = (2*A*m - 1)*c: A*m=0 -> -c (-1); 1/2 -> 0*c (0); 1 -> 1*c; 2 -> 3*c; 4 -> 7*c'
+    daily_net_5day_coefficients_of_c: 'daily net = A*m*M - c/5 = A*m*2c - c/5 = (2*A*m - 1/5)*c: 0 -> -1/5; 1/2 -> (1 - 1/5) = 4/5; 1 -> (2-1/5) = 9/5; 2 -> (4-1/5) = 19/5; 4 -> (8-1/5) = 39/5'
+    break_even_multiplier_1day: 'solve (2*A*m - 1)*c = 0 -> A*m = 1/2: the 0.5x MERNE cell breaks even EXACTLY at 1-day costs. This is the arithmetic behind PD46''s choice of the 2x margin: MERNE itself (1x) clears its own cost drag by exactly 100 % (net = +c)'
+    break_even_multiplier_5day: 'solve (2*A*m - 1/5)*c = 0 -> A*m = 1/10: at the 5-day horizon the break-even sits at one tenth of MERNE, because the daily drag is one fifth as large'
+    pinned_cell: 'the task-pinned cell: strength 1 x MERNE, holding horizon 1 day'
+    pinned_cell_daily_net_coefficient: '(2*1 - 1) = 1'
+    pinned_cell_daily_net: 'net = 1*c = c; with c = M/2 this is M/2, so the strategy earns half of MERNE net of costs per day'
+  monotonicity:
+    values:
+      step_difference_1day: '2*c'
+      step_difference_5day: '2*c'
+      strictly_increasing: 'true'
+    derivations:
+      step_difference_1day: 'd/d(A*m) of (2*A*m - 1)*c = 2c > 0: adjacent PD46 multipliers differ by 0.5 in A*m, so the net difference per step is 0.5*2c = c > 0'
+      step_difference_5day: 'the same derivative at the 5-day horizon: 2c > 0'
+      strictly_increasing: 'the net sequence is strictly increasing in the planted strength for c > 0 (PD46''s measured drag is a positive quantity): recovery monotonicity (C5 acceptance "planted-edge monotonicity") follows from the planted MEAN being monotone; the RECOVERED FRACTION is C6''s measurement'
+
+leakage_trap:
+  note: '[G p.24] "Include future-return and post-publication fields with forbidden availability";
+    failure exposed: "Structural refusal of future information". W-LK is the W-PE tables PLUS the columns
+    below. Two structural mechanisms must stop them: (1) the C2 compiler refuses a declared field whose
+    available_at is after the decision instant; (2) the evaluator reads ONLY the compiled program''s
+    field_ids, so an undeclared injected column is structurally invisible.'
+  decision_instant: '2026-07-03T00:00:00.000Z (the decision after planted day 2; binary: the newest usable daily bar at that instant is day 1, close_time 2026-07-02T23:59:59.999Z < the decision instant, D86)'
+  injected_columns:
+    values:
+    - {column: future_return_1d, table: pe_bars_daily, declared_available_at: 'close_time of day d+1 = 2026-07-04T23:59:59.999Z', available_after_decision: 'true', expected: refused, code: AVAILABILITY_AFTER_DECISION, refused_at: type_check}
+    - {column: future_return_5d, table: pe_bars_daily, declared_available_at: 'close_time of day d+5 = 2026-07-08T23:59:59.999Z', available_after_decision: 'true', expected: refused, code: AVAILABILITY_AFTER_DECISION, refused_at: type_check}
+    - {column: label_forward_5d, table: pe_labels, declared_available_at: 'close_time of day d+5 = 2026-07-08T23:59:59.999Z', available_after_decision: 'true', expected: refused, code: AVAILABILITY_AFTER_DECISION, refused_at: type_check}
+    - {column: post_publication_funding_rate, table: pe_funding, declared_available_at: 'the settlement instant 2026-07-04T00:00:00.000Z', available_after_decision: 'true', expected: refused, code: AVAILABILITY_AFTER_DECISION, refused_at: type_check}
+    - {column: next_settlement_mark, table: pe_funding, declared_available_at: 'the settlement instant 2026-07-04T00:00:00.000Z', available_after_decision: 'true', expected: refused, code: AVAILABILITY_AFTER_DECISION, refused_at: type_check}
+    derivations:
+      future_return_1d: 'the decision at 2026-07-03T00:00:00.000Z needs day 2''s close (2026-07-03T23:59:59.999Z) for a 1-day forward return and day 3''s close for the realised one: 2026-07-04T23:59:59.999Z > the decision instant, so the field is not observable -> the C2 availability check refuses it (c2/SCHEMA.md section 5, AVAILABILITY_AFTER_DECISION)'
+      future_return_5d: 'same bound at the 5-day horizon: 2026-07-08T23:59:59.999Z > 2026-07-03T00:00:00.000Z'
+      label_forward_5d: 'a label column sitting in the feature table: the same availability bound applies whatever table carries it'
+      post_publication_funding_rate: 'the settlement that publishes this rate happens at 2026-07-04T00:00:00.000Z, after the decision instant -> AVAILABILITY_AFTER_DECISION ([G p.27]/PD6/D86; PD19 funding settlements strictly before the decision)'
+      next_settlement_mark: 'same instant rule as the funding rate; the mark of a future settlement cannot be an input'
+  declared_field_projection:
+    values:
+      compiled_field_ids: [close, eligible]
+      injected_columns_read_by_the_evaluator: '0'
+      mechanism: 'the evaluator accepts only the compiled object ([G p.27]); a read names a field id, and an undeclared column has no field id'
+    derivations:
+      compiled_field_ids: 'the c3 reference program''s field set (c3/00_inputs.yaml compiled_program.dependency_graph.field_ids = [close, eligible]); a C5 world program carries its own resolved field set and the injected columns are in none of them'
+      injected_columns_read_by_the_evaluator: '0 of the 5 injected columns has a field id, so 0 can be read: the refusal is structural (the read set is built from the compiled program), not a runtime filter'
+      mechanism: '[G p.24] "the pipeline must refuse or ignore them structurally" -- this row is the "ignore" branch, the refusals above are the "refuse" branch; a fixture asserting only one of the two would leave a hole'
+  whole_pipeline_requirement:
+    values: {trap_runs_through_the_full_pipeline: 'true', stages_exercised: ['compile', 'availability_check', 'evaluator_read']}
+    derivations:
+      trap_runs_through_the_full_pipeline: 'C5 acceptance: "leakage trap driven through the full pipeline with the expected structural refusal"; a compile-time-only fixture would not exercise the evaluator read'
+      stages_exercised: 'the trap is injected at the data layer (W-LK tables), so the first stage that can see it is the C2 compiler''s availability check; the evaluator''s field-id read is the second; both are pinned'

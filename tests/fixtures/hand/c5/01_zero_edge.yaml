@@ -1,0 +1,365 @@
+# C5 -- W-ZE, the zero-edge world: the construction, the tape, the mean-adjustment identity, the
+# moment report, the world-coherence gates and the shuffle enumeration. [G p.24] "Zero conditional-mean
+# innovations with cross-asset factors, fat tails and clustered volatility" + "A martingale price can be
+# generated with properly mean-adjusted log innovations; otherwise lognormal convexity can create an
+# unintended expected simple return" + "Preserve common market shocks across instruments. Independently
+# shuffling every cell destroys cross-sectional dependence and gives unrealistically easy statistical
+# tests". All arithmetic below is exact (fractions) or an explicitly-flagged 25-digit decimal.
+schema_version: 1
+fixture: c5/01_zero_edge
+purpose: 'the W-ZE generator, its properties and the coherence suite that detects a different world'
+guide_refs:
+- 'G p.24 zero-edge row: "Zero conditional-mean innovations with cross-asset factors, fat tails and clustered volatility" -- failure exposed: "Selection of noise under realistic dependence"'
+- 'G p.24 coherence paragraphs (mean-adjusted log innovations; common market shocks; the shuffle is not the null; a shuffled return series without its mean removed is a confidence-interval exercise)'
+- 'G p.21 purge/embargo and [G p.7] missing-data codes where the gate flags an instrument'
+plan_refs:
+- docs/plan_phase0c.md section 6 C5; section 6.0 S17; section 7 (the property and invariants layers)
+- PD45 (the generator and the moment list); PD51 (regions); PD31 (the dependence horizon)
+
+generator:
+  model: 'r_{i,d} = lambda_i * u_d + w_{i,d}, with w_{i,d} = a_i * b_d + c_i * e_d (a Kronecker
+    construction), units = milli (1/1000 of a log return). The factor channel u carries the common
+    market shock and the declared volatility path; the w channels carry the instrument-specific
+    structure. Every channel sums to 0 over the 8 days, and SUM_i w_{i,d} = 0 for every d, so every
+    instrument has an exactly zero-mean tape and the cross-sectional sum follows u exactly.'
+  parameters:
+    values:
+      factor_channel_u: ['-3', '-3', '-3', '-3', '-3', '-3', '6', '12']
+      channel_b: ['1', '2', '-1', '-2', '1', '1', '-1', '-1']
+      channel_e: ['-1', '0', '1', '1', '-1', '0', '1', '-1']
+      loading_a: ['1', '-1', '1', '-1']
+      loading_c: ['1', '1', '-1', '-1']
+      lambda_loadings: ['1', '1', '1/2', '1/2']
+      seed: '20261012'
+    derivations:
+      factor_channel_u: 'the declared common-factor path (fixture input): a six-day quiet plateau plus a two-day volatility burst whose magnitudes (6, 12) are ~2x and ~4x the plateau. SUM u = -18 + 18 = 0'
+      channel_b: 'the declared common part of the instrument channels; SUM b = 1+2-1-2+1+1-1-1 = 0'
+      channel_e: 'the declared second part; SUM e = -1+0+1+1-1+0+1-1 = 0'
+      loading_a: 'SUM a = 0, so the a*b term adds no cross-sectional mean'
+      loading_c: 'SUM c = 0, so the c*e term adds no cross-sectional mean'
+      lambda_loadings: 'the declared cross-asset factor loadings: two instruments load 1 and two load 1/2, so the world has an unequal-but-positive factor structure; SUM lambda = 3'
+      seed: 'the fixture seed: the tape is generated once and published (determinism is a property; the seed documents the draw and is recorded in every campaign manifest, [G p.25] PD45)'
+  channels:
+    values:
+      w_AAA: ['0', '2', '0', '-1', '0', '1', '0', '-2']
+      w_BBB: ['-2', '-2', '2', '3', '-2', '-1', '2', '0']
+      w_CCC: ['2', '2', '-2', '-3', '2', '1', '-2', '0']
+      w_DDD: ['0', '-2', '0', '1', '0', '-1', '0', '2']
+      cross_sectional_channel_sum: ['0', '0', '0', '0', '0', '0', '0', '0']
+    derivations:
+      w_AAA: 'a_AAA * b + c_AAA * e = 1*b + 1*e: [0, 2, 0, -1, 0, 1, 0, -2]; sum 0'
+      w_BBB: 'a_BBB * b + c_BBB * e = -1*b + 1*e = [-2, -2, 2, 3, -2, -1, 2, 0]; sum 0'
+      w_CCC: 'a_CCC * b + c_CCC * e = 1*b - 1*e = [2, 2, -2, -3, 2, 1, -2, 0]; sum 0'
+      w_DDD: 'a_DDD * b + c_DDD * e = -1*b - 1*e = [0, -2, 0, 1, 0, -1, 0, 2]; sum 0'
+      cross_sectional_channel_sum: 'day d: w_AAA + w_BBB + w_CCC + w_DDD = 0 for every d by the construction (the four rows are two opposite pairs): d1 0-2+2+0 = 0; d2 2-2+2-2 = 0; d3 0+2-2+0 = 0; d4 -1+3-3+1 = 0; d5 0-2+2+0 = 0; d6 1-1+1-1 = 0; d7 0+2-2+0 = 0; d8 -2+0+0+2 = 0'
+  tape:
+    note: 'the W-ZE innovation tape r, in milli (1/1000) of a log return; days 1..8; every cell carries
+      the arithmetic SUM lambda_i * u_d + w_i,d in its derivation'
+    values:
+      AAA: ['-3', '-1', '-3', '-4', '-3', '-2', '6', '10']
+      BBB: ['-5', '-5', '-1', '0', '-5', '-4', '8', '12']
+      CCC: ['1/2', '1/2', '-7/2', '-9/2', '1/2', '-1/2', '1', '6']
+      DDD: ['-3/2', '-7/2', '-3/2', '-1/2', '-3/2', '-5/2', '3', '8']
+      row_sums: {AAA: '0', BBB: '0', CCC: '0', DDD: '0'}
+      day_sums: ['-9', '-9', '-9', '-9', '-9', '-9', '18', '36']
+      cross_sectional_means: ['-9/4', '-9/4', '-9/4', '-9/4', '-9/4', '-9/4', '9/2', '9']
+    derivations:
+      AAA: 'lambda=1: d1 -3+0 = -3; d2 -3+2 = -1; d3 -3+0 = -3; d4 -3-1 = -4; d5 -3+0 = -3; d6 -3+1 = -2; d7 6+0 = 6; d8 12-2 = 10'
+      BBB: 'lambda=1: d1 -3-2 = -5; d2 -3-2 = -5; d3 -3+2 = -1; d4 -3+3 = 0; d5 -3-2 = -5; d6 -3-1 = -4; d7 6+2 = 8; d8 12+0 = 12'
+      CCC: 'lambda=1/2: d1 -3/2+2 = 1/2; d2 -3/2+2 = 1/2; d3 -3/2-2 = -7/2; d4 -3/2-3 = -9/2; d5 -3/2+2 = 1/2; d6 -3/2+1 = -1/2; d7 3-2 = 1; d8 6+0 = 6'
+      DDD: 'lambda=1/2: d1 -3/2+0 = -3/2; d2 -3/2-2 = -7/2; d3 -3/2+0 = -3/2; d4 -3/2+1 = -1/2; d5 -3/2+0 = -3/2; d6 -3/2-1 = -5/2; d7 3+0 = 3; d8 6+2 = 8'
+      row_sums: 'AAA: -3-1-3-4-3-2+6+10 = 0; BBB: -5-5-1+0-5-4+8+12 = 0; CCC: 1/2+1/2-7/2-9/2+1/2-1/2+1+6 = 0; DDD: -3/2-7/2-3/2-1/2-3/2-5/2+3+8 = 0 -- this IS the realized zero conditional mean (PD45)'
+      day_sums: 'each day sum = u_d * SUM lambda = u_d * 3: -3*3 = -9 (days 1..6); 6*3 = 18 (day 7); 12*3 = 36 (day 8)'
+      cross_sectional_means: 'day sum / 4 instruments: -9/4 (days 1..6); 18/4 = 9/2 (day 7); 36/4 = 9 (day 8) -- the DECLARED factor path the coherence gate G2 checks'
+
+zero_conditional_mean:
+  claim: 'SUM_d r_{i,d} = 0 exactly for every instrument (the [G p.24]/PD45 zero conditional mean, in its
+    finite-window realization on this tape)'
+  values:
+    per_instrument_sum: {AAA: '0', BBB: '0', CCC: '0', DDD: '0'}
+    tolerance: '0'
+    residual: '0'
+  derivations:
+    per_instrument_sum: 'each row sums to exactly 0 (see tape.row_sums): -3-1-3-4-3-2+6+10 = 0 for AAA, and likewise for BBB, CCC, DDD'
+    tolerance: '[G p.24] "A martingale price can be generated with properly mean-adjusted log innovations": the adjustment is exact on this tape, so the tolerance is the exact 0, not a decimal epsilon'
+    residual: 'sum(tape) - 0 = 0; there is no residual to tolerate'
+
+mean_adjustment_identity:
+  note: 'hand-verified on ONE instrument (AAA), as the task requires. The identity is
+    m_d = 1000*(exp(r_d/1000) - 1)  <=>  r_d = 1000*ln(1 + m_d/1000); because SUM_d r_d = 0 exactly, the
+    log innovations are mean-adjusted and the price path p_d = 100*exp(SUM_{j<=d} r_j/1000) satisfies
+    p_8 = p_0 = 100 EXACTLY -- a martingale in the price sense.'
+  values:
+    p_0: '100'
+    p_1: {decimal: '99.70044955033729760120662', decimal_is_exact: false, decimal_significant_digits: 25}
+    p_2: {decimal: '99.60079893439914723523064', decimal_is_exact: false, decimal_significant_digits: 25}
+    p_3: {decimal: '99.30244429332351049047970', decimal_is_exact: false, decimal_significant_digits: 25}
+    p_4: {decimal: '98.90602787753686983068633', decimal_is_exact: false, decimal_significant_digits: 25}
+    p_5: {decimal: '98.60975442628619034767228', decimal_is_exact: false, decimal_significant_digits: 25}
+    p_6: {decimal: '98.41273200552851152008853', decimal_is_exact: false, decimal_significant_digits: 25}
+    p_7: {decimal: '99.00498337491680535739060', decimal_is_exact: false, decimal_significant_digits: 25}
+    p_8: {decimal: '100', decimal_is_exact: true, decimal_significant_digits: 25}
+    log_innovation_sum_AAA: '0'
+    implied_simple_returns_AAA_milli: [
+      {decimal: '-2.995504496627023987933766', decimal_is_exact: false, decimal_significant_digits: 25},
+      {decimal: '-0.9995001666250083319446428', decimal_is_exact: false, decimal_significant_digits: 25},
+      {decimal: '-2.995504496627023987933766', decimal_is_exact: false, decimal_significant_digits: 25},
+      {decimal: '-3.992010656008527647693613', decimal_is_exact: false, decimal_significant_digits: 25},
+      {decimal: '-2.995504496627023987933766', decimal_is_exact: false, decimal_significant_digits: 25},
+      {decimal: '-1.998001332666933244469835', decimal_is_exact: false, decimal_significant_digits: 25},
+      {decimal: '6.018036054064864855584542', decimal_is_exact: false, decimal_significant_digits: 25},
+      {decimal: '10.05016708416805754216546', decimal_is_exact: false, decimal_significant_digits: 25}]
+    implied_simple_mean_AAA_milli: {decimal: '0.01152218663142265123007626', decimal_is_exact: false, decimal_significant_digits: 25}
+    counterfactual_centering_simple_returns_total: {
+      AAA: {decimal: '-0.00009217483376928465250172242', decimal_is_exact: false, decimal_significant_digits: 25},
+      BBB: {decimal: '-0.0001502940550371594556270361', decimal_is_exact: false, decimal_significant_digits: 25},
+      CCC: {decimal: '-0.00003526356370589260987953499', decimal_is_exact: false, decimal_significant_digits: 25},
+      DDD: {decimal: '-0.00004932779645442374803065972', decimal_is_exact: false, decimal_significant_digits: 25}}
+    max_abs_m_minus_r_milli: {decimal: '0.0722888660777543201641789', decimal_is_exact: false, decimal_significant_digits: 25}
+  derivations:
+    p_0: 'the declared base price of every synthetic instrument (100)'
+    p_1: '100*exp(-3/1000) = 100*0.997004495503... = 99.700449550337... ([bracketed] from tape AAA d1 = -3)'
+    p_2: '100*exp((-3-1)/1000) = 100*exp(-0.004) = 99.600798934399...'
+    p_3: '100*exp((-3-1-3)/1000) = 100*exp(-0.007) = 99.302444293323...'
+    p_4: '100*exp((-3-1-3-4)/1000) = 100*exp(-0.011) = 98.906027877536...'
+    p_5: '100*exp((-3-1-3-4-3)/1000) = 100*exp(-0.014) = 98.609754426286...'
+    p_6: '100*exp(-0.016) = 98.412732005528...'
+    p_7: '100*exp((-0.016+6/1000)) = 100*exp(-0.010) = 99.004983374916...'
+    p_8: '100*exp(-0.010+0.010) = 100*exp(0) = 100 EXACTLY, because SUM AAA r = 0 (the mean adjustment). The ZERO-EDGE claim is exactly this: no unintended expected return reaches the price path'
+    log_innovation_sum_AAA: 'SUM AAA r = 0 (tape row AAA), so SUM log(1 + m/1000) = 0: the log innovations are mean-adjusted, which is [G p.24]''s required construction'
+    implied_simple_returns_AAA_milli: 'm_d = 1000*(exp(r_d/1000) - 1): d1 1000*(exp(-0.003)-1) = -2.995504496627...; d8 1000*(exp(0.010)-1) = 10.050167084168...; the identity m_d = 1000*(exp(r_d/1000)-1) is exact by construction and is what the oracle re-derives'
+    implied_simple_mean_AAA_milli: 'SUM m / 8: (-2.995504 + -0.999500 + -2.995504 + -3.992011 + -2.995504 + -1.998001 + 6.018036 + 10.050167)/8 = 0.092177.../8 = 0.01152218663... > 0 -- the lognormal convexity term. It is POSITIVE and it is CORRECT for a martingale: E[P_1] = P_0 when the log mean is 0. [G p.24]''s warning is about skipping the adjustment, not about this term'
+    counterfactual_centering_simple_returns_total: 'the counterfactual [G p.24] warns about, computed: subtract each instrument''s simple-return mean (so SUM m_c = 0) and rebuild the price path: PROD(1 + m_c/1000) - 1 = -0.9217e-4 (AAA), -1.5029e-4 (BBB), -0.3526e-4 (CCC), -0.4933e-4 (DDD) -- a NEGATIVE unintended 8-day drift of 0.35..1.50 bp created purely by centering the wrong series'
+    max_abs_m_minus_r_milli: 'max over the 32 cells of |1000*(exp(r/1000)-1) - r| = 0.0722888660777543201641789 milli at (BBB, day 8) where r = 12: 1000*(exp(0.012)-1) = 12.07228886607775432016418, minus 12 = 0.0722888660777... The log/simple difference is REAL and is published rather than assumed away; it is also why the moment report is explicit about which series it fits (SCHEMA 7 C5-A2)'
+
+price_path_round_trip:
+  claim: 'p_8 = p_0 = 100 for EVERY instrument (the price path is a martingale on the tape window)'
+  values: {AAA: '100', BBB: '100', CCC: '100', DDD: '100'}
+  derivations:
+    AAA: 'SUM AAA r = 0 -> p_8 = 100*exp(0) = 100'
+    BBB: 'SUM BBB r = -5-5-1+0-5-4+8+12 = 0 -> p_8 = 100'
+    CCC: 'SUM CCC r = 0 -> p_8 = 100'
+    DDD: 'SUM DDD r = 0 -> p_8 = 100'
+
+moments_of_the_tape:
+  note: 'exact central moments of the innovation tape r (milli); all values are reduced fractions'
+  values:
+    AAA: {mean: '0', variance: '23', sd: {exact_square: '23', decimal: '4.795831523312719541597438', decimal_is_exact: false, decimal_significant_digits: 25}, skewness: '531/4', kurtosis_raw: '2953/1058', excess_kurtosis: '-221/1058', ar1_of_squared_returns: '458/1895'}
+    BBB: {mean: '0', variance: '75/2', sd: {exact_square: '75/2', decimal: '6.123724356957945245493210', decimal_is_exact: false, decimal_significant_digits: 25}, skewness: '225', kurtosis_raw: '1498/625', excess_kurtosis: '-377/625', ar1_of_squared_returns: '205/648'}
+    CCC: {mean: '0', variance: '141/16', sd: {exact_square: '141/16', decimal: '2.968585521759479308668229', decimal_is_exact: false, decimal_significant_digits: 25}, skewness: '333/32', kurtosis_raw: '6604/2209', excess_kurtosis: '-23/2209', ar1_of_squared_returns: '-22253/316440'}
+    DDD: {mean: '0', variance: '197/16', sd: {exact_square: '197/16', decimal: '3.508917211904549907629865', decimal_is_exact: false, decimal_significant_digits: 25}, skewness: '1881/32', kurtosis_raw: '140204/38809', excess_kurtosis: '23777/38809', ar1_of_squared_returns: '7879/162232'}
+    pooled: {n: '32', mean: '0', variance: '653/32', sd: {exact_square: '653/32', decimal: '4.517327749898162968138589', decimal_is_exact: false, decimal_significant_digits: 25}, skewness: '6831/64', kurtosis_raw: '1440472/426409', excess_kurtosis: '161245/426409'}
+  derivations:
+    AAA: 'variance = SUM r^2/8 = (9+1+9+16+9+4+36+100)/8 = 184/8 = 23; sd = sqrt(23) = 4.795831523...; skewness = SUM r^3/8 = (-27-1-27-64-27-8+216+1000)/8 = 1062/8 = 531/4; kurtosis_raw = SUM r^4/8 / 23^2 = ((81+1+81+256+81+16+1296+10000)/8)/529 = 1476.5/529 = 2953/1058; excess = 2953/1058 - 3 = (2953-3174)/1058 = -221/1058; ar1(squares) = 458/1895 -- see the squared tape (9,1,9,16,9,4,36,100), mean 23, lag-1 autocovariance/SUM (y-23)^2'
+    BBB: 'variance = (25+25+1+0+25+16+64+144)/8 = 300/8 = 75/2; skewness = (-125-125-1+0-125-64+512+1728)/8 = 1800/8 = 225; kurtosis = (625+625+1+0+625+256+4096+20736)/8 / (75/2)^2 = 3370.5/1406.25 = 1498/625; excess = 1498/625 - 3 = -377/625; ar1 = 205/648'
+    CCC: 'variance = (1/4+1/4+49/4+81/4+1/4+1/4+1+36)/8 = (0.25+0.25+12.25+20.25+0.25+0.25+1+36)/8 = 70.5/8 = 141/16; skewness = (0.125+0.125-42.875-91.125+0.125-0.125+1+216)/8 = 83.25/8 = 333/32; kurtosis = (0.0625+0.0625+150.0625+410.0625+0.0625+0.0625+1+1296)/8 / (141/16)^2 = 1857.4375/8/77.625 = 232.18/77.625 = 6604/2209; excess = 6604/2209 - 3 = (6604-6627)/2209 = -23/2209; ar1 = -22253/316440 -- CCC is the one instrument whose squared tape has NEGATIVE lag-1 autocorrelation; the fixture reports it rather than hiding it'
+    DDD: 'variance = (2.25+12.25+2.25+0.25+2.25+6.25+9+64)/8 = 98.5/8 = 197/16; skewness = (-3.375-42.875-3.375-0.125-3.375-15.625+27+512)/8 = 470.25/8 = 1881/32; kurtosis = (5.0625+150.0625+5.0625+0.0625+5.0625+39.0625+81+4096)/8 / (197/16)^2 = 4381.4375/8/151.6 = 547.68/151.6 = 140204/38809; excess = 23777/38809; ar1 = 7879/162232'
+    pooled: '32 cells: variance = (184+300+70.5+98.5)/32 = 653/32; skewness = (1062+1800+83.25+470.25)/32 = 6831/64; kurtosis_raw = (1476.5+3370.5+232.18...+547.68...)/32 / (653/32)^2 = 1440472/426409 = 3.3787; excess = 161245/426409 = +0.3782 > 0, which is the realized FAT TAIL of this tape ([G p.24]); the per-instrument values vary (CCC +? and AAA/BBB below 3) and are published as they are'
+    pooled_ar1_note: 'the per-instrument squared-return AR(1) values (0.2417, 0.3164, -0.0703, 0.0486) are the realized CLUSTERED VOLATILITY of the tape; the burst days 7 and 8 are shared by all four instruments through u, which is exactly [G p.24]''s "preserve common market shocks across instruments"'
+
+pairwise_structure:
+  note: 'the declared cross-sectional risk structure; every pair is positively correlated (the common
+    factor), which is what [G p.24] requires and what an independent cell shuffle destroys'
+  values:
+    AAA_BBB: {covariance: '107/4', correlation_squared: '11449/13800', correlation: {sign: positive, decimal: '0.9108444879118609947866885', decimal_is_exact: false, decimal_significant_digits: 25}}
+    AAA_CCC: {covariance: '23/2', correlation_squared: '92/141', correlation: {sign: positive, decimal: '0.8077637460938353472984260', decimal_is_exact: false, decimal_significant_digits: 25}}
+    AAA_DDD: {covariance: '61/4', correlation_squared: '3721/4531', correlation: {sign: positive, decimal: '0.9062182497729697780313750', decimal_is_exact: false, decimal_significant_digits: 25}}
+    BBB_CCC: {covariance: '39/4', correlation_squared: '338/1175', correlation: {sign: positive, decimal: '0.5363390480545725717699381', decimal_is_exact: false, decimal_significant_digits: 25}}
+    BBB_DDD: {covariance: '41/2', correlation_squared: '13448/14775', correlation: {sign: positive, decimal: '0.9540367525475661266066152', decimal_is_exact: false, decimal_significant_digits: 25}}
+    CCC_DDD: {covariance: '113/16', correlation_squared: '12769/27777', correlation: {sign: positive, decimal: '0.6780094921993366511939543', decimal_is_exact: false, decimal_significant_digits: 25}}
+  derivations:
+    AAA_BBB: 'cov = SUM (rA - 0)(rB - 0)/8 = ((-3)(-5)+(-1)(-5)+(-3)(-1)+(-4)(0)+(-3)(-5)+(-2)(-4)+6*8+10*12)/8 = (15+5+3+0+15+8+48+120)/8 = 214/8 = 107/4; rho^2 = cov^2/(varA*varB) = (107/4)^2/(23*(75/2)) = (11449/16)/(862.5) = 11449/13800'
+    AAA_CCC: 'cov = ((-3)(1/2)+(-1)(1/2)+(-3)(-7/2)+(-4)(-9/2)+(-3)(1/2)+(-2)(-1/2)+6*1+10*6)/8 = (-1.5-0.5+10.5+18-1.5+1+6+60)/8 = 92/8 = 23/2; rho^2 = (23/2)^2/(23*(141/16)) = (529/4)/(202.6875) = 92/141'
+    AAA_DDD: 'cov = ((-3)(-3/2)+(-1)(-7/2)+(-3)(-3/2)+(-4)(-1/2)+(-3)(-3/2)+(-2)(-5/2)+6*3+10*8)/8 = (4.5+3.5+4.5+2+4.5+5+18+80)/8 = 122/8 = 61/4; rho^2 = (61/4)^2/(23*(197/16)) = (3721/16)/283.1875 = 3721/4531'
+    BBB_CCC: 'cov = ((-5)(1/2)+(-5)(1/2)+(-1)(-7/2)+0*(-9/2)+(-5)(1/2)+(-4)(-1/2)+8*1+12*6)/8 = (-2.5-2.5+3.5+0-2.5+2+8+72)/8 = 78/8 = 39/4; rho^2 = (39/4)^2/((75/2)*(141/16)) = (1521/16)/330.46875 = 338/1175'
+    BBB_DDD: 'cov = ((-5)(-3/2)+(-5)(-7/2)+(-1)(-3/2)+0*(-1/2)+(-5)(-3/2)+(-4)(-5/2)+8*3+12*8)/8 = (7.5+17.5+1.5+0+7.5+10+24+96)/8 = 164/8 = 41/2; rho^2 = (41/2)^2/((75/2)*(197/16)) = (1681/4)/461.71875 = 13448/14775'
+    CCC_DDD: 'cov = ((1/2)(-3/2)+(1/2)(-7/2)+(-7/2)(-3/2)+(-9/2)(-1/2)+(1/2)(-3/2)+(-1/2)(-5/2)+1*3+6*8)/8 = (-0.75-1.75+5.25+2.25-0.75+1.25+3+48)/8 = 56.5/8 = 113/16; rho^2 = (113/16)^2/((141/16)*(197/16)) = 12769/27777'
+
+moment_fit_report:
+  note: 'PD45''s fit report SHAPE. The measured columns are null with reason C0B_MEASURED_not_available
+    and the tolerances are null with reason tolerance_bound_to_measured_value: the measured panel
+    (PB2/PB5) does not exist while 0C builds offline, and an invented measured value or tolerance would be
+    an invented threshold ([G p.3], plan section 3 prerequisite 1). The fitted columns are this world''s
+    realized values on the IMPLIED SIMPLE RETURNS m (the measured-panel convention; SCHEMA 7 C5-A2/A3).'
+  columns: [moment, measured, measured_null_reason, fitted, fitted_source, tolerance, tolerance_null_reason, within]
+  rows:
+    values:
+    - {moment: daily_return_sd, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted_milli: '4.809727835796527519959315', fitted_source: 'AAA implied simple returns, 25 significant digits', tolerance: null, tolerance_null_reason: tolerance_bound_to_measured_value, within: null}
+    - {moment: skew, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted_milli: '134.1817637021030072168694', fitted_source: 'AAA implied simple returns', tolerance: null, tolerance_null_reason: tolerance_bound_to_measured_value, within: null}
+    - {moment: kurtosis, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted_milli: '2.797458302249588692250805', fitted_source: 'AAA implied simple returns (raw kurtosis; excess = -0.2025)', tolerance: null, tolerance_null_reason: tolerance_bound_to_measured_value, within: null}
+    - {moment: ar1_of_squared_returns, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted: '0.2414671938015976330169900', fitted_source: 'AAA implied simple returns (the tape value is the exact 458/1895)', tolerance: null, tolerance_null_reason: tolerance_bound_to_measured_value, within: null}
+    - {moment: average_pairwise_correlation, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted: {sign: positive, decimal: '0.7988686294300235782811662', decimal_is_exact: false, decimal_significant_digits: 25}, fitted_source: '(sqrt(11449/13800)+sqrt(92/141)+sqrt(3721/4531)+sqrt(338/1175)+sqrt(13448/14775)+sqrt(12769/27777))/6, the six exact pairwise correlations of the tape', tolerance: null, tolerance_null_reason: tolerance_bound_to_measured_value, within: null}
+    - {moment: cross_sectional_dispersion, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted: '0', fitted_source: 'sd across instruments of the per-instrument MEAN innovation (0, 0, 0, 0) = 0 exactly; the tape is exactly zero-mean per instrument. The labelled alternative (the dispersion of the per-instrument scales) is 1.220715762967588400884010 milli', tolerance: null, tolerance_null_reason: tolerance_bound_to_measured_value, within: null}
+    - {moment: eligible_count_path, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted: '[3, 3, 3, 3]', fitted_source: 'the PB2 gate output in ze_universe_member.csv: FFF-like gate probes excluded, so 3 of 4 instruments are eligible at each of the four decisions', tolerance: null, tolerance_null_reason: tolerance_bound_to_measured_value, within: null}
+    - {moment: entry_exit_rate, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted: '0', fitted_source: 'the eligible set is {AAA, BBB, CCC} at all four decisions (the DDD row is the gate probe): entries 0, exits 0 over 3 transitions, rate 0/3 = 0', tolerance: null, tolerance_null_reason: tolerance_bound_to_measured_value, within: null}
+    - {moment: liquidity_dispersion, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted: '[19200000, 24000000, 12000000]', fitted_source: 'the lagged median daily quote volume of the eligible set in ze_universe_member.csv', tolerance: null, tolerance_null_reason: tolerance_bound_to_measured_value, within: null}
+    - {moment: zero_conditional_mean, measured: null, measured_null_reason: C0B_MEASURED_not_available, fitted: '0', fitted_source: 'the tape (SUM r = 0 exactly per instrument)', tolerance: '0', tolerance_null_reason: null, within: true}
+  derivations:
+    daily_return_sd: 'AAA implied simple returns variance 23.13348185443594839381812 -> sd 4.809727835795... (the tape sd is sqrt(23) = 4.795831523...; the difference is the log/simple convexity, published not hidden); measured is null because PB2/PB5 do not exist in 0C build time'
+    skew: 'AAA implied simple returns third central moment 134.1817637021030072168694 (the tape value is 531/4 = 132.75); the sign is positive and the magnitude is dominated by the two burst days'
+    kurtosis: 'AAA implied simple returns raw kurtosis 2.797458302249588692250805 (the tape value is 2953/1058 = 2.7911); the pooled raw kurtosis is 3.394692211428431580562548 > 3, which is where the tape''s fat tail lives (the pooled statistic, not the single instrument)'
+    ar1_of_squared_returns: 'AAA implied simple returns lag-1 autocorrelation of squares 0.2414671938015976330169900 (the tape value is 458/1895 = 0.241688...); this is the CLUSTERED VOLATILITY realization [G p.24] requires, riding the shared factor burst'
+    average_pairwise_correlation: 'arithmetic mean of the six exact pairwise correlations, sign-positive: (0.9108444879118609947866885 + 0.8077637460938353472984260 + 0.9062182497729697780313750 + 0.5363390480545725717699381 + 0.9540367525475661266066152 + 0.6780094921993366511939543)/6 = 4.793211776580141469686997/6 = 0.7988686294300235782811662 > 0; [G p.24] "Preserve common market shocks across instruments" -- a world whose average pairwise correlation fell to 0 would be the independently-shuffled world, not this one'
+    cross_sectional_dispersion: 'the fixture''s honest disclosure, with both candidates computed: the dispersion of the per-instrument MEAN innovation is EXACTLY 0 (all four instruments are zero-mean, tape row_sums); the labelled alternative, the dispersion of the per-instrument SCALES, is sd(sqrt(23), sqrt(75/2), sqrt(141/16), sqrt(197/16)) = sd(4.795831523312719541597438, 6.123724356957945245493210, 2.968585521759479308668229, 3.508917211904549907629865): mean = 4.349264653483673500847186, squared deviations summed /4 = 1.490146540... -> sd = 1.220715762967588400884010. The row publishes the exact 0 with the alternative labelled, so nothing is invented and the reader sees the degenerate case (needs-ratification: which statistic PD45 means, answered by the measured vector at FROZEN_v1)'
+    eligible_count_path: 'ze_universe_member.csv: at each of the four decisions exactly 3 instruments carry eligible=true and the gate probe carries the exclusion reason below_median_daily_quote_volume'
+    entry_exit_rate: 'the eligible set is identical at all four decisions, so the only possible rate is 0/3 = 0; the fixture publishes it so a reader does not have to infer it'
+    liquidity_dispersion: 'the gate input values of the eligible set: AAA 19,200,000; BBB 24,000,000; CCC 12,000,000 (ze_universe_member.csv)'
+    zero_conditional_mean: 'the one row PD45 states as an exact requirement ("zero conditional mean is enforced"): tolerance 0, fitted 0, within true'
+
+coherence_gates:
+  note: 'the detection statistic of the shuffle test (C5 acceptance: "a shuffle test would fail: removing
+    the common factor or shuffling cells independently must be detected as a different world"). Four
+    declared gates; a world that passes all four is DECLARED coherent with W-ZE''s generator record. The
+    tolerance is exact equality on G1/G2 and the declared bands on G3/G4 (SCHEMA 7 reading R4).'
+  gates:
+    values:
+      G1_zero_mean: 'for every instrument i: SUM_d r_{i,d} = 0 exactly'
+      G2_factor_path: 'for every day d: SUM_i r_{i,d} = declared_factor_path_d exactly'
+      G3_clustering: 'for every instrument i: ar1_of_squared_returns(r_{i,.}) in [-1/10, 2/5]'
+      G4_risk_structure: 'all six pairwise correlations strictly positive'
+      declared_factor_path: ['-9', '-9', '-9', '-9', '-9', '-9', '18', '36']
+      G3_band: {lo: '-1/10', hi: '2/5'}
+    derivations:
+      G1_zero_mean: 'PD45 "zero conditional mean is enforced"; on the fixture tape it is exact, so the gate is an equality'
+      G2_factor_path: 'the day sums of the tape equal u_d * SUM lambda (tape.day_sums); a world that removed the common factor would have day sums 0 and fail this gate exactly'
+      G3_clustering: 'the band is centred on the declared construction and widened to the estimator''s 8-point standard error (1/sqrt(8) = 0.3536): the observed values (0.2417, 0.3164, -0.0703, 0.0486) sit inside; the band is a fixture-local threshold marked needs-ratification (the production threshold must come from the measured vector, PD45)'
+      G4_risk_structure: 'the declared common-factor world has all-positive pairwise correlation; a zero-factor or independently-shuffled world does not'
+      declared_factor_path: 'u_d * SUM lambda = u_d * 3 (tape.day_sums)'
+      G3_band: '[G p.24] requires clustered volatility; the band''s centre is the realized clustering and its width is the 8-point estimator''s standard error 1/sqrt(8) = 0.3536, rounded to the declared 0.4 half-width; needs ratification'
+  world_verdict:
+    values: {G1: pass, G2: pass, G3: pass, G4: pass, gates_passed: '4', verdict: coherent_with_the_generator_record}
+    derivations:
+      G1: 'tape row sums (0, 0, 0, 0) = 0 exactly'
+      G2: 'tape day sums (-9, -9, -9, -9, -9, -9, 18, 36) equal the declared path exactly'
+      G3: '(458/1895, 205/648, -22253/316440, 7879/162232) = (0.2417, 0.3164, -0.0703, 0.0486), all inside [-1/10, 2/5]'
+      G4: 'all six pairwise covariances are positive (107/4, 23/2, 61/4, 39/4, 41/2, 113/16)'
+      gates_passed: '4 of 4 (see the four rows above)'
+      verdict: 'the world matches its recorded generator parameters: the same check the suite runs on every campaign''s generated world'
+
+zero_factor_witness:
+  note: '[G p.24] "removing the common factor ... must be detected as a different world": W_a is the same
+    construction with the factor channel deleted (u = 0), i.e. r = w only. It is a coherent tape in every
+    other respect (zero mean, the same channel structure) -- which is exactly what makes it the right witness.'
+  values:
+    tape_AAA: ['0', '2', '0', '-1', '0', '1', '0', '-2']
+    tape_BBB: ['-2', '-2', '2', '3', '-2', '-1', '2', '0']
+    tape_CCC: ['2', '2', '-2', '-3', '2', '1', '-2', '0']
+    tape_DDD: ['0', '-2', '0', '1', '0', '-1', '0', '2']
+    row_sums: ['0', '0', '0', '0']
+    day_sums: ['0', '0', '0', '0', '0', '0', '0', '0']
+    ar1_squared: ['-145/344', '7/792', '7/792', '-145/344']
+    pairwise_signs: [negative, positive, negative, negative, positive, negative]
+    G1: pass
+    G2: fail
+    G3: fail
+    G4: fail
+    gates_passed: '1'
+  derivations:
+    tape_AAA: 'the W-ZE w_AAA channel (a_AAA*b + c_AAA*e) with the factor term removed: [0, 2, 0, -1, 0, 1, 0, -2]'
+    tape_BBB: 'w_BBB = [-2, -2, 2, 3, -2, -1, 2, 0]'
+    tape_CCC: 'w_CCC = [2, 2, -2, -3, 2, 1, -2, 0]'
+    tape_DDD: 'w_DDD = [0, -2, 0, 1, 0, -1, 0, 2]'
+    row_sums: 'each channel sums to 0 by construction, so the zero-factor world still passes G1: 0+2+0-1+0+1+0-2 = 0'
+    day_sums: 'SUM_i w_{i,d} = 0 for every d by construction (the four channels are two opposite pairs)'
+    ar1_squared: 'the squared w tapes: AAA (0,4,0,1,0,1,0,4) -> lag-1 autocorrelation -145/344 = -0.4215; BBB and CCC 7/792 = +0.0088; DDD -145/344 -- the clustering structure changes sign and the G3 band catches AAA and DDD'
+    pairwise_signs: 'covariances of the w rows: AAA-BBB +, AAA-CCC +, AAA-DDD -var(AAA) = negative, BBB-CCC -var(BBB) = negative, BBB-DDD +, CCC-DDD negative -> G4 fails'
+    G1: 'row sums all 0 -> pass'
+    G2: 'day sums are 0 on days 1..6 where the declared path is -9, and 0 on days 7..8 where it is 18 and 36 -> fail by exactly 9/9/9/9/9/9/-18/-36'
+    G3: '-0.4215 < -1/10 for AAA and DDD -> fail'
+    G4: 'three of six correlations are negative -> fail'
+    gates_passed: '1 of 4: the zero-factor world is DETECTED, and (SCHEMA 7 C5-A3) the three failing gates are published so the suite''s verdict never rests on a single check'
+
+independent_shuffle_witness:
+  note: '[G p.24] "Independently shuffling every cell destroys cross-sectional dependence and gives
+    unrealistically easy statistical tests". W_b is a WITHIN-DAY permutation of the W-ZE tape: it keeps
+    every day sum (so G2 passes) and every row sum (so G1 passes) -- a deliberately hard witness that only
+    the clustering gate can catch.'
+  values:
+    tape_AAA: ['-3', '-5', '-3', '0', '-3/2', '-1/2', '3', '10']
+    tape_BBB: ['1/2', '-1', '-1', '-4', '1/2', '-2', '1', '6']
+    tape_CCC: ['-3/2', '-7/2', '-3/2', '-9/2', '-5', '-4', '8', '12']
+    tape_DDD: ['-5', '1/2', '-7/2', '-1/2', '-3', '-5/2', '6', '8']
+    row_sums: ['0', '0', '0', '0']
+    day_sums: ['-9', '-9', '-9', '-9', '-9', '-9', '18', '36']
+    ar1_squared: ['8629/673224', '-42493/288920', '15913/51388', '21549/71704']
+    pairwise_signs: [positive, positive, positive, positive, positive, positive]
+    G1: pass
+    G2: pass
+    G3: fail
+    G4: pass
+    gates_passed: '2'
+  derivations:
+    tape_AAA: 'day-d permutation of the W-ZE day-d column: d1 the column (-3,-5,1/2,-3/2) reassigned to (AAA,BBB,CCC,DDD) = (-3,-5,-3/2, ... ) -- see the four rows; the permutation is a declared fixture input'
+    tape_BBB: 'same permutation applied day by day; every value of every row is a value of the original column on the same day'
+    tape_CCC: 'same'
+    tape_DDD: 'same'
+    row_sums: 'the permutation was chosen so that every row still sums to exactly 0: AAA -3-5-3+0-1.5-0.5+3+10 = 0; BBB 0.5-1-1-4+0.5-2+1+6 = 0; CCC -1.5-3.5-1.5-4.5-5-4+8+12 = 0; DDD -5+0.5-3.5-0.5-3-2.5+6+8 = 0'
+    day_sums: 'a within-day permutation preserves the day sum by definition: (-9, -9, -9, -9, -9, -9, 18, 36) -> G2 passes, which is what makes this witness hard'
+    ar1_squared: 'the squared tapes: AAA (9,25,9,0,2.25,0.25,9,100) -> 8629/673224 = +0.012817 (6 dp); BBB (0.25,1,1,16,0.25,4,1,36) -> -42493/288920 = -0.147074 (6 dp); CCC (2.25,12.25,2.25,20.25,25,16,64,144) -> 15913/51388 = +0.309660 (6 dp); DDD (25,0.25,12.25,0.25,9,6.25,36,64) -> 21549/71704 = +0.300525 (6 dp)'
+    pairwise_signs: 'all six covariances stay positive on this particular permutation -- published so that the reader sees the witness is caught ONLY by G3 and not by G4'
+    G1: 'row sums 0 -> pass'
+    G2: 'day sums unchanged -> pass'
+    G3: 'ar1 BBB = -0.147074 < -1/10 -> fail'
+    G4: 'all six covariances positive -> pass'
+    gates_passed: '2 of 4: DETECTED by the clustering gate alone'
+
+shuffle_enumeration:
+  note: 'the statistic and its tolerance, made hand-computable: enumerate the distinct SINGLE-ROW cell
+    permutations of the W-ZE tape (the "shuffling cells independently" family, restricted to one row at a
+    time so the count is exhaustive) and count how many pass all four gates. The tolerance is exact: any
+    count above the identity is a detection failure.'
+  values:
+    arrangements_per_row: '6720'
+    arrangements_per_row_derivation_key: '8!/3! = 40320/6 = 6720 for each row: every row has 8 cells of which one value repeats three times (AAA -3; BBB -5; CCC 1/2; DDD -3/2)'
+    gates_passing_per_row: '1'
+    gates_passing_per_row_meaning: 'the identity arrangement -- the world itself, not an alternative'
+    detected_per_row: '6719'
+    rows_enumerated: '4'
+    total_arrangements: '26880'
+    total_detected: '26876'
+    total_undetected_alternatives: '0'
+    tolerance: '0'
+  derivations:
+    arrangements_per_row: '8!/3! = 40320/6 = 6720 (multiset permutations of one row)'
+    arrangements_per_row_derivation_key: 'AAA (-3,-1,-3,-4,-3,-2,6,10): -3 appears 3 times; BBB (-5,-5,-1,0,-5,-4,8,12): -5 three times; CCC (1/2,1/2,-7/2,-9/2,1/2,-1/2,1,6): 1/2 three times; DDD (-3/2,-7/2,-3/2,-1/2,-3/2,-5/2,3,8): -3/2 three times'
+    gates_passing_per_row: 'the oracle enumerates all 6720 per row and finds exactly the identity passing: G2 requires SUM_i r_{i,d} = declared path_d for every d, and a permutation of row i changes day d''s sum by (r_sigma(d) - r_d); the sum can only stay on the declared path if r_sigma(d) = r_d for every d, i.e. sigma is the identity. The enumeration CONFIRMS the argument rather than replacing it'
+    gates_passing_per_row_meaning: 'the passing arrangement is the unshuffled tape; it is not an alternative world'
+    detected_per_row: '6720 - 1 = 6719'
+    rows_enumerated: 'AAA, BBB, CCC, DDD -- each enumerated independently with the other three rows held at their W-ZE values'
+    total_arrangements: '4 x 6720 = 26880'
+    total_detected: '4 x 6719 = 26876'
+    total_undetected_alternatives: '26880 - 26876 = 4, and all four are the four identities (the world itself) -- 0 alternative worlds pass'
+    tolerance: 'the detection claim is exact: the count of passing ALTERNATIVES must be 0. No decimal band is needed because G1 and G2 are exact equalities and the enumeration is finite'
+  full_family_note: 'the FULL four-row shuffle family has 6720^4 = 2.039e15 arrangements and is NOT enumerated; the fixture says so explicitly rather than claiming a count it did not compute. The witness above shows detection of a full-family member, the single-row family is enumerated exhaustively, and G2''s argument extends to any permutation pair for which the day-sum vector must stay fixed'
+
+broken_link_alignment:
+  note: '[G p.24] "Shift signals versus outcomes in calendar blocks beyond their dependence horizon";
+    failure exposed: "Accidental exploitation of alignment or shared trends". The horizon source is PD31
+    (the label/holding horizon, 1 trading day for the daily pilot; SCHEMA 7 C5-A3). The decision after
+    day d pairs the signal of day d-K with the label of day d+1; the rank IC is Spearman over the 4
+    instruments, ranks 1..4, ties by instrument id ascending (PD5), denominator 5 = 4*(4^2-1)/6 / ... see
+    the derivation.'
+  values:
+    dependence_horizon_days: '1'
+    shift_days_K: '2'
+    beyond_horizon: 'true'
+    ic_K0_aligned: {
+      '1': {signal_day: '1', label_day: '2', ic: '4/5'}, '2': {signal_day: '2', label_day: '3', ic: '-1'},
+      '3': {signal_day: '3', label_day: '4', ic: '1'}, '4': {signal_day: '4', label_day: '5', ic: '-4/5'},
+      '5': {signal_day: '5', label_day: '6', ic: '4/5'}, '6': {signal_day: '6', label_day: '7', ic: '-4/5'},
+      '7': {signal_day: '7', label_day: '8', ic: '1'}}
+    ic_K1: {'2': '-4/5', '3': '-1', '4': '-4/5', '5': '-1', '6': '-1', '7': '-4/5'}
+    ic_K2: {'3': '-4/5', '4': '4/5', '5': '-1', '6': '4/5', '7': '-1'}
+    ic_K3: {'4': '1', '5': '1', '6': '4/5', '7': '4/5'}
+    ic_sums: {K0: '1', K1: '-27/5', K2: '-6/5', K3: '18/5'}
+    pair_set_identity_AAA: {forward: '84', backward: '84', identical: 'true'}
+  derivations:
+    dependence_horizon_days: 'PD31: purge = the trial''s label/holding horizon; the 0C daily pilot''s label is 1 trading day, so the declared dependence horizon is 1 day'
+    shift_days_K: 'the fixture''s calendar block shift: K = 2 days > h = 1 day, so every signal-outcome pair is 2 days apart, one day beyond the declared horizon'
+    beyond_horizon: 'K - h = 2 - 1 = 1 > 0 -> the pairing is beyond the declared horizon (the plan C5 wording: "beyond the declared dependence horizon")'
+    ic_K0_aligned: 'rank vectors per day from the tape (day 1: AAA 2, BBB 1, CCC 4, DDD 3; day 2: AAA 3, BBB 1, CCC 4, DDD 2; ...): rho = SUM (rank_s - 2.5)(rank_y - 2.5)/5, e.g. d1 -> d2: (-0.5)(0.5) + (-1.5)(-1.5) + (1.5)(1.5) + (0.5)(-0.5) = 4 -> 4/5. Every one of the seven aligned ICs is non-zero and |rho| >= 4/5, so an UNshifted world is exactly the "accidental exploitation of alignment or shared trends" the world must expose'
+    ic_K1: 'the same computation with the signal taken one day earlier (e.g. decision after day 2: signal day 1, label day 3 = -4/5); all six values are negative'
+    ic_K2: 'decision after day 3: signal day 1, label day 4 = -4/5; the five values are mixed in sign'
+    ic_K3: 'decision after day 4: signal day 1, label day 5 = +1; the four values are all positive'
+    ic_sums: '1; -27/5 = -5.4; -6/5 = -1.2; 18/5 = 3.6 -- the sums show a NON-zero residual dependence at every shift, which is the honest finding: on an 8-day tape no shift makes dependence vanish, so the world''s refusal must come from the declared horizon and the availability rule (C2 AVAILABILITY_AFTER_DECISION for the unshifted pairing), not from a claimed zero'
+    pair_set_identity_AAA: 'SUM_{d=1..7} r_d*r_{d+1} = (-3)(-1)+(-1)(-3)+(-3)(-4)+(-4)(-3)+(-3)(-2)+(-2)(6)+6*10 = 3+3+12+12+6-12+60 = 84 and SUM_{d=2..8} r_d*r_{d-1} = (-1)(-3)+(-3)(-1)+(-4)(-3)+(-3)(-4)+(-2)(-3)+(6)(-2)+(10)(6) = 3+3+12+12+6-12+60 = 84 -- the two sums are the SAME seven products re-indexed: {r1r2, r2r3, r3r4, r4r5, r5r6, r6r7, r7r8} both times -> 84 = 84 EXACTLY. The sign of a shift is thus INVISIBLE in-sample: a strategy cannot tell a forward from a backward alignment from the fitted dependence alone, which is why the null must pin the pair INDEX SET and the availability rule, not a sign'
