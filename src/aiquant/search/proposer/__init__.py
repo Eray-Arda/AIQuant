@@ -62,8 +62,10 @@ from aiquant.search.proposer.prompt import (
 )
 from aiquant.search.proposer.providers import (
     DEEPSEEK_ENDPOINT,
+    DEEPSEEK_MODEL_ID,
     FAKE_MODEL_ID,
     OPENAI_ENDPOINT,
+    OPENAI_MODEL_ID,
     ChatCompletionsProvider,
     Completion,
     CompletionRequest,
@@ -85,10 +87,12 @@ __all__ = [
     "CRITIC_CHECKS_DECLARED",
     "CRITIC_SYSTEM_PROMPT",
     "DEEPSEEK_ENDPOINT",
+    "DEEPSEEK_MODEL_ID",
     "FAKE_MODEL_ID",
     "LLM_CRITIC_VERSION",
     "LLM_PROPOSER_POLICY_VERSION",
     "OPENAI_ENDPOINT",
+    "OPENAI_MODEL_ID",
     "PRICE_TABLE",
     "START_LIST_FAMILIES",
     "CallRecord",

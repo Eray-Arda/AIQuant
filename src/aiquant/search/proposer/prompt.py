@@ -43,7 +43,7 @@ from aiquant.campaigns.interfaces import (
     ProposerRequest,
     Variant,
 )
-from aiquant.holdout.seal import ProposerContext
+from aiquant.holdout.seal import ProposerContext, SealedAccessError, build_proposer_context
 from aiquant.search.proposer.errors import ProposerError, ProposerRefusal
 from aiquant.search.spec import SearchSpec, canonical_json
 
@@ -62,6 +62,7 @@ __all__ = [
     "canonical_prompt_hash",
     "card_from_mapping",
     "parse_response",
+    "redacted_feedback",
     "variant_from_mapping",
 ]
 
@@ -171,7 +172,9 @@ class ProposalLimits:
         """Read the frozen limits from a validated spec tree.
 
         Raises:
-            ProposerError: a leaf disagrees with the frozen card list (``SPEC_MISMATCH``).
+            ProposerError: a leaf disagrees with the frozen card list (``SPEC_MISMATCH``), or the
+                spec names a critic check this package cannot answer (``CRITIC_CHECK_UNKNOWN``) -
+                a spec typo is refused at load time, never surfaced as a ``KeyError`` mid-review.
         """
         card_fields = tuple(
             str(field)
@@ -184,14 +187,22 @@ class ProposalLimits:
                 "different card than the 0C record stores",
                 ProposerRefusal.SPEC_MISMATCH,
             )
+        critic_checks = tuple(
+            str(check) for check in cast(Sequence[object], spec.value("proposer.critic_checks"))
+        )
+        unknown = sorted(set(critic_checks) - set(CRITIC_CHECKS_DECLARED))
+        if unknown:
+            raise ProposerError(
+                f"the spec's proposer.critic_checks name {unknown}, which this package has no "
+                f"reviewer for; the checks it can answer are {list(CRITIC_CHECKS_DECLARED)}",
+                ProposerRefusal.CRITIC_CHECK_UNKNOWN,
+            )
         return cls(
             max_hypotheses=int(spec.value("search.hypotheses_max")),
             max_variants_per_hypothesis=int(spec.value("proposer.variants_per_hypothesis_max")),
             unique_evaluations_max=int(spec.value("proposer.hard_ceiling_unique_evaluations")),
             card_fields=card_fields,
-            critic_checks=tuple(
-                str(check) for check in cast(Sequence[object], spec.value("proposer.critic_checks"))
-            ),
+            critic_checks=critic_checks,
         )
 
 
@@ -211,14 +222,48 @@ def _json_safe(value: object) -> object:
     return str(value)
 
 
+def redacted_feedback(feedback: FeedbackPayload) -> FeedbackPayload:
+    """Validate the recorded feedback payload through C1's recursive redaction.
+
+    The summary is redacted by *type* (C1's :class:`~aiquant.holdout.seal.ProposerContext`); the
+    feedback payload is free text, so it is redacted by the same **machinery**: every string of the
+    payload is scanned with C1's recursive rule (mapping keys, sequence elements and text, at every
+    depth), and a payload that names validation/holdout information is refused. That closes the one
+    free-text channel into the prompt, so "not a convention the caller is trusted to keep" holds
+    symmetrically for both inputs ([G p.21]: "It receives no validation ranking or holdout
+    metrics"; PD55).
+
+    Raises:
+        ProposerError: with ``PROMPT_FEEDBACK_NOT_REDACTED``, chained to C1's own
+            :class:`~aiquant.holdout.seal.SealedAccessError`.
+    """
+    guarded: dict[str, object] = {
+        "scorecard": {
+            "recorded_feedback_frequency": feedback.frequency,
+            "recorded_feedback_content": list(feedback.content),
+            "recorded_feedback_rule": feedback.validation_feedback_to_proposer,
+        }
+    }
+    try:
+        build_proposer_context(guarded)
+    except SealedAccessError as exc:
+        raise ProposerError(
+            f"the recorded feedback payload names validation/holdout information: {exc}; the "
+            "prompt's second input is redacted exactly like the discovery summary",
+            ProposerRefusal.PROMPT_FEEDBACK_NOT_REDACTED,
+        ) from exc
+    return feedback
+
+
 @dataclass(frozen=True, slots=True)
 class PromptEnvelope:
     """One request to the proposer, as the prompt builder consumes it.
 
     The typed fields are the guarantee: ``summary`` is C1's redacted
     :class:`~aiquant.holdout.seal.ProposerContext` (not a mapping) and ``feedback`` is the recorded
-    :class:`~aiquant.campaigns.interfaces.FeedbackPayload`. The constructor re-checks both runtime
-    types, so an unredacted payload cannot be smuggled in where a summary is expected.
+    :class:`~aiquant.campaigns.interfaces.FeedbackPayload`, validated through C1's redaction rule by
+    :func:`redacted_feedback`. The constructor re-checks both runtime types and the feedback's
+    content, so neither input can smuggle an unredacted payload into the prompt.
     """
 
     campaign_id: str
@@ -243,6 +288,8 @@ class PromptEnvelope:
                 f"{type(self.feedback).__name__}",
                 ProposerRefusal.PROMPT_CONTEXT_NOT_REDACTED,
             )
+        if self.feedback is not None:
+            redacted_feedback(self.feedback)
 
     @classmethod
     def for_request(

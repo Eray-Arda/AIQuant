@@ -61,6 +61,7 @@ __all__ = [
     "CRITIC_REJECTED_CODE",
     "CRITIC_SYSTEM_PROMPT",
     "LLM_CRITIC_VERSION",
+    "CampaignCritique",
     "CriticLedger",
     "LlmCritic",
 ]
@@ -149,6 +150,39 @@ class CriticLedger:
 
 
 @dataclass(frozen=True, slots=True)
+class CampaignCritique:
+    """One campaign's recorded critique: the version that reviewed, its verdicts and its cost.
+
+    This is the object a campaign record derives its ``critic_version`` from, so the field names a
+    critic whose verdicts exist in the same artefact - never a version assembled separately from
+    the review it claims (PD54: the verdicts are recorded evidence).
+    """
+
+    campaign_id: str
+    version: str
+    verdicts: tuple[Mapping[str, object], ...]
+    model_cost: Decimal | None = None
+    cost_reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.verdicts:
+            raise ProposerError(
+                "a campaign critique with no verdicts is not evidence",
+                ProposerRefusal.CRITIC_CHECK_MISSING,
+            )
+
+    @property
+    def verdict_count(self) -> int:
+        """How many proposals this campaign's critique covers."""
+        return len(self.verdicts)
+
+    @property
+    def accepted_count(self) -> int:
+        """How many of the reviewed proposals the critic accepted."""
+        return sum(1 for row in self.verdicts if row.get("accepted") is True)
+
+
+@dataclass(frozen=True, slots=True)
 class LlmCritic:
     """The [G p.28] critic answered by an LLM, mirroring the scripted critic's interface.
 
@@ -223,10 +257,15 @@ class LlmCritic:
         The returned value is recorded evidence: the frozen decision function never consumes it
         (PD54), so a rejection cannot demote and an acceptance cannot promote.
 
+        A **billed review whose verdict is refused** is still recorded (tokens, cost, the refusal
+        code) and the refusal is then re-raised: the reviewer ran and the money was spent, so the
+        cost evidence is complete rather than a lower bound. Only a call that never returned - a
+        transport failure or a timeout - records nothing.
+
         Raises:
-            ProposerError: a provider failure (``PROVIDER_*``), or a response that omits a frozen
-                check (``CRITIC_CHECK_MISSING``) or states a malformed verdict
-                (``RESPONSE_MALFORMED``). Nothing is recorded for a review that did not complete.
+            ProposerError: a provider failure (``PROVIDER_*``, nothing recorded), or a response that
+                omits a frozen check (``CRITIC_CHECK_MISSING``) or states a malformed verdict
+                (``RESPONSE_MALFORMED``) - recorded, then re-raised.
         """
         user = self.build_prompt(proposal)
         prompt_hash = canonical_prompt_hash(Prompt(system=CRITIC_SYSTEM_PROMPT, user=user))
@@ -239,7 +278,17 @@ class LlmCritic:
                 max_output_tokens=self.max_output_tokens,
             )
         )
-        verdicts = _verdicts(completion.text, checks=self.checks)
+        try:
+            verdicts = _verdicts(completion.text, checks=self.checks)
+        except ProposerError as refusal:
+            self._record_call(
+                proposal=proposal,
+                completion=completion,
+                prompt_hash=prompt_hash,
+                identity=identity,
+                refusal_code=str(refusal.code),
+            )
+            raise
         checks = tuple((name, passed) for name, (passed, _) in verdicts)
         accepted = all(passed for _, passed in checks)
         failures = [reason for _, (passed, reason) in verdicts if not passed]
@@ -250,16 +299,12 @@ class LlmCritic:
             code=None if accepted else CRITIC_REJECTED_CODE,
             detail=CRITIC_DETAIL_ACCEPTED if accepted else "; ".join(failures),
         )
-        self.ledger.calls.append(
-            _call_record(
-                proposal=proposal,
-                completion=completion,
-                prompt_hash=prompt_hash,
-                identity=identity,
-                call_index=len(self.ledger.calls) + 1,
-                seed=self.proposer_seed,
-                seed_reason=self.proposer_seed_reason,
-            )
+        self._record_call(
+            proposal=proposal,
+            completion=completion,
+            prompt_hash=prompt_hash,
+            identity=identity,
+            refusal_code=None,
         )
         self.ledger.verdicts.append(
             {
@@ -275,10 +320,62 @@ class LlmCritic:
         )
         return outcome
 
+    def _record_call(
+        self,
+        *,
+        proposal: Proposal,
+        completion: Completion,
+        prompt_hash: str,
+        identity: ModelIdentity,
+        refusal_code: str | None,
+    ) -> None:
+        """Append one completed review to the shared ledger (the call was billed either way)."""
+        self.ledger.calls.append(
+            _call_record(
+                proposal=proposal,
+                completion=completion,
+                prompt_hash=prompt_hash,
+                identity=identity,
+                call_index=len(self.ledger.calls) + 1,
+                seed=self.proposer_seed,
+                seed_reason=self.proposer_seed_reason,
+                refusal_code=refusal_code,
+            )
+        )
+
     @property
     def evidence(self) -> tuple[Mapping[str, object], ...]:
         """The recorded verdict rows, in review order."""
         return tuple(dict(verdict) for verdict in self.ledger.verdicts)
+
+    def campaign_evidence(self, campaign_id: str) -> CampaignCritique:
+        """This critic's verdicts for one campaign, as the evidence a record derives from.
+
+        The campaign record's ``critic_version`` must name the critic that *actually* reviewed the
+        campaign, so the version travels with the verdicts it produced rather than being asserted
+        independently. Reviewing nothing is not evidence: an empty critique refuses.
+
+        Raises:
+            ProposerError: no verdict carries this campaign id (the critic reviewed nothing here).
+        """
+        rows = tuple(
+            dict(verdict)
+            for verdict in self.ledger.verdicts
+            if str(verdict["proposal_id"]).startswith(f"{campaign_id}-")
+        )
+        if not rows:
+            raise ProposerError(
+                f"this critic recorded no verdict for the campaign {campaign_id!r}, so it cannot "
+                "supply its evidence: an unrecorded version is a declaration, never provenance",
+                ProposerRefusal.CRITIC_CHECK_MISSING,
+            )
+        return CampaignCritique(
+            campaign_id=campaign_id,
+            version=self.version,
+            verdicts=rows,
+            model_cost=self.ledger.cost_estimate,
+            cost_reason=self.ledger.cost_reason,
+        )
 
 
 def _verdicts(text: str, *, checks: tuple[str, ...]) -> tuple[tuple[str, tuple[bool, str]], ...]:
@@ -360,6 +457,7 @@ def _call_record(
     call_index: int,
     seed: int | None,
     seed_reason: str | None,
+    refusal_code: str | None,
 ) -> CallRecord:
     """The record of one completed critic call (usage and cost null-with-reason when missing)."""
     usage = completion.usage
@@ -387,4 +485,6 @@ def _call_record(
         tokens_reason=None if usage is not None else TOKENS_REASON_NOT_REPORTED,
         cost_estimate=estimated,
         cost_reason=cost_reason,
+        refusal_code=refusal_code,
+        seed_capability_note=identity.seed_capability_note,
     )

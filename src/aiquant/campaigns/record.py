@@ -34,6 +34,7 @@ from aiquant.campaigns.interfaces import Proposal
 from aiquant.nulls.manifest import WorldIndexRow, WorldManifest
 
 __all__ = [
+    "CRITIC_VERSION_REASON_NO_EVIDENCE",
     "NO_CANDIDATE_REACHED",
     "PASS_RATE_GATES",
     "PROMOTION_REASON_FINAL_DECISION",
@@ -50,6 +51,11 @@ __all__ = [
 #: ambiguity 9; ``specs/search_spec.yaml`` ``proposer.prompt_hash_0c``). Phase 1's LLM proposer
 #: fills the field with its canonical prompt hash and this reason becomes ``None`` (PD53).
 PROMPT_HASH_REASON_NO_LLM: Final = "no_llm_in_0c"
+
+#: Why ``critic_version`` is a declaration rather than a reviewing critic's own evidence: no
+#: critique object was recorded for the campaign (in 0C, and for any run where a critic reviewed
+#: nothing). A version recorded *with* evidence carries ``None`` here (PD54).
+CRITIC_VERSION_REASON_NO_EVIDENCE: Final = "no_critic_evidence_recorded"
 
 #: The reason a rate has no denominator ([G p.23]: a missing result is never a passing probability).
 NO_CANDIDATE_REACHED: Final = "no_candidate_reached_the_stage"
@@ -293,6 +299,7 @@ def campaign_record(
     scale: str = "frozen",
     prompt_hash: str | None = None,
     prompt_hash_reason: str | None = PROMPT_HASH_REASON_NO_LLM,
+    critic_version_reason: str | None = None,
 ) -> dict[str, Any]:
     """Build one campaign's record (every fixture field, with the derived values exact).
 
@@ -300,6 +307,11 @@ def campaign_record(
     :data:`PROMPT_HASH_REASON_NO_LLM` while the proposer records no call (0C), and the Phase-1
     proposer's canonical hash with reason ``None`` when it does (PD53). The pair is checked, so a
     record never carries a hash without provenance or a null without a reason.
+
+    ``critic_version`` names the critic that reviewed the campaign, and ``critic_version_reason``
+    carries :data:`CRITIC_VERSION_REASON_NO_EVIDENCE` when that version is a *declaration* rather
+    than a reviewing critic's own recorded evidence (PD54); when the caller passes the critic's
+    evidence object, the runner derives the version from it and the reason is ``None``.
     """
     if (prompt_hash is not None) == (prompt_hash_reason is not None):
         raise ValueError(
@@ -330,6 +342,7 @@ def campaign_record(
         "proposer_seed": proposer_seed,
         "proposer_seed_reason": proposer_seed_reason,
         "critic_version": critic_version,
+        "critic_version_reason": critic_version_reason,
         "feedback_exposed": dict(feedback),
         "prompt_hash": prompt_hash,
         "prompt_hash_reason": prompt_hash_reason,

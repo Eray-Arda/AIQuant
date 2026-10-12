@@ -18,7 +18,12 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from aiquant.campaigns.interfaces import FeedbackPayload, Proposal, ProposerRequest
+from aiquant.campaigns.interfaces import (
+    FeedbackPayload,
+    Proposal,
+    ProposerProvenance,
+    ProposerRequest,
+)
 from aiquant.holdout.seal import ProposerContext, build_proposer_context
 from aiquant.search.proposer.prompt import ProposalLimits
 from aiquant.search.proposer.providers import (
@@ -105,6 +110,34 @@ def feedback_payload() -> FeedbackPayload:
     )
 
 
+def proposal_response(*, family: str = "trend") -> str:
+    """A minimal valid model response: one hypothesis, one declared variant, a complete card."""
+    import json
+
+    from aiquant.search.proposer import CARD_FIELDS
+
+    card = {field: {"value": f"{field} is stated", "null_reason": None} for field in CARD_FIELDS}
+    return json.dumps(
+        {
+            "hypotheses": [
+                {
+                    "family": family,
+                    "card": card,
+                    "variants": [
+                        {
+                            "name": f"{family}_w2",
+                            "source": "rank(momentum(close, days=2d))",
+                            "declared_windows_days": [2],
+                            "declared_parameters": [],
+                        }
+                    ],
+                }
+            ]
+        },
+        sort_keys=True,
+    )
+
+
 def proposer_request(
     *,
     campaign_id: str = "P1-TEST-0001",
@@ -142,11 +175,15 @@ class StubProvider:
         provider_name: str = "stub",
         model_id: str = "stub-model-v1",
         seeds_supported: bool = True,
+        seed_capability_note: str | None = None,
     ) -> None:
         self._responses = list(responses)
         self._usage = usage
         self._identity = ModelIdentity(
-            provider=provider_name, model_id=model_id, seeds_supported=seeds_supported
+            provider=provider_name,
+            model_id=model_id,
+            seeds_supported=seeds_supported,
+            seed_capability_note=seed_capability_note,
         )
         self.calls: list[CompletionRequest] = []
 
@@ -178,6 +215,7 @@ def run_fixture_campaign(
     campaign_id: str = "P1-CAMP-0001",
     seed: int = 200000,
     critic_version: str | None = None,
+    critic_evidence: Any | None = None,
 ) -> Any:
     """Run one fixture-scale campaign through the C6 runner (the planted world promotes a plant).
 
@@ -235,7 +273,19 @@ def run_fixture_campaign(
         budget=InMemoryBudget(ceiling=1000),
         seed_manifest=manifest,
         critic_version=critic_version,
+        critic_evidence=critic_evidence,
     )
+
+
+def propose_for_campaign(proposer: Any, request: ProposerRequest) -> tuple[Proposal, ...]:
+    """Open the campaign's recording scope (when the proposer records) and propose.
+
+    The same two steps ``run_campaign`` takes: a recording proposer refuses to propose outside a
+    scope, so this helper keeps the tests honest about the campaign the calls belong to.
+    """
+    if isinstance(proposer, ProposerProvenance):
+        proposer.start_campaign(request.campaign_id)
+    return proposer.propose(request)
 
 
 def bare_variant_proposal(

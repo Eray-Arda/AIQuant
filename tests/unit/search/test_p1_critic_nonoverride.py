@@ -32,13 +32,20 @@ from proposer_support import (
     SEED,
     discovery_summary,
     limits_from_spec,
+    propose_for_campaign,
     proposer_request,
     run_fixture_campaign,
 )
 
 from aiquant.campaigns.critic import CRITIC_VERSION
+from aiquant.campaigns.errors import CampaignError, CampaignRefusal
 from aiquant.campaigns.pipeline import execute_campaign
-from aiquant.campaigns.record import PROMPT_HASH_REASON_NO_LLM, campaign_record, record_sha256
+from aiquant.campaigns.record import (
+    CRITIC_VERSION_REASON_NO_EVIDENCE,
+    PROMPT_HASH_REASON_NO_LLM,
+    campaign_record,
+    record_sha256,
+)
 from aiquant.campaigns.runner import run_campaign
 from aiquant.campaigns.runtime import MODEL_COST_REASON, measurement_field_rows
 from aiquant.search.proposer import (
@@ -48,6 +55,7 @@ from aiquant.search.proposer import (
     LlmCritic,
     LlmProposer,
 )
+from aiquant.search.proposer.errors import ProposerError, ProposerRefusal
 from aiquant.search.proposer.providers import Completion, CompletionRequest, ModelIdentity
 
 
@@ -102,15 +110,36 @@ def campaign_requests(campaign_id: str) -> Any:
 
 
 # ------------------------------------------------------------------- the structural half
-def test_the_pipeline_takes_no_critic_and_the_runner_only_a_version_string() -> None:
-    """No campaign-path function has a parameter that could receive a verdict."""
-    pipeline_locals = set(execute_campaign.__code__.co_varnames)
-    assert not [name for name in pipeline_locals if "critic" in name]
-    assert "critic" not in run_campaign.__code__.co_varnames
-    assert [name for name in run_campaign.__code__.co_varnames if "critic" in name] == [
-        "critic_version"
+def test_the_pipeline_takes_no_critic_and_the_runner_carries_no_verdict() -> None:
+    """No campaign-path function can receive a verdict, and no parameter type carries one.
+
+    The runner gained two provenance parameters (``critic_version``, a declared string, and
+    ``critic_evidence``, the read-only :class:`CriticEvidence` protocol). Neither is a critic: the
+    protocol exposes a version, a campaign id and a verdict *count* - not one verdict row - so the
+    runner can record who reviewed without ever seeing what was decided (PD54).
+    """
+    from inspect import signature
+
+    from aiquant.campaigns.interfaces import CriticEvidence
+
+    pipeline_params = signature(execute_campaign).parameters
+    assert not [name for name in pipeline_params if "critic" in name]
+    runner_params = signature(run_campaign).parameters
+    assert [name for name in runner_params if "critic" in name] == [
+        "critic_version",
+        "critic_evidence",
     ]
-    assert run_campaign.__annotations__["critic_version"] == "str | None"
+    assert runner_params["critic_version"].annotation == "str | None"
+    assert runner_params["critic_evidence"].annotation == "CriticEvidence | None"
+    evidence_members = {
+        name
+        for name in dir(CriticEvidence)
+        if not name.startswith("_") and name != "critic_evidence"
+    }
+    assert evidence_members == {"campaign_id", "version", "verdict_count"}, (
+        "the evidence protocol carries metadata only: no verdict row and no accepted flag can "
+        "travel through it"
+    )
 
 
 def test_no_campaign_path_module_consumes_a_critique_outcome() -> None:
@@ -155,7 +184,7 @@ def test_a_veto_cannot_demote_and_an_approval_cannot_promote(tmp_path: Path) -> 
     assert vetoed.record["promotion"]["R_b"] >= 1, "the frozen decision function promoted a plant"
     assert vetoed.record["promotion"]["R_b"] == approved.record["promotion"]["R_b"]
     assert vetoed.record["frozen_families"] == approved.record["frozen_families"]
-    proposals = llm_proposer().propose(campaign_requests("P1-CAMP-PD54"))
+    proposals = propose_for_campaign(llm_proposer(), campaign_requests("P1-CAMP-PD54"))
     assert [rejecting.review(proposal).accepted for proposal in proposals] == [False] * len(
         proposals
     )
@@ -186,17 +215,54 @@ def test_the_recorded_promotion_is_the_pipelines_count(tmp_path: Path) -> None:
 
 
 # ------------------------------------------------------------------- the record wiring
-def test_the_record_carries_the_critic_version_that_reviewed_it(tmp_path: Path) -> None:
-    """The record's ``critic_version`` names the critic that ran: scripted, or the LLM."""
+def test_a_declared_critic_version_is_recorded_with_the_reason_it_is_a_declaration(
+    tmp_path: Path,
+) -> None:
+    """Without a critic's evidence the field is a *declaration*, and the record says so."""
     default_run = run_fixture_campaign(tmp_path, llm_proposer(), campaign_id="P1-CAMP-DEFAULT")
     assert default_run.record["critic_version"] == CRITIC_VERSION
-    llm_run = run_fixture_campaign(
+    assert default_run.record["critic_version_reason"] == CRITIC_VERSION_REASON_NO_EVIDENCE, (
+        "a version with no verdicts behind it never reads as a review"
+    )
+    declared = run_fixture_campaign(
         tmp_path,
         llm_proposer(),
-        campaign_id="P1-CAMP-LLMCRITIC",
+        campaign_id="P1-CAMP-DECLARED",
         critic_version=LLM_CRITIC_VERSION,
     )
-    assert llm_run.record["critic_version"] == LLM_CRITIC_VERSION
+    assert declared.record["critic_version"] == LLM_CRITIC_VERSION
+    assert declared.record["critic_version_reason"] == CRITIC_VERSION_REASON_NO_EVIDENCE
+
+
+def test_the_record_derives_the_critic_version_from_the_evidence_that_reviewed(
+    tmp_path: Path,
+) -> None:
+    """With evidence the field names a critic whose verdicts exist; a contradiction refuses."""
+    campaign_id = "P1-CAMP-EVIDENCE"
+    reviewer = LlmCritic(FixedVerdictProvider(accept=True))
+    proposals = propose_for_campaign(llm_proposer(), campaign_requests(campaign_id))
+    assert all(reviewer.review(proposal).accepted for proposal in proposals)
+    evidence = reviewer.campaign_evidence(campaign_id)
+    assert evidence.verdict_count == len(proposals)
+    assert evidence.version == LLM_CRITIC_VERSION
+    reviewed = run_fixture_campaign(
+        tmp_path, llm_proposer(), campaign_id=campaign_id, critic_evidence=evidence
+    )
+    assert reviewed.record["critic_version"] == LLM_CRITIC_VERSION
+    assert reviewed.record["critic_version_reason"] is None
+    with pytest.raises(CampaignError) as excinfo:
+        run_fixture_campaign(
+            tmp_path,
+            llm_proposer(),
+            campaign_id=campaign_id,
+            critic_version=CRITIC_VERSION,
+            critic_evidence=evidence,
+        )
+    assert excinfo.value.code is CampaignRefusal.CAMPAIGN_COUNT_MISMATCH
+    unreviewed = LlmCritic(FixedVerdictProvider(accept=True))
+    with pytest.raises(ProposerError) as excinfo:
+        unreviewed.campaign_evidence("P1-CAMP-NEVER-REVIEWED")
+    assert excinfo.value.code is ProposerRefusal.CRITIC_CHECK_MISSING
 
 
 def test_the_llm_proposers_recorded_fields_are_live_in_the_campaign_record(tmp_path: Path) -> None:

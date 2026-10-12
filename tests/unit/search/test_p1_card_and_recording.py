@@ -24,11 +24,13 @@ from proposer_support import (
     StubProvider,
     discovery_summary,
     proposal_limits,
+    propose_for_campaign,
     proposer_request,
 )
 
 from aiquant.search.proposer import (
     CARD_FIELDS,
+    FAKE_MODEL_ID,
     PRICE_TABLE,
     CallRecord,
     FakeProvider,
@@ -99,7 +101,7 @@ def test_an_omitted_card_field_is_a_typed_refusal(field: str) -> None:
         [body({"family": "trend", "card": incomplete, "variants": [variant()]})]
     )
     with pytest.raises(ProposerError) as excinfo:
-        proposer(provider).propose(proposer_request(limits=LIMITS))
+        propose_for_campaign(proposer(provider), proposer_request(limits=LIMITS))
     assert excinfo.value.code is ProposerRefusal.CARD_FIELD_MISSING
     assert field in str(excinfo.value)
 
@@ -118,7 +120,7 @@ def test_a_null_card_field_without_a_reason_is_refused() -> None:
         ]
     )
     with pytest.raises(ProposerError) as excinfo:
-        proposer(provider).propose(proposer_request(limits=LIMITS))
+        propose_for_campaign(proposer(provider), proposer_request(limits=LIMITS))
     assert excinfo.value.code is ProposerRefusal.CARD_NULL_WITHOUT_REASON
 
 
@@ -136,7 +138,7 @@ def test_a_null_card_field_with_a_reason_is_recorded_verbatim() -> None:
             )
         ]
     )
-    proposal = proposer(provider).propose(proposer_request(limits=LIMITS))[0]
+    proposal = propose_for_campaign(proposer(provider), proposer_request(limits=LIMITS))[0]
     assert proposal.card.value("why_it_survives_costs") is None
     assert proposal.card.reason("why_it_survives_costs") == reason
     assert proposal.card.as_mapping()["why_it_survives_costs"] == {
@@ -159,7 +161,7 @@ def test_an_empty_value_or_a_reason_beside_a_value_is_refused() -> None:
         ]
     )
     with pytest.raises(ProposerError) as excinfo:
-        proposer(empty).propose(proposer_request(limits=LIMITS))
+        propose_for_campaign(proposer(empty), proposer_request(limits=LIMITS))
     assert excinfo.value.code in {
         ProposerRefusal.CARD_FIELD_EMPTY,
         ProposerRefusal.CARD_REASON_WITHOUT_NULL,
@@ -176,7 +178,7 @@ def test_an_empty_value_or_a_reason_beside_a_value_is_refused() -> None:
         ]
     )
     with pytest.raises(ProposerError) as excinfo:
-        proposer(both).propose(proposer_request(limits=LIMITS))
+        propose_for_campaign(proposer(both), proposer_request(limits=LIMITS))
     assert excinfo.value.code is ProposerRefusal.CARD_REASON_WITHOUT_NULL
 
 
@@ -185,7 +187,7 @@ def test_a_field_outside_the_frozen_card_is_refused() -> None:
     extra = card(extra_rationale={"value": "something else", "null_reason": None})
     provider = StubProvider([body({"family": "trend", "card": extra, "variants": [variant()]})])
     with pytest.raises(ProposerError) as excinfo:
-        proposer(provider).propose(proposer_request(limits=LIMITS))
+        propose_for_campaign(proposer(provider), proposer_request(limits=LIMITS))
     assert excinfo.value.code is ProposerRefusal.RESPONSE_MALFORMED
 
 
@@ -201,8 +203,9 @@ def test_the_frozen_ceilings_are_refusals_never_truncations() -> None:
     ]
     tight_limits = proposal_limits(max_hypotheses=1)
     with pytest.raises(ProposerError) as excinfo:
-        proposer(StubProvider([body(*two_families)]), tight_limits).propose(
-            proposer_request(limits=tight_limits)
+        propose_for_campaign(
+            proposer(StubProvider([body(*two_families)]), tight_limits),
+            proposer_request(limits=tight_limits),
         )
     assert excinfo.value.code is ProposerRefusal.PROPOSAL_LIMIT_EXCEEDED
 
@@ -213,8 +216,9 @@ def test_the_frozen_ceilings_are_refusals_never_truncations() -> None:
         "variants": [variant(), variant(name="trend_w2", windows=(3,))],
     }
     with pytest.raises(ProposerError) as excinfo:
-        proposer(StubProvider([body(two_variants)]), one_variant).propose(
-            proposer_request(limits=one_variant)
+        propose_for_campaign(
+            proposer(StubProvider([body(two_variants)]), one_variant),
+            proposer_request(limits=one_variant),
         )
     assert excinfo.value.code is ProposerRefusal.VARIANT_LIMIT_EXCEEDED
 
@@ -223,14 +227,16 @@ def test_a_response_that_is_not_the_declared_contract_is_refused() -> None:
     """No JSON, no hypotheses, or an empty set: a refusal each time, never an empty proposal set."""
     for text in ("I cannot help with that.", '{"hypotheses": []}', '{"proposals": []}'):
         with pytest.raises(ProposerError) as excinfo:
-            proposer(StubProvider([text])).propose(proposer_request(limits=LIMITS))
+            propose_for_campaign(proposer(StubProvider([text])), proposer_request(limits=LIMITS))
         assert excinfo.value.code is ProposerRefusal.RESPONSE_MALFORMED
 
 
 def test_a_fenced_json_response_is_accepted() -> None:
     """A model that wraps its JSON in prose is read, not refused: the outermost object is parsed."""
     text = f"Here is the answer.\n```json\n{body()}\n```\n"
-    proposals = proposer(StubProvider([text])).propose(proposer_request(limits=LIMITS))
+    proposals = propose_for_campaign(
+        proposer(StubProvider([text])), proposer_request(limits=LIMITS)
+    )
     assert len(proposals) == 1
     assert proposals[0].attempt_id == "P1-TEST-0001-A0001"
 
@@ -241,8 +247,8 @@ def test_the_prompt_hash_is_stable_and_regenerates() -> None:
     request = proposer_request(limits=LIMITS)
     first = proposer(FakeProvider())
     second = proposer(FakeProvider())
-    first.propose(request)
-    second.propose(request)
+    propose_for_campaign(first, request)
+    propose_for_campaign(second, request)
     assert first.prompt_hash == second.prompt_hash
     assert first.prompt_hash is not None
     rebuilt = canonical_prompt_hash(
@@ -259,14 +265,14 @@ def test_a_prompt_that_changes_records_a_different_hash() -> None:
     """The hash tracks the prompt: a different summary is a different recorded hash."""
     request = proposer_request(limits=LIMITS)
     plain = proposer(FakeProvider())
-    plain.propose(request)
+    propose_for_campaign(plain, request)
     other = LlmProposer(
         FakeProvider(),
         LIMITS,
         seed=SEED,
         summary=discovery_summary(missingness={"declared_source": "a different summary"}),
     )
-    other.propose(request)
+    propose_for_campaign(other, request)
     assert plain.prompt_hash != other.prompt_hash
 
 
@@ -274,7 +280,7 @@ def test_the_seed_reaches_the_provider_and_the_record() -> None:
     """[G p.25] model randomness: the declared seed is sent and recorded."""
     provider = FakeProvider()
     llm = proposer(provider)
-    llm.propose(proposer_request(limits=LIMITS, seed=SEED))
+    propose_for_campaign(llm, proposer_request(limits=LIMITS, seed=SEED))
     assert provider.calls[0].seed == SEED
     recording = llm.last_recording
     assert recording is not None
@@ -287,7 +293,7 @@ def test_a_provider_that_accepts_no_seed_records_null_with_a_reason() -> None:
     """No seed was sent, so no seed is recorded - the reason stands in its place."""
     provider = StubProvider([body()], seeds_supported=False)
     llm = proposer(provider)
-    llm.propose(proposer_request(limits=LIMITS))
+    propose_for_campaign(llm, proposer_request(limits=LIMITS))
     assert provider.calls[0].seed is None
     assert llm.proposer_seed is None
     assert llm.proposer_seed_reason == NO_SEED_REASON_PROVIDER_UNSUPPORTED
@@ -318,7 +324,7 @@ def test_the_cost_estimate_is_exact_arithmetic(
 def test_the_recorded_cost_matches_the_price_table_and_the_token_counts() -> None:
     """The round trip: the fake's declared usage priced by the declared table, recorded verbatim."""
     llm = proposer(FakeProvider())
-    llm.propose(proposer_request(limits=LIMITS))
+    propose_for_campaign(llm, proposer_request(limits=LIMITS))
     recording = llm.last_recording
     assert recording is not None
     assert recording.prompt_tokens == 1024
@@ -339,7 +345,7 @@ def test_the_recorded_cost_matches_the_price_table_and_the_token_counts() -> Non
 def test_missing_usage_or_a_missing_price_records_null_with_a_reason() -> None:
     """Missing is never zero: no usage and no declared price each yield null plus its reason."""
     no_usage = proposer(StubProvider([body()], usage=None))
-    no_usage.propose(proposer_request(limits=LIMITS))
+    propose_for_campaign(no_usage, proposer_request(limits=LIMITS))
     recording = no_usage.last_recording
     assert recording is not None
     assert recording.prompt_tokens is None
@@ -349,7 +355,7 @@ def test_missing_usage_or_a_missing_price_records_null_with_a_reason() -> None:
     assert recording.cost_reason == COST_REASON_NO_USAGE
 
     unpriced = proposer(StubProvider([body()], model_id="a-model-with-no-declared-price"))
-    unpriced.propose(proposer_request(limits=LIMITS))
+    propose_for_campaign(unpriced, proposer_request(limits=LIMITS))
     recording = unpriced.last_recording
     assert recording is not None
     assert recording.prompt_tokens == 10, "the usage itself is still recorded"
@@ -392,40 +398,143 @@ def test_a_call_record_refuses_a_half_record() -> None:
     assert record.to_mapping()["cost_estimate"] == "0.000001"
 
 
-def test_a_failed_call_records_nothing_and_a_successful_one_records_exactly_one_row() -> None:
-    """The recording is per *completed* call: a refusal in the middle leaves no partial row."""
+def test_a_provider_failure_records_nothing_and_a_successful_call_records_one_row() -> None:
+    """The recording is per *completed* call: a call that never returned leaves no row."""
     from aiquant.search.proposer.errors import ProposerError as Error
 
     failure = Error("the provider refused", ProposerRefusal.PROVIDER_HTTP_ERROR)
     provider = StubProvider([body(), failure, body()])
     llm = proposer(provider)
-    llm.propose(proposer_request(limits=LIMITS))
+    propose_for_campaign(llm, proposer_request(limits=LIMITS))
     assert llm.last_recording is not None
     assert len(llm.last_recording.calls) == 1
+    second = proposer_request(campaign_id="P1-TEST-0002", limits=LIMITS)
+    llm.start_campaign(second.campaign_id)
     with pytest.raises(Error):
-        llm.propose(proposer_request(campaign_id="P1-TEST-0002", limits=LIMITS))
-    assert llm.last_recording is not None
-    assert len(llm.last_recording.calls) == 1, "the failed call added no row"
-    assert llm.last_recording.calls[0].call_index == 1
-    third = llm.propose(proposer_request(campaign_id="P1-TEST-0003", limits=LIMITS))
-    assert len(third) == 1
-    assert len(llm.last_recording.calls) == 2
-    assert [row.call_index for row in llm.last_recording.calls] == [1, 2]
-    assert [row.subject_id for row in llm.last_recording.calls] == [
-        "P1-TEST-0001",
-        "P1-TEST-0003",
-    ]
+        llm.propose(second)
+    assert llm.campaign_scope == "P1-TEST-0002"
+    assert llm.last_recording is None, "a call that never returned leaves no row"
+    third_request = proposer_request(campaign_id="P1-TEST-0003", limits=LIMITS)
+    assert len(propose_for_campaign(llm, third_request)) == 1
+    recording = llm.last_recording
+    assert recording is not None
+    assert [row.subject_id for row in recording.calls] == ["P1-TEST-0003"], (
+        "the scope holds the third campaign's calls only"
+    )
 
 
-def test_a_card_refusal_also_records_nothing() -> None:
-    """A response that breaks the card contract is refused before anything is recorded."""
-    incomplete = {key: value for key, value in card().items() if key != "what_is_predicted"}
+def test_a_proposer_refuses_to_propose_without_a_scope_or_across_campaigns() -> None:
+    """No scope, or another campaign's scope, is a typed refusal - never a silent accumulation."""
+    llm = proposer(StubProvider([body(), body()]))
+    with pytest.raises(ProposerError) as excinfo:
+        llm.propose(proposer_request(limits=LIMITS))
+    assert excinfo.value.code is ProposerRefusal.CAMPAIGN_SCOPE_MISSING
+    assert llm.last_recording is None
+    propose_for_campaign(llm, proposer_request(limits=LIMITS))
+    with pytest.raises(ProposerError) as excinfo:
+        llm.propose(proposer_request(campaign_id="P1-TEST-0009", limits=LIMITS))
+    assert excinfo.value.code is ProposerRefusal.CAMPAIGN_SCOPE_MISMATCH
+    recording = llm.last_recording
+    assert recording is not None
+    assert [row.subject_id for row in recording.calls] == ["P1-TEST-0001"], (
+        "the refused call added nothing to the open scope"
+    )
+
+
+def test_a_reused_proposer_records_each_campaigns_own_provenance() -> None:
+    """The reviewer's reproduction: campaign B's hash and cost are B's, never A's plus B's.
+
+    One proposer across two campaigns, compared against a fresh proposer for the second: the
+    recorded hash must equal the fresh one (the campaign's own inputs), and the token counts and
+    the cost must be the campaign's own, not a running total.
+    """
+    shared = proposer(StubProvider([body(), body()]), limits=LIMITS)
+    request_a = proposer_request(campaign_id="P1-TEST-A", limits=LIMITS)
+    request_b = proposer_request(campaign_id="P1-TEST-B", limits=LIMITS)
+    propose_for_campaign(shared, request_a)
+    recording_a = shared.last_recording
+    assert recording_a is not None
+    hash_a = shared.prompt_hash
+    tokens_a = recording_a.prompt_tokens
+    propose_for_campaign(shared, request_b)
+    recording_b = shared.last_recording
+    assert recording_b is not None
+    hash_b = shared.prompt_hash
+    fresh = proposer(StubProvider([body()]), limits=LIMITS)
+    propose_for_campaign(fresh, request_b)
+    assert hash_b == fresh.prompt_hash, (
+        "campaign B's hash regenerates from B's inputs alone (the plan's P1 gate)"
+    )
+    assert hash_b != hash_a
+    assert len(recording_b.calls) == 1, "the scope holds B's call, not A's and B's"
+    assert recording_b.prompt_tokens == tokens_a == 10, "the totals are per campaign, not running"
+    assert recording_b.cost_estimate == fresh.last_recording.cost_estimate
+    assert [row.subject_id for row in recording_b.calls] == ["P1-TEST-B"]
+
+
+def test_a_second_call_in_the_same_campaign_accumulates_within_that_campaigns_scope() -> None:
+    """Several calls for one campaign are one campaign's provenance (and one campaign's cost)."""
     provider = StubProvider(
-        [body({"family": "trend", "card": incomplete, "variants": [variant()]})]
+        [body(), body()], usage=CompletionUsage(prompt_tokens=1000, completion_tokens=1000)
     )
     llm = proposer(provider)
-    with pytest.raises(ProposerError):
-        llm.propose(proposer_request(limits=LIMITS))
-    assert llm.last_recording is None
-    assert llm.prompt_hash is None
-    assert llm.prompt_hash_reason == "no_llm_call_recorded"
+    request = proposer_request(limits=LIMITS)
+    llm.start_campaign(request.campaign_id)
+    llm.propose(request)
+    llm.propose(request)
+    recording = llm.last_recording
+    assert recording is not None
+    assert len(recording.calls) == 2
+    assert recording.prompt_tokens == 2000
+    assert recording.prompt_hash != recording.calls[0].prompt_hash, (
+        "two calls are hashed together, so the campaign's hash covers both"
+    )
+
+
+def test_a_billed_response_that_is_refused_is_still_recorded() -> None:
+    """A paid call is a completed call: the cost evidence is complete, never a lower bound."""
+    incomplete = {key: value for key, value in card().items() if key != "what_is_predicted"}
+    provider = StubProvider(
+        [body({"family": "trend", "card": incomplete, "variants": [variant()]})],
+        usage=CompletionUsage(prompt_tokens=1024, completion_tokens=2048),
+        model_id=FAKE_MODEL_ID,
+    )
+    llm = proposer(provider)
+    with pytest.raises(ProposerError) as excinfo:
+        propose_for_campaign(llm, proposer_request(limits=LIMITS))
+    assert excinfo.value.code is ProposerRefusal.CARD_FIELD_MISSING
+    recording = llm.last_recording
+    assert recording is not None
+    assert len(recording.calls) == 1, "the model ran and the call was billed"
+    row = recording.calls[0]
+    assert row.refusal_code == "CARD_FIELD_MISSING"
+    assert row.prompt_tokens == 1024
+    assert row.cost_estimate == Decimal("0.000922")
+    assert recording.cost_estimate == Decimal("0.000922")
+    assert recording.refused_calls == 1
+    assert recording.prompt_hash is not None, "a prompt was sent, so the hash exists"
+
+
+def test_a_critic_verdict_that_is_refused_is_also_recorded() -> None:
+    """The critic's billed calls follow the same rule (the reviewer ran; the money was spent)."""
+    from aiquant.search.proposer import LlmCritic
+
+    bad = json.dumps({"checks": {"mechanism_coherence": {"passed": "yes", "reason": "x"}}})
+    critic = LlmCritic(StubProvider([bad], model_id=FAKE_MODEL_ID))
+    with pytest.raises(ProposerError) as excinfo:
+        critic.review(bare_proposal())
+    assert excinfo.value.code in {
+        ProposerRefusal.CRITIC_CHECK_MISSING,
+        ProposerRefusal.RESPONSE_MALFORMED,
+    }
+    assert len(critic.ledger.calls) == 1
+    assert critic.ledger.calls[0].refusal_code is not None
+    assert critic.ledger.calls[0].cost_estimate is not None
+    assert critic.ledger.verdicts == [], "a refused review records no verdict"
+
+
+def bare_proposal() -> object:
+    """A minimal proposal for the critic cases (its content is not what is under test here)."""
+    from proposer_support import bare_variant_proposal
+
+    return bare_variant_proposal()

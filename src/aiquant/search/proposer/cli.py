@@ -41,7 +41,7 @@ from aiquant.campaigns.record import PASS_RATE_GATES
 from aiquant.campaigns.runner import declared_feedback
 from aiquant.campaigns.runtime import measurement_field_rows
 from aiquant.campaigns.screen import FEASIBILITY_REJECTIONS
-from aiquant.holdout.seal import ProposerContext, build_proposer_context
+from aiquant.holdout.seal import ProposerContext, SealedAccessError, build_proposer_context
 from aiquant.search.eval import frozen_portfolio_specification
 from aiquant.search.proposer.critic import LlmCritic
 from aiquant.search.proposer.errors import ProposerError, ProposerRefusal
@@ -231,6 +231,7 @@ def run_dry_run(args: argparse.Namespace, *, out: Any = None) -> int:
     prompt = build_prompt(envelope)
 
     proposer = LlmProposer(provider, limits, seed=args.seed, summary=summary)
+    proposer.start_campaign(request.campaign_id)
     proposals = proposer.propose(request)
     critic = LlmCritic(provider, checks=limits.critic_checks, seed=args.seed)
     outcomes = [critic.review(proposal) for proposal in proposals]
@@ -372,7 +373,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_REFUSED
     try:
         return run_dry_run(args)
-    except (ProposerError, SearchSpecError) as exc:
+    except (ProposerError, SearchSpecError, SealedAccessError) as exc:
         sys.stderr.write(f"REFUSED: {exc}\n")
         return EXIT_REFUSED
     except OSError as exc:

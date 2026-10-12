@@ -145,11 +145,19 @@ class ProviderKey:
 
 @dataclass(frozen=True, slots=True)
 class ModelIdentity:
-    """Which model answers: the declared provider name and the explicit model id."""
+    """Which model answers: the declared provider name, the explicit model id, and the seed claim.
+
+    ``seed_capability_note`` is the **declared** evidence behind ``seeds_supported`` (an empty note
+    means the capability is verified by construction, as for the in-process fake). A vendor's seed
+    parameter is an assumption until the operator checks it, and an ignored seed would overstate
+    reproducibility, so the note is recorded with every call it applies to
+    (``docs/phase1_llm_proposer.md`` carries the verification step).
+    """
 
     provider: str
     model_id: str
     seeds_supported: bool = True
+    seed_capability_note: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,13 +222,20 @@ class Provider(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class Endpoint:
-    """One OpenAI-compatible vendor endpoint, with its explicit model id and key variable."""
+    """One OpenAI-compatible vendor endpoint, with its explicit model id and key variable.
+
+    ``seeds_note`` is required whenever ``seeds_supported`` is true: a vendor's seed parameter is a
+    **declared assumption to verify**, never a fact this repo has established by running the vendor.
+    The note travels into every recorded call, so a reader of a Phase-1 record can see that the
+    seed's reproducibility is claimed on the vendor's documentation rather than measured here.
+    """
 
     provider: str
     base_url: str
     model_id: str
     key_env: str
     seeds_supported: bool = True
+    seeds_note: str = ""
     timeout_s: float = 60.0
 
     def __post_init__(self) -> None:
@@ -234,6 +249,13 @@ class Endpoint:
                 "a provider endpoint declares a positive timeout",
                 ProposerRefusal.PROVIDER_TIMEOUT,
             )
+        if self.seeds_supported and not self.seeds_note.strip():
+            raise ProposerError(
+                f"the {self.provider} endpoint claims seed support with no declared evidence; state"
+                " the assumption (and the check in docs/phase1_llm_proposer.md) or set "
+                "seeds_supported=False, because an ignored seed would overstate reproducibility",
+                ProposerRefusal.SPEC_MISMATCH,
+            )
 
     def completion_url(self) -> str:
         """The chat-completions URL of this endpoint."""
@@ -246,6 +268,11 @@ OPENAI_ENDPOINT: Final = Endpoint(
     base_url="https://api.openai.com/v1",
     model_id=OPENAI_MODEL_ID,
     key_env="OPENAI_API_KEY",
+    seeds_note=(
+        "declared: the OpenAI chat-completions API documents a `seed` request parameter "
+        "(best-effort determinism); verify with the two-call check in docs/phase1_llm_proposer.md "
+        "before relying on it"
+    ),
 )
 
 #: DeepSeek's declared endpoint (OpenAI-compatible API; explicit model id; ``DEEPSEEK_API_KEY``).
@@ -254,6 +281,12 @@ DEEPSEEK_ENDPOINT: Final = Endpoint(
     base_url="https://api.deepseek.com/v1",
     model_id=DEEPSEEK_MODEL_ID,
     key_env="DEEPSEEK_API_KEY",
+    seeds_note=(
+        "UNVERIFIED vendor claim: DeepSeek's OpenAI-compatible chat-completions API is documented"
+        " to accept `seed`; this repo has not run the vendor, so the capability is an assumption "
+        "until "
+        "the two-call check in docs/phase1_llm_proposer.md is run and recorded"
+    ),
 )
 
 
@@ -313,6 +346,26 @@ class HttpJsonClient:
     def __exit__(self, *_: object) -> None:
         self.close()
 
+    def _read_capped(self, response: httpx.Response, *, provider: str) -> bytes:
+        """Read a streamed response, refusing as soon as it exceeds the declared cap.
+
+        The loop stops at ``max_response_bytes + 1`` bytes: the over-cap response is never fully
+        buffered, which is what makes the cap a resource bound rather than a post-hoc check.
+        """
+        cap = self._config.max_response_bytes
+        chunks: list[bytes] = []
+        total = 0
+        for chunk in response.iter_bytes():
+            total += len(chunk)
+            if total > cap:
+                raise ProposerError(
+                    f"the {provider} response exceeds the {cap}-byte cap; the stream was abandoned "
+                    f"after {total} bytes rather than buffered",
+                    ProposerRefusal.PROVIDER_RESPONSE_INVALID,
+                )
+            chunks.append(chunk)
+        return b"".join(chunks)
+
     def post_json(
         self,
         url: str,
@@ -322,6 +375,11 @@ class HttpJsonClient:
         provider: str,
     ) -> Mapping[str, object]:
         """POST ``payload`` as JSON and return the decoded JSON object.
+
+        The body is read **incrementally** and the size cap is enforced *while* it arrives: the
+        client abandons the response as soon as it exceeds
+        :attr:`HttpConfig.max_response_bytes`, so the cap bounds what is buffered rather than what
+        is checked afterwards.
 
         Raises:
             ProposerError: ``PROVIDER_TIMEOUT`` (the request exceeded its timeout),
@@ -335,7 +393,11 @@ class HttpJsonClient:
                 ProposerRefusal.PROVIDER_HTTP_ERROR,
             )
         try:
-            response = self._client.post(url, headers=dict(headers), json=dict(payload))
+            with self._client.stream(
+                "POST", url, headers=dict(headers), json=dict(payload)
+            ) as response:
+                status = response.status_code
+                body = self._read_capped(response, provider=provider)
         except httpx.TimeoutException as exc:
             raise ProposerError(
                 f"the {provider} request timed out after {self._config.timeout_s}s: "
@@ -348,21 +410,15 @@ class HttpJsonClient:
                 "recorded",
                 ProposerRefusal.PROVIDER_TRANSPORT_ERROR,
             ) from None
-        if response.status_code >= 300:
-            excerpt = response.text[:200]
+        if status >= 300:
+            excerpt = body.decode("utf-8", errors="replace")[:200]
             raise ProposerError(
-                f"the {provider} endpoint answered HTTP {response.status_code}: {excerpt!r} "
+                f"the {provider} endpoint answered HTTP {status}: {excerpt!r} "
                 "(the credential travels only in the request header, never in a response body)",
                 ProposerRefusal.PROVIDER_HTTP_ERROR,
             )
-        if len(response.content) > self._config.max_response_bytes:
-            raise ProposerError(
-                f"the {provider} response carries {len(response.content)} bytes, over the "
-                f"{self._config.max_response_bytes}-byte cap",
-                ProposerRefusal.PROVIDER_RESPONSE_INVALID,
-            )
         try:
-            decoded: object = response.json()
+            decoded: object = json.loads(body)
         except json.JSONDecodeError:
             raise ProposerError(
                 f"the {provider} response is not JSON",
@@ -402,11 +458,14 @@ class ChatCompletionsProvider:
 
     @property
     def identity(self) -> ModelIdentity:
-        """The declared identity of this provider."""
+        """The declared identity of this provider, with its seed claim and its declared evidence."""
         return ModelIdentity(
             provider=self._endpoint.provider,
             model_id=self._endpoint.model_id,
             seeds_supported=self._endpoint.seeds_supported,
+            seed_capability_note=(
+                self._endpoint.seeds_note.strip() if self._endpoint.seeds_supported else None
+            ),
         )
 
     def request_body(self, request: CompletionRequest) -> dict[str, object]:
@@ -647,6 +706,13 @@ class FakeProvider:
             )
         body: dict[str, object] = {}
         for name in checks:
+            if name not in results:
+                raise ProposerError(
+                    f"the requested check {name!r} is not one of the frozen four "
+                    f"{sorted(results)}; a spec that names an unknown check is refused rather than "
+                    "answered with a guess",
+                    ProposerRefusal.CRITIC_CHECK_UNKNOWN,
+                )
             passed, reason = results[name]
             body[name] = {"passed": passed, "reason": reason}
         return json.dumps({"checks": body}, sort_keys=True)
