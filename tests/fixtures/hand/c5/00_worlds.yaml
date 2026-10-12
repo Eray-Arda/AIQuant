@@ -127,6 +127,34 @@ reason_codes:
 closed_reason_rule: 'every reason string used anywhere in this directory is one of these values or one of
   the PB2 exclusion reasons above; the oracle asserts membership (the c1 convention)'
 
+accounting_world_replay:
+  note: '[G p.24] "Accounting world: Hand-specified prices, positions, fees, funding and actions" --
+    failure it should expose: "Sign, units, time alignment and cash errors". The C5 fixture does NOT
+    re-derive those values: it replays the c3 world contract end to end and asserts that the four failure
+    classes are the ones c3 already catches, so the accounting world stays ONE source of truth (the task
+    rule: reference the c3 fixtures, never duplicate their values).'
+  replay_chain:
+    values:
+    - {step: 1, c3_artifact: tests/fixtures/hand/c3/00_inputs.yaml, shows: 'the world, the compiled program and the frozen portfolio specification the replay runs'}
+    - {step: 2, c3_artifact: tests/fixtures/hand/c3/01_stages.yaml, shows: 'bars -> feature -> score -> portfolio -> execution -> costs/rounding -> funding, stage by stage with hand arithmetic'}
+    - {step: 3, c3_artifact: tests/fixtures/hand/c3/02_end_to_end.yaml, shows: 'the 5-day trial with EVERY event (holdings, cash, traded notional, equity) and the [G p.20] packet'}
+    - {step: 4, c3_artifact: tests/fixtures/hand/c3/funding.csv, shows: 'fees/funding cash flows with the D98 settlement mark'}
+    - {step: 5, c3_artifact: tests/fixtures/hand/c3/06_engine_agreement.yaml, shows: 'the same daily series from a second engine (residual 0) -- the cross-check the accounting world exists to provide'}
+    - {step: 6, c3_artifact: tests/fixtures/hand/c3/universe_member.csv, shows: 'the PB2 eligibility ledger the replay consumes unchanged'}
+  failure_classes:
+    values:
+    - {failure_class: sign, caught_by: 'c3 01_stages.yaml execution/costs stages (a sign-flipped fee or P&L leg breaks the ledger identity)', c3_ref: 'c3 SCHEMA R7', g_ref: 'G p.17'}
+    - {failure_class: units, caught_by: 'c3 01_stages.yaml sizing/rounding stages (lot step, tick, min notional, bp-per-notional)', c3_ref: 'c3 SCHEMA R5/R11', g_ref: 'G p.17,18'}
+    - {failure_class: time_alignment, caught_by: 'c3 04_no_lookahead.yaml (the 01:00 fill, the availability boundary, prefix equality)', c3_ref: 'c3 SCHEMA R1/R8', g_ref: 'G p.17,27'}
+    - {failure_class: cash, caught_by: 'c3 02_end_to_end.yaml cash column and the equity identity at every event', c3_ref: 'c3 SCHEMA R7/R13', g_ref: 'G p.19'}
+  seed: 'null with reason deterministic_replay_no_rng (the c3 world is deterministic and carries no RNG)'
+  derivations:
+    replay_chain: 'the six c3 artefacts in the order the replay consumes them; each is referenced by path, none of its values is copied here'
+    failure_classes: 'the four classes [G p.24] names, each mapped to the c3 fixture that already catches it, so a C5 acceptance test can assert the mapping without re-deriving the arithmetic'
+    seed: 'a replay carries no draw; recording 0 would conflate "no RNG" with "seed zero", so the field is null with its reason (missing is never zero)'
+  acceptance: 'the C5 accounting-world test runs the c3 fixture directory unchanged (make oracles) and asserts the four failure classes above are covered by c3''s own named tests; it MUST NOT introduce a second copy of c3''s numbers. verify_oracle.py asserts the six referenced files exist and are the c3 artefacts'
+
+
 world_index:
   values:
     W-ACC: {guide_name: accounting_world, role: structural_suite, error_estimate: false, base_tape: c3, seed: null, seed_null_reason: deterministic_replay_no_rng}

@@ -642,6 +642,23 @@ for i, k in enumerate(NAMES):
     p8 = [r for r in dp if r["instrument_id"] == IID[k] and r["day"] == "8"][0]
     eq(Decimal(p8["close"]), Decimal(100), "ze_bars_daily: %s day-8 close 100 (the round trip)" % k)
 
+# ---------------------------------------------------------------- 12b. the accounting-world replay links
+AW = W["accounting_world_replay"]
+c3dir = os.path.join(HERE, "..", "c3")
+for step in AW["replay_chain"]["values"]:
+    path = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", step["c3_artifact"]))
+    ok(os.path.exists(path), "00_worlds: accounting replay target exists", step["c3_artifact"])
+eq(len(AW["replay_chain"]["values"]), 6, "00_worlds: six c3 artefacts in the replay chain")
+eq([r["failure_class"] for r in AW["failure_classes"]["values"]],
+   ["sign", "units", "time_alignment", "cash"], "00_worlds: the four [G p.24] accounting failure classes")
+eq(W["world_index"]["values"]["W-ACC"]["seed"], None, "00_worlds: the accounting world has no seed")
+eq(W["world_index"]["values"]["W-ACC"]["seed_null_reason"], "deterministic_replay_no_rng",
+   "00_worlds: the accounting world's seed-null reason")
+ok("MUST NOT introduce a second copy" in AW["acceptance"],
+   "00_worlds: the accounting replay forbids duplicating c3's values")
+c3road = os.path.join(HERE, "..", "c3", "00_inputs.yaml")
+ok(os.path.exists(c3road), "00_worlds: the c3 world the replay points at exists")
+
 # ---------------------------------------------------------------- 13. worlds index and roles
 set_section("00_worlds")
 WI = W["world_index"]["values"]

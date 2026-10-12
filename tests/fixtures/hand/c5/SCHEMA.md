@@ -150,13 +150,13 @@ production code.
 `verify_oracle.py` exits non-zero on any disagreement. Nine deliberate one-line mutations were applied to
 a **throwaway copy** of this directory (kept outside the repository, the c2/c3 precedent), each with the
 copy's `MANIFEST.sha256` regenerated so the manifest guard is not what trips; every one was detected
-(exit 1) and the unmutated copy agreed (`exit=0`, `625 checks, ALL AGREE`) in the same run. The mutation
+(exit 1) and the unmutated copy agreed (`exit=0`, `637 checks, ALL AGREE`) in the same run. The mutation
 driver is a throwaway script kept outside the repository; the mutations are recorded here so a reviewer
 can re-apply them.
 
 | probe | mutation | result |
 |---|---|---|
-| baseline | none | `exit=0  625 checks, 0 failures  RESULT: ALL AGREE` |
+| baseline | none | `exit=0  637 checks, 0 failures  RESULT: ALL AGREE` |
 | `ze_tape_cell` | `01_zero_edge.yaml` AAA day-1 tape cell `-3` → `-4` | `exit=1  1 failure` |
 | `xsec_mean_path` | `01_zero_edge.yaml` `cross_sectional_means` day-1 `-9/4` → `-2` | `exit=1  1 failure` |
 | `g3_band` | `01_zero_edge.yaml` `G3_band` upper `2/5` → `1/5` (the world then fails its own gate) | `exit=1  7 failures` |
