@@ -28,7 +28,8 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping
-from decimal import Decimal
+from dataclasses import replace
+from decimal import Decimal, DivisionByZero, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -65,11 +66,14 @@ from aiquant.search.eval import (
     fixture_twenty_sig,
     frozen_portfolio_specification,
     load_world_tables,
+    materialize_packet,
     run_account,
     score_key_request,
     store_series,
+    summarise,
     walk_ledger,
 )
+from aiquant.search.eval.packet import ZERO_VARIANCE_SAMPLE_REASON
 from aiquant.search.eval.world import FundingRow
 
 REPO = Path(__file__).resolve().parents[2]
@@ -741,6 +745,136 @@ def test_c3_02_metric_conventions_beside_the_metric(outcome: Any) -> None:
     assert packet.autocorrelation_lag1 != 0
     assert packet.null_fields()
     assert outcome.result.summary.days == len(DAYS)
+
+
+def _flat_book_run(world: Any, days: tuple[str, ...]) -> Any:
+    """A book the frozen leg rule leaves empty: no orders, no trades, a zero daily net return.
+
+    This is the C5 W-ZE situation (`specs/c5_design.md` section 14 reading 10): three eligible names
+    make ``floor(N/5)`` yield no leg, so every daily net return is exactly 0 and the daily sample
+    has zero variance. The legs are hand-built with no target at all — the account walk reads the
+    targets, and the pipeline's own flat-book legs (``available=False``, reason
+    ``leg_rule_yields_zero_names_per_leg``) carry none either.
+    """
+    return run_account(
+        world,
+        legs_by_decision=tuple(_hand_legs(f"{day}T00:00:00.000Z", {}) for day in days),
+        return_days=days,
+        starting_equity=Fraction(100_000),
+        cost_model=declared_cost_model(),
+        min_notional=world.terms(IDS[0]).min_notional,
+    )
+
+
+def _packet_or_fail(run: Any) -> Any:
+    """Materialize the packet, failing loudly if a raw decimal error escapes the builder.
+
+    `[G p.7]`: a statistic that cannot exist is null with a reason, never an uncaught exception
+    (``specs/c3_design.md`` section 10: "no statistic is computed on an undefined denominator").
+    This is the defect C5 observed on a flat book, so it is guarded rather than assumed.
+    """
+    try:
+        return materialize_packet(run)
+    except (DivisionByZero, InvalidOperation) as exc:  # pragma: no cover - the defect guarded here
+        pytest.fail(
+            f"the packet builder let {type(exc).__name__} escape on a zero-variance sample; the "
+            "statistic must be null with its reason, never an uncaught decimal error"
+        )
+
+
+@pytest.mark.parametrize("count", [2, 3, 5])
+def test_c3_02_a_zero_variance_sample_is_typed_never_a_decimal_error(
+    world: Any, count: int
+) -> None:
+    """A flat book's packet: the Sharpe and the autocorrelation are null with their reason.
+
+    Reproduces the C5 observation (a book the leg rule leaves empty returns 0 every day, so the
+    annualized Sharpe divides by an exactly zero dispersion). The mean and the sample standard
+    deviation stay published — ``0`` is a **measured** value there, not a missing one — and the two
+    statistics that cannot exist are ``None`` with :data:`ZERO_VARIANCE_SAMPLE_REASON`.
+    """
+    run = _flat_book_run(world, DAYS[:count])
+    assert run.net_returns == (Fraction(0),) * count
+    summary = summarise(run)
+    assert summary.days == count
+    assert summary.daily_mean == 0
+    assert summary.daily_sd_decimal == "0"
+    assert summary.sharpe_decimal is None
+    assert summary.autocorrelation_lag1_decimal is None
+    packet = _packet_or_fail(run)
+    assert packet.daily_mean_decimal == "0"
+    assert Decimal(packet.annualized_mean_x365) == 0
+    assert packet.daily_sd_decimal == "0"
+    assert packet.sharpe is None
+    assert packet.sharpe_reason == ZERO_VARIANCE_SAMPLE_REASON
+    assert packet.sharpe_uncertainty is None
+    assert packet.sharpe_uncertainty_reason == ZERO_VARIANCE_SAMPLE_REASON
+    assert packet.autocorrelation_lag1 is None
+    assert packet.autocorrelation_lag1_reason == ZERO_VARIANCE_SAMPLE_REASON
+    reported = {field: reason for field, _value, reason in packet.null_fields()}
+    assert reported["sharpe"] == ZERO_VARIANCE_SAMPLE_REASON
+    assert reported["autocorrelation_lag1"] == ZERO_VARIANCE_SAMPLE_REASON
+
+
+@pytest.mark.parametrize(
+    "constant",
+    [Fraction(0), Fraction(1, 100), Fraction(-3, 50), Fraction(10**6), Fraction(-1, 10**9)],
+)
+def test_c3_02_every_constant_series_is_typed_and_nothing_escapes(
+    world: Any, constant: Fraction
+) -> None:
+    """The whole constant-series family: a NONZERO constant divides by zero as well (``x/0``).
+
+    ``0/0`` raises ``InvalidOperation`` and ``x/0`` raises ``DivisionByZero``; both are uncaught
+    decimal errors and both must be the same typed undefined form. The packet reads the series' own
+    moments, so the sample is replaced by a constant one while the day records stay the world's:
+    only the two statistics are asserted.
+    """
+    run = replace(_flat_book_run(world, DAYS[:3]), net_returns=(constant,) * 3)
+    summary = summarise(run)
+    assert summary.daily_mean == constant
+    assert summary.daily_sd_decimal == "0"
+    assert summary.sharpe_decimal is None
+    assert summary.autocorrelation_lag1_decimal is None
+    packet = _packet_or_fail(run)
+    assert packet.sharpe is None
+    assert packet.sharpe_reason == ZERO_VARIANCE_SAMPLE_REASON
+    assert packet.autocorrelation_lag1 is None
+    assert packet.autocorrelation_lag1_reason == ZERO_VARIANCE_SAMPLE_REASON
+
+
+@pytest.mark.parametrize("returns", [(), (Fraction(0),)])
+def test_c3_02_an_empty_or_single_day_sample_refuses_typed(
+    world: Any, returns: tuple[Fraction, ...]
+) -> None:
+    """Fewer than two observations is a typed refusal too — never a raw decimal error."""
+    run = replace(_flat_book_run(world, DAYS[:3]), net_returns=returns)
+    with pytest.raises(EvaluationInputError):
+        summarise(run)
+    with pytest.raises(EvaluationInputError):
+        _packet_or_fail(run)
+
+
+def test_c3_02_a_traded_book_keeps_its_statistics_and_gains_no_null_row(outcome: Any) -> None:
+    """The non-zero-variance path is untouched: the fixture's values, and no new null rows.
+
+    The fixture lists the packet's three undefined fields; a world with a defined Sharpe must report
+    exactly those, so a future zero-variance row cannot appear on an ordinary run unnoticed.
+    """
+    packet = outcome.result.packet
+    assert packet is not None
+    sharpe = values_of(load_yaml("02_end_to_end.yaml")["packet"]["sharpe"])
+    assert packet.sharpe == sharpe["value_25sig"]
+    assert packet.sharpe_reason is None
+    assert packet.autocorrelation_lag1_decimal == sharpe["autocorrelation_lag1"]["decimal_25sig"]
+    assert isinstance(packet.autocorrelation_lag1, Fraction)
+    assert packet.autocorrelation_lag1_reason is None
+    assert outcome.result.summary.sharpe_decimal == sharpe["value_25sig"]
+    assert outcome.result.summary.autocorrelation_lag1_decimal is not None
+    rows = load_yaml("02_end_to_end.yaml")["null_fields_of_the_packet"]["rows"]
+    assert {field for field, _value, _reason in packet.null_fields()} == {
+        row["field"] for row in rows
+    }
 
 
 # ----------------------------------------------------------------------------------- 5. the IC
