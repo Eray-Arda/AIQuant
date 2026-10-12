@@ -38,7 +38,7 @@ W_FN_funding_null:
     tape_days: 'the W-ZE tape has 8 innovation days (00_worlds.yaml calendar.zero_mean_window)'
     settlements_total: '3 settlements/day * 8 days = 24 settlement instants'
     instruments: 'AAA, BBB, CCC, DDD (00_worlds.yaml instruments.ze_rows)'
-    funding_rows: '4 instruments * 24 settlements = 96 rows of the funding table (fixture states the size; the CSV here carries the asserted window, days 7-8, per the c5 trim rule)'
+    funding_rows: '4 instruments * 24 settlements = 96 rows of the world''s funding table (fixture states the size; the CSV here carries a DECLARED WINDOW of it -- 00_worlds.yaml published_windows: the 3 settlement instants of tape days 6 and 7 = 2 days x 3 x 4 = 24 rows)'
     funding_cash_flow_p1_long: 'cash flow = -q*M*f = -q*M*0 = 0 for ANY position: no settlement moves cash'
     funding_cash_flow_p1_short: 'a short position receives +q*M*f = +q*M*0 = 0: symmetric, so no side is favoured'
     predictable_component_milli: 'the funding-rate series is identically 0, so its best linear predictor (a constant) is 0 and the residual is 0: zero predictable funding in the fixture realization'
@@ -71,7 +71,7 @@ W_FN_funding_null:
       d86_alternative_first_settlement_AAA: {decimal: '98.8597544263', decimal_is_exact: false, decimal_significant_digits: 12}
     derivations:
       mark_at_the_three_settlements_of_a_day: 'the intraday path is flat at the previous close, so the mark bar opening at any instant inside day X carries the close of day X-1 (D98: the OPEN of the mark bar at the settlement instant)'
-      first_settlement_date: 'the funding table here covers the two holdout-adjacent days 2026-06-07 and 2026-06-08 (the asserted window; the full world has 3 settlements x 8 days x 4 instruments = 96 rows)'
+      first_settlement_date: 'the funding table here covers the settlement instants of tape days 6 and 7 (2026-06-07, 2026-06-08): the DECLARED WINDOW of 00_worlds.yaml published_windows.ze_funding.csv = 2 days x 3 settlements x 4 instruments = 24 of the world''s 96 rows; its settlement days are days 1..8, of which the fixture publishes the last two whose D98 marks are discovery-region closes (days 5 and 6)'
       first_settlement_mark_AAA: 'AAA''s close on 2026-06-06 (tape day 5) = 98.6097544263 (12 significant digits of 100*exp((-3-1-3-4-3)/1000)); the same-day close (99.0049833749, day 6) is NOT usable at 00:00 on 2026-06-07 -- using it would be a look-ahead'
       d86_alternative_offset: 'the labelled D86 alternative mark = the settlement mark + 1/4 (c3''s declared mark/trade dislocation), published beside the used mark and NOT used by any value here'
       d86_alternative_first_settlement_AAA: '98.6097544263 + 0.25 = 98.8597544263'

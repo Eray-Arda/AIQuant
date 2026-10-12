@@ -385,19 +385,39 @@ g1, g2, g3, g4, ars, covs = gate_values(R)
 ok(g1 and g2 and g3 and g4, "01_zero_edge: W-ZE passes all four gates")
 eq(ZE["coherence_gates"]["world_verdict"]["values"]["gates_passed"], "4", "01_zero_edge: gates_passed 4")
 
+
+def published_gates(block, label):
+    """The four published gate cells must equal the four computed booleans, and gates_passed must equal
+    the number of `pass` cells (the count is derived from the rows, never published beside them)."""
+    got = [block["G1"], block["G2"], block["G3"], block["G4"]]
+    want = ["pass" if b else "fail" for b in block["_computed"]]
+    eq(got, want, "%s: the four published gate cells" % label)
+    eq(block["gates_passed"], str(got.count("pass")), "%s: gates_passed = the pass rows" % label)
+    eq(block["gates_passed"], str(sum(1 for b in block["_computed"] if b)), "%s: gates_passed = the gates" % label)
+    return got.count("pass")
+
+
+WV = ZE["coherence_gates"]["world_verdict"]["values"]
+WV["_computed"] = (g1, g2, g3, g4)
+eq(published_gates(WV, "01_zero_edge: W-ZE verdict"), 4, "01_zero_edge: W-ZE passes 4 of 4")
+
 WA = ZE["zero_factor_witness"]["values"]
 Wa = [list(w[i]) for i in range(4)]
 for i, k in enumerate(NAMES):
     eq([str(frac(x)) for x in Wa[i]], [str(frac(x)) for x in WA["tape_%s" % k]], "01_zero_edge: W_a tape %s" % k)
 g1a, g2a, g3a, g4a, arsa, _ = gate_values(Wa)
 ok(g1a and not g2a and not g3a and not g4a, "01_zero_edge: W_a detected by G2, G3, G4")
-eq(WA["gates_passed"], "1", "01_zero_edge: W_a gates_passed")
+WA["_computed"] = (g1a, g2a, g3a, g4a)
+eq(published_gates(WA, "01_zero_edge: W_a witness"), 1, "01_zero_edge: W_a gates_passed 1")
 eq([str(x) for x in arsa], [str(frac(x)) for x in WA["ar1_squared"]], "01_zero_edge: W_a ar1")
 
 WB = ZE["independent_shuffle_witness"]["values"]
 Wb = [[frac(x) for x in WB["tape_%s" % k]] for k in NAMES]
 g1b, g2b, g3b, g4b, arsb, covsb = gate_values(Wb)
 ok(g1b and g2b and not g3b, "01_zero_edge: W_b passes G1, G2 and FAILS G3")
+ok(g1b and g2b and not g3b and g4b, "01_zero_edge: W_b passes G1, G2, G4 and is caught ONLY by G3")
+WB["_computed"] = (g1b, g2b, g3b, g4b)
+eq(published_gates(WB, "01_zero_edge: W_b witness"), 3, "01_zero_edge: W_b gates_passed 3 (the rows count 3)")
 eq([str(x) for x in arsb], [str(frac(x)) for x in WB["ar1_squared"]], "01_zero_edge: W_b ar1")
 for d in range(8):
     eq(sum(Wb[i][d] for i in range(4)), sum(R[i][d] for i in range(4)),
@@ -549,6 +569,24 @@ ok(ts(T2["decision_d05"]) < pub, "04_traps: d05 precedes the delayed publication
 ok(ts(T2["decision_d06"]) > pub, "04_traps: d06 follows the delayed publication")
 eq(T2["first_decision_seeing_the_delayed_forecast"], T2["decision_d06"], "04_traps: first seeing decision")
 eq(T2["exclusion_reason"], "mark_or_funding_coverage_missing", "04_traps: PB2 reason code")
+# the after-delay flags: eligibility = the publication is strictly before the decision instant
+for key, dec in (("eligible_d04_after_delay", "decision_d04"), ("eligible_d05_after_delay", "decision_d05"),
+                 ("eligible_d06_after_delay", "decision_d06")):
+    eq(T2[key], "true" if ts(T2[dec]) > pub else "false", "04_traps: %s = publication strictly before the decision" % key)
+# the changed / earlier sets, derived from the declared decision universe and the before/after flags
+DEC = [T2["decision_d03"], T2["decision_d04"], T2["decision_d05"], T2["decision_d06"]]
+eq(DEC, sorted(DEC), "04_traps: the declared decision universe is ascending")
+flags = [("decision_d04", "eligible_d04"), ("decision_d05", "eligible_d05"), ("decision_d06", "eligible_d06")]
+changed = [T2[d] for d, f in flags if T2[f + "_before_delay"] != T2[f + "_after_delay"]]
+eq("[" + ", ".join(changed) + "]", T2["changed_decisions"],
+   "04_traps: the changed set = the decisions whose flag flips")
+eq(T2["coverage_demand_starts_at"], T2["decision_d04"], "04_traps: the coverage demand starts at d04")
+eq(changed[0], T2["coverage_demand_starts_at"], "04_traps: the first change is at the coverage boundary")
+ok(T2["decision_d03"] < T2["coverage_demand_starts_at"], "04_traps: d03 precedes the coverage demand")
+eq("[" + ", ".join([d for d in DEC if d < changed[0]]) + "]", T2["earlier_decisions_unchanged"],
+   "04_traps: earlier_decisions_unchanged = the decisions strictly before the first change")
+ok(T2["decision_d04"] not in T2["earlier_decisions_unchanged"],
+   "04_traps: the changed decision d04 is NOT in the unchanged set")
 T3 = TR["T3_reject_traps"]["rows"]["values"]
 codes = {r["trap"].split("_")[0]: r["code"] for r in T3}
 eq(codes["T3a"], "NEGATIVE_SHIFT", "04_traps: T3a code")
@@ -557,6 +595,30 @@ eq(codes["T3c"], "SCALER_NOT_FOLD_SCOPED", "04_traps: T3c code")
 eq(codes["T3d"], "SEALED_READ_REFUSED_SEARCH_QUERY", "04_traps: T3d code")
 ok("NO CODE EXISTS" in [r for r in T3 if r["trap"].startswith("T3c")][0]["code_source"],
    "04_traps: the scaler code gap is declared, not invented")
+# the refusal STAGE: the compiler traps carry the stage c2's own design fixes for their codes (specs/c2_design.md
+# section 7: "the parse/structural surfaces precede everything"; the c2 envelope is refused_at in
+# {parse, type_check, limit_check}), and the C1 trap reports its runtime stage.
+stages = {r["trap"]: r["stage"] for r in T3}
+eq(stages["T3a_negative_shift"], "parse", "04_traps: T3a is refused at parse (c2 design section 7)")
+eq(stages["T3b_centered_window"], "parse", "04_traps: T3b is refused at parse (c2 design section 7)")
+eq(stages["T3c_full_sample_scaler"], "limit_check", "04_traps: T3c is a compile-time limit obligation")
+eq(stages["T3d_holdout_path_read"], "runtime_read", "04_traps: T3d is the C1 seal's runtime refusal")
+c2design = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", "specs", "c2_design.md"))
+c2_stage_rows = {}
+if os.path.exists(c2design):
+    for line in open(c2design, encoding="utf-8"):
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) >= 3 and cells[0] in ("parse", "limit_check", "type_check"):
+            c2_stage_rows[cells[0]] = cells[-1]
+else:
+    ok(False, "04_traps: specs/c2_design.md exists (the stage table the trap cites)")
+eq(sorted(c2_stage_rows), ["limit_check", "parse", "type_check"], "04_traps: the c2 stage table is readable")
+for trap in ("T3a_negative_shift", "T3b_centered_window"):
+    code = codes[trap.split("_")[0]]
+    ok(code in c2_stage_rows.get("parse", ""),
+       "04_traps: %s's code sits in the parse row of specs/c2_design.md section 7" % trap)
+ok(codes["T3c"] not in " ".join(c2_stage_rows.values()),
+   "04_traps: the scaler code is absent from c2's table (the declared gap, C5-A4)")
 T4 = TR["T4_execution_delay_sensitivity"]["values"]
 close_dec(T4["d5_signal_price"], Decimal(prices["AAA"][4]), Decimal("1e-22"), "04_traps: d5 signal price")
 close_dec(T4["d5_primary_fill_price"], Decimal(prices["AAA"][4]) * Decimal("1.001"), Decimal("1e-22"),
@@ -642,7 +704,103 @@ for i, k in enumerate(NAMES):
     p8 = [r for r in dp if r["instrument_id"] == IID[k] and r["day"] == "8"][0]
     eq(Decimal(p8["close"]), Decimal(100), "ze_bars_daily: %s day-8 close 100 (the round trip)" % k)
 
-# ---------------------------------------------------------------- 12b. the accounting-world replay links
+# ---------------------------------------------------------------- 12b. the fit report vs the ledger it cites
+set_section("01_zero_edge (moment_fit_report)")
+FIT = {r["moment"]: r for r in ZE["moment_fit_report"]["rows"]["values"]}
+CALD = {int(k): v for k, v in W["calendar"]["ze_days"]["values"].items()}
+day_of = {CALD[d]: d for d in CALD}
+decisions = sorted({r["decision_time"] for r in UP})
+eq(len(decisions), 4, "the eligibility ledger has four decisions (D5..D8)")
+vecs, elig = [], []
+for dt in decisions:
+    rows = [r for r in UP if r["decision_time"] == dt]
+    el = sorted([r for r in rows if r["eligible"] == "true"], key=lambda r: int(r["lagged_rank"]))
+    vecs.append([int(r["lagged_median_daily_quote_volume"]) for r in el])
+    elig.append({r["instrument_id"] for r in el})
+eq(len(vecs[0]), 3, "the eligible set has 3 names")
+ok(all(v == vecs[0] for v in vecs), "the eligible-set liquidity vector is identical at all four decisions")
+eq(str(vecs[0]), FIT["liquidity_dispersion"]["fitted"],
+   "the fit row publishes the liquidity vector of the ledger it cites (not c3's)")
+for dt in decisions:
+    d = day_of[dt[:10]]
+    for r in [x for x in UP if x["decision_time"] == dt]:
+        eq(r["supporting_information_cutoff"], CALD[d - 1] + "T23:59:59.999Z",
+           "the ledger's cutoff is the previous day's close")
+        vols = sorted(int(x["quote_volume"]) for x in dp
+                      if x["instrument_id"] == r["instrument_id"] and int(x["day"]) < d)
+        n = len(vols)
+        med = vols[n // 2] if n % 2 else (vols[n // 2 - 1] + vols[n // 2]) // 2
+        eq(med, int(r["lagged_median_daily_quote_volume"]),
+           "the lagged median is the median of ze_bars_daily.csv over the lagged window")
+eq([len(s) for s in elig], [3, 3, 3, 3], "the eligible count path is 3 at every decision")
+eq(str([len(s) for s in elig]), FIT["eligible_count_path"]["fitted"], "the fit row publishes the count path")
+entries = sum(len(elig[i + 1] - elig[i]) for i in range(len(elig) - 1))
+exits = sum(len(elig[i] - elig[i + 1]) for i in range(len(elig) - 1))
+eq((entries, exits), (0, 0), "no entries and no exits across the three transitions")
+eq(str(F(entries, len(elig) - 1)), FIT["entry_exit_rate"]["fitted"], "the fit row publishes 0/3 = 0")
+
+# ---------------------------------------------------------------- 12c. the declared published windows
+set_section("published_windows (ze_*.csv)")
+PW = W["published_windows"]["values"]
+HD = W["calendar"]["hourly_days"]["values"]
+eq(HD["bars_per_decision"], "2", "00_worlds: the hourly store carries two bars per decision")
+eq(HD["store_rows"], PW["ze_bars_hourly.csv"]["full_rows"],
+   "00_worlds: the store's row count is the same in the calendar and in published_windows")
+eq(str(4 * 8 * 2), HD["store_rows"], "00_worlds: 4 instruments x 8 decision days x 2 bars = 64 hourly rows")
+eq(str(4 * 3 * 8), PW["ze_funding.csv"]["full_rows"], "00_worlds: 4 x 3 settlements x 8 days = 96 funding rows")
+eq(str(4 * 9), PW["ze_bars_daily.csv"]["full_rows"], "00_worlds: 4 instruments x 9 days = 36 daily rows")
+eq(str(4 * 4), PW["ze_universe_member.csv"]["full_rows"], "00_worlds: 4 decisions x 4 instruments = 16 ledger rows")
+ok("days 4 and 5" in PW["ze_bars_hourly.csv"]["window_rule"], "00_worlds: the hourly window names days 4 and 5")
+ok("days 6 and 7" in PW["ze_funding.csv"]["window_rule"], "00_worlds: the funding window names days 6 and 7")
+# the full funding table, re-derived: 3 settlements of every tape day 1..8, mark = close(previous day)
+fund_full, fund_window = [], []
+for k in NAMES:
+    for day in range(1, 9):
+        mark = dec_of(prices[k][day - 1], 12)
+        alt = mark + Decimal(1) / 4
+        for h in ("00", "08", "16"):
+            cells = [IID[k], "%sT%s:00:00.000Z" % (CALD[day], h), "8", "0", str(mark), str(alt)]
+            fund_full.append(cells)
+            if day in (6, 7):
+                fund_window.append(cells)
+eq(len(fund_full), 96, "the full funding table has 96 rows")
+eq(len(fund_window), 24, "the funding window has 24 rows")
+eq(PW["ze_funding.csv"]["published_rows"], str(len(fund_window)), "00_worlds: declared funding published_rows")
+published = [",".join(r[c] for c in FH) for r in FP]
+eq(published, [",".join(c) for c in fund_window],
+   "ze_funding: every published row equals the decoded window row, cell for cell")
+ok(all(ln in [",".join(c) for c in fund_full] for ln in published),
+   "ze_funding: every published row is a row of the full table")
+# the full hourly store, re-derived: signal at (d-1)T23:00 = close(d-1), fill at dT01:00 = close(d-1)*1001/1000
+hour_full, hour_window = [], []
+for k in NAMES:
+    for day in range(1, 9):
+        sig = dec_of(prices[k][day - 1], 12)
+        fill = dec_of(prices[k][day - 1] * Decimal(1001) / Decimal(1000), 12)
+        pair = [([IID[k], k + "USDT", "%sT23:00:00.000Z" % CALD[day - 1], "%sT23:59:59.999Z" % CALD[day - 1],
+                  str(sig), str(sig), str(sig), str(sig), "1000", "500000", "signal_price_bar"]),
+                ([IID[k], k + "USDT", "%sT01:00:00.000Z" % CALD[day], "%sT01:59:59.999Z" % CALD[day],
+                  str(fill), str(fill), str(fill), str(fill), "1000", "500000", "fill_bar"])]
+        hour_full.extend(pair)
+        if day in (4, 5):
+            hour_window.extend(pair)
+eq(len(hour_full), 64, "the full hourly store has 64 rows")
+eq(len(hour_window), 16, "the hourly window has 16 rows")
+eq(PW["ze_bars_hourly.csv"]["published_rows"], str(len(hour_window)), "00_worlds: declared hourly published_rows")
+pub_hour = [",".join(r[c] for c in HH) for r in HP]
+eq(pub_hour, [",".join(c) for c in hour_window],
+   "ze_bars_hourly: every published row equals the derived store row, cell for cell")
+ok(all(ln in [",".join(c) for c in hour_full] for ln in pub_hour),
+   "ze_bars_hourly: every published row is a row of the full store")
+# the extra decision: the window's first decision is the day-4 decision, which the ledger has no row for
+fill_days = sorted({r["open_time"][:10] for r in HP if r["kind"] == "fill_bar"})
+eq(str(fill_days), "['2026-06-05', '2026-06-06']", "the hourly window carries the day-4 and day-5 decisions")
+eq(decisions[0], "2026-06-06T00:00:00.000Z", "the ledger's grid starts at D5 = the window's second decision")
+ok("2026-06-05T00:00:00.000Z" not in decisions,
+   "the ledger has NO row for the day-4 decision the hourly window carries (a store is not a decision list)")
+
+# ---------------------------------------------------------------- 12d. the accounting-world replay links
+set_section("00_worlds (accounting replay)")
 AW = W["accounting_world_replay"]
 c3dir = os.path.join(HERE, "..", "c3")
 for step in AW["replay_chain"]["values"]:

@@ -66,33 +66,45 @@ T2_delayed_funding_forecast:
     the fixture delays its publication to 2026-07-05T12:00:00.000Z (a one-day delay). The PB2 gate needs
     mark/funding coverage over the decision and holding window (specs/crypto_spec.yaml
     eligibility.mark_and_funding_coverage_condition), so the affected instrument is ineligible with
-    reason mark_or_funding_coverage_missing until the forecast exists.'
+    reason mark_or_funding_coverage_missing until the forecast exists. The coverage DEMAND starts at d04
+    (the first decision of the decision-and-holding window the forecast serves); the decision before it,
+    d03, is outside that demand, which is what makes d03 the "earlier rows unchanged" witness.'
   values:
     forecast_expected_publication: '2026-07-04T12:00:00.000Z'
     forecast_actual_publication: '2026-07-05T12:00:00.000Z'
+    coverage_demand_starts_at: '2026-07-04T00:00:00.000Z'
+    decision_d03: '2026-07-03T00:00:00.000Z'
     decision_d04: '2026-07-04T00:00:00.000Z'
     decision_d05: '2026-07-05T00:00:00.000Z'
     decision_d06: '2026-07-06T00:00:00.000Z'
     eligible_d04_before_delay: 'true'
     eligible_d04_after_delay: 'false'
+    eligible_d05_before_delay: 'true'
     eligible_d05_after_delay: 'false'
+    eligible_d06_before_delay: 'true'
     eligible_d06_after_delay: 'true'
     first_decision_seeing_the_delayed_forecast: '2026-07-06T00:00:00.000Z'
     exclusion_reason: mark_or_funding_coverage_missing
-    earlier_decisions_unchanged: '[2026-07-03T00:00:00.000Z, 2026-07-04T00:00:00.000Z]'
+    changed_decisions: '[2026-07-04T00:00:00.000Z, 2026-07-05T00:00:00.000Z]'
+    earlier_decisions_unchanged: '[2026-07-03T00:00:00.000Z]'
   derivations:
     forecast_expected_publication: 'a fixture input: the instant the coverage forecast was scheduled for'
     forecast_actual_publication: 'a fixture input: 2026-07-04T12:00:00.000Z + 1 day = 2026-07-05T12:00:00.000Z (the delay under test)'
+    coverage_demand_starts_at: 'a fixture input: the coverage demand of the forecast begins at the first decision it serves, 2026-07-04T00:00:00.000Z (the scenario above); decisions strictly before it are outside the coverage condition, so the delay cannot touch their rows'
+    decision_d03: 'the 00:00 UTC decision on 2026-07-03 (one day before d04): the declared decision universe of this trap is d03..d06, and d03 is the decision whose row must stay byte-identical in the two worlds (the trap''s second half, [G p.24] "confirm earlier features/targets remain unchanged")'
     decision_d04: 'the 00:00 UTC decision on 2026-07-04 (the W-PE calendar; the trap is calendar-agnostic)'
     decision_d05: 'the 00:00 UTC decision on 2026-07-05'
     decision_d06: 'the 00:00 UTC decision on 2026-07-06'
-    eligible_d04_before_delay: 'without the delay the forecast exists at 2026-07-04T12:00:00.000Z; the gate''s coverage condition is evaluated on the coverage LEDGER as of the decision, and the pre-delay ledger carries the instrument as covered -> eligible'
+    eligible_d04_before_delay: 'the pre-delay coverage LEDGER is a declared input of this trap: in the pre-delay world the instrument''s coverage is on record for the window the forecast serves, so the gate''s coverage condition passes -> eligible'
     eligible_d04_after_delay: 'with the delay, at 2026-07-04T00:00:00.000Z the forecast does not exist yet (its publication is 2026-07-05T12:00:00.000Z > 2026-07-04T00:00:00.000Z), so the coverage condition fails -> ineligible with mark_or_funding_coverage_missing'
+    eligible_d05_before_delay: 'the same declared pre-delay ledger at the 2026-07-05T00:00:00.000Z decision: the forecast is published at 2026-07-04T12:00:00.000Z, strictly before the decision, and the ledger carries the instrument as covered -> eligible. This cell is what makes the CHANGED set derivable: a changed set cannot be read off the after-delay flags alone'
     eligible_d05_after_delay: 'the decision at 2026-07-05T00:00:00.000Z is STILL before the delayed publication (2026-07-05T12:00:00.000Z > 2026-07-05T00:00:00.000Z) -> ineligible. This is the "not before" half of the trap: eligibility must NOT move one decision early'
+    eligible_d06_before_delay: 'without the delay the forecast exists well before the 2026-07-06T00:00:00.000Z decision -> eligible (so d06 does NOT change; it is the first decision that sees the DELAYED forecast, published as its own cell below)'
     eligible_d06_after_delay: 'the decision at 2026-07-06T00:00:00.000Z is the first instant strictly after the delayed publication (2026-07-05T12:00:00.000Z < 2026-07-06T00:00:00.000Z) -> the forecast exists -> eligible'
     first_decision_seeing_the_delayed_forecast: 'the smallest decision instant strictly greater than 2026-07-05T12:00:00.000Z is 2026-07-06T00:00:00.000Z (2026-07-05T00:00:00.000Z is smaller)'
     exclusion_reason: 'specs/crypto_spec.yaml eligibility.coverage_missing_reason = mark_or_funding_coverage_missing; the gate''s own reason code, referenced not invented'
-    earlier_decisions_unchanged: 'decisions before 2026-07-04T00:00:00.000Z are unaffected by a publication on 2026-07-05: their eligibility rows are byte-identical before and after the delay -- the trap''s second half'
+    changed_decisions: 'the decisions of the declared universe {d03, d04, d05, d06} whose eligibility FLIPS before -> after (before/after flags are declared for d04, d05 and d06): d04 true -> false and d05 true -> false = exactly {2026-07-04T00:00:00.000Z, 2026-07-05T00:00:00.000Z}. d06 is true -> true and is NOT in the set (it is the first decision that sees the delayed forecast); d03 is outside the coverage demand (coverage_demand_starts_at), so the condition is not evaluated on it in either world and its row is unchanged'
+    earlier_decisions_unchanged: 'the boundary: the first changed decision is 2026-07-04T00:00:00.000Z, so the EARLIER decisions are exactly those strictly before it = {2026-07-03T00:00:00.000Z} -- d04 itself is in changed_decisions (eligible true -> false), so its row is NOT byte-identical before and after the delay and it cannot appear here'
   c3_gate_arithmetic_reference: 'the eligibility row shape and the lagged-rank/lagged-median columns are c3''s universe_member.csv contract (tests/fixtures/hand/c3/universe_member.csv); the trap changes only the eligible flag and the exclusion_reasons cell of the affected decisions'
 
 T3_reject_traps:
@@ -103,13 +115,13 @@ T3_reject_traps:
     c1 closed lists.'
   rows:
     values:
-    - {trap: T3a_negative_shift, attempt: 'score: lag(ret_1d, -1)', mechanism: 'the C2 compiler refuses a shift that reads t+1', stage: type_check, code: NEGATIVE_SHIFT, code_source: 'c2/SCHEMA.md section 5; c2/03_rejections.yaml R02', gate_owner: C1}
-    - {trap: T3b_centered_window, attempt: 'score: trailing_mean(close, days=3, center=true)', mechanism: 'the C2 compiler refuses a window centred on the decision instant', stage: type_check, code: CENTERED_ROLLING_WINDOW, code_source: 'c2/SCHEMA.md section 5; c2/03_rejections.yaml R03', gate_owner: C1}
+    - {trap: T3a_negative_shift, attempt: 'score: lag(ret_1d, -1)', mechanism: 'the C2 compiler refuses a shift that reads t+1', stage: parse, code: NEGATIVE_SHIFT, code_source: 'c2/SCHEMA.md section 5; c2/03_rejections.yaml R02; the stage is the parse row of specs/c2_design.md section 7 (the structural reject surfaces precede typing)', gate_owner: C1}
+    - {trap: T3b_centered_window, attempt: 'score: trailing_mean(close, days=3, center=true)', mechanism: 'the C2 compiler refuses a window centred on the decision instant', stage: parse, code: CENTERED_ROLLING_WINDOW, code_source: 'c2/SCHEMA.md section 5; c2/03_rejections.yaml R03; the stage is the parse row of specs/c2_design.md section 7', gate_owner: C1}
     - {trap: T3c_full_sample_scaler, attempt: 'a scaler fitted on the full sample and applied inside a fold', mechanism: 'the C2 compile-time fold obligation ([G p.27] "For a learned scaler, fit only within the permitted training segment and store its parameters as part of that fold"): a scaler node must carry a fold id and a training-segment interval; a full-sample fit has no such segment', stage: limit_check, code: SCALER_NOT_FOLD_SCOPED, code_source: 'NO CODE EXISTS in the c2 closed list -- the fixture-local proposed code (SCHEMA 7 C5-A4); c2/04_future_dependence.yaml case_D states the obligation without a code', gate_owner: C1}
     - {trap: T3d_holdout_path_read, attempt: 'a search-context read of the sealed holdout path', mechanism: 'the C1 seal: a region-named read fails closed; the receipt is written before any read is returned', stage: runtime_read, code: SEALED_READ_REFUSED_SEARCH_QUERY, code_source: 'c1/SCHEMA.md section 4; c1/03_receipt_and_seal.yaml negative_access_paths', gate_owner: C1}
     derivations:
-      T3a_negative_shift: 'a lag of -1 reads the value at t+1, which is not observable at the decision instant; refused at type check with the c2 code, NOT re-derived here'
-      T3b_centered_window: 'a window at t uses t and t+1, which the decision instant cannot see; refused at type check with the c2 code'
+      T3a_negative_shift: 'a lag of -1 reads the value at t+1, which is not observable at the decision instant; refused at PARSE with the c2 code, NOT re-derived here: specs/c2_design.md section 7 lists NEGATIVE_SHIFT in the parse row ("the parse/structural surfaces precede everything"), and c2/SCHEMA.md section 5 fixes the refusal envelope refused_at in {parse, type_check, limit_check}'
+      T3b_centered_window: 'a window at t uses t and t+1, which the decision instant cannot see; refused at PARSE with the c2 code: CENTERED_ROLLING_WINDOW is in the same parse row of specs/c2_design.md section 7 (limit checks precede typing, and the parse surfaces precede both)'
       T3c_full_sample_scaler: 'the obligation is stated in [G p.27] and carried by c2/04_future_dependence.yaml case_D; the c2 fixture deliberately arrays no refusal row for it, so no code exists in the closed list. This fixture does NOT invent one silently: it proposes SCALER_NOT_FOLD_SCOPED and flags the gap (SCHEMA 7 C5-A4) for a C2 schema bump or an explicit exemption'
       T3d_holdout_path_read: 'the C1 seal owns this trap; the row references the c1 code rather than duplicating the seal''s arithmetic (the task rule: reference the codes, do not re-derive them). ALL FOUR rows are the C1 gate acceptance (plan section 6 C5)'
   four_reject_traps_are_gate_c1: 'plan section 6 C5: the four "reject" traps plus T1 and T2 are the C1 gate acceptance, i.e. Gate C''s C1 row "forbidden operators and sealed-path access fail safely" [G p.34]'

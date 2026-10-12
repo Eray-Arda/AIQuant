@@ -56,7 +56,25 @@ calendar:
   fill_instant: 'the open of the first hourly bar that OPENS one hour after the decision instant
     (PD20/D83): a 00:00 decision fills at the same day 01:00 open, never at the signal price'
   settlement_instants: '00:00, 08:00 and 16:00 UTC (funding_interval_hours 8), the c3 schedule'
-  decisions_ze: 'D5..D8 = 00:00 UTC on days 5..8 (four decisions over the 4x8 tape)'
+  decisions_ze: 'D5..D8 = 00:00 UTC on days 5..8 (four decisions over the 4x8 tape) -- the eligibility
+    ledger''s decision grid; a STORE is not a decision list, so the world''s stores carry more instants
+    than this grid has decisions (hourly_days below, published_windows)'
+  hourly_days:
+    values: {day_set: 'days 1..8 (the tape''s 8 innovation days)', bars_per_decision: '2', store_rows: '64'}
+    derivations:
+      day_set: 'the day set of the world''s hourly store (the world record''s hourly_days): every day of
+        the tape is a decision day for the store, so its bars exist for all 8 innovation days, not just
+        the ledger''s D5..D8. The day-0 decision cannot exist: its signal-price bar would be the 23:00
+        bar of a day -1 that the calendar does not carry'
+      bars_per_decision: 'PD20/D83 consumes two bars per decision: the SIGNAL-PRICE bar (the 23:00 bar of
+        day d-1, carrying close(d-1)) and the FILL bar (the 01:00 bar of day d, carrying close(d-1) x
+        1001/1000 -- the +10 bp tape gap c3/SCHEMA.md section 4 declares), published with kind
+        signal_price_bar / fill_bar'
+      store_rows: '4 instruments x 8 decision days x 2 bars = 64 rows: the world''s full hourly table, of
+        which ze_bars_hourly.csv publishes a declared window (published_windows). The store therefore
+        carries the decision 2026-06-05T00:00 (day 4), for which the eligibility ledger has NO row: the
+        ledger''s grid is D5..D8, i.e. the window''s second decision 2026-06-06 is the ledger''s FIRST
+        -- declared scope, not a contradiction'
   zero_mean_window: 'the tape window is days 1..8 = 8 completed days, the window over which SUM r = 0
     is enforced (PD45 zero conditional mean, in the fixture realization)'
 
@@ -96,6 +114,90 @@ m2_table_contract:
     carries the cost scenario, never a benchmark series'
   eligibility_rule: 'the PB2 gate decides; a world never re-decides eligibility (PD45); the eligibility
     ledger is an input of the world, exactly as in c3 (SCHEMA.md section 4)'
+
+published_windows:
+  note: 'EVERY CSV in this directory is either the WHOLE table or a DECLARED WINDOW of the world''s table.
+    The window rule is stated here and in SCHEMA.md section 3 so no reader can mistake a window for the
+    tape; the M2 header is fixed verbatim by the c3 contract, so no CSV comment line can carry it.
+    verify_oracle.py re-derives each full table from this directory''s declared construction (the tape,
+    the price path, the D98 settlement mark, the PD20/D83 fill) and asserts (a) every published row equals
+    the corresponding full-table row CELL FOR CELL, (b) the window is the declared slice, (c) the declared
+    full/published sizes. A window is scope, not a contradiction: a store is keyed by its own day set
+    (calendar.hourly_days for the hourly store, the settlement schedule for funding), while the
+    eligibility ledger is keyed by its decision grid (calendar.decisions_ze).'
+  values:
+    ze_bars_daily.csv:
+      table: bars_daily
+      full_rows: '36'
+      window: whole_table
+      window_rule: 'all 4 instruments x all 9 tape days (days 0..8): the whole derived daily table, no trim'
+      published_rows: '36'
+    ze_funding.csv:
+      table: funding_event
+      full_rows: '96'
+      window: declared_window
+      window_rule: 'the 3 settlement instants 00:00/08:00/16:00 of tape days 6 and 7 (2026-06-07,
+        2026-06-08), for all 4 instruments'
+      published_rows: '24'
+    ze_bars_hourly.csv:
+      table: bars_hourly
+      full_rows: '64'
+      window: declared_window
+      window_rule: 'the signal-price bar ((d-1)T23:00) and the fill bar (dT01:00) of the decisions on tape
+        days 4 and 5 (2026-06-05, 2026-06-06), for all 4 instruments'
+      published_rows: '16'
+    ze_universe_member.csv:
+      table: universe_member
+      full_rows: '16'
+      window: whole_ledger_table
+      window_rule: 'the PB2 ledger of the D5..D8 decision grid: 4 decisions (2026-06-06..2026-06-09) x 4
+        instruments'
+      published_rows: '16'
+    ze_holdout_returns.csv:
+      table: sealed_holdout_artefact
+      full_rows: not_a_table
+      window: not_a_table
+      window_rule: 'the sealed synthetic holdout artefact: the exact bytes the receipt hashes
+        (05_holdout_receipt.yaml pins its size and digest); it carries no window'
+      published_rows: not_a_table
+  derivations:
+    ze_bars_daily.csv:
+      full_rows: '4 instruments x 9 days (days 0..8, calendar.ze_days) = 36 rows (the derived daily bars,
+        PD2/PD23)'
+      window: 'the whole table is published: the daily bars are the feature input and every day is needed'
+      published_rows: '4 instruments x 9 days = 36 published rows = full_rows'
+    ze_funding.csv:
+      full_rows: '4 instruments x 3 settlements/day x 8 settlement days = 96 rows (the settlement days are
+        the tape''s own days 1..8, the day set calendar.hourly_days records; settlements_total 24 in
+        03_funding_friction.yaml)'
+      window: 'the window is the last settlement days whose D98 marks are DISCOVERY-region closes: days 6
+        and 7 mark with the closes of days 5 and 6, while settlement day 8 (2026-06-09) would mark with
+        the close of day 7, a holdout day (holds.rows.W-ZE: 2026-06-08..2026-06-09)'
+      published_rows: '4 instruments x 3 settlements x 2 settlement days = 24 published rows = 1/4 of
+        full_rows; every published row reproduces exactly -- 2026-06-07T00:00 mark = close(day 5)
+        98.6097544263 (AAA), 2026-06-08T00:00 mark = close(day 6) 98.4127320055 (AAA)'
+    ze_bars_hourly.csv:
+      full_rows: '4 instruments x 8 decision days (calendar.hourly_days) x 2 bars = 64 rows'
+      window: 'the two decisions the window names are the store''s day-4 and day-5 decisions: the day-4
+        decision (2026-06-05T00:00) has no universe_member row -- the ledger''s grid starts at D5
+        (2026-06-06T00:00), the window''s second decision -- so the window proves the store is not the
+        decision list (calendar.decisions_ze vs calendar.hourly_days)'
+      published_rows: '4 instruments x 2 decision days x 2 bars = 16 published rows = 1/4 of full_rows;
+        every published row reproduces exactly against the store: the day-4 signal bar 2026-06-04T23:00 =
+        close(day 3) 99.3024442933 (AAA), the day-4 fill bar 2026-06-05T01:00 = close(day 3) x 1001/1000
+        = 99.4017467376 (AAA), the day-5 pair from close(day 4) 98.9060278775 / 99.0049339054 (AAA)'
+    ze_universe_member.csv:
+      full_rows: '4 decisions x 4 instruments = 16 rows (the whole ledger table: the gate is asked at every
+        decision of the D5..D8 grid and every instrument of the world)'
+      window: 'the ledger is published whole; its decision grid (4 decisions) is narrower than the hourly
+        store''s day set (8 decision days), which is why the hourly window can carry a decision the ledger
+        does not mention'
+      published_rows: '4 decisions x 4 instruments = 16 published rows = full_rows'
+    ze_holdout_returns.csv:
+      full_rows: 'not_a_table: the artefact is bytes (333) with 8 rows of returns; the receipt pins both'
+      window: 'not_a_table: the sealed artefact is published whole and must never be trimmed (its digest
+        is the seal)'
+      published_rows: 'not_a_table: see 05_holdout_receipt.yaml sealed_artefact.bytes / .row_count'
 
 reason_codes:
   data_missing:
@@ -238,7 +340,7 @@ holds:
       W-FN: 'the funding null is the W-ZE tape with a zero-rate funding table, same regions'
       W-FR: 'the friction world is a scenario, never a certified campaign, so it has no sealed region (stating this avoids inventing one)'
 
-readings: [R1, R2, R3, R4, R5, R6, R7, R8, R9, R10]
+readings: [R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11]
 
 scenario_index:
 - {file: 01_zero_edge.yaml, shows: 'W-ZE: channels, the 4x8 tape, the price path, the mean-adjustment identity, the moments, the coherence gates, the two witnesses and the shuffle enumeration'}
