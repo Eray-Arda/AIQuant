@@ -620,11 +620,19 @@ def run_xsmom(
     for index, day_row in enumerate(account.days):
         marked = day_row.day_utc - timedelta(days=1)
         contributions: dict[str, Fraction] = {}
+        mark_provenance: dict[str, str] = {}
         for instrument_id, weight in day_row.pretrade_weights.items():
             growth_return = xsmom_module.day_return(inputs, instrument_id, marked)
             contributions[instrument_id] = (
                 day_row.equity_start_usd * weight * growth_return / account.denominator_usd
             )
+            if weight != 0:
+                # the class-8/9 mark provenance of the held book's own day, recorded exactly as the
+                # trend driver records it, so a stale-mark audit sees where a held position was
+                # valued from an incomplete day's own close or held through a venue no-trade day
+                _, provenance = trend_module.held_mark(inputs, instrument_id, marked)
+                if provenance != "usable_daily_close":
+                    mark_provenance[instrument_id] = provenance
         skipped: tuple[tuple[str, str], ...] = tuple(
             (instrument_id, _reason_code(reason))
             for instrument_id, reason in decisions[index].ranking.skipped
@@ -650,6 +658,7 @@ def run_xsmom(
                     {name: values[index] for name, values in scenarios.items()}
                 ),
                 contributions=MappingProxyType(contributions),
+                mark_provenance=MappingProxyType(mark_provenance),
                 signed_exposure=MappingProxyType(dict(day_row.target_weights)),
                 pretrade_weights=day_row.pretrade_weights,
                 skipped=skipped,

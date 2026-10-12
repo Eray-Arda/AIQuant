@@ -413,7 +413,7 @@ def test_xsmom_zero_growth_refuses(parameters: BaselineParameters) -> None:
 
 
 def test_xsmom_day_return_refuses_a_missing_close(parameters: BaselineParameters) -> None:
-    """Valuing a held book needs both closes; a gap refuses rather than forward-fills."""
+    """A day in an unarchived month is an acquisition hole: the held book refuses, never fills."""
     world = tiny_world(parameters, days=40, signed=("AAAUSDT", "BBBUSDT"))
     holed = BaselineInputs(
         daily_bars=MappingProxyType(
@@ -429,9 +429,11 @@ def test_xsmom_day_return_refuses_a_missing_close(parameters: BaselineParameters
         parameters=parameters,
         mark_source=world.mark_source,
     )
-    with pytest.raises(InputError):
+    # this world declares no archive coverage, so the missing day cannot be a venue no-trade day:
+    # it is an acquisition hole (the class-9 disambiguation) and refuses loudly
+    with pytest.raises(InputError, match="acquisition hole"):
         xsmom_module.day_return(holed, "binance_usdm:AAAUSDT", FIRST_DAY + timedelta(days=36))
-    with pytest.raises(InputError):
+    with pytest.raises(InputError, match="acquisition hole"):
         xsmom_module.day_return(world, "nope", FIRST_DAY + timedelta(days=36))
     # an empty book revalues to exactly 1 and no contributions
     assert xsmom_module.revalue(world, {}, FIRST_DAY + timedelta(days=35)) == (
@@ -1055,4 +1057,95 @@ def test_venue_no_trade_day_holds_the_prior_mark(parameters: BaselineParameters)
             ),
             instrument_id,
             first_day,
+        )
+
+
+def test_xsmom_held_book_marks_a_venue_no_trade_day_unchanged(
+    parameters: BaselineParameters,
+) -> None:
+    """Class 9, xsmom path: the held book's mark-return is exactly zero on a row-less venue day.
+
+    The same venue-level rule as the trend path: the xsmom book held through the day is valued
+    from the positions' own held marks, so a day the archive documents as archived-but-row-less
+    (a venue no-trade day) leaves the mark unchanged - the day's return, drift and P&L
+    contribution are exactly zero - while an acquisition hole (no manifest entry for the month)
+    and a day with no prior observation still refuse.
+    """
+    symbols = tuple(f"X{index:02d}USDT" for index in range(23))
+    world = tiny_world(parameters, days=40, signed=("AAAUSDT", "BBBUSDT", *symbols))
+    days = sorted(world.eligibility)
+    decisions = [xsmom_module.xsmom_decision(world, day) for day in days]
+    account = xsmom_module.xsmom_account(world, decisions)
+    index = next(
+        position
+        for position, row in enumerate(account.days)
+        if position > 0 and any(weight != 0 for weight in row.pretrade_weights.values())
+    )
+    held = account.days[index].pretrade_weights
+    instrument_id = sorted(name for name, weight in held.items() if weight != 0)[0]
+    weight = held[instrument_id]
+    marked = account.days[index].day_utc - timedelta(days=1)
+    assert marked != FIRST_DAY, "the mark's walk-back needs a prior observation to exist"
+    bars = world.daily_bars[instrument_id]
+    remaining = tuple(bar for bar in bars if bar.day_utc != marked)
+    periods = {(bar.day_utc.year, bar.day_utc.month) for bar in bars}
+    # a row-less venue day has no rows of any tape: the hourly tape and the settlements too (the
+    # synthetic world carries no markPriceKlines tape; a real run reads its D98 marks from it)
+    hours = tuple(
+        bar for bar in world.hourly_bars[instrument_id] if bar.open_time_utc.date() != marked
+    )
+    funding = dict(world.funding)
+    funding[instrument_id] = tuple(
+        row for row in funding[instrument_id] if row.calc_time_utc.date() != marked
+    )
+    covered = replace(
+        world,
+        daily_bars=MappingProxyType({**dict(world.daily_bars), instrument_id: remaining}),
+        hourly_bars=MappingProxyType({**dict(world.hourly_bars), instrument_id: hours}),
+        funding=MappingProxyType(funding),
+        archive_periods=MappingProxyType({instrument_id: frozenset(periods)}),
+    )
+    prior_day = next(bar.day_utc for bar in reversed(remaining) if bar.day_utc < marked)
+    # the mark is unchanged: the day's return and the book's drift are exactly zero ...
+    assert xsmom_module.day_return(covered, instrument_id, marked) == 0
+    assert dict(xsmom_module.drifted_weights(covered, {instrument_id: weight}, marked)) == {
+        instrument_id: weight
+    }
+    # ... and the driver records the provenance and the zero contribution
+    records = daily_module.run_xsmom(covered, days[: index + 1])
+    assert records[index].mark_provenance == {
+        instrument_id: f"venue_no_trade_day(prior_mark={prior_day.isoformat()})"
+    }
+    assert records[index].contributions[instrument_id] == 0
+    # an ACQUISITION hole - the marked month is not in the manifest - refuses loudly
+    uncovered = replace(
+        covered,
+        archive_periods=MappingProxyType(
+            {
+                instrument_id: frozenset(
+                    (year, month)
+                    for year, month in periods
+                    if (year, month) != (marked.year, marked.month)
+                )
+            }
+        ),
+    )
+    with pytest.raises(InputError, match="acquisition hole"):
+        xsmom_module.day_return(uncovered, instrument_id, marked)
+    # no prior observation exists: the first day of the tape cannot be held through
+    with pytest.raises(InputError, match="no prior observed mark"):
+        xsmom_module.day_return(
+            replace(
+                covered,
+                daily_bars=MappingProxyType(
+                    {
+                        **dict(covered.daily_bars),
+                        instrument_id: tuple(
+                            bar for bar in remaining if bar.day_utc > FIRST_DAY + timedelta(days=1)
+                        ),
+                    }
+                ),
+            ),
+            instrument_id,
+            FIRST_DAY,
         )
