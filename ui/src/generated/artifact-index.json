@@ -1,0 +1,240 @@
+{
+  "generatedAtUtc": "2026-10-12T14:00:34.428Z",
+  "generator": "ui/scripts/artifact-index.mjs",
+  "artifacts": {
+    "c0b_manifest": {
+      "path": "reports/gate_c/c0b/manifest.json",
+      "panel": "gate_c",
+      "label": "C0b dependency manifest",
+      "format": "json",
+      "present": false,
+      "sha256": null,
+      "bytes": null
+    },
+    "c0b_merne": {
+      "path": "reports/gate_c/c0b/merne.json",
+      "panel": "gate_c",
+      "label": "C0b MERNE measurement",
+      "format": "json",
+      "present": false,
+      "sha256": null,
+      "bytes": null
+    },
+    "c0b_partition_lock": {
+      "path": "reports/gate_c/c0b/partition_lock.json",
+      "panel": "gate_c",
+      "label": "C0b measured partition lock",
+      "format": "json",
+      "present": false,
+      "sha256": null,
+      "bytes": null
+    },
+    "gate_a_markdown": {
+      "path": "reports/gate_a/gate_a.md",
+      "panel": "gate_a",
+      "label": "Gate A record (human)",
+      "format": "markdown",
+      "present": true,
+      "sha256": "f62fc965ef396d9f322d37bb6f9e5b85f2f8bd91751b680ea213bbab2efb8059",
+      "bytes": 78672
+    },
+    "gate_a_record": {
+      "path": "reports/gate_a/gate_a.json",
+      "panel": "gate_a",
+      "label": "Gate A record (machine)",
+      "format": "json",
+      "present": true,
+      "sha256": "fcb17e407c06f9a4176dad32442705abb62085fc227a86c82eb0ded7e6c82a09",
+      "bytes": 80991
+    },
+    "gate_a_schema": {
+      "path": "reports/gate_a/record_schema.json",
+      "panel": "gate_a",
+      "label": "Gate A record schema",
+      "format": "json",
+      "present": true,
+      "sha256": "94e02ae83c7f31baec1c284dcffadee1518db2ca64e45e5c1c622502a38283db",
+      "bytes": 30868
+    },
+    "gate_b_markdown": {
+      "path": "reports/gate_b/gate_b.md",
+      "panel": "gate_b",
+      "label": "Gate B record (human)",
+      "format": "markdown",
+      "present": false,
+      "sha256": null,
+      "bytes": null
+    },
+    "gate_b_record": {
+      "path": "reports/gate_b/gate_b.json",
+      "panel": "gate_b",
+      "label": "Gate B record (machine)",
+      "format": "json",
+      "present": false,
+      "sha256": null,
+      "bytes": null
+    },
+    "gate_b_schema": {
+      "path": "reports/gate_b/record_schema.json",
+      "panel": "gate_b",
+      "label": "Gate B record schema",
+      "format": "json",
+      "present": false,
+      "sha256": null,
+      "bytes": null
+    },
+    "gate_c_manifest": {
+      "path": "reports/gate_c/manifest.json",
+      "panel": "gate_c",
+      "label": "Gate C dependency-resolution manifest",
+      "format": "json",
+      "present": false,
+      "sha256": null,
+      "bytes": null
+    },
+    "gate_c_markdown": {
+      "path": "reports/gate_c/gate_c.md",
+      "panel": "gate_c",
+      "label": "Gate C record (human)",
+      "format": "markdown",
+      "present": false,
+      "sha256": null,
+      "bytes": null
+    },
+    "gate_c_record": {
+      "path": "reports/gate_c/gate_c.json",
+      "panel": "gate_c",
+      "label": "Gate C record (machine)",
+      "format": "json",
+      "present": false,
+      "sha256": null,
+      "bytes": null
+    },
+    "gate_c_schema": {
+      "path": "reports/gate_c/record_schema.json",
+      "panel": "gate_c",
+      "label": "Gate C record schema",
+      "format": "json",
+      "present": true,
+      "sha256": "25f66efd98077da9a37eb048f1d936a5fb60a467c00626a1665e64dc845989fa",
+      "bytes": 15367
+    },
+    "pb2_universe": {
+      "path": "reports/pb2/universe.json",
+      "panel": "pb2",
+      "label": "PB2 crypto universe audit",
+      "format": "json",
+      "present": true,
+      "sha256": "ea417ba86fbab1d19a7fb3bf7d306569e505d7ea3bd2dbee67f42954c21c0cc7",
+      "bytes": 7269092
+    },
+    "pb2_universe_markdown": {
+      "path": "reports/pb2/universe.md",
+      "panel": "pb2",
+      "label": "PB2 crypto universe audit (human)",
+      "format": "markdown",
+      "present": true,
+      "sha256": "b1d9eca268c0a6deb5e1f4aa73511253713c2e9f09e7ff05694b561ec678f64d",
+      "bytes": 413884
+    },
+    "pb2_universe_runtime": {
+      "path": "reports/pb2/universe_runtime.json",
+      "panel": "pb2",
+      "label": "PB2 runtime estimate",
+      "format": "json",
+      "present": true,
+      "sha256": "fbacba7ac7326b901feeee53776f2ea2065a10887ef0576af19f54afacf27b43",
+      "bytes": 480
+    },
+    "pb5_baseline_freeze": {
+      "path": "reports/pb5/baseline_freeze.json",
+      "panel": "pb5",
+      "label": "PB5 freeze manifest",
+      "format": "json",
+      "present": false,
+      "sha256": null,
+      "bytes": null
+    },
+    "pb5_baselines": {
+      "path": "reports/pb5/baselines.json",
+      "panel": "pb5",
+      "label": "PB5 frozen crypto baselines",
+      "format": "json",
+      "present": false,
+      "sha256": null,
+      "bytes": null
+    },
+    "pb5_baselines_markdown": {
+      "path": "reports/pb5/baselines.md",
+      "panel": "pb5",
+      "label": "PB5 frozen crypto baselines (human)",
+      "format": "markdown",
+      "present": false,
+      "sha256": null,
+      "bytes": null
+    },
+    "pb5_detail_rows": {
+      "path": "data/reports/pb5/baselines_detail.jsonl.gz",
+      "panel": "pb5",
+      "label": "PB5 per-day detail rows (gitignored)",
+      "format": "jsonl.gz",
+      "present": false,
+      "sha256": null,
+      "bytes": null
+    },
+    "runner_account_performance": {
+      "path": "reports/runner/account_performance.json",
+      "panel": "equity",
+      "label": "Runner account performance",
+      "format": "json",
+      "present": true,
+      "sha256": "8b7eed17481cc8d00ceab8f268c1acbaf1ff00def2ea74053983683f0bc8b568",
+      "bytes": 1960205
+    },
+    "runner_counts_and_distributions": {
+      "path": "reports/runner/counts_and_distributions.json",
+      "panel": "equity",
+      "label": "Runner counts and signal distributions",
+      "format": "json",
+      "present": true,
+      "sha256": "05c3c747f0fdea8f992a93170377dedc3efd09de7e301d7fcd1d1eb86d6c1fca",
+      "bytes": 466335
+    },
+    "runner_performance": {
+      "path": "reports/runner/performance.json",
+      "panel": "equity",
+      "label": "Runner performance",
+      "format": "json",
+      "present": true,
+      "sha256": "6540eaee7f7b736ee84d10ab899f6dfe17c0b33a863e84302346df6c886054ef",
+      "bytes": 778933
+    },
+    "wp12_evidence_by_instrument": {
+      "path": "reports/wp12/evidence_by_instrument.json",
+      "panel": "wp12",
+      "label": "WP12 evidence by instrument",
+      "format": "json",
+      "present": false,
+      "sha256": null,
+      "bytes": null
+    },
+    "wp12_packet": {
+      "path": "reports/wp12/packet.json",
+      "panel": "wp12",
+      "label": "WP12 reconciliation packet",
+      "format": "json",
+      "present": true,
+      "sha256": "5e9dc2791c78e6074b72cc6c75b962480e487d2d7b39ade44ef42cc7a81d468b",
+      "bytes": 3200437
+    },
+    "wp12_packet_markdown": {
+      "path": "reports/wp12/packet.md",
+      "panel": "wp12",
+      "label": "WP12 reconciliation packet (human)",
+      "format": "markdown",
+      "present": true,
+      "sha256": "30dbbcfa8212c5918522730668c40b8f76535ef785d892228f6863868cc08de8",
+      "bytes": 42110
+    }
+  }
+}
