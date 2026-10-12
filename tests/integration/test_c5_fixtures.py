@@ -407,12 +407,13 @@ def test_zero_edge_coherence_gates_and_witnesses() -> None:
     assert shuffle_verdict.g2_factor_path
     assert not shuffle_verdict.g3_clustering
     assert shuffle_verdict.g4_risk_structure
-    # The fixture's four gate rows (G1 pass, G2 pass, G3 fail, G4 pass) say three gates passed;
-    # its `gates_passed: "2"` cell contradicts its own rows and its derivation ("caught ONLY by
-    # G3"). The code computes the count from the gates, so the test asserts 3 and records that the
-    # published count is "2" -- reported, never silently absorbed (design section 11).
+    # The fixture's four gate rows (G1 pass, G2 pass, G3 fail, G4 pass) say three gates passed.
+    # Its `gates_passed` cell read "2" and contradicted its own rows and its derivation ("caught
+    # ONLY by G3"); the derivation was reported, never silently absorbed (design section 11), and
+    # the fixture now publishes "3" (the row count, which its own oracle re-derives). Code and
+    # fixture therefore agree.
     assert shuffle_verdict.gates_passed == 3
-    assert shuffle_fixture["gates_passed"] == "2"
+    assert shuffle_fixture["gates_passed"] == "3"
     assert [str(value) for value in shuffle_verdict.ar1_by_instrument] == [
         str(frac(cell)) for cell in shuffle_fixture["ar1_squared"]
     ]
@@ -474,13 +475,13 @@ def test_zero_edge_moment_fit_report_reproduces_the_fixture() -> None:
         assert row.measured_null_reason == fixture_row["measured_null_reason"]
         fitted = fixture_row.get("fitted_milli", fixture_row.get("fitted"))
         if moment == "liquidity_dispersion":
-            # The fixture's fitted cell [19200000, 24000000, 12000000] contradicts its own
-            # derivation and the ze_universe_member.csv ledger it cites (the ledger publishes
-            # 21,600,000 / 18,000,000 / 14,400,000). The world derives the row from the ledger
-            # (one source of truth); the test asserts the derived values and records the mismatch
-            # (design section 11).
+            # The fixture's fitted cell once read [19200000, 24000000, 12000000], contradicting its
+            # own derivation and the ze_universe_member.csv ledger it cites (the ledger publishes
+            # 21,600,000 / 18,000,000 / 14,400,000). The world derives the row from the ledger (one
+            # source of truth); the mismatch was reported, never silently absorbed (design section
+            # 11), and the fixture now publishes the ledger's own vector. The two agree.
             assert row.fitted == "[21600000, 18000000, 14400000]"
-            assert str(fitted) != row.fitted
+            assert str(fitted) == row.fitted
             continue
         if isinstance(fitted, Mapping):
             assert row.fitted == fitted["decimal"]
