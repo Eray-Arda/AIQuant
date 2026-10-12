@@ -27,7 +27,8 @@ before the design froze (section 11, items 1 and 3).
 | Deliverable (plan §6 C5) | File |
 |---|---|
 | The M2 table contract, the world hash and the exact CSV emission | `src/aiquant/nulls/tables.py` |
-| The zero-edge generator: channels, tape, price path, mean adjustment, moments, coherence gates G1–G4, the exhaustive single-row shuffle enumeration, the moment-fit report | `src/aiquant/nulls/generator.py` |
+| The zero-edge generator: channels, tape, price path, mean adjustment, moments, coherence gates G1–G4, the exhaustive single-row and two-row shuffle enumerations, the per-campaign day-order draw, the moment-fit report | `src/aiquant/nulls/generator.py` |
+| The pre-campaign coherence/detection gate (coherent, enumerated, detected) and its typed refusals | `src/aiquant/nulls/gates.py` |
 | The eight worlds (W-ACC, W-ZE, W-BL, W-XS, W-PE, W-LK, W-FN, W-FR) | `src/aiquant/nulls/worlds/{accounting,zero_edge,broken_link,cross_sectional,planted,leakage,funding,friction}.py` |
 | The world manifest, the world index and the campaign-error exclusion reader | `src/aiquant/nulls/manifest.py` |
 | The mandatory traps T1–T6 and the execution-delay sensitivity | `src/aiquant/nulls/traps.py` |
@@ -236,19 +237,64 @@ are strictly positive. A world is declared coherent with its generator record if
 verdict publishes which gates failed (never a single check).
 
 The detection statistic is the **count of alternatives in an enumerated family that pass all four
-gates**, with the tolerance the exact 0:
+gates**, family by family. The published tolerance — the exact 0 — is the **single-row** family's,
+and the other families are enumerated and published as follows (a revision of this section: the
+fixture's `shuffle_enumeration` scope note read "G2's argument extends to any permutation pair for
+which the day-sum vector must stay fixed", which the pair enumeration below falsifies; the fixture
+itself is the fixture author's and is enumerated for correction in the C5/C6 review note, not
+edited here):
 
 * `zero_factor_witness` (the same construction with `u = 0`): passes G1 only — G2, G3 and G4 fail.
 * `independent_shuffle_witness` (the fixture's within-day permutation): passes G1 and G2, fails G3.
-* `enumerate_single_row_shuffles(tape)`: for each of the 4 rows, the **6720 distinct arrangements**
-  (8 items with one value repeated three times: `8!/3!`) of that row (the other rows held at their
-  W-ZE values) are enumerated and the gates evaluated. Exactly **one** arrangement per row passes
-  (the identity — G2 forces `r_{σ(d)} = r_d` for every `d`), so **6719 of 6720 are detected**; the
-  totals are **26,880 arrangements and 26,876 detected, 0 undetected alternatives**. The
-  enumeration is exhaustive and the count is proved as well as computed. The four-row family
-  (6720⁴ ≈ 2.04e15) is **not** enumerated and the fixture says so; the single-row family and the
-  two witnesses carry the detection claim. The implementation enumerates with a cheap gate order
-  (G2 before G3/G4) so the test is fast, and returns the same counts.
+* `enumerate_single_row_shuffles(tape)` — the **published tolerance applies to this family**. For
+  each of the 4 rows, the **6720 distinct arrangements** (8 items with one value repeated three
+  times: `8!/3!`) of that row (the other rows held at their W-ZE values) are enumerated and the
+  gates evaluated. Exactly **one** arrangement per row passes (the identity — G2 forces
+  `r_{σ(d)} = r_d` for every `d`), so **6719 of 6720 are detected**; the totals are **26,880
+  arrangements and 26,876 detected, 0 undetected alternatives**. The enumeration is exhaustive and
+  the count is proved as well as computed.
+* `enumerate_two_row_shuffles(tape)` — **enumerated and published; the exact-0 tolerance does NOT
+  hold for it**. The family of a pair `(i, j)` is every joint arrangement of two rows (the others
+  held): 6720² = 45,158,400 members per pair, **270,950,400** over the six pairs. G1 forces each
+  row to sum to zero and G2 fixes only the pair's day-sum vector, so — unlike the single-row case —
+  arrangements that move a value from one row to the other on one day and compensate on another
+  keep the day sums fixed: **174 arrangements pass all four gates**, of which **6 are the six
+  identities** (one per pair, the world itself) and **168 are undetected non-identity
+  alternatives**. The counts are computed by the exhaustive complement argument (`for every
+  arrangement of row i there is at most one row-j arrangement that can pass`), re-derived
+  independently from the implementation, and pinned by
+  `tests/unit/nulls/test_c5_gates.py::test_the_two_row_family_is_enumerated_and_published`.
+* **Families permuting three or more rows are NOT enumerated** and are outside the published
+  tolerance (the four-row family alone is 6720⁴ ≈ 2.04e15). No detection claim is made for them.
+
+### 5.3.1 The per-campaign world draw and the pre-campaign gate
+
+These are the two consequences of the section above for C6 ([G p.25]: "Run 100 independent
+certification campaigns per principal null design … Record model randomness, data-generator
+parameters … as part of each campaign so repeated runs can be assessed"; PD45: "the fitted vector
+and the per-campaign draw seed are recorded in every campaign manifest"):
+
+* **The draw.** `generator.draw_day_order(campaign_seed)` selects the
+  `(declared_seed + campaign_seed) mod |family|`-th member of the **enumerated coherent
+  joint-day-permutation family** of the declared W-ZE construction (the world's own seed — the
+  index row's, recorded in every manifest — takes part in the draw rather than sitting unread)
+  (`generator.coherent_day_orders()`; 686 members **computed** for the fixture construction, where a
+  joint day permutation preserves G1, G2 and G4 exactly and only G3 filters). Each campaign of the
+  calibration and certification phases regenerates its own world from `(world_id, campaign_seed)`:
+  the drawn parameters carry the campaign seed, the draw kind and the day order, and the world's
+  manifest (and so the campaign record's `generator_parameters` + `tables_hash`) differs per
+  campaign. The identity realization (`seed 20261012`'s declared construction) remains the
+  fixture's pinned world.
+* **The gate.** `nulls.gates.require_campaign_world` is the pre-campaign gate; C6 calls it while
+  building every campaign's site (the campaign start), so a campaign never starts on a world that
+  (a) fails its own G1–G4 verdict against its declared generator record (`WORLD_NOT_COHERENT`),
+  (b) is not a joint day permutation of its declared construction — an un-enumerated variant, the
+  two-row family's 168 undetected alternatives included (`WORLD_VARIANT_NOT_ENUMERATED`), or
+  (c) carries a single-row alternative that passed the gates (`SHUFFLE_DETECTION_FAILED`, the
+  published tolerance). `make nulls` reports the gate of every world and refuses on failure. The
+  worlds with no zero-edge innovation tape (the accounting replay and the scenario worlds) report
+  the gate as not applicable; the planted-edge world's variation source is its declared cell
+  (C6-R9), not a day-order draw.
 
 ### 5.4 W-BL — the broken-link world (`worlds/broken_link.py`)
 
@@ -461,6 +507,9 @@ the receipt). **65 tests** in total; every name below is a landed test.
 |---|---|
 | world-coherence suite: removing the common factor or shuffling cells is detected as a different world | `test_c5_coherence.py::test_a_single_cell_mutation_is_detected_as_a_different_world`, `::test_removing_the_common_factor_is_detected`, `::test_every_non_identity_single_row_arrangement_fails_a_gate`, `test_c5_fixtures.py::test_zero_edge_coherence_gates_and_witnesses` |
 | the shuffle enumeration's exact counts (26,880 / 26,876 / 0 undetected, 1 passing per row) | `test_c5_coherence.py::test_the_shuffle_family_is_enumerated_exhaustively`, `test_c5_fixtures.py::test_zero_edge_single_row_shuffle_enumeration` |
+| the two-row family's published counts (270,950,400 / 174 passing / 6 identities / 168 undetected alternatives) and its scope (§5.3) | `test_c5_gates.py::test_the_two_row_family_is_enumerated_and_published`, `::test_the_single_row_tolerance_and_the_two_row_scope_do_not_contradict` |
+| the per-campaign draw family (686 coherent realizations, reproducible from the seed) and 100 distinct worlds for 100 campaign seeds | `test_c5_gates.py::test_the_draw_family_is_enumerated_coherent_and_reproducible`, `::test_a_block_of_campaign_seeds_draws_a_hundred_distinct_worlds` |
+| the pre-campaign gate: the declared worlds pass; a two-row alternative, an incoherent tape and a detection failure are refused with their own codes | `test_c5_gates.py::test_the_declared_campaign_worlds_pass_the_gate`, `::test_a_drawn_world_passes_the_gate_and_an_unenumerated_variant_is_refused`, `::test_an_incoherent_world_is_refused_before_anything_else`, `::test_a_detection_failure_is_refused_with_its_own_code` |
 | the zero conditional mean within tolerance + the moment-match report (measured null + reasons, C5-A2) | `test_c5_fixtures.py::test_zero_edge_moments_of_the_tape`, `::test_zero_edge_moment_fit_report_reproduces_the_fixture`, `::test_zero_edge_price_path_and_mean_adjustment_identity` |
 | broken-link recovery/refusal | `test_c5_coherence.py::test_broken_link_alignment_is_the_world_ze_tape`, `test_c5_fixtures.py::test_broken_link_alignment_tables` |
 | cross-sectional permutation preserves eligibility and destroys ranking power | `test_c5_coherence.py::test_cross_sectional_null_preserves_eligibility_and_zeroes_the_expected_ic`, `::test_cross_sectional_permutation_is_deterministic_and_seeded` |
@@ -472,7 +521,7 @@ the receipt). **65 tests** in total; every name below is a landed test.
 | M2 contract + generators deterministic given the seed + the manifest interaction | `test_c5_worlds.py::test_every_world_is_deterministic_given_its_declared_seed`, `::test_world_hash_moves_with_a_single_cell`, `::test_manifests_carry_role_seed_parameters_and_the_campaign_error_flag`, `::test_principal_design_set_and_its_reader`, `::test_every_world_emits_the_five_m2_tables_with_verbatim_headers`, `::test_the_shipped_worlds_share_the_base_tapes_the_fixture_declares`, `::test_the_nulls_package_reads_no_data_directory_and_no_network`, `test_c5_fixtures.py::test_world_index_roles_and_seeds_match_the_fixture`, `::test_m2_headers_are_the_c3_contract_verbatim`, `::test_runtime_sizing_matches_the_fixture` |
 | every fixture file reproduced | `test_c5_fixtures.py::test_manifest_guard_covers_every_fixture_file`, `::test_zero_edge_generator_channels_and_tape`, `::test_zero_edge_pairwise_structure`, `::test_ze_bars_daily_reproduces_the_fixture_exactly`, `::test_ze_funding_and_hourly_reproduce_every_published_row`, `::test_ze_universe_member_reproduces_the_fixture_exactly`, `::test_price_rendering_is_twelve_significant_digits`, `::test_holdout_receipt_manifest_matches_the_fixture` |
 | the accounting world replays c3 without copying a value | `test_c5_worlds.py::test_the_accounting_world_is_the_c3_replay`, `test_c5_fixtures.py::test_accounting_world_replay_chain_targets_exist` |
-| `make nulls` and `make oracles` wiring | `cli.py` (`make nulls` prints every world hash, the gates, the enumeration, the fit report, the traps and the sizing; run twice: identical) + the `Makefile` lines; `test_c5_fixtures.py::test_manifest_guard_covers_every_fixture_file` |
+| `make nulls` and `make oracles` wiring | `cli.py` (`make nulls` prints every world hash, the gates, **both shuffle enumerations**, the **pre-campaign gate of every world**, the fit report, the traps and the sizing; a failed gate refuses with exit 1; run twice: identical) + the `Makefile` lines; `test_c5_fixtures.py::test_manifest_guard_covers_every_fixture_file` |
 
 ## 11. Reported readings and fixture observations (neither side weakened)
 

@@ -16,7 +16,12 @@ __all__ = ["CampaignError", "CampaignRefusal"]
 
 
 class CampaignRefusal(StrEnum):
-    """The named refusals of the campaign path (one per boundary of ``specs/c6_design.md`` §6)."""
+    """The named refusals of the campaign path (one per boundary of ``specs/c6_design.md`` §6).
+
+    The last four mirror the C5 labels (``aiquant.nulls.gates`` / ``aiquant.nulls.manifest``), so a
+    refusal is greppable from the campaign path back to the null it refused: the pre-campaign world
+    gate, the design-set exclusion and the frozen manifest identity.
+    """
 
     SPEC_NOT_FROZEN = "SPEC_NOT_FROZEN"
     DRAW_PROCEDURE_MISSING = "DRAW_PROCEDURE_MISSING"
@@ -31,6 +36,11 @@ class CampaignRefusal(StrEnum):
     CANDIDATE_NOT_COMPILED = "CANDIDATE_NOT_COMPILED"
     UNKNOWN_PHASE = "UNKNOWN_PHASE"
     CAMPAIGN_ALREADY_RECORDED = "CAMPAIGN_ALREADY_RECORDED"
+    MANIFEST_NOT_FROZEN = "MANIFEST_NOT_FROZEN"
+    DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET = "DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET"
+    WORLD_NOT_COHERENT = "WORLD_NOT_COHERENT"
+    SHUFFLE_DETECTION_FAILED = "SHUFFLE_DETECTION_FAILED"
+    WORLD_VARIANT_NOT_ENUMERATED = "WORLD_VARIANT_NOT_ENUMERATED"
 
 
 class CampaignError(Exception):

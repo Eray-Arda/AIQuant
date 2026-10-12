@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import sys
+from collections.abc import Mapping
 from copy import deepcopy
 from decimal import Decimal
 from fractions import Fraction
@@ -24,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from support import REPO, frozen_fixture_spec
 
-from aiquant.campaigns.bound import decide_per_design
+from aiquant.campaigns.bound import decide_per_design, pooled_row
 from aiquant.campaigns.calibration import calibration_margin
 from aiquant.campaigns.gate_c import (
     CONTROLLER_MARKER,
@@ -370,6 +371,73 @@ def test_the_content_assertions_have_teeth() -> None:
     )
     assert rebuilt["status"] == "repair_and_recertify"
     assert rebuilt["determinism"]["content_assertions_passed"] is True
+
+
+def _certification_at_scale(
+    inputs: GateCInputs, campaigns_per_design: int, failures: Mapping[str, int]
+) -> PhaseResult:
+    """The exemplar certification phase at a declared fixture scale (the CLI's derivation)."""
+    parameters = C4Parameters.from_search_spec(inputs.spec)
+    decision = decide_per_design(failures, campaigns_per_design, parameters=parameters)
+    certification = inputs.certification
+    return PhaseResult(
+        phase=certification.phase,
+        scale="fixture_scale",
+        records=certification.records,
+        campaigns_per_design=campaigns_per_design,
+        failures_per_design=dict(failures),
+        campaigns_reaching_primary_test=certification.campaigns_reaching_primary_test,
+        promotions=certification.promotions,
+        campaign_events=certification.campaign_events,
+        decision=decision,
+        margin=None,
+        power=None,
+        extrapolation=certification.extrapolation,
+        workers=1,
+    )
+
+
+def test_the_pooled_row_is_the_sum_of_the_per_design_rows_at_every_scale() -> None:
+    """A2 at every scale: the pooled row is the same campaigns, never an invented total.
+
+    The fixture-scale run relaxes the schema's two count constants (a declared substitution), so
+    the pooled-vs-sum identity must stay live in the content assertions and in the derived schema
+    itself: a drifted pooled block is caught at n = 100 and at n = 1.
+    """
+    spec = frozen_fixture_spec()
+    parameters = C4Parameters.from_search_spec(spec)
+    record = build_record(_exemplar_inputs())
+    assert content_assertions(record, spec=spec) == ()
+    drifted = deepcopy(record)
+    drifted["certification"]["pooled"] = pooled_row(0, 401, parameters=parameters)
+    violations = content_assertions(drifted, spec=spec)
+    assert any("not the sum" in failure for failure in violations), violations
+
+    inputs = _exemplar_inputs()
+    zero_failures = dict.fromkeys(inputs.certification.failures_per_design, 0)
+    fixture_inputs = dataclasses.replace(
+        inputs, certification=_certification_at_scale(inputs, 1, zero_failures)
+    )
+    fixture_record = build_record(fixture_inputs)
+    assert fixture_record["certification"]["pooled"]["campaigns"] == 4
+    assert fixture_record["certification"]["pooled"]["failures"] == 0
+    assert content_assertions(fixture_record, spec=spec) == ()
+    fixture_drift = deepcopy(fixture_record)
+    fixture_drift["certification"]["pooled"] = pooled_row(0, 5, parameters=parameters)
+    violations = content_assertions(fixture_drift, spec=spec)
+    assert any("not the sum" in failure for failure in violations), violations
+    # the derived schema keeps the counts pinned to the declared scale, not to anything
+    from aiquant.campaigns.cli import _fixture_scale_schema
+
+    derived = _fixture_scale_schema(dict(load_schema(SCHEMA)), 1, design_count=4)
+    certification = derived["properties"]["certification"]["properties"]
+    assert certification["designs"]["items"]["properties"]["campaigns"] == {
+        "const": 1,
+        "type": "integer",
+    }
+    assert certification["pooled"]["properties"]["campaigns"] == {"const": 4, "type": "integer"}
+    assert validate(fixture_record, derived) == []
+    assert validate(fixture_drift, derived)  # the drifted pooled count violates the derived schema
 
 
 def _with_decision(inputs: GateCInputs, decision: Any) -> PhaseResult:

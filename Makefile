@@ -242,8 +242,11 @@ search-spec:
 # and `gate-c` remain deliberate stubs (the acquire/gate-a pattern): they print what will implement
 # them, exit 2 and never fake success. Each becomes real in its work package.
 # C5 (real from this WP): generate the eight null worlds of [G p.24] plus the funding/friction
-# cases, print every world's manifest and tables hash, the zero-edge coherence gates and the
-# exhaustive single-row shuffle enumeration (26,880 arrangements, 0 undetected alternatives), the
+# cases, print every world's manifest and tables hash, the zero-edge coherence gates, BOTH shuffle
+# enumerations (the published single-row family: 26,880 arrangements, 0 undetected alternatives;
+# the two-row family: 270,950,400 arrangements, 174 passing, 168 undetected alternatives -- outside
+# the single-row tolerance and published as such, specs/c5_design.md 5.3), the pre-campaign gate of
+# every world (coherent, enumerated, detected; a failed gate refuses with exit 1), the
 # PD45 moment-fit report (measured null + reason until C0b), the seven structural-trap outcomes
 # ([G p.24]: future-row, delayed-forecast, negative shift, centered window, full-sample scaler,
 # holdout path read, the execution-delay sensitivity) and the S28 runtime counts. It reads only the
@@ -256,12 +259,19 @@ nulls:
 
 # C6: the campaign runner's phases. `--phase calibration|certification|power` runs one phase over
 # the C5 worlds and prints the per-design bound, the calibration margin (C6-A1), the power cells
-# (PD50/C6-A2) and the [G p.33] runtime estimate; `--records-out` writes the per-campaign records.
+# (PD50/C6-A2), the ACTUAL execution mode/workers used (a registry forces the serial path: it is
+# reported as serial with its reason, never as the requested worker count) and the [G p.33] runtime
+# estimate; `--records-out` writes the per-campaign records. Each certification/calibration campaign
+# draws its OWN world realization from its frozen seed (C6-R12) and the pre-campaign gate of
+# specs/c5_design.md 5.3 runs while its site is built (a refused world never starts a campaign).
 # The FROZEN mode is the default and requires FROZEN_v1, the locked partition (C0b), the C6-A3 seed
-# draw procedure and the measured MERNE: today's spec is DRAFT_v1, so the real command REFUSES with
+# draw procedure, the frozen manifest identity (seeds.certification_manifest_{id,frozen_at,sha256},
+# C6-R13) and the measured MERNE: today's spec is DRAFT_v1, so the real command REFUSES with
 # SPEC_NOT_FROZEN - which is correct and is tested (tests/unit/campaigns/test_c6_cli.py). The
 # fixture mode (--fixture-scale, the D46 pattern) runs the same code on the fixture worlds with
-# DECLARED counts into --out-dir (never reports/gate_c/); it still requires a FROZEN_v1 document.
+# DECLARED counts into --out-dir (never reports/gate_c/); it still requires a FROZEN_v1 document,
+# and --worlds/--manifest-id/--frozen-at are its declared shape/identity overrides (printed and
+# recorded, never a silent replacement of the spec's pin).
 # Run it twice: the printed records_sha256 must not change. Examples:
 #   CALIBRATE_ARGS="--phase certification --workers 2"
 #   CALIBRATE_ARGS="--fixture-scale --spec <frozen fixture spec> --worlds zero_edge \

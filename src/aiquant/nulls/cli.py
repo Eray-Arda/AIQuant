@@ -15,11 +15,14 @@ from __future__ import annotations
 import argparse
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 from aiquant.holdout.seal import AccessContext, Region
+from aiquant.nulls.gates import WorldGateReport, not_applicable
+from aiquant.nulls.generator import enumerate_two_row_shuffles
 from aiquant.nulls.manifest import (
     RuntimeSizing,
     WorldManifest,
@@ -48,6 +51,35 @@ EXIT_INPUT_MISSING: int = 2
 
 _REPO = Path(__file__).resolve().parents[3]
 _SPEC = _REPO / "specs" / "search_spec.yaml"
+
+
+def _campaign_gate(world: Any, world_id: str) -> WorldGateReport:
+    """The pre-campaign gate of one world (the report form; never raises)."""
+    gate: Callable[[], WorldGateReport] | None = getattr(world, "campaign_gate", None)
+    if gate is None:
+        return not_applicable(
+            world_id,
+            "the world carries no zero-edge innovation tape: the shuffle-detection family is "
+            "defined on the zero-edge construction",
+        )
+    report: WorldGateReport = gate()
+    return report
+
+
+def _gate_lines(reports: Sequence[WorldGateReport]) -> list[str]:
+    """The [G p.24]/PD38 pre-campaign gate of every world, one line each (C5 §5.3)."""
+    return [
+        f"gate {report.world_id:5s} applicable={report.applicable!s:5s} "
+        f"coherent={report.coherent!s:5s} enumerated={report.enumerated!s:5s} "
+        f"family={report.family_size if report.family_size is not None else '-':<4} "
+        f"single_row_undetected="
+        f"{report.single_row.total_undetected_alternatives if report.single_row else '-'} "
+        f"two_row_undetected="
+        f"{report.two_row.total_undetected_alternatives if report.two_row else '-'} "
+        f"passed={'n/a' if not report.applicable else str(report.passed)}"
+        + ("" if report.note is None else f" note={report.note}")
+        for report in reports
+    ]
 
 
 def _world_lines(manifests: Sequence[WorldManifest]) -> list[str]:
@@ -143,7 +175,29 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     verdict = zero_edge.verdict()
     enumeration = zero_edge.shuffle_enumeration()
+    two_row = enumerate_two_row_shuffles(
+        zero_edge.tape, zero_edge.tape.parameters.declared_factor_path()
+    )
     sizing: RuntimeSizing = runtime_sizing(spec, wze_cells=zero_edge.tape.days * 4)
+    world_gates = [
+        _campaign_gate(accounting, "W-ACC"),
+        _campaign_gate(zero_edge, "W-ZE"),
+        _campaign_gate(broken_link, "W-BL"),
+        _campaign_gate(cross_sectional, "W-XS"),
+        _campaign_gate(planted, "W-PE"),
+        _campaign_gate(leakage, "W-LK"),
+        _campaign_gate(funding, "W-FN"),
+        _campaign_gate(friction, "W-FR"),
+    ]
+    refused = [report for report in world_gates if report.applicable and not report.passed]
+    if refused:
+        sys.stderr.write(
+            "REFUSED: the pre-campaign gate failed for "
+            + ", ".join(report.world_id for report in refused)
+            + " (a campaign never starts on a world that is not coherent, not an enumerated "
+            "realization, or not detected; C5 section 5.3)\n"
+        )
+        return EXIT_FAILED
 
     context = AccessContext.for_evaluator(
         synthetic_calendar(None), declared_region=Region.DISCOVERY
@@ -169,12 +223,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"passed={verdict.gates_passed}/4 verdict={'coherent' if verdict.coherent else 'DETECTED'}"
     )
     lines.append(
-        "shuffle enumeration: "
+        "shuffle enumeration (single-row family): "
         f"arrangements={enumeration.total_arrangements} "
         f"detected={enumeration.total_detected} "
         f"undetected_alternatives={enumeration.total_undetected_alternatives} "
         f"tolerance={enumeration.tolerance}"
     )
+    lines.append(
+        "shuffle enumeration (two-row family, published): "
+        f"arrangements={two_row.total_arrangements} "
+        f"passing={two_row.total_passing} "
+        f"identities={two_row.passing_identities} "
+        f"undetected_alternatives={two_row.total_undetected_alternatives} "
+        "(outside the single-row tolerance; three-or-more-row families are not enumerated: "
+        "see specs/c5_design.md section 5.3)"
+    )
+    lines.extend(_gate_lines(world_gates))
     lines.extend(
         f"fit {row.moment:28s} measured={row.measured} "
         f"({row.measured_null_reason}) fitted={row.fitted} "

@@ -389,20 +389,42 @@ def content_assertions(record: Mapping[str, Any], *, spec: SearchSpec) -> tuple[
                 failures.append(f"A2: {name} passes flag contradicts its bound")
         pooled = certification.get("pooled", {})
         try:
-            pooled_computed = render_bound(
-                campaign_error_bound(
-                    int(pooled["failures"]), int(pooled["campaigns"]), parameters=parameters
-                ).bound
-            )
-        except (KeyError, ArithmeticError, TypeError, ValueError):
+            pooled_failures = int(pooled["failures"])
+            pooled_campaigns = int(pooled["campaigns"])
+        except (KeyError, TypeError, ValueError):
             failures.append("A2: the pooled row carries no computable bound")
         else:
+            pooled_computed = render_bound(
+                campaign_error_bound(pooled_failures, pooled_campaigns, parameters=parameters).bound
+            )
             if str(pooled.get("bound_upper_95")) != pooled_computed:
                 failures.append(
                     "A2: the pooled row carries "
                     f"{pooled.get('bound_upper_95')!r} where the computed bound is "
                     f"{pooled_computed!r} (pooling is reported, never counted)"
                 )
+            # the pooled row is the SUM of the per-design rows, at every scale: a fixture-scale
+            # relaxation of the schema's count consts never blinds this identity (PD38: the pooled
+            # row is reported over the same campaigns, never over an invented total)
+            try:
+                summed_failures = sum(int(row["failures"]) for row in certification["designs"])
+                summed_campaigns = sum(int(row["campaigns"]) for row in certification["designs"])
+                per_design = {int(row["campaigns"]) for row in certification["designs"]}
+            except (KeyError, TypeError, ValueError):
+                failures.append("A2: a per-design row carries no computable count")
+            else:
+                if (pooled_campaigns, pooled_failures) != (summed_campaigns, summed_failures):
+                    failures.append(
+                        "A2: the pooled row is not the sum of the per-design rows: "
+                        f"pooled {pooled_failures}/{pooled_campaigns} against "
+                        f"{summed_failures}/{summed_campaigns}"
+                    )
+                if len(per_design) > 1:
+                    failures.append(
+                        "A2: the per-design campaign counts differ "
+                        f"({sorted(per_design)}): the certification runs one declared count "
+                        "per design ([G p.25, 35])"
+                    )
     if "campaigns_reaching_primary_test" not in record:
         failures.append("A3: campaigns_reaching_primary_test is missing")
     power = record.get("power")

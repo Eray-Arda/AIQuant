@@ -490,6 +490,11 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             except EvaluationError as exc:
                 ledger.failed_neighborhood += 1
                 ledger.failure_reasons.append(f"neighborhood:{type(exc).__name__}")
+                # the evaluation ran: it was authorized and consumed a ledger slot, so it counts
+                # as a unique evaluation used (one accounting: the runner's count and C1's
+                # authorizations always agree, including neighborhood failures)
+                ledger.unique_hashes.append(slot_digest)
+                neighborhood_evaluations += 1
                 continue
             ledger.evaluated[slot_digest] = slot_outcome
             ledger.unique_hashes.append(slot_digest)
@@ -558,11 +563,20 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         attempts_logged=len(request.proposals),
         duplicate_attempts=ledger.duplicates,
         distinct_specifications=len(ledger.proposal_distinct),
-        evaluations_attempted=len(ledger.proposal_distinct) - ledger.pre_rejected,
+        # The evaluation stage's own attempts and completions, plus the neighborhood's *failed*
+        # evaluations (C6-R3: a failed evaluation is attempted-and-failed wherever it ran, and it
+        # must not vanish from the record). The neighborhood's successful evaluations are reported
+        # by the neighborhood stage (``neighborhood_evaluations``) and by the budget block's
+        # ``unique_evaluations_used``, so they are not counted twice here. The identity
+        # ``attempted - failed == completed`` holds, and the fixture's own chain
+        # (``feasibility_screen.reaching == evaluations_completed``) is preserved.
+        evaluations_attempted=(
+            len(ledger.proposal_distinct) - ledger.pre_rejected + ledger.failed_neighborhood
+        ),
         evaluations_completed=(
             len(ledger.proposal_distinct) - ledger.pre_rejected - ledger.failed_proposals
         ),
-        evaluations_failed=ledger.failed_proposals,
+        evaluations_failed=ledger.failed_proposals + ledger.failed_neighborhood,
         failure_reasons=tuple(sorted(set(ledger.failure_reasons))),
         # the feasibility screen's denominator is every distinct candidate that produced a
         # specification and could be screened: the pre-rejected ones (a declared field the panel

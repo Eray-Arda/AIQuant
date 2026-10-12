@@ -23,7 +23,12 @@ from aiquant.campaigns.cli import EXIT_OK, EXIT_REFUSED, calibrate_main, gate_c_
 
 
 def _common(tmp_path: Path) -> list[str]:
-    """The declared fixture-scale arguments every run shares."""
+    """The declared fixture-scale arguments every run shares.
+
+    ``--worlds`` is a declared fixture-scale shape deviation from the spec's frozen manifest (the
+    CLI reports it); the manifest's identity itself comes from the spec's pinned leaves, never from
+    a CLI default.
+    """
     return [
         "--spec",
         str(frozen_spec_file(tmp_path)),
@@ -36,8 +41,6 @@ def _common(tmp_path: Path) -> list[str]:
         "1",
         "--power-runs-per-cell",
         "1",
-        "--manifest-id",
-        "SEED-C6-CLI-0001",
     ]
 
 
@@ -129,6 +132,128 @@ def test_gate_c_runs_twice_bit_identically_and_passes_its_assertions(
         == json.loads((first / "manifest.json").read_text(encoding="utf-8"))["seed_manifest_sha256"]
     )
     assert len(record["exceptions"]) >= 5  # the open 0A/0B register rows (C6-A7)
+
+
+def test_the_fixture_scale_certification_runs_each_campaign_on_its_own_world(
+    tmp_path: Path, capsys: Any
+) -> None:
+    """[G p.25]: the fixture-scale certification's campaigns are distinct world realizations."""
+    records = tmp_path / "worlds.json"
+    code = calibrate_main(
+        [
+            *_common(tmp_path),
+            "--phase",
+            "certification",
+            "--campaigns-per-design",
+            "2",
+            "--out-dir",
+            str(tmp_path / "worlds-out"),
+            "--records-out",
+            str(records),
+        ]
+    )
+    assert code == EXIT_OK
+    capsys.readouterr()
+    payload = json.loads(records.read_text(encoding="utf-8"))
+    hashes = [entry["generator_parameters"]["manifest_sha256"] for entry in payload]
+    assert len(hashes) == 2
+    assert len(set(hashes)) == 2
+    draw_seeds = [entry["generator_parameters"]["values"]["draw_seed"] for entry in payload]
+    assert len(set(draw_seeds)) == 2
+
+
+def test_the_frozen_manifest_identity_is_read_from_the_spec_and_enforced(
+    tmp_path: Path, capsys: Any
+) -> None:
+    """Plan C6/PD39: the spec pins the manifest; the drawn manifest must match it exactly.
+
+    Without ``--worlds`` the run draws the shape the spec declares, so the pinned id, freeze
+    instant and canonical digest are all comparable and the drawn manifest must agree; the record's
+    ``seed_manifest_sha256`` is then the pinned digest.
+    """
+    from support import frozen_fixture_spec, pinned_manifest_identity
+
+    pin = pinned_manifest_identity(frozen_fixture_spec())
+    assert (
+        pin["sha256"] == pinned_manifest_identity(frozen_fixture_spec())["sha256"]
+    )  # deterministic
+    out = tmp_path / "gate_c_pinned"
+    code = gate_c_main(
+        [
+            "--spec",
+            str(frozen_spec_file(tmp_path)),
+            "--repo-root",
+            str(REPO),
+            "--fixture-scale",
+            "--campaigns-per-design",
+            "1",
+            "--power-runs-per-cell",
+            "1",
+            "--out-dir",
+            str(out),
+        ]
+    )
+    assert code == EXIT_OK
+    captured = capsys.readouterr().out
+    assert "manifest identity" not in captured  # no override: nothing is deviated or skipped
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["seed_manifest_id"] == pin["manifest_id"]
+    assert manifest["seed_manifest_sha256"] == pin["sha256"]
+
+
+def test_a_frozen_spec_without_the_pinned_manifest_identity_refuses(
+    capsys: Any, tmp_path: Path
+) -> None:
+    """C0b has not filled the leaf: the campaign path refuses with MANIFEST_NOT_FROZEN."""
+    code = calibrate_main(
+        [
+            "--spec",
+            str(frozen_spec_file(tmp_path, pin_manifest=False)),
+            "--repo-root",
+            str(REPO),
+            "--fixture-scale",
+            "--phase",
+            "certification",
+        ]
+    )
+    assert code == EXIT_REFUSED
+    assert "MANIFEST_NOT_FROZEN" in capsys.readouterr().err
+
+
+def test_a_drawn_manifest_that_differs_from_the_pin_refuses(capsys: Any, tmp_path: Path) -> None:
+    """A redrawn (or mutated) manifest is never presented as the frozen one (PD39)."""
+    import yaml
+
+    path = frozen_spec_file(tmp_path)
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document["seeds"]["certification_manifest_sha256"]["value"] = "0" * 64
+    path.write_text(yaml.safe_dump(document, sort_keys=True, allow_unicode=True), encoding="utf-8")
+    code = calibrate_main(
+        [
+            "--spec",
+            str(path),
+            "--repo-root",
+            str(REPO),
+            "--fixture-scale",
+            "--phase",
+            "certification",
+        ]
+    )
+    assert code == EXIT_REFUSED
+    assert "SEED_MANIFEST_MISMATCH" in capsys.readouterr().err
+
+
+def test_a_declared_shape_override_is_reported_and_never_silent(
+    capsys: Any, tmp_path: Path
+) -> None:
+    """A fixture-scale ``--worlds`` deviation from the pinned manifest shape is printed."""
+    code = calibrate_main(
+        [*_common(tmp_path), "--phase", "certification", "--out-dir", str(tmp_path / "dev")]
+    )
+    assert code == EXIT_OK
+    captured = capsys.readouterr().out
+    assert "manifest identity: a declared fixture-scale override" in captured
+    assert "not compared" in captured
 
 
 def test_the_real_spec_is_refused_by_the_campaign_path(capsys: Any) -> None:

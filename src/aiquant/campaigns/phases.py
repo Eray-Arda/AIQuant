@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -37,10 +37,19 @@ from aiquant.campaigns.runner import CampaignOutcome, CampaignSettings, run_camp
 from aiquant.campaigns.runtime import Extrapolation, SliceMeasurement, extrapolate
 from aiquant.campaigns.seeds import CALIBRATION, CERTIFICATION, SeedManifest
 from aiquant.holdout.seal import AccessContext, Region
-from aiquant.nulls.manifest import RuntimeSizing, WorldManifest, runtime_sizing
+from aiquant.nulls.gates import WorldGateError, WorldGateReport, not_applicable
+from aiquant.nulls.manifest import (
+    DESIGN_WORLD,
+    DesignRole,
+    RuntimeSizing,
+    WorldManifest,
+    design_index,
+    runtime_sizing,
+)
 from aiquant.nulls.tables import TableSet
 from aiquant.nulls.worlds.common import synthetic_calendar
 from aiquant.nulls.worlds.planted import delta_for, planted_edge_world
+from aiquant.nulls.worlds.zero_edge import drawn_zero_edge_world, zero_edge_world
 from aiquant.search.eval.world import WorldTables, load_world_tables
 from aiquant.search.spec import SearchSpec
 
@@ -53,7 +62,9 @@ __all__ = [
     "CampaignSite",
     "PhaseConfig",
     "PhaseResult",
+    "drawn_site",
     "principal_sites",
+    "require_principal_design",
     "run_phase",
 ]
 
@@ -61,16 +72,40 @@ CALIBRATION_PHASE: Final = "calibration"
 CERTIFICATION_PHASE: Final = "certification"
 POWER_PHASE: Final = "power"
 
-#: The design -> world mapping (the C5 fixture's own identity: ``guide_name`` per world id).
-DESIGN_WORLD: Final[Mapping[str, str]] = {
-    "zero_edge": "W-ZE",
-    "broken_link": "W-BL",
-    "cross_sectional": "W-XS",
-    "funding": "W-FN",
-}
-
 #: The design names the certification recognises (the Gate C record's own enum).
 DESIGN_NAMES: Final[tuple[str, ...]] = ("zero_edge", "broken_link", "cross_sectional", "funding")
+
+#: The canonical design name of each world id (the C5 index is the single source of truth).
+_CANONICAL_BY_WORLD: Final[Mapping[str, str]] = {
+    world_id: design for design, world_id in DESIGN_WORLD.items()
+}
+
+
+def require_principal_design(design: str) -> str:
+    """The canonical name of a design that may run calibration/certification campaigns.
+
+    The exclusion is enforced **here**, at the campaign start, and not only in the nulls CLI: the
+    economic-friction scenario, the accounting/leakage suites and the planted power curve resolve
+    through :func:`aiquant.nulls.manifest.design_index` and are refused with the typed
+    ``DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET`` (PD38; [G p.25]: the bound is over the principal null
+    designs, and pooling a non-counting world in would lower it).
+
+    Raises:
+        KeyError: the design resolves to no declared world under any spelling.
+        CampaignError: the design is declared but does not count toward the campaign error estimate.
+    """
+    row = design_index(design)
+    if (
+        not row.counts_toward_campaign_error
+        or row.design_role is not DesignRole.PRINCIPAL_NULL_DESIGN
+    ):
+        raise CampaignError(
+            f"the design {design!r} resolves to {row.world_id} ({row.design_role}), which does not "
+            "count toward the campaign error estimate; the [G p.25]/PD38 bound is decided per "
+            "principal null design and a non-principal world is refused at the campaign start",
+            CampaignRefusal.DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET,
+        )
+    return _CANONICAL_BY_WORLD[row.world_id]
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +120,8 @@ class CampaignSite:
     manifest: WorldManifest
     context: AccessContext
     root: Path
+    seed: int | None = None
+    gate: WorldGateReport | None = None
 
     def write(self) -> None:
         """Write the discovery-region tables (once, in the parent, before any worker reads)."""
@@ -126,46 +163,119 @@ def principal_sites(designs: Sequence[str], *, out_dir: Path) -> tuple[CampaignS
     Each site holds only its **discovery-region** rows: the world's own synthetic holdout is
     excluded by the region gate (PD51), so a campaign can never read it.
 
+    These are the **declared constructions** (the identity realization), used to report the family
+    and as the reproducible base of the per-campaign draws; a campaign builds its own site through
+    :func:`drawn_site`, so no two campaigns share one world realization ([G p.25]).
+
     Raises:
-        KeyError: a design is not one of the four principal designs.
+        KeyError: a design resolves to no declared world under any spelling.
+        CampaignError: a design does not count toward the campaign error estimate.
+    """
+    sites: list[CampaignSite] = []
+    for design in designs:
+        canonical = require_principal_design(design)
+        world = _declared_world(canonical, zero_edge_world())
+        sites.append(
+            _site(
+                design=canonical,
+                world=world,
+                out_dir=out_dir,
+                root_name=world.manifest().world_id,
+                seed=None,
+            )
+        )
+    return tuple(sites)
+
+
+def _declared_world(design: str, zero_edge: Any, *, seed: int | None = None) -> Any:
+    """The declared world of one principal design, on a given (possibly drawn) W-ZE realization.
+
+    The cross-sectional null's own signal-transform seed is the campaign seed when the world is a
+    per-campaign draw (its ``signal_transform_seed`` is recorded in the manifest beside the W-ZE
+    draw parameters).
     """
     from aiquant.nulls.worlds.broken_link import broken_link_world
     from aiquant.nulls.worlds.cross_sectional import cross_sectional_null
     from aiquant.nulls.worlds.funding import funding_null_world
-    from aiquant.nulls.worlds.zero_edge import zero_edge_world
 
-    zero_edge = zero_edge_world()
-    built: dict[str, Any] = {
-        "zero_edge": zero_edge,
-        "broken_link": broken_link_world(zero_edge),
-        "cross_sectional": cross_sectional_null(zero_edge),
-        "funding": funding_null_world(zero_edge),
-    }
-    sites: list[CampaignSite] = []
-    for design in designs:
-        if design not in built:
-            raise KeyError(f"{design!r} is not one of the principal designs {DESIGN_NAMES}")
-        world = built[design]
-        manifest = world.manifest()
-        tables = world.tables()
-        keep, decisions = _discovery_view(
-            tables, _world_decision_days(tables), manifest.holdout_days
+    if design == "zero_edge":
+        return zero_edge
+    if design == "broken_link":
+        return broken_link_world(zero_edge)
+    if design == "cross_sectional":
+        if seed is None:
+            return cross_sectional_null(zero_edge)
+        return cross_sectional_null(zero_edge, seed=seed)
+    if design == "funding":
+        return funding_null_world(zero_edge)
+    raise CampaignError(  # pragma: no cover - require_principal_design admits only these four
+        f"{design!r} has no declared world builder",
+        CampaignRefusal.DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET,
+    )
+
+
+def _gate_report(world: Any) -> WorldGateReport:
+    """The pre-campaign coherence gate of one world, translated into a typed C6 refusal.
+
+    Raises:
+        CampaignError: the world is not coherent, not an enumerated realization, or not detected
+            (``specs/c5_design.md`` section 5.3; the C5 codes are preserved in the message).
+    """
+    gate: Callable[[], WorldGateReport] | None = getattr(world, "require_campaign_gate", None)
+    if gate is None:
+        return not_applicable(
+            world.world_id,
+            "the world carries no zero-edge innovation tape: the shuffle-detection family is "
+            "defined on the zero-edge construction",
         )
-        sites.append(
-            CampaignSite(
-                world_id=manifest.world_id,
-                design=design,
-                tables=keep,
-                decisions=decisions,
-                return_days=decisions,
-                manifest=manifest,
-                context=AccessContext.for_evaluator(
-                    synthetic_calendar(manifest.holdout_days), declared_region=Region.DISCOVERY
-                ),
-                root=out_dir / manifest.world_id,
-            )
-        )
-    return tuple(sites)
+    try:
+        report: WorldGateReport = gate()
+    except WorldGateError as exc:
+        raise CampaignError(str(exc), CampaignRefusal(str(exc.code))) from None
+    return report
+
+
+def _site(
+    *,
+    design: str,
+    world: Any,
+    out_dir: Path,
+    root_name: str,
+    seed: int | None,
+) -> CampaignSite:
+    """Build one site and run the pre-campaign gate on its world before any campaign starts."""
+    report = _gate_report(world)
+    manifest = world.manifest()
+    tables = world.tables()
+    keep, decisions = _discovery_view(tables, _world_decision_days(tables), manifest.holdout_days)
+    return CampaignSite(
+        world_id=manifest.world_id,
+        design=design,
+        tables=keep,
+        decisions=decisions,
+        return_days=decisions,
+        manifest=manifest,
+        context=AccessContext.for_evaluator(
+            synthetic_calendar(manifest.holdout_days), declared_region=Region.DISCOVERY
+        ),
+        root=out_dir / root_name,
+        seed=seed,
+        gate=report,
+    )
+
+
+def drawn_site(design: str, *, seed: int, out_dir: Path, root_name: str) -> CampaignSite:
+    """One campaign's own world realization, drawn deterministically from its campaign seed.
+
+    [G p.25] ("100 independent certification campaigns per principal null design ... so repeated
+    runs can be assessed"; PD45: "the fitted vector and the per-campaign draw seed are recorded in
+    every campaign manifest"): each campaign regenerates its world from ``(world_id,
+    campaign_seed)`` and its site carries that seed and the gate report of the drawn realization.
+    """
+    canonical = require_principal_design(design)
+    zero_edge = drawn_zero_edge_world(seed)
+    world = _declared_world(canonical, zero_edge, seed=seed)
+    return _site(design=canonical, world=world, out_dir=out_dir, root_name=root_name, seed=seed)
 
 
 def planted_site(
@@ -183,21 +293,14 @@ def planted_site(
         merne=merne,
         plant_horizon_days=horizon_days,
     )
-    manifest = world.manifest()
-    keep, decisions = _discovery_view(
-        world.tables(), _world_decision_days(world.tables()), manifest.holdout_days
-    )
-    return CampaignSite(
-        world_id=manifest.world_id,
+    return _site(
         design="planted_edge",
-        tables=keep,
-        decisions=decisions,
-        return_days=decisions,
-        manifest=manifest,
-        context=AccessContext.for_evaluator(
-            synthetic_calendar(manifest.holdout_days), declared_region=Region.DISCOVERY
+        world=world,
+        out_dir=out_dir,
+        root_name=(
+            f"{world.manifest().world_id}-{multiplier_text.replace('/', '_')}-{horizon_days}d"
         ),
-        root=out_dir / f"{manifest.world_id}-{multiplier_text.replace('/', '_')}-{horizon_days}d",
+        seed=None,
     )
 
 
@@ -236,7 +339,13 @@ class PhaseResult:
     power: PowerGrid | None
     extrapolation: Extrapolation | None
     workers: int
+    workers_reason: str | None = None
     sites: tuple[CampaignSite, ...] = field(default_factory=tuple)
+
+    @property
+    def execution_mode(self) -> str:
+        """The mode the phase actually used: the fork pool, or serial for a declared reason."""
+        return "fork_pool" if self.workers_reason is None and self.workers > 1 else "serial"
 
     def digest(self) -> str:
         """SHA-256 over the records' canonical JSON (two runs must agree, byte for byte)."""
@@ -261,6 +370,8 @@ class PhaseResult:
             "promotions": self.promotions,
             "campaign_error_events": self.campaign_events,
             "workers": self.workers,
+            "workers_mode": self.execution_mode,
+            "workers_reason": self.workers_reason,
             "records_sha256": self.digest(),
             "decision": None if self.decision is None else self.decision.to_record(),
             "calibration_margin": None if self.margin is None else self.margin.to_record(),
@@ -311,14 +422,25 @@ def _worker(task: _Task) -> Mapping[str, Any]:
 
 def _run_tasks(
     tasks: Sequence[_Task], *, workers: int, registry: Any
-) -> tuple[Mapping[str, Any], ...]:
+) -> tuple[tuple[Mapping[str, Any], ...], int, str | None]:
     """Run the tasks in declared order: serially, or through the capped fork pool.
 
     With a registry present the run is **serial**: a worker never writes to the registry, so the
-    parent records every campaign and authorizes through C1's ledger in declared order.
+    parent records every campaign and authorizes through C1's ledger in declared order. The return
+    value carries the **actual** worker count and the reason the mode was chosen, so a phase never
+    reports a requested parallelism it did not use.
+
+    Returns:
+        ``(records, workers_used, mode_reason)`` with ``mode_reason`` ``None`` for the pool path.
     """
-    if registry is None and worker_cap(workers) > 1 and len(tasks) > 1:
-        return tuple(map_declared(_worker, tuple(tasks), workers=workers).results)
+    cap = worker_cap(workers)
+    if registry is None and cap > 1 and len(tasks) > 1:
+        return (tuple(map_declared(_worker, tuple(tasks), workers=workers).results), cap, None)
+    reason = (
+        "registry_open_no_worker_touches_the_registry"
+        if registry is not None
+        else ("worker_cap_is_one" if cap <= 1 else "a_single_task_has_no_pool")
+    )
     records: list[Mapping[str, Any]] = []
     for task in tasks:
         outcome = run_campaign(
@@ -337,7 +459,7 @@ def _run_tasks(
             seed_manifest=task.seed_manifest,
         )
         records.append(outcome.record)
-    return tuple(records)
+    return (tuple(records), 1, reason)
 
 
 def _budget_for(task: _Task, registry: Any) -> Any:
@@ -384,14 +506,25 @@ def run_phase(config: PhaseConfig) -> PhaseResult:
             CampaignRefusal.UNKNOWN_PHASE,
         )
     block = CALIBRATION if config.phase == CALIBRATION_PHASE else CERTIFICATION
-    sites = principal_sites(config.designs, out_dir=config.out_dir / config.phase)
-    for site in sites:
-        site.write()
-    tasks = _design_tasks(config, sites, block)
+    # design enforcement at the campaign start: every design must be a principal null design
+    # (the friction scenario and the structural suites are refused here, with their own code); the
+    # names are canonicalised so a design's alias and its canonical name cannot both appear
+    designs = tuple(require_principal_design(design) for design in config.designs)
+    if len(set(designs)) != len(designs):
+        raise CampaignError(
+            f"the phase declares the design(s) {list(config.designs)} more than once under their "
+            "canonical names; a design has one campaign block per phase",
+            CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+        )
+    tasks = _design_tasks(config, block)
+    for task in tasks:
+        task.site.write()
     registry = _open_registry(config)
     _record_campaigns(registry, tasks, code_commit=settings.code_commit)
-    records = _run_tasks(tasks, workers=config.workers, registry=registry)
-    failures = _failures_per_design(records, config.designs)
+    records, workers_used, workers_reason = _run_tasks(
+        tasks, workers=config.workers, registry=registry
+    )
+    failures = _failures_per_design(records, designs)
     reaching = sum(1 for record in records if record["reached_primary_test"])
     promotions = sum(int(record["promotion"]["R_b"]) for record in records)
     events = sum(int(record["promotion"]["I_b"]) for record in records)
@@ -402,12 +535,12 @@ def run_phase(config: PhaseConfig) -> PhaseResult:
     )
     margin = (
         calibration_margin(
-            designs=config.designs,
+            designs=designs,
             calibration_campaigns_per_design=config.campaigns_per_design,
             promotions_observed=promotions,
             declared_size=int(settings.spec.value("certification.fresh_null_campaigns_per_design")),
             parameters=settings.parameters,
-            pooled_calibration_size=config.campaigns_per_design * len(config.designs),
+            pooled_calibration_size=config.campaigns_per_design * len(designs),
         )
         if config.phase == CALIBRATION_PHASE
         else None
@@ -425,29 +558,41 @@ def run_phase(config: PhaseConfig) -> PhaseResult:
         margin=margin,
         power=None,
         extrapolation=_extrapolation(settings.spec, config),
-        workers=worker_cap(config.workers),
-        sites=sites,
+        workers=workers_used,
+        workers_reason=workers_reason,
+        sites=tuple(task.site for task in tasks),
     )
 
 
-def _design_tasks(
-    config: PhaseConfig, sites: Sequence[CampaignSite], block: str
-) -> tuple[_Task, ...]:
-    """The campaign tasks of a design phase, in the frozen manifest's own seed order."""
+def _design_tasks(config: PhaseConfig, block: str) -> tuple[_Task, ...]:
+    """The campaign tasks of a design phase, in the frozen manifest's own seed order.
+
+    Every campaign's site is **its own world realization**, drawn from the campaign's seed
+    (``drawn_site``), so the [G p.25] independence claim ("100 independent certification campaigns
+    per principal null design") is a property of the run and not a note about it.
+    """
     tasks: list[_Task] = []
-    for site in sites:
-        seeds = config.seed_manifest.seeds(block, site.design)
+    for design in config.designs:
+        canonical = require_principal_design(design)
+        seeds = config.seed_manifest.seeds(block, design)
         if len(seeds) < config.campaigns_per_design:
             raise CampaignError(
-                f"the frozen manifest holds {len(seeds)} {block} seeds for {site.design} but the "
+                f"the frozen manifest holds {len(seeds)} {block} seeds for {design} but the "
                 f"phase needs {config.campaigns_per_design}",
                 CampaignRefusal.SEED_MANIFEST_MISSING,
             )
         for index, seed in enumerate(seeds[: config.campaigns_per_design], start=1):
+            campaign_id = f"{design}-{block}-{index:04d}"
+            site = drawn_site(
+                canonical,
+                seed=seed,
+                out_dir=config.out_dir / config.phase,
+                root_name=campaign_id,
+            )
             tasks.append(
                 _Task(
                     site=site,
-                    campaign_id=f"{site.design}-{block}-{index:04d}",
+                    campaign_id=campaign_id,
                     seed=seed,
                     block=block,
                     settings=config.settings,
@@ -538,7 +683,9 @@ def _run_power_phase(config: PhaseConfig) -> PhaseResult:
                 )
                 for index in range(config.power_runs_per_cell)
             )
-    records = _run_tasks(tuple(tasks), workers=config.workers, registry=None)
+    records, workers_used, workers_reason = _run_tasks(
+        tuple(tasks), workers=config.workers, registry=None
+    )
     recovered: dict[tuple[str, int], int] = {}
     for task, record in zip(tasks, records, strict=True):
         multiplier_text = task.campaign_id.split("-")[1]
@@ -563,7 +710,8 @@ def _run_power_phase(config: PhaseConfig) -> PhaseResult:
         margin=None,
         power=grid,
         extrapolation=_extrapolation(settings.spec, config),
-        workers=worker_cap(config.workers),
+        workers=workers_used,
+        workers_reason=workers_reason,
         sites=tuple(sites),
     )
 
