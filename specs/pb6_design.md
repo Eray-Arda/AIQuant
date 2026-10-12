@@ -147,7 +147,7 @@ is validated by the builder before anything is written. Top-level keys:
 ### 2.2 `checks_performed`, `test_suites` ([G p.2] "checks performed")
 
 The module runs, in a fixed order (never re-sorted), the committed and manifest-locked oracles of the
-work packages the record rests on, and two **independent replays**:
+work packages the record rests on, two **independent replays** and one **read-out**:
 
 | check id | command | what it measures |
 |---|---|---|
