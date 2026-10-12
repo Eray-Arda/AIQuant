@@ -18,6 +18,7 @@ from aiquant.crypto.baselines import report as report_module
 from aiquant.crypto.baselines import trend as trend_module
 from aiquant.crypto.baselines import venue_benchmark as benchmark_module
 from aiquant.crypto.baselines import xsmom as xsmom_module
+from aiquant.crypto.baselines.exact import exact_text
 from aiquant.crypto.baselines.panels import (
     BaselineInputs,
     BaselineParameters,
@@ -326,13 +327,19 @@ def test_trend_execution_unfilled_and_cost_guards(parameters: BaselineParameters
 def test_trend_execution_reports_the_zero_latency_counterfactual(
     parameters: BaselineParameters,
 ) -> None:
-    """The forbidden zero-latency notional and the unfilled list are part of the record."""
+    """The forbidden zero-latency notional and the unfilled list are part of the record.
+
+    The notional is asserted on the **exact value** and on its rendering: this world compounds 100
+    days of 1 % steps, so the notional's exact text is longer than the class-7 limit and the record
+    carries its digest form (`aiquant.crypto.baselines.exact`), never a raw ``str`` of the value.
+    """
     world = tiny_world(parameters, days=100, signed=("AAAUSDT", "BBBUSDT"))
     book = trend_module.trend_book(world, world.decision_days()[-1])
     execution = trend_module.trend_execution(world, book)
     mapping = execution.as_mapping()
     assert mapping["no_fill_at_the_signal_price"] is True
-    assert Fraction(str(mapping["zero_latency_notional_usd"])) > 0
+    assert execution.zero_latency_notional_usd > 0
+    assert mapping["zero_latency_notional_usd"] == exact_text(execution.zero_latency_notional_usd)
     assert all(
         fill.fill_price_usd != fill.decision_price_usd
         for fill in execution.fills

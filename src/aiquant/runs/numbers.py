@@ -9,6 +9,13 @@ Conventions (``tests/fixtures/hand/runner/SCHEMA.md`` section 1, D78 U-R7):
   decision is made from the integers' bit lengths, never by converting a huge integer to text
   (D104 follow-up), and a fraction whose text cannot be produced at all — the cumulative series of
   the real run reaches thousands of digits — is digested from its bytes;
+* a **scalar** field whose text is not wanted in full (a plain ``"n/d"`` string in a report that
+  carries one value per day, not an encoded number) is published through :func:`exact_text`: the
+  exact text while it is at most the caller's limit, else the digest of the value. The full-span
+  PB5 report carries millions of above-the-limit values (a compounded equity's exact terms), so
+  the digest form deliberately does **not** carry ``fraction_chars``: counting decimal digits
+  exactly costs powers of ten (~0.15 s at 300,000 digits, superlinear) while the digest is linear
+  in the value's bytes;
 * a square root of a non-square rational (the low-volatility ``vol``) is
   ``{exact_square, decimal, decimal_is_exact: false, decimal_significant_digits: 25}`` plus
   ``sign: "negative"`` for the signal ``-vol``; a perfect square is given in the rational form;
@@ -37,6 +44,7 @@ __all__ = [
     "decimal_text",
     "exact_fraction_chars",
     "exact_number_json",
+    "exact_text",
     "fraction_bytes_sha256",
     "fraction_sha256",
     "fraction_text",
@@ -186,11 +194,27 @@ def fraction_sha256(value: Fraction) -> str:
     return fraction_bytes_sha256(value)
 
 
+def _digits_within(value: int, limit: int) -> bool:
+    """Whether ``abs(value)`` has at most ``limit`` decimal digits (no huge integer conversion).
+
+    The bit-length bounds answer it outright whenever they do not straddle ``limit``; only the
+    ambiguous band (a handful of digit counts wide) is counted exactly. Without this short-circuit
+    a value far above the limit pays for the full exact count — thousands of digits of powers of
+    ten — which the full-span reports cannot afford (millions of such values).
+    """
+    low, high = _digit_bounds(value)
+    if high <= limit:
+        return True
+    if low > limit:
+        return False
+    return _decimal_digits(value) <= limit
+
+
 def _text_producible(value: Fraction) -> bool:
     """Whether CPython can build the fraction text at all (both integers inside the str guard)."""
     limit = sys.get_int_max_str_digits()
     guard = limit if 0 < limit < _DEFAULT_INT_STR_DIGIT_GUARD else _DEFAULT_INT_STR_DIGIT_GUARD
-    return _decimal_digits(value.numerator) <= guard and _decimal_digits(value.denominator) <= guard
+    return _digits_within(value.numerator, guard) and _digits_within(value.denominator, guard)
 
 
 def _terminating_scale(denominator: int) -> int | None:
@@ -247,6 +271,32 @@ def exact_number_json(value: Fraction, *, max_fraction_chars: int | None = None)
     out["fraction_chars"] = exact_fraction_chars(value)
     out["fraction_sha256"] = fraction_sha256(value)
     return out
+
+
+def exact_text(value: Fraction, *, max_fraction_chars: int | None = None) -> str | dict[str, Any]:
+    """The scalar text of an exact fraction: ``"n/d"``, or its digest above ``max_fraction_chars``.
+
+    This is the plain-string sibling of :func:`exact_number_json`: a report field stays the
+    fraction text while that text fits ``max_fraction_chars`` (the established convention, e.g.
+    ``recon.packet.MAX_FRACTION_CHARS`` and ``runs.phase2b.MAX_FRACTION_CHARS``), and above it the
+    value is replaced by ``{"fraction_sha256": ...}`` — the same digest definition the encoded form
+    publishes (:func:`fraction_sha256`). The route is decided from the integers' bit lengths and
+    the digest is computed from the documented byte encoding, so no path here converts a huge
+    integer to decimal text; two renders of one value are identical, which is what lets two
+    full-span runs byte-compare.
+
+    ``fraction_chars`` is deliberately absent: on the full-span reports the above-the-limit values
+    number in the millions and the exact character count costs a superlinear powers-of-ten
+    comparison per value (~0.15 s at 300,000 digits), while the digest is linear in the value's
+    bytes. The count stays available, and affordable, exactly where the values are few:
+    :func:`exact_number_json` publishes it for the encoded reports.
+
+    With ``max_fraction_chars`` ``None`` the exact text is always returned (the pre-existing
+    rendering), so a caller that wants it keeps it.
+    """
+    if max_fraction_chars is None or _text_within(value, max_fraction_chars):
+        return fraction_text(value)
+    return {"fraction_sha256": fraction_sha256(value)}
 
 
 def _sqrt_decimal(square: Fraction) -> Decimal:

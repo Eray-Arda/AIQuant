@@ -53,6 +53,7 @@ from types import MappingProxyType
 from aiquant.crypto.baselines import carry as carry_module
 from aiquant.crypto.baselines import trend as trend_module
 from aiquant.crypto.baselines import xsmom as xsmom_module
+from aiquant.crypto.baselines.exact import exact_number, exact_text, exact_text_map
 from aiquant.crypto.baselines.panels import BaselineInputs, SettlementLedger, fill_instant_utc
 from aiquant.crypto.baselines.venue_benchmark import VenueBenchmark, venue_benchmark
 from aiquant.crypto.ledger.costs import CostModel, execution_cost
@@ -140,27 +141,37 @@ class DailyBaselineRecord:
     note: str = ""
 
     def as_mapping(self) -> Mapping[str, object]:
-        """A JSON-safe record of the day."""
+        """A JSON-safe record of the day.
+
+        Every exact value goes through :func:`~aiquant.crypto.baselines.exact.exact_text`: the
+        full-span run carries compounded-equity terms with hundreds of thousands of digits (the
+        class-7 crash was this method's ``str`` on a 2,376th-day equity), so an exact fraction
+        longer than the established limit is published as its digest instead of its text. Values
+        under the limit render exactly as before.
+
+        The two **equity** fields go through
+        :func:`~aiquant.crypto.baselines.exact.exact_number` instead: above the limit they carry
+        the encoded readable form (`{"decimal", "decimal_is_exact", "fraction_chars",
+        "fraction_sha256"}`), so the
+        record's own account level stays a number a reader can parse (the controller's ruling,
+        2026-10-12, option (b)); the digest keeps the record injective.
+        """
         return MappingProxyType(
             {
                 "day": self.day.isoformat(),
-                "equity_start_usd": str(self.equity_start_usd),
-                "equity_end_usd": str(self.equity_end_usd),
-                "daily_net_account_return": str(self.net_return),
-                "no_cost_daily_net_return": str(self.no_cost_return),
-                "gross_pnl_usd": str(self.gross_pnl_usd),
-                "funding_usd": str(self.funding_usd),
-                "trading_costs_usd": str(self.trading_costs_usd),
-                "gross_exposure": str(self.gross_exposure),
-                "net_exposure": str(self.net_exposure),
-                "turnover": str(self.turnover),
-                "pretrade_weights": {
-                    name: str(value) for name, value in sorted(self.pretrade_weights.items())
-                },
-                "turnover_equity_usd": str(self.turnover_equity_usd),
-                "cost_scenarios": {
-                    name: str(value) for name, value in sorted(self.cost_scenarios.items())
-                },
+                "equity_start_usd": exact_number(self.equity_start_usd),
+                "equity_end_usd": exact_number(self.equity_end_usd),
+                "daily_net_account_return": exact_text(self.net_return),
+                "no_cost_daily_net_return": exact_text(self.no_cost_return),
+                "gross_pnl_usd": exact_text(self.gross_pnl_usd),
+                "funding_usd": exact_text(self.funding_usd),
+                "trading_costs_usd": exact_text(self.trading_costs_usd),
+                "gross_exposure": exact_text(self.gross_exposure),
+                "net_exposure": exact_text(self.net_exposure),
+                "turnover": exact_text(self.turnover),
+                "pretrade_weights": exact_text_map(self.pretrade_weights),
+                "turnover_equity_usd": exact_text(self.turnover_equity_usd),
+                "cost_scenarios": exact_text_map(self.cost_scenarios),
                 "skipped": [
                     {"instrument_id": name, "reason_code": code} for name, code in self.skipped
                 ],
