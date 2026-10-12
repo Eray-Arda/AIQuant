@@ -32,12 +32,17 @@ __all__ = [
     "CALIBRATION",
     "CERTIFICATION",
     "DRAW_PROCEDURE_PATH",
+    "FROZEN_MANIFEST_PATH",
+    "FROZEN_MANIFEST_PATHS",
     "SEED_BLOCK_CONSTRUCTION",
     "SEED_BLOCK_SEPARATION",
+    "FrozenManifestIdentity",
     "ManifestShape",
     "SeedBlock",
     "SeedManifest",
     "draw_manifest",
+    "frozen_manifest_identity",
+    "require_manifest_identity",
     "unused_seed_probe",
 ]
 
@@ -47,6 +52,18 @@ CERTIFICATION: Final = "certification"
 
 #: The spec leaf the C6-A3 draw procedure is frozen in (C0b fills it at ``FROZEN_v1``).
 DRAW_PROCEDURE_PATH: Final = "seeds.certification_draw_procedure"
+
+#: The spec leaves that pin the **frozen certification manifest's identity** (C0b fills them at
+#: ``FROZEN_v1``; the same read-and-refuse pattern as the draw procedure): the manifest's id, its
+#: freeze instant and its canonical SHA-256 — the digest of the manifest the certification must
+#: draw (plan C6; PD39: the manifest is frozen after the procedure freeze).
+FROZEN_MANIFEST_PATHS: Final[tuple[tuple[str, str], ...]] = (
+    ("manifest_id", "seeds.certification_manifest_id"),
+    ("frozen_at", "seeds.certification_manifest_frozen_at"),
+    ("sha256", "seeds.certification_manifest_sha256"),
+)
+#: The first of the three leaves (the name in the refusal messages).
+FROZEN_MANIFEST_PATH: Final = FROZEN_MANIFEST_PATHS[0][1]
 
 #: The separation between a design's calibration and certification blocks in the shaped manifest
 #: (the fixture's own construction: 100000..103019 calibration, 200000..203099 certification).
@@ -290,6 +307,85 @@ def draw_manifest(
         construction=f"{SEED_BLOCK_CONSTRUCTION} (spec procedure: {procedure})",
     )
     manifest.disjointness()
+    return manifest
+
+
+@dataclass(frozen=True, slots=True)
+class FrozenManifestIdentity:
+    """The frozen certification seed manifest's identity, as the spec pins it (C0b)."""
+
+    manifest_id: str
+    frozen_at: str
+    sha256: str
+
+
+def frozen_manifest_identity(spec: Any) -> FrozenManifestIdentity:
+    """Read the frozen manifest's identity from the spec (the C6-A3 read-and-refuse pattern).
+
+    Until C0b fills the three leaves at ``FROZEN_v1``, **every** run of a campaign path refuses
+    here: a manifest whose id, freeze instant and canonical digest are not pinned by the frozen
+    spec is not the frozen manifest of PD39, and an unpinned identity is never invented from a CLI
+    default.
+
+    Raises:
+        CampaignError: a leaf is absent, unresolved or empty (``MANIFEST_NOT_FROZEN``).
+    """
+    fields: dict[str, str] = {}
+    missing: list[str] = []
+    for name, path in FROZEN_MANIFEST_PATHS:
+        try:
+            value = spec.value(path)
+        except KeyError:
+            missing.append(path)
+            continue
+        text = "" if value is None else str(value)
+        if not text.strip():
+            missing.append(path)
+            continue
+        fields[name] = text
+    if missing:
+        raise CampaignError(
+            f"the search spec carries no {missing}: the certification seed manifest's identity "
+            "(its id, its freeze instant and its canonical sha256) is frozen in the spec at "
+            "FROZEN_v1 (C6-A3's pattern; plan C6; PD39) and a campaign never runs against an "
+            "unpinned manifest",
+            CampaignRefusal.MANIFEST_NOT_FROZEN,
+        )
+    return FrozenManifestIdentity(
+        manifest_id=fields["manifest_id"],
+        frozen_at=fields["frozen_at"],
+        sha256=fields["sha256"],
+    )
+
+
+def require_manifest_identity(
+    manifest: SeedManifest, identity: FrozenManifestIdentity
+) -> SeedManifest:
+    """The drawn manifest must be exactly the frozen one: id, freeze instant and canonical digest.
+
+    Raises:
+        CampaignError: any of the three differs from the spec's pin (``SEED_MANIFEST_MISMATCH``);
+            a redrawn or mutated manifest is never presented as the frozen one.
+    """
+    drawn = {
+        "manifest_id": manifest.manifest_id,
+        "frozen_at": manifest.frozen_at,
+        "sha256": manifest.sha256(),
+    }
+    pinned = {
+        "manifest_id": identity.manifest_id,
+        "frozen_at": identity.frozen_at,
+        "sha256": identity.sha256,
+    }
+    differing = sorted(name for name in pinned if pinned[name] != drawn[name])
+    if differing:
+        raise CampaignError(
+            "the drawn manifest differs from the frozen spec pins "
+            f"{[path for name, path in FROZEN_MANIFEST_PATHS if name in differing]} in "
+            f"{differing}: pinned {pinned}, drawn {drawn}; the certification runs the frozen "
+            "manifest, never a redrawn one (PD39)",
+            CampaignRefusal.SEED_MANIFEST_MISMATCH,
+        )
     return manifest
 
 

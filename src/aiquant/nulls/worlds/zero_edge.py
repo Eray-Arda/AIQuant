@@ -15,14 +15,25 @@ from fractions import Fraction
 from itertools import pairwise
 from typing import Final
 
+from aiquant.nulls.gates import (
+    WorldGateReport,
+    require_campaign_world,
+    world_gate_report,
+)
 from aiquant.nulls.generator import (
+    DAY_PERMUTATION_DRAW,
+    DECLARED_CONSTRUCTION_DRAW,
     CoherenceVerdict,
     MomentFitRow,
     ShuffleEnumeration,
     TapeMoments,
+    WorldDraw,
     ZeroEdgeParameters,
     ZeroEdgeTape,
     coherence_gates,
+    coherent_day_orders,
+    day_order_of,
+    draw_day_order,
     enumerate_single_row_shuffles,
     implied_simple_returns,
     mean_adjustment_identity,
@@ -44,8 +55,41 @@ __all__ = [
     "ZERO_EDGE_QUOTE_VOLUMES",
     "ZERO_EDGE_SYMBOLS",
     "ZeroEdgeWorld",
+    "drawn_zero_edge_world",
+    "require_world_gate_of",
+    "world_gate_of",
     "zero_edge_world",
 ]
+
+
+def world_gate_of(world_id: str, zero_edge: ZeroEdgeWorld) -> WorldGateReport:
+    """The pre-campaign gate report of a world that runs on a (possibly drawn) W-ZE tape.
+
+    The declared base is the fixture's own construction (:func:`zero_edge_tape`), so the gate
+    checks the realization against the enumerated family of the declared world, not against the
+    realization it was drawn from.
+    """
+    return world_gate_report(
+        world_id,
+        zero_edge.tape,
+        zero_edge.tape.parameters.declared_factor_path(),
+        base_tape=zero_edge_tape(),
+    )
+
+
+def require_world_gate_of(world_id: str, zero_edge: ZeroEdgeWorld) -> WorldGateReport:
+    """The hard pre-campaign gate of a world that runs on a (possibly drawn) W-ZE tape.
+
+    Raises:
+        WorldGateError: the world is not coherent, not an enumerated realization, or not detected.
+    """
+    return require_campaign_world(
+        world_id,
+        zero_edge.tape,
+        zero_edge.tape.parameters.declared_factor_path(),
+        base_tape=zero_edge_tape(),
+    )
+
 
 #: The world's nine day rows: a baseline day plus the eight innovation days (fixture calendar).
 ZERO_EDGE_DAY_DATES: Final[tuple[str, ...]] = (
@@ -126,9 +170,46 @@ class ZeroEdgeWorld:
             moment_vector={row.moment: row.fitted for row in reports},
         )
 
+    def draw(self) -> WorldDraw:
+        """This realization's declared draw: the family member its tape realizes (PD45).
+
+        The undeclared default construction is named as such rather than given an invented seed.
+        """
+        order = day_order_of(zero_edge_tape(), self.tape)
+        if order is None:
+            return WorldDraw(
+                seed=self.tape.parameters.seed,
+                kind="undeclared_construction",
+                index=0,
+                family_size=0,
+                day_order=tuple(range(self.tape.days)),
+            )
+        family = coherent_day_orders()
+        if order in family:
+            return WorldDraw(
+                seed=self.tape.parameters.seed,
+                kind=DAY_PERMUTATION_DRAW,
+                index=family.index(order),
+                family_size=len(family),
+                day_order=order,
+            )
+        return WorldDraw(
+            seed=self.tape.parameters.seed,
+            kind=DECLARED_CONSTRUCTION_DRAW,
+            index=0,
+            family_size=len(family),
+            day_order=order,
+        )
+
     def parameter_block(self) -> dict[str, str]:
-        """The generator parameters, canonicalised for the campaign manifest (PD45)."""
+        """The generator parameters, canonicalised for the campaign manifest (PD45).
+
+        The per-campaign draw is recorded here ([G p.25] "data-generator parameters ... as part of
+        each campaign so repeated runs can be assessed"): the draw seed, the declared draw
+        construction and the joint day order the seed selected.
+        """
         params = self.tape.parameters
+        draw = self.draw()
         return {
             "factor_channel_u": ",".join(str(v) for v in params.factor_channel_u),
             "channel_b": ",".join(str(v) for v in params.channel_b),
@@ -137,7 +218,27 @@ class ZeroEdgeWorld:
             "loading_c": ",".join(str(v) for v in params.loading_c),
             "lambda_loadings": ",".join(str(v) for v in params.lambda_loadings),
             "seed": str(params.seed),
+            "draw_seed": str(draw.seed),
+            "draw_kind": draw.kind,
+            "day_order": ",".join(str(day) for day in draw.day_order),
         }
+
+    def campaign_base_tape(self) -> ZeroEdgeTape:
+        """The declared construction this realization is drawn from (the family's base)."""
+        return zero_edge_tape()
+
+    def campaign_gate(self) -> WorldGateReport:
+        """The pre-campaign coherence/detection gate report of this realization (C5 §5.3)."""
+        return world_gate_of("W-ZE", self)
+
+    def require_campaign_gate(self) -> WorldGateReport:
+        """The hard pre-campaign gate: refuse a world that is not the declared, enumerated one.
+
+        Raises:
+            WorldGateError: the four gates fail, the realization is outside the enumerated family,
+                or a single-row alternative is undetected (``specs/c5_design.md`` section 5.3).
+        """
+        return require_world_gate_of("W-ZE", self)
 
     def price_levels(self, symbol: str) -> tuple[Decimal, ...]:
         """The exact price levels of one symbol (the fixture's 25-digit values)."""
@@ -253,3 +354,15 @@ def zero_edge_world(parameters: ZeroEdgeParameters | None = None) -> ZeroEdgeWor
     world = ZeroEdgeWorld(tape=tape, synthetic=synthetic)
     world.validate()
     return world
+
+
+def drawn_zero_edge_world(seed: int, parameters: ZeroEdgeParameters | None = None) -> ZeroEdgeWorld:
+    """One campaign's W-ZE world realization: the family member the campaign seed selects.
+
+    [G p.25] ("100 independent certification campaigns per principal null design ... so repeated
+    runs can be assessed"; PD45: "the fitted vector and the per-campaign draw seed are recorded in
+    every campaign manifest"): each campaign regenerates its own realization deterministically
+    from ``(world_id, campaign_seed)``, and the draw is reproducible from the recorded seed alone.
+    """
+    drawn, _ = draw_day_order(seed, parameters)
+    return zero_edge_world(drawn)

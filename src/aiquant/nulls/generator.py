@@ -26,34 +26,45 @@ digits for a CSV price.
 
 from __future__ import annotations
 
+import functools
 import itertools
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from fractions import Fraction
-from typing import Final
+from math import gcd
+from typing import Final, TypeVar
 
 from aiquant.nulls.tables import render_25_significant
 
 __all__ = [
     "C0B_MEASURED_NOT_AVAILABLE",
+    "DAY_PERMUTATION_DRAW",
+    "DECLARED_CONSTRUCTION_DRAW",
     "G3_BAND_HI",
     "G3_BAND_LO",
     "TOLERANCE_BOUND_TO_MEASURED_VALUE",
     "MomentFitRow",
     "ShuffleEnumeration",
     "TapeMoments",
+    "TwoRowShuffleEnumeration",
+    "WorldDraw",
     "ZeroEdgeParameters",
     "ZeroEdgeTape",
     "ar1_of_squared_returns",
     "coherence_gates",
+    "coherent_day_orders",
     "counterfactual_centered_simple_returns_total",
+    "day_order_of",
+    "draw_day_order",
     "enumerate_single_row_shuffles",
+    "enumerate_two_row_shuffles",
     "implied_simple_returns",
     "max_abs_simple_minus_log",
     "mean_pairwise_correlation",
     "moment_fit_report",
     "pairwise_structure",
+    "permuted_parameters",
     "population_central_moment",
     "population_mean",
     "price_path",
@@ -457,6 +468,26 @@ def zero_factor_witness(parameters: ZeroEdgeParameters | None = None) -> ZeroEdg
 
 
 # ------------------------------------------------------------- the shuffle family enumeration
+#
+# Two families are enumerated (the declaration is in ``specs/c5_design.md`` section 5.3):
+#
+# * the **single-row** family (one row permuted, the others held): 4 x 6720 = 26,880 arrangements,
+#   26,876 detected, 0 undetected non-identity alternatives. G2 forces ``r_sigma(d) = r_d`` for
+#   every ``d`` (a permutation of one row shifts day ``d``'s cross-sectional sum by
+#   ``r_sigma(d) - r_d`` unless the arrangement is the identity multiset), so this family's
+#   tolerance is the exact 0 and the enumeration confirms the argument.
+# * the **two-row** family (a pair of rows jointly rearranged, the others held):
+#   6 x 6720^2 = 270,950,400 arrangements. G2 fixes only the *pairwise* day-sum vector, and
+#   arrangements that move values between the two rows on different days keep it fixed, so the
+#   family carries undetected alternatives (a value crossing between the rows on one day is
+#   compensated on another). The counts are published; the family does NOT meet the exact-0
+#   tolerance, and this module never claims it does.
+#
+# Families permuting three or more rows are NOT enumerated and are outside the published tolerance
+# (``specs/c5_design.md`` section 5.3); the pre-campaign gate of :mod:`aiquant.nulls.gates` refuses
+# a world that is not a declared, enumerated realization.
+
+
 @dataclass(frozen=True, slots=True)
 class ShuffleEnumeration:
     """The exhaustive single-row shuffle count (the detection statistic; tolerance 0)."""
@@ -472,19 +503,106 @@ class ShuffleEnumeration:
 
     @property
     def detection_failed(self) -> bool:
-        """Whether any alternative arrangement passed the gates (it must not)."""
+        """Whether any single-row alternative arrangement passed the gates (it must not).
+
+        The published tolerance of this family is the exact 0. The two-row family is enumerated
+        separately by :func:`enumerate_two_row_shuffles` and its undetected alternatives are
+        published; the pre-campaign gate refuses a world whose verdict here fails.
+        """
         return self.total_undetected_alternatives > 0
 
 
-def distinct_arrangements(values: Sequence[Fraction]) -> Iterator[tuple[Fraction, ...]]:
+@dataclass(frozen=True, slots=True)
+class TwoRowShuffleEnumeration:
+    """The exhaustive two-row shuffle count (published beside the single-row one; C5 §5.3)."""
+
+    pairs_enumerated: int
+    arrangements_per_pair: int
+    total_arrangements: int
+    total_passing: int
+    total_detected: int
+    passing_identities: int
+    total_undetected_alternatives: int
+    tolerance: Fraction
+
+    @property
+    def detection_failed(self) -> bool:
+        """Whether the two-row family carries undetected alternatives (it does; published)."""
+        return self.total_undetected_alternatives > 0
+
+
+_T = TypeVar("_T")
+
+
+def distinct_arrangements(values: Sequence[_T]) -> Iterator[tuple[_T, ...]]:
     """Every distinct multiset arrangement of ``values`` (one row's 8!/3! = 6720 members)."""
-    seen: set[tuple[Fraction, ...]] = set()
+    seen: set[tuple[_T, ...]] = set()
     for permutation in itertools.permutations(range(len(values))):
         candidate = tuple(values[index] for index in permutation)
         if candidate in seen:
             continue
         seen.add(candidate)
         yield candidate
+
+
+def _integer_scaling(
+    matrix: Sequence[Sequence[Fraction]], factor_path: Sequence[Fraction]
+) -> tuple[list[list[int]], list[int]]:
+    """A matrix and its factor path in integers (one common denominator; gates are exact).
+
+    G1/G2 are equalities and G3/G4 are comparisons of ratios and products, so a common positive
+    scale leaves every gate's outcome unchanged; integers make the enumeration fast without
+    loosening anything.
+    """
+    denominator = 1
+    for row in matrix:
+        for value in row:
+            denominator = denominator * value.denominator // gcd(denominator, value.denominator)
+    for value in factor_path:
+        denominator = denominator * value.denominator // gcd(denominator, value.denominator)
+    scaled_matrix = [[int(value * denominator) for value in row] for row in matrix]
+    scaled_path = [int(value * denominator) for value in factor_path]
+    return (scaled_matrix, scaled_path)
+
+
+def _ar1_of_squares_in_band(row: Sequence[int]) -> bool:
+    """``G3_BAND_LO <= ar1_of_squared_returns(row) <= G3_BAND_HI``, exactly, over integers."""
+    squares = [value * value for value in row]
+    n = len(squares)
+    total = sum(squares)
+    numerator = sum((n * squares[d] - total) * (n * squares[d + 1] - total) for d in range(n - 1))
+    denominator = sum((n * value - total) ** 2 for value in squares)
+    if denominator == 0:
+        return False
+    # -1/10 <= numerator/denominator <= 2/5 with denominator > 0
+    return 10 * numerator >= -denominator and 5 * numerator <= 2 * denominator
+
+
+def _passes_all_gates_int(matrix: Sequence[Sequence[int]], factor_path: Sequence[int]) -> bool:
+    """The four gates over a candidate integer matrix, with the cheap exact checks first."""
+    for row in matrix:
+        if sum(row) != 0:
+            return False
+    width = len(factor_path)
+    for d in range(width):
+        if sum(row[d] for row in matrix) != factor_path[d]:
+            return False
+    for row in matrix:
+        if not _ar1_of_squares_in_band(row):
+            return False
+    for i in range(len(matrix)):
+        for j in range(i + 1, len(matrix)):
+            if sum(matrix[i][d] * matrix[j][d] for d in range(width)) <= 0:
+                return False
+    return True
+
+
+def _passes_all_gates(
+    matrix: Sequence[Sequence[Fraction]], factor_path: Sequence[Fraction]
+) -> bool:
+    """The four gates over a candidate matrix, with the cheap exact checks first."""
+    scaled_matrix, scaled_path = _integer_scaling(matrix, factor_path)
+    return _passes_all_gates_int(scaled_matrix, scaled_path)
 
 
 def enumerate_single_row_shuffles(
@@ -499,6 +617,7 @@ def enumerate_single_row_shuffles(
     replacing it.
     """
     declared = tuple(factor_path)
+    rows, scaled_path = _integer_scaling(tape.tape, declared)
     passing_total = 0
     total = 0
     per_row_arrangements = 0
@@ -506,11 +625,11 @@ def enumerate_single_row_shuffles(
     for index in range(tape.instruments):
         arrangements = 0
         passing = 0
-        for candidate in distinct_arrangements(tape.tape[index]):
+        for candidate in distinct_arrangements(rows[index]):
             arrangements += 1
-            matrix = [list(row) for row in tape.tape]
+            matrix = [list(row) for row in rows]
             matrix[index] = list(candidate)
-            if _passes_all_gates(matrix, declared):
+            if _passes_all_gates_int(matrix, scaled_path):
                 passing += 1
         per_row_arrangements = arrangements
         per_row_passing = passing
@@ -528,25 +647,58 @@ def enumerate_single_row_shuffles(
     )
 
 
-def _passes_all_gates(
-    matrix: Sequence[Sequence[Fraction]], factor_path: Sequence[Fraction]
-) -> bool:
-    """The four gates over a candidate matrix, with the cheap exact checks first."""
-    for row in matrix:
-        if sum(row) != 0:
-            return False
-    for d, declared in enumerate(factor_path):
-        if sum(row[d] for row in matrix) != declared:
-            return False
-    for row in matrix:
-        if not (G3_BAND_LO <= ar1_of_squared_returns(row) <= G3_BAND_HI):
-            return False
-    for i in range(len(matrix)):
-        for j in range(i + 1, len(matrix)):
-            covariance = sum(matrix[i][d] * matrix[j][d] for d in range(len(factor_path)))
-            if covariance <= 0:
-                return False
-    return True
+def enumerate_two_row_shuffles(
+    tape: ZeroEdgeTape, factor_path: Sequence[Fraction]
+) -> TwoRowShuffleEnumeration:
+    """Enumerate every pair of rows jointly; count the arrangements that pass all four gates.
+
+    The family of a pair ``(i, j)`` is the set of matrices whose other rows are held and whose rows
+    ``i``/``j`` are arbitrary arrangements of their multisets. G1 forces each row to sum to zero
+    and G2 fixes the pair's day-sum vector, so for every arrangement of row ``i`` there is **at
+    most one** row-``j`` arrangement that can pass (its day-``d`` complement); walking row ``i``'s
+    6720 distinct arrangements per pair is therefore exhaustive over the 6720^2 members of the
+    pair's family. The counts are published (the fixture's own single-row scope claim is corrected
+    in ``specs/c5_design.md`` section 5.3): the identity is always among the passing arrangements
+    and is not an alternative; the rest are undetected alternatives and the pair family does not
+    meet the exact-0 tolerance.
+    """
+    declared = tuple(factor_path)
+    rows, scaled_path = _integer_scaling(tape.tape, declared)
+    passing_total = 0
+    identity_total = 0
+    total = 0
+    arrangements_per_pair = 0
+    for i in range(tape.instruments):
+        for j in range(i + 1, tape.instruments):
+            target = tuple(rows[i][d] + rows[j][d] for d in range(len(scaled_path)))
+            multiset_j = sorted(rows[j])
+            arrangements = 0
+            passing = 0
+            for candidate in distinct_arrangements(rows[i]):
+                arrangements += 1
+                complement = tuple(target[d] - candidate[d] for d in range(len(scaled_path)))
+                if sorted(complement) != multiset_j:
+                    continue
+                matrix = [list(row) for row in rows]
+                matrix[i] = list(candidate)
+                matrix[j] = list(complement)
+                if _passes_all_gates_int(matrix, scaled_path):
+                    passing += 1
+                    if tuple(candidate) == tuple(rows[i]) and complement == tuple(rows[j]):
+                        identity_total += 1
+            arrangements_per_pair = arrangements
+            total += arrangements * arrangements
+            passing_total += passing
+    return TwoRowShuffleEnumeration(
+        pairs_enumerated=tape.instruments * (tape.instruments - 1) // 2,
+        arrangements_per_pair=arrangements_per_pair,
+        total_arrangements=total,
+        total_passing=passing_total,
+        total_detected=total - passing_total,
+        passing_identities=identity_total,
+        total_undetected_alternatives=passing_total - identity_total,
+        tolerance=Fraction(0),
+    )
 
 
 # ------------------------------------------------------------------- the moment-fit report
@@ -697,6 +849,203 @@ def moment_fit_report(
         )
     )
     return tuple(rows)
+
+
+# ------------------------------------------------------- the declared per-campaign world draw
+@dataclass(frozen=True, slots=True)
+class WorldDraw:
+    """One world realization's declared draw (PD45: the per-campaign draw seed is recorded).
+
+    ``kind`` is the declared draw construction, ``index`` the member of the enumerated family the
+    seed selected and ``day_order`` the joint day permutation applied to the declared construction
+    (the identity for the undeclared default).
+    """
+
+    seed: int
+    kind: str
+    index: int
+    family_size: int
+    day_order: tuple[int, ...]
+
+
+#: The declared draw construction of a per-campaign W-ZE realization (the family of [G p.25]).
+DAY_PERMUTATION_DRAW: Final = "joint_day_permutation_of_the_declared_construction"
+
+#: The identity draw: the declared construction itself (the fixture's own realization).
+DECLARED_CONSTRUCTION_DRAW: Final = "declared_construction"
+
+
+def _squares_autocorrelation_numbers(row: Sequence[Fraction]) -> tuple[int, int]:
+    """``(numerator, denominator)`` of the row's squared-series AR(1) at integer precision.
+
+    The row is scaled to integers first; both quantities share the scale, so their ratio is the
+    exact ``ar1_of_squared_returns`` of the row.
+    """
+    scaled, _ = _integer_scaling([row], (Fraction(0),))
+    squares = [value * value for value in scaled[0]]
+    n = len(squares)
+    total = sum(squares)
+    numerator = sum((n * squares[d] - total) * (n * squares[d + 1] - total) for d in range(n - 1))
+    denominator = sum((n * value - total) ** 2 for value in squares)
+    return (numerator, denominator)
+
+
+def _in_band(numerator: int, denominator: int) -> bool:
+    """``G3_BAND_LO <= numerator/denominator <= G3_BAND_HI`` with ``denominator > 0``."""
+    if denominator == 0:
+        return False
+    return 10 * numerator >= -denominator and 5 * numerator <= 2 * denominator
+
+
+@functools.cache
+def _coherent_day_orders(parameters: ZeroEdgeParameters) -> tuple[tuple[int, ...], ...]:
+    """The cached enumeration behind :func:`coherent_day_orders`.
+
+    The members are the **canonical** orders of the distinct realizations: two orders that differ
+    only by a swap of equal day columns produce the same tape and are one world (the greedy
+    left-most matching of :func:`day_order_of` names it), so the family holds one member per
+    distinct realization.
+    """
+    tape = zero_edge_tape(parameters)
+    rows = tape.tape
+    n = tape.days
+    # z[i][d] = n * r^2 - sum(r^2): the permuted numerator is
+    # sum_d z[i][sigma(d)] * z[i][sigma(d + 1)]
+    table: list[tuple[tuple[int, ...], int]] = []
+    for row in rows:
+        scaled, _ = _integer_scaling([row], (Fraction(0),))
+        squares = [value * value for value in scaled[0]]
+        total = sum(squares)
+        z = tuple(n * value - total for value in squares)
+        denominator = sum(value * value for value in z)
+        table.append((z, denominator))
+    columns = [tuple(row[d] for row in rows) for d in range(n)]
+    coherent: list[tuple[int, ...]] = []
+    seen: set[tuple[int, ...]] = set()
+    for order in itertools.permutations(range(n)):
+        for z, denominator in table:
+            numerator = 0
+            for index in range(n - 1):
+                numerator += z[order[index]] * z[order[index + 1]]
+            if not _in_band(numerator, denominator):
+                break
+        else:
+            canonical = _canonical_order(columns, [columns[order[d]] for d in range(n)])
+            if canonical not in seen:
+                seen.add(canonical)
+                coherent.append(canonical)
+    return tuple(coherent)
+
+
+def _canonical_order(
+    base_columns: Sequence[tuple[Fraction, ...]], columns: Sequence[tuple[Fraction, ...]]
+) -> tuple[int, ...]:
+    """The greedy left-most matching of a tape's columns onto the base's, or a refusal.
+
+    Raises:
+        ValueError: the columns are not a permutation of the base's (never a silent order).
+    """
+    used: set[int] = set()
+    order: list[int] = []
+    for column in columns:
+        match = next(
+            (
+                index
+                for index, base_column in enumerate(base_columns)
+                if index not in used and base_column == column
+            ),
+            None,
+        )
+        if match is None:
+            raise ValueError("the columns are not a permutation of the base construction's")
+        used.add(match)
+        order.append(match)
+    return tuple(order)
+
+
+def coherent_day_orders(
+    parameters: ZeroEdgeParameters | None = None,
+) -> tuple[tuple[int, ...], ...]:
+    """The declared per-campaign draw family of a construction: every **coherent joint day
+    permutation** of it, enumerated exhaustively in lexicographic order and cached.
+
+    A joint permutation of the innovation days preserves G1 (each row's multiset is unchanged), G2
+    (the world's own declared factor path is permuted with it) and G4 (a covariance sums over every
+    day) **exactly**; only the clustering gate G3 can move. The family is therefore every
+    permutation whose permuted tape passes all four gates — enumerated, never assumed. The W-ZE
+    construction's family holds 1372 of the 40320 permutations (computed, not declared a priori).
+    """
+    return _coherent_day_orders(zero_edge_parameters() if parameters is None else parameters)
+
+
+def permuted_parameters(
+    parameters: ZeroEdgeParameters, order: Sequence[int], *, seed: int
+) -> ZeroEdgeParameters:
+    """The declared construction under a joint day permutation (loadings unchanged).
+
+    Raises:
+        ValueError: ``order`` is not a permutation of the construction's days.
+    """
+    if sorted(order) != list(range(parameters.days)):
+        raise ValueError(
+            f"{tuple(order)} is not a permutation of {parameters.days} innovation days"
+        )
+    return ZeroEdgeParameters(
+        factor_channel_u=tuple(parameters.factor_channel_u[index] for index in order),
+        channel_b=tuple(parameters.channel_b[index] for index in order),
+        channel_e=tuple(parameters.channel_e[index] for index in order),
+        loading_a=parameters.loading_a,
+        loading_c=parameters.loading_c,
+        lambda_loadings=parameters.lambda_loadings,
+        seed=seed,
+    )
+
+
+def draw_day_order(
+    seed: int, parameters: ZeroEdgeParameters | None = None
+) -> tuple[ZeroEdgeParameters, WorldDraw]:
+    """One campaign's world realization: the seed selects a member of the enumerated family.
+
+    The mapping is the declared deterministic one —
+    ``index = (declared_seed + campaign_seed) mod |family|`` — so the realization is reproducible
+    from the two recorded seeds alone (the world's declared seed, which is the index row's, and the
+    campaign's own), and the declared seed is load-bearing rather than a recorded-but-unread field.
+    The campaign seeds of a frozen block are consecutive, so consecutive campaigns get distinct
+    family members.
+    """
+    declared = zero_edge_parameters() if parameters is None else parameters
+    family = coherent_day_orders(declared)
+    index = (declared.seed + seed) % len(family)
+    order = family[index]
+    return (
+        permuted_parameters(declared, order, seed=seed),
+        WorldDraw(
+            seed=seed,
+            kind=DAY_PERMUTATION_DRAW,
+            index=index,
+            family_size=len(family),
+            day_order=order,
+        ),
+    )
+
+
+def day_order_of(base: ZeroEdgeTape, tape: ZeroEdgeTape) -> tuple[int, ...] | None:
+    """The joint day permutation taking ``base``'s tape to ``tape``, or ``None`` when none exists.
+
+    The declared family's membership test: a world is an enumerated realization when its tape is a
+    joint day permutation of its declared construction. Two base days whose four-instrument
+    columns are equal are interchangeable (the fixture's construction repeats one column), so the
+    canonical greedy left-most matching names the realization; a tape that is not a joint day
+    permutation of the base returns ``None``.
+    """
+    if base.instruments != tape.instruments or base.days != tape.days:
+        return None
+    base_columns = [tuple(row[d] for row in base.tape) for d in range(base.days)]
+    columns = [tuple(row[d] for row in tape.tape) for d in range(tape.days)]
+    try:
+        return _canonical_order(base_columns, columns)
+    except ValueError:
+        return None
 
 
 def render_fraction_cell(value: Fraction) -> str:

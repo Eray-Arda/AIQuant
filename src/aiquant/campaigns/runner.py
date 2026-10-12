@@ -32,7 +32,7 @@ from aiquant.campaigns.pipeline import (
 )
 from aiquant.campaigns.record import campaign_record
 from aiquant.campaigns.seeds import CALIBRATION, unused_seed_probe
-from aiquant.nulls.manifest import WorldIndexRow, WorldManifest, world_index
+from aiquant.nulls.manifest import DesignRole, WorldIndexRow, WorldManifest, design_index
 from aiquant.search.dsl import DslLimits
 from aiquant.search.eval import FeatureCache, FrozenPortfolioSpec, frozen_portfolio_specification
 from aiquant.search.eval.world import WorldTables
@@ -43,6 +43,7 @@ __all__ = [
     "CampaignOutcome",
     "CampaignSettings",
     "declared_feedback",
+    "require_campaign_design",
     "require_locked_partition",
     "run_campaign",
 ]
@@ -73,6 +74,41 @@ def require_locked_partition(spec: SearchSpec) -> None:
             "[G p.21]); a campaign never runs against an unlocked partition",
             CampaignRefusal.PARTITION_NOT_LOCKED,
         )
+
+
+def require_campaign_design(design: str, manifest: WorldManifest) -> WorldIndexRow:
+    """The runner-level design refusal: a scenario world is never a campaign world.
+
+    The design resolves through :func:`aiquant.nulls.manifest.design_index` (canonical name, world
+    id or guide name), so no spelling of the economic-friction world can start a campaign here:
+    [G p.24] ("Keep a separate economic-friction stress world for that case") and [G p.25]/PD38
+    (the bound is over the principal null designs) make the exclusion a refusal at the campaign
+    start, not a note in the nulls CLI.
+
+    Raises:
+        CampaignError: the design resolves to no declared world, or to the scenario-only world
+            (``DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET``).
+    """
+    try:
+        row = design_index(design)
+    except KeyError as exc:
+        raise CampaignError(
+            str(exc), CampaignRefusal.DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET
+        ) from None
+    if row.design_role is DesignRole.SCENARIO_ONLY:
+        raise CampaignError(
+            f"the design {design!r} resolves to the scenario world {row.world_id} "
+            f"({row.guide_name}); [G p.24] keeps the economic-friction stress world separate from "
+            "the clean no-edge campaigns and the [G p.25] campaign error estimate never absorbs it",
+            CampaignRefusal.DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET,
+        )
+    if row.world_id != manifest.world_id:
+        raise CampaignError(
+            f"the design {design!r} declares the world {row.world_id} but the campaign carries the "
+            f"{manifest.world_id} manifest; a campaign record is never mislabelled",
+            CampaignRefusal.DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET,
+        )
+    return row
 
 
 def declared_feedback(spec: SearchSpec) -> Mapping[str, object]:
@@ -217,7 +253,7 @@ def run_campaign(
             f"the block {expected_block!r} is neither calibration nor certification (PD39)",
             CampaignRefusal.SEED_MANIFEST_MISMATCH,
         )
-    row: WorldIndexRow = world_index(manifest.world_id)
+    row: WorldIndexRow = require_campaign_design(design, manifest)
     request = ProposerRequest(
         campaign_id=campaign_id,
         world_id=manifest.world_id,

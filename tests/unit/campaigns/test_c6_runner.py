@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 import sys
 from copy import deepcopy
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -350,6 +351,244 @@ def test_a_campaign_count_above_the_frozen_manifest_refuses(tmp_path: Path) -> N
     with pytest.raises(CampaignError) as excinfo:
         run_phase(config)
     assert excinfo.value.code == CampaignRefusal.SEED_MANIFEST_MISSING
+
+
+def test_a_failed_neighborhood_evaluation_is_counted_by_the_ledger_and_the_runner(
+    tmp_path: Path, registry: Registry, monkeypatch: Any
+) -> None:
+    """C6-R3: a failed neighborhood evaluation is attempted-and-failed and consumes its slot.
+
+    One accounting: the ledger and the runner agree on every authorized-and-attempted hash
+    (the review's probe read 14 authorizations against a runner count of 13, so the ceiling check
+    could read True above the ledger's own count). The failed evaluation is also attempted in the
+    evaluation counts, never dropped.
+    """
+    from aiquant.campaigns import pipeline
+    from aiquant.search.eval.errors import EvaluationInputError
+
+    settings = _settings()
+    site = planted_site(
+        multiplier_text="1", merne=Fraction(1, 100), horizon_days=1, out_dir=tmp_path
+    )
+    site.write()
+
+    def run(campaign_id: str, budget: Any) -> Any:
+        return run_campaign(
+            settings=settings,
+            campaign_id=campaign_id,
+            seed=200000,
+            expected_block=CERTIFICATION,
+            design="planted_edge",
+            world=site.world(),
+            manifest=site.manifest,
+            world_root=site.root,
+            decisions=site.decisions,
+            return_days=site.return_days,
+            proposer=proposer.ScriptedProposer(),
+            budget=budget,
+            seed_manifest=_manifest(),
+        )
+
+    baseline = run("C6-CAMP-4000", _budget()).execution.counts
+    proposal_stage_evaluations = baseline.evaluations_completed
+    assert baseline.evaluations_failed == 0
+    assert baseline.evaluations_attempted == proposal_stage_evaluations
+
+    record_campaign(registry, campaign_id="C6-CAMP-4001", code_commit=COMMIT)
+    ledger = RegistryBudget.open(registry, "C6-CAMP-4001", settings.spec)
+    real_evaluate = pipeline._evaluate
+    seen = {"multiplier_one": 0}
+
+    def failing_one_evaluate(
+        request: Any, program: Any, *, multiplier: int, cost_model: Any
+    ) -> Any:
+        if multiplier == 1:
+            seen["multiplier_one"] += 1
+            if seen["multiplier_one"] == proposal_stage_evaluations + 1:
+                raise EvaluationInputError("a declared test failure in one neighborhood evaluation")
+        return real_evaluate(request, program, multiplier=multiplier, cost_model=cost_model)
+
+    monkeypatch.setattr(pipeline, "_evaluate", failing_one_evaluate)
+    outcome = run("C6-CAMP-4001", ledger)
+    counts = outcome.execution.counts
+    assert "neighborhood:EvaluationInputError" in counts.failure_reasons
+    assert counts.evaluations_failed == 1
+    assert counts.evaluations_completed == proposal_stage_evaluations
+    assert counts.evaluations_attempted == counts.evaluations_completed + counts.evaluations_failed
+    assert counts.evaluations_attempted == baseline.evaluations_attempted + 1
+    # the one accounting: the ledger authorized exactly the runner's unique evaluations (14), and
+    # the failed slot is one of them; dropping it (the pre-fix behaviour) would read 13 against 14
+    assert ledger.authorized == baseline.unique_evaluations_used
+    assert counts.unique_evaluations_used == ledger.authorized
+    assert counts.unique_evaluations_used - counts.evaluations_failed == ledger.authorized - 1
+    assert outcome.record["budget"]["unique_evaluations_used"] == ledger.authorized
+    assert outcome.record["budget"]["scheduler_ceiling_respected"] is True
+
+
+def test_every_campaign_runs_on_its_own_world_realization(tmp_path: Path) -> None:
+    """[G p.25]/PD45: 100 independent campaigns are 100 world realizations, not one world reused.
+
+    Each campaign's world is drawn from its own frozen seed; the manifests are distinct and every
+    one is reproducible from the seed its record carries (``generator_parameters.draw_seed``).
+    """
+    from aiquant.campaigns.phases import drawn_site
+
+    config = _phase_config(tmp_path / "worlds", workers=1, campaigns_per_design=3)
+    result = run_phase(config)
+    assert len(result.records) == 3
+    hashes = [record["generator_parameters"]["manifest_sha256"] for record in result.records]
+    assert len(set(hashes)) == 3
+    seeds = [
+        int(record["generator_parameters"]["values"]["draw_seed"]) for record in result.records
+    ]
+    assert len(set(seeds)) == 3
+    for record, seed in zip(result.records, seeds, strict=True):
+        redrawn = drawn_site(
+            "zero_edge", seed=seed, out_dir=tmp_path / "redrawn", root_name=f"seed-{seed}"
+        )
+        assert redrawn.manifest.sha256() == record["generator_parameters"]["manifest_sha256"]
+        assert redrawn.seed == seed
+        assert redrawn.gate is not None
+        assert redrawn.gate.passed
+    # the drawn worlds are the frozen seeds' worlds: two runs draw the same worlds again
+    again = run_phase(_phase_config(tmp_path / "again", workers=1, campaigns_per_design=3))
+    assert [record["generator_parameters"]["manifest_sha256"] for record in again.records] == hashes
+
+
+def test_the_campaign_start_refuses_a_world_that_fails_the_pre_campaign_gate(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """The C5 gate is wired into C6's campaign start, with the C5 code preserved (C5 §5.3)."""
+    from aiquant.campaigns import phases
+    from aiquant.nulls.gates import WORLD_VARIANT_NOT_ENUMERATED, WorldGateError
+    from aiquant.nulls.worlds import zero_edge as zero_edge_module
+
+    def refuse(world_id: str, zero_edge: Any) -> Any:
+        raise WorldGateError(
+            f"{world_id}: the realization is not an enumerated draw (a test stub)",
+            WORLD_VARIANT_NOT_ENUMERATED,
+        )
+
+    monkeypatch.setattr(zero_edge_module, "require_world_gate_of", refuse)
+    with pytest.raises(CampaignError) as excinfo:
+        run_phase(_phase_config(tmp_path / "gated", workers=1, campaigns_per_design=1))
+    assert excinfo.value.code == CampaignRefusal.WORLD_VARIANT_NOT_ENUMERATED
+    # the site builder is the campaign start: a refused world never becomes a site
+    from aiquant.campaigns.phases import drawn_site
+
+    with pytest.raises(CampaignError) as excinfo:
+        drawn_site("zero_edge", seed=200000, out_dir=tmp_path / "gated2", root_name="gated2")
+    assert excinfo.value.code == CampaignRefusal.WORLD_VARIANT_NOT_ENUMERATED
+    assert phases is not None
+
+
+def test_a_non_principal_design_is_refused_at_the_campaign_start(
+    tmp_path: Path,
+) -> None:
+    """PD38/[G p.25]: the friction scenario and the structural suites never enter a campaign.
+
+    The refusal is typed and arrives at the phase start (not only in the nulls CLI): pooling the
+    friction world's zero failures in would *lower* the published bound (0/200 = 1.4806 % against
+    0/100 = 2.9513 %), which is exactly the dilution PD38 forbids.
+    """
+    config = PhaseConfig(
+        settings=_settings(),
+        phase=CERTIFICATION_PHASE,
+        seed_manifest=_manifest(designs=("zero_edge", "economic_friction")),
+        designs=("zero_edge", "economic_friction"),
+        out_dir=tmp_path / "friction",
+        campaigns_per_design=1,
+        power_runs_per_cell=1,
+        workers=1,
+        scale="fixture_scale",
+    )
+    with pytest.raises(CampaignError) as excinfo:
+        run_phase(config)
+    assert excinfo.value.code == CampaignRefusal.DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET
+    # the arithmetic the refusal prevents: pooling halves the bound
+    parameters = C4Parameters.from_search_spec(frozen_fixture_spec())
+    from aiquant.campaigns.bound import design_bound, pooled_row
+
+    diluted = Decimal(str(pooled_row(0, 200, parameters=parameters)["bound_upper_95"]))
+    per_design = Decimal(design_bound("zero_edge", 0, 100, parameters=parameters).bound_upper_95)
+    assert diluted < per_design
+
+
+def test_the_runner_refuses_the_scenario_world(tmp_path: Path) -> None:
+    """The friction world is refused at the runner level, with the typed code."""
+    from aiquant.nulls.worlds.friction import friction_world
+
+    site = planted_site(
+        multiplier_text="1", merne=Fraction(1, 100), horizon_days=1, out_dir=tmp_path
+    )
+    site.write()
+    with pytest.raises(CampaignError) as excinfo:
+        run_campaign(
+            settings=_settings(),
+            campaign_id="C6-CAMP-9100",
+            seed=200000,
+            expected_block=CERTIFICATION,
+            design="economic_friction",
+            world=site.world(),
+            manifest=friction_world().manifest(),
+            world_root=site.root,
+            decisions=site.decisions,
+            return_days=site.return_days,
+            proposer=proposer.ScriptedProposer(),
+            budget=_budget(),
+            seed_manifest=_manifest(),
+        )
+    assert excinfo.value.code == CampaignRefusal.DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET
+
+
+def test_the_runner_refuses_a_design_that_names_another_world(tmp_path: Path) -> None:
+    """A campaign record is never mislabelled: the design must name the manifest's own world."""
+    site = planted_site(
+        multiplier_text="1", merne=Fraction(1, 100), horizon_days=1, out_dir=tmp_path
+    )
+    site.write()
+    with pytest.raises(CampaignError) as excinfo:
+        run_campaign(
+            settings=_settings(),
+            campaign_id="C6-CAMP-9101",
+            seed=200000,
+            expected_block=CERTIFICATION,
+            design="zero_edge",
+            world=site.world(),
+            manifest=site.manifest,
+            world_root=site.root,
+            decisions=site.decisions,
+            return_days=site.return_days,
+            proposer=proposer.ScriptedProposer(),
+            budget=_budget(),
+            seed_manifest=_manifest(),
+        )
+    assert excinfo.value.code == CampaignRefusal.DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET
+
+
+def test_a_phase_with_a_registry_reports_the_serial_mode_it_actually_used(
+    tmp_path: Path,
+) -> None:
+    """A phase never reports a requested parallelism it did not use (C6 §8)."""
+    config = PhaseConfig(
+        settings=_settings(),
+        phase=CERTIFICATION_PHASE,
+        seed_manifest=_manifest(designs=("zero_edge",)),
+        designs=("zero_edge",),
+        out_dir=tmp_path / "serial",
+        campaigns_per_design=1,
+        power_runs_per_cell=1,
+        workers=2,  # requested; the open registry forces the serial path
+        scale="fixture_scale",
+        registry_path=tmp_path / "phase.sqlite3",
+    )
+    result = run_phase(config)
+    assert result.workers == 1
+    assert result.workers_reason == "registry_open_no_worker_touches_the_registry"
+    assert result.execution_mode == "serial"
+    assert result.to_mapping()["workers_mode"] == "serial"
+    assert result.to_mapping()["workers_reason"] == result.workers_reason
+    assert len(result.records) == 1
 
 
 def test_an_unknown_phase_refuses(tmp_path: Path) -> None:

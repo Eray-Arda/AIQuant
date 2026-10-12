@@ -16,12 +16,22 @@ from typing import Any
 
 import yaml
 
+from aiquant.campaigns.seeds import (
+    FROZEN_MANIFEST_PATHS,
+    ManifestShape,
+    draw_manifest,
+    seed_blocks_from_spec,
+)
 from aiquant.search.dsl import DslLimits
 from aiquant.search.spec import SearchSpec, load_search_spec, parse_search_spec, spec_hash
 
 REPO = Path(__file__).resolve().parents[3]
 SPEC_PATH = REPO / "specs" / "search_spec.yaml"
 C6_FIXTURES = REPO / "tests" / "fixtures" / "hand" / "c6"
+
+#: The frozen fixture-scale manifest identity the fixture spec pins (C6's read-and-refuse leaf).
+FIXTURE_MANIFEST_ID = "SEED-C6-FIXTURE-0001"
+FIXTURE_MANIFEST_FROZEN_AT = "2026-10-12T00:00:00Z"
 
 #: The declared overrides that turn the real DRAFT tree into a FROZEN fixture spec.
 FROZEN_OVERRIDES: tuple[tuple[str, object], ...] = (
@@ -54,24 +64,67 @@ def _set_value(tree: dict[str, Any], dotted: str, value: object) -> None:
     node[leaf] = {"value": value, "source": source, "note": "fixture override (tests only)"}
 
 
-def frozen_fixture_spec_text() -> str:
-    """The FROZEN fixture spec as YAML text (the real tree with the declared overrides)."""
+def _fixture_scale_designs(spec: SearchSpec) -> tuple[str, ...]:
+    """The manifest shape a fixture-scale CLI run draws without ``--worlds`` (the CLI's rule)."""
+    designs = tuple(spec.value("nulls.principal_designs"))
+    return designs if "planted_edge" in designs else (*designs, "planted_edge")
+
+
+def pinned_manifest_identity(spec: SearchSpec) -> dict[str, str]:
+    """The identity of the manifest this spec's declared fixture-scale shape draws.
+
+    The pin is what ``seeds.certification_manifest_{id,frozen_at,sha256}`` carries: the id and the
+    freeze instant declared by the fixture spec, and the canonical digest of the block shape the
+    spec's own counts and designs produce (computed by the production ``draw_manifest``, so the
+    pin and the drawn manifest cannot drift apart silently).
+    """
+    shape = seed_blocks_from_spec(spec)
+    manifest = draw_manifest(
+        spec,
+        ManifestShape(
+            designs=_fixture_scale_designs(spec),
+            certification_campaigns_per_design=shape.certification_campaigns_per_design,
+            calibration_campaigns_per_design=shape.calibration_campaigns_per_design,
+            first_seed=shape.first_seed,
+        ),
+        frozen_at=FIXTURE_MANIFEST_FROZEN_AT,
+        manifest_id=FIXTURE_MANIFEST_ID,
+    )
+    return {
+        "manifest_id": manifest.manifest_id,
+        "frozen_at": manifest.frozen_at,
+        "sha256": manifest.sha256(),
+    }
+
+
+def frozen_fixture_spec_text(*, pin_manifest: bool = True) -> str:
+    """The FROZEN fixture spec as YAML text (the real tree with the declared overrides).
+
+    ``pin_manifest`` adds the C6 frozen-manifest identity leaves (``seeds.certification_manifest_
+    {id,frozen_at,sha256}``); ``pin_manifest=False`` builds the spec a campaign path must refuse
+    with ``MANIFEST_NOT_FROZEN`` (no identity is ever invented at the call site).
+    """
     spec = load_search_spec(SPEC_PATH)
     tree: dict[str, Any] = deepcopy(dict(spec.tree))
     for dotted, value in FROZEN_OVERRIDES:
         _set_value(tree, dotted, value)
+    provisional = parse_search_spec(yaml.safe_dump(tree, sort_keys=True, allow_unicode=True))
+    if pin_manifest:
+        pin = pinned_manifest_identity(provisional)
+        for field, dotted in FROZEN_MANIFEST_PATHS:
+            _set_value(tree, dotted, pin[field])
     return yaml.safe_dump(tree, sort_keys=True, allow_unicode=True)
 
 
-def frozen_fixture_spec() -> SearchSpec:
+def frozen_fixture_spec(*, pin_manifest: bool = True) -> SearchSpec:
     """The FROZEN fixture spec, validated through the real loader (a bad override refuses here)."""
-    return parse_search_spec(frozen_fixture_spec_text())
+    return parse_search_spec(frozen_fixture_spec_text(pin_manifest=pin_manifest))
 
 
-def frozen_spec_file(tmp_path: Path) -> Path:
+def frozen_spec_file(tmp_path: Path, *, pin_manifest: bool = True) -> Path:
     """Write the FROZEN fixture spec to a file (the CLI reads a path)."""
     path = tmp_path / "search_spec_fixture.yaml"
-    path.write_text(frozen_fixture_spec_text(), encoding="utf-8")
+    path.write_text(frozen_fixture_spec_text(pin_manifest=pin_manifest), encoding="utf-8")
     return path
 
 

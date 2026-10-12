@@ -19,19 +19,22 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
 from aiquant.search.spec import SearchSpec
 
 __all__ = [
     "DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET",
+    "DESIGN_WORLD",
     "PRINCIPAL_DESIGN_IDS",
     "WORLD_IDS",
+    "CampaignErrorRow",
     "CampaignErrorSetError",
     "DesignRole",
     "RuntimeSizing",
     "WorldIndexRow",
     "WorldManifest",
+    "design_index",
     "make_manifest",
     "principal_design_set",
     "require_campaign_error_set",
@@ -176,6 +179,22 @@ _INDEX: Final[tuple[WorldIndexRow, ...]] = (
 )
 
 
+#: The canonical design names of the eight declared worlds (the campaign-facing vocabulary).
+#: The C6 phases, the design decision and the exclusion reader all resolve a design through
+#: :func:`design_index`, so the friction world cannot enter a campaign error estimate under any
+#: spelling of its name.
+DESIGN_WORLD: Final[Mapping[str, str]] = {
+    "accounting": "W-ACC",
+    "zero_edge": "W-ZE",
+    "broken_link": "W-BL",
+    "cross_sectional": "W-XS",
+    "planted_edge": "W-PE",
+    "leakage": "W-LK",
+    "funding": "W-FN",
+    "economic_friction": "W-FR",
+}
+
+
 def world_index(world_id: str) -> WorldIndexRow:
     """The declared index row of one world.
 
@@ -186,6 +205,27 @@ def world_index(world_id: str) -> WorldIndexRow:
         if row.world_id == world_id:
             return row
     raise KeyError(f"{world_id!r} is not one of the declared C5 worlds {list(WORLD_IDS)}")
+
+
+def design_index(design: str) -> WorldIndexRow:
+    """The declared index row of a design, by canonical name, world id or guide name.
+
+    The three spellings resolve to the same row, so a caller cannot smuggle a non-principal world
+    past the exclusion reader by renaming it (the friction world resolves to ``W-FR`` under
+    ``economic_friction``, ``W-FR`` and ``economic_friction_stress_world`` alike).
+
+    Raises:
+        KeyError: the design is not one of the eight declared worlds under any spelling.
+    """
+    if design in DESIGN_WORLD:
+        return world_index(DESIGN_WORLD[design])
+    for row in _INDEX:
+        if design in (row.world_id, row.guide_name):
+            return row
+    raise KeyError(
+        f"{design!r} is not one of the declared C5 designs "
+        f"{sorted(DESIGN_WORLD)} / world ids {list(WORLD_IDS)}"
+    )
 
 
 def principal_design_set() -> tuple[WorldIndexRow, ...]:
@@ -277,9 +317,22 @@ def make_manifest(
     )
 
 
+class CampaignErrorRow(Protocol):
+    """The three declared fields the campaign-error exclusion reads (a manifest or an index row)."""
+
+    @property
+    def world_id(self) -> str: ...
+
+    @property
+    def design_role(self) -> DesignRole: ...
+
+    @property
+    def counts_toward_campaign_error(self) -> bool: ...
+
+
 def require_campaign_error_set(
-    manifests: Sequence[WorldManifest],
-) -> tuple[WorldManifest, ...]:
+    manifests: Sequence[CampaignErrorRow],
+) -> tuple[CampaignErrorRow, ...]:
     """Accept only a design set whose every row counts toward the campaign error estimate.
 
     The [G p.25]/PD38 bound is over the four principal null designs. This reader walks the set and
