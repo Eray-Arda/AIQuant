@@ -18,6 +18,9 @@ fix must have:
   ``no_cost_daily_net_returns``, ``funding``, ``trading_costs`` and every ``cost_scenarios``
   scenario, and the daily record's ``equity_start_usd``/``equity_end_usd`` — and it is parseable,
   correctly rounded, injective and as cheap as the opaque digest.
+* a **cross-day aggregate** whose operand exceeds the declared digit limit is a bounded reading
+  (``aiquant.crypto.baselines.aggregate``): the decimal plus its ``aggregation`` record, matching
+  the exact value to the declared precision (the aggregation-gate tests live beside this file).
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ import json
 import random
 import time
 from datetime import date, timedelta
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 
@@ -57,6 +61,18 @@ HUGE: Fraction = Fraction(3**628_000, 7**210_000)
 #: the report/packet/detail tests still do exact arithmetic on this value (a variance's square
 #: root, a drawdown ratio), which a return-scale value keeps tractable.
 PAST_THE_GUARD: Fraction = Fraction(3**10_000 + 1, 3**10_001)
+
+
+def _bounded_reading(entry: object) -> Decimal:
+    """The reading of one published bounded aggregate, with its record checked structurally."""
+    assert isinstance(entry, dict), entry
+    assert list(entry) == ["decimal", "aggregation"], entry
+    record = entry["aggregation"]
+    assert record["mode"] == "bounded"
+    assert record["precision"] == 30
+    assert isinstance(record["note"], str)
+    assert record["note"]
+    return Decimal(entry["decimal"])
 
 
 def test_the_threshold_is_the_established_report_convention() -> None:
@@ -417,12 +433,39 @@ def test_the_published_report_publishes_the_enumerated_sites_as_encoded_numbers(
     assert mapping["gross_pnl"][-1] == exact_text(source.gross_pnl_usd[-1])
     assert mapping["eligible_count"] == {day.isoformat(): 3 for day in source.days}
     packet = dict(report.packets["venue_benchmark"].as_mapping())
-    assert packet["turnover"]["total"] == exact_text(PAST_THE_GUARD * 3)
-    assert packet["costs_by_component"]["fee"] == exact_text(PAST_THE_GUARD * 3)
-    assert packet["instrument_concentration"]["binance_usdm:BTCUSDT"]["contribution"] == (
-        exact_text(PAST_THE_GUARD)
+    # every cross-day aggregate whose operand exceeds the digit limit is a bounded reading: the
+    # decimal plus the record naming the mode and the declared precision (never an exact value and
+    # never the opaque digest it used to be), and the reading matches the exact value to the
+    # declared precision (the values here are ~1/3, so one unit in the 30th significant digit is
+    # 10^-30; a same-sign fold of n terms rounds at most n half-units off)
+    three = PAST_THE_GUARD * 3
+    assert abs(Fraction(_bounded_reading(packet["turnover"]["total"])) - three) <= Fraction(
+        2, 10**30
     )
-    assert packet["long_only_and_short_only_contributions"]["long"] == exact_text(PAST_THE_GUARD)
+    assert abs(Fraction(_bounded_reading(packet["costs_by_component"]["fee"])) - three) <= Fraction(
+        2, 10**30
+    )
+    assert abs(
+        Fraction(
+            _bounded_reading(
+                packet["instrument_concentration"]["binance_usdm:BTCUSDT"]["contribution"]
+            )
+        )
+        - PAST_THE_GUARD
+    ) <= Fraction(1, 10**30)
+    assert abs(
+        Fraction(_bounded_reading(packet["long_only_and_short_only_contributions"]["long"]))
+        - PAST_THE_GUARD
+    ) <= Fraction(1, 10**30)
+    # the mode is per aggregate and comes from its OWN operands: this source has no negative
+    # contribution, so the short total's operand set is empty and it stays the exact zero while
+    # the long total (whose operand is the huge value) is a bounded reading
+    assert packet["long_only_and_short_only_contributions"]["short"] == "0"
+    # the report-level note appears because a bounded aggregate exists, and names both thresholds
+    document = dict(report.as_mapping())
+    assert document["aggregation"]["mode"] == "bounded"
+    assert document["aggregation"]["max_exact_aggregation_digits"] == 2000
+    assert document["aggregation"]["precision"] == 30
     json_hash, md_hash = report_module.write_report(report, tmp_path)
     assert len(json_hash) == len(md_hash) == 64
     payload = json.loads((tmp_path / "baselines.json").read_text(encoding="utf-8"))
@@ -436,6 +479,9 @@ def test_the_published_report_publishes_the_enumerated_sites_as_encoded_numbers(
     # the parseable reading round-trips: the reader's own operation gives a number, not a string
     assert Fraction(return_entries[0]["decimal"]) > 0
     assert list(baseline["turnover"][-1]) == ["fraction_sha256"]
+    # the bounded records survive the JSON round trip with the same bytes
+    assert payload["aggregation"] == document["aggregation"]
+    assert payload["packets"]["venue_benchmark"]["turnover"]["total"] == packet["turnover"]["total"]
     # the published numbers are all short: the published forms replace thousands of digits of text
     size = (tmp_path / "baselines.json").stat().st_size
     # each published item is a short object, never the exact text it stands for

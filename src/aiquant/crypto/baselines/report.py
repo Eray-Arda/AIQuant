@@ -24,12 +24,27 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
 
+from aiquant.crypto.baselines.aggregate import (
+    BOUNDED_AGGREGATION_PRECISION,
+    MAX_EXACT_AGGREGATION_DIGITS,
+    Aggregation,
+    Bounded,
+    Exact,
+    aggregate_text,
+    derived_aggregation,
+    exceeds_exact_limit,
+    is_zero,
+    ratio_minus_one,
+    scale_aggregate,
+    sum_aggregate,
+)
 from aiquant.crypto.baselines.carry import CarryClose, CarryLedgerFlows, CarryOpen, CarryPayment
 from aiquant.crypto.baselines.exact import exact_number_list, exact_text, exact_text_list
 from aiquant.crypto.baselines.panels import (
@@ -285,7 +300,7 @@ class BaselineSource:
                     for name, values in sorted(self.cost_scenarios.items())
                 },
                 "costs_by_component": {
-                    name: exact_text(value)
+                    name: aggregate_text(value)
                     for name, value in sorted(_costs_by_component(self.cost_components).items())
                 },
                 "equity_usd": exact_text_list(self.equity_usd),
@@ -300,55 +315,66 @@ class BaselineSource:
 
 @dataclass(frozen=True)
 class BaselinePacket:
-    """The [G p.20] packet fields of one baseline, every ratio with its denominator named."""
+    """The [G p.20] packet fields of one baseline, every ratio with its denominator named.
+
+    Every field below that is a **cross-day aggregate** carries the gated aggregation layer's
+    value (``aiquant.crypto.baselines.aggregate``): an exact ``Fraction`` while its operands stay
+    under the declared digit limit, a :class:`~aiquant.crypto.baselines.aggregate.Bounded` reading
+    above it. ``worst_day`` and the per-day series stay exact ``Fraction`` values in both modes
+    (they are selections and records, not aggregates).
+    """
 
     name: str
     denominator_usd: Fraction
     denominator_label: str
     starting_equity_usd: Fraction
     cumulative_equity_usd: Fraction
-    cumulative_return: Fraction
+    cumulative_return: Exact
     #: The [G p.16] "daily net account returns" summed on the named constant denominator: an
     #: arithmetic series retained for comparison (R-9's reading), labelled and never presented as
     #: the account equity (whose path is ``cumulative_equity_usd``).
-    arithmetic_constant_denominator_return: Fraction
-    max_drawdown: Fraction
+    arithmetic_constant_denominator_return: Exact
+    max_drawdown: Exact
     max_drawdown_duration_days: int
     max_drawdown_start: date | None
     max_drawdown_end: date | None
     worst_day: Fraction
     worst_day_date: date | None
-    worst_week: Fraction
+    worst_week: Exact
     worst_week_start: date | None
-    daily_mean: Fraction
-    daily_std: Fraction
-    annual_mean: Fraction
-    sharpe: Fraction
-    sharpe_stderr: Fraction
+    daily_mean: Exact
+    daily_std: Exact
+    annual_mean: Exact
+    sharpe: Exact
+    sharpe_stderr: Exact
     n_days: int
-    autocorrelation_1: Fraction
-    monthly_returns: Mapping[str, Fraction]
-    long_contribution: Fraction
-    short_contribution: Fraction
-    turnover: Fraction
-    costs_by_component: Mapping[str, Fraction]
-    funding_contribution: Fraction
+    autocorrelation_1: Exact
+    monthly_returns: Mapping[str, Exact]
+    long_contribution: Exact
+    short_contribution: Exact
+    turnover: Exact
+    costs_by_component: Mapping[str, Exact]
+    funding_contribution: Exact
     instrument_concentration: Mapping[str, Mapping[str, object]]
-    cost_scenarios: Mapping[str, Fraction]
+    cost_scenarios: Mapping[str, Exact]
 
     def as_mapping(self) -> Mapping[str, object]:
-        """A JSON-safe record of the packet (exact fractions as strings, or their digests).
+        """A JSON-safe record of the packet (exact fractions as strings, or their published forms).
 
         The packet's ratios are read from the account equity path, so on the full-span run several
-        of them carry hundreds of thousands of digits; each is rendered through
+        of them carry hundreds of thousands of digits; every fraction is rendered through
         :func:`~aiquant.crypto.baselines.exact.exact_text` (`the class-7 rule
-        <aiquant.crypto.baselines.exact>`), the readable rendering staying in the markdown.
+        <aiquant.crypto.baselines.exact>`) and every bounded aggregate through
+        :func:`~aiquant.crypto.baselines.aggregate.aggregate_text` (its reading plus the
+        ``aggregation`` record naming the mode and the precision), the readable rendering staying
+        in the markdown. A packet whose operands all stay under the limit renders exactly what it
+        rendered before the gated layer existed.
         """
         return MappingProxyType(
             {
                 "cumulative_equity": {
                     "usd": exact_text(self.cumulative_equity_usd),
-                    "return": exact_text(self.cumulative_return),
+                    "return": aggregate_text(self.cumulative_return),
                     "starting_equity_usd": exact_text(self.starting_equity_usd),
                     "denominator_usd": exact_text(self.denominator_usd),
                     "denominator_label": self.denominator_label,
@@ -356,7 +382,7 @@ class BaselinePacket:
                         "the account's own equity path (every record's equity_end; the [G p.17] "
                         "identity closes on it)"
                     ),
-                    "arithmetic_constant_denominator_return": exact_text(
+                    "arithmetic_constant_denominator_return": aggregate_text(
                         self.arithmetic_constant_denominator_return
                     ),
                     "arithmetic_series_label": (
@@ -366,7 +392,7 @@ class BaselinePacket:
                     ),
                 },
                 "maximum_drawdown_and_duration": {
-                    "max_drawdown": exact_text(self.max_drawdown),
+                    "max_drawdown": aggregate_text(self.max_drawdown),
                     "duration_days": self.max_drawdown_duration_days,
                     "start": self.max_drawdown_start.isoformat()
                     if self.max_drawdown_start
@@ -379,58 +405,60 @@ class BaselinePacket:
                     "worst_day_date": self.worst_day_date.isoformat()
                     if self.worst_day_date
                     else None,
-                    "worst_week": exact_text(self.worst_week),
+                    "worst_week": aggregate_text(self.worst_week),
                     "worst_week_start": self.worst_week_start.isoformat()
                     if self.worst_week_start
                     else None,
                 },
                 "daily_mean_and_standard_deviation": {
-                    "mean": exact_text(self.daily_mean),
-                    "std": exact_text(self.daily_std),
+                    "mean": aggregate_text(self.daily_mean),
+                    "std": aggregate_text(self.daily_std),
                     "frequency_convention": "daily (the primary inference unit, [G p.16])",
                     "annualization": ANNUALIZATION,
-                    "annual_mean": exact_text(self.annual_mean),
+                    "annual_mean": aggregate_text(self.annual_mean),
                     "n_days": self.n_days,
                 },
                 "sharpe_with_uncertainty": {
-                    "sharpe": exact_text(self.sharpe),
-                    "stderr": exact_text(self.sharpe_stderr),
+                    "sharpe": aggregate_text(self.sharpe),
+                    "stderr": aggregate_text(self.sharpe_stderr),
                     "n_days": self.n_days,
                     "annualization": "annual_mean / (daily_std . sqrt(365))",
                     "stderr_derivation": (
                         "sqrt(annualization / n_days): the annualized mean's standard error "
                         "(daily_std/sqrt(n)) divided by the same daily_std; no fitted constant"
                     ),
-                    "autocorrelation_1": exact_text(self.autocorrelation_1),
+                    "autocorrelation_1": aggregate_text(self.autocorrelation_1),
                     "denominator_label": self.denominator_label,
                 },
                 "monthly_return_panels": {
-                    key: exact_text(value) for key, value in sorted(self.monthly_returns.items())
+                    key: aggregate_text(value)
+                    for key, value in sorted(self.monthly_returns.items())
                 },
                 "long_only_and_short_only_contributions": {
-                    "long": exact_text(self.long_contribution),
-                    "short": exact_text(self.short_contribution),
+                    "long": aggregate_text(self.long_contribution),
+                    "short": aggregate_text(self.short_contribution),
                     "basis": "signed per-instrument contributions over the same denominator",
                 },
                 "gross_and_net_exposure": {
                     "denominator_label": self.denominator_label,
                 },
                 "turnover": {
-                    "total": exact_text(self.turnover),
+                    "total": aggregate_text(self.turnover),
                     "definition": "sum |target - pretrade| per rebalance ([G p.18])",
                 },
                 "costs_by_component": {
-                    key: exact_text(value) for key, value in sorted(self.costs_by_component.items())
+                    key: aggregate_text(value)
+                    for key, value in sorted(self.costs_by_component.items())
                 },
                 "funding_contribution": {
-                    "total": exact_text(self.funding_contribution),
+                    "total": aggregate_text(self.funding_contribution),
                     "sign": "positive = paid away ([G p.16])",
                 },
                 "instrument_concentration": {
                     key: dict(value) for key, value in sorted(self.instrument_concentration.items())
                 },
                 "cost_scenarios_totals": {
-                    key: exact_text(value) for key, value in sorted(self.cost_scenarios.items())
+                    key: aggregate_text(value) for key, value in sorted(self.cost_scenarios.items())
                 },
             }
         )
@@ -440,14 +468,16 @@ def _drawdown_mapping(returns: Sequence[Fraction]) -> Mapping[str, object]:
     """The drawdown record of a return series (nested inside the [G p.16] field list).
 
     The drawdown is read off the compounded return series, so on the full-span run it is as long
-    as the equity it is measured on; it goes through
-    :func:`~aiquant.crypto.baselines.exact.exact_text` like every other exact value.
+    as the equity it is measured on. The compounding and the drawdown's own ratios are gated
+    (``aiquant.crypto.baselines.aggregate``): below the operand limit the exact route renders
+    through :func:`~aiquant.crypto.baselines.exact.exact_text` exactly as before, above it the
+    record publishes a bounded reading with its ``aggregation`` record.
     """
     equity = _equity_curve(returns)
     drawdown, duration, start, end = max_drawdown(equity)
     return MappingProxyType(
         {
-            "max_drawdown": exact_text(drawdown),
+            "max_drawdown": aggregate_text(drawdown),
             "max_drawdown_duration_days": str(duration),
             "start": start.isoformat() if start else "",
             "end": end.isoformat() if end else "",
@@ -457,82 +487,137 @@ def _drawdown_mapping(returns: Sequence[Fraction]) -> Mapping[str, object]:
 
 def _costs_by_component(
     components: Mapping[date, Mapping[str, Fraction]],
-) -> Mapping[str, Fraction]:
-    """The totals of the fee / half-spread / impact components ([G p.18, p.20])."""
-    totals: dict[str, Fraction] = {}
+) -> Mapping[str, Exact]:
+    """The totals of the fee / half-spread / impact components ([G p.18, p.20]).
+
+    Each component's total is one gated cross-day sum (``sum_aggregate``): below the operand limit
+    it is the pre-existing exact sum over the same values in the same day order, above it a
+    bounded reading at the declared precision.
+    """
+    values: dict[str, list[Fraction]] = {}
     for day_components in components.values():
         for name, value in day_components.items():
-            totals[name] = totals.get(name, Fraction(0)) + value
-    return MappingProxyType(dict(sorted(totals.items())))
+            values.setdefault(name, []).append(value)
+    return MappingProxyType(
+        {name: sum_aggregate(tuple(items)) for name, items in sorted(values.items())}
+    )
 
 
-def _equity_curve(returns: Sequence[Fraction]) -> tuple[Fraction, ...]:
-    """The cumulative equity factor of a return series (starting at 1)."""
-    out: list[Fraction] = [Fraction(1)]
+def _equity_curve(returns: Sequence[Fraction]) -> tuple[Fraction | Decimal, ...]:
+    """The cumulative equity factor of a return series (starting at 1).
+
+    One running product over the returns: exact below the operand limit (the pre-existing
+    expression ``out[-1] * (1 + value)``), accumulated in decimal arithmetic at the declared
+    precision above it. The mode is fixed from the series' own returns before the fold starts.
+    """
+    aggregation = Aggregation.for_values(returns)
+    one = aggregation.one()
+    out: list[Fraction | Decimal] = [one]
     for value in returns:
-        out.append(out[-1] * (1 + value))
+        out.append(aggregation.mul(out[-1], aggregation.add(one, value)))
     return tuple(out)
 
 
-def max_drawdown(equity: Sequence[Fraction]) -> tuple[Fraction, int, date | None, date | None]:
+def max_drawdown(
+    equity: Sequence[Fraction | Decimal], *, aggregation: Aggregation | None = None
+) -> tuple[Exact, int, date | None, date | None]:
     """The maximum drawdown, its duration in steps and its peak/trough indices as dates.
 
     ``equity`` is the *value* series (an equity curve); the duration is the number of steps between
     the peak and the trough, and the dates are returned when the caller passes a series whose index
     is a day sequence (the caller maps them; here the indices are returned as ``None``-safe days via
     :func:`max_drawdown_days`).
+
+    The drawdown's ratios ``1 - value/peak`` are one aggregate: ``aggregation`` fixes their mode
+    (the caller passes the mode of the series it already scanned, e.g. :func:`_equity_curve`'s own
+    returns); when it is omitted the mode is read from ``equity`` itself. Every comparison the
+    loop makes runs on that mode's own numbers.
     """
+    if aggregation is None:
+        aggregation = Aggregation.for_values(equity)
     if not equity:
-        return Fraction(0), 0, None, None
-    peak = equity[0]
+        return aggregation.wrap(aggregation.zero()), 0, None, None
+    one = aggregation.one()
+    peak = aggregation.convert(equity[0])
     peak_index = 0
-    worst = Fraction(0)
+    worst: Fraction | Decimal = aggregation.zero()
     worst_peak = 0
     worst_trough = 0
     for index, value in enumerate(equity):
-        if value > peak:
-            peak = value
+        current = aggregation.convert(value)
+        if current > peak:
+            peak = current
             peak_index = index
-        drawdown = 1 - value / peak
+        drawdown = aggregation.sub(one, aggregation.div(current, peak))
         if drawdown > worst:
             worst = drawdown
             worst_peak = peak_index
             worst_trough = index
-    return worst, worst_trough - worst_peak, None, None
+    return aggregation.wrap(worst), worst_trough - worst_peak, None, None
 
 
 def max_drawdown_days(
-    equity: Sequence[Fraction], days: Sequence[date]
-) -> tuple[Fraction, int, date | None, date | None]:
-    """The maximum drawdown with its peak and trough **days** (the [G p.20] packet field)."""
+    equity: Sequence[Fraction | Decimal],
+    days: Sequence[date],
+    *,
+    aggregation: Aggregation | None = None,
+) -> tuple[Exact, int, date | None, date | None]:
+    """The maximum drawdown with its peak and trough **days** (the [G p.20] packet field).
+
+    Gated exactly like :func:`max_drawdown`: the ratios are one aggregate over the equity path and
+    the comparisons (which pick the peak day and the trough day) run on the same mode's numbers.
+    """
     if len(equity) != len(days) + 1:
         raise InputError("an equity curve needs one value per day plus the starting value")
-    peak = equity[0]
+    if aggregation is None:
+        aggregation = Aggregation.for_values(equity)
+    one = aggregation.one()
+    peak = aggregation.convert(equity[0])
     peak_day = days[0] if days else None
-    worst = Fraction(0)
+    worst: Fraction | Decimal = aggregation.zero()
     worst_peak: date | None = None
     worst_trough: date | None = None
     for index, value in enumerate(equity):
-        if value > peak:
-            peak = value
+        current = aggregation.convert(value)
+        if current > peak:
+            peak = current
             peak_day = days[index - 1] if index else (days[0] if days else None)
-        drawdown = 1 - value / peak
+        drawdown = aggregation.sub(one, aggregation.div(current, peak))
         if drawdown > worst:
             worst = drawdown
             worst_peak = peak_day
             worst_trough = days[index - 1] if index else (days[0] if days else None)
     duration = 0 if worst_peak is None or worst_trough is None else (worst_trough - worst_peak).days
-    return worst, duration, worst_peak, worst_trough
+    return aggregation.wrap(worst), duration, worst_peak, worst_trough
 
 
-def daily_mean_std(returns: Sequence[Fraction]) -> tuple[Fraction, Fraction]:
-    """The arithmetic daily mean and the population standard deviation (D102's estimator)."""
+def _sqrt_aggregate(value: Exact, aggregation: Aggregation) -> Exact:
+    """The square root of an aggregate: the exact route below the limit, the declared precision
+    above it (``Decimal.sqrt`` under an explicit local context)."""
+    if not isinstance(value, Bounded):
+        return _sqrt_fraction(value)
+    return aggregation.wrap(aggregation.root(value))
+
+
+def daily_mean_std(returns: Sequence[Fraction]) -> tuple[Exact, Exact]:
+    """The arithmetic daily mean and the population standard deviation (D102's estimator).
+
+    Both statistics are one aggregate each over the same series: their mode is fixed from the
+    returns before either fold starts (one conversion per return, reused by the variance's sum of
+    squares), and in the exact mode the expressions are the pre-existing ones. The standard
+    deviation of a non-square variance is the exact route's 25-digit decimal below the limit and
+    the declared precision's square root above it.
+    """
     if not returns:
         return Fraction(0), Fraction(0)
     count = len(returns)
-    mean = sum(returns, Fraction(0)) / count
-    variance = sum(((value - mean) ** 2 for value in returns), Fraction(0)) / count
-    return mean, _sqrt_fraction(variance)
+    aggregation = Aggregation.for_values(returns)
+    values = [aggregation.convert(value) for value in returns]
+    mean = aggregation.wrap(aggregation.div(aggregation.sum(values), count))
+    variance = aggregation.div(
+        aggregation.sum(aggregation.square(aggregation.sub(value, mean)) for value in values), count
+    )
+    return mean, _sqrt_aggregate(aggregation.wrap(variance), aggregation)
 
 
 def _sqrt_fraction(value: Fraction) -> Fraction:
@@ -576,42 +661,58 @@ def _isqrt_exact(value: int) -> int:  # pragma: no cover - large integers only
 
 def sharpe_with_uncertainty(
     returns: Sequence[Fraction], *, annualization: int = 365
-) -> tuple[Fraction, Fraction, Fraction, Fraction]:
+) -> tuple[Exact, Exact, Exact, Exact]:
     """``(mean, std, sharpe, stderr)`` with the mean's and Sharpe's annualization stated ([G p.20]).
 
     The Sharpe ratio is ``annual_mean / (daily_std . sqrt(annualization))``; its standard error is
     ``sqrt(annualization / n_days)``, which is the annualized mean's own standard error
     (``daily_std/sqrt(n)``) divided by the same ``daily_std`` - an algebraic consequence, not a
     fitted constant.
+
+    The mean and the standard deviation are :func:`daily_mean_std`'s own aggregates; the Sharpe
+    ratio is one derived aggregate of them (the same expression as before in the exact mode, the
+    declared precision above it). The standard error depends on the count alone and stays the
+    exact 25-digit value in both modes.
     """
     if not returns:
         raise InputError("a Sharpe ratio needs at least one observation")
     mean, std = daily_mean_std(returns)
     count = len(returns)
-    if std == 0:
+    if is_zero(std):
         return mean, std, Fraction(0), Fraction(0)
     root = _sqrt_fraction(Fraction(annualization))
-    sharpe = (mean * annualization) / (std * root)
+    aggregation = derived_aggregation(mean, std)
+    sharpe = aggregation.wrap(
+        aggregation.div(aggregation.mul(mean, Fraction(annualization)), aggregation.mul(std, root))
+    )
     stderr = _sqrt_fraction(Fraction(annualization, count))
     return mean, std, sharpe, stderr
 
 
-def first_autocorrelation(returns: Sequence[Fraction]) -> Fraction:
-    """The first-order autocorrelation of a return series (reported beside every metric)."""
+def first_autocorrelation(returns: Sequence[Fraction]) -> Exact:
+    """The first-order autocorrelation of a return series (reported beside every metric).
+
+    The two sums (the lag-one cross products and the squares) are aggregates of the series: below
+    the operand limit they are the pre-existing exact expressions, above it they accumulate at the
+    declared precision, and the final ratio is a derived aggregate of the two sums.
+    """
     if len(returns) < 3:
         return Fraction(0)
     mean, _ = daily_mean_std(returns)
-    numerator = sum(
-        (
-            (returns[index] - mean) * (returns[index + 1] - mean)
-            for index in range(len(returns) - 1)
-        ),
-        Fraction(0),
+    aggregation = derived_aggregation(mean, *returns)
+    values = [aggregation.convert(value) for value in returns]
+    numerator = aggregation.sum(
+        aggregation.mul(
+            aggregation.sub(values[index], mean), aggregation.sub(values[index + 1], mean)
+        )
+        for index in range(len(values) - 1)
     )
-    denominator = sum(((value - mean) ** 2 for value in returns), Fraction(0))
+    denominator = aggregation.sum(
+        aggregation.square(aggregation.sub(value, mean)) for value in values
+    )
     if denominator == 0:
         return Fraction(0)
-    return numerator / denominator
+    return aggregation.wrap(aggregation.div(numerator, denominator))
 
 
 def _account_returns(source: BaselineSource) -> tuple[Fraction, ...]:
@@ -626,71 +727,107 @@ def _account_returns(source: BaselineSource) -> tuple[Fraction, ...]:
     return tuple(returns)
 
 
-def monthly_panel(days: Sequence[date], returns: Sequence[Fraction]) -> Mapping[str, Fraction]:
-    """The monthly return panel: each ``YYYY-MM``'s compounded net return ([G p.20])."""
+def monthly_panel(days: Sequence[date], returns: Sequence[Fraction]) -> Mapping[str, Exact]:
+    """The monthly return panel: each ``YYYY-MM``'s compounded net return ([G p.20]).
+
+    One running product per month, all in the panel's single mode (fixed from the returns before
+    the fold starts): below the operand limit the pre-existing expressions, above it the declared
+    precision.
+    """
     if len(days) != len(returns):
         raise InputError("the monthly panel needs one day per return")
-    grouped: dict[str, Fraction] = {}
+    aggregation = Aggregation.for_values(returns)
+    one = aggregation.one()
+    grouped: dict[str, Fraction | Decimal] = {}
     for day, value in zip(days, returns, strict=True):
         key = f"{day.year:04d}-{day.month:02d}"
-        grouped[key] = grouped.get(key, Fraction(1)) * (1 + value)
-    return MappingProxyType({key: value - 1 for key, value in sorted(grouped.items())})
+        grouped[key] = aggregation.mul(grouped.get(key, one), aggregation.add(one, value))
+    return MappingProxyType(
+        {
+            key: aggregation.wrap(aggregation.sub(value, one))
+            for key, value in sorted(grouped.items())
+        }
+    )
 
 
 def monthly_panel_from_equity(
-    days: Sequence[date], equity: Sequence[Fraction]
-) -> Mapping[str, Fraction]:
+    days: Sequence[date], equity: Sequence[Fraction | Decimal]
+) -> Mapping[str, Exact]:
     """The monthly panel of the **account equity path** ([G p.20], account-consistent).
 
     Each ``YYYY-MM``'s return is ``equity(month end)/equity(month start) - 1`` read straight off the
-    account path, so the panel compounds to the reported cumulative equity exactly.
+    account path, so the panel compounds to the reported cumulative equity exactly. Each month's
+    ratio is one aggregate of the panel's single mode (fixed from the equity path before the loop
+    starts): the pre-existing exact expression below the operand limit, the declared precision
+    above it.
 
     Raises:
         InputError: the equity path does not carry one value per day plus the starting value.
     """
     if len(equity) != len(days) + 1:
         raise InputError("an equity curve needs one value per day plus the starting value")
-    grouped: dict[str, Fraction] = {}
+    aggregation = Aggregation.for_values(equity)
+    grouped: dict[str, Fraction | Decimal] = {}
     start_value = equity[0]
     current_month = f"{days[0].year:04d}-{days[0].month:02d}" if days else ""
     for index, day in enumerate(days):
         key = f"{day.year:04d}-{day.month:02d}"
         if key != current_month:
-            grouped[current_month] = equity[index] / start_value - 1
+            grouped[current_month] = aggregation.sub(
+                aggregation.div(equity[index], start_value), aggregation.one()
+            )
             current_month = key
             start_value = equity[index]
     if days:
-        grouped[current_month] = equity[-1] / start_value - 1
-    return MappingProxyType(dict(sorted(grouped.items())))
+        grouped[current_month] = aggregation.sub(
+            aggregation.div(equity[-1], start_value), aggregation.one()
+        )
+    return MappingProxyType(
+        {key: aggregation.wrap(value) for key, value in sorted(grouped.items())}
+    )
 
 
 def worst_week_from_equity(
-    days: Sequence[date], equity: Sequence[Fraction]
-) -> tuple[Fraction, date | None]:
+    days: Sequence[date], equity: Sequence[Fraction | Decimal]
+) -> tuple[Exact, date | None]:
     """The worst rolling seven-day return of the account equity path ([G p.20] "worst week").
+
+    The windows' ratios are one aggregate of the panel's single mode (fixed from the equity path
+    before the loop starts); the comparison that picks the worst window runs on that mode's own
+    numbers. Below the operand limit this is the pre-existing exact loop.
 
     Raises:
         InputError: the equity path does not carry one value per day plus the starting value.
     """
     if len(equity) != len(days) + 1:
         raise InputError("an equity curve needs one value per day plus the starting value")
+    aggregation = Aggregation.for_values(equity)
     if len(days) < 7:
         return Fraction(0), None
-    worst = Fraction(0)
+    worst: Fraction | Decimal = aggregation.zero()
     worst_start: date | None = None
     for start in range(len(days) - 6):
-        product = equity[start + 7] / equity[start] - 1
+        product = aggregation.sub(
+            aggregation.div(equity[start + 7], equity[start]), aggregation.one()
+        )
         if product < worst:
             worst = product
             worst_start = days[start]
-    return worst, worst_start
+    return aggregation.wrap(worst), worst_start
 
 
-def worst_week(days: Sequence[date], returns: Sequence[Fraction]) -> tuple[Fraction, date | None]:
-    """The worst rolling seven-day compounded return over the series ([G p.20] "worst week")."""
+def worst_week(days: Sequence[date], returns: Sequence[Fraction]) -> tuple[Exact, date | None]:
+    """The worst rolling seven-day compounded return over the series ([G p.20] "worst week").
+
+    The window products are one aggregate of the series' single mode (fixed from the returns
+    before the loop starts): the pre-existing exact expression below the operand limit, the
+    declared precision above it.
+    """
     if not days:
         return Fraction(0), None
-    worst = Fraction(0)
+    aggregation = Aggregation.for_values(returns)
+    one = aggregation.one()
+    worst: Fraction | Decimal = aggregation.zero()
     worst_start: date | None = None
     for start in range(len(days)):
         window = [
@@ -700,13 +837,50 @@ def worst_week(days: Sequence[date], returns: Sequence[Fraction]) -> tuple[Fract
         ]
         if len(window) < 7:
             break
-        product = Fraction(1)
+        product = one
         for value in window:
-            product *= 1 + value
-        if product - 1 < worst:
-            worst = product - 1
+            product = aggregation.mul(product, aggregation.add(one, value))
+        difference = aggregation.sub(product, one)
+        if difference < worst:
+            worst = difference
             worst_start = days[start]
-    return worst, worst_start
+    return aggregation.wrap(worst), worst_start
+
+
+def _contains_bounded_record(node: object) -> bool:
+    """Whether a rendered report document carries any bounded aggregate's ``aggregation`` record."""
+    if isinstance(node, Mapping):
+        record = node.get("aggregation")
+        if isinstance(record, Mapping) and record.get("mode") == "bounded":
+            return True
+        return any(_contains_bounded_record(value) for value in node.values())
+    if isinstance(node, (list, tuple)):
+        return any(_contains_bounded_record(value) for value in node)
+    return False
+
+
+def bounded_aggregation_note() -> Mapping[str, object]:
+    """The report-level note published only when at least one bounded aggregate was produced.
+
+    It names the two declared contract values (the exact-aggregation digit limit and the bounded
+    precision) and states what the bounded records mean: at fixture scale and anywhere the
+    operands stay under the limit no bounded aggregate exists, so this key is absent and the
+    report keeps every byte it had.
+    """
+    return MappingProxyType(
+        {
+            "mode": "bounded",
+            "max_exact_aggregation_digits": MAX_EXACT_AGGREGATION_DIGITS,
+            "precision": BOUNDED_AGGREGATION_PRECISION,
+            "note": (
+                "at least one cross-day aggregate in this report was accumulated in decimal "
+                "arithmetic at the declared precision because one of its operands exceeded the "
+                "exact-aggregation digit limit; every aggregate carrying an 'aggregation' record "
+                "is such a bounded reading (never an exact value), every aggregate without one is "
+                "exact, and the per-day records and their digests are untouched"
+            ),
+        }
+    )
 
 
 @dataclass(frozen=True)
@@ -726,25 +900,31 @@ class BaselineReport:
         return LABELS
 
     def as_mapping(self) -> Mapping[str, Any]:
-        """The complete JSON-safe report (deterministic: sorted keys, exact strings)."""
-        return MappingProxyType(
-            {
-                "header": dict(self.header),
-                "baselines": {
-                    name: dict(source.as_mapping()) for name, source in sorted(self.sources.items())
-                },
-                "packets": {
-                    name: dict(packet.as_mapping()) for name, packet in sorted(self.packets.items())
-                },
-                "labels": dict(LABELS),
-                "forbidden_label_absent": all(
-                    "total crypto market" not in text.lower() for text in LABELS.values()
-                ),
-                "comparators": dict(self.comparators),
-                "exceptions": [dict(item) for item in EXCEPTIONS],
-                "enduring_rule": ENDURING_RULE,
-            }
-        )
+        """The complete JSON-safe report (deterministic: sorted keys, exact strings).
+
+        A report that produced at least one bounded aggregate carries the report-level
+        ``aggregation`` note beside its sections (:func:`bounded_aggregation_note`); a report whose
+        operands all stay under the digit limit gains no key and no byte.
+        """
+        document: dict[str, Any] = {
+            "header": dict(self.header),
+            "baselines": {
+                name: dict(source.as_mapping()) for name, source in sorted(self.sources.items())
+            },
+            "packets": {
+                name: dict(packet.as_mapping()) for name, packet in sorted(self.packets.items())
+            },
+            "labels": dict(LABELS),
+            "forbidden_label_absent": all(
+                "total crypto market" not in text.lower() for text in LABELS.values()
+            ),
+            "comparators": dict(self.comparators),
+            "exceptions": [dict(item) for item in EXCEPTIONS],
+            "enduring_rule": ENDURING_RULE,
+        }
+        if _contains_bounded_record(document):
+            document["aggregation"] = dict(bounded_aggregation_note())
+        return MappingProxyType(document)
 
 
 def baseline_report(
@@ -784,6 +964,14 @@ def baseline_packet(source: BaselineSource) -> BaselinePacket:
     mean/sd/Sharpe) reads the source's **account equity path** and its daily account returns
     ``equity_k/equity_{k-1} - 1``; the [G p.16] constant-denominator series is carried beside them,
     labelled, so a compounded arithmetic series is never presented as account equity.
+
+    Every cross-day aggregate here (the drawdown over the equity path, the daily statistics, the
+    worst week, the monthly panel, the contribution split, the cost-component totals, the
+    constant-denominator return / turnover / funding sums and the compounded cost scenarios) is
+    gated by :mod:`aiquant.crypto.baselines.aggregate`: below the operand digit limit each is the
+    pre-existing exact expression, above it a bounded reading at the declared precision. The
+    per-day series themselves are never recomputed in bounded arithmetic - the worst day's own
+    value and date stay exact (a selection by comparison, which is free at any size).
     """
     returns = _account_returns(source)
     equity = (source.starting_equity_usd, *source.equity_usd)
@@ -807,11 +995,11 @@ def baseline_packet(source: BaselineSource) -> BaselinePacket:
         starting_equity_usd=source.starting_equity_usd,
         cumulative_equity_usd=final_equity,
         cumulative_return=(
-            final_equity / source.starting_equity_usd - 1
+            ratio_minus_one(final_equity, source.starting_equity_usd)
             if source.starting_equity_usd
             else Fraction(0)
         ),
-        arithmetic_constant_denominator_return=sum(source.net_returns, Fraction(0)),
+        arithmetic_constant_denominator_return=sum_aggregate(source.net_returns),
         max_drawdown=drawdown,
         max_drawdown_duration_days=duration,
         max_drawdown_start=drawdown_start,
@@ -822,7 +1010,7 @@ def baseline_packet(source: BaselineSource) -> BaselinePacket:
         worst_week_start=week_start,
         daily_mean=mean,
         daily_std=std,
-        annual_mean=mean * 365,
+        annual_mean=scale_aggregate(mean, 365),
         sharpe=sharpe,
         sharpe_stderr=stderr,
         n_days=len(returns),
@@ -830,9 +1018,9 @@ def baseline_packet(source: BaselineSource) -> BaselinePacket:
         monthly_returns=monthly_panel_from_equity(source.days, equity),
         long_contribution=long_contribution,
         short_contribution=short_contribution,
-        turnover=sum(source.turnover, Fraction(0)),
+        turnover=sum_aggregate(source.turnover),
         costs_by_component=costs,
-        funding_contribution=sum(source.funding_usd, Fraction(0)),
+        funding_contribution=sum_aggregate(source.funding_usd),
         instrument_concentration=concentration,
         cost_scenarios={
             name: _compounded(values) for name, values in sorted(source.cost_scenarios.items())
@@ -840,55 +1028,115 @@ def baseline_packet(source: BaselineSource) -> BaselinePacket:
     )
 
 
-def _compounded(returns: Sequence[Fraction]) -> Fraction:
-    product = Fraction(1)
+def _compounded(returns: Sequence[Fraction]) -> Exact:
+    """The compounded return of a scenario series: one gated running product (minus 1).
+
+    Below the operand limit this is the pre-existing exact loop; above it the product accumulates
+    at the declared precision (the cost-scenario totals are four full-span products, each as
+    expensive as the whole equity path).
+    """
+    aggregation = Aggregation.for_values(returns)
+    one = aggregation.one()
+    product: Fraction | Decimal = one
     for value in returns:
-        product *= 1 + value
-    return product - 1
+        product = aggregation.mul(product, aggregation.add(one, value))
+    return aggregation.wrap(aggregation.sub(product, one))
 
 
 def _contributions(
     source: BaselineSource,
-) -> tuple[Fraction, Fraction, Mapping[str, Mapping[str, object]]]:
+) -> tuple[Exact, Exact, Mapping[str, Mapping[str, object]]]:
     """The long/short contributions and the per-instrument concentration of one baseline.
 
     Each day's contribution map is signed P&L as a fraction of the denominator; a positive value is
     a long contribution and a negative one a short contribution, so "a failing leg cannot hide
     behind market direction" ([G p.20]).
 
-    The published per-instrument cells are exact values like every other report field, so they go
-    through :func:`~aiquant.crypto.baselines.exact.exact_text`: on the full-span run the xsmom's
-    contributions are dollar P&L on the compounded equity and run to hundreds of thousands of
-    digits (the class-7 family), where a text rendering is both impossible and quadratic.
+    The published cell of each instrument is one cross-day aggregate (its contribution sum, its
+    weight sum and the mean weight over its held days), and the long/short totals are two more;
+    each aggregate's mode is decided from its **own** operands in a first pass (bit-length bounds
+    only, no arithmetic) and fixed for its fold — an instrument's cell is bounded exactly when
+    that instrument's own values exceed the limit, never because another instrument's do. Below
+    the limit every fold is the pre-existing exact ``Fraction`` arithmetic; above it the cell
+    carries a bounded reading with its ``aggregation`` record (``exact_text`` on the full-span run
+    would be a digest of a quadratic-to-compute value).
     """
-    long_total = Fraction(0)
-    short_total = Fraction(0)
+    exposures_by_day = source.signed_exposure
+    contribution_bounded: dict[str, bool] = {}
+    weight_bounded: dict[str, bool] = {}
+    long_bounded = False
+    short_bounded = False
+    for day, contributions in source.contributions.items():
+        exposures = exposures_by_day.get(day, {})
+        for instrument_id, value in contributions.items():
+            bounded = exceeds_exact_limit(value)
+            contribution_bounded[instrument_id] = (
+                contribution_bounded.get(instrument_id, False) or bounded
+            )
+            weight_bounded[instrument_id] = weight_bounded.get(
+                instrument_id, False
+            ) or exceeds_exact_limit(exposures.get(instrument_id, Fraction(0)))
+            if value > 0:
+                long_bounded = long_bounded or bounded
+            elif value < 0:
+                short_bounded = short_bounded or bounded
+    contribution_aggregations = {
+        instrument_id: (Aggregation.bounded() if bounded else Aggregation.exact())
+        for instrument_id, bounded in contribution_bounded.items()
+    }
+    weight_aggregations = {
+        instrument_id: (Aggregation.bounded() if bounded else Aggregation.exact())
+        for instrument_id, bounded in weight_bounded.items()
+    }
+    long_aggregation = Aggregation.bounded() if long_bounded else Aggregation.exact()
+    short_aggregation = Aggregation.bounded() if short_bounded else Aggregation.exact()
     per_instrument: dict[str, dict[str, Any]] = {}
+    long_total: Fraction | Decimal = long_aggregation.zero()
+    short_total: Fraction | Decimal = short_aggregation.zero()
     for day, contributions in sorted(source.contributions.items()):
-        exposures = source.signed_exposure.get(day, {})
+        exposures = exposures_by_day.get(day, {})
         for instrument_id, value in sorted(contributions.items()):
             record = per_instrument.setdefault(
-                instrument_id, {"days_held": 0, "sum": Fraction(0), "weight_sum": Fraction(0)}
+                instrument_id,
+                {
+                    "days_held": 0,
+                    "sum": contribution_aggregations[instrument_id].zero(),
+                    "weight_sum": weight_aggregations[instrument_id].zero(),
+                },
             )
             record["days_held"] += 1
-            record["sum"] += value
-            record["weight_sum"] += exposures.get(instrument_id, Fraction(0))
+            contribution_aggregation = contribution_aggregations[instrument_id]
+            record["sum"] = contribution_aggregation.add(record["sum"], value)
+            record["weight_sum"] = weight_aggregations[instrument_id].add(
+                record["weight_sum"], exposures.get(instrument_id, Fraction(0))
+            )
             if value > 0:
-                long_total += value
+                long_total = long_aggregation.add(long_total, value)
             elif value < 0:
-                short_total += value
+                short_total = short_aggregation.add(short_total, value)
     out: dict[str, Mapping[str, object]] = {}
     for instrument_id, record in per_instrument.items():
         days_held = record["days_held"]
-        mean_weight = record["weight_sum"] / days_held if days_held else Fraction(0)
+        weight_aggregation = weight_aggregations[instrument_id]
+        mean_weight = (
+            weight_aggregation.wrap(weight_aggregation.div(record["weight_sum"], days_held))
+            if days_held
+            else Fraction(0)
+        )
         out[instrument_id] = MappingProxyType(
             {
                 "days_held": str(days_held),
-                "mean_weight": exact_text(mean_weight),
-                "contribution": exact_text(record["sum"]),
+                "mean_weight": aggregate_text(mean_weight),
+                "contribution": aggregate_text(
+                    contribution_aggregations[instrument_id].wrap(record["sum"])
+                ),
             }
         )
-    return long_total, short_total, MappingProxyType(out)
+    return (
+        long_aggregation.wrap(long_total),
+        short_aggregation.wrap(short_total),
+        MappingProxyType(out),
+    )
 
 
 # ------------------------------------------------------------------------------------- sources
@@ -1321,6 +1569,21 @@ def freeze_manifest(
 
 
 # ------------------------------------------------------------------------------------ rendering
+def _markdown_aggregate(value: Exact, digits: int) -> str:
+    """One aggregate as the markdown reading: the exact route below the limit (its 25-digit
+    decimal), the bounded reading's own decimal above it, both rounded to ``digits`` significant
+    digits under an explicit local ``decimal`` context (never the ambient one)."""
+    if not isinstance(value, Bounded):
+        return significant_decimal_text(value, digits)
+    with localcontext() as context:
+        context.prec = value.precision + 10
+        context.rounding = ROUND_HALF_EVEN
+        if value.decimal == 0:
+            return "0"
+        quantum = Decimal(1).scaleb(value.decimal.adjusted() - (digits - 1))
+        return format(value.decimal.quantize(quantum, rounding=ROUND_HALF_EVEN), "f")
+
+
 def render_markdown(report: BaselineReport) -> str:
     """The markdown rendering of the report (the committed aggregate, [G p.32])."""
     lines: list[str] = ["# PB5 crypto baselines — baseline report", ""]
@@ -1350,47 +1613,45 @@ def render_markdown(report: BaselineReport) -> str:
         lines.append("")
         lines.append(f"- denominator: {packet.denominator_usd} ({packet.denominator_label})")
         lines.append(f"- days: {packet.n_days}")
-        lines.append(
-            f"- cumulative return: {significant_decimal_text(packet.cumulative_return, 8)}"
-        )
+        lines.append(f"- cumulative return: {_markdown_aggregate(packet.cumulative_return, 8)}")
         lines.append(
             "- max drawdown: "
-            f"{significant_decimal_text(packet.max_drawdown, 8)} "
+            f"{_markdown_aggregate(packet.max_drawdown, 8)} "
             f"({packet.max_drawdown_duration_days} days, "
             f"{packet.max_drawdown_start} .. {packet.max_drawdown_end})"
         )
         lines.append(f"- worst day: {significant_decimal_text(packet.worst_day, 8)}")
-        lines.append(f"- worst week: {significant_decimal_text(packet.worst_week, 8)}")
+        lines.append(f"- worst week: {_markdown_aggregate(packet.worst_week, 8)}")
         lines.append(
             "- daily mean / sd: "
-            f"{significant_decimal_text(packet.daily_mean, 8)} / "
-            f"{significant_decimal_text(packet.daily_std, 8)}"
+            f"{_markdown_aggregate(packet.daily_mean, 8)} / "
+            f"{_markdown_aggregate(packet.daily_std, 8)}"
         )
         lines.append(
             "- Sharpe (stderr): "
-            f"{significant_decimal_text(packet.sharpe, 6)} "
-            f"({significant_decimal_text(packet.sharpe_stderr, 6)})"
+            f"{_markdown_aggregate(packet.sharpe, 6)} "
+            f"({_markdown_aggregate(packet.sharpe_stderr, 6)})"
         )
         lines.append(
             "- long / short contributions: "
-            f"{significant_decimal_text(packet.long_contribution, 8)} / "
-            f"{significant_decimal_text(packet.short_contribution, 8)}"
+            f"{_markdown_aggregate(packet.long_contribution, 8)} / "
+            f"{_markdown_aggregate(packet.short_contribution, 8)}"
         )
         lines.append(
             "- cost scenarios (compounded): "
             + ", ".join(
-                f"{key} {significant_decimal_text(value, 8)}"
+                f"{key} {_markdown_aggregate(value, 8)}"
                 for key, value in sorted(packet.cost_scenarios.items())
             )
         )
         lines.append(
             "- funding contribution: "
-            f"{significant_decimal_text(packet.funding_contribution, 8)} (positive = paid away)"
+            f"{_markdown_aggregate(packet.funding_contribution, 8)} (positive = paid away)"
         )
         lines.append(
             "- monthly panel: "
             + ", ".join(
-                f"{key} {significant_decimal_text(value, 8)}"
+                f"{key} {_markdown_aggregate(value, 8)}"
                 for key, value in sorted(packet.monthly_returns.items())
             )
         )
@@ -1431,13 +1692,20 @@ def write_report(report: BaselineReport, out_dir: Path | str) -> tuple[str, str]
 
 
 def _jsonable(value: Any) -> Any:
-    """Convert fractions for ``json.dumps`` (the digest form above the limit, never a float)."""
-    if isinstance(value, Fraction):
-        return exact_text(value)
+    """Convert fractions for ``json.dumps`` (the digest form above the limit, never a float).
+
+    A ``Bounded`` aggregate never survives ``as_mapping`` (every site renders it through
+    ``aggregate_text``), so this branch is only a guard: a stray bounded reading is rendered as
+    published rather than crashing ``json.dumps`` on a ``Decimal``.
+    """
+    if isinstance(value, (Fraction, Bounded)):
+        return aggregate_text(value)
     if isinstance(value, Mapping):
         return {str(key): _jsonable(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_jsonable(item) for item in value]
+    if isinstance(value, Decimal):
+        return format(value, "f")
     if isinstance(value, date):
         return value.isoformat()
     return value
