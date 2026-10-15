@@ -343,9 +343,7 @@ def test_the_seed_capability_is_a_declared_assumption_not_a_verified_fact() -> N
     assert recording is not None
     assert recording.calls[0].seed_capability_note == declared_note
     assert recording.calls[0].proposer_seed == SEED
-    assert (
-        recording.to_mapping()["calls"][0]["seed_capability_note"] == declared_note
-    )
+    assert recording.to_mapping()["calls"][0]["seed_capability_note"] == declared_note
 
 
 def test_a_provider_whose_identity_declares_no_seed_records_the_reason_and_no_note() -> None:
