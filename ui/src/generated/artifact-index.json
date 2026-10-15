@@ -1,5 +1,5 @@
 {
-  "generatedAtUtc": "2026-10-15T12:44:09.408Z",
+  "generatedAtUtc": "2026-10-15T13:44:20.937Z",
   "generator": "ui/scripts/artifact-index.mjs",
   "artifacts": {
     "c0b_manifest": {
@@ -7,27 +7,27 @@
       "panel": "gate_c",
       "label": "C0b dependency manifest",
       "format": "json",
-      "present": false,
-      "sha256": null,
-      "bytes": null
+      "present": true,
+      "sha256": "af4c7e8349cdb67d2f573bdce7cc1f9a4297b3b56131aa1c0df02e4106bdb8e1",
+      "bytes": 5945
     },
     "c0b_merne": {
       "path": "reports/gate_c/c0b/merne.json",
       "panel": "gate_c",
       "label": "C0b MERNE measurement",
       "format": "json",
-      "present": false,
-      "sha256": null,
-      "bytes": null
+      "present": true,
+      "sha256": "162dc9e2b0c8dded767a95648c7e6e4828880bef3d47e8697ff61f7f4e69ea08",
+      "bytes": 7033
     },
     "c0b_partition_lock": {
       "path": "reports/gate_c/c0b/partition_lock.json",
       "panel": "gate_c",
       "label": "C0b measured partition lock",
       "format": "json",
-      "present": false,
-      "sha256": null,
-      "bytes": null
+      "present": true,
+      "sha256": "c54f0df22a142d9dd090a6e9846656a18199b37d4202f33eea755d00ada8e1e3",
+      "bytes": 18293
     },
     "gate_a_markdown": {
       "path": "reports/gate_a/gate_a.md",
