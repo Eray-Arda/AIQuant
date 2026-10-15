@@ -20,17 +20,19 @@ pattern this one follows.
 
 | File | Content | Authority |
 |---|---|---|
-| `gate_b.json` | The machine-readable record, conforming to `record_schema.json`: the source manifest (snapshot ids, the record's and the baselines' code versions, the spec identity), the checks performed, the B1/B2 ledger, the [G p.19] engine-agreement section, the per-baseline `VENUE ADAPTATION` verdicts traced to frozen artefacts, the [G p.15]/[S13] literature anchor and definition sheet, every open exception in the narrow form, the decision, the next permitted work, the prohibited claims, the sign-off rows, the limitations, the per-T-row evidence map and the determinism block | [G p.2, 15, 19, 34, 36] |
+| `gate_b.json` (2.9 MB) | The machine-readable record, conforming to `record_schema.json`: the source manifest (snapshot ids, the record's and the baselines' code versions, the spec identity), the checks performed, the B1/B2 ledger, the [G p.19] engine-agreement section, the per-baseline `VENUE ADAPTATION` verdicts traced to frozen artefacts, the [G p.15]/[S13] literature anchor and definition sheet, every open exception in the narrow form, the decision, the next permitted work, the prohibited claims, the sign-off rows, the limitations, the per-T-row evidence map and the determinism block | [G p.2, 15, 19, 34, 36] |
 | `gate_b.md` | The human record: page one carries the B-row ledger, the engine-agreement summary, the `VENUE ADAPTATION` verdicts, the LTW-LIMITED statement, **every open exception in the [G p.34] narrow form** and the sign-off table; the appendix carries the source manifest, the checks, the agreement detail, the exceptions again, the evidence, the definition sheet, the must-nots, the evidence map, the limitations and the enduring rule | [G p.34] |
 | `record_schema.json` | The fixed schema (JSON Schema 2020-12, the C0a dialect). Every [G] quotation the record transcribes is a `const`, so an edited quotation is a schema violation rather than a silent drift | `specs/pb6_design.md` section 2 |
 | `README.md` | this contract | — |
 
 The record is generated: `make gate-b` assembles it from the committed artifacts and prints both
 SHA-256 digests. **It is generated only when every declared input exists, still carries the digest
-the verifier accepted, and every check it runs passes.** Until the frozen baselines
-(`reports/pb5/baselines.{json,md}`, `reports/pb5/baseline_freeze.json`) exist and their accepted
-digests are recorded, `make gate-b` refuses and names them; there is no partial or placeholder
-record anywhere (PB6 design section 8, PB6-9).
+the verifier accepted, and every check it runs passes.** The accepted PB5 pair (D138,
+`76fcb878…`) fills the three pins, so `make gate-b` builds the record today; before the pins were
+filled it refused and named `reports/pb5/baselines.json`, and there is never a partial or
+placeholder record (PB6 design section 8, PB6-9). The snapshot ids are published once, in
+`source_manifest.data_snapshots`; each baseline verdict traces to them by count and digest
+(PB6-16), which keeps the committed json at 2.87 MB instead of 13.98 MB.
 
 ## Non-negotiable content (checked by `tests/unit/gates/test_gate_b.py`)
 
@@ -53,8 +55,11 @@ record anywhere (PB6 design section 8, PB6-9).
    each with its missing evidence, the claim it prevents, the work still permitted, the fallback and
    the closure condition.
 5. Every baseline verdict traced to the frozen artefacts: the spec canonical hash, the baselines'
-   code commit and the snapshot ids, cross-checked at build time (report and freeze must describe
-   the same run).
+   code commit and the snapshot ids (published once in `data_snapshots`, traced by count and
+   digest — a test recomputes each digest from the record's own ids), cross-checked at build time
+   (report and freeze must describe the same run). The report's own reading limits travel with the
+   verdicts: the `aggregation` record (bounded aggregates are never exact, D137) and the
+   `funding_coverage` block (residual settlement holes are recorded, never guessed, D135).
 6. The [G p.15]/[S13] literature anchor with the paper pinned, the definition sheet, what prevents
    replication, and the rule that a low-minus-high volume sort is a **liquidity sort**, never the
    LTW size factor.

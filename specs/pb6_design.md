@@ -290,8 +290,20 @@ and the final two sentences (`G_P19_ENGINE_AGREEMENT`, `G_P19_TOLERANCE`, `G_P19
 * `baselines`: one row per baseline (`trend`, `xsmom`, `carry`, `venue_benchmark`) with its report
   label, its denominator (value and label, [G p.9] one denominator per baseline), the freeze's
   module path and canonical hash, its cost scenarios (present, and no headline selecting one —
-  [G p.16]), and `traces_to {spec_canonical_sha256, code_commit, snapshot_ids}` so every baseline
-  verdict connects to the frozen artefacts ([G p.5, 16, 36]).
+  [G p.16]), and `traces_to` so every baseline verdict connects to the frozen artefacts
+  ([G p.5, 16, 36]): the spec canonical hash, the freeze's code commit, and the snapshot ids by
+  **count + digest + pointer** — the ids themselves are published once, verbatim from the freeze,
+  in `source_manifest.data_snapshots` (PB6-16: repeating 81,738 ids in four rows pushed the
+  record to 13.98 MB, over the 10 MiB budget; ids-once is 2.87 MB and the digest is recomputable
+  from the record), with `snapshot_ids_rule` = sha256 of the newline-joined sorted ids.
+* `aggregation` — the report's own reading-precision record, published verbatim (`mode`,
+  `precision`, `max_exact_aggregation_digits`, `note`) plus the reading rule: an aggregate
+  carrying an aggregation record is a **bounded** reading at that precision, never an exact
+  value; every aggregate without one is exact (D137). Null when the report carries none.
+* `funding_coverage` — the header's block (found/expected settlements per baseline) published
+  verbatim with its reading rule: a settlement whose mark the venue's tape does not carry is
+  skipped and recorded, never valued at a guessed number ([G p.7]; the class-13 decision, D135).
+  Null when the report records no hole.
 * `comparators`: the report's comparators block (BTC buy-and-hold, cash) with the [G p.15] statement
   that the equal-weight benchmark is never the "total crypto market return".
 * `no_flattering_window`: [G p.16] "Evaluate 1x/2x/3x execution-cost scenarios without selecting the
@@ -574,11 +586,13 @@ injected (the fake tree has no fixtures). The production default path is the rea
 * **PB6-8 The record's own code version vs the baselines'** — both are published, in separate
   fields, with distinct meanings (`code_commit` = the commit that generated the record;
   `frozen_baselines.code_commit` = the commit that produced the frozen numbers).
-* **PB6-9 PINNED PB5 ARTIFACTS** — `reports/pb5/baselines.{json,md}` and
-  `reports/pb5/baseline_freeze.json` carry `sha256: null` in `FROZEN_INPUTS` until the accepted pair
-  is recorded (the PB5 run is in flight; the pair is verified and logged, then the pins are filled
-  here and the record is generated). Until then `make gate-b` refuses, naming the missing frozen
-  baselines — it never fabricates a record.
+* **PB6-9 PINNED PB5 ARTIFACTS — DONE 2026-10-15.** The accepted pair (D138, launched from
+  `76fcb878…`, byte-identical across the concurrent runs) filled the pins:
+  `baselines.json` `2b12b896…` (49,395,798 B), `baselines.md` `e50560b5…`,
+  `baseline_freeze.json` `47742c94…` (3,036,251 B), all recorded in `docs/decision_log.md` D138
+  and the verification log's 2026-10-15 row. Until then `make gate-b` refused and named the
+  missing frozen baselines; the two tests that asserted that pre-pin behaviour now assert the
+  post-pin one (the pair's digests, code commit, spec status, decision days and sample span).
 * **PB6-10 THE E7 ADDENDUM AND ITS CLOSURE** (controller decision 2026-10-12) — the spec gains a
   `records` section, `metadata` moves to v3 with a written reason, and
   `aiquant.crypto.spec.FROZEN_STATUS` moves with it. The addendum is **additive**: no existing value
@@ -632,6 +646,14 @@ injected (the fake tree has no fixtures). The production default path is the rea
   `main`-level one that proves nothing is written, and `decision.b_rows_not_fully_satisfied` replaces
   the carried Gate A name `b_rows_with_an_open_exception` (which described a different condition).
 
+* **PB6-16 THE SNAPSHOT IDS ARE PUBLISHED ONCE (the phase-2 size guard)** — the freeze's
+  `data_snapshots` identity block carries 81,738 archive snapshot ids; repeating them inside each of
+  the four baseline rows made the record 13.98 MB, over the repo's 10 MiB committed-output budget.
+  They are now published once, verbatim, in `source_manifest.data_snapshots`, and each baseline
+  verdict traces to them by `snapshot_ids_count`, `snapshot_ids_sha256` (the rule is a schema
+  `const`) and a pointer. The committed record measures 2.87 MB (json) + 79 KB (md); a test
+  recomputes every row's digest from the record's own ids, so the trace is verifiable, not asserted.
+
 ## 9. Escalations (the last section by rule)
 
 1. **The E7 spec addendum** (PB6-3, PB6-10) — **DONE 2026-10-12** by the controller's E7 decision:
@@ -640,8 +662,9 @@ injected (the fake tree has no fixtures). The production default path is the rea
    The controller still owes the D-row that records the decision (this work package does not write
    decision-log rows) and the closure wording in the spec is stated in
    `metadata.version_3_change_reason`.
-2. **The PB5 pins** (PB6-9): filling the three SHA-256 pins requires the accepted pair. The record
-   cannot be generated before then, and no partial record is written in the meantime.
+2. **The PB5 pins** (PB6-9) — **DONE 2026-10-15**: the D138 digests are in `FROZEN_INPUTS`, the
+   record is generated from the real artifacts and committed, and `make gate-b` runs twice with
+   byte-identical outputs.
 3. **`docs/traceability.md` status cells**: the file's own rule says the status column is updated by
    the work package that implements and tests the row. The PB6 rows are flipped to
    `implemented (PB6)` when the real record exists (Phase 2), not by the machinery commit, so the

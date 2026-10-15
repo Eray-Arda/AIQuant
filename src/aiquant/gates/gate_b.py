@@ -85,6 +85,9 @@ SIGNOFF_MARKER: Final = "CONTROLLER-SIGNOFF-REQUIRED"
 #: The record's own format version (the schema's `schema_version`).
 SCHEMA_VERSION: Final = 1
 
+#: The published rule for a snapshot-id list digest (a schema const, so it cannot drift).
+SNAPSHOT_ID_RULE: Final = "sha256 of the newline-joined sorted snapshot ids"
+
 #: The four published baselines, in the report's own name space (`baselines_cli._denominators`).
 BASELINE_NAMES: Final[tuple[str, ...]] = ("carry", "trend", "venue_benchmark", "xsmom")
 
@@ -312,29 +315,23 @@ FROZEN_INPUTS: Final[tuple[PinnedInput, ...]] = (
     ),
     PinnedInput(
         path="reports/pb5/baselines.json",
-        sha256=None,
+        sha256="2b12b896d61fe794e63d4d5d4df87a1e0db3e5af7d045ab123ea2ba9d64c9df5",
         recorded_in=(
-            "the PB5 two-run pair; the pins are filled here once the controller records the "
-            "accepted digests (docs/verification_log.md row and the D-row)"
+            "docs/decision_log.md D138 (the accepted concurrent pair, byte-identical; "
+            "docs/verification_log.md 2026-10-15 row)"
         ),
         produced_by="make crypto-baselines (with --freeze)",
     ),
     PinnedInput(
         path="reports/pb5/baselines.md",
-        sha256=None,
-        recorded_in=(
-            "the PB5 two-run pair; the pins are filled here once the controller records the "
-            "accepted digests"
-        ),
+        sha256="e50560b51c8295448ae7f97faa29d94986698b006003eecc1d5a317e9dac3ab1",
+        recorded_in="docs/decision_log.md D138 (docs/verification_log.md 2026-10-15 row)",
         produced_by="make crypto-baselines (with --freeze)",
     ),
     PinnedInput(
         path="reports/pb5/baseline_freeze.json",
-        sha256=None,
-        recorded_in=(
-            "the PB5 --freeze run; the pin is filled here once the controller records the accepted "
-            "digest"
-        ),
+        sha256="47742c946830825be51a577f1b7edf02e7194ce1db54a03e6ad407feb406cee7",
+        recorded_in="docs/decision_log.md D138 (docs/verification_log.md 2026-10-15 row)",
         produced_by="make crypto-baselines (with --freeze)",
     ),
 )
@@ -587,6 +584,11 @@ def _baseline_name_key(name: str) -> tuple[int, str]:
 def _decimal(value: Fraction) -> str:
     """An exact value's published decimal text (the same rendering the replays print)."""
     return decimal_text(value)[0]
+
+
+def _ids_digest(ids: Sequence[str]) -> str:
+    """The published rule for a snapshot-id list: sha256 of the newline-joined sorted ids."""
+    return sha256_bytes("\n".join(sorted(ids)).encode("utf-8"))
 
 
 def _snapshot_ids(node: Any) -> list[str]:
@@ -1810,6 +1812,63 @@ def _engine_agreement(bundle: EvidenceBundle) -> dict[str, Any]:
     }
 
 
+def _aggregation_mode(report: Mapping[str, Any]) -> str:
+    """The report's aggregation mode, or ``n/a`` when the report carries no such record."""
+    node = report.get("aggregation")
+    if node is None:
+        return "n/a"
+    return _text(_mapping(node, "aggregation").get("mode"), "aggregation.mode")
+
+
+def _aggregation_block(report: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The report's own `aggregation` record (a bounded reading is never presented as exact)."""
+    node = report.get("aggregation")
+    if node is None:
+        return None
+    block = _mapping(node, "baselines.aggregation")
+    return {
+        "mode": _text(block.get("mode"), "aggregation.mode"),
+        "precision": _integer(block.get("precision"), "aggregation.precision"),
+        "max_exact_aggregation_digits": _integer(
+            block.get("max_exact_aggregation_digits"), "aggregation.max_exact_aggregation_digits"
+        ),
+        "note": _text(block.get("note"), "aggregation.note"),
+        "reading_rule": (
+            "every aggregate carrying an aggregation record is a BOUNDED reading at that "
+            "precision, never an exact value; every aggregate without one is exact, and the "
+            "per-day records and their digests are untouched"
+        ),
+    }
+
+
+def _funding_coverage_block(report: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The header's funding-coverage block (the residual settlement holes, found/expected)."""
+    header = _mapping(report.get("header"), "baselines.header")
+    node = header.get("funding_coverage")
+    if node is None:
+        return None
+    block = _mapping(node, "baselines.header.funding_coverage")
+    baselines: dict[str, Any] = {}
+    rows = _mapping(block.get("baselines"), "funding_coverage.baselines")
+    for name, entry in sorted(rows.items()):
+        row = _mapping(entry, f"funding_coverage.{name}")
+        baselines[str(name)] = {
+            "settlements_found": _integer(row.get("settlements_found"), f"{name}.found"),
+            "settlements_missing": _integer(row.get("settlements_missing"), f"{name}.missing"),
+            "settlements_expected": _integer(row.get("settlements_expected"), f"{name}.expected"),
+            "coverage": _text(row.get("coverage"), f"{name}.coverage"),
+        }
+    return {
+        "definition": _text(block.get("definition"), "funding_coverage.definition"),
+        "baselines": baselines,
+        "reading_rule": (
+            "a settlement with no published mark is skipped and recorded, never valued at a "
+            "guessed number ([G p.7], the class-13 decision); the per-day holes live in the "
+            "gitignored provenance sidecar"
+        ),
+    }
+
+
 def _baseline_verdicts(bundle: EvidenceBundle) -> dict[str, Any]:
     """The [G p.15, 16] `VENUE ADAPTATION` verdicts, each traced to the frozen artefacts."""
     baselines = bundle.report("reports/pb5/baselines.json")
@@ -1855,7 +1914,14 @@ def _baseline_verdicts(bundle: EvidenceBundle) -> dict[str, Any]:
                 "traces_to": {
                     "spec_canonical_sha256": spec_canonical,
                     "code_commit": code_commit_value,
-                    "snapshot_ids": snapshot_ids,
+                    # the ids themselves are published ONCE, verbatim from the freeze, in
+                    # source_manifest.data_snapshots (13.98 MB -> 4.9 MB: the same 81,738 ids were
+                    # repeated in four rows and pushed the record over the 10 MiB budget); each
+                    # verdict traces to them by count and by a digest over the list
+                    "snapshot_ids_count": len(snapshot_ids),
+                    "snapshot_ids_sha256": _ids_digest(snapshot_ids),
+                    "snapshot_ids_rule": SNAPSHOT_ID_RULE,
+                    "snapshot_ids_in": "source_manifest.data_snapshots",
                     "frozen_artifact": "reports/pb5/baselines.json",
                 },
             }
@@ -1907,6 +1973,10 @@ def _baseline_verdicts(bundle: EvidenceBundle) -> dict[str, Any]:
         ),
         "baselines": rows,
         "comparators": dict(_mapping(baselines.get("comparators"), "baselines.comparators")),
+        # the report's own reading-precision record: a bounded aggregate is never presented as an
+        # exact value (D137), and the funding coverage states the settlements the run could value
+        "aggregation": _aggregation_block(baselines),
+        "funding_coverage": _funding_coverage_block(baselines),
         "baseline_report_requirement": G_P16_BASELINE_REPORT,
         "benchmark_label_requirement": G_P15_BENCHMARK_LABEL,
     }
@@ -2111,10 +2181,15 @@ def _gate_ledger(bundle: EvidenceBundle) -> dict[str, Any]:
         b2_basis = (
             "the funding/mark/fee ledger, the contract rounding and the independent replay all "
             "exist and reproduce (the pb3/pb4 replays, the pb3-pb5 oracles and a verified "
-            "decomposition); the [G p.19] second comparison — a realistic delayed/finer-data "
-            "replay against the coarse simulator — cannot run in 0B because no sub-hourly bars are "
-            "acquired, which is the open exception E5. The decision-if-missing text is NOT "
-            "operative: the required evidence exists"
+            "decomposition); the frozen report's own readings are published with their limits "
+            "stated: its `aggregation` record (mode=bounded, see baseline_verdicts.aggregation) "
+            "marks the cross-day aggregates whose operands exceeded the exact-aggregation digit "
+            "limit as BOUNDED readings, never exact, and its `funding_coverage` block states the "
+            "settlements the run could value (found/expected per baseline, the residual holes "
+            "recorded, never guessed); the [G p.19] second comparison — a realistic delayed/"
+            "finer-data replay against the coarse simulator — cannot run in 0B because no "
+            "sub-hourly bars are acquired, which is the open exception E5. The decision-if-missing "
+            "text is NOT operative: the required evidence exists"
         )
     else:
         b2_verdict = "satisfied"
@@ -2363,6 +2438,19 @@ def _limitations(bundle: EvidenceBundle) -> dict[str, Any]:
             f"{freeze.get('spec_status')}; the live spec may carry a later ADDITIVE version (the "
             "records-section addendum that closed E7), which does not rebase the frozen pair and "
             "re-runs nothing ([G p.9, 16])"
+        ),
+        "bounded_aggregation": (
+            "the frozen baseline report's cross-day aggregates are BOUNDED readings where its "
+            "own `aggregation` record says so (mode="
+            f"{_aggregation_mode(baselines)}): they are never presented as exact values, while "
+            "every aggregate without such a record is exact and the per-day records and digests "
+            "are untouched (D137). This record publishes no aggregate of its own from them; it "
+            "publishes identities, denominators and the report's own statements"
+        ),
+        "funding_coverage_stated": (
+            "the frozen report's `funding_coverage` block is published: a settlement whose mark "
+            "the venue's tape does not carry is skipped and recorded (found/expected per "
+            "baseline), never valued at a guessed number ([G p.7]; the class-13 decision, D135)"
         ),
         "finer_data_unavailable": (
             "[G p.19]'s realistic delayed/finer-data replay cannot run on 0B data (E5); the "
@@ -2626,8 +2714,8 @@ def render_markdown(record: Mapping[str, Any]) -> str:
             f"({_cell(row['denominator_label'])}) | "
             f"`{_cell(str(trace['spec_canonical_sha256'])[:12])}...` / "
             f"`{_cell(str(trace['code_commit'])[:12])}` / "
-            f"{len(_sequence(trace['snapshot_ids'], 's'))} "
-            "snapshot ids |"
+            f"{trace['snapshot_ids_count']} snapshot ids (sha "
+            f"`{_cell(str(trace['snapshot_ids_sha256'])[:12])}...`) |"
         )
     lines += [
         "",

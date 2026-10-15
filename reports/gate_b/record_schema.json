@@ -981,6 +981,8 @@
         "forbidden_label_absent",
         "baselines",
         "comparators",
+        "aggregation",
+        "funding_coverage",
         "baseline_report_requirement",
         "benchmark_label_requirement"
       ],
@@ -1075,12 +1077,16 @@
               "cost_scenarios": {"type": "array", "minItems": 1, "items": {"type": "string"}},
               "no_flattering_window": {"const": true},
               "traces_to": {
+                "description": "The ids themselves live once, verbatim from the freeze, in source_manifest.data_snapshots; each row traces to them by count and by a digest over the list.",
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
                   "spec_canonical_sha256",
                   "code_commit",
-                  "snapshot_ids",
+                  "snapshot_ids_count",
+                  "snapshot_ids_sha256",
+                  "snapshot_ids_rule",
+                  "snapshot_ids_in",
                   "frozen_artifact"
                 ],
                 "properties": {
@@ -1089,11 +1095,12 @@
                     "pattern": "^[0-9a-f]{64}$"
                   },
                   "code_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
-                  "snapshot_ids": {
-                    "type": "array",
-                    "minItems": 1,
-                    "items": {"type": "string", "minLength": 1}
+                  "snapshot_ids_count": {"type": "integer", "minimum": 1},
+                  "snapshot_ids_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                  "snapshot_ids_rule": {
+                    "const": "sha256 of the newline-joined sorted snapshot ids"
                   },
+                  "snapshot_ids_in": {"const": "source_manifest.data_snapshots"},
                   "frozen_artifact": {"const": "reports/pb5/baselines.json"}
                 }
               }
@@ -1101,6 +1108,48 @@
           }
         },
         "comparators": {"type": "object"},
+        "aggregation": {
+          "description": "The report's own reading-precision record (D137): a bounded aggregate is published as a BOUNDED reading, never as an exact value.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["mode", "precision", "max_exact_aggregation_digits", "note", "reading_rule"],
+          "properties": {
+            "mode": {"type": "string", "minLength": 1},
+            "precision": {"type": "integer", "minimum": 1},
+            "max_exact_aggregation_digits": {"type": "integer", "minimum": 1},
+            "note": {"type": "string", "minLength": 1},
+            "reading_rule": {"type": "string", "minLength": 1}
+          }
+        },
+        "funding_coverage": {
+          "description": "The header's funding-coverage block: the settlements the run could value (found/expected per baseline); a settlement with no published mark is skipped and recorded, never guessed.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["definition", "baselines", "reading_rule"],
+          "properties": {
+            "definition": {"type": "string", "minLength": 1},
+            "baselines": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "settlements_found",
+                  "settlements_missing",
+                  "settlements_expected",
+                  "coverage"
+                ],
+                "properties": {
+                  "settlements_found": {"type": "integer", "minimum": 0},
+                  "settlements_missing": {"type": "integer", "minimum": 0},
+                  "settlements_expected": {"type": "integer", "minimum": 0},
+                  "coverage": {"type": "string", "pattern": "^[0-9]+/[0-9]+$"}
+                }
+              }
+            },
+            "reading_rule": {"type": "string", "minLength": 1}
+          }
+        },
         "baseline_report_requirement": {
           "const": "For each rule show daily net account returns, gross price P&L, funding, trading costs, exposure, turnover, drawdown, missing-data decisions and eligible count. Evaluate 1x/2x/3x execution-cost scenarios without selecting the most flattering window. Save these fixed baselines before agent search; all later comparisons use their exact frozen versions."
         },
@@ -1387,6 +1436,8 @@
         "labels_are_load_bearing",
         "missing_is_never_zero",
         "spec_frozen_before_results",
+        "bounded_aggregation",
+        "funding_coverage_stated",
         "finer_data_unavailable",
         "not_pinned_documents",
         "unsigned_by_construction"
@@ -1418,6 +1469,8 @@
         "labels_are_load_bearing": {"type": "string", "minLength": 1},
         "missing_is_never_zero": {"type": "string", "minLength": 1},
         "spec_frozen_before_results": {"type": "string", "minLength": 1},
+        "bounded_aggregation": {"type": "string", "minLength": 1},
+        "funding_coverage_stated": {"type": "string", "minLength": 1},
         "finer_data_unavailable": {"type": "string", "minLength": 1},
         "not_pinned_documents": {"type": "string", "minLength": 1},
         "unsigned_by_construction": {"type": "string", "minLength": 1}

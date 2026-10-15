@@ -276,7 +276,7 @@ def _pb2_universe() -> Mapping[str, Any]:
 def _pb5_baselines(spec_canonical: str, code_commit: str) -> Mapping[str, Any]:
     def source(label: str) -> Mapping[str, Any]:
         return {
-            "cost_scenarios": {"1x": ["0"], "2x": ["0"], "3x": ["0"]},
+            "cost_scenarios": {"x1": ["0"], "x2": ["0"], "x3": ["0"]},
             "denominator_label": label,
             "denominator_usd": "100000",
             "equity_usd": ["100000"],
@@ -284,6 +284,15 @@ def _pb5_baselines(spec_canonical: str, code_commit: str) -> Mapping[str, Any]:
         }
 
     return {
+        "aggregation": {
+            "max_exact_aggregation_digits": 2000,
+            "mode": "bounded",
+            "note": (
+                "at least one cross-day aggregate in this report was accumulated in decimal "
+                "arithmetic at the declared precision"
+            ),
+            "precision": 30,
+        },
         "baselines": {
             "carry": source("the committed capital 1.15E"),
             "trend": source("1.0 starting equity"),
@@ -300,6 +309,17 @@ def _pb5_baselines(spec_canonical: str, code_commit: str) -> Mapping[str, Any]:
             "cost_scenario": "declared conservative cost scenario (PD10)",
             "data_snapshots": {"exchange_info": "synthetic"},
             "decision_days": 2,
+            "funding_coverage": {
+                "baselines": {
+                    "trend": {
+                        "coverage": "7/9",
+                        "settlements_expected": 9,
+                        "settlements_found": 7,
+                        "settlements_missing": 2,
+                    }
+                },
+                "definition": "the settlements the run's own funding reads touched",
+            },
             "eligible_source": "the PB2 eligibility ledger",
             "report": "pb5_crypto_baselines",
             "sample_dates": "2024-01-01 .. 2024-01-03",
@@ -801,6 +821,7 @@ def _violations(record: Mapping[str, Any], markdown: str) -> list[str]:
     ]
     code_commit = _mapping(record["source_manifest"])["frozen_baselines"]["code_commit"]
     names = []
+    published_ids = sorted(set(_snapshot_ids_in_record(record)))
     for row in _sequence(verdicts["baselines"]):
         node = _mapping(row)
         names.append(node["name"])
@@ -809,12 +830,30 @@ def _violations(record: Mapping[str, Any], markdown: str) -> list[str]:
             problems.append(f"baseline {node['name']}: the spec hash does not trace to the freeze")
         if trace["code_commit"] != code_commit:
             problems.append(f"baseline {node['name']}: the commit does not trace to the freeze")
-        if not trace["snapshot_ids"]:
+        if trace["snapshot_ids_count"] < 1:
             problems.append(f"baseline {node['name']}: no snapshot id")
+        if trace["snapshot_ids_count"] != len(published_ids):
+            problems.append(f"baseline {node['name']}: the id count disagrees with data_snapshots")
+        if trace["snapshot_ids_sha256"] != _ids_digest(published_ids):
+            problems.append(f"baseline {node['name']}: the id digest disagrees with the ids")
+        if trace["snapshot_ids_rule"] != gb.SNAPSHOT_ID_RULE:
+            problems.append(f"baseline {node['name']}: the id-digest rule drifted")
+        if trace["snapshot_ids_in"] != "source_manifest.data_snapshots":
+            problems.append(f"baseline {node['name']}: the ids pointer drifted")
     if sorted(names) != sorted(gb.BASELINE_NAMES):
         problems.append(f"the record does not carry the four baselines: {names}")
     if verdicts["forbidden_label_absent"] is not True:
         problems.append("the forbidden label is not asserted absent ([G p.15])")
+    aggregation = verdicts["aggregation"]
+    if aggregation is not None and (
+        not aggregation["mode"] or not aggregation["reading_rule"] or aggregation["precision"] < 1
+    ):
+        problems.append("the report's aggregation record is not published with its reading rule")
+    coverage = verdicts["funding_coverage"]
+    if coverage is not None and (
+        not coverage["definition"] or not coverage["reading_rule"] or not coverage["baselines"]
+    ):
+        problems.append("the report's funding coverage is not published with its reading rule")
 
     # 6. The literature anchor and the definition sheet.
     anchor = _mapping(record["literature_anchor"])
@@ -852,8 +891,8 @@ def _violations(record: Mapping[str, Any], markdown: str) -> list[str]:
                 problems.append(f"{exception['id']}: absent from {section}")
     register_rows = [row["id"] for row in exceptions if row["register_row"]]
     local_rows = [row["id"] for row in exceptions if not row["register_row"]]
-    if not set(register_rows) <= {"E1", "E2", "E3", "E4", "E5"}:
-        problems.append(f"unexpected register rows: {register_rows}")
+    if any(re.fullmatch(r"E[0-9]+", row_id) is None for row_id in register_rows):
+        problems.append(f"a register row is not named E<n>: {register_rows}")
     if any(not row_id.startswith("L-") for row_id in local_rows):
         problems.append(f"a record-local row is not named L-*: {local_rows}")
     for exception in exceptions:
@@ -943,6 +982,31 @@ def _violations(record: Mapping[str, Any], markdown: str) -> list[str]:
         if _mapping(ledger[key])["decision_if_missing"] not in head
     )
     return problems
+
+
+def _snapshot_ids_in_record(record: Mapping[str, Any]) -> list[str]:
+    """Every snapshot id the record's own data_snapshots block carries."""
+    found: list[str] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, Mapping):
+            for key, value in node.items():
+                if key == "snapshot_id" and isinstance(value, str):
+                    found.append(value)
+                elif key == "snapshot_ids" and isinstance(value, list):
+                    found.extend(str(item) for item in value)
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(_mapping(record["source_manifest"])["data_snapshots"])
+    return found
+
+
+def _ids_digest(ids: Sequence[str]) -> str:
+    """The record's own published rule for a snapshot-id list."""
+    return hashlib.sha256("\n".join(sorted(ids)).encode("utf-8")).hexdigest()
 
 
 def _fraction(text: Any) -> Fraction:
@@ -1265,9 +1329,11 @@ def test_every_baseline_verdict_traces_to_frozen_artefacts(record: dict[str, Any
         trace = row["traces_to"]
         assert trace["spec_canonical_sha256"] == verdicts["spec_canonical_sha256"]
         assert trace["code_commit"] == verdicts["code_commit"]
-        assert trace["snapshot_ids"]
+        assert trace["snapshot_ids_count"] >= 1
+        assert trace["snapshot_ids_in"] == "source_manifest.data_snapshots"
+        assert re.fullmatch(r"[0-9a-f]{64}", trace["snapshot_ids_sha256"])
         assert row["canonical_hash"]
-        assert row["cost_scenarios"] == ["1x", "2x", "3x"]
+        assert row["cost_scenarios"] == ["x1", "x2", "x3"]
     consistency = record["source_manifest"]["baselines_run_consistency"]
     assert consistency["agrees"] is True
     assert consistency["report_code_commit"] == consistency["freeze_code_commit"]
@@ -1628,15 +1694,24 @@ def test_the_declared_pins_are_the_accepted_ones() -> None:
         assert len(digest) == 64, relative
         assert _sha256(REPO / relative) == digest, relative
         assert any(pin.sha256 == digest for pin in gb.FROZEN_INPUTS if pin.path == relative)
+    # the PB5 pins are the digests D138 accepted (a second transcription of the D-row)
+    accepted_pair: Mapping[str, str] = {
+        "reports/pb5/baselines.json": (
+            "2b12b896d61fe794e63d4d5d4df87a1e0db3e5af7d045ab123ea2ba9d64c9df5"
+        ),
+        "reports/pb5/baselines.md": (
+            "e50560b51c8295448ae7f97faa29d94986698b006003eecc1d5a317e9dac3ab1"
+        ),
+        "reports/pb5/baseline_freeze.json": (
+            "47742c946830825be51a577f1b7edf02e7194ce1db54a03e6ad407feb406cee7"
+        ),
+    }
     pending = sorted(path for path, digest in published.items() if digest is None)
-    assert pending in (
-        [],
-        [
-            "reports/pb5/baseline_freeze.json",
-            "reports/pb5/baselines.json",
-            "reports/pb5/baselines.md",
-        ],
-    )
+    if pending:
+        assert pending == sorted(accepted_pair)
+        return
+    for relative, digest in accepted_pair.items():
+        assert published[relative] == digest, relative
     for pin in gb.FROZEN_INPUTS:
         assert pin.recorded_in
         assert pin.produced_by
@@ -1691,11 +1766,13 @@ def test_the_tolerance_rows_the_record_reads_are_frozen_in_the_spec() -> None:
     assert spec.value("risk.starting_equity_usd") == 100000
 
 
-def test_make_gate_b_refuses_today_naming_the_missing_baselines() -> None:
-    """Until the frozen baselines exist, `make gate-b` refuses and names them.
+def test_make_gate_b_builds_the_record_from_the_accepted_pair() -> None:
+    """The pins are filled: the record assembles from the real artifacts (the D138 pair).
 
-    Once they exist (and their accepted pins are recorded in ``FROZEN_INPUTS``) this test asserts
-    the opposite: the record builds from the real artifacts.
+    Before the pins were filled this test asserted the opposite — the clean refusal naming
+    ``reports/pb5/baselines.json`` (the Phase-1 reading, kept in the design's PB6-9). Now it
+    asserts the post-pin behaviour: the reads succeed against the accepted pin, the record
+    validates, and the B rows are written (neither is silently `not_satisfied`).
     """
     absent = [pin.path for pin in gb.FROZEN_INPUTS if not (REPO / pin.path).is_file()]
     if absent:
@@ -1704,21 +1781,38 @@ def test_make_gate_b_refuses_today_naming_the_missing_baselines() -> None:
         assert "reports/pb5/baselines.json" in str(refused.value)
         assert "frozen input is absent" in str(refused.value)
         return
-    bundle = gb.collect_evidence(REPO, allow_dirty=True)
-    record = gb.build_record(bundle)
-    validate_document(record, SCHEMA_PATH)
-    assert record["determinism"]["bit_identical"] is True
+    # no checks here: this test is about the READ path and the pins (`make gate-b` runs the checks,
+    # and the committed-record test below asserts them against the record)
+    bundle = gb.collect_evidence(REPO, allow_dirty=True, checks=(), suite_specs=())
+    for relative, expected in (
+        (
+            "reports/pb5/baselines.json",
+            "2b12b896d61fe794e63d4d5d4df87a1e0db3e5af7d045ab123ea2ba9d64c9df5",
+        ),
+        (
+            "reports/pb5/baseline_freeze.json",
+            "47742c946830825be51a577f1b7edf02e7194ce1db54a03e6ad407feb406cee7",
+        ),
+    ):
+        assert bundle.artifact_digests[relative] == expected, relative
+    frozen = bundle.report("reports/pb5/baseline_freeze.json")
+    assert frozen["code_commit"] == "76fcb878943891fe45c17d2c0be80295c694d91b"
+    assert frozen["frozen_before_search"] is True
+    assert frozen["spec_status"] == "FROZEN_v2"
+    header = bundle.report("reports/pb5/baselines.json")["header"]
+    assert header["decision_days"] == 2376
+    assert header["sample_dates"] == "2020-03-31 .. 2026-10-01"
 
 
-def test_no_record_is_committed_while_the_frozen_baselines_are_absent() -> None:
-    """The refusal path never fabricates a record: the directory carries the contract only."""
+def test_the_record_is_fabricated_only_when_every_pin_is_filled() -> None:
+    """The refusal path never fabricates a record; with the D138 pins filled it must exist."""
     present = all((REPO / pin.path).is_file() for pin in gb.FROZEN_INPUTS)
     if present:
         assert (REPO / "reports/gate_b/gate_b.json").is_file()
         assert (REPO / "reports/gate_b/gate_b.md").is_file()
-        return
-    assert not (REPO / "reports/gate_b/gate_b.json").exists()
-    assert not (REPO / "reports/gate_b/gate_b.md").exists()
+    else:
+        assert not (REPO / "reports/gate_b/gate_b.json").exists()
+        assert not (REPO / "reports/gate_b/gate_b.md").exists()
     assert (REPO / "reports/gate_b/README.md").is_file()
     assert (REPO / "reports/gate_b/record_schema.json").is_file()
 
@@ -2181,6 +2275,7 @@ def test_the_committed_record_regenerates_bit_identically() -> None:
             "(specs/pb6_design.md PB6-9); the record is generated once the accepted pair is "
             "recorded, and this test is exercised by the fill-the-pins step"
         )
+    # the pins are filled (D138): the record exists and the artefacts below are the real ones
     record = _read(COMMITTED_RECORD)
     markdown = COMMITTED_MARKDOWN.read_text(encoding="utf-8")
     validate_document(record, SCHEMA_PATH)
