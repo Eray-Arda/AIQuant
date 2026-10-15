@@ -28,12 +28,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from aiquant.campaigns.errors import CampaignError, CampaignRefusal
 from aiquant.campaigns.gate_c import GateCInputs, build_record, open_exceptions, write_record
@@ -77,6 +77,17 @@ _DECLARED_SLICE: SliceMeasurement = SliceMeasurement(
     campaigns_measured=1, evaluations_in_the_campaign=16, wall_clock_seconds=Decimal(48)
 )
 
+#: The spec leaf each phase's campaign count comes from when the CLI declares no override (PD39,
+#: PD41; [G p.25, 35]): the calibration phase runs the 20 calibration campaigns per design and the
+#: certification phase the 100 fresh-null certification campaigns, each drawn from its own block of
+#: the frozen manifest. The power phase counts its runs by ``power.runs_per_cell`` (PD50) and never
+#: by this leaf, so its entry only names the count the phase's configuration carries.
+_CAMPAIGNS_PER_DESIGN_PATH: Final[Mapping[str, str]] = {
+    CALIBRATION_PHASE: "seeds.calibration_campaigns_per_design",
+    CERTIFICATION_PHASE: "nulls.campaigns_per_design",
+    POWER_PHASE: "nulls.campaigns_per_design",
+}
+
 
 def _settings(
     spec_path: Path, *, scale: str, allow_dirty: bool, repo_root: Path
@@ -107,6 +118,29 @@ def _settings(
     return replace(settings, code_commit=code_commit(repo_root, allow_dirty=allow_dirty))
 
 
+def _campaigns_per_design(args: argparse.Namespace, settings: CampaignSettings, phase: str) -> int:
+    """The phase's declared campaign count: the CLI override, else the phase's own spec leaf.
+
+    One count for every phase is the defect the 0C certification refused on: the calibration phase
+    was asked for the certification count (``nulls.campaigns_per_design`` = 100) while its block of
+    the frozen manifest holds ``seeds.calibration_campaigns_per_design`` = 20 seeds (PD39), so
+    ``run_phase`` refused with ``SEED_MANIFEST_MISSING`` before drawing a single world.
+
+    Raises:
+        CampaignError: the phase is not a campaign phase (``UNKNOWN_PHASE``).
+    """
+    if args.campaigns_per_design is not None:
+        return int(args.campaigns_per_design)
+    try:
+        path = _CAMPAIGNS_PER_DESIGN_PATH[phase]
+    except KeyError:
+        raise CampaignError(
+            f"{phase!r} is not a campaign phase (calibration/certification/power)",
+            CampaignRefusal.UNKNOWN_PHASE,
+        ) from None
+    return int(settings.spec.value(path))
+
+
 def _phase_config(
     args: argparse.Namespace,
     settings: CampaignSettings,
@@ -115,11 +149,7 @@ def _phase_config(
     phase: str,
 ) -> PhaseConfig:
     """One phase's configuration, with the counts the mode declares."""
-    campaigns_per_design = (
-        int(settings.spec.value("nulls.campaigns_per_design"))
-        if args.campaigns_per_design is None
-        else args.campaigns_per_design
-    )
+    campaigns_per_design = _campaigns_per_design(args, settings, phase)
     power_runs = (
         int(settings.spec.value("power.runs_per_cell"))
         if args.power_runs_per_cell is None

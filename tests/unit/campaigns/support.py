@@ -137,7 +137,12 @@ def pinned_manifest_identity(spec: SearchSpec) -> dict[str, str]:
     }
 
 
-def frozen_fixture_spec_text(*, pin_manifest: bool = True) -> str:
+def frozen_fixture_spec_text(
+    *,
+    pin_manifest: bool = True,
+    calibration_campaigns_per_design: int | None = None,
+    certification_campaigns_per_design: int | None = None,
+) -> str:
     """The FROZEN fixture spec as YAML text (the real tree with the declared overrides).
 
     ``pin_manifest`` gives the spec the C6 frozen-manifest identity leaves (``seeds.certification_
@@ -145,11 +150,25 @@ def frozen_fixture_spec_text(*, pin_manifest: bool = True) -> str:
     refuse with ``MANIFEST_NOT_FROZEN`` (no identity is ever invented at the call site). Since
     C0b's flip the real tree already carries its own pins, so the unpinned variant **removes** them
     rather than merely declining to add the fixture's own.
+
+    ``calibration_campaigns_per_design`` / ``certification_campaigns_per_design`` declare a
+    fixture-scale shape: the CLI carries **one** ``--campaigns-per-design`` value for whichever
+    phase runs, so the two declared counts are the only way a fixture-scale composition can carry
+    the real spec's 20-vs-100 inequality at a runnable size. The manifest identity pin is computed
+    from the declared shape, so the C6-R13 check holds at the declared counts too.
     """
     spec = load_search_spec(SPEC_PATH)
     tree: dict[str, Any] = deepcopy(dict(spec.tree))
     for dotted, value in FROZEN_OVERRIDES:
         _set_value(tree, dotted, value)
+    declared_counts = (
+        ("nulls.campaigns_per_design", certification_campaigns_per_design),
+        ("seeds.certification_campaigns_per_design", certification_campaigns_per_design),
+        ("seeds.calibration_campaigns_per_design", calibration_campaigns_per_design),
+    )
+    for dotted, declared in declared_counts:
+        if declared is not None:
+            _set_value(tree, dotted, declared)
     provisional = parse_search_spec(yaml.safe_dump(tree, sort_keys=True, allow_unicode=True))
     if pin_manifest:
         pin = pinned_manifest_identity(provisional)
@@ -161,15 +180,39 @@ def frozen_fixture_spec_text(*, pin_manifest: bool = True) -> str:
     return yaml.safe_dump(tree, sort_keys=True, allow_unicode=True)
 
 
-def frozen_fixture_spec(*, pin_manifest: bool = True) -> SearchSpec:
+def frozen_fixture_spec(
+    *,
+    pin_manifest: bool = True,
+    calibration_campaigns_per_design: int | None = None,
+    certification_campaigns_per_design: int | None = None,
+) -> SearchSpec:
     """The FROZEN fixture spec, validated through the real loader (a bad override refuses here)."""
-    return parse_search_spec(frozen_fixture_spec_text(pin_manifest=pin_manifest))
+    return parse_search_spec(
+        frozen_fixture_spec_text(
+            pin_manifest=pin_manifest,
+            calibration_campaigns_per_design=calibration_campaigns_per_design,
+            certification_campaigns_per_design=certification_campaigns_per_design,
+        )
+    )
 
 
-def frozen_spec_file(tmp_path: Path, *, pin_manifest: bool = True) -> Path:
+def frozen_spec_file(
+    tmp_path: Path,
+    *,
+    pin_manifest: bool = True,
+    calibration_campaigns_per_design: int | None = None,
+    certification_campaigns_per_design: int | None = None,
+) -> Path:
     """Write the FROZEN fixture spec to a file (the CLI reads a path)."""
     path = tmp_path / "search_spec_fixture.yaml"
-    path.write_text(frozen_fixture_spec_text(pin_manifest=pin_manifest), encoding="utf-8")
+    path.write_text(
+        frozen_fixture_spec_text(
+            pin_manifest=pin_manifest,
+            calibration_campaigns_per_design=calibration_campaigns_per_design,
+            certification_campaigns_per_design=certification_campaigns_per_design,
+        ),
+        encoding="utf-8",
+    )
     return path
 
 
