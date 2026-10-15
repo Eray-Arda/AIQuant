@@ -1,5 +1,5 @@
 {
-  "generatedAtUtc": "2026-10-15T13:44:20.937Z",
+  "generatedAtUtc": "2026-10-15T18:55:09.308Z",
   "generator": "ui/scripts/artifact-index.mjs",
   "artifacts": {
     "c0b_manifest": {
@@ -88,27 +88,27 @@
       "panel": "gate_c",
       "label": "Gate C dependency-resolution manifest",
       "format": "json",
-      "present": false,
-      "sha256": null,
-      "bytes": null
+      "present": true,
+      "sha256": "ed5a8c41c96cb35da30524dd1b1a5abf31b01e3379cb195796f32e57ef518938",
+      "bytes": 1555
     },
     "gate_c_markdown": {
       "path": "reports/gate_c/gate_c.md",
       "panel": "gate_c",
       "label": "Gate C record (human)",
       "format": "markdown",
-      "present": false,
-      "sha256": null,
-      "bytes": null
+      "present": true,
+      "sha256": "1551404be68957039849c2a9cf2b4cf9f01368b166ccf5f4d17322e215c6c0c5",
+      "bytes": 15698
     },
     "gate_c_record": {
       "path": "reports/gate_c/gate_c.json",
       "panel": "gate_c",
       "label": "Gate C record (machine)",
       "format": "json",
-      "present": false,
-      "sha256": null,
-      "bytes": null
+      "present": true,
+      "sha256": "d0c8f5253641b576cd7ab533e278228c0fdc7b3ec43fb0afdc9c3edcdf9b17ab",
+      "bytes": 16925
     },
     "gate_c_schema": {
       "path": "reports/gate_c/record_schema.json",
@@ -116,8 +116,8 @@
       "label": "Gate C record schema",
       "format": "json",
       "present": true,
-      "sha256": "25f66efd98077da9a37eb048f1d936a5fb60a467c00626a1665e64dc845989fa",
-      "bytes": 15367
+      "sha256": "e314ec4839d12b2ba0ad236f1af3ae4ae376706a29ef7a98983ec3c368fac239",
+      "bytes": 15740
     },
     "pb2_universe": {
       "path": "reports/pb2/universe.json",
