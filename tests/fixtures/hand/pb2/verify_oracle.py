@@ -782,7 +782,7 @@ CODE_SET = set(ORDER_CODES.values()) | {SETTLED_CODE}
 check(CODE_SET == {"not_perpetual_dated_delivery", "below_min_observed_days", "below_median_daily_quote_volume",
                    "incomplete_feature_window", "invalid_or_missing_metadata", "mark_or_funding_coverage_missing",
                    "stablecoin_underlying", "leveraged_token", "outside_top_50", "archive_settled_artifact"},
-      "I: the fixtures use exactly the ten reason codes frozen in specs/crypto_spec.yaml eligibility.exclusion_reason_codes")
+      "I: the fixtures use exactly the ten v1 codes of the eleven-code frozen vocabulary in specs/crypto_spec.yaml eligibility.exclusion_reason_codes (the v2 addition non_crypto_contract_type is carried by no instrument in this world)")
 for dec in D01["decisions"]:
     for r in dec["records"]:
         if not r["eligible"]:

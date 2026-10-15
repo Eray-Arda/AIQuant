@@ -304,8 +304,8 @@ for i, j, key in pairs:
     ok(cov > 0, "01_zero_edge: cov %s positive" % key)
 mean_rho = sum(dec_of(frac(PS[key]["correlation_squared"]), 40).sqrt() for _, _, key in pairs) / 6
 fit_rows = {r["moment"]: r for r in ZE["moment_fit_report"]["rows"]["values"]}
-# PD45's measured vector does not exist in C0a: every measured cell must be null WITH its reason, and the
-# tolerance must be null with its reason too, except the exact zero-conditional-mean row (SCHEMA 7 C5-A2).
+# PD45's measured values are not carried by this fixture (the production panel exists; C5 fitted it): every measured
+# cell must be null WITH its reason, and the tolerance must be null with its reason too, except the exact zero-conditional-mean row (SCHEMA 7 C5-A2).
 eq(len(fit_rows), 10, "01_zero_edge: the fit report carries all nine PD45 moments plus the zero-mean row")
 for name, row in fit_rows.items():
     ok(row["measured"] is None, "01_zero_edge: %s has no invented measured value" % name)
