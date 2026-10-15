@@ -5,6 +5,12 @@ Every builder mirrors the **writers' schema** (the committed PB1 source-by-instr
 ``aiquant.crypto.baselines.report``/``baselines_cli`` write them) — the C0b readers are tested
 against the shape the producers produce, and the real committed matrix is measured by
 ``test_c0b_partition.py`` beside these synthetic worlds. Nothing here writes outside ``tmp_path``.
+
+**Two spec texts.** ``specs/search_spec.yaml`` is **FROZEN_v1** since C0b's flip (phase 2); the
+flip's own tests run on the *pre-flip* DRAFT text, recorded here as ``c0b_spec_draft_v1.yaml`` —
+the exact bytes the flip consumed. That fixture is verifiable, not a copy by assertion: its raw
+SHA-256 equals ``reports/gate_c/c0b/manifest.json``'s ``spec.sha256_before`` and its canonical
+hash equals ``sha256_before_canonical`` (asserted by ``test_c0b_manifest_and_freeze.py``).
 """
 
 from __future__ import annotations
@@ -21,6 +27,11 @@ from aiquant.search.partition import MATRIX_SCHEMA, REQUIRED_FEEDS, PartitionReq
 REPO = Path(__file__).resolve().parents[3]
 REAL_SPEC = REPO / "specs" / "search_spec.yaml"
 REAL_MATRIX = REPO / "reports" / "pb1" / "source_by_instrument.json"
+#: The flip's input of record: the pre-flip DRAFT text (its hashes are the manifest's
+#: ``sha256_before`` / ``sha256_before_canonical``).
+DRAFT_SPEC_SNAPSHOT = Path(__file__).resolve().parent / "c0b_spec_draft_v1.yaml"
+#: The committed C0b evidence directory (the flip's artifacts).
+C0B_ARTIFACTS = REPO / "reports" / "gate_c" / "c0b"
 
 #: A synthetic frozen partition: a 39-month panel (2020-01..2023-03) supports it exactly.
 SYNTH_REQUEST = PartitionRequest(
@@ -308,16 +319,21 @@ def write_report_and_freeze(directory: Path, **overrides: Any) -> tuple[Path, Pa
 
 # ------------------------------------------------------------------------------- spec texts
 def real_spec_text() -> str:
-    """The committed ``specs/search_spec.yaml`` text (read-only; fills run on copies)."""
+    """The committed ``specs/search_spec.yaml`` text — **FROZEN_v1** since C0b's flip."""
     return REAL_SPEC.read_text(encoding="utf-8")
 
 
-def provisional_spec_text(*, procedure: str) -> str:
-    """A copy of the real spec with the draw-procedure leaf filled.
+def draft_spec_text() -> str:
+    """The flip's **input of record**: the pre-flip DRAFT text (see the module docstring)."""
+    return DRAFT_SPEC_SNAPSHOT.read_text(encoding="utf-8")
 
-    This is how the phase-1 tests exercise the drawer end to end on a copy: the procedure leaf is
-    inserted exactly where the real freeze inserts it, so the drawn manifest is the one the filled
-    spec would carry (the drawn blocks do not depend on the pins, design C0b-11).
+
+def provisional_spec_text(*, procedure: str) -> str:
+    """A copy of the DRAFT spec with the draw-procedure leaf filled.
+
+    This is how the drawer is exercised end to end on a copy: the procedure leaf is inserted
+    exactly where the freeze inserted it, so the drawn manifest is the one the filled spec would
+    carry (the drawn blocks do not depend on the pins, design C0b-11).
     """
     from aiquant.search.spec_fill import LeafFill, apply_fills
 
@@ -326,11 +342,11 @@ def provisional_spec_text(*, procedure: str) -> str:
             path="seeds.certification_draw_procedure",
             value=procedure,
             source="C6-A3; PD39; docs/plan_phase0c.md C0",
-            note="test copy (the phase-1 rehearsal of the C0b freeze)",
+            note="test copy (the rehearsal of the C0b freeze)",
             insert_after="seeds",
         ),
     )
-    return apply_fills(real_spec_text(), fills)
+    return apply_fills(draft_spec_text(), fills)
 
 
 def days_between(first: str, last: str) -> int:

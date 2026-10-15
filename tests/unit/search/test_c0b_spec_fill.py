@@ -11,7 +11,15 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from c0b_support import SYNTH_REQUEST, matrix_document, panel_rows, real_spec_text, write_matrix
+from c0b_support import (
+    REAL_SPEC,
+    SYNTH_REQUEST,
+    draft_spec_text,
+    matrix_document,
+    panel_rows,
+    real_spec_text,
+    write_matrix,
+)
 
 from aiquant.search.partition import measure_partition_lock
 from aiquant.search.spec import (
@@ -144,16 +152,20 @@ def synthetic_fills() -> tuple[LeafFill, ...]:
 
 # ------------------------------------------------------------------ the scanner vs the loader
 def test_the_scanner_agrees_with_the_real_loader() -> None:
-    text = real_spec_text()
-    spec = parse_search_spec(text)
-    loaded = {path for path, _ in iter_parameters(spec.tree)}
-    scanned = set(leaf_paths(text))
-    assert scanned == loaded
-    assert len(leaf_paths(text)) == len(loaded) == 203
+    """The scanner's leaf set equals the loader's on both committed texts (203 -> 207 leaves)."""
+    for text, expected in ((draft_spec_text(), 203), (real_spec_text(), 207)):
+        spec = parse_search_spec(text)
+        loaded = {path for path, _ in iter_parameters(spec.tree)}
+        scanned = set(leaf_paths(text))
+        assert scanned == loaded
+        assert len(scanned) == len(loaded) == expected
+    # the flip added exactly the four seeds leaves
+    added = set(leaf_paths(real_spec_text())) - set(leaf_paths(draft_spec_text()))
+    assert added == set(INSERTED_PATHS)
 
 
 def test_leaf_bodies_cover_every_leaf() -> None:
-    text = real_spec_text()
+    text = draft_spec_text()
     bodies = leaf_bodies(text)
     assert set(bodies) == set(leaf_paths(text))
     assert all(body for body in bodies.values())
@@ -161,7 +173,7 @@ def test_leaf_bodies_cover_every_leaf() -> None:
 
 # ------------------------------------------------------------------------ byte preservation
 def test_every_other_leaf_is_byte_identical_and_the_result_loads_frozen() -> None:
-    before = real_spec_text()
+    before = draft_spec_text()
     fills = synthetic_fills()
     after = apply_fills(before, fills)
 
@@ -233,8 +245,8 @@ def test_every_other_leaf_is_byte_identical_and_the_result_loads_frozen() -> Non
 def test_the_canonical_tree_changes_only_on_the_enumerated_leaves() -> None:
     """The canonical hash changes because of the enumerated leaves and nothing else."""
     fills = synthetic_fills()
-    before_tree = parse_search_spec(real_spec_text()).tree
-    after_tree = parse_search_spec(apply_fills(real_spec_text(), fills)).tree
+    before_tree = parse_search_spec(draft_spec_text()).tree
+    after_tree = parse_search_spec(apply_fills(draft_spec_text(), fills)).tree
     before_leaves = dict(iter_parameters(before_tree))
     after_leaves = dict(iter_parameters(after_tree))
     # the only new paths are the four reserved seeds leaves; nothing is dropped
@@ -254,7 +266,7 @@ def test_the_canonical_tree_changes_only_on_the_enumerated_leaves() -> None:
 
 
 def test_two_applications_are_byte_identical() -> None:
-    before = real_spec_text()
+    before = draft_spec_text()
     fills = synthetic_fills()
     first = apply_fills(before, fills)
     second = apply_fills(before, fills)
@@ -264,7 +276,7 @@ def test_two_applications_are_byte_identical() -> None:
 
 
 def test_the_canonical_hash_changes_only_through_edits() -> None:
-    before = real_spec_text()
+    before = draft_spec_text()
     after = apply_fills(before, synthetic_fills())
     before_hash = parse_search_spec(before).sha256
     after_hash = parse_search_spec(after).sha256
@@ -275,7 +287,7 @@ def test_the_canonical_hash_changes_only_through_edits() -> None:
 
 def test_an_existing_filled_spec_is_refused_by_the_fill_tool_anchor_rule() -> None:
     """Re-running the block-inserting fills on an already-filled text refuses (the c0b guard)."""
-    before = real_spec_text()
+    before = draft_spec_text()
     fills = synthetic_fills()
     after = apply_fills(before, fills)
     with pytest.raises(SpecFillError, match="already exists"):
@@ -294,7 +306,7 @@ def test_the_measured_digest_flows_into_the_fill(tmp_path: Path) -> None:
             note="wiring rehearsal (tests only)",
         ),
     )
-    after = apply_fills(real_spec_text(), fills)
+    after = apply_fills(draft_spec_text(), fills)
     assert parse_search_spec(after).value("partition.coverage_digest") == lock.matrix_sha256
 
 
@@ -319,31 +331,31 @@ def test_unsplicable_shapes_refuse(text: str, message: str) -> None:
 def test_an_unknown_path_without_an_anchor_refuses() -> None:
     fill = LeafFill(path="seeds.not_there", value="1", source="PD39")
     with pytest.raises(SpecFillError, match="insert_after"):
-        apply_fills(real_spec_text(), (fill,))
+        apply_fills(draft_spec_text(), (fill,))
 
 
 def test_an_unknown_anchor_refuses() -> None:
     fill = LeafFill(path="seeds.new_leaf", value="1", source="PD39", insert_after="seeds.absent")
     with pytest.raises(SpecFillError, match="anchor"):
-        apply_fills(real_spec_text(), (fill,))
+        apply_fills(draft_spec_text(), (fill,))
 
 
 def test_a_section_target_refuses() -> None:
     fill = LeafFill(path="seeds", value="1", source="PD39")
     with pytest.raises(SpecFillError, match="section"):
-        apply_fills(real_spec_text(), (fill,))
+        apply_fills(draft_spec_text(), (fill,))
 
 
 def test_two_fills_for_one_path_refuse() -> None:
     fill = LeafFill(path="metadata.status", value="FROZEN_v1", source="PD30")
     with pytest.raises(SpecFillError, match="unique"):
-        apply_fills(real_spec_text(), (fill, fill))
+        apply_fills(draft_spec_text(), (fill, fill))
 
 
 def test_replacing_and_inserting_at_once_refuses() -> None:
     fill = LeafFill(path="metadata.status", value="x", source="PD30", insert_after="seeds")
     with pytest.raises(SpecFillError, match="already exists"):
-        apply_fills(real_spec_text(), (fill,))
+        apply_fills(draft_spec_text(), (fill,))
 
 
 @pytest.mark.parametrize(
@@ -364,18 +376,23 @@ def test_a_malformed_fill_refuses(kwargs: dict[str, object]) -> None:
 
 def test_a_written_value_is_a_quoted_string_the_loader_reads_exactly() -> None:
     """The loader's float rule can never be bypassed: the writer emits a quoted scalar."""
-    before = real_spec_text()
+    before = draft_spec_text()
     after = apply_fills(before, (LeafFill(path="merne.merne_value", value="0.05", source="PD46"),))
     spec = parse_search_spec(after)
     assert spec.value("merne.merne_value") == "0.05"
     assert '    value: "0.05"' in after
 
 
-def test_the_real_spec_still_loads_unchanged() -> None:
-    """The fill tool never mutates its input (the real file on disk stays DRAFT)."""
-    text = real_spec_text()
-    spec = load_search_spec(Path("specs/search_spec.yaml"))
-    assert spec.value("metadata.status") == "DRAFT_v1"
-    assert apply_fills(text, synthetic_fills()) != text
+def test_the_fill_tool_never_mutates_its_input_and_the_real_spec_is_frozen() -> None:
+    """The tool is pure; the real file on disk is the FROZEN_v1 result of C0b's flip."""
+    spec = load_search_spec(REAL_SPEC)
+    assert spec.value("metadata.status") == "FROZEN_v1"
+    assert require_frozen(spec).sha256 == spec.sha256
+    # the recorded DRAFT text is still fillable (the flip's input of record), and the real file's
+    # bytes are untouched by any of this
+    draft = draft_spec_text()
+    assert apply_fills(draft, synthetic_fills()) != draft
+    assert parse_search_spec(draft).value("metadata.status") == "DRAFT_v1"
     with pytest.raises(SearchSpecError):
-        require_frozen(spec)
+        require_frozen(parse_search_spec(draft))
+    assert REAL_SPEC.read_text(encoding="utf-8") == real_spec_text()

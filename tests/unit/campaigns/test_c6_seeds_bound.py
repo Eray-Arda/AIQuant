@@ -14,7 +14,7 @@ from fractions import Fraction
 from typing import Any
 
 import pytest
-from support import frozen_fixture_spec
+from support import draft_spec, frozen_fixture_spec
 
 from aiquant.campaigns.bound import design_bound, pooled_row, render_bound
 from aiquant.campaigns.calibration import calibration_margin
@@ -22,6 +22,7 @@ from aiquant.campaigns.errors import CampaignError, CampaignRefusal
 from aiquant.campaigns.seeds import (
     CALIBRATION,
     CERTIFICATION,
+    FROZEN_MANIFEST_PATHS,
     ManifestShape,
     SeedBlock,
     SeedManifest,
@@ -128,9 +129,7 @@ def test_a_reused_seed_invalidates_the_certification(c6: dict[str, Any]) -> None
 
 def test_the_draw_procedure_is_read_from_the_spec_and_refused_when_absent() -> None:
     """C6-A3: the procedure is a FROZEN_v1 spec leaf; a spec without one is refused."""
-    from aiquant.search.spec import load_search_spec
-
-    draft = load_search_spec()
+    draft = draft_spec()
     with pytest.raises(CampaignError) as excinfo:
         draw_manifest(
             draft,
@@ -192,13 +191,22 @@ def test_the_frozen_manifest_identity_is_read_from_the_spec_and_enforced() -> No
 
 
 def test_an_unpinned_spec_refuses_the_manifest_identity() -> None:
-    """C6-A3's pattern: until C0b fills the leaves, every run refuses (never a CLI default)."""
-    from aiquant.search.spec import load_search_spec
-
+    """C6-A3's pattern: a spec without C0b's pinned leaves refuses (never a CLI default)."""
+    unpinned = frozen_fixture_spec(pin_manifest=False)
+    # the leaves are absent from the tree, not present with a defaulted value
+    for _field, dotted in FROZEN_MANIFEST_PATHS:
+        node: Any = unpinned.tree
+        for part in dotted.split(".")[:-1]:
+            node = node[part]
+        assert dotted.split(".")[-1] not in node, dotted
     with pytest.raises(CampaignError) as excinfo:
-        frozen_manifest_identity(load_search_spec())
+        frozen_manifest_identity(unpinned)
     assert excinfo.value.code == CampaignRefusal.MANIFEST_NOT_FROZEN
     assert "certification_manifest" in str(excinfo.value)
+    # and the recorded pre-flip DRAFT spec refuses the same way
+    with pytest.raises(CampaignError) as excinfo:
+        frozen_manifest_identity(draft_spec())
+    assert excinfo.value.code == CampaignRefusal.MANIFEST_NOT_FROZEN
 
 
 # --------------------------------------------------------------------------------- the bound

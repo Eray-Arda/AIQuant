@@ -11,7 +11,8 @@ map to a module and a test. This module extends the check to the 0C rows:
 * the 0C provision block (T140+) is contiguous, every row carries a page, a module and a test
   location, the cited pages cover every [G] page used by C0 (20-28 and 32-35), and the section-2 C3
   row (the [G p.3] per-trial-rate correction) is discharged by a page-3 0C row;
-* the two C0b blocks are marked ``C0B-MEASURED`` and carry no value.
+* the two C0b blocks (H123/H124) carry the measured values C0b froze on 2026-10-15 - each row
+  cites its spec leaves' values verbatim - and T140 records the completed lock.
 """
 
 from __future__ import annotations
@@ -153,30 +154,42 @@ def test_every_0c_h_row_path_resolves_and_every_number_leaf_is_covered(
     assert not missing, f"0C numbers without an H-row: {missing}"
 
 
-def test_the_two_c0b_blocks_are_marked_measured_and_carry_no_value(
+def test_the_two_c0b_rows_carry_the_measured_values_the_spec_holds(
     h0c: list[tuple[int, list[str]]],
+    t0c: list[tuple[int, list[str]]],
 ) -> None:
-    measured = {row_id: cells for row_id, cells in h0c if "C0B-MEASURED" in cells[4]}
-    assert sorted(measured) == [123, 124]
-    for row_id, cells in measured.items():
-        assert "C0B-MEASURED (no value)" in cells[1], row_id
+    """The phase-2 fill (2026-10-15): H123/H124 cite their leaves' frozen values; T140 is done.
+
+    The rows are read against the **spec itself**, not a copy of the numbers: every leaf the row
+    names must be resolved and its value must appear verbatim in the row's value cell, so a
+    register that drifts from the frozen spec fails here.
+    """
+    c0b_rows = {row_id: cells for row_id, cells in h0c if row_id in (123, 124)}
+    assert sorted(c0b_rows) == [123, 124]
     spec = load_search_spec(SPEC)
-    marked_leaves = {
-        path
-        for path, node in iter_parameters(spec.tree)
-        if "C0B-MEASURED" in str(node.get("note", ""))
-    }
-    for row_id, cells in measured.items():
-        paths = _PATH_TOKEN.findall(cells[0])
+    unresolved_marks: set[str] = set()
+    for row_id, cells in c0b_rows.items():
+        parameter, value, _source, _owner, status = cells
+        assert "C0B-MEASURED (no value)" not in value, row_id
+        paths = _PATH_TOKEN.findall(parameter)
         assert paths, row_id
-        resolved: set[str] = set()
         for path in paths:
             node: Any = spec.tree
             for part in path.split("."):
                 node = node[part]
-            assert "unresolved" in node, path
-            resolved.add(path)
-        assert resolved <= marked_leaves, row_id
+            assert "unresolved" not in node, f"H{row_id}: {path} is still unresolved"
+            assert str(node["value"]) in value, f"H{row_id}: {path}'s value is not in the row"
+        assert "measured" in status, row_id
+        assert "C0b" in status, row_id
+    # the spec carries no C0B-MEASURED note any more (the marker is history, not state)
+    for path, node in iter_parameters(spec.tree):
+        if "C0B-MEASURED" in str(node.get("note", "")):
+            unresolved_marks.add(path)
+    assert unresolved_marks == set()
+    # T140 records the completed lock
+    t140 = [cells for row_id, cells in t0c if row_id == 140]
+    assert len(t140) == 1
+    assert t140[0][5].startswith("done (C0b)")
 
 
 def test_every_0c_provision_row_has_page_module_and_test_and_covers_the_c0_pages(

@@ -2,8 +2,10 @@
 
 Two runs of each command on identical inputs must write identical bytes (the plan's "two runs of
 ``make calibrate`` and ``make gate-c`` produce identical hashes"), the Gate C record must pass its
-content assertions (not regeneration alone), and the real mode must refuse the DRAFT spec - which is
-the correct behaviour today, before C0b freezes it.
+content assertions (not regeneration alone), and the status gate must refuse a DRAFT spec: since
+C0b's phase-2 freeze the real ``specs/search_spec.yaml`` is ``FROZEN_v1``, so every DRAFT-refusal
+test reads the **recorded pre-flip DRAFT** text (``support.draft_spec_file``) on a ``tmp_path``
+path, and no test here may put the CLI into the real (non-fixture-scale) mode against the repo.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from support import REPO, frozen_spec_file
+from support import REPO, draft_spec_file, fixture_spec_file_without, frozen_spec_file
 
 from aiquant.campaigns.cli import EXIT_OK, EXIT_REFUSED, calibrate_main, gate_c_main
 
@@ -256,38 +258,64 @@ def test_a_declared_shape_override_is_reported_and_never_silent(
     assert "not compared" in captured
 
 
-def test_the_real_spec_is_refused_by_the_campaign_path(capsys: Any) -> None:
-    """The DRAFT spec refuses a campaign (plan C6; [G p.3, 25]) - the correct 0C behaviour."""
-    code = calibrate_main(["--phase", "certification", "--repo-root", str(REPO)])
-    assert code == EXIT_REFUSED
-    captured = capsys.readouterr().err
-    assert "SPEC_NOT_FROZEN" in captured
-    code = gate_c_main(["--repo-root", str(REPO)])
-    assert code == EXIT_REFUSED
-    assert "SPEC_NOT_FROZEN" in capsys.readouterr().err
+def test_the_campaign_path_refuses_a_draft_spec(capsys: Any, tmp_path: Path) -> None:
+    """A DRAFT spec refuses a campaign (plan C6; [G p.3, 25]) - the C0a state, still refused.
 
-
-def test_a_campaign_phase_without_the_draw_procedure_is_refused(
-    tmp_path: Path, capsys: Any
-) -> None:
-    """C6-A3: a FROZEN spec that carries no draw procedure still refuses (never an invented one)."""
-    from aiquant.search.spec import load_search_spec
-
-    spec = load_search_spec()
-    text = spec.tree
-    del text  # the real spec is DRAFT: the refusal above already covers the missing leaf
+    The real spec is C0b's ``FROZEN_v1`` result now, so the refusal is exercised on the recorded
+    pre-flip DRAFT text. The real-mode output directory is the repo's own ``data/`` (the CLI
+    defaults there), so this test declares ``--out-dir`` under ``tmp_path``: a refusal must never
+    depend on the run stopping early.
+    """
+    draft = draft_spec_file(tmp_path)
     code = calibrate_main(
         [
             "--phase",
             "certification",
             "--spec",
-            str(REPO / "specs" / "search_spec.yaml"),
+            str(draft),
             "--repo-root",
             str(REPO),
+            "--out-dir",
+            str(tmp_path / "out"),
         ]
     )
     assert code == EXIT_REFUSED
-    assert "REFUSED" in capsys.readouterr().err
+    assert "SPEC_NOT_FROZEN" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+    # gate-c ignores --out-dir outside fixture scale, so guard the repo's own record directory
+    before = sorted(path.name for path in (REPO / "reports" / "gate_c").iterdir())
+    code = gate_c_main(["--spec", str(draft), "--repo-root", str(REPO)])
+    assert code == EXIT_REFUSED
+    assert "SPEC_NOT_FROZEN" in capsys.readouterr().err
+    after = sorted(path.name for path in (REPO / "reports" / "gate_c").iterdir())
+    assert after == before
+
+
+def test_a_campaign_phase_without_the_draw_procedure_is_refused(
+    tmp_path: Path, capsys: Any
+) -> None:
+    """C6-A3: a FROZEN spec that carries no draw procedure still refuses (never an invented one).
+
+    Since C0b's freeze the real spec carries its own procedure, so the specimen is the pinned
+    fixture with that one leaf deleted; the run is refused before any world is written (the
+    ``--out-dir`` under ``tmp_path`` proves it).
+    """
+    spec = fixture_spec_file_without(tmp_path, "seeds.certification_draw_procedure")
+    code = calibrate_main(
+        [
+            "--phase",
+            "certification",
+            "--spec",
+            str(spec),
+            "--repo-root",
+            str(REPO),
+            "--out-dir",
+            str(tmp_path / "out"),
+        ]
+    )
+    assert code == EXIT_REFUSED
+    assert "DRAW_PROCEDURE_MISSING" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
 
 
 @pytest.mark.parametrize("phase", ["calibration", "certification", "power"])

@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import json
 import re
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
 
-from aiquant.search.spec import DRAFT_STATUS, load_search_spec
+from aiquant.search.spec import FROZEN_STATUS, iter_parameters, load_search_spec
 
 REPO = Path(__file__).resolve().parents[2]
 CHARTER = REPO / "docs/charter_phase0c.md"
@@ -74,12 +75,30 @@ def test_the_charter_carries_the_p3_label_rule_the_p21_prospective_statement_and
     assert "The LLM proposer and any real discovery search: Phase 1" in charter
 
 
-def test_the_draft_status_refuses_campaign_use(charter: str, protocol: str) -> None:
+def test_the_frozen_status_gates_campaign_use(charter: str, protocol: str) -> None:
+    """The post-flip state (C0b, 2026-10-15): both documents name FROZEN_v1 and the measured values.
+
+    The documents keep the marker only as history: the greppable ``C0B-MEASURED`` names the C0a
+    reservation the fill retired, and no document restates the placeholder as the current state.
+    """
+    digest = "a961e63bc76ef4b4cc13ab8eaeb3cdcb54453c103244f9b8edab331ae1230165"
     for text in (charter, protocol):
+        assert "FROZEN_v1" in text
         assert "C0B-MEASURED" in text
-        assert "DRAFT" in text
         assert "campaign use" in text.lower()
+        assert "93b9348c33d730a332240d8e01bc9d8bbae20069cfba46c3cc028660b939272a" in text
+        assert digest in text
+        # the placeholders are closed, not restated
+        assert "C0B-MEASURED (no value)" not in text
+        assert "no value in C0a" not in text
     assert "require_frozen" in protocol
+    assert "require_locked_partition" in protocol
+    # the measured MERNE fractions are stated in the protocol's cost section, exactly
+    assert (
+        "28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527"
+        "/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000"
+        in protocol
+    )
 
 
 def test_the_protocol_carries_the_lettered_items_a_to_h(protocol: str) -> None:
@@ -111,11 +130,25 @@ def test_the_protocol_names_the_three_access_control_negative_paths(protocol: st
     assert "sealed-results store" in protocol
 
 
-def test_the_spec_is_draft_with_the_two_measured_blocks_unfilled() -> None:
+def test_the_spec_is_frozen_with_the_measured_blocks_filled() -> None:
+    """C0b's flip: FROZEN_v1, the measured leaves resolved and no leaf carrying the C0a marker.
+
+    The marker survives only in the file's **header comment** (the C0a reservation, byte-preserved
+    by the flip: comments are not part of the canonical tree, and the flip changes no comment -
+    design C0b-12), so the leaf-level check is what the marker's retirement means.
+    """
     spec = load_search_spec(SPEC)
-    assert spec.value("metadata.status") == DRAFT_STATUS
-    text = SPEC.read_text(encoding="utf-8")
-    assert "C0B-MEASURED" in text
+    assert spec.value("metadata.status") == FROZEN_STATUS
+    assert spec.value("partition.first_discovery_date") == "2020-01-01"
+    assert spec.value("partition.market_data_cutoff") == "2026-09-30"
+    assert len(str(spec.value("partition.coverage_digest"))) == 64
+    merne = Fraction(str(spec.value("merne.merne_value")))
+    assert merne == 2 * Fraction(str(spec.value("merne.measured_daily_cost_drag")))
+    assert not [
+        path
+        for path, node in iter_parameters(spec.tree)
+        if "C0B-MEASURED" in str(node.get("note", ""))
+    ]
 
 
 def test_the_spec_and_the_protocol_agree_on_the_frozen_family(protocol: str) -> None:

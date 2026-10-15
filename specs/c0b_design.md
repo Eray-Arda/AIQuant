@@ -219,6 +219,9 @@ fixture-touch list is reported, never edited here).
 
 ## 9. The phase-2 flip's touch list (pre-identified; NOT edited in phase 1)
 
+Executed in phase 2 on 2026-10-15; the record, the extra files the flip invalidated beyond this
+list and the escalations are in §10c.
+
 Every entry below is a consequence of the state change DRAFT_v1 → FROZEN_v1 with the measured
 values; each is updated to assert the **new** truth with the same strength (never weakened, never
 skipped), and the list was checked against the files that read the real spec or name its status.
@@ -233,7 +236,7 @@ skipped), and the list was checked against the files that read the real spec or 
 | `tests/unit/campaigns/support.py` (`FROZEN_OVERRIDES`) | overrides the C0B-MEASURED leaves; still valid (`_set_value` replaces resolved leaves too) but the module docstring says "the real spec is DRAFT" | docstring refresh only; the overrides keep working (phase-2 verification re-runs the C6 suite) |
 | **Hand fixtures (fixture-author territory — never edited by C0b)**: `tests/fixtures/hand/c1/00_inputs.yaml` line 23 and `tests/fixtures/hand/c6/SCHEMA.md` line 15 name `specs/search_spec.yaml (DRAFT_v1)` as a provenance note | the note becomes stale after the flip; **no test asserts the string** (checked) | listed for the controller: a cosmetic fixture-note update for the fixture-author, no functional dependency |
 | **C0b's own suite pins the pre-flip state** (review round, 2026-10-12): `tests/unit/search/test_c0b_spec_fill.py` (`test_the_real_spec_still_loads_unchanged`, the loader-agreement checks), `tests/unit/search/test_c0b_manifest_and_freeze.py` (`test_the_real_measurement_collects_the_phase1_refusals`, `test_the_real_measurement_draws_the_manifest_through_the_provisional_route`, `test_the_enumerated_fill_set_is_exactly_the_designs_set`'s DRAFT assertions) | they assert `DRAFT_v1` / the unresolved leaves / the phase-1 refusals of the real spec | at phase 2 the pre-flip assertions move to a **DRAFT copy** fixture in `tmp_path` (the flip's own tests already run on copies); the real-spec assertions become the frozen-state ones (measured values, `FROZEN_v1`, `--require-frozen` accepted) |
-| **P1's `tests/unit/runs/test_p1_dry_run_cli.py`** (the Phase-1 dry-run CLI, in flight at review time; lines ~136–150 assert the real spec is refused as DRAFT) | the same state pin, in another work package's suite | listed for the controller: P1's suite re-run on the merged tree at phase 2, its DRAFT-refusal assertion flipped to the frozen state (or moved to a DRAFT copy) |
+| **P1's `tests/unit/search/test_p1_dry_run_cli.py`** (the Phase-1 dry-run CLI, in flight at review time; lines ~136–150 assert the real spec is refused as DRAFT) | the same state pin, in another work package's suite | listed for the controller: P1's suite re-run on the merged tree at phase 2, its DRAFT-refusal assertion flipped to the frozen state (or moved to a DRAFT copy) |
 
 ## 10. Phase-1 measurement record (real matrix; not yet bound into the spec)
 
@@ -281,6 +284,87 @@ worktree nor its inputs).
 | The adversarial-review fix round (2026-10-12: 1 BLOCKING, 2 MAJOR, minors; C0b-19 and the C0b-8/C0b-18 amendments) | the merged tree (`claude/phase0b`'s writer revision `cc3332e` merged in): the five-key/40-hex identity check, the length-mismatch `X1_ARM_MISMATCH`, the opaque-scalar rule, the typed `files`/block-rule refusals, the CLI boundary catch, the staleness check, the stage/validate/commit flip, the flip-first ordering, the per-file atomic writes and the `FROZEN_LEAVES_CONTRADICTION` post-flip check. `uv run pytest tests/unit/search -q` → **364 passed** (67 C0b MERNE, 30 C0b manifest/freeze, 23 C0b partition, 28 C0b spec-fill + the pre-existing search suites); `uv run pytest tests/ -q` on the committed tree → **7625 passed, 8 skipped, 0 failed**; `make oracles` exit 0; ruff/format clean (544 files), mypy strict clean (228 files). Mutations: `mutate_first` → 19 failures, `mutate_last` → 1 failure (the new region test). The reviewer's probes: p2 forgeries A/B refused typed, p5 staleness refused `SPEC_DRIFT`, p6's short-x1 pair refused `X1_ARM_MISMATCH` with exit 2, p7's post-flip re-write exit 2 with the frozen value intact; p4's "insert path not preserved" line is the probe's own stale-span bookkeeping (its `outside_before` still holds the earlier replacement's body lines), which `test_every_other_leaf_is_byte_identical_and_the_result_loads_frozen` checks correctly on the real text |
 | `uv run pytest tests/ -q` on the committed tree | **7552 passed, 8 skipped, 0 failed** (9m19s; the 8 skips are the pre-existing French-snapshot skips). One PB5 freeze test refuses on a **dirty tree** (`src/`/`Makefile` uncommitted — the repo's own "commit it or pass `--allow-dirty`" discipline) and passes on the commit. |
 
+## 10c. The phase-2 freeze landing record (commands and their real output)
+
+Base: `claude/phase0b`'s tip `ff1e7a9` (fast-forward; the frozen PB5 pair and the merged review
+fixes). The frozen inputs (checked before the freeze): `reports/pb5/baselines.json`
+**49,395,798 B** (`2b12b896…dc9df5`), `reports/pb5/baseline_freeze.json` **3,036,251 B**
+(`47742c94…406cee7`), `reports/pb5/baselines.md` (`e50560b5…dac3ab1`); the freeze's own
+`code_commit` is `76fcb878…`, its spec `FROZEN_v2` canonical hash `d58e3475…`, 2,376 decision days
+2020-03-31..2026-10-01.
+
+| Command | Result |
+|---|---|
+| `uv run pytest tests/ -q` **before** the flip (the phase-2 baseline) | **50 failed, 523 passed** — the whole inventory of state pins the flip invalidates (search_spec 12, C0b manifest/freeze 18, C0b spec-fill 6, C4 1, P1 1, C6 7, traceability 1, phase0c documents 2, plus the 2 PB6 Gate B rows that the frozen baselines invalidate, which are the PB6 owner's). Recorded to `/tmp/c0b_p2_failures.txt` |
+| `make c0b C0B_ARGS="--phase measure"` (peak RSS 277 MB, 0.51 s) | exit 0, complete: lock `2020-01-01 .. 2026-09-30` (81 panel months, 8 discovery blocks), MERNE over the discovery region (1371 covered decision days of 1461 calendar days), manifest drawn — no refusals |
+| `make c0b C0B_ARGS="--phase freeze --manifest-id SEED-0C-CERT-0001 --manifest-frozen-at 2026-10-15T12:20:00Z"` (0.62 s) | exit 0: the twelve enumerated fills landed, the staged text was validated and committed (`os.replace`), the artifacts were written and the post-flip leaf check passed |
+| `make search-spec` (twice) + `--require-frozen` | `sha256: 93b9348c33d730a332240d8e01bc9d8bbae20069cfba46c3cc028660b939272a` both times; `206 parameters (unresolved: 1)`; `campaign use: ALLOWED (FROZEN_v1)`; the raw before-hash was `da2ec30e…88f572f` (the draft snapshot below) |
+| Artifact digests (sha256) | `partition_lock.json` `c54f0df2…da8e1e3`, `partition_lock.md` `50b410ab…28dee429`, `merne.json` `162dc9e2…4e69ea08`, `merne.md` `8dfcc995…15a0d037`, `manifest.json` `af4c7e83…106bdb8e1` — all under `reports/gate_c/c0b/` |
+| Measured values (exact, from the frozen leaves) | `merne.measured_daily_cost_drag = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000` (≈ 0.000376410170777541); `merne.merne_value` = the same numerator over `37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000` (≈ 0.000752820341555082); the precision provenance is `drag_inputs_exact: false`, 4969 rounded items of 6866 (`daily_net_account_returns` 1371 = 128 plain + 1243 rounded); the certification manifest is `SEED-0C-CERT-0001` @ `2026-10-15T12:20:00Z`, canonical sha256 `8027ad779d548eb89e046171ae9d4e1290babec2b675064c9b1fd92161747b4d` |
+| The flip's input of record | the pre-flip `specs/search_spec.yaml` was captured from the committed tree **before** the flip as `tests/unit/search/c0b_spec_draft_v1.yaml` (raw `da2ec30e…88f572f` = the manifest's `sha256_before`; canonical `91772d82…a8047a97` = `sha256_before_canonical`), so the flip's own tests run on the exact bytes it consumed and the committed result is replayable |
+| `uv run pytest tests/unit/search -q` after the touch-list updates | **468 passed** (the P1 dry-run suite included); the C0b suite's new replay tests byte-compare the rebuilt spec and all five artifacts with the committed ones |
+| `uv run pytest tests/unit/campaigns -q` after the C6 suite updates | 90 passed (the 7 refusals re-pointed at the recorded DRAFT / unpinned-fixture specimens; see below) |
+| `uv run pytest tests/ -q` (full, after the touch list) | **7,825 passed, 9 skipped, 2 failed** (9m13s) — the 2 failures are the PB6 Gate B rows that the frozen PB5 baselines invalidate (`test_gate_b.py::test_make_gate_b_refuses_today_naming_the_missing_baselines`, `::test_no_record_is_committed_while_the_frozen_baselines_are_absent`, both written to take the `present` branch once the pins land and to assert the Gate B record the PB6 build in flight produces); the 8 French-snapshot skips pre-date C0b and the ninth is PB6's own record-not-yet-generated skip |
+| `make c0b C0B_ARGS="--phase measure"` **after** the freeze (the honest post-freeze state) | `status: FROZEN_v1`, frozen file `sha256 6001691da2080174e6d5a9e635293ea953dade65d824f926ee8d36af65124365`, the lock and MERNE measured from the frozen inputs, the single remaining refusal `no --manifest-id/--manifest-frozen-at declared … (C6-R13)`, exit 2, nothing written |
+
+### The touch list as executed (differences from section 9)
+
+Section 9's rows were all executed as written. The extra files the flip invalidated beyond that
+pre-identified list, each updated to assert the **new** truth:
+
+* `tests/unit/campaigns/test_c6_runner.py`
+  (`test_a_draft_spec_is_refused_and_the_real_spec_is_still_a_draft`,
+  `test_an_unlocked_partition_is_refused`), `tests/unit/campaigns/test_c6_seeds_bound.py`
+  (`test_the_draw_procedure_is_read_from_the_spec_and_refused_when_absent`,
+  `test_an_unpinned_spec_refuses_the_manifest_identity`) and `tests/unit/campaigns/test_c6_cli.py`
+  (the real-spec refusal; the missing-procedure refusal): the DRAFT specimens come from the
+  recorded pre-flip snapshot (`support.draft_spec()` / `support.draft_spec_file`), and the
+  "frozen without one leaf" specimen from `support.fixture_spec_file_without` (the pinned fixture
+  with that leaf deleted, re-validated by the loader). C6's own readers are re-asserted on the
+  frozen real spec where the tests used it as the DRAFT.
+* `tests/unit/campaigns/support.py`'s `frozen_fixture_spec_text(pin_manifest=False)` now
+  **removes** C0b's three identity leaves from the tree: since the flip the real tree already
+  carries them, so declining to add the fixture's own was no longer "unpinned" (a support defect
+  the flip exposed, found by the failing
+  `test_a_frozen_spec_without_the_pinned_manifest_identity_refuses`).
+* `tests/unit/search/test_p1_dry_run_cli.py` (section 9's last row, listed for the controller): the
+  DRAFT refusal now runs on the recorded snapshot and the real spec's acceptance is asserted.
+* The C6 CLI refusal tests pass `--out-dir` under `tmp_path`. With the real spec frozen, the
+  non-fixture-scale CLI no longer refuses at the status gate, and its default output root is the
+  repo's own `data/reports/campaigns`: two of these tests **actually entered the real mode** during
+  the pre-fix full-suite run and wrote 2,000 world files (13 MB) under `data/` in the C0b worktree.
+  The residue was deleted and the tests were re-pointed (declared `--out-dir`, DRAFT specimens,
+  `reports/gate_c` listing compared before/after); the CLI itself is unchanged. **Escalated**: any
+  other suite that drives the campaign CLI against the real spec now needs the same treatment.
+
+### Escalations carried to the controller (never acted on unilaterally)
+
+1. The frozen spec's **header comment block** still describes the C0a reservation ("the two measured
+   blocks reserved for C0b carry `unresolved: true` and the marker `C0B-MEASURED`"), which the fill
+   made false. The flip is byte-preserving (C0b-12) and a frozen spec changes only by a new version
+   with a written reason [G p.9], so the comment is left exactly as written. A comment-only refresh
+   would not move the canonical hash but would change the frozen file's bytes and break the
+   byte-for-byte replay assertion — a controller decision, not a builder edit.
+2. The charter (§5) says the `DRAFT_v1` → `FROZEN_v1` transition happens "with MERNE evidence (C0b)
+   and the generator parameters (C5) filled". The phase-2 freeze carried the C0b evidence but not
+   C5's generator vector (`generator.fitted_vector` is still `unresolved`). The charter now records
+   the landed state and the remaining C5 gate explicitly; whether the freeze itself should have
+   waited for C5 is a controller reading (`specs/c0_design.md` ambiguity 3 assigns the vector to
+   C5, and the plan's C0 instruction to C0b was to complete the lock, MERNE and the manifest and
+   flip the status).
+3. The filled notes read `... (C0b).` inside a parenthetical in the generated artifacts — cosmetic
+   phrasing; no test asserts it, and regenerating the notes would mean a second freeze.
+4. Fixture-note strings for the fixture-author (never edited here):
+   `tests/fixtures/hand/c1/00_inputs.yaml` line 23 and `tests/fixtures/hand/c6/SCHEMA.md` line 15
+   still name `specs/search_spec.yaml (DRAFT_v1)`; no test asserts either string.
+5. Two other work packages' design documents point at pre-flip test names that the phase-2
+   rewrites replaced (`specs/c0_design.md` §6/§7 reference `test_search_spec.py::
+   test_the_real_spec_is_draft_and_refused_for_campaign_use` and `test_the_c0b_measured_blocks_carry_no_value`;
+   `specs/wp13_design.md` line 240 references the latter). The replacements are
+   `test_the_real_spec_is_frozen_and_accepted_for_campaign_use` and
+   `test_the_c0b_measured_blocks_carry_the_measured_values`; their documents are their owners' to
+   refresh, no test asserts the strings, and the phase-2 record (this section) carries the mapping.
+
 ## 11. Phase-1 status: what is proven and what awaits the freeze
 
 Proven in phase 1: the partition lock (measured above; all refusals; determinism); the MERNE
@@ -288,8 +372,13 @@ machinery against synthetic reports shaped exactly like `write_report`'s output 
 resolution, discovery restriction, the full-sample refusal, every refusal, exactness); the drawer
 round-trip through C6's own readers; the fill tool's byte preservation and `--require-frozen`
 acceptance on copies; the orchestration's phase-1 refusal behaviour (MERNE and manifest blocks
-unavailable, `make c0b` exits 2 with the refusals named).
+unavailable, `make c0b` exits 2 with the refusals named). All of it was executed in phase 2:
+every phase-1 assertion above either stayed true of the frozen tree or moved to the recorded
+pre-flip snapshot, and the freeze itself is replayable from that snapshot (section 10c).
 
-Pending the PB5 freeze (phase 2): the real drag/MERNE numbers, the `reports/gate_c/c0b/`
-artifacts, the real certification manifest identity, and the `specs/search_spec.yaml` flip to
-`FROZEN_v1` (all twelve enumerated fills), after which C6's `DRAFT`/`C0B-MEASURED` refusals lift.
+## 12. What C0b leaves to C5 and C6
+
+`generator.fitted_vector` remains the spec's only `unresolved` leaf (C5). The C6 campaign path's
+status/lock/manifest gates now pass on the real spec, so any suite or operator that drives it
+against the repository default must declare its own output root: the real mode writes under
+`data/reports/campaigns` (worlds) and `reports/gate_c` (the record), which no test may do.

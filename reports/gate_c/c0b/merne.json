@@ -1,0 +1,120 @@
+{
+  "discovery_region": {
+    "first_day": "2020-01-01",
+    "last_day": "2023-12-31"
+  },
+  "drag": {
+    "days_covered": 1371,
+    "definition": "mean over the discovery-region days of (no_cost_daily_net_return - daily_net_account_return) of the frozen xsmom baseline at its 1x scenario (PD46; C0b-5); funding_daily/trading_cost_daily are the charged-burden decomposition mean((funding + trading_costs)/denominator) beside it",
+    "drag_daily": "28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000",
+    "drag_daily_decimal": "0.000376410170777541014362997604040",
+    "first_day": "2020-03-31",
+    "funding_daily": "-5402077196447903457281047625951021025588593064704516599625428917917838453819617/27586680555000190838765018959365542835319772555812474752000000000000000000000000000",
+    "last_day": "2023-12-31",
+    "precision": {
+      "decimal_rounded_items": 4969,
+      "drag_inputs_exact": false,
+      "note": "the drag's arithmetic is exact over the published readings; 4969 contributing item(s) were published in the encoded number form with decimal_is_exact=false (the writer's 15-significant-digit rendering) and the drag carries that declared precision (C0b-18)",
+      "series": [
+        {
+          "decimal_rounded_items": 1243,
+          "exact_items": 128,
+          "items": 1371,
+          "kinds": {
+            "encoded_decimal_exact": 0,
+            "encoded_decimal_rounded": 1243,
+            "encoded_fraction": 0,
+            "opaque_digest_verified": 0,
+            "plain_text": 128
+          },
+          "note": "plain_text / encoded_fraction / encoded_decimal_exact are exact readings (every encoded_decimal_exact item's fraction_sha256 was re-derived with runs.numbers.fraction_sha256 and matched); encoded_decimal_rounded items are the writer's 15-significant-digit renderings (decimal_is_exact=false), used as published and recorded here as approximations",
+          "series": "daily_net_account_returns"
+        },
+        {
+          "decimal_rounded_items": 1242,
+          "exact_items": 129,
+          "items": 1371,
+          "kinds": {
+            "encoded_decimal_exact": 0,
+            "encoded_decimal_rounded": 1242,
+            "encoded_fraction": 0,
+            "opaque_digest_verified": 0,
+            "plain_text": 129
+          },
+          "note": "plain_text / encoded_fraction / encoded_decimal_exact are exact readings (every encoded_decimal_exact item's fraction_sha256 was re-derived with runs.numbers.fraction_sha256 and matched); encoded_decimal_rounded items are the writer's 15-significant-digit renderings (decimal_is_exact=false), used as published and recorded here as approximations",
+          "series": "no_cost_daily_net_returns"
+        },
+        {
+          "decimal_rounded_items": 1241,
+          "exact_items": 130,
+          "items": 1371,
+          "kinds": {
+            "encoded_decimal_exact": 0,
+            "encoded_decimal_rounded": 1241,
+            "encoded_fraction": 0,
+            "opaque_digest_verified": 0,
+            "plain_text": 130
+          },
+          "note": "plain_text / encoded_fraction / encoded_decimal_exact are exact readings (every encoded_decimal_exact item's fraction_sha256 was re-derived with runs.numbers.fraction_sha256 and matched); encoded_decimal_rounded items are the writer's 15-significant-digit renderings (decimal_is_exact=false), used as published and recorded here as approximations",
+          "series": "funding"
+        },
+        {
+          "decimal_rounded_items": 1243,
+          "exact_items": 128,
+          "items": 1371,
+          "kinds": {
+            "encoded_decimal_exact": 0,
+            "encoded_decimal_rounded": 1243,
+            "encoded_fraction": 0,
+            "opaque_digest_verified": 0,
+            "plain_text": 128
+          },
+          "note": "plain_text / encoded_fraction / encoded_decimal_exact are exact readings (every encoded_decimal_exact item's fraction_sha256 was re-derived with runs.numbers.fraction_sha256 and matched); encoded_decimal_rounded items are the writer's 15-significant-digit renderings (decimal_is_exact=false), used as published and recorded here as approximations",
+          "series": "trading_costs"
+        },
+        {
+          "decimal_rounded_items": 0,
+          "exact_items": 1,
+          "items": 1,
+          "kinds": {
+            "encoded_decimal_exact": 0,
+            "encoded_decimal_rounded": 0,
+            "encoded_fraction": 0,
+            "opaque_digest_verified": 0,
+            "plain_text": 1
+          },
+          "note": "plain_text / encoded_fraction / encoded_decimal_exact are exact readings (every encoded_decimal_exact item's fraction_sha256 was re-derived with runs.numbers.fraction_sha256 and matched); encoded_decimal_rounded items are the writer's 15-significant-digit renderings (decimal_is_exact=false), used as published and recorded here as approximations",
+          "series": "denominator_usd"
+        },
+        {
+          "decimal_rounded_items": 1243,
+          "exact_items": 128,
+          "items": 1371,
+          "kinds": {
+            "encoded_decimal_exact": 0,
+            "encoded_decimal_rounded": 1243,
+            "encoded_fraction": 0,
+            "opaque_digest_verified": 0,
+            "plain_text": 128
+          },
+          "note": "plain_text / encoded_fraction / encoded_decimal_exact are exact readings (every encoded_decimal_exact item's fraction_sha256 was re-derived with runs.numbers.fraction_sha256 and matched); encoded_decimal_rounded items are the writer's 15-significant-digit renderings (decimal_is_exact=false), used as published and recorded here as approximations",
+          "series": "cost_scenarios.x1"
+        }
+      ]
+    },
+    "region_days": 1461,
+    "trading_cost_daily": "5872453888844102399221395344573772366699535280746323387026080258278809/11034672222000076335506007583746217134127909022324989900800000000000000000"
+  },
+  "exactness": "the spec leaves carry exact reduced fraction strings (C0b-6); the *_decimal fields are 30-significant-digit renderings for display only",
+  "inputs": {
+    "calendar_source": "eligible_count_keys",
+    "freeze_path": "reports/pb5/baseline_freeze.json",
+    "freeze_sha256": "47742c946830825be51a577f1b7edf02e7194ce1db54a03e6ad407feb406cee7",
+    "report_path": "reports/pb5/baselines.json",
+    "report_sha256": "2b12b896d61fe794e63d4d5d4df87a1e0db3e5af7d045ab123ea2ba9d64c9df5"
+  },
+  "merne_value": "28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000",
+  "merne_value_decimal": "0.000752820341555082028725995208079",
+  "rule": "PD46: MERNE = 2 x the measured daily cost drag of the frozen 0B cross-sectional momentum baseline on the locked discovery region at 1x costs",
+  "schema": "c0b_merne_v1"
+}
