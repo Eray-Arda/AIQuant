@@ -11,7 +11,7 @@ discipline); PD36/[G p.26] (the registry counts); [G p.28-29, 32, 35-36].
 page number (= PDF page index + 1, as every other spec in this repo uses it). This document adds no
 threshold: every number it needs is read from the frozen `specs/search_spec.yaml` (FROZEN_v4,
 canonical `00dde96a…`), the Gate C record (`reports/gate_c/`, D146) or the locked partition. Where a
-number is *not* in a frozen artefact, it appears in §13 **Escalations** and nowhere else.
+number is *not* in a frozen artefact, it appears in §12 **Escalations** and nowhere else.
 
 Companion: `docs/phase1_llm_proposer.md` (P1's roles and the manual smoke procedure), `specs/c6_design.md`
 (the campaign machinery this package drives, unchanged), `specs/c5_fit_design.md` (the real-panel
@@ -25,7 +25,7 @@ untouched. This package supplies what C6 deliberately left outside: a *real-data
 `WorldManifest` + `AccessContext` (the "site"), the Phase-1 LLM proposer/critic wired to it, and the
 command that runs the ONE bounded campaign.
 
-**And one boundary is blocked by the frozen code (§13 E-P2-1).** `aiquant.campaigns.runner.run_campaign`
+**And one boundary is blocked by the frozen code (§12 E-P2-1).** `aiquant.campaigns.runner.run_campaign`
 binds a campaign to the eight worlds declared in `aiquant.nulls.manifest._INDEX`
 (`require_campaign_design`): a real-panel world has no declared index row, so a real P2 campaign
 **refuses** (`DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET`) until the row is declared by its owner. The
@@ -46,7 +46,7 @@ In scope:
   check (runner counts == registry counts, PD36);
 * `src/aiquant/phase1/cli.py` + `make p2` — the operator entry: plan, fixture-scale dry run, and the
   one real campaign, behind the live-call gate and a printed cost bound.
-* `tests/unit/phase1/**` — the acceptance tests of §12.
+* `tests/unit/phase1/**` — the acceptance tests of §11.
 
 Out of scope (owned elsewhere, do not duplicate): the C5 worlds and the null campaigns (C5/C6), the
 matched-budget null check (D146: it runs **after** P2, on its own record), the shortlist freeze (P3),
@@ -157,7 +157,7 @@ The published rows are validated against the frozen PB2 rule with the project's 
 * a day inside the panel with no row at all keeps the world's own code (`outage`), a day before an
   instrument's first bar is `pre_listing` — both produced by `WorldTables`, neither fabricated here;
 * an instrument the venue stopped listing keeps its real bars and is absent afterwards: the M2 daily
-  contract carries no termination cell, so the gap reads as `outage` (recorded, §13 E-P2-4).
+  contract carries no termination cell, so the gap reads as `outage` (recorded, §12 E-P2-4).
 
 *Reading recorded*: `aiquant.nulls.real_fit.read_panel_bars` labels an incomplete day `no_trade` (its
 reason string only feeds the fit's missingness accounting, where unusable days are excluded from
@@ -245,8 +245,7 @@ baseline module), and `src/aiquant/phase1/benchmark.py` is the P2 reader:
   three baselines start 2020-03-31), so inside the locked region it covers 1,370 days against the
   campaign's 1,371 decision days; (2) the frozen runner has **no declared-baseline parameter**
   (`run_campaign` calls `venue_series(..., declared=None)`), so the campaign entry refuses rather
-  than silently using the in-world series (`RUNNER_DECLARED_BASELINE_UNSUPPORTED`). Both are §13
-  E-P2-3.
+  than silently using the in-world series (`RUNNER_DECLARED_BASELINE_UNSUPPORTED`). Both are §12 E-P2-3.
 
 `run_p2_campaign(*, settings, site, seed, expected_block, proposer, critic, budget, registry=None,
 seed_manifest=None, code_commit=…)` calls the **frozen** `run_campaign` with the site's world, manifest,
@@ -286,7 +285,7 @@ pipeline owns the screens).
 ```
 uv run python -m aiquant.phase1.cli --mode plan     # the data map, counts, spec leaves, no read of data/
 uv run python -m aiquant.phase1.cli --mode dry-run  # fixture-scale synthetic real-shaped panel, fake provider
-uv run python -m aiquant.phase1.cli --mode campaign # the ONE real campaign (refuses today: §13 E-P2-1)
+uv run python -m aiquant.phase1.cli --mode campaign # the ONE real campaign (refuses today: §12 E-P2-1)
 ```
 
 * `--site real|synthetic` (default `real`), `--spec`, `--campaign-id` (default `P2-DISCOVERY-0001`),
@@ -343,10 +342,10 @@ dropped ledger rows by primary reason, and the settlement holes (the class-13 de
 | `SPAN_DAY_WITHOUT_BARS` | a day of the locked span has no daily row at all |
 | `SETTLEMENT_WITHOUT_MARK` (recorded, not raised) | a realized settlement whose mark hour the venue's tape does not carry is **skipped and recorded** (the class-13 decision; the hole count is published, never valued at a guess) |
 | `LEDGER_DECISION_MISMATCH` | the fit's ledger reading and the row-level ledger disagree on a decision |
-| `WORLD_NOT_DECLARED` | the world id has no declared index row (the runner's `DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET`, raised before any data is read — §13 E-P2-1) |
+| `WORLD_NOT_DECLARED` | the world id has no declared index row (the runner's `DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET`, raised before any data is read — §12 E-P2-1) |
 | `BENCHMARK_UNREADABLE` / `BENCHMARK_SERIES_MISSING` / `BENCHMARK_IDENTITY_MISMATCH` | the D148 artefact is missing, is not the writer's shape, carries no `venue_benchmark` record, or contradicts its own freeze (§5.1) |
-| `BENCHMARK_GRID_MISMATCH` | the frozen series does not cover the campaign's decision days (the delta is named; nothing is trimmed — §13 E-P2-3) |
-| `RUNNER_DECLARED_BASELINE_UNSUPPORTED` | a declared baseline was passed and the frozen runner has no parameter for it (D148 forbids the silent in-world substitute — §13 E-P2-3) |
+| `BENCHMARK_GRID_MISMATCH` | the frozen series does not cover the campaign's decision days (the delta is named; nothing is trimmed — §12 E-P2-3) |
+| `RUNNER_DECLARED_BASELINE_UNSUPPORTED` | a declared baseline was passed and the frozen runner has no parameter for it (D148 forbids the silent in-world substitute — §12 E-P2-3) |
 | `LIVE_PROVIDER_REFUSED` / `PROVIDER_KEY_MISSING` | a live vendor without `--allow-live-call` / without its key (P1's own codes) |
 | `CAMPAIGN_COUNT_MISMATCH` | the registry's counts disagree with the runner's (PD36), or a canonical hash is not the 64-hex form C1's schema stores |
 
@@ -359,7 +358,7 @@ dropped ledger rows by primary reason, and the settlement holes (the class-13 de
 3. **A fabricated zero**: an unranked ledger row or a missing mark could become a 0 → dropped with a
    reason / refused; no cell is ever invented (§4.2, §4.4).
 4. **A region leak**: a row outside the locked region reaching the evaluator → `load_world_tables`
-   gates every row; the negative test asserts the refusal (§12 R3).
+   gates every row; the negative test asserts the refusal (§10 R3).
 5. **A cost overrun**: a live call could be made before the operator sees the price → the plan prints
    the bound before the call and the live path needs the explicit flag.
 6. **A budget that does not match the nulls**: the ceiling is read from the frozen spec only
@@ -425,7 +424,7 @@ dropped ledger rows by primary reason, and the settlement holes (the class-13 de
   `expected_block ∈ {calibration, certification}` with no seed manifest (its proof path needs the
   frozen 0C manifest, whose 400 seeds belong to the certification). A real Phase-1 campaign must not
   present itself as either block (`seeds.seed_reuse_across_blocks_invalidates`, PD39). The CLI
-  therefore requires `--seed` and records its provenance as a **declared** seed, and §13 E-P2-1's
+  therefore requires `--seed` and records its provenance as a **declared** seed, and §12 E-P2-1's
   unblocking should add a `phase1` block (or an explicit `expected_block` value) to the same change.
 * **E-P2-3 — the declared baseline (D148), two deltas.** D148 makes the frozen PB5 artefact the
   declared venue baseline and forbids a re-derivation; the P2 reader (§5.1) verifies, aligns and
