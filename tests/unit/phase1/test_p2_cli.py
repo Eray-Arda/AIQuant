@@ -120,6 +120,10 @@ def test_the_dry_run_runs_the_synthetic_panel_and_a_campaign(
     assert "upper_bound=" in captured
     assert "prompt_hash=" in captured
     assert "critic_version=llm-p1-critic-v1" in captured
+    # the dry run is a P2 campaign path: it declares Phase 1's own block (E-P2-2), not a 0C one
+    assert '"block": "phase1"' in captured
+    assert '"provenance": "declared"' in captured
+    assert '"manifest_null_reason": "no_seed_manifest_was_passed' in captured
 
 
 def test_the_cost_bound_is_never_below_the_measured_cost(
@@ -223,6 +227,17 @@ def test_a_real_panel_under_a_synthetic_world_id_refuses(
     assert not (tmp_path / "out").exists()
 
 
+def test_the_cli_admits_the_three_declared_blocks() -> None:
+    """E-P2-2 ruled: ``--expected-block`` admits calibration, certification and phase1."""
+    from aiquant.phase1.cli import build_parser
+
+    parser = build_parser()
+    for block in ("calibration", "certification", "phase1"):
+        assert parser.parse_args(["--expected-block", block]).expected_block == block
+    with pytest.raises(SystemExit):  # argparse's own refusal (exit code 2)
+        parser.parse_args(["--expected-block", "pilot"])
+
+
 def test_the_campaign_refuses_without_its_declared_identity(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], frozen_short_span: tuple[object, Path]
 ) -> None:
@@ -231,6 +246,7 @@ def test_the_campaign_refuses_without_its_declared_identity(
     assert main(["--mode", "campaign", "--spec", str(spec_path)]) != EXIT_OK
     captured = capsys.readouterr()
     assert "needs --seed, --expected-block, --world-id and --design" in captured.out
+    assert "phase1" in captured.out
 
 
 def test_no_phase1_test_names_a_data_path() -> None:

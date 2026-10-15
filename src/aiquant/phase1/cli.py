@@ -37,7 +37,7 @@ from typing import Any, Final
 
 from aiquant.campaigns.errors import CampaignError
 from aiquant.campaigns.phases import drawn_site
-from aiquant.campaigns.runner import CampaignSettings, require_fitted_generator
+from aiquant.campaigns.runner import PHASE1, CampaignSettings, require_fitted_generator
 from aiquant.holdout.seal import AccessContext, SealedAccessError
 from aiquant.nulls.tables import M2_HEADERS
 from aiquant.phase1.benchmark import (
@@ -159,16 +159,19 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "the campaign's declared seed (required for --mode campaign: a seed is a declaration, "
-            "never invented; the frozen 0C manifest carries no Phase-1 block - E-P2-2)"
+            "never invented; Phase 1 declares its own block and has no frozen seed manifest - "
+            "E-P2-2)"
         ),
     )
     parser.add_argument(
         "--expected-block",
         default=None,
+        choices=("calibration", "certification", "phase1"),
         help=(
-            "the seed block the runner must verify the seed against; required for --mode campaign "
-            "(the frozen runner admits calibration/certification only, and a Phase-1 seed is "
-            "neither - E-P2-2)"
+            "the seed block the runner must verify the seed against; required for --mode campaign. "
+            "A Phase-1 campaign declares 'phase1' (its own block: no frozen manifest exists for "
+            "it, so it is legal exactly when no manifest is passed); 'calibration'/'certification' "
+            "are the 0C blocks and need their frozen manifest"
         ),
     )
     parser.add_argument(
@@ -304,14 +307,14 @@ def run_plan(args: argparse.Namespace, *, out: Any) -> int:
         out,
         "rulings (specs/p2_design.md section 13): E-P2-1 ruled - the world index declares the real "
         "panel (W-RD / real_panel / real_discovery, counts_toward_campaign_error=False: runnable, "
-        "never pooled into the [G p.25] bound); E-P2-3 ruled - the frozen runner takes the "
+        "never pooled into the [G p.25] bound); E-P2-2 ruled - a Phase-1 campaign declares the "
+        "block phase1 (legal exactly without a seed manifest; the record states the declared "
+        "provenance and no manifest identity); E-P2-3 ruled - the frozen runner takes the "
         "declared baseline and the campaign grid is the covered intersection (the uncovered day "
         "is dropped and recorded); E-P2-4 (terminated instruments read as outage), E-P2-6 (no "
         "measured slice) and E-P2-7 (the evaluator's declared sizing terms) are accepted as "
         "bounded, recorded deviations and travel in the campaign record's limits block; E-P2-5 "
-        "ruled - the funding/mark tables cover the ranked (tradeable) union; E-P2-2 stays open "
-        "(no Phase-1 seed block exists: the campaign's seed and block are declared by the "
-        "operator, never invented)",
+        "ruled - the funding/mark tables cover the ranked (tradeable) union",
     )
     return EXIT_OK
 
@@ -401,7 +404,9 @@ def run_dry_run(args: argparse.Namespace, *, out: Any) -> int:
             config=P2CampaignConfig(
                 campaign_id=DRY_RUN_CAMPAIGN_ID,
                 seed=DRY_RUN_SEED,
-                expected_block="calibration",
+                # a P2 campaign path declares Phase 1's own block, never a 0C block it has no
+                # manifest for (E-P2-2; PD39's identity belongs to the frozen 0C manifest)
+                expected_block=PHASE1,
                 declared_baseline_note="fixture-scale dry run: not a campaign result",
                 calendar_version="fixture-scale",
             ),
@@ -430,7 +435,8 @@ def run_dry_run(args: argparse.Namespace, *, out: Any) -> int:
             f"prompt_hash={record.get('prompt_hash')} "
             f"prompt_hash_reason={record.get('prompt_hash_reason')} "
             f"critic_version={record.get('critic_version')} "
-            f"critic_version_reason={record.get('critic_version_reason')}",
+            f"critic_version_reason={record.get('critic_version_reason')} "
+            f"seed_block={json.dumps(dict(record['seed_block']), sort_keys=True)}",
         )
         _write(
             out,
@@ -502,7 +508,8 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
         _write(
             out,
             "REFUSED: --mode campaign needs --seed, --expected-block, --world-id and --design: "
-            "each is a declaration the record carries, and none is invented here (E-P2-2)",
+            "each is a declaration the record carries, and none is invented here (a Phase-1 "
+            "campaign declares --expected-block phase1: E-P2-2)",
         )
         return EXIT_INPUT_MISSING
     settings = _settings(args, scale="frozen")
@@ -587,6 +594,10 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
     _write(out, f"registry: {registry_path} receipt_sha256={digest}")
     _write(out, f"accounting: {json.dumps(dict(result.as_mapping()), sort_keys=True)}")
     record = result.outcome.record
+    _write(
+        out,
+        "seed block (E-P2-2): " + json.dumps(dict(record["seed_block"]), sort_keys=True),
+    )
     _write(
         out,
         "grid (D148, the covered intersection): "
