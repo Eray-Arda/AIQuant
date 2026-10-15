@@ -2,10 +2,11 @@
 
 Two runs of each command on identical inputs must write identical bytes (the plan's "two runs of
 ``make calibrate`` and ``make gate-c`` produce identical hashes"), the Gate C record must pass its
-content assertions (not regeneration alone), and the status gate must refuse a DRAFT spec: since
-C0b's phase-2 freeze the real ``specs/search_spec.yaml`` is ``FROZEN_v1``, so every DRAFT-refusal
-test reads the **recorded pre-flip DRAFT** text (``support.draft_spec_file``) on a ``tmp_path``
-path, and no test here may put the CLI into the real (non-fixture-scale) mode against the repo.
+content assertions (not regeneration alone), and the status gate must refuse a DRAFT spec: the
+real ``specs/search_spec.yaml`` has been frozen since C0b's phase-2 freeze (re-issued by C5, today
+``FROZEN_v4``), so every DRAFT-refusal test reads the **recorded pre-flip DRAFT** text
+(``support.draft_spec_file``) on a ``tmp_path`` path, and no test here may put the CLI into the
+real (non-fixture-scale) mode against the repo.
 """
 
 from __future__ import annotations

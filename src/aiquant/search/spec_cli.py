@@ -7,7 +7,8 @@ refusal is a campaign-entry matter (plan_phase0c section 8; specs/c0_design.md a
 
 ``--require-frozen`` is the campaign entry used by the later ``make calibrate``: it calls the
 loader's :func:`aiquant.search.spec.require_frozen` and exits 2 with the refusal message when the
-status is not ``FROZEN_STATUS`` (``FROZEN_v2``; ``FROZEN_v1`` is superseded). The command reads
+status is not ``FROZEN_STATUS`` (``FROZEN_v4``; the earlier frozen versions are superseded). The
+command reads
 no network and no data/ files; the output is a pure
 function of the spec file (determinism: two runs print the same hash).
 """

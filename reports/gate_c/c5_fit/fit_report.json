@@ -11,83 +11,88 @@
      "amplitude": "6.000000000000000000000000",
      "occupancy": "0.02000000000000000000000000",
      "phase": 7,
-     "pooled_ar1_raw": "0.05645515597694929818456612",
+     "pooled_ar1_raw": "0.05698933567796469882657029",
      "run_days": 3,
-     "score": "1.631153969753585276392891",
-     "standardized_kurtosis": "17.80066441568958835159060",
-     "standardized_skew": "1.566523829010294544976726"
+     "score": "0.8920909704202495621328662",
+     "sign_mix": "0.1000000000000000000000000",
+     "standardized_kurtosis": "17.86312382186106851579766",
+     "standardized_skew": "1.223943669386609867019860"
     },
     {
      "amplitude": "6.000000000000000000000000",
-     "occupancy": "0.05000000000000000000000000",
-     "phase": 7,
-     "pooled_ar1_raw": "0.06030404435208258406889304",
-     "run_days": 3,
-     "score": "1.945427476650602393866388",
-     "standardized_kurtosis": "13.12459532318029055636271",
-     "standardized_skew": "1.538463563178325654190616"
-    },
-    {
-     "amplitude": "5.000000000000000000000000",
      "occupancy": "0.02000000000000000000000000",
      "phase": 7,
-     "pooled_ar1_raw": "0.04358308678261244920280635",
+     "pooled_ar1_raw": "0.05723006414056710439170399",
      "run_days": 3,
-     "score": "1.983776761184202265625049",
-     "standardized_kurtosis": "12.95207763620026573150568",
-     "standardized_skew": "1.226359417895418943381056"
-    },
-    {
-     "amplitude": "5.000000000000000000000000",
-     "occupancy": "0.02000000000000000000000000",
-     "phase": 7,
-     "pooled_ar1_raw": "-0.02166844730841111684335341",
-     "run_days": 2,
-     "score": "1.989973758253232410214731",
-     "standardized_kurtosis": "12.92419989053764756461684",
-     "standardized_skew": "1.550243638764061479841346"
+     "score": "0.8930924078874763725022995",
+     "sign_mix": "0.1500000000000000000000000",
+     "standardized_kurtosis": "17.85861876583193361927371",
+     "standardized_skew": "1.244890656186778305337510"
     },
     {
      "amplitude": "6.000000000000000000000000",
-     "occupancy": "0.05000000000000000000000000",
+     "occupancy": "0.02000000000000000000000000",
      "phase": 7,
-     "pooled_ar1_raw": "-0.05050306703370073934193140",
-     "run_days": 2,
-     "score": "2.241802155439333695876725",
-     "standardized_kurtosis": "11.79132731868122054634775",
-     "standardized_skew": "1.578917054396511317436313"
+     "pooled_ar1_raw": "0.05754378649530699098837375",
+     "run_days": 3,
+     "score": "0.8946068184786824031617702",
+     "sign_mix": "0.2000000000000000000000000",
+     "standardized_kurtosis": "17.85180605431696363072559",
+     "standardized_skew": "1.293071962699915353063398"
+    },
+    {
+     "amplitude": "6.000000000000000000000000",
+     "occupancy": "0.02000000000000000000000000",
+     "phase": 7,
+     "pooled_ar1_raw": "0.05761907046046400796067335",
+     "run_days": 3,
+     "score": "1.297955834629307639793251",
+     "sign_mix": "0.3000000000000000000000000",
+     "standardized_kurtosis": "17.89506536096824013002459",
+     "standardized_skew": "0.9511182338662031085615465"
+    },
+    {
+     "amplitude": "6.000000000000000000000000",
+     "occupancy": "0.02000000000000000000000000",
+     "phase": 7,
+     "pooled_ar1_raw": "0.05745752732592638836288712",
+     "run_days": 3,
+     "score": "1.526756931743960970677234",
+     "sign_mix": "0.2500000000000000000000000",
+     "standardized_kurtosis": "17.90230719006183594820638",
+     "standardized_skew": "0.9030471526357303234001430"
     }
    ],
    "declared": {
     "amplitudes": [
-     "2",
-     "3",
-     "4",
      "5",
      "6"
     ],
     "occupancies": [
-     "0.02",
-     "0.05",
-     "0.10"
+     "0.02"
     ],
     "phases": [
-     0,
-     4,
      6,
      7
     ],
     "run_days": [
-     1,
-     2,
      3
+    ],
+    "sign_mixes": [
+     "0",
+     "0.05",
+     "0.10",
+     "0.15",
+     "0.20",
+     "0.25",
+     "0.30"
     ]
    },
-   "members": 180,
-   "note": "the declared grid is the achievable-range evidence: a scored target no member reaches is visible here, never hidden by a widened tolerance"
+   "members": 28,
+   "note": "the declared grid is the achievable-range evidence: a scored target no member reaches is visible here, never hidden by a widened tolerance; every member carries its sign-mix and the factor-load scale solving the measured average pairwise correlation for that (member, mix) pair"
   },
   "per_instrument_ar1_median": {
-   "fitted": "0.1500923309243273506217359",
+   "fitted": "0.1509968335005174027193637",
    "instruments": 164,
    "measured": "0.1005648651692546237867309"
   },
@@ -158,75 +163,76 @@
      }
     ]
    },
-   "fitted": "19.92425527329077748781157",
+   "fitted": "20.01591141346940047012210",
    "measured": "192.0285416551227781306933"
   },
   "revision": "v2: the shape rows are scored on the standardized pool with block-resampled bands (design \u00a719.1)",
   "standardized_quantiles": [
    {
     "band": "0.5206757294966347229990180",
-    "fitted": "-5.136528132568473699471826",
+    "fitted": "-5.133285557282840780732496",
     "level": "0.001",
     "measured": "-4.566003513064996844109887",
     "within": false
    },
    {
     "band": "0.1033923203636502414507431",
-    "fitted": "-1.528985534693453641834404",
+    "fitted": "-1.509072798471816620053353",
     "level": "0.01",
     "measured": "-2.453457181995758874921161",
     "within": false
    },
    {
     "band": "0.02932881497592087664278024",
-    "fitted": "-1.112816755775321373301801",
+    "fitted": "-1.102165218411617692904208",
     "level": "0.05",
     "measured": "-1.449114167441490257149960",
     "within": false
    },
    {
     "band": "0.01801192237126439404891687",
-    "fitted": "-0.5784270463523306254714305",
+    "fitted": "-0.5687388948375018416887421",
     "level": "0.25",
     "measured": "-0.4948687672727730536040255",
     "within": false
    },
    {
     "band": "0.009802481369120675390063302",
-    "fitted": "-0.1840446361442538432323396",
+    "fitted": "-0.1809822019965421178598189",
     "level": "0.5",
     "measured": "-0.03203654704258202549291194",
     "within": false
    },
    {
     "band": "0.01414846823988110059216933",
-    "fitted": "0.5518583598972077008286134",
+    "fitted": "0.5695074750126744686324384",
     "level": "0.75",
     "measured": "0.4314364042572983281940873",
     "within": false
    },
    {
     "band": "0.02994872794885197830930768",
-    "fitted": "1.070087392601249955365528",
+    "fitted": "1.079309377716399659855121",
     "level": "0.95",
     "measured": "1.548672503292547710050845",
     "within": false
    },
    {
     "band": "0.05691717289845828413315184",
-    "fitted": "3.111084830700419746553801",
+    "fitted": "3.119525987768694075632318",
     "level": "0.99",
     "measured": "3.048328145533762065171085",
     "within": false
    },
    {
     "band": "0.1849272170271216853942618",
-    "fitted": "8.246183132159615183458359",
+    "fitted": "8.249005349835310305639297",
     "level": "0.999",
     "measured": "6.252550926424549279632215",
     "within": false
    }
-  ]
+  ],
+  "zero_mean_residual_max": "0.0000000000000000000000000000000000000000000001038900000000000000000000"
  },
  "escalations": [
   {
@@ -247,27 +253,24 @@
   },
   {
    "id": "E5",
-   "statement": "the declared W-ZE construction carries the fixture's 8-day shape, whose achievable pooled kurtosis range is about [1.96, 4.46] (measured on the tiled construction across factor/idio mixes) while the panel's pooled kurtosis is far higher; the shape rows (skew magnitude, kurtosis, ar1-of-squares) are therefore published with their gaps and within=false. The production generator's shape fitting ([G p.24] fat tails and clustered volatility; fixture C5-A1's own reading) is C5's recorded follow-up; no tolerance is bent."
+   "statement": "the declared W-ZE construction carried only the fixture's 8-day shape at v1/v2 (its achievable pooled kurtosis range was about [1.96, 4.46]), so the shape rows were published with their gaps and within=false while the shape work was open. The fitted volatility-scale process (v3, design \u00a719) and the sign-mix (v4, design \u00a721) landed the shape: every row is now inside its estimator band and E5 is closed by the mechanism, never by a bent tolerance. The achievable set's evidence stays published in diagnostics.fit_grid."
   },
   {
    "id": "E6",
    "statement": "D141 is a controller ruling recorded outside this repository (docs/decision_log.md carries no D141 row); this landing implements ruling (1) \u2014 the header refresh \u2014 and reports that the decision row itself is the controller's to append."
-  }
- ],
- "gaps": [
+  },
   {
-   "escalation": "E5",
-   "fitted_minus_measured": "0.3427052403517997511189754",
-   "moment": "skew",
-   "tolerance": "0.2100998720577993339414714"
+   "id": "E8",
+   "statement": "the sign-mix is the LAST shape mechanism commissioned before Gate C (design \u00a721.3): the fitted volatility-scale process gains scale_sign_mix, the share of its active days whose whole-row contribution is sign-flipped deterministically in day order (no randomness, no seed). It closed the skew row the v3 grid proved unreachable beside the kurtosis; its solve needed one recorded correction (the flips precede the per-row recentring, so the average-pairwise-correlation bisection re-solves per (member, mix) \u2014 design \u00a721.5). The shape work stops here and the controller rules on acceptance before the certification proceeds."
   }
  ],
+ "gaps": [],
  "generator_fitted_vector": {
   "eligible_count_path_sha256": "8dd4250e957c17c2051a4ab6ae68d0d0ae29b56abb88ad8e9918332d37ef8be7",
   "entry_exit_rate": "1517/1370",
   "factor_channel_sign": "positive",
-  "factor_load_scale": "0.3392955886856744766019336",
-  "fit_report_sha256": "139a567c06eca26f6d9ef035bd472d6cdec229a6120237c15fe2879097e8afef",
+  "factor_load_scale": "0.3393034551315334850878690",
+  "fit_report_sha256": "98f26b908087ba5878bc78ac25f7ab70843c92379cbb85fdc2e041de7e2a2fb4",
   "idio_load_scale": "1.000000000000000000000000",
   "instrument_count_fitted": "164",
   "liquidity_dispersion_sha256": "555b86598b222a9f21c47a5b9dbe9cf1c36fbed35bc0e1b9c313ad984c38683b",
@@ -278,6 +281,7 @@
   "scale_occupancy": "0.02000000000000000000000000",
   "scale_phase": "7",
   "scale_run_days": "3",
+  "scale_sign_mix": "0.1000000000000000000000000",
   "shape_period_days": "8",
   "window_days_fitted": "1371",
   "zero_conditional_mean": "enforced_exactly"
@@ -285,15 +289,15 @@
  "limits": [
   {
    "limit": "the_declared_construction_carries_the_fixtures_shape",
-   "statement": "the fitted generator is the declared W-ZE construction (specs/c5_design.md \u00a74): its shape moments (skew magnitude, kurtosis, ar1-of-squares) are those of the fixture's 8-day channels tiled to the fitted window. The fit solves the overall return scale (the measured pooled variance, exactly), the factor-load scale (bisection on the measured average pairwise correlation) and the declared factor-channel sign (the measured skew's sign); the per-instrument scales are the measured ones. It fits no new shape."
+   "statement": "the fitted generator is the declared W-ZE construction (specs/c5_design.md \u00a74) on its fixture-scale 8-day channels tiled to the fitted window, re-scaled by the fitted volatility-scale process and sign-mix (design \u00a719/\u00a721). The fit solves the overall return scale (the measured pooled variance, exactly), the factor-load scale (bisection on the measured average pairwise correlation, re-solved per (member, mix)), the declared factor-channel sign (the measured skew's sign) and the scale process's four parameters plus the sign-mix (the declared enumerated grid); the per-instrument scales are the measured ones. It fits no shape beyond the grid's set."
   },
   {
    "limit": "shape_moment_gaps_are_published_not_bent",
-   "statement": "a row whose realized value does not reach the measured one inside the estimator band is published `within: false` with its gap and escalation E5; the production shape fitting ([G p.24] fat tails and clustered volatility; fixture C5-A1) is a recorded follow-up."
+   "statement": "a row whose realized value does not reach the measured one inside the estimator band is published `within: false` with its gap and its escalation; the rule held while the shape rows were open (v1/v2/E5) and it is what the closing mechanisms had to satisfy: at v4 no row is published `within: false`, and no tolerance was ever widened."
   },
   {
-   "limit": "the_skew_kurtosis_trade_off_is_published",
-   "statement": "the declared grid's achievable set does not contain a member with BOTH the skew and the kurtosis inside their block-resampled bands: the score-optimal member matches the kurtosis (17.80 vs 21.88 +- 4.50) and the clustering but misses the skew (1.567 vs 1.224 +- 0.210), while a grid member matching the skew almost exactly (1.226) misses the kurtosis by twice its band (12.95). The grid's head is published in diagnostics.fit_grid.best, so the trade-off is visible in the artifact itself; a further mechanism (e.g. a fitted sign-mix on the active days) is recorded as escalation E8, and no tolerance was widened to hide it."
+   "limit": "the_shape_work_stops_at_this_mechanism",
+   "statement": "the sign-mix is the last shape mechanism commissioned before Gate C (design \u00a721.3). The v3 grid proved the skew unreachable beside the kurtosis inside the declared mechanism set; the sign flips move the skew through its band while leaving the second and fourth moments and the squared-return autocorrelation broadly in place, so the v4 vector lands every row inside its band. The achievable set and its head are published in diagnostics.fit_grid.best (each member with its sign-mix), so the reading is visible in the artifact itself; the controller rules on acceptance before the certification proceeds."
   },
   {
    "limit": "the_ledger_rows_are_identities",
@@ -375,8 +379,8 @@
    "solver_iterations_max": 200
   },
   "spec_path": "specs/search_spec.yaml",
-  "spec_sha256": "03832ecfb8753b3d6959bb40cf3c0186eeb3a6512d07bbb62d0e5af602ba3cc0",
-  "spec_status": "FROZEN_v2"
+  "spec_sha256": "04ff2c16234e95b9d89962e4481315eaac5a585d5c2b74f93c386abb3b7d83d9",
+  "spec_status": "FROZEN_v3"
  },
  "rows": [
   {
@@ -412,7 +416,7 @@
   },
   {
    "fitted": {
-    "decimal": "1.566523829010294544976726",
+    "decimal": "1.223943669386609867019860",
     "decimal_is_exact": false,
     "decimal_significant_digits": 25,
     "kind": "decimal",
@@ -437,11 +441,11 @@
    },
    "tolerance_null_reason": null,
    "units": "dimensionless",
-   "within": false
+   "within": true
   },
   {
    "fitted": {
-    "decimal": "17.80066441568958835159060",
+    "decimal": "17.86312382186106851579766",
     "decimal_is_exact": false,
     "decimal_significant_digits": 25,
     "kind": "decimal",
@@ -470,7 +474,7 @@
   },
   {
    "fitted": {
-    "decimal": "0.05645515597694929818456612",
+    "decimal": "0.05698933567796469882657026",
     "decimal_is_exact": false,
     "decimal_significant_digits": 25,
     "kind": "decimal",
@@ -650,7 +654,7 @@
     "fraction": "0",
     "kind": "exact"
    },
-   "fitted_source": "the fitted construction's channels are centred per channel (each sums to exactly 0 over the fitted window): the zero conditional mean is exact, not approximate",
+   "fitted_source": "the fitted construction recentres every row in the declared 50-digit working precision, so the zero conditional mean holds to that precision; the largest realized |row sum| is published as diagnostics.zero_mean_residual_max (far below the published 25-digit rendering)",
    "measured": {
     "kind": "none",
     "reason": "not_a_panel_statistic_zero_conditional_mean_is_enforced_by_construction"

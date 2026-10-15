@@ -302,7 +302,7 @@ nulls:
 # ever read), fits the declared zero-edge construction's parameters, prints the ten rows
 # (measured / fitted / tolerance / within) and WRITES NOTHING. `--phase write` writes
 # reports/gate_c/c5_fit/fit_report.json|.md (atomic, byte-identical on a re-run); `--phase freeze`
-# additionally flips specs/search_spec.yaml to FROZEN_v2 (the enumerated leaf fills + the D141
+# additionally flips specs/search_spec.yaml to FROZEN_v4 (the enumerated leaf fills + the D141
 # header refresh, staged/validated/committed) and prints the before/after canonical hashes. The
 # default input paths point at the repository of record; `--repo-root` names it and every recorded
 # path is repo-relative (never absolute). Run it twice: every printed digest must not change.

@@ -4,11 +4,12 @@ Covers ``specs/c0b_design.md`` §3/§6: ``certification_manifest.py`` over C6's 
 collected refusals of ``c0b.measure``, the enumerated fill set (C0b-12) and the three stages on
 ``tmp_path`` copies with synthetic report/freeze inputs.
 
-Since the phase-2 freeze (D138's baselines) ``specs/search_spec.yaml`` is **FROZEN_v1**: the
-flip's own tests run on the **recorded pre-flip DRAFT** text (``c0b_support.draft_spec_text``,
-whose hashes are asserted against the committed manifest), and the real-input tests assert the
-frozen state: the pins reproduce a fresh draw, and replaying the flip on a copy of the recorded
-draft reproduces the committed spec byte for byte. **No test here writes the real
+Since the phase-2 freeze (D138's baselines) ``specs/search_spec.yaml`` has been frozen, and C5
+re-issued it after the phase-2 record (today ``FROZEN_v4``): the flip's own tests run on the
+**recorded pre-flip DRAFT** text (``c0b_support.draft_spec_text``, whose hashes are asserted
+against the committed manifest), and the real-input tests assert the frozen state: the pins
+reproduce a fresh draw, and replaying the flip on a copy of the recorded draft reproduces the
+committed spec byte for byte. **No test here writes the real
 ``specs/search_spec.yaml``, the real ``reports/gate_c/c0b`` artifacts or anything else outside
 ``tmp_path``** — the committed artifacts are read and compared, never rewritten.
 """
@@ -82,9 +83,10 @@ SEEDS_INSERTED = ENUMERATED_PATHS[7:11]
 def _draft_copy(tmp_path: Path) -> Path:
     """A copy of the **recorded pre-flip DRAFT** text (the flip's input, C0b-19's staleness key).
 
-    Since phase 2 the real ``specs/search_spec.yaml`` is FROZEN_v1, so the flip's own tests run on
-    the flip's input of record (``c0b_support.draft_spec_text``); its hashes are asserted against
-    ``reports/gate_c/c0b/manifest.json`` by ``test_the_recorded_draft_is_the_flips_input``.
+    The real ``specs/search_spec.yaml`` has been frozen (and re-issued) since phase 2, so the
+    flip's own tests run on the flip's input of record (``c0b_support.draft_spec_text``); its
+    hashes are asserted against ``reports/gate_c/c0b/manifest.json`` by
+    ``test_the_recorded_draft_is_the_flips_input``.
     """
     path = tmp_path / "spec_copy.yaml"
     path.write_text(draft_spec_text(), encoding="utf-8")
@@ -360,7 +362,8 @@ def test_the_flip_on_a_copy_lands_frozen_and_passes_c6s_readers(tmp_path: Path) 
     spec = c0b.validate_frozen_spec(plan)  # load_frozen + C6's identity round trip
     assert spec.sha256 == plan.after_sha256
     assert spec.value("metadata.status") == C0B_FROZEN_STATUS
-    # the copy is C0b's recorded status; the loader's campaign gate requires FROZEN_v2 (C5)
+    # the copy is C0b's recorded status; the loader's campaign gate requires the current
+    # frozen status (FROZEN_v4 since C5's sign-mix re-issue)
     with pytest.raises(SearchSpecNotFrozenError, match="superseded"):
         require_frozen(spec)
     # the C6 refusals C0b discharges are gone: the partition is locked, MERNE is frozen and the
@@ -576,8 +579,8 @@ def test_the_spec_cli_refuses_the_superseded_frozen_copy(tmp_path: Path) -> None
     """C5's re-issue: a C0b-flipped ``FROZEN_v1`` copy is superseded and refused for campaign use.
 
     C0b's flip still writes exactly the bytes it records (``C0B_FROZEN_STATUS``), and the loader's
-    frozen status - what ``--require-frozen`` enforces - is ``FROZEN_v2`` since C5 filled
-    ``generator.fitted_vector``. The plain (review) load still accepts the copy.
+    frozen status - what ``--require-frozen`` enforces - moved on with each C5 re-issue (today
+    ``FROZEN_v4``, the sign-mix completion). The plain (review) load still accepts the copy.
     """
     measurement = _complete_measurement(tmp_path)
     plan = c0b.plan_freeze(measurement, spec_path=measurement.spec_path)
@@ -710,7 +713,7 @@ def test_the_cli_freezes_a_copy_end_to_end(tmp_path: Path) -> None:
     assert code == c0b_cli.EXIT_OK
     frozen = load_search_spec(measurement.spec_path)
     assert frozen.value("metadata.status") == C0B_FROZEN_STATUS
-    # the loader's campaign gate moved to FROZEN_v2 at C5's re-issue: a C0b copy is superseded
+    # the loader's campaign gate moved on at each C5 re-issue: a C0b copy is superseded
     with pytest.raises(SearchSpecNotFrozenError, match="superseded"):
         require_frozen(frozen)
     assert (out_dir / "manifest.json").is_file()
@@ -804,8 +807,8 @@ def test_replaying_the_flip_on_the_recorded_draft_reproduces_the_frozen_spec(
     """The phase-2 record end to end: the recorded DRAFT + this code = the recorded FROZEN_v1
     spec, byte for byte, with the committed manifest's before/after hashes and the pinned draw.
 
-    The comparison is against :func:`frozen_v1_spec_text` - C5 re-issued the *live* spec as
-    ``FROZEN_v2`` (its flip consumed exactly this recorded text; the live file's v2 status is
+    The comparison is against :func:`frozen_v1_spec_text` - C5 re-issued the *live* spec after
+    this record (each flip consumed exactly its recorded text; the live file's own status is
     asserted beside it), so the C0b record is checked against its own committed bytes.
     ``plan_freeze`` writes nothing, so the copy of the draft is untouched by the replay.
     """
@@ -825,7 +828,7 @@ def test_replaying_the_flip_on_the_recorded_draft_reproduces_the_frozen_spec(
     assert plan.after_sha256 == committed["spec"]["sha256_after"]
     assert plan.filled_text == frozen_v1_spec_text(), "the flip is reproducible byte for byte"
     live = load_search_spec(REPO / "specs" / "search_spec.yaml")
-    assert live.value("metadata.status") == FROZEN_STATUS == "FROZEN_v3"
+    assert live.value("metadata.status") == FROZEN_STATUS == "FROZEN_v4"
     assert live.sha256 != plan.after_sha256  # C5's re-issue is a different spec
     assert spec_copy.read_text(encoding="utf-8") == draft, "plan_freeze writes nothing"
 
@@ -859,8 +862,8 @@ def test_the_committed_artifacts_are_reproducible_from_the_recorded_inputs(tmp_p
     for name in c0b.ARTIFACT_FILES:
         assert (out_dir / name).read_bytes() == (C0B_ARTIFACTS / name).read_bytes(), name
     # the frozen spec's own leaves are the committed manifest's numbers (never re-derived here);
-    # the *live* spec is C5's FROZEN_v2 re-issue, so the C0b numbers are checked against the
-    # recorded FROZEN_v1 text those numbers were frozen in
+    # the *live* spec is C5's re-issue, so the C0b numbers are checked against the recorded
+    # FROZEN_v1 text those numbers were frozen in
     spec = parse_search_spec(frozen_v1_spec_text())
     assert spec.value("partition.coverage_digest") == committed["partition_lock"]["coverage_digest"]
     assert (
@@ -881,7 +884,7 @@ def test_the_committed_artifacts_are_reproducible_from_the_recorded_inputs(tmp_p
     )
     assert spec.value("metadata.status") == C0B_FROZEN_STATUS
     live = load_search_spec(REPO / "specs" / "search_spec.yaml")
-    assert live.value("metadata.status") == FROZEN_STATUS == "FROZEN_v3"
+    assert live.value("metadata.status") == FROZEN_STATUS == "FROZEN_v4"
     # the C0b-measured leaves are unchanged by the re-issue (nothing else moved)
     for path in (
         "partition.coverage_digest",

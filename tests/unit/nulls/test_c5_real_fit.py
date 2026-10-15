@@ -23,6 +23,7 @@ from aiquant.nulls.real_fit import (
     MembershipLedger,
     _declared_shape,
     block_bootstrap_bands,
+    construction_series,
     crisis_analysis,
     fit_grid,
     fit_targets,
@@ -37,6 +38,7 @@ from aiquant.nulls.real_fit import (
     render_significant,
     shape_statistics,
     vector_sha256,
+    zero_mean_residual,
 )
 from aiquant.nulls.real_fit_report import (
     ARTIFACT_MD_NAME,
@@ -106,6 +108,9 @@ def _report() -> dict[str, object]:
         normalized_scales(measurement),
         fit_targets(shape, bands),
     )
+    residual = zero_mean_residual(
+        construction_series(vector, measurement.days, fitted_instrument_ids(measurement))
+    )
     return build_report(
         measurement=measurement,
         moments=moments,
@@ -114,6 +119,7 @@ def _report() -> dict[str, object]:
         measured_shape=shape,
         fitted_shape=shape_statistics(fitted_panel),
         grid=grid,
+        zero_mean_residual_max=residual,
         bands=bands,
         crisis=crisis_analysis(measurement),
         spec_path="specs/search_spec.yaml",
@@ -260,6 +266,7 @@ def test_the_fitted_column_is_a_pure_function_of_the_published_vector() -> None:
         scale_occupancy=Decimal(items["scale_occupancy"]),
         scale_run_days=int(items["scale_run_days"]),
         scale_phase=int(items["scale_phase"]),
+        scale_sign_mix=Decimal(items["scale_sign_mix"]),
         per_instrument_scale_milli=scales,
         per_instrument_scale_sha256=items["per_instrument_scale_sha256"],
         eligible_count_path_sha256=items["eligible_count_path_sha256"],

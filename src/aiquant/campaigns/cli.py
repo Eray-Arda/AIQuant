@@ -8,9 +8,10 @@ phases plus the power cells and writes the Gate C record into ``reports/gate_c/`
 
 Two modes:
 
-* the **frozen** mode (the default) requires ``FROZEN_v1``, the locked partition, the frozen seed
-  draw procedure and the measured MERNE, runs the spec's own counts and writes
-  ``reports/gate_c/``. It refuses while the spec is ``DRAFT_v1`` - which is correct today.
+* the **frozen** mode (the default) requires ``aiquant.search.spec.FROZEN_STATUS`` (``FROZEN_v4``
+  today), the locked partition, the frozen seed draw procedure and the measured MERNE, runs the
+  spec's own counts and writes ``reports/gate_c/``. It refuses while the spec is ``DRAFT_v1`` -
+  which is correct today.
 * the **fixture** mode (``--fixture-scale``, the D46 pattern) runs the *same* code on the fixture
   worlds with **declared** counts, writes into ``--out-dir`` (never ``reports/gate_c/``) and records
   the declared counts in the record and the manifest; the Gate C record is validated against the

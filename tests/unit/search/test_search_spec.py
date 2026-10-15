@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 
@@ -151,7 +152,7 @@ C0B_PINNED_PATHS: frozenset[str] = frozenset(
 )
 
 
-#: The leaves C5 filled when it re-issued the spec as ``FROZEN_v2`` ([G p.9]; PD45; D141): their
+#: The leaves C5 filled when it re-issued the spec ([G p.9]; PD45; D141): their
 #: sources cite the decisions that fill them, so the C0a "proposed default" label does not apply.
 C5_FILLED_PATHS: frozenset[str] = frozenset(
     {
@@ -303,11 +304,13 @@ def test_the_c0b_measured_blocks_carry_the_measured_values() -> None:
     # C5's fit filled the generator's vector (PD45): the declared block, digests pinned
     vector = spec.value("generator.fitted_vector")
     assert isinstance(vector, list)
-    assert len(vector) == 18
+    assert len(vector) == 19  # the 18 v3 items plus the sign-mix (design §21)
     items = dict(item.split("=", 1) for item in vector)
     assert items["zero_conditional_mean"] == "enforced_exactly"
     assert items["shape_period_days"] == "8"
     assert items["factor_channel_sign"] in ("positive", "negative")
+    assert Decimal(items["scale_sign_mix"]) >= 0
+    assert Decimal(items["scale_sign_mix"]) <= 1
     assert re.fullmatch(r"[0-9a-f]{64}", items["fit_report_sha256"])
     assert "C0B-MEASURED" not in str(spec.tree["generator"]["fitted_vector"]["note"])
     # D141 ruling (1): the stale header comment is refreshed (and the v3 refresh carries it
@@ -467,19 +470,21 @@ def test_minimal_document_is_valid() -> None:
     assert parse_search_spec(MINIMAL).value("metadata.a") == 1
 
 
-# ------------------------------------------------- the freeze discipline (DRAFT_v1 -> FROZEN_v1)
+# --------------------------------------------- the freeze discipline (DRAFT_v1 -> FROZEN_v1..v4)
 def test_the_real_spec_is_frozen_and_accepted_for_campaign_use(tmp_path: Path) -> None:
-    """C5's re-issue: the real spec is `FROZEN_v2` and the campaign entry accepts it.
+    """C5's re-issues: the real spec is `FROZEN_v4` and the campaign entry accepts it.
 
-    C0b's flip reached `FROZEN_v1`; C5 filled `generator.fitted_vector` and refreshed the header,
-    so the spec was re-issued as `FROZEN_v2` ([G p.9]) and `FROZEN_v1` is a *superseded* status the
-    loader refuses. `DRAFT_v1` remains the other refusable status a regression would produce.
+    C0b's flip reached `FROZEN_v1`; C5 filled `generator.fitted_vector` and refreshed the header
+    (`FROZEN_v2`), added the fitted volatility-scale process (`FROZEN_v3`) and the sign-mix that
+    closes the skew row (`FROZEN_v4`) — each a re-issue under [G p.9], so the earlier generations
+    are *superseded* statuses the loader refuses. `DRAFT_v1` remains the other refusable status a
+    regression would produce.
     """
     spec = load_search_spec(SPEC)
-    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v3"
-    assert SUPERSEDED_STATUSES == ("FROZEN_v1", "FROZEN_v2")
+    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v4"
+    assert SUPERSEDED_STATUSES == ("FROZEN_v1", "FROZEN_v2", "FROZEN_v3")
     assert DRAFT_STATUS == "DRAFT_v1"  # the loader still knows the pre-flip status
-    assert spec.value("metadata.spec_version") == "3"
+    assert spec.value("metadata.spec_version") == "4"
     assert spec.value("metadata.changes_need_new_version") is True
     assert "frozen_before_the_first_calibration_campaign" in spec.value("metadata.freeze_rule")
     assert require_frozen(spec).sha256 == spec.sha256
@@ -502,8 +507,9 @@ def test_the_real_spec_is_frozen_and_accepted_for_campaign_use(tmp_path: Path) -
 def draft_spec(tmp_path: Path, status: str | None) -> Path:
     """A COPY of the real spec with its status replaced (None renames the key away).
 
-    The real file is `FROZEN_v1` since C0b, so every unfrozen/unknown-status case is built from a
-    copy — the refusal boundary is asserted against copies, never by weakening the real file.
+    The real file is the frozen status of the day, so every unfrozen/unknown-status case is built
+    from a copy — the refusal boundary is asserted against copies, never by weakening the real
+    file.
     """
     text = SPEC.read_text(encoding="utf-8")
     if status is None:
@@ -518,7 +524,7 @@ def draft_spec(tmp_path: Path, status: str | None) -> Path:
 
 def test_a_status_flip_changes_the_hash(tmp_path: Path) -> None:
     path = draft_spec(tmp_path, '"FROZEN_v0"')
-    with pytest.raises(SearchSpecNotFrozenError, match="FROZEN_v3"):
+    with pytest.raises(SearchSpecNotFrozenError, match="FROZEN_v4"):
         load_frozen_search_spec(path)
     # flipping only the status changes the hash: the status is part of the canonical tree
     assert load_search_spec(path).sha256 != load_search_spec(SPEC).sha256
@@ -526,12 +532,12 @@ def test_a_status_flip_changes_the_hash(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "status",
-    ['"FROZEN_v1"', '"FROZEN_v2"', '"frozen_v3"', '"DRAFT_v2"', "3", "true"],
+    ['"FROZEN_v1"', '"FROZEN_v2"', '"FROZEN_v3"', '"frozen_v4"', '"DRAFT_v2"', "3", "true"],
 )
 def test_a_status_that_is_not_the_frozen_one_is_refused(tmp_path: Path, status: str) -> None:
     path = draft_spec(tmp_path, status)
     assert load_search_spec(path).sha256  # an unfrozen copy still loads
-    with pytest.raises(SearchSpecNotFrozenError, match=r"FROZEN_v3|superseded"):
+    with pytest.raises(SearchSpecNotFrozenError, match=r"FROZEN_v4|superseded"):
         load_frozen_search_spec(path)
 
 
@@ -553,8 +559,8 @@ def test_cli_prints_the_hash_and_status_for_the_frozen_spec(
     out = capsys.readouterr().out
     spec = load_search_spec(SPEC)
     assert f"sha256: {spec.sha256}" in out
-    assert "status: FROZEN_v3" in out
-    assert "campaign use: refused unless metadata.status is FROZEN_v3" in out
+    assert "status: FROZEN_v4" in out
+    assert "campaign use: refused unless metadata.status is FROZEN_v4" in out
 
 
 def test_cli_require_frozen_refuses_a_draft_copy(
@@ -565,13 +571,13 @@ def test_cli_require_frozen_refuses_a_draft_copy(
     assert main(["--spec", str(path), "--require-frozen"]) == EXIT_REFUSED
     err = capsys.readouterr().err
     assert err.startswith("REFUSED: ")
-    assert "FROZEN_v3" in err
+    assert "FROZEN_v4" in err
 
 
 def test_cli_require_frozen_allows_the_real_spec(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--spec", str(SPEC), "--require-frozen"]) == EXIT_OK
     out = capsys.readouterr().out
-    assert "campaign use: ALLOWED (FROZEN_v3)" in out
+    assert "campaign use: ALLOWED (FROZEN_v4)" in out
 
 
 def test_cli_refuses_a_missing_file(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:

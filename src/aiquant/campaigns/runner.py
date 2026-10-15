@@ -290,7 +290,8 @@ class CampaignSettings:
         """The campaign-path freeze gate (``SPEC_NOT_FROZEN`` when the spec is a draft).
 
         Raises:
-            CampaignError: the spec's status is not ``FROZEN_v1``.
+            CampaignError: the spec's status is not ``aiquant.search.spec.FROZEN_STATUS`` (whose
+                current value is ``FROZEN_v4``; every earlier frozen version is superseded).
         """
         try:
             require_frozen(self.spec)

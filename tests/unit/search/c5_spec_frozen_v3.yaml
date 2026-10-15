@@ -1,0 +1,856 @@
+# AI Quant Phase 0C search_spec v3 — FROZEN (C0b's measured freeze, re-issued by C5: the shape/clustering completion).
+#
+# Authority: `docs/plan_phase0c.md` (frozen 2026-10-11, D89-D94), subordinate to [G] =
+# docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf (v1.0, 4 Oct 2026, 39 pp.).
+# This spec is INDEPENDENT of specs/calibration_spec.yaml (equity) and specs/crypto_spec.yaml
+# (Phase 0B): own version numbering, own loader (aiquant.search.spec), own freeze discipline.
+#
+# Format (checked by aiquant.search.spec): every parameter is {value, source[, note]}. `value` is an
+# int, a bool, a string (non-integers are quoted decimal strings: YAML floats are rejected so that
+# values stay exact) or a list of those. `source` is a [G] page, a PD id, a D id or an E id. Items
+# that are NOT frozen are {unresolved: true, source, note} and carry no value. The SHA-256 of the
+# canonical JSON of this tree is stored in every run, together with the spec path and status.
+#
+# STATUS: FROZEN_v2 (C0b -> C5). The [G p.35] `search` and `certification` blocks are
+# transcribed verbatim; the PD30-PD52 defaults from plan section 5 are carried with their
+# label. The ONLY status on which a campaign may run is FROZEN_v2
+# (aiquant.search.spec.FROZEN_STATUS); FROZEN_v1 is superseded and refused. Nothing in this
+# file may change after a campaign result is viewed [G p.3, 25].
+#
+# THE v3 WRITTEN REASON ([G p.9]: a change receives a new version and an explanation). Two
+# items, and nothing else moves:
+#
+# (1) THE SHAPE/CLUSTERING COMPLETION of the fitted production construction (the controller's
+#     ruling of 2026-10-15: the certified null's tails and its volatility clustering are the
+#     last gate before the 0C certification, because the primary test is a dependence-aware
+#     block-resampling p-value and thin null tails make the bound optimistically small).
+#     `generator.fitted_vector` gains the fitted volatility-scale process (amplitude,
+#     occupancy, run length, shape phase); the scored shape rows move to the STANDARDIZED
+#     pooled convention with block-resampled bands and the raw pooled kurtosis (whose top day
+#     carries 93% of the fourth central sum) is published beside it with its crisis ladder.
+#     The mechanism, the target reading and the achievable-range proof are in
+#     specs/c5_fit_design.md §19; the grid evidence (and the skew/kurtosis trade-off) is in
+#     reports/gate_c/c5_fit/fit_report.json `diagnostics.fit_grid`.
+#
+# (2) v2's own record is unchanged: the C0b measured blocks, the partition lock, MERNE
+#     and the pinned certification seed manifest are the records they were, and the header
+#     refresh D141 ruling (1) introduced is carried forward in this text.
+#
+# Value provenance, classes only:
+#   * "[G p.N]"                        — a number or rule stated in the guide;
+#   * "PDn (...)"                      — a proposed default frozen by the controller 2026-10-11
+#                                        under the AFK mandate, user review pending (plan section 5);
+#   * "Dn" / "En"                      — a recorded project decision or open exception;
+#   * a C0a protocol default           — explicitly labelled "proposed default — frozen by
+#                                        controller, user review pending (C0a)" with the reason.
+
+metadata:
+  spec_version:
+    value: "3"
+    source: "[G p.9]; PD45; D141"
+    note: "v3 (C5's shape/clustering completion, design \u00a719): the fitted volatility-scale process and the standardized shape reading; v2 was the fitted-generator re-issue, v1 the C0b measured freeze."
+  status:
+    value: "FROZEN_v3"
+    source: "[G p.9]; PD45; [G p.3, 35]"
+    note: "FROZEN_v3 (C5): the written reason [G p.9] is (1) generator.fitted_vector filled from the C5 fit on the locked discovery region (PD45; reports/gate_c/c5_fit/fit_report.json, sha256 139a567c06eca26f6d9ef035bd472d6cdec229a6120237c15fe2879097e8afef) and (2) the header comment refreshed (D141 ruling (1)). The C0b measured blocks are unchanged; FROZEN_v1 is superseded and the only status a campaign may run on is FROZEN_v2."
+  freeze_rule:
+    value: "frozen_before_the_first_calibration_campaign_after_gate_b_with_merne_evidence_and_generator_parameters_filled"
+    source: "[G p.3, 16, 35]; docs/plan_phase0c.md section 9"
+    note: "Frozen before any result is viewed [G p.3, 25]; MERNE is measured in C0b from the PB5 report, the generator parameters are filled by C5."
+  changes_need_new_version:
+    value: true
+    source: "[G p.9]"
+    note: "Never a change to improve a result; the reason is written into the new version."
+  phase_scope:
+    value: "Phase 0C only: search-process certification to Gate C"
+    source: "[G p.2]"
+    note: "Not an alpha search: no real discovery performance is viewed in 0C [G p.32]."
+  guide_edition:
+    value: "AI Quant Phase 0A to Phase 1 Implementation Guide v1.0, 4 October 2026, 39 pp."
+    source: "[G p.37]"
+  c0a_draft_scope:
+    value: "c0b_complete_partition_locked_merne_measured_certification_manifest_pinned_c5_generator_vector_filled"
+    source: "[G p.21, 35]; PD45; docs/plan_phase0c.md C0"
+    note: "C0b's measured blocks are filled (partition lock, MERNE, the certification seed manifest) and C5's fit fills generator.fitted_vector; the fit report (reports/gate_c/c5_fit/fit_report.json, sha256 139a567c06eca26f6d9ef035bd472d6cdec229a6120237c15fe2879097e8afef) publishes every measured value, fitted value and per-moment tolerance."
+
+search:
+  # [G p.35] starter manifest, `search:` block — transcribed verbatim (diff-clean requirement).
+  hypotheses_max:
+    value: 20
+    source: "[G p.35]"
+    note: "[G p.28]: '20 hypothesis proposals, at most five declared variants each, plus a fixed neighborhood study'."
+  unique_evaluations_max:
+    value: 1000
+    source: "[G p.35]"
+    note: "Hard total ceiling of unique evaluations; the scheduler refuses further evaluations [G p.28]."
+  expression_depth_max:
+    value: 4
+    source: "[G p.35]"
+    note: "[G p.27]: 'expression depth to four'."
+  tunable_parameters_max:
+    value: 2
+    source: "[G p.35]"
+    note: "[G p.27]: 'at most two tunable economic parameters in the pilot'."
+  validation_feedback_to_proposer:
+    value: "forbidden"
+    source: "[G p.35]"
+    note: "[G p.21]: 'It receives no validation ranking or holdout metrics'; [G p.25]: 'Do not return its granular performance to the proposer'."
+  historical_holdout_uses:
+    value: 1
+    source: "[G p.35]"
+    note: "[G p.21]: one-time access receipt; the single real holdout use is Phase 1, never 0C (plan section 11)."
+
+certification:
+  # [G p.35] starter manifest, `certification:` block — transcribed verbatim.
+  fresh_null_campaigns_per_design:
+    value: 100
+    source: "[G p.35]"
+    note: "[G p.25]: 'Run 100 independent certification campaigns per principal null design at the pilot search budget.'"
+  campaign_error_upper_95_max:
+    value: "0.05"
+    source: "[G p.35]"
+    note: "[G p.25]: the one-sided 95% binomial upper bound on campaign false-promotion probability must be <= 5%."
+  final_bootstrap_repetitions:
+    value: 10000
+    source: "[G p.35]"
+    note: "[G p.20]: 1,000 repetitions for a diagnostic, 10,000 for a finalist test."
+  real_search_budget_must_match_null:
+    value: true
+    source: "[G p.35]"
+    note: "[G p.25]: 'Match candidate budgets, adaptive feedback and number of hypothesis families.' Phase 1 is capped at the certified realized budget (PD41)."
+  bound_method:
+    value: "exact_one_sided_95_clopper_pearson_upper_bound_on_the_campaign_false_promotion_probability_computed_not_counted"
+    source: "[G p.25]"
+    note: "'If a failure occurs, calculate the bound rather than treating the whole exercise as automatically passed or failed by intuition.'"
+  decided_per_design:
+    value: true
+    source: "PD38 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "Gate C is decided per principal null design; pooling is reported for information only and a pooled pass cannot rescue a failing design."
+
+partition:
+  # PD30. The [G p.21] illustrative partition, frozen as a controller default with user review
+  # pending; the lock is tied to measured coverage (C0b).
+  discovery_end:
+    value: "2023-12-31"
+    source: "PD30 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.21]"
+    note: "[G p.21]: 'discovery through 31 December 2023'."
+  validation_start:
+    value: "2024-01-01"
+    source: "PD30 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.21]"
+  validation_end:
+    value: "2025-03-31"
+    source: "PD30 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.21]"
+    note: "[G p.21]: validation 1 January 2024 through 31 March 2025."
+  holdout_start:
+    value: "2025-04-01"
+    source: "PD30 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.21]"
+  holdout_end:
+    value: "2026-09-30"
+    source: "PD30 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.21]"
+    note: "[G p.21]: holdout 1 April 2025 through 30 September 2026; 'These dates are an example, not a claim that all required data have been acquired.'"
+  holdout_reservation_planning_target:
+    value: "12-18 months or more, planning target only"
+    source: "PD30 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.21]"
+    note: "'a planning target, not a reason to shrink the holdout until a candidate passes' [G p.21]."
+  planning_target_fractions:
+    value: "55/20/25"
+    source: "[G p.21]"
+    note: "A planning target only [G p.21]."
+  no_fabricated_pre_listing_history:
+    value: true
+    source: "[G p.21]"
+    note: "'Begin discovery only when its audited universe exists; no symbol gets a fabricated pre-listing history' [G p.21]."
+  coverage_rule:
+    value: "market_data_cutoff_is_the_last_date_meeting_the_coverage_rules_first_discovery_date_is_the_first_date_meeting_them_re_lock_only_before_any_search_and_record_the_deviation"
+    source: "PD30 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.21]"
+  market_data_cutoff:
+    value: "2026-09-30"
+    source: "[G p.21]; PD30"
+    note: "Measured in C0b: the last day of the latest month covered by all three required feeds; the unclosed trailing month's daily slice never extends it (a month is covered only when its archived month is). Evidence: reports/gate_c/c0b/partition_lock.json (C0b)."
+  first_discovery_date:
+    value: "2020-01-01"
+    source: "[G p.21]; PD30"
+    note: "Measured in C0b from PB1's source-by-instrument matrix (schema pb1_source_by_instrument_v1, sha256 a961e63bc76ef4b4cc13ab8eaeb3cdcb54453c103244f9b8edab331ae1230165): the first day of the earliest month covered by all three required feeds (um_klines, um_mark_price_klines, um_funding_rate) with at least one jointly covered instrument; the panel carries 81 such months, discovery supports 8 six-month blocks. Evidence: reports/gate_c/c0b/partition_lock.json (C0b)."
+  coverage_digest:
+    value: "a961e63bc76ef4b4cc13ab8eaeb3cdcb54453c103244f9b8edab331ae1230165"
+    source: "[G p.13, 21]; PD30"
+    note: "The SHA-256 of the committed PB1 source-by-instrument matrix file (whole-file digest, verifiable byte-for-byte; the file path is recorded in the evidence artifact, never here, so the spec hash does not depend on where the repository is checked out); the partition-evidence projection digest over the measured per-month coverage facts (the 'restricted to the partition evidence' evidence) is f0fdd88519801f3b051c73f22c7c13477461145a2c54fe6201c4fb4ae66e1d45. Evidence: reports/gate_c/c0b/partition_lock.json (C0b)."
+
+purge_embargo:
+  # PD31.
+  purge_rule:
+    value: "the_trial_label_holding_horizon_plus_every_feature_dependency_the_compiled_graph_reports_into_a_test_interval"
+    source: "PD31 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.21]"
+    note: "[G p.21]: 'Remove training labels overlapping evaluation intervals'; 'Audit feature dependencies, not only labels.'"
+  pilot_label_horizon_days:
+    value: 1
+    source: "PD31 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "The daily-bar pilot's label/holding horizon: one trading day."
+  embargo_rule:
+    value: "max_1_day_or_ceil_1_percent_of_test_block_days_at_both_edges_of_every_test_block"
+    source: "PD31 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.21]"
+    note: "[G p.21]: 'The original's fixed 1% embargo is a starting heuristic, not a universal leakage proof.'"
+  embargo_fraction:
+    value: "0.01"
+    source: "[G p.21]"
+  embargo_floor_days:
+    value: 1
+    source: "PD31 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "Keeps a short block from having zero embargo."
+  warmup_is_legitimate:
+    value: true
+    source: "[G p.21]"
+    note: "'If a feature uses trailing history from before the test begins, that warm-up is normally legitimate; it does not permit fitting transformations on the test sample' [G p.21]."
+
+walk_forward:
+  # PD32 ([G p.22]).
+  expanding_training_windows:
+    value: true
+    source: "[G p.22]"
+  min_non_overlapping_test_blocks:
+    value: 4
+    source: "[G p.22]"
+    note: "'within discovery, use expanding training windows with at least four non-overlapping six-month test blocks when history permits' [G p.22]."
+  test_block_months:
+    value: 6
+    source: "[G p.22]"
+  fit_only_on_training_window:
+    value: true
+    source: "[G p.22]"
+    note: "'Fit scalers, risk estimates and any learned parameters only on each training window' [G p.22]."
+  too_few_blocks_action:
+    value: "reduce_the_claim_never_manufacture_overlapping_folds"
+    source: "PD32 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.22]"
+    note: "[G p.22]: 'reduce the claim rather than manufacturing ten highly overlapping folds'."
+  discovery_region_must_support_min_blocks:
+    value: true
+    source: "PD32 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+
+primary_test:
+  # PD33 ([G p.23]).
+  alpha_one_sided:
+    value: "0.05"
+    source: "PD33 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.23, 25]"
+    note: "[G p.23] requires one declared primary test and an α; the guide leaves α unnamed; the C2 gate's own 95%/5% convention [G p.25] supplies 0.05 one-sided."
+  baseline:
+    value: "0b_equal_weight_venue_benchmark_with_lagged_membership"
+    source: "PD33 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.23]"
+    note: "[G p.23]: 'define daily net excess performance relative to a prespecified baseline'; the 0B PD18 lagged venue benchmark is the frozen baseline."
+  comparison:
+    value: "daily_net_excess"
+    source: "[G p.23]; PD33 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  p_value_method:
+    value: "dependence_aware_null_centered_block_resampling"
+    source: "[G p.23]"
+    note: "'Estimate one-sided p-values with dependence-aware, null-centered block resampling' [G p.23]."
+  multiple_testing:
+    value: "holm_within_the_frozen_family"
+    source: "[G p.23]"
+  family_definition_0c:
+    value: "the_campaigns_unique_evaluated_candidates_that_reach_the_primary_test_under_the_frozen_procedure_family_size_m_recorded_before_correction"
+    source: "proposed default — frozen by the controller (user AFK mandate 2026-10-11), user review pending (C0a; docs/search_protocol.md (d); specs/c0_design.md ambiguity 8); [G p.23]"
+    note: "The family must be preregistered: defining it as the post-hoc frozen_for_validation set would make the Holm correction circular. The plan's 'usually empty under null' describes the normally-empty outcome, not the family composition."
+  cost_sensitivity_scenarios:
+    value: ["2x", "3x"]
+    source: "PD33 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.16, 23]"
+  no_switching_among_tests_or_scenarios:
+    value: true
+    source: "[G p.23]"
+    note: "'Choose the rule before search, and report all gate outcomes instead of switching among tests until one passes' [G p.23]."
+  t2_reported_as_context_only:
+    value: true
+    source: "[G p.23]"
+    note: "The original's t > 2 convention is context, not the primary rule."
+
+pbo:
+  # PD34 ([G p.22]).
+  blocks:
+    value: 8
+    source: "[G p.22]"
+    note: "'Start with eight blocks (70 half-splits); expand to sixteen (12,870) if economically adequate block lengths remain' [G p.22]."
+  half_splits:
+    value: 70
+    source: "[G p.22]"
+  expand_blocks:
+    value: 16
+    source: "[G p.22]"
+  expand_half_splits:
+    value: 12870
+    source: "[G p.22]"
+  expand_only_if_min_block_days:
+    value: 90
+    source: "PD34 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "The guide fixes both sizes and the 'economically adequate block lengths' caveat but no threshold; 90 calendar days keeps a block at least a quarter long."
+  rank_by:
+    value: "frozen_selection_metric"
+    source: "[G p.22]"
+  tie_rule:
+    value: "equal_metric_lexicographically_smaller_canonical_trial_id_wins_in_both_halves_ties_counted_at_the_median"
+    source: "PD34 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.22]"
+    note: "[G p.22]: 'resolve ties deterministically, and count ties at the median conservatively'."
+  unavailable_never_zero:
+    value: true
+    source: "[G p.22]"
+    note: "'If the matrix is incomplete or sample overlap is inadequate, report PBO as unavailable, not zero' [G p.22]."
+  availability_fraction_published:
+    value: true
+    source: "PD34 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  warning_gate:
+    value: "0.20"
+    source: "[G p.22]"
+    note: "'Keep the original PBO < 0.20 as a proposed warning gate, not a universal theorem' — a diagnostic warning, not an acceptance threshold."
+  discovery_region_only:
+    value: true
+    source: "PD34 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.22]"
+
+cpcv:
+  # PD35 ([G p.22]).
+  groups:
+    value: 6
+    source: "[G p.22]"
+    note: "'With six groups and two test groups, there are 15 splits and five combinatorial paths' [G p.22]; PD35 keeps 6 groups where ten would leave groups too short."
+  test_groups:
+    value: 2
+    source: "[G p.22]"
+  splits:
+    value: 15
+    source: "[G p.22]"
+  paths:
+    value: 5
+    source: "[G p.22]"
+  min_group_months:
+    value: 6
+    source: "PD35 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  dispersion:
+    value: "interquartile_range_of_the_path_metrics_across_the_five_paths"
+    source: "PD35 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.22]"
+  stored_per_split:
+    value: ["group_membership", "removed_rows", "embargo_lengths", "training_transformations"]
+    source: "[G p.22]"
+  never_optimize_split_arrangement:
+    value: true
+    source: "[G p.22]"
+  discovery_region_only:
+    value: true
+    source: "PD35 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+
+dsr:
+  # PD36 ([G p.23]).
+  headline_n:
+    value: "unique_evaluated_specifications_of_the_search_under_analysis"
+    source: "PD36 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "The guide requires the counts and a clustering estimate but does not name the headline N (plan ambiguity 2)."
+  clustering_thresholds:
+    value: ["0.99", "0.95", "0.90", "0.80"]
+    source: "PD36 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  smallest_cluster_never_selected:
+    value: true
+    source: "[G p.23]"
+    note: "'Do not select the smallest cluster count because it makes DSR exceed 0.95' [G p.23]."
+  family_count_as_lower_end:
+    value: true
+    source: "PD36 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  diagnostic_gate:
+    value: "dsr_above_0.95_reported_as_a_diagnostic_never_a_posterior_probability"
+    source: "[G p.23]"
+  discovery_region_only:
+    value: true
+    source: "PD51 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+
+bootstrap:
+  # PD37 ([G p.20, 35]).
+  block_lengths_days:
+    value: [7, 14, 30]
+    source: "[G p.20]"
+    note: "'a proposed sensitivity set is 7, 14 and 30 days for daily crypto strategies. Longer-lived signals may need longer blocks.'"
+  longer_block_rule:
+    value: "nearest_length_above_the_candidates_holding_horizon_when_it_exceeds_30_days"
+    source: "PD37 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.20]"
+  diagnostic_repetitions:
+    value: 1000
+    source: "[G p.20]"
+  finalist_repetitions:
+    value: 10000
+    source: "[G p.20, 35]"
+  hypothesis_test_operation:
+    value: "center_the_differential_return_process_before_resampling"
+    source: "[G p.20]"
+    note: "'For hypothesis testing, impose the null by centering the relevant differential-return process before resampling' [G p.20]."
+  confidence_interval_operation:
+    value: "resample_the_observed_process_percentile_method"
+    source: "[G p.20]; PD37 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "'Those are different operations' [G p.20]; the interval method is not specified in [G] (PD37)."
+  seed_logged:
+    value: true
+    source: "[G p.20]"
+  mc_standard_error_printed:
+    value: true
+    source: "[G p.20]"
+    note: "'At p = 0.01 and 10,000 independent bootstrap draws, Monte Carlo standard error is about 0.001' [G p.20]; the MC SE is printed with every reported p-value."
+  resampled_paths_are_not_new_years:
+    value: true
+    source: "[G p.20]"
+    note: "'Never treat many resampled paths as many new years of economic history' [G p.20]."
+  synchronized_calendar_blocks:
+    value: true
+    source: "[G p.20]"
+
+nulls:
+  # PD38 ([G p.24, 25]).
+  principal_designs:
+    value: ["zero_edge", "broken_link", "cross_sectional", "funding"]
+    source: "PD38 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "The four complete-null worlds of [G p.24]; only complete-null worlds estimate the no-edge campaign error."
+  campaigns_per_design:
+    value: 100
+    source: "[G p.25, 35]"
+  structural_suites:
+    value: ["accounting", "leakage"]
+    source: "PD38 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "Pass/fail structural suites; no error estimate. [G p.25]: 'accounting fixtures to pass' and 'all structural traps to fail safely' are Gate C requirements."
+  planted_edge_role:
+    value: "power_curve"
+    source: "PD38 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.24, 25]"
+  friction_world_role:
+    value: "scenario_only_never_in_the_campaign_error_estimate"
+    source: "PD38 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.24]"
+    note: "[G p.24]: 'A dataset with deterministic positive carry contains an exploitable structure and is not a clean no-edge test. Keep a separate economic-friction stress world for that case.'"
+  pooled_bound_role:
+    value: "reported_for_information_only_a_pooled_pass_cannot_rescue_a_failing_design"
+    source: "PD38 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  null_is_generated_not_shuffled:
+    value: true
+    source: "[G p.24]"
+    note: "'Independently shuffling every cell destroys cross-sectional dependence and gives unrealistically easy statistical tests' [G p.24]."
+  shared_market_shocks_preserved:
+    value: true
+    source: "[G p.24]"
+  martingale_from_mean_adjusted_log_innovations:
+    value: true
+    source: "[G p.24]"
+    note: "'otherwise lognormal convexity can create an unintended expected simple return' [G p.24]."
+  synthetic_holdouts_only_never_the_real_holdout:
+    value: true
+    source: "[G p.24]"
+    note: "'Use synthetic holdouts here; never consume the real sealed market holdout to debug the tests' [G p.24]."
+  cross_sectional_permutation_preserves_eligibility:
+    value: true
+    source: "[G p.24]"
+
+seeds:
+  # PD39 ([G p.25]).
+  calibration_campaigns_per_design:
+    value: 20
+    source: "PD39 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "Calibration campaigns are never counted in the bound and their seeds are never reused."
+  certification_campaigns_per_design:
+    value: 100
+    source: "[G p.35]"
+  calibration_seeds_never_counted:
+    value: true
+    source: "PD39 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  certification_seeds_drawn_after_procedure_freeze:
+    value: true
+    source: "PD39 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "[G p.25]: 'Separate calibration seeds from certification seeds … Then evaluate untouched certification seeds.'"
+  seed_reuse_across_blocks_invalidates:
+    value: true
+    source: "PD39 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  per_campaign_record_seed:
+    value: true
+    source: "[G p.25]"
+    note: "'Record model randomness, data-generator parameters and prompts as part of each campaign' [G p.25]; in 0C the prompt field is null with reason no_llm_in_0c."
+  # C0B-FROZEN: the frozen certification manifest's identity is reserved for C0b at FROZEN_v1
+  # (reading C6-R13; plan C6; PD39): `certification_manifest_id`, `certification_manifest_frozen_at`
+  # and `certification_manifest_sha256` (the canonical digest of the drawn SeedManifest). C6's
+  # manifest reader refuses their absence with MANIFEST_NOT_FROZEN and a drawn manifest that
+  # differs from them with SEED_MANIFEST_MISMATCH; until C0b fills them, the real campaign path
+  # refuses (as it already does for the DRAFT status and the C6-A3 draw procedure).
+
+  certification_draw_procedure:
+    value: "disjoint_arithmetic_progressions_separated_by_100000 (C6-A3): for each design in the spec's nulls.principal_designs order (index i from 0), the calibration block is the 20 seeds first_seed + i*1000 + k and the certification block the 100 seeds first_seed + 100000 + i*1000 + k (k = 0..count-1, step 1), first_seed = 100000, step 1; the manifest is drawn once after the procedure freeze and its identity is pinned by seeds.certification_manifest_{id,frozen_at,sha256} (PD39)"
+    source: "C6-A3; PD39; docs/plan_phase0c.md C0"
+    note: "Frozen at C0b (the C6-A3 leaf): aiquant.campaigns.seeds.draw_manifest reads it and refuses with DRAW_PROCEDURE_MISSING when absent; the drawn manifest's identity is pinned by the three leaves below (C6-R13)."
+
+  certification_manifest_id:
+    value: "SEED-0C-CERT-0001"
+    source: "C6-R13; PD39"
+    note: "The drawn certification seed manifest's declared id (C0b): Evidence: reports/gate_c/c0b/manifest.json (C0b)."
+
+  certification_manifest_frozen_at:
+    value: "2026-10-15T12:20:00Z"
+    source: "C6-R13; PD39"
+    note: "The manifest's declared freeze instant (drawn after the procedure freeze; PD39); the manifest digest below is over this instant, so a re-draw with another instant is a different manifest and refuses (SEED_MANIFEST_MISMATCH)."
+
+  certification_manifest_sha256:
+    value: "8027ad779d548eb89e046171ae9d4e1290babec2b675064c9b1fd92161747b4d"
+    source: "C6-R13; PD39"
+    note: "The canonical SHA-256 of the drawn SeedManifest (canonical JSON: sorted keys, separators (',', ':'), ensure_ascii false); C6's require_manifest_identity refuses a redrawn manifest that differs in the id, the instant or this digest. Evidence: reports/gate_c/c0b/manifest.json (C0b)."
+
+proposer:
+  # PD40 ([G p.28]).
+  interface:
+    value: "request_discovery_only_summaries_and_the_recorded_feedback_payload_response_proposals_carrying_the_hypothesis_card"
+    source: "[G p.28]"
+    note: "The scripted 0C proposer sits behind the same interface as Phase 1's LLM proposer (plan C0)."
+  variants_per_hypothesis_max:
+    value: 5
+    source: "[G p.28]"
+  hard_ceiling_unique_evaluations:
+    value: 1000
+    source: "[G p.28, 35]"
+  scheduler_refuses_beyond_ceiling:
+    value: true
+    source: "[G p.28]"
+    note: "'The scheduler refuses further evaluations when the budget is exhausted' [G p.28]."
+  feedback_frequency_and_content:
+    value: "fixed_and_recorded_per_campaign_part_of_the_search"
+    source: "[G p.28]; PD40 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "'Feedback frequency and content are part of the search algorithm. They must match the null campaigns' [G p.28]; PD40 adds that the frequency is fixed and recorded per campaign, and that validation feedback to the proposer is forbidden ([G p.35])."
+  hypothesis_card_fields:
+    value: ["what_is_predicted", "over_what_horizon", "why_the_effect_might_exist", "why_it_survives_costs", "which_population", "what_would_refute_it", "which_known_factor_could_explain_it"]
+    source: "[G p.28]"
+  hypothesis_card_nullable_with_reason_in_0c:
+    value: true
+    source: "docs/plan_phase0c.md C0; [G p.28]"
+    note: "The Phase-1 LLM fields are nullable-with-reason in 0C so Phase 1 fills them without a schema change; missing is never zero."
+  prompt_hash_0c:
+    value: "null_with_reason_no_llm_in_0c"
+    source: "docs/plan_phase0c.md C0 (ambiguity 9); [G p.25]"
+  stopping_rules:
+    value: ["stop_at_the_fixed_budget_or_on_an_infrastructure_or_data_defect", "stop_a_family_when_all_its_fixed_variants_fail_the_cost_or_feasibility_screen", "reopening_a_family_is_a_new_campaign_carrying_its_selection_history"]
+    source: "[G p.28]"
+  critic_checks:
+    value: ["mechanism_coherence", "already_represented", "dependent_on_unavailable_inputs", "falsifiability"]
+    source: "[G p.28]; docs/plan_phase0c.md C0"
+    note: "[G p.28]: 'The critic checks whether the mechanism is coherent, already represented or dependent on unavailable information'; falsifiability comes from 'writes a falsifiable hypothesis'."
+  scripted_critic_behind_same_interface:
+    value: true
+    source: "docs/plan_phase0c.md C0; [G p.28]"
+
+budget:
+  # PD41 ([G p.25]).
+  certified_budget_rule:
+    value: "pilot_budget_with_the_realized_per_campaign_unique_evaluation_count_hypothesis_family_count_and_neighborhood_size_recorded_from_certification"
+    source: "PD41 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  campaign_count_never_reduced:
+    value: true
+    source: "PD41 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.25]"
+    note: "The 100 certification campaigns per design are a [G p.25] number and are never reduced."
+  on_schedule_pressure_reduce_only:
+    value: "unique_evaluations_max_uniformly_published_with_the_reason"
+    source: "PD41 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  phase1_capped_at_realized_budget:
+    value: true
+    source: "[G p.25]; PD41 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "'If full certification is expensive, keep Phase 1 at the smaller budget' [G p.25]; never certify small and search large."
+  publish_runtime_and_cost_beside_estimates:
+    value: true
+    source: "[G p.25, 32]"
+
+costs:
+  # PD42 ([G p.16, 23]).
+  decision_scenario:
+    value: "1x"
+    source: "PD42 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  all_scenarios_reported:
+    value: ["1x", "2x", "3x"]
+    source: "[G p.16]; PD42 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "[G p.16] requires all three scenarios 'without selecting the most flattering window'."
+  sensitivity_scenarios:
+    value: ["2x", "3x"]
+    source: "PD42 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  no_scenario_switching:
+    value: true
+    source: "PD42 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  declared_cost_scenario_label:
+    value: "declared conservative cost scenario"
+    source: "PD10 (0B, frozen by the controller 2026-10-11, user review pending; docs/plan_phase0b.md section 5); [G p.18]"
+    note: "The 0B declared scenario (taker 10 bp per side at 1x/2x/3x, no maker rebate, funding separate) is carried unchanged; an archived fee schedule, if obtained, supersedes it by a new spec version."
+
+dsl_limits:
+  # PD43 ([G p.27, 35]).
+  window_grid_days:
+    value: [1, 2, 3, 5, 7, 10, 14, 21, 30, 60, 90, 180, 365]
+    source: "PD43 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "Completed days; contains every window the 0B baselines froze, in day form (168 hours = 7 days; 30 days; 90 days)."
+  window_units:
+    value: "completed_days"
+    source: "PD43 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.27]"
+  compiler_rejects_beyond_limits:
+    value: true
+    source: "[G p.27]"
+
+missing_score:
+  # PD44 ([G p.27]).
+  missing_or_invalid_score_action:
+    value: "exclude_the_instrument_from_that_decisions_cross_section_with_a_reason_code_never_universe_exclusion"
+    source: "PD44 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.27]"
+    note: "[G p.27]: 'Missing signals exclude the affected instrument under a fixed rule'; mirrors 0B PD22/PD3."
+  division_by_zero:
+    value: "invalid_output_never_infinity_promoted_into_an_extreme_rank"
+    source: "[G p.27]"
+  missing_never_ranked:
+    value: true
+    source: "[G p.27]"
+  reason_codes_apply:
+    value: true
+    source: "[G p.7]"
+
+generator:
+  # PD45 ([G p.24]).
+  parameters:
+    value: "fitted_not_invented_from_the_locked_discovery_region_panel"
+    source: "PD45 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  fitted_moments:
+    value: ["daily_return_sd", "skew", "kurtosis", "ar1_of_squared_returns", "average_pairwise_correlation", "cross_sectional_dispersion", "eligible_count_path", "entry_exit_rate", "liquidity_dispersion"]
+    source: "PD45 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  fitted_vector:
+    value: ["instrument_count_fitted=164", "window_days_fitted=1371", "return_variance_milli2=4620.303302937103347690373", "return_scale_milli=65.86922659591956092857760", "factor_load_scale=0.3392955886856744766019336", "idio_load_scale=1.000000000000000000000000", "factor_channel_sign=positive", "shape_period_days=8", "scale_amplitude=6.000000000000000000000000", "scale_occupancy=0.02000000000000000000000000", "scale_run_days=3", "scale_phase=7", "per_instrument_scale_sha256=6548d710856d24938ebdcdc5a50243725e96f7d6760a4fc073a10e6394db1f83", "eligible_count_path_sha256=8dd4250e957c17c2051a4ab6ae68d0d0ae29b56abb88ad8e9918332d37ef8be7", "liquidity_dispersion_sha256=555b86598b222a9f21c47a5b9dbe9cf1c36fbed35bc0e1b9c313ad984c38683b", "entry_exit_rate=1517/1370", "zero_conditional_mean=enforced_exactly", "fit_report_sha256=139a567c06eca26f6d9ef035bd472d6cdec229a6120237c15fe2879097e8afef"]
+    source: "PD45 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.24]"
+    note: "Fitted by C5 on the locked discovery-region panel (the PB2 gate's ledger and the PB5 klines release); every measured value, fitted value and per-moment tolerance is published in reports/gate_c/c5_fit/fit_report.json (sha256 139a567c06eca26f6d9ef035bd472d6cdec229a6120237c15fe2879097e8afef). The construction is the declared W-ZE shape (specs/c5_design.md \u00a74/\u00a75.2); a row whose realized value does not reach the measured one inside the estimator band is published within=false and escalated (design E5: the production generator's shape fitting; [G p.24] fat tails and clustered volatility)."
+  eligibility_routed_through_pb2_gate:
+    value: true
+    source: "PD45 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  zero_conditional_mean_enforced:
+    value: true
+    source: "PD45 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.24]"
+  per_campaign_seed_recorded:
+    value: true
+    source: "PD45 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.25]"
+
+merne:
+  # PD46 ([G p.25]).
+  rule:
+    value: "2x_the_measured_daily_cost_drag_of_the_frozen_0b_cross_sectional_momentum_baseline_on_the_locked_discovery_region_at_1x_costs"
+    source: "PD46 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  measured_daily_cost_drag:
+    value: "28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000"
+    source: "PD46 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "Measured in C0b from the frozen PB5 baseline report (sha256 2b12b896d61fe794e63d4d5d4df87a1e0db3e5af7d045ab123ea2ba9d64c9df5) and its freeze manifest (sha256 47742c946830825be51a577f1b7edf02e7194ce1db54a03e6ad407feb406cee7); the paths are recorded in reports/gate_c/c0b/merne.json, never here, so the spec hash does not depend on where the repository is checked out. The mean over the locked discovery-region days (2020-03-31..2023-12-31, 1371 days covered) of no_cost_daily_net_returns minus daily_net_account_returns of the frozen xsmom baseline at 1x costs (exact fraction; PD46). Precision: 516 of the 5485 contributing items are exact readings and 4969 are the writer's 15-significant-digit renderings (decimal_is_exact=false), used as published; Evidence: reports/gate_c/c0b/merne.json (C0b)."
+  merne_value:
+    value: "28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000"
+    source: "PD46 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "MERNE = 2 x the measured daily cost drag (PD46), frozen before any null or power run; the power grid {0, 0.5, 1, 2, 4} x MERNE over the 1- and 5-day horizons (merne.power_grid_multipliers / merne.power_horizons_days). Evidence: reports/gate_c/c0b/merne.json (C0b)."
+  power_grid_multipliers:
+    value: ["0", "0.5", "1", "2", "4"]
+    source: "PD46 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "Multiples of MERNE; [G p.25] requires zero, weak and stronger effects."
+  power_horizons_days:
+    value: [1, 5]
+    source: "PD46 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.25]"
+    note: "[G p.25] requires more than one holding horizon."
+
+registry:
+  # PD47 ([G p.26]).
+  schema_version_from:
+    value: 2
+    source: "PD47 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  schema_version_to:
+    value: 3
+    source: "PD47 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  migration_type:
+    value: "additive_logged_no_existing_row_touched"
+    source: "PD47 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  drift_action:
+    value: "unexpected_object_refuses_with_RegistryIntegrityError"
+    source: "PD47 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  append_only_transitions:
+    value: true
+    source: "[G p.26]"
+  dedup_every_attempt_logged:
+    value: true
+    source: "[G p.26]"
+    note: "'Exact duplicates can reuse a cached evaluation, but every attempt remains in the log' [G p.26]."
+  keep_all_evaluated_returns_not_only_winners:
+    value: true
+    source: "[G p.26]"
+  counts_reported_separately:
+    value: ["attempts", "unique_evaluated_specifications", "statistically_analyzable_trials", "campaigns"]
+    source: "[G p.26]"
+  reproducibility_receipt_per_campaign:
+    value: true
+    source: "[G p.26]"
+
+promotion:
+  # PD49 ([G pp.25-26]).
+  promotion_event:
+    value: "I_b = 1[R_b > 0] where R_b is the number of candidates whose frozen decision function outcome is frozen_for_validation"
+    source: "PD49 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "[G p.25]: 'For null campaign b, let R_b be the number of promoted candidates. Record I_b = 1 if R_b > 0, otherwise zero.'"
+  promotion_state:
+    value: "frozen_for_validation"
+    source: "[G p.26]"
+  final_decision_phase1_only:
+    value: true
+    source: "PD49 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "final_decision is Phase-1-only and is never counted in 0C."
+  calibration_acceptance:
+    value: "zero_promotions_across_the_20_calibration_campaigns_per_design_and_the_power_target_at_1x_merne_before_FROZEN_v1"
+    source: "PD49 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  candidate_level_pass_rates_separate:
+    value: true
+    source: "[G p.25]"
+  fdr_definition:
+    value: "V_over_max_R_1_in_mixed_worlds_with_known_truth"
+    source: "[G p.25]"
+  power_measured_separately:
+    value: true
+    source: "[G p.25]"
+  shortlist_cap_families:
+    value: 3
+    source: "[G p.28]"
+    note: "'Limit that shortlist to three strategy families or one predetermined ensemble to preserve review capacity' [G p.28]."
+  shortlist_alternative:
+    value: "one_predetermined_ensemble"
+    source: "[G p.28]"
+  shortlist_cap_selection_rule:
+    value: "rank_qualifying_families_by_the_frozen_selection_metric_lexicographic_canonical_trial_id_tie_break_held_families_recorded_with_reason_shortlist_cap_held"
+    source: "proposed default — frozen by the controller (user AFK mandate 2026-10-11), user review pending (C0a; extends PD34's deterministic tie-break); [G p.22, 28]"
+    note: "Only the cap is [G p.28]; the guide leaves the ordering open and this deterministic rule is the C0a protocol default (specs/c0_design.md ambiguity 2)."
+
+power:
+  # PD50 ([G p.25]).
+  runs_per_cell:
+    value: 100
+    source: "PD50 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  ci_method:
+    value: "clopper_pearson"
+    source: "PD50 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  pass_point_recovery_min:
+    value: "0.80"
+    source: "[G p.25]"
+    note: "'Suggested target: at least 80% recovery at the preregistered relevant effect, with a confidence interval' [G p.25]."
+  pass_ci_lower_bound_min:
+    value: "0.65"
+    source: "PD50 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "The guide does not name the floor; 100 runs give a ±~8 pp band and the floor keeps the gate falsifiable (PD50)."
+  weaker_cells_informational:
+    value: true
+    source: "PD50 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "[G p.25]: 'Do not require every realization of a weak planted signal to pass.'"
+  report_ic_turnover_cost:
+    value: true
+    source: "[G p.25]"
+  sample_size_supporting_recovery_documented:
+    value: true
+    source: "[G p.25]"
+  planted_campaigns_included_in_runtime_estimate:
+    value: true
+    source: "PD50 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+
+region_scoping:
+  # PD51 ([G pp.7, 21, 26]).
+  sealed_region:
+    value: "holdout_period_rows_of_every_real_store_raw_archives_normalized_tables_derived_daily_bars_feature_caches_report_outputs_plus_the_sealed_results_store_outside_the_repository_working_tree"
+    source: "PD51 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.7, 21]"
+  region_named_reads_fail_closed:
+    value: true
+    source: "PD51 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  family_statistics_discovery_only:
+    value: true
+    source: "PD51 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.21]"
+  proposer_context_redaction_typed:
+    value: true
+    source: "PD51 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.26]"
+  static_test_sealed_root:
+    value: true
+    source: "PD51 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  access_control_negative_paths:
+    value: ["search_queries", "report_generators", "caches"]
+    source: "[G p.21]"
+    note: "'Access-control tests should verify that search queries, report generators and caches cannot fetch sealed returns' [G p.21]."
+  role_visibility:
+    value: "proposer_discovery_summaries_and_holdout_status_only_never_holdout_performance"
+    source: "[G p.26]"
+  one_time_receipt_before_read:
+    value: true
+    source: "[G p.21, 26]"
+    note: "'Store a one-time access receipt when results are exposed' [G p.21]; historical_holdout_uses is 1 [G p.35]."
+  threat_list:
+    value: ["hidden_screenshots", "notebooks", "cached_plots", "ad_hoc_queries"]
+    source: "[G p.26]"
+    note: "'Hidden screenshots, notebooks and cached plots can leak as readily as a database query' [G p.26]."
+  real_holdout_uses_in_0c:
+    value: 0
+    source: "docs/plan_phase0c.md section 11; [G p.24]"
+    note: "0C implements the seal, the receipt and the access-control tests without ever reading the real holdout."
+  prospective_region_0c:
+    value: "defined_unpopulated"
+    source: "docs/plan_phase0c.md section 11; [G p.21]"
+    note: "[G p.21]: prospective evaluation remains distinct evidence; 0C defines the region and populates nothing."
+
+neighborhood:
+  # PD52 ([G p.28, 29]).
+  perturbation_rule:
+    value: "plus_minus_1_window_grid_step_on_each_declared_window_and_plus_minus_1_step_on_each_declared_parameter_plus_one_universe_variant"
+    source: "PD52 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  variants_per_candidate_max:
+    value: 8
+    source: "PD52 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  evaluations_per_campaign_max:
+    value: 200
+    source: "PD52 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  identical_construction_in_nulls_and_phase1:
+    value: true
+    source: "PD52 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  screen:
+    value: "the_neighborhood_median_retains_at_least_half_the_selected_variants_positive_net_mean_under_identical_risk_normalization"
+    source: "[G p.29]"
+  screen_part_of_frozen_decision_function:
+    value: true
+    source: "PD52 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+  choose_neighborhoods_before_evaluating:
+    value: true
+    source: "[G p.29]"
+    note: "'Choose neighborhoods before evaluating them … Do not keep expanding the grid until a plateau appears' [G p.29]."
+
+gates:
+  c1_leakage_required_evidence:
+    value: "forbidden_operators_and_sealed_path_access_fail_safely"
+    source: "[G p.34]"
+  c1_decision_if_missing:
+    value: "block_all_real_search"
+    source: "[G p.34]"
+  c2_errors_power_required_evidence:
+    value: "fresh_seed_campaign_bounds_planted_signal_recovery"
+    source: "[G p.34]"
+  c2_decision_if_missing:
+    value: "repair_or_retain_a_smaller_certified_budget"
+    source: "[G p.34]"
+  gate_c_requirements:
+    value: ["all_structural_traps_fail_safely", "accounting_fixtures_pass", "acceptable_campaign_error_bounds", "useful_measured_power", "reproduction_on_fresh_seeds"]
+    source: "[G p.25]"
+  on_failure:
+    value: "freeze_real_search_diagnose_the_earliest_incorrect_gate_repair_recertify_with_untouched_seeds"
+    source: "[G p.25]"
+  insufficient_evidence_never_positive:
+    value: "never_convert_missing_evidence_into_a_positive_result_by_relaxing_a_threshold"
+    source: "[G p.2]"
+  exceptions_narrow_form:
+    value: "missing_evidence_claim_prevented_work_still_permitted_fallback_closure_condition_on_page_one_and_in_the_appendix"
+    source: "[G p.34]"
+  prospective_limitation_statement:
+    value: "a_sealed_historical_test_controls_project_access_but_cannot_establish_the_model_had_no_prior_knowledge"
+    source: "[G p.21]"
+  enduring_rule:
+    value: "every_reported_return_must_connect_to_a_known_data_version_a_permitted_decision_an_actual_simulated_holding_and_a_recorded_selection_history"
+    source: "[G p.36]"
+
+missing_data:
+  reason_codes:
+    value: ["pre_listing", "no_trade", "outage", "late_publication", "schema_error", "terminated", "unknown"]
+    source: "[G p.7]"
+  missing_is_zero:
+    value: false
+    source: "[G p.7]"
+  undefined_is_an_error:
+    value: "zero_variance_too_few_observations_unstable_moments_and_invalid_denominators_raise_never_pass"
+    source: "[G p.23]"
+    note: "'A missing result must not become a passing probability' [G p.23]."
+
+unresolved:
+  c0b_measured_blocks:
+    value: "c0b_complete_and_c5_generator_vector_filled_no_unresolved_leaf_remains"
+    source: "docs/plan_phase0c.md C0; PD45; D141"
+    note: "C0b completed the partition lock, MERNE and the certification seed manifest; C5 filled generator.fitted_vector (the row's earlier text described the pre-C5 state and is superseded here). No leaf of this spec is unresolved."
