@@ -20,7 +20,7 @@ sources:
 - docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf pages 21, 26, 28, 34-35
 - docs/plan_phase0c.md section 6 C1 (frozen plan D89-D94) and section 7 (the fixture layer)
 - docs/search_protocol.md sections (b), (e), (g), (h) and section 10
-- specs/search_spec.yaml (DRAFT_v1) registry.*, region_scoping.*, promotion.*
+- specs/search_spec.yaml (authored against DRAFT_v1; now FROZEN_v1 — the cited leaves are unchanged by the C0b freeze) registry.*, region_scoping.*, promotion.*
 - specs/wp1_design.md section 3.3 and 3.4 (the 0A registry contract the C1 tables extend)
 - docs/future_info_access_policy.md sections 5-7
 digest_rules:
