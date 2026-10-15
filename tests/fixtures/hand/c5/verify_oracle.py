@@ -3,9 +3,10 @@
 
 Stdlib + PyYAML only. Imports no project code and nothing from any generator. It rebuilds the W-ZE
 generator from its declared channel parameters, re-runs the moment/identity/gate/enumeration arithmetic
-in exact ``Fraction`` arithmetic, re-derives the planted/funding/trap algebra, rebuilds the receipt
-manifest with its own canonical-JSON serializer, and compares everything against the values published in
-the YAML files and the CSV tables.
+in exact ``Fraction`` arithmetic, re-derives the planted/funding/trap algebra (the planted edge from the
+frozen MERNE pair the fixture quotes, checked digit for digit against ``specs/search_spec.yaml``),
+rebuilds the receipt manifest with its own canonical-JSON serializer, and compares everything against
+the values published in the YAML files and the CSV tables.
 
     python3 tests/fixtures/hand/c5/verify_oracle.py     # exit 0 = ALL AGREE
 
@@ -561,6 +562,72 @@ eq(PW["delta_coefficient"], str(F(1) / frac(PW["book_weight_sum_abs"])), "02_pla
 eq(PW["book_earn_coefficient"], PW["book_weight_sum_abs"], "02_planted: book earn coefficient")
 eq(frac(PG["break_even_multiplier_1day"]), F(1, 2), "02_planted: 1-day break-even")
 eq(frac(PG["break_even_multiplier_5day"]), F(1, 10), "02_planted: 5-day break-even")
+# --- the frozen MERNE pair (C0b) and every value that depends on it -------------------------------
+# The fixture declares M and c as the frozen specs/search_spec.yaml leaves and derives the rest by
+# exact-fraction arithmetic. This oracle re-reads the leaves, checks the fixture's two declarations
+# against them digit for digit, and RE-DERIVES each dependent value from the DECLARED values -- no
+# published fraction is copied into this file. The two quantities the monotonicity block publishes
+# (the adjacent-cell step and the slope) are re-derived from the declared multiplier list itself.
+SYM = PE["symbols"]["values"]
+decl_c, decl_M = frac(SYM["c"]), frac(SYM["M"])
+spec_file = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", "specs", "search_spec.yaml"))
+if os.path.exists(spec_file):
+    with open(spec_file, encoding="utf-8") as fh:
+        SEARCH = yaml.safe_load(fh)
+    eq(SYM["c"], SEARCH["merne"]["measured_daily_cost_drag"]["value"],
+       "02_planted: symbols.c is the frozen merne.measured_daily_cost_drag, digit for digit")
+    eq(SYM["M"], SEARCH["merne"]["merne_value"]["value"],
+       "02_planted: symbols.M is the frozen merne.merne_value, digit for digit")
+    eq(frac(SEARCH["merne"]["merne_value"]["value"]),
+       2 * frac(SEARCH["merne"]["measured_daily_cost_drag"]["value"]),
+       "02_planted: the two frozen leaves satisfy M = 2c (PD46)")
+else:
+    ok(False, "02_planted: specs/search_spec.yaml exists (the frozen leaves M and c are quoted from it)")
+eq(decl_M, 2 * decl_c, "02_planted: M = 2c on the declared values")
+eq(decl_M / 2, decl_c, "02_planted: c = M/2 on the declared values")
+eq(str(decl_c), SYM["c"], "02_planted: c is in lowest terms as published")
+eq(str(decl_M), SYM["M"], "02_planted: M is in lowest terms as published")
+RCR = PE["world_W_PE"]["rebalancing_cost_reading"]["values"]
+eq(frac(RCR["cost_drag_1day"]), decl_c, "02_planted: cost_drag_1day = declared c")
+eq(frac(RCR["cost_drag_5day"]), decl_c / 5, "02_planted: cost_drag_5day = declared c / 5")
+eq(frac(RCR["ratio"]), frac(RCR["cost_drag_5day"]) / frac(RCR["cost_drag_1day"]),
+   "02_planted: ratio = (c/5)/c = 1/5")
+eq([frac(x) for x in PG["daily_net_1day"]], [(2 * am - 1) * decl_c for am in mult],
+   "02_planted: daily_net_1day = ((2*Am - 1) * declared c) cell by cell")
+eq([frac(x) for x in PG["daily_net_5day"]], [(2 * am - F(1, 5)) * decl_c for am in mult],
+   "02_planted: daily_net_5day = ((2*Am - 1/5) * declared c) cell by cell")
+eq(frac(PG["pinned_cell_daily_net"]), decl_c, "02_planted: pinned-cell daily net = declared c")
+eq(frac(PG["pinned_cell_daily_net"]), decl_M / 2, "02_planted: pinned-cell daily net = M/2")
+MON = PE["power_grid"]["monotonicity"]["values"]
+eq(frac(MON["step_difference_1day"]), decl_c, "02_planted: 1-day step difference (finest grid step) = c")
+eq(frac(MON["step_difference_5day"]), decl_c, "02_planted: 5-day step difference (finest grid step) = c")
+eq(frac(MON["net_slope_per_unit_Am_1day"]), 2 * decl_c, "02_planted: 1-day net slope d/d(A*m) = 2c")
+eq(frac(MON["net_slope_per_unit_Am_5day"]), 2 * decl_c, "02_planted: 5-day net slope d/d(A*m) = 2c")
+eq(frac(MON["net_slope_per_unit_Am_1day"]), decl_M, "02_planted: the net slope equals MERNE (2c = M)")
+step_1day = [((2 * mult[i + 1] - 1) - (2 * mult[i] - 1)) * decl_c for i in range(len(mult) - 1)]
+step_5day = [((2 * mult[i + 1] - F(1, 5)) - (2 * mult[i] - F(1, 5))) * decl_c for i in range(len(mult) - 1)]
+eq(step_1day[0], frac(MON["step_difference_1day"]),
+   "02_planted: the finest 1-day step IS the first adjacent-cell difference")
+eq(step_5day[0], frac(MON["step_difference_5day"]),
+   "02_planted: the finest 5-day step IS the first adjacent-cell difference")
+eq(step_1day, step_5day,
+   "02_planted: the drag is a constant offset in A*m, so both horizons share one step pattern")
+eq([str(x / decl_c) for x in step_1day], ["1", "1", "2", "4"],
+   "02_planted: the adjacent-cell steps are c, c, 2c, 4c")
+eq(step_1day, [gap * 2 * decl_c for gap in [mult[i + 1] - mult[i] for i in range(len(mult) - 1)]],
+   "02_planted: each adjacent-cell step = 2c * delta(A*m)")
+ok(all(x > 0 for x in step_1day), "02_planted: every adjacent-cell step is positive (strict monotonicity)")
+ok(frac(MON["net_slope_per_unit_Am_1day"]) > 0, "02_planted: the net slope is positive")
+# one derivation per value in every block this directory's C0b pass re-derived (the house rule the
+# c4/c6 oracles enforce structurally)
+for _label, _block in (("symbols", PE["symbols"]),
+                       ("world_W_PE.rebalancing_cost_reading", PE["world_W_PE"]["rebalancing_cost_reading"]),
+                       ("power_grid", PE["power_grid"]),
+                       ("power_grid.monotonicity", PE["power_grid"]["monotonicity"])):
+    eq(sorted(_block["values"]), sorted(_block["derivations"]),
+       "02_planted: %s: one derivation per value" % _label)
+    ok(all(isinstance(v, str) and v.strip() for v in _block["derivations"].values()),
+       "02_planted: %s: every derivation is non-empty" % _label)
 LT = PE["leakage_trap"]["injected_columns"]["values"]
 eq(len(LT), 5, "02_planted: five injected columns")
 for row in LT:

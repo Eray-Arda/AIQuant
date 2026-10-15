@@ -97,13 +97,25 @@ power_grid:
     pinned_cell_daily_net_coefficient: '(2*1 - 1) = 1'
     pinned_cell_daily_net: 'net = 1*c = c = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000; with c = M/2 (checked exactly on the frozen pair) this is M/2 > 0, so the strategy earns half of MERNE net of costs per day'
   monotonicity:
+    note: 'the net sequence is strictly increasing in the planted strength at both horizons. The PD46
+      grid''s multiplier gaps in A*m are 1/2, 1/2, 1, 2, so the adjacent-cell net differences are
+      c, c, 2c and 4c -- all positive. step_difference_* is the FINEST step (multipliers 0 -> 1/2,
+      delta(A*m) = 1/2) and net_slope_per_unit_Am_* is the derivative; the drag (c at 1 day, c/5 at
+      5 days) is a constant offset in A*m and enters NO difference, which is why the step difference is
+      c at both horizons and never c/5. Both quantities are re-derived here (they were symbolic 2*c at
+      authoring time and were never frozen): the key name, the value and the derivation now name the
+      same quantity, and the oracle re-derives each from the declared c.'
     values:
-      step_difference_1day: '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000'
-      step_difference_5day: '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000'
+      step_difference_1day: '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000'
+      step_difference_5day: '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000'
+      net_slope_per_unit_Am_1day: '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000'
+      net_slope_per_unit_Am_5day: '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000'
       strictly_increasing: 'true'
     derivations:
-      step_difference_1day: 'd/d(A*m) of (2*A*m - 1)*c = 2*c = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000 > 0, substituted with the frozen c (the printed quantity is the per-unit-A*m difference, which equals M itself because 2c = M). The difference between ADJACENT PD46 grid cells, whose multipliers differ by 0.5 in A*m, is half of it: 0.5*2c = c = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000 > 0. Both quantities are positive, so the monotonicity claim holds on either reading of the key; the key name and the two quantities are reported, not silently re-keyed.'
-      step_difference_5day: 'the same derivative at the 5-day horizon: 2*c = the same fraction as above > 0, and the adjacent-cell difference is again c > 0'
+      step_difference_1day: 'the net change across the grid''s FINEST step: net(A*m + 1/2) - net(A*m) with net = (2*A*m - 1)*c = (2*(A*m + 1/2) - 1)*c - (2*A*m - 1)*c = 2*(1/2)*c = c = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000 > 0. The later gaps are wider (1/2 -> 1, 1 -> 2, 2 -> 4), so the remaining adjacent-cell differences are 2c and 4c; the oracle re-derives the whole pattern (c, c, 2c, 4c) from the declared multiplier list.'
+      step_difference_5day: 'the same finest step at the 5-day horizon: net = (2*A*m - 1/5)*c, so net(A*m + 1/2) - net(A*m) = 2*(1/2)*c = c = the same fraction as the 1-day step > 0. The day-5 drag c/5 is a CONSTANT offset in A*m and cancels from the difference, so the step difference is c at both horizons, NOT c/5; the adjacent-cell differences are c, c, 2c and 4c again.'
+      net_slope_per_unit_Am_1day: 'd/d(A*m) of (2*A*m - 1)*c = 2*c = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000 > 0 (the quantity the step_difference_* keys carried before this re-derivation; it equals M itself, because M = 2c, so the net rises by exactly MERNE per unit of planted strength)'
+      net_slope_per_unit_Am_5day: 'd/d(A*m) of (2*A*m - 1/5)*c = 2*c = the same fraction > 0: the derivative is horizon-independent because the drag is a constant offset in A*m, so the slope is the same at 1 and 5 days'
       strictly_increasing: 'the net sequence is strictly increasing in the planted strength for c > 0 (PD46''s measured drag is a positive quantity): recovery monotonicity (C5 acceptance "planted-edge monotonicity") follows from the planted MEAN being monotone; the RECOVERED FRACTION is C6''s measurement'
 
 leakage_trap:
