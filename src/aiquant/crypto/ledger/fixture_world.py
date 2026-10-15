@@ -84,7 +84,7 @@ class FixtureWorld:
 
 
 def load_ledger_parameters(spec_path: Path | str | None = None) -> LedgerParameters:
-    """The frozen crypto spec's ledger parameters (refuses any status but ``FROZEN_v1``)."""
+    """The frozen crypto spec's ledger parameters (refuses any non-frozen status)."""
     spec = load_frozen_crypto_spec() if spec_path is None else load_frozen_crypto_spec(spec_path)
     return LedgerParameters.from_spec(spec)
 

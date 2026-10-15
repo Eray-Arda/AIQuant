@@ -315,7 +315,7 @@ def test_build_report_structure_and_rendering(tmp_path: Path) -> None:
     run = _fixture_run(spec, params, tmp_path)
     report = build_report(run)
     assert report["schema"] == REPORT_SCHEMA
-    assert report["header"]["spec"]["status"] == "FROZEN_v2"  # the live spec is v2
+    assert report["header"]["spec"]["status"] == "FROZEN_v3"  # the live spec is v3
     assert report["header"]["dataset"]["decisions"] == 2
     assert report["header"]["dataset"]["membership_log"]["sha256"] == "cafe"
     assert report["header"]["dataset"]["membership_log"]["file"] is None  # no detail artefact
@@ -591,18 +591,18 @@ def _build_mini_archive(root: Path) -> Path:
 
 
 def _frozen_spec_copy(root: Path) -> Path:
-    """A copy of the (now FROZEN_v2) real spec, for the frozen-loader round trip."""
+    """A copy of the (now FROZEN_v3) real spec, for the frozen-loader round trip."""
     text = SPEC_PATH.read_text(encoding="utf-8")
-    assert 'value: "FROZEN_v2"' in text
+    assert 'value: "FROZEN_v3"' in text
     path = root / "crypto_spec_frozen.yaml"
     path.write_text(text, encoding="utf-8")
     return path
 
 
 def _draft_spec_copy(root: Path, status: str = "DRAFT_v1") -> Path:
-    """A copy whose status is not FROZEN_v2 (the refusal path)."""
+    """A copy whose status is not FROZEN_v3 (the refusal path)."""
     text = SPEC_PATH.read_text(encoding="utf-8")
-    edited = text.replace('value: "FROZEN_v2"', f'value: "{status}"', 1)
+    edited = text.replace('value: "FROZEN_v3"', f'value: "{status}"', 1)
     assert edited != text
     path = root / f"crypto_spec_{status}.yaml"
     path.write_text(edited, encoding="utf-8")
@@ -655,7 +655,7 @@ def test_cli_end_to_end_is_deterministic(tmp_path: Path) -> None:
     assert (out_one / "universe.md").read_bytes() == (out_two / "universe.md").read_bytes()
     report = json.loads((out_one / "universe.json").read_text(encoding="utf-8"))
     assert report["schema"] == REPORT_SCHEMA
-    assert report["header"]["spec"]["status"] == "FROZEN_v2"
+    assert report["header"]["spec"]["status"] == "FROZEN_v3"
     assert report["header"]["dataset"]["decisions"] == 3
     membership_log = report["header"]["dataset"]["membership_log"]
     assert membership_log["file"] == "membership_log.jsonl.gz"
@@ -708,7 +708,7 @@ def test_cli_requires_a_frozen_spec(tmp_path: Path) -> None:
     exchange_info = _build_mini_archive(root)
     for status in ("DRAFT_v1", "FROZEN_v1"):
         draft = _draft_spec_copy(root, status)
-        with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v2"):
+        with pytest.raises(CryptoSpecNotFrozenError, match="FROZEN_v3"):
             main(
                 [
                     "--spec",

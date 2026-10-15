@@ -1229,7 +1229,7 @@ def test_report_regenerates_and_carries_the_header(tmp_path: Path) -> None:
         "verdict_label",
     ):
         assert key in header, key
-    assert header["spec_status"] == "FROZEN_v2"
+    assert header["spec_status"] == "FROZEN_v3"
     assert payload["forbidden_label_absent"] is True
     assert "total crypto market" not in json.dumps(payload["labels"]).lower()
     markdown = (tmp_path / "a" / "baselines.md").read_text(encoding="utf-8")
@@ -1383,7 +1383,7 @@ def test_cli_freeze_writes_the_manifest(tmp_path: Path) -> None:
     assert code == 0
     payload = json.loads(freeze_out.read_text(encoding="utf-8"))
     assert payload["frozen_before_search"] is True
-    assert payload["spec_status"] == "FROZEN_v2"
+    assert payload["spec_status"] == "FROZEN_v3"
     assert set(payload["baselines"]) >= {"trend", "xsmom"}
     for entry in payload["baselines"].values():
         assert len(entry["canonical_hash"]) == 64

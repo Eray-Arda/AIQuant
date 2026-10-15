@@ -1,4 +1,5 @@
-# AI Quant Phase 0B crypto_spec v1 — DRAFT.
+# AI Quant Phase 0B crypto_spec v3 — FROZEN_v3 (the DRAFT/v1 header text this file was authored
+# with is superseded; the STATUS block below is authoritative).
 #
 # Authority: `docs/plan_phase0b.md` (frozen 2026-10-11, D82-D88), subordinate to [G] =
 # docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf (v1.0, 4 Oct 2026, 39 pp.).
@@ -11,14 +12,27 @@
 # that are NOT frozen are {unresolved: true, source, note} and carry no value. The SHA-256 of the
 # canonical JSON of this tree is stored in every run, together with the spec path and status.
 #
-# STATUS: FROZEN_v2 (v1 frozen 2026-10-11 by D105 under the user's AFK mandate after PB1's coverage
+# STATUS: FROZEN_v3 (v1 frozen 2026-10-11 by D105 under the user's AFK mandate after PB1's coverage
 # audit measured the dataset — the dates rows carry the measured values — and BEFORE any baseline
 # number was computed or viewed [G p.3, 16, 35]; v2 the same day by the written-reason change below,
-# D110). Real-data pipelines must call load_frozen_crypto_spec and refuse any status other than
-# FROZEN_v2. v2 adds the classification of the NEW venue contract family `TRADIFI_PERPETUAL` found in
+# D110; v3 2026-10-12 by the controller's E7 decision, the written reason on the `metadata` rows).
+# Real-data pipelines must call load_frozen_crypto_spec and refuse any status other than FROZEN_v3.
+# v2 adds the classification of the NEW venue contract family `TRADIFI_PERPETUAL` found in
 # the live exchangeInfo snapshot binance-920ed47417d1094b (217 symbols: gold/silver/platinum/
 # palladium/copper, energy, and an equity/index list) beside the 703 `PERPETUAL` crypto contracts and
-# 4 quarterlies; a data-integrity fix, not tuning; NO existing value changed. User review pending.
+# 4 quarterlies; a data-integrity fix, not tuning; NO existing value changed (D110, user review
+# pending). v3 adds the `records.manifest_form` section the pb5 fixture cited without a spec home
+# (the PK5 escalation E7, closed): the report's manifest/freeze key set is now FIXED BY THE SPEC; the
+# addendum is ADDITIVE — a reporting-form row set only, no existing value changed.
+#
+# CANONICAL-HASH NOTE ([G p.9, 16]): the frozen PB5 baselines pair ran under FROZEN_v2, whose
+# canonical-JSON SHA-256 its own freeze manifest records
+# (reports/pb5/baseline_freeze.json `spec_canonical_json_sha256`); v3's canonical hash differs
+# because the tree grew the `records` section. The pair's provenance is therefore carried by its
+# freeze, not by the live spec's hash, and NOTHING RE-RUNS: all later comparisons use the pair's
+# exact frozen versions. A re-run under a later spec version is a NEW pair, never a rebase of this
+# one. (The byte digest of this file and the canonical digest of its tree are distinct values;
+# `aiquant.crypto.spec.CryptoSpec.sha256` is the canonical one.)
 #
 # Value provenance, three classes only:
 #   * "[G p.N]"                       — a number or rule stated in the guide (verbatim);
@@ -29,17 +43,21 @@
 
 metadata:
   spec_version:
-    value: 2
+    value: 3
     source: "docs/plan_phase0b.md PB0; [G p.9]"
-    note: "Version numbering is independent of specs/calibration_spec.yaml (plan section 5, D82). v2 (2026-10-11): the TRADIFI_PERPETUAL contract-family classification added after the live exchangeInfo snapshot showed a new venue family; no existing value changed (D-row pending)."
+    note: "Version numbering is independent of specs/calibration_spec.yaml (plan section 5, D82). v2 (2026-10-11): the TRADIFI_PERPETUAL contract-family classification added after the live exchangeInfo snapshot showed a new venue family; no existing value changed (D110). v3 (2026-10-12): the `records.manifest_form` section added, closing the PK5 escalation E7; additive, no existing value changed."
   status:
-    value: "FROZEN_v2"
-    source: "[G p.3, 9, 16, 35]; D105 (the v1 freeze after PB1's coverage audit, dates filled); D110 (v2)"
-    note: "FROZEN_v2 is the status every real-data run requires. v1 was frozen by the controller under the user's AFK mandate 2026-10-11 (D105) after PB1's coverage audit measured the dataset (see the dates rows: global klines 2020-01-01..2026-09-30) and before any baseline number was viewed; v2 (same day, D110) adds the `TRADIFI_PERPETUAL` contract-family classification (see metadata.version_2_change_reason). A change needs a new version and a written reason ([G p.9]); user review pending."
+    value: "FROZEN_v3"
+    source: "[G p.3, 9, 16, 35]; D105 (the v1 freeze after PB1's coverage audit, dates filled); D110 (v2); the E7 controller decision of 2026-10-12 (v3)"
+    note: "FROZEN_v3 is the status every real-data run requires. v1 was frozen by the controller under the user's AFK mandate 2026-10-11 (D105) after PB1's coverage audit measured the dataset (see the dates rows: global klines 2020-01-01..2026-09-30) and before any baseline number was viewed; v2 (same day, D110) adds the `TRADIFI_PERPETUAL` contract-family classification (see metadata.version_2_change_reason); v3 (2026-10-12) adds the `records` section (see metadata.version_3_change_reason) — additive, no existing value changed. A change needs a new version and a written reason ([G p.9]); user review pending."
   version_2_change_reason:
     value: "new venue contract family TRADIFI_PERPETUAL discovered in the live exchangeInfo snapshot; the classification was added (a data-integrity fix, not tuning); no existing value changed"
     source: "docs/plan_phase0b.md PB0 and section 5 (changes need a new version and a written reason); [G p.9]; D110"
     note: "Measured 2026-10-11 on the snapshot binance-920ed47417d1094b (924 symbols) joined against the PB1 archive kline directories (1,051): 696 crypto PERPETUAL, 213 TRADIFI_PERPETUAL, 2 CURRENT_QUARTER and 2 NEXT_QUARTER directories, plus 138 directories absent from the snapshot (delisted, handled by the archive-derived metadata tier); the counts are published in reports/pb2/universe.json (contract_family_counts)."
+  version_3_change_reason:
+    value: "the `records` section (the report manifest/freeze form) added, closing the PK5 escalation E7: the pb5 fixture cited the manifest form without a spec home; the form's key set is now fixed by the spec"
+    source: "docs/plan_phase0b.md PB5/PB6; [G p.9, 16]; the E7 controller decision 2026-10-12; E7"
+    note: "ADDITIVE: no existing value changed, and no run is repeated. The frozen PB5 baselines pair ran under FROZEN_v2 (its freeze manifest records that version's canonical hash and is the pair's provenance); a fixture re-derivation is NOT required — the fixture's spec-hash sites are authoring-time placeholders/`captured_at_authoring` notes, never strict live-hash equality pins. The D-row for this decision is the controller's to append."
   guide_edition:
     value: "AI Quant Phase 0A to Phase 1 Implementation Guide v1.0, 4 October 2026, 39 pp."
     source: "docs/plan_phase0b.md context; [G p.37]"
@@ -733,6 +751,28 @@ report:
   enduring_rule:
     value: "every_reported_return_must_connect_to_a_known_data_version_a_permitted_decision_an_actual_simulated_holding_and_a_recorded_selection_history"
     source: "[G p.36]"
+
+records:
+  manifest_form:
+    value: ["spec_path", "spec_status", "spec_file_sha256", "spec_canonical_json_sha256", "code_commit", "code_commit_short", "frozen_at_utc", "frozen_before_search", "baselines", "cost_scenario_label", "annualization_convention", "denominators"]
+    source: "[G p.16] (the freeze every fixed baseline carries before agent search); D109 (the pb5 fixture's required_keys contract); E7"
+    note: "The required key set of reports/pb5/baseline_freeze.json — the pb5 fixture's own `required_keys` contract (tests/fixtures/hand/pb5/05_manifest_and_report.yaml) promoted into the spec, which closes the PK5 escalation E7. ADDED by v3; the frozen pair ran under v2 and its own freeze manifest is the pair's provenance."
+  manifest_file:
+    value: "reports/pb5/baseline_freeze.json"
+    source: "docs/plan_phase0b.md PB5; D109"
+    note: "The committed freeze manifest (the gitignored per-day detail stays under data/reports/pb5/); `frozen_before_search` must be true and `frozen_at_utc` is the run's own clock, so the baselines' own canonical hashes — never the manifest's bytes — are the reproducibility anchor."
+  manifest_additive_blocks:
+    value: ["data_snapshots", "comparators"]
+    source: "[G p.5, 15]"
+    note: "Optional keys a run may carry beside the required set: the input identities the Gate B record traces a verdict to ([G p.5]) and the [G p.15] simple comparators. They are never required, so a fixture run's frozen bytes cannot move."
+  manifest_baseline_hashes:
+    value: ["trend", "xsmom", "carry", "venue_benchmark"]
+    source: "docs/plan_phase0b.md PB5; [G p.16]"
+    note: "One `baselines` entry per published rule, each carrying its module path and the canonical hash of that rule's outputs on the run."
+  manifest_prior_version_provenance:
+    value: "the frozen PB5 pair ran under FROZEN_v2, whose canonical hash its freeze manifest records; the v3 addendum is additive and no run is repeated"
+    source: "[G p.9, 16]; D110; the E7 controller decision 2026-10-12"
+    note: "All later comparisons use the pair's exact frozen versions ([G p.16]): the live spec's hash moving to v3 does not rebase the pair, and a re-run under a later version is a NEW pair. The Gate B record publishes both versions side by side (source_manifest.crypto_spec.status vs source_manifest.frozen_baselines.spec_status)."
 
 labels:
   gate_b_verdict_label:

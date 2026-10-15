@@ -7,7 +7,8 @@ count; the 1x/2x/3x scenarios without window selection; the [G p.20] fields that
 
 Two modes:
 
-1. **Real data** (the default): reads the frozen crypto spec (``FROZEN_v2``; any other status
+1. **Real data** (the default): reads the frozen crypto spec (the loader's frozen status,
+   ``FROZEN_v3`` since the E7 addendum; any other status
    refuses), the PB2 universe from the membership log (``universe_member`` rows written by
    ``aiquant.crypto.universe_audit``; R-1: the baselines rank and trade the PB2 universe and never
    re-decide it), the PB1 archive (klines -> daily bars and the PD20 fill bars, fundingRate ->

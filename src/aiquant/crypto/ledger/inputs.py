@@ -710,7 +710,8 @@ class LedgerParameters:
     """The frozen spec's numbers that the ledger uses, each with its dotted spec path.
 
         ``from_spec`` is the only place where the crypto spec's values enter the ledger; it
-        refuses a spec that is not the loader's frozen status (``FROZEN_v2`` since D110) through
+        refuses a spec that is not the loader's frozen status (``FROZEN_v3`` since the E7 addendum;
+        ``FROZEN_v2`` since D110) through
     :func:`aiquant.crypto.spec.load_frozen_crypto_spec` at
         call site and records the canonical spec SHA-256 on the run. No value here is a default of
         this module.
