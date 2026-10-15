@@ -1,5 +1,5 @@
 {
-  "generatedAtUtc": "2026-10-12T14:00:34.428Z",
+  "generatedAtUtc": "2026-10-15T12:44:09.408Z",
   "generator": "ui/scripts/artifact-index.mjs",
   "artifacts": {
     "c0b_manifest": {
@@ -61,27 +61,27 @@
       "panel": "gate_b",
       "label": "Gate B record (human)",
       "format": "markdown",
-      "present": false,
-      "sha256": null,
-      "bytes": null
+      "present": true,
+      "sha256": "70655a1fcf6bd4feaa47bca04011c5029fb96e4f5c6ed79dd003d77637a75d9b",
+      "bytes": 80453
     },
     "gate_b_record": {
       "path": "reports/gate_b/gate_b.json",
       "panel": "gate_b",
       "label": "Gate B record (machine)",
       "format": "json",
-      "present": false,
-      "sha256": null,
-      "bytes": null
+      "present": true,
+      "sha256": "abc44558b41167948f2376a656918ebb3c045dbf62d9eee2a566117ab8e2e625",
+      "bytes": 2866391
     },
     "gate_b_schema": {
       "path": "reports/gate_b/record_schema.json",
       "panel": "gate_b",
       "label": "Gate B record schema",
       "format": "json",
-      "present": false,
-      "sha256": null,
-      "bytes": null
+      "present": true,
+      "sha256": "28c49ab08bdc7454496042324bdfd127f772275b3ab9cd1eddd286ce4944e58d",
+      "bytes": 64560
     },
     "gate_c_manifest": {
       "path": "reports/gate_c/manifest.json",
@@ -151,36 +151,36 @@
       "panel": "pb5",
       "label": "PB5 freeze manifest",
       "format": "json",
-      "present": false,
-      "sha256": null,
-      "bytes": null
+      "present": true,
+      "sha256": "47742c946830825be51a577f1b7edf02e7194ce1db54a03e6ad407feb406cee7",
+      "bytes": 3036251
     },
     "pb5_baselines": {
       "path": "reports/pb5/baselines.json",
       "panel": "pb5",
       "label": "PB5 frozen crypto baselines",
       "format": "json",
-      "present": false,
-      "sha256": null,
-      "bytes": null
+      "present": true,
+      "sha256": "2b12b896d61fe794e63d4d5d4df87a1e0db3e5af7d045ab123ea2ba9d64c9df5",
+      "bytes": 49395798
     },
     "pb5_baselines_markdown": {
       "path": "reports/pb5/baselines.md",
       "panel": "pb5",
       "label": "PB5 frozen crypto baselines (human)",
       "format": "markdown",
-      "present": false,
-      "sha256": null,
-      "bytes": null
+      "present": true,
+      "sha256": "e50560b51c8295448ae7f97faa29d94986698b006003eecc1d5a317e9dac3ab1",
+      "bytes": 2355531
     },
     "pb5_detail_rows": {
       "path": "data/reports/pb5/baselines_detail.jsonl.gz",
       "panel": "pb5",
       "label": "PB5 per-day detail rows (gitignored)",
       "format": "jsonl.gz",
-      "present": false,
-      "sha256": null,
-      "bytes": null
+      "present": true,
+      "sha256": "6dfb618cdc320c9ee38e34b1dc90b98d217c61187a554f5b789d63314fec5549",
+      "bytes": 8835186
     },
     "runner_account_performance": {
       "path": "reports/runner/account_performance.json",
