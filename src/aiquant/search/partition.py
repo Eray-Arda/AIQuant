@@ -149,10 +149,16 @@ def _next_month(month: str) -> str:
 
 
 def _require_month(month: str) -> None:
+    """Refuse a non-month; the code names the *request* path — no matrix is in play here.
+
+    The matrix reader pre-validates every period with ``_MONTH_RE`` itself, so this helper's
+    callers are the request/math paths (a date argument is request-shaped input); a failure here
+    is a partition-request defect, never a matrix-schema one.
+    """
     if not isinstance(month, str) or _MONTH_RE.fullmatch(month) is None:
         raise PartitionLockError(
             f"{month!r} is not a YYYY-MM month",
-            PartitionLockRefusal.MATRIX_SCHEMA_UNSUPPORTED,
+            PartitionLockRefusal.PARTITION_REQUEST_INVALID,
         )
 
 
@@ -261,13 +267,20 @@ def partition_request_from_spec(spec: SearchSpec) -> PartitionRequest:
         ("block_months", "walk_forward.test_block_months"),
     ):
         try:
-            blocks[name] = int(spec.value(path))
+            raw = spec.value(path)
         except KeyError:
             raise PartitionLockError(
                 f"{path} carries no value: the discovery-region block rule is read from the spec "
                 f"([G p.22]; PD32)",
                 PartitionLockRefusal.PARTITION_SPEC_UNRESOLVED,
             ) from None
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            raise PartitionLockError(
+                f"{path} is {raw!r}, not an int: the discovery-region block rule is read from the "
+                "spec ([G p.22]; PD32)",
+                PartitionLockRefusal.PARTITION_SPEC_UNRESOLVED,
+            )
+        blocks[name] = raw
     request = PartitionRequest(
         discovery_end=fields["discovery_end"],
         validation_start=fields["validation_start"],
@@ -392,6 +405,16 @@ def read_matrix(path: Path | str = DEFAULT_MATRIX_PATH) -> MatrixEvidence:
                 f"{target}: {feed}/{symbol} last_period {last_period!r} is not a YYYY-MM month",
                 PartitionLockRefusal.MATRIX_SCHEMA_UNSUPPORTED,
             )
+        raw_files = raw.get("files")
+        if raw_files is None:
+            files = 0
+        elif isinstance(raw_files, bool) or not isinstance(raw_files, int):
+            raise PartitionLockError(
+                f"{target}: {feed}/{symbol} files={raw_files!r} is not an int",
+                PartitionLockRefusal.MATRIX_SCHEMA_UNSUPPORTED,
+            )
+        else:
+            files = raw_files
         rows.append(
             MatrixRow(
                 feed=feed,
@@ -400,7 +423,7 @@ def read_matrix(path: Path | str = DEFAULT_MATRIX_PATH) -> MatrixEvidence:
                 first_period=first_period,
                 last_period=last_period,
                 missing_periods=frozenset(missing),
-                files=int(raw.get("files") or 0),
+                files=files,
             )
         )
     return MatrixEvidence(

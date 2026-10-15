@@ -59,8 +59,10 @@ def test_month_helpers_are_exact_and_refuse_non_months() -> None:
     assert month_start("2020-02") == date(2020, 2, 1)
     assert month_end("2020-02") == date(2020, 2, 29)  # a leap year's own end
     assert month_range("2020-11", "2021-02") == ("2020-11", "2020-12", "2021-01", "2021-02")
-    with pytest.raises(PartitionLockError):
+    with pytest.raises(PartitionLockError) as exc_info:
         month_start("2020-13")
+    # a month argument is request-shaped input: the code names the request path, not a matrix
+    assert _refusal_code(exc_info) is PartitionLockRefusal.PARTITION_REQUEST_INVALID
     with pytest.raises(PartitionLockError):
         month_range("2021-02", "2020-11")
 
@@ -149,6 +151,32 @@ def test_an_unsupported_matrix_refuses(tmp_path: Path, document: dict[str, objec
         PartitionLockRefusal.MATRIX_SCHEMA_UNSUPPORTED,
         PartitionLockRefusal.REQUIRED_FEED_MISSING,
     }
+
+
+def test_a_non_int_matrix_files_field_refuses(tmp_path: Path) -> None:
+    """A raw ``ValueError`` from ``int(...)`` can never leak: the field is validated typed."""
+    row = monthly_row("um_klines", "AAAUSDT", SYNTH_FIRST_MONTH, SYNTH_LAST_MONTH)
+    row["files"] = "many"
+    rows = [row, *panel_rows()[1:]]
+    path = write_matrix(tmp_path / "matrix.json", matrix_document(rows))
+    with pytest.raises(PartitionLockError) as exc_info:
+        measure_partition_lock(path, request=SYNTH_REQUEST)
+    assert _refusal_code(exc_info) is PartitionLockRefusal.MATRIX_SCHEMA_UNSUPPORTED
+    assert "files='many'" in str(exc_info.value)
+
+
+def test_a_non_int_walk_forward_leaf_refuses(tmp_path: Path) -> None:
+    """The block-rule leaves are read typed too (no ``int('four')`` ValueError leak)."""
+    text = real_spec_text().replace(
+        "  min_non_overlapping_test_blocks:\n    value: 4",
+        '  min_non_overlapping_test_blocks:\n    value: "four"',
+        1,
+    )
+    assert text != real_spec_text()
+    with pytest.raises(PartitionLockError) as exc_info:
+        partition_request_from_spec(parse_search_spec(text))
+    assert _refusal_code(exc_info) is PartitionLockRefusal.PARTITION_SPEC_UNRESOLVED
+    assert "not an int" in str(exc_info.value)
 
 
 def test_a_duplicate_matrix_row_refuses(tmp_path: Path) -> None:
