@@ -36,9 +36,10 @@ spec_refs:
 
 fields_to_publish:
   note: '[G p.25] "Publish runtime and cost alongside error/power estimates"; [G p.32] names the four
-    measurements. They are MEASURED-ONLY: no calibration, certification or power run exists while 0C
-    builds, so every value is null with a reason and only the definition and the denominator are pinned
-    (the 00_campaign_record.yaml runtime_cost_field_types rows are the per-campaign form).'
+    measurements. They are MEASURED-ONLY: this EXEMPLAR carries no production value, so every value is
+    null with a reason and only the definition and the denominator are pinned. The real runs have landed
+    -- the Gate C record is committed (D146) -- so the null cells describe this fixture, never an absent
+    run (the 00_campaign_record.yaml runtime_cost_field_types rows are the per-campaign form).'
   rows:
   - {field: seconds_per_evaluation, value: null, reason: measured_only_no_campaign_run_exists_in_0c, unit: 'seconds/evaluation', denominator: 'one unique specification evaluated'}
   - {field: memory_peak_mib, value: null, reason: measured_only_no_campaign_run_exists_in_0c, unit: 'MiB', denominator: 'one campaign process, concurrent workers capped'}
