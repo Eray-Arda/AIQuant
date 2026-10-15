@@ -55,7 +55,7 @@
           "const": "specs/search_spec.yaml"
         },
         "status": {
-          "const": "FROZEN_v2"
+          "const": "FROZEN_v3"
         },
         "sha256": {
           "type": "string",

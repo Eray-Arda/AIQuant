@@ -46,7 +46,8 @@ printed and recorded in `manifest.json` — a fixture-scale run is not the [G p.
    ``spec.status`` was `const "FROZEN_v1"`. C5 filled `generator.fitted_vector` and refreshed the
    spec header, so `specs/search_spec.yaml` was re-issued as `FROZEN_v2` ([G p.9]; PD45; D141) and
    the loader's `FROZEN_STATUS` moved with it; the record's own `spec.status` is written from that
-   constant, so the const follows it to `FROZEN_v2` (a record carrying a superseded status is
+   constant, so the const follows it to the loader's current version (v3 after the C5 shape/clustering
+   completion; a record carrying a superseded status is
    refused by the loader before it is ever built). No other schema key moves.
 8. The [G p.21] limitation statement (a sealed historical test controls project access but cannot
    establish that a model had no prior knowledge) and the [G p.36] enduring rule verbatim.

@@ -1,4 +1,233 @@
 {
+ "diagnostics": {
+  "bootstrap": {
+   "block_days": 7,
+   "repetitions": 100,
+   "seed": 20261015
+  },
+  "fit_grid": {
+   "best": [
+    {
+     "amplitude": "6.000000000000000000000000",
+     "occupancy": "0.02000000000000000000000000",
+     "phase": 7,
+     "pooled_ar1_raw": "0.05645515597694929818456612",
+     "run_days": 3,
+     "score": "1.631153969753585276392891",
+     "standardized_kurtosis": "17.80066441568958835159060",
+     "standardized_skew": "1.566523829010294544976726"
+    },
+    {
+     "amplitude": "6.000000000000000000000000",
+     "occupancy": "0.05000000000000000000000000",
+     "phase": 7,
+     "pooled_ar1_raw": "0.06030404435208258406889304",
+     "run_days": 3,
+     "score": "1.945427476650602393866388",
+     "standardized_kurtosis": "13.12459532318029055636271",
+     "standardized_skew": "1.538463563178325654190616"
+    },
+    {
+     "amplitude": "5.000000000000000000000000",
+     "occupancy": "0.02000000000000000000000000",
+     "phase": 7,
+     "pooled_ar1_raw": "0.04358308678261244920280635",
+     "run_days": 3,
+     "score": "1.983776761184202265625049",
+     "standardized_kurtosis": "12.95207763620026573150568",
+     "standardized_skew": "1.226359417895418943381056"
+    },
+    {
+     "amplitude": "5.000000000000000000000000",
+     "occupancy": "0.02000000000000000000000000",
+     "phase": 7,
+     "pooled_ar1_raw": "-0.02166844730841111684335341",
+     "run_days": 2,
+     "score": "1.989973758253232410214731",
+     "standardized_kurtosis": "12.92419989053764756461684",
+     "standardized_skew": "1.550243638764061479841346"
+    },
+    {
+     "amplitude": "6.000000000000000000000000",
+     "occupancy": "0.05000000000000000000000000",
+     "phase": 7,
+     "pooled_ar1_raw": "-0.05050306703370073934193140",
+     "run_days": 2,
+     "score": "2.241802155439333695876725",
+     "standardized_kurtosis": "11.79132731868122054634775",
+     "standardized_skew": "1.578917054396511317436313"
+    }
+   ],
+   "declared": {
+    "amplitudes": [
+     "2",
+     "3",
+     "4",
+     "5",
+     "6"
+    ],
+    "occupancies": [
+     "0.02",
+     "0.05",
+     "0.10"
+    ],
+    "phases": [
+     0,
+     4,
+     6,
+     7
+    ],
+    "run_days": [
+     1,
+     2,
+     3
+    ]
+   },
+   "members": 180,
+   "note": "the declared grid is the achievable-range evidence: a scored target no member reaches is visible here, never hidden by a widened tolerance"
+  },
+  "per_instrument_ar1_median": {
+   "fitted": "0.1500923309243273506217359",
+   "instruments": 164,
+   "measured": "0.1005648651692546237867309"
+  },
+  "per_instrument_scale_milli_count": 164,
+  "raw_pooled_kurtosis": {
+   "band": "162.3421235957038256289646",
+   "crisis": {
+    "excluded_ladder": [
+     {
+      "excluded": 0,
+      "kurtosis": "192.0285416551227781306933"
+     },
+     {
+      "excluded": 1,
+      "kurtosis": "14.73032279646023912869224"
+     },
+     {
+      "excluded": 5,
+      "kurtosis": "12.31307019992905664551438"
+     },
+     {
+      "excluded": 10,
+      "kurtosis": "11.37363930221340477424127"
+     },
+     {
+      "excluded": 20,
+      "kurtosis": "10.40892892668484581978424"
+     },
+     {
+      "excluded": 50,
+      "kurtosis": "8.898103048743137843502412"
+     },
+     {
+      "excluded": 100,
+      "kurtosis": "7.775424001162476823576217"
+     },
+     {
+      "excluded": 200,
+      "kurtosis": "6.511957861667821511298265"
+     },
+     {
+      "excluded": 500,
+      "kurtosis": "5.073473262614380851122435"
+     }
+    ],
+    "top_day": "2021-01-28",
+    "top_day_share": "0.9314653647011408374881358",
+    "top_shares": [
+     {
+      "days": 1,
+      "share": "0.9314653647011408374881358"
+     },
+     {
+      "days": 5,
+      "share": "0.9485152025954381452006185"
+     },
+     {
+      "days": 10,
+      "share": "0.9573240584326165199049850"
+     },
+     {
+      "days": 20,
+      "share": "0.9655938592426271234986822"
+     },
+     {
+      "days": 50,
+      "share": "0.9779450192191424301789049"
+     }
+    ]
+   },
+   "fitted": "19.92425527329077748781157",
+   "measured": "192.0285416551227781306933"
+  },
+  "revision": "v2: the shape rows are scored on the standardized pool with block-resampled bands (design \u00a719.1)",
+  "standardized_quantiles": [
+   {
+    "band": "0.5206757294966347229990180",
+    "fitted": "-5.136528132568473699471826",
+    "level": "0.001",
+    "measured": "-4.566003513064996844109887",
+    "within": false
+   },
+   {
+    "band": "0.1033923203636502414507431",
+    "fitted": "-1.528985534693453641834404",
+    "level": "0.01",
+    "measured": "-2.453457181995758874921161",
+    "within": false
+   },
+   {
+    "band": "0.02932881497592087664278024",
+    "fitted": "-1.112816755775321373301801",
+    "level": "0.05",
+    "measured": "-1.449114167441490257149960",
+    "within": false
+   },
+   {
+    "band": "0.01801192237126439404891687",
+    "fitted": "-0.5784270463523306254714305",
+    "level": "0.25",
+    "measured": "-0.4948687672727730536040255",
+    "within": false
+   },
+   {
+    "band": "0.009802481369120675390063302",
+    "fitted": "-0.1840446361442538432323396",
+    "level": "0.5",
+    "measured": "-0.03203654704258202549291194",
+    "within": false
+   },
+   {
+    "band": "0.01414846823988110059216933",
+    "fitted": "0.5518583598972077008286134",
+    "level": "0.75",
+    "measured": "0.4314364042572983281940873",
+    "within": false
+   },
+   {
+    "band": "0.02994872794885197830930768",
+    "fitted": "1.070087392601249955365528",
+    "level": "0.95",
+    "measured": "1.548672503292547710050845",
+    "within": false
+   },
+   {
+    "band": "0.05691717289845828413315184",
+    "fitted": "3.111084830700419746553801",
+    "level": "0.99",
+    "measured": "3.048328145533762065171085",
+    "within": false
+   },
+   {
+    "band": "0.1849272170271216853942618",
+    "fitted": "8.246183132159615183458359",
+    "level": "0.999",
+    "measured": "6.252550926424549279632215",
+    "within": false
+   }
+  ]
+ },
  "escalations": [
   {
    "id": "E1",
@@ -28,35 +257,27 @@
  "gaps": [
   {
    "escalation": "E5",
-   "fitted_minus_measured": "-3.772767409648311350292855",
+   "fitted_minus_measured": "0.3427052403517997511189754",
    "moment": "skew",
-   "tolerance": "0.009971373395995403623961303"
-  },
-  {
-   "escalation": "E5",
-   "fitted_minus_measured": "-189.2734130350669258565442",
-   "moment": "kurtosis",
-   "tolerance": "0.01994241634325334080587276"
-  },
-  {
-   "escalation": "E5",
-   "fitted_minus_measured": "-0.04634247960271174807531564",
-   "moment": "ar1_of_squared_returns",
-   "tolerance": "0.004097603643561932641149952"
+   "tolerance": "0.2100998720577993339414714"
   }
  ],
  "generator_fitted_vector": {
   "eligible_count_path_sha256": "8dd4250e957c17c2051a4ab6ae68d0d0ae29b56abb88ad8e9918332d37ef8be7",
   "entry_exit_rate": "1517/1370",
   "factor_channel_sign": "positive",
-  "factor_load_scale": "0.3905335789365180880961719",
-  "fit_report_sha256": "4292a81959068ca74e54aca0db35c245e5c4a22313943431b4efbcc15f132075",
+  "factor_load_scale": "0.3392955886856744766019336",
+  "fit_report_sha256": "139a567c06eca26f6d9ef035bd472d6cdec229a6120237c15fe2879097e8afef",
   "idio_load_scale": "1.000000000000000000000000",
   "instrument_count_fitted": "164",
   "liquidity_dispersion_sha256": "555b86598b222a9f21c47a5b9dbe9cf1c36fbed35bc0e1b9c313ad984c38683b",
   "per_instrument_scale_sha256": "6548d710856d24938ebdcdc5a50243725e96f7d6760a4fc073a10e6394db1f83",
   "return_scale_milli": "65.86922659591956092857760",
   "return_variance_milli2": "4620.303302937103347690373",
+  "scale_amplitude": "6.000000000000000000000000",
+  "scale_occupancy": "0.02000000000000000000000000",
+  "scale_phase": "7",
+  "scale_run_days": "3",
   "shape_period_days": "8",
   "window_days_fitted": "1371",
   "zero_conditional_mean": "enforced_exactly"
@@ -71,6 +292,10 @@
    "statement": "a row whose realized value does not reach the measured one inside the estimator band is published `within: false` with its gap and escalation E5; the production shape fitting ([G p.24] fat tails and clustered volatility; fixture C5-A1) is a recorded follow-up."
   },
   {
+   "limit": "the_skew_kurtosis_trade_off_is_published",
+   "statement": "the declared grid's achievable set does not contain a member with BOTH the skew and the kurtosis inside their block-resampled bands: the score-optimal member matches the kurtosis (17.80 vs 21.88 +- 4.50) and the clustering but misses the skew (1.567 vs 1.224 +- 0.210), while a grid member matching the skew almost exactly (1.226) misses the kurtosis by twice its band (12.95). The grid's head is published in diagnostics.fit_grid.best, so the trade-off is visible in the artifact itself; a further mechanism (e.g. a fitted sign-mix on the active days) is recorded as escalation E8, and no tolerance was widened to hide it."
+  },
+  {
    "limit": "the_ledger_rows_are_identities",
    "statement": "eligible_count_path, entry_exit_rate and liquidity_dispersion are the PB2 gate's own ledger statistics (design R3): the world consumes the gate's ledger verbatim, so their tolerance is the exact 0."
   },
@@ -82,6 +307,9 @@
  "provenance": {
   "counts": {
    "archives_read": 5174,
+   "bootstrap_block_days": 7,
+   "bootstrap_repetitions": 100,
+   "bootstrap_seed": 20261015,
    "consecutive_pairs": 59558,
    "eligible_rows": 60401,
    "hourly_rows_read": 3708376,
@@ -102,6 +330,9 @@
    "pairs_counted": 6264,
    "pairs_dropped": 7266,
    "panel_days": 1371,
+   "shape_instrument_ar1_count": 164,
+   "shape_pooled_ar1_pairs": 59558,
+   "shape_standardized_count": 60341,
    "transitions": 1370
   },
   "inputs": [
@@ -144,8 +375,8 @@
    "solver_iterations_max": 200
   },
   "spec_path": "specs/search_spec.yaml",
-  "spec_sha256": "93b9348c33d730a332240d8e01bc9d8bbae20069cfba46c3cc028660b939272a",
-  "spec_status": "FROZEN_v1"
+  "spec_sha256": "03832ecfb8753b3d6959bb40cf3c0186eeb3a6512d07bbb62d0e5af602ba3cc0",
+  "spec_status": "FROZEN_v2"
  },
  "rows": [
   {
@@ -181,28 +412,28 @@
   },
   {
    "fitted": {
-    "decimal": "0.1664398681303338247703377",
+    "decimal": "1.566523829010294544976726",
     "decimal_is_exact": false,
     "decimal_significant_digits": 25,
     "kind": "decimal",
-    "precision_source": "realized on the fitted construction"
+    "precision_source": "realized on the fitted construction (the same standardized convention)"
    },
    "fitted_source": "the declared W-ZE construction at the fitted parameters (design \u00a78.1)",
    "measured": {
-    "decimal": "3.939207277778645175063193",
+    "decimal": "1.223818588658494793857751",
     "decimal_is_exact": false,
     "decimal_significant_digits": 25,
     "kind": "decimal",
-    "precision_source": "pooled population skewness at n = 60342"
+    "precision_source": "STANDARDIZED pooled population skewness (each instrument's returns divided by its own population sd; design \u00a719.1) at n = 60342; the raw pooled skewness 3.939207277778645175063193 is published in the diagnostics"
    },
    "measured_null_reason": null,
    "moment": "skew",
    "tolerance": {
-    "decimal": "0.00997137339599540362396130253283",
+    "decimal": "0.210099872057799333941471414115",
     "decimal_is_exact": false,
     "decimal_significant_digits": 30,
     "kind": "decimal",
-    "precision_source": "classic skewness SE at n = 60342"
+    "precision_source": "block-resampled SD (7-day synchronized blocks; design \u00a719.1)"
    },
    "tolerance_null_reason": null,
    "units": "dimensionless",
@@ -210,36 +441,36 @@
   },
   {
    "fitted": {
-    "decimal": "2.755128620055852274149114",
+    "decimal": "17.80066441568958835159060",
     "decimal_is_exact": false,
     "decimal_significant_digits": 25,
     "kind": "decimal",
-    "precision_source": "realized on the fitted construction"
+    "precision_source": "realized on the fitted construction (the same standardized convention)"
    },
    "fitted_source": "the declared W-ZE construction at the fitted parameters (design \u00a78.1)",
    "measured": {
-    "decimal": "192.0285416551227781306933",
+    "decimal": "21.87627485360524197044396",
     "decimal_is_exact": false,
     "decimal_significant_digits": 25,
     "kind": "decimal",
-    "precision_source": "pooled population raw kurtosis at n = 60342; excess = 189.0285416551227781306933"
+    "precision_source": "STANDARDIZED pooled population raw kurtosis (each instrument's returns divided by its own population sd; design \u00a719.1) at n = 60342; the raw pooled kurtosis 192.0285416551227781306933 is published in the diagnostics with its crisis ladder"
    },
    "measured_null_reason": null,
    "moment": "kurtosis",
    "tolerance": {
-    "decimal": "0.0199424163432533408058727552564",
+    "decimal": "4.49858945422756964605484969004",
     "decimal_is_exact": false,
     "decimal_significant_digits": 30,
     "kind": "decimal",
-    "precision_source": "classic kurtosis SE at n = 60342"
+    "precision_source": "block-resampled SD (7-day synchronized blocks; design \u00a719.1)"
    },
    "tolerance_null_reason": null,
    "units": "dimensionless",
-   "within": false
+   "within": true
   },
   {
    "fitted": {
-    "decimal": "-0.03017438539836464091036559",
+    "decimal": "0.05645515597694929818456612",
     "decimal_is_exact": false,
     "decimal_significant_digits": 25,
     "kind": "decimal",
@@ -251,24 +482,24 @@
     "decimal_is_exact": false,
     "decimal_significant_digits": 25,
     "kind": "decimal",
-    "precision_source": "observation-weighted pooled AR(1) of centred squared returns over 59558 calendar-consecutive pairs"
+    "precision_source": "observation-weighted pooled AR(1) of centred squared returns over 59558 calendar-consecutive pairs (the v2 convention, unchanged; the per-instrument median is published in the diagnostics)"
    },
    "measured_null_reason": null,
    "moment": "ar1_of_squared_returns",
    "tolerance": {
-    "decimal": "0.00409760364356193264114995181991",
+    "decimal": "0.103813702417727137038476987677",
     "decimal_is_exact": false,
     "decimal_significant_digits": 30,
     "kind": "decimal",
-    "precision_source": "Bartlett SE 1/sqrt(pairs), pairs = 59558"
+    "precision_source": "block-resampled SD (7-day synchronized blocks; design \u00a719.1)"
    },
    "tolerance_null_reason": null,
    "units": "dimensionless",
-   "within": false
+   "within": true
   },
   {
    "fitted": {
-    "decimal": "0.5193978466323319250234250",
+    "decimal": "0.5193978466323319250234251",
     "decimal_is_exact": false,
     "decimal_significant_digits": 25,
     "kind": "decimal",
@@ -437,7 +668,7 @@
    "within": true
   }
  ],
- "schema": "c5_moment_fit_report_v1",
+ "schema": "c5_moment_fit_report_v2",
  "vectors": {
   "eligible_count_path": [
    3,

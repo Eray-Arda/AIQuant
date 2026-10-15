@@ -57,7 +57,7 @@ def test_the_dry_run_prints_the_request_the_response_the_records_and_the_cost(
     out = captured.out
     assert "dry_run: provider=fake model=fake-deterministic-v1 seed=20261012" in out
     assert "no real discovery performance is viewed" in out
-    assert "status=FROZEN_v2" in out
+    assert "status=FROZEN_v3" in out
     assert "world: W-ZE design=zero_edge" in out
     request_line = next(line for line in out.splitlines() if line.startswith("request: "))
     block = json.loads(request_line.removeprefix("request: "))
@@ -160,5 +160,5 @@ def test_the_cli_refuses_without_the_dry_run_flag_and_on_a_draft_spec(
     real = REPO / "specs" / "search_spec.yaml"
     assert main(dry_run_args(real, tmp_path / "world")) == EXIT_OK
     captured = capsys.readouterr()  # type: ignore[attr-defined]
-    assert "status=FROZEN_v2" in captured.out
+    assert "status=FROZEN_v3" in captured.out
     assert not (tmp_path / "world" / "search_spec.yaml").exists()

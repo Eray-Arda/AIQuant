@@ -298,12 +298,23 @@ The fitted-column values are computed by the **same moment functions** as the me
 (25 significant digits) and the published vectors — so a reader can recompute the report's
 `fitted` column from the artifact alone (the round-trip invariant, tested).
 
-### 8.2 What the fit does NOT claim
+### 8.2 What the fit does NOT claim (corrected at the delta, §19.1)
 
-The fitted construction reproduces the measured **scale, kurtosis, correlation-sign structure and
-the gate's own ledger**; the shape moments it does *not* reach are published `within: false` with
-their gaps and escalated (§15). This is recorded in the spec leaf's note, in the artifact's
-`limits` block and in the final report — the fit never asserts a match it did not measure.
+*At v2 this section was false as written* — it claimed the fit reproduced "scale, kurtosis,
+correlation-sign structure and the gate's own ledger" while the report published `kurtosis` at
+`within: false` (2.755 vs 192.029). The controller's ruling flagged the sentence; the corrected
+text is:
+
+The fitted construction reproduces the measured **scale** (the pooled variance, exactly), the
+**average pairwise correlation** (to the published 25 digits), the **cross-sectional scale
+dispersion** (the measured per-instrument scales are the construction's own) and the **gate's own
+ledger** (the three tolerance-0 identities). At v2 it did **not** reproduce the panel's shape: its
+pooled raw kurtosis was 2.755 against the measured 192.029, its skew 0.166 against 3.939 and its
+pooled ar1-of-squares −0.030 against 0.016 — all published `within: false` with their gaps at
+escalation E5. The **v3 delta (§19)** extends the production construction with the fitted
+volatility-scale process and re-scores the shape/clustering rows against the refined target
+reading; whatever still misses is published with its gap and the evidence that the target is
+outside the fitted family's achievable range. The fit never asserts a match it did not measure.
 
 ## 9. The fit report artifact
 
@@ -573,3 +584,212 @@ invalidated was updated to assert the **new** truth with the same strength (neve
 skipped): the search-spec state pins, the C0b replay tests (now against the recorded v1 snapshot),
 C6's fixture spec (a `FROZEN_v2` fixture carrying the fitted-vector block), the P1 dry-run status
 pins and the record schema's status const.
+
+## 19. The shape/clustering delta (v3) — the controller's ruling, the refined target reading and the mechanism
+
+Ruling (2026-10-15, the coordinator's message; the D-row is the controller's to append): the
+production shape fitting is **not deferrable** — it is the last gate before the 0C certification.
+Reasons, recorded as given: the primary test is a dependence-aware **block-resampling** p-value
+(tail-sensitive by construction, not rank-based); thin null tails make the certified error bound
+**optimistic** (fat-tailed real data produce more spurious extremes than the nulls sample — the
+dangerous direction, and the "never certify small and search large" failure class, PD41); [G p.24]
+requires fat tails **and** clustered volatility of the nulls; fixture C5-A1's own reading says the
+production generator "must reach the measured magnitudes"; and the window is right (no campaign has
+run, no result has been viewed). Blast radius (again as ruled): **the production construction
+only** — the fixture-scale worlds, the shuffle gates and their exact-0 properties are untouched.
+
+### 19.1 The refined target reading (proposed with evidence; the controller ratifies it in a D-row)
+
+Measured on the locked discovery region (the same panel as the v2 fit; the commands are in §19.4):
+
+* **The raw pooled kurtosis 192.029 is not a stationary property of the panel.** One calendar day
+  carries **93.15 %** of the pooled fourth central sum (2021-01-28; top-5 days 94.85 %, top-10
+  95.73 %, top-20 96.56 %, top-50 97.79 %). Excluding the top-k instrument-day |returns|:
+  k=1 -> **14.73**, k=5 -> 12.31, k=10 -> 11.37, k=20 -> 10.41, k=50 -> 8.90, k=100 -> 7.78,
+  k=200 -> 6.51, k=500 -> 5.07. Its block-resampled SD is **162.3** (100 reps, 7-day synchronized
+  blocks, seed 20261015; 2.5-97.5% band [11.9, 515.9]) — the statistic is essentially unidentified
+  on this sample. Chasing it would imply a near-infinite-variance innovation law (invalidating the
+  search's own statistics) and is refused.
+* **The panel's cross-sectional scale heterogeneity is already carried by the construction** (the
+  measured per-instrument scales are its input), so the shape parameter that remains is the shape
+  of the **standardized** panel: standardising each instrument's returns by its own population sd
+  and pooling gives **standardized kurtosis 21.876**, **standardized skew 1.224**. The raw 192.029
+  is published beside this everywhere.
+* **Clustering**: the pooled ar1-of-squared-returns (the v2 row's own convention, raw) is
+  **0.016168** over 59,558 consecutive pairs; the standardized-pool convention gives 0.078790; the
+  **per-instrument** statistic — the one that says what an instrument's own series looks like — has
+  median **0.016161** (raw) with quartiles 0.0093 / 0.1411 and mean 0.0553 over 165 instruments.
+  The v2 construction's failure was 0.0162 vs -0.0302: **no clustering at all**.
+* **The quantile ladder** (pooled standardized; the per-instrument median profile beside it):
+  q0.001 -4.566 (-3.556), q0.01 -2.453 (-2.402), q0.05 -1.449 (-1.468), q0.25 -0.495 (-0.531),
+  q0.5 -0.032 (-0.032), q0.75 0.431 (0.456), q0.95 1.5487 (1.504), q0.99 3.0483 (2.675),
+  q0.999 6.2526 (3.502).
+* **Tolerances**: the shape/clustering rows are banded by the **block-resampled SD** (the frozen
+  spec's `bootstrap.block_lengths_days` minimum = 7-day synchronized calendar blocks, a declared
+  100-repetition diagnostic count, the explicit seed `20261015` — PD37's declared protocol applied
+  to the panel statistic instead of to a strategy's returns). The i.i.d. estimator SE is *not* used
+  for these rows: it is absurdly optimistic for a crisis-driven, clustered sample (kurtosis i.i.d.
+  SE 0.02 against the block SD 4.50). Measured bands: standardized kurtosis **4.499**,
+  standardized skew **0.2101**, q0.95 **0.0300**, q0.99 **0.0569**, q0.999 **0.1849**, raw pooled
+  kurtosis **162.3**; the raw pooled ar1's own band is measured at the landing and published in the
+  report's diagnostics.
+
+**The scored reading proposed** (and frozen at v3):
+
+| row | measured statistic (proposed) | band |
+|---|---|---|
+| `kurtosis` | the **standardized pooled** raw kurtosis 21.876 (the raw 192.029 published beside, with the crisis ladder) | block SD |
+| `skew` | the **standardized pooled** skewness 1.224 | block SD |
+| `ar1_of_squared_returns` | unchanged (the pooled raw convention, 0.016168) | block SD |
+
+The quantile ladder, the per-instrument profile, the raw kurtosis and the crisis attribution are
+**published diagnostics** (not rows): they carry the evidence, and the ladder's shoulder is
+*stated* to be unreachable by the fitted family (§19.3) rather than scored.
+
+### 19.2 The mechanism: a fitted shared volatility-scale process
+
+The fitted production construction gains one object (the fixture-scale worlds are untouched):
+
+```
+r_{i,d} = k * S_d * [ lambda_i*u_d*f + a_i*b_d + c_i*e_d ] - row_mean_i     (recentred per row)
+```
+
+with `S_d` the **fitted day-scale process**: `S_d = A` on the *active* days, 1 elsewhere, where the
+active days are the first `L` days of every `stride`-th 8-day block at phase `p` (an arrangement
+exactly aligned to the declared shape's 8-day period, so `p` selects which part of the shape is
+amplified: `p in {6, 7}` are the burst days, `{0..5}` the plateau), with the block count set by the
+occupancy `phi`. Four fitted parameters — **A, phi, L, p** — and the two v2 parameters re-solved on
+the extended construction (the overall scale `k` re-matches the pooled variance; the factor-load
+scale re-matches rho-bar, whose achievable range is unchanged).
+
+**Fit rule** (deterministic; no hidden state): a **declared enumerated grid** over
+`A in {2,3,4,5,6} x phi in {0.02,0.05,0.10} x L in {1,2,3} x p in {0,4,6,7}`, each member scored
+by the declared scalar (the maximum normalized absolute deviation over the three scored targets:
+standardized kurtosis, standardized skew, raw pooled ar1), the minimum selected with the declared
+deterministic tie-break (smallest A, then phi, then L, then p); a grid member's statistics come
+from the exact per-class power-sum evaluator (the tape's pooled moments factor over the instrument
+classes), and the *selected* member's realized values from the same general moment functions as the
+measured column. A minimum sitting on a grid boundary is reported as such.
+
+**Why this mechanism** (measured, §19.4): scaling only the idiosyncratic component leaves the
+pooled tails untouched (kurtosis 2.95 -> 3.6 over the whole tested range) because the pooled tail
+is driven by the **shared** channel; the shared process moves both the tails (kurtosis 2.95 ->
+139.6) and the clustering (per-instrument ar1 median 0.10 -> 0.31, pooled ar1 -0.04 -> +0.21), and
+the phase `p` is the skew handle (burst-aligned raises the skew, plateau-aligned lowers it) — one
+law for both defects, exactly the controller's "fatten tails and create squared-return
+autocorrelation at once".
+
+### 19.3 The achievable range (the proof the delta carries)
+
+* standardized kurtosis 2.95 ... 139.6 — the target 21.876 (+-4.50) is inside; a three-state
+  variant reaches 60+ and was rejected as unnecessary complexity;
+* standardized skew 0.87 ... 7.8 (two-state, whole-row) — the target 1.224 (+-0.210) is inside, and
+  the phase handle spans it;
+* pooled ar1 -0.040 ... +0.21 — the target 0.01616 is inside;
+* per-instrument ar1 median 0.10 ... 0.31 — the raw target 0.0162 sits at the *base* end; the fit
+  must therefore keep the process modest, which the ar1 target itself enforces;
+* **quantile ladder: the shoulder is NOT reachable** — every family member tested gives pooled
+  q0.99 in [1.37, 2.77] against the measured 3.048 (+-0.057) — recorded as escalation **E7** and
+  published as a diagnostic with its gap. The extreme quantile IS reachable (q0.999 in
+  [2.3, 15.8] against 6.253 +- 0.185).
+
+**No presently-matching row is traded away**: the extended construction re-solves its scale and its
+factor-load scale, so the pooled variance, rho-bar, the scale dispersion, the three ledger
+identities and the zero-mean identity keep their v2 strength (the landing asserts each at the v2
+tolerance); the shuffle gates run on the *fixture* tape and are untouched (proved by re-running the
+gate suite and the oracle at the landing).
+
+### 19.4 Recorded at drafting (the evidence commands)
+
+* the panel read + the standardized profile + the crisis ladder: raw pooled kurt 192.0285 / skew
+  3.9392; standardized pooled kurt 21.8766 / skew 1.2238; the top-day attribution 93.1465 %
+  (2021-01-28) and the excluded-day ladder; the per-instrument quantile profile; the
+  per-instrument ar1 distribution;
+* the bootstrap bands (100 reps, 7-day blocks, seed 20261015) with the module's own conventions:
+  std_kurt 21.8763, std_skew 1.2238, ar1_pooled 0.078790 (standardized convention), ar1_median
+  0.096969, raw_kurt 192.0254, q0.95 1.5487, q0.99 3.0483, q0.999 6.2526, with the SDs of §19.1;
+* the mechanism ranges above, including the recorded *negative* result for the idiosyncratic-only
+  variant. The probe scripts are scratch (outside the repository); every number the design relies
+  on is re-computed by the fit itself and published in the artifact.
+
+### 19.5 The v3 record
+
+`specs/search_spec.yaml` FROZEN_v2 -> **FROZEN_v3** with the written reason ([G p.9]) covering the
+shape/clustering completion; the flip is the v2 procedure again (enumerated fills, staged,
+validated, committed, replayable from the recorded **v2** input-of-record
+`tests/unit/search/c5_spec_frozen_v2.yaml`), `SUPERSEDED_STATUSES` grows to `("FROZEN_v1",
+"FROZEN_v2")`, and `aiquant.search.c0b`'s pinned status is untouched. The report revision is
+`c5_moment_fit_report_v2` (the same ten rows, the shape rows re-scoped per §19.1, plus a
+`diagnostics` block: the quantile ladder with its bands, the per-instrument profile, the raw
+kurtosis with the crisis ladder, the bootstrap provenance). The landing record (hashes, timings,
+the selected grid member, the realized rows) is appended as §20 when the run lands.
+
+## 20. The v3 landing record (the shape/clustering completion)
+
+### 20.1 The run and the artifacts
+
+Run 2026-10-15 from the worktree against the repository of record (`make c5-fit`'s command with
+`--phase write`, then `--phase freeze`): the panel read + the block bootstrap (100 reps) + the
+180-member declared grid + the general-path realization. Measured wall: **5 m 45 s** for the write
+phase and **9 m 21 s** for the freeze phase (the freeze re-runs the fit). The fit ran twice with
+byte-identical artifacts before the freeze.
+
+* `reports/gate_c/c5_fit/fit_report.json` — schema `c5_moment_fit_report_v2`, sha256
+  **`fa02d5c9c66033acb05be524d2dce94ae3ac61431c9018b7af84e67d35a21b2d`**, self-digest
+  **`139a567c06eca26f6d9ef035bd472d6cdec229a6120237c15fe2879097e8afef`**;
+* `reports/gate_c/c5_fit/fit_report.md` sha256 `5ee5a38380b6e19697ad507a6b0af637e3f1dc38c8423dab65d456067d0d2fac`;
+* the flip's input of record: `tests/unit/search/c5_spec_frozen_v2.yaml` (raw
+  `ebd306b7c22887db13b8fada43ddd77064cab5141a2271bcc3dea6721195e4f0`, canonical `03832ecf…`);
+* `specs/search_spec.yaml` **FROZEN_v3**, canonical
+  **`04ff2c16234e95b9d89962e4481315eaac5a585d5c2b74f93c386abb3b7d83d9`**, superseding
+  `FROZEN_v2` `03832ecfb8753b3d6959bb40cf3c0186eeb3a6512d07bbb62d0e5af602ba3cc0` and `FROZEN_v1`
+  `93b9348c33d730a332240d8e01bc9d8bbae20069cfba46c3cc028660b939272a`; 207 parameters,
+  `unresolved: 0`; the flip replays byte-for-byte from the recorded v2 snapshot.
+
+### 20.2 The fitted vector and the rows
+
+Selected grid member: **amplitude 6, occupancy 0.02, run length 3, shape phase 7** (burst-aligned),
+with the re-solved factor-load scale `0.3392955886856744766019336` and return scale
+`65.86922659591956092857760` milli.
+
+| row (refined convention) | measured | fitted | band | within |
+|---|---|---|---|---|
+| `daily_return_sd` | 67.97281296913570685045629 | same to 25 digits | estimator SE 0.1957 | **true** |
+| `kurtosis` (standardized pooled) | 21.87627485360524197044396 | 17.80066441568958835159060 | block SD 4.499 | **true** |
+| `skew` (standardized pooled) | 1.223818588658494793857751 | 1.566523829010294544976726 | block SD 0.2101 | **false** (gap +0.3427) |
+| `ar1_of_squared_returns` (raw pooled) | 0.01616809420434710716495005 | 0.05645515597694929818456612 | block SD 0.103813702417727137038476987677 | **true** |
+| `average_pairwise_correlation` | 0.5193978466323319250234251 | same to 25 digits | estimator SE | **true** |
+| `cross_sectional_dispersion` | 16.73045025295773168165500 | 16.77940078168784069406160 | estimator SE | **true** |
+| the three ledger rows + zero conditional mean | identities | identities | exact 0 | **true** |
+
+Against v2 this is a strict improvement: `kurtosis` was 2.755 vs 192.029 (**false**) and
+`ar1_of_squared_returns` −0.0302 vs 0.0162 (**false**); both are now matched, and every v2-matched
+row keeps its v2 strength (sd, ρ̄ to 25 digits, the scale dispersion, the identities).
+
+### 20.3 The published trade-off (the one remaining gap, never bent)
+
+The 180-member grid's head is in the artifact (`diagnostics.fit_grid.best`): the score-optimal
+member matches the kurtosis (17.80 vs 21.88) and the clustering but misses the skew (1.567 vs
+1.224 ± 0.210), while a grid member matching the skew almost exactly (1.2264) misses the kurtosis
+by twice its band (12.95). **No member of the declared family has both inside their bands** — the
+mechanism raises the positive skew as it fattens the tails (the shared shape's burst channel is
+positive), and the phase handle cannot separate the two. Recorded as **escalation E8** (a fitted
+sign-mix on the active days is the natural next mechanism), published in the artifact's `limits`
+and re-scored here rather than hidden: `within: false` for the skew row with the achievable-set
+evidence beside it.
+
+The standardized quantile ladder is a *diagnostic* (published with its bands in the artifact): the
+fitted shoulder is thinner than the panel's (q0.99 3.111 vs 3.048 ± 0.057 — just outside) and the
+extreme quantile overshoots (q0.999 8.246 vs 6.253 ± 0.185); the raw pooled kurtosis is published
+beside with its crisis ladder (top day 2021-01-28, 93.1465 % of the fourth central sum; the
+top-k-excluded ladder 192.03 / 14.73 / 12.31 / 11.37 / 10.41 / 8.90 / 7.78 / 6.51 / 5.07).
+
+### 20.4 Verification at the landing
+
+Targeted suites (`tests/unit/search`, `tests/unit/nulls`, `tests/unit/campaigns`), `make oracles`,
+`ruff check`/`format --check`, `mypy --strict src` and the full `make check` on the committed tree —
+the final report records each command with its real output. The shuffle gates and their exact-0
+properties are untouched (the fixture tape is unchanged; the C5 gate suite and the c5 oracle lines
+pass). Every test the v3 bump invalidated was updated to assert the new truth with the same
+strength (the search-spec pins, the C6 fixture spec, the record schema's status const, the C5
+landing tests, the machinery tests' new signatures).

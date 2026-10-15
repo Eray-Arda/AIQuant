@@ -32,14 +32,21 @@ from aiquant.nulls.real_fit import (
     InstrumentBars,
     MembershipLedger,
     PanelMeasurement,
+    _declared_shape,
+    block_bootstrap_bands,
+    crisis_analysis,
+    fit_grid,
+    fit_targets,
     fit_vector,
     fitted_measurement,
     measure_moments,
     measure_panel,
+    normalized_scales,
     read_klines_manifest,
     read_membership_log,
     read_panel_bars,
     sha256_file,
+    shape_statistics,
 )
 from aiquant.nulls.real_fit_report import (
     ARTIFACT_DIR,
@@ -237,8 +244,20 @@ def _report_for(
     )
     measurement = measure_panel(ledger, bars)
     moments = measure_moments(measurement)
-    vector = fit_vector(measurement, moments)
-    fitted = measure_moments(fitted_measurement(measurement, vector))
+    shape = shape_statistics(measurement)
+    bands = block_bootstrap_bands(measurement)
+    vector = fit_vector(measurement, moments, shape, bands)
+    grid = fit_grid(
+        measurement,
+        moments,
+        _declared_shape(len(vector.per_instrument_scale_milli), len(measurement.days)),
+        normalized_scales(measurement),
+        fit_targets(shape, bands),
+    )
+    fitted_panel = fitted_measurement(measurement, vector)
+    fitted = measure_moments(fitted_panel)
+    fitted_shape = shape_statistics(fitted_panel)
+    crisis = crisis_analysis(measurement)
     counts = {
         "membership_rows_scanned": measurement.rows_scanned,
         "membership_rows_in_region": measurement.rows_in_region,
@@ -260,6 +279,12 @@ def _report_for(
         "not_computable_medians": measurement.not_computable_medians,
         "archives_read": measurement.archives_read,
         "hourly_rows_read": measurement.hourly_rows,
+        "shape_standardized_count": shape.standardized_count,
+        "shape_pooled_ar1_pairs": shape.pooled_ar1_pairs,
+        "shape_instrument_ar1_count": shape.instrument_ar1_count,
+        "bootstrap_repetitions": bands.repetitions,
+        "bootstrap_block_days": bands.block_days,
+        "bootstrap_seed": bands.seed,
         "missing_by_reason": dict(measurement.missing_by_reason),
     }
     precision = {
@@ -287,6 +312,11 @@ def _report_for(
         moments=moments,
         vector=vector,
         fitted_moments=fitted,
+        measured_shape=shape,
+        fitted_shape=fitted_shape,
+        grid=grid,
+        bands=bands,
+        crisis=crisis,
         spec_path=str(_relative_to(spec_path, repo_root)),
         spec_status=str(spec.value("metadata.status")),
         spec_sha256=spec.sha256,

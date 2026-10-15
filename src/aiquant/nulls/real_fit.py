@@ -25,6 +25,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import random
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -109,6 +110,27 @@ SHAPE_PERIOD_DAYS: Final = 8
 BOUNDED_AGGREGATION_PRECISION: Final = 30
 #: Design §7 E2: the pairwise-correlation row's minimum common eligible days (proposed default).
 MIN_PAIR_OVERLAP_DAYS: Final = 30
+#: The declared standardized quantile levels (the published diagnostics; design §19.1).
+QUANTILE_LEVELS: Final[tuple[str, ...]] = (
+    "0.001",
+    "0.01",
+    "0.05",
+    "0.25",
+    "0.5",
+    "0.75",
+    "0.95",
+    "0.99",
+    "0.999",
+)
+#: The block bootstrap's declared protocol (design §19.1; PD37's smallest block length).
+BOOTSTRAP_BLOCK_DAYS: Final = 7
+BOOTSTRAP_REPETITIONS: Final = 100
+BOOTSTRAP_SEED: Final = 20261015
+#: The fit's declared grid (design §19.2): amplitudes, occupancies, run lengths, shape phases.
+FIT_AMPLITUDES: Final[tuple[str, ...]] = ("2", "3", "4", "5", "6")
+FIT_OCCUPANCIES: Final[tuple[str, ...]] = ("0.02", "0.05", "0.10")
+FIT_RUN_DAYS: Final[tuple[int, ...]] = (1, 2, 3)
+FIT_PHASES: Final[tuple[int, ...]] = (0, 4, 6, 7)
 #: The fit solver's iteration bound and relative bracket tolerance (design §8.1).
 SOLVER_ITERATIONS: Final = 200
 SOLVER_TOLERANCE: Final = Decimal("1e-30")
@@ -147,7 +169,7 @@ class FitRefusal(StrEnum):
     HEADER_SHAPE_UNSUPPORTED = "HEADER_SHAPE_UNSUPPORTED"
     HEADER_MARKER_NOT_UNIQUE = "HEADER_MARKER_NOT_UNIQUE"
     STAGED_SPEC_INVALID = "STAGED_SPEC_INVALID"
-    FROZEN_SPEC_ALREADY_V2 = "FROZEN_SPEC_ALREADY_V2"
+    FROZEN_SPEC_ALREADY_V3 = "FROZEN_SPEC_ALREADY_V3"
 
 
 class FitError(ValueError):
@@ -851,10 +873,254 @@ def _skew_se(count: Decimal) -> Decimal:
         return _decimal_sqrt(6 * count * (count - 1) / ((count - 2) * (count + 1) * (count + 3)))
 
 
+# ------------------------------------------- the shape/clustering statistics (design §19.1)
+@dataclass(frozen=True, slots=True)
+class ShapeStatistics:
+    """The refined shape/clustering statistic set (measured or realized, one implementation)."""
+
+    standardized_kurtosis: Decimal
+    standardized_skew: Decimal
+    pooled_ar1_raw: Decimal
+    per_instrument_ar1_median: Decimal
+    quantiles: tuple[tuple[str, Decimal], ...]
+    raw_kurtosis: Decimal
+    standardized_count: int
+    pooled_ar1_pairs: int
+    instrument_ar1_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class ShapeBands:
+    """The block-resampled SDs of the shape/clustering statistics (design §19.1)."""
+
+    standardized_kurtosis: Decimal
+    standardized_skew: Decimal
+    pooled_ar1_raw: Decimal
+    quantiles: tuple[tuple[str, Decimal], ...]
+    repetitions: int
+    block_days: int
+    seed: int
+    raw_kurtosis: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class CrisisAnalysis:
+    """The raw pooled kurtosis' small-sample evidence (design §19.1)."""
+
+    raw_kurtosis: Decimal
+    excluded_ladder: tuple[tuple[int, Decimal], ...]
+    top_day: str
+    top_day_share: Decimal
+    top_shares: tuple[tuple[int, Decimal], ...]
+
+
+def shape_statistics(measurement: PanelMeasurement) -> ShapeStatistics:
+    """The standardized shape, the raw pooled ar1 and the per-instrument/quantile profile.
+
+    The standardization uses each instrument's own population mean and sd over its observations
+    (the same sample the moments row reads); instruments without a measurable scale are excluded,
+    exactly as the construction excludes them (never zero-filled).
+    """
+    series = measurement.series()
+    with localcontext(_WORKING):
+        z_pool: list[Decimal] = []
+        ar1_values: list[Decimal] = []
+        for instrument in measurement.instruments_with_returns:
+            values = list(series[instrument].values())
+            if len(values) < 2:
+                continue
+            count = len(values)
+            mean = _sum(values) / count
+            variance = _sum((value - mean) ** 2 for value in values) / count
+            if variance <= 0:
+                continue
+            sd = _decimal_sqrt(variance)
+            z_pool.extend((value - mean) / sd for value in values)
+            ar1, _pairs = ar1_of_squared_returns({instrument: series[instrument]})
+            ar1_values.append(ar1)
+        if len(z_pool) < 2:
+            raise FitError(FitRefusal.SAMPLE_TOO_SMALL, "no standardized observation pool")
+        mean_z = _sum(z_pool) / len(z_pool)
+        m2 = _sum((value - mean_z) ** 2 for value in z_pool) / len(z_pool)
+        if m2 <= 0:
+            raise FitError(
+                FitRefusal.SAMPLE_TOO_SMALL,
+                "a bootstrap resample carries a zero standardized variance (undefined)",
+            )
+        m3 = _sum((value - mean_z) ** 3 for value in z_pool) / len(z_pool)
+        m4 = _sum((value - mean_z) ** 4 for value in z_pool) / len(z_pool)
+        ordered = sorted(z_pool)
+        quantiles = tuple(
+            (level, ordered[int(Decimal(level) * (len(ordered) - 1))]) for level in QUANTILE_LEVELS
+        )
+        ar1_values.sort()
+        raw_ar1, pairs = ar1_of_squared_returns(series)
+    return ShapeStatistics(
+        standardized_kurtosis=m4 / (m2 * m2),
+        standardized_skew=m3 / (m2 * _decimal_sqrt(m2)),
+        pooled_ar1_raw=raw_ar1,
+        per_instrument_ar1_median=ar1_values[len(ar1_values) // 2],
+        quantiles=quantiles,
+        raw_kurtosis=measure_moments(measurement).kurtosis,
+        standardized_count=len(z_pool),
+        pooled_ar1_pairs=pairs,
+        instrument_ar1_count=len(ar1_values),
+    )
+
+
+def crisis_analysis(measurement: PanelMeasurement) -> CrisisAnalysis:
+    """The raw pooled kurtosis' crisis attribution and the top-k-excluded ladder (design §19.1)."""
+    observations = list(measurement.observations)
+    values = [observation.ret_decimal for observation in observations]
+    with localcontext(_WORKING):
+        mean = _sum(values) / len(values)
+        m2 = _sum((v - mean) ** 2 for v in values) / len(values)
+        m4 = _sum((v - mean) ** 4 for v in values) / len(values)
+        per_day: dict[date, Decimal] = {}
+        for observation in observations:
+            per_day[observation.day] = (
+                per_day.get(observation.day, Decimal(0)) + (observation.ret_decimal - mean) ** 4
+            )
+        total = _sum(per_day.values())
+        ranked = sorted(per_day.items(), key=lambda item: (-item[1], item[0]))
+        top_day = ranked[0][0].isoformat()
+        top_day_share = ranked[0][1] / total
+        top_shares = tuple(
+            (k, _sum(value for _, value in ranked[:k]) / total) for k in (1, 5, 10, 20, 50)
+        )
+        ordered = sorted(values, key=abs)
+        ladder = []
+        ladder_keys = tuple(k for k in (0, 1, 5, 10, 20, 50, 100, 200, 500) if k < len(ordered))
+        for k in ladder_keys:
+            kept = ordered[: len(ordered) - k] if k else ordered
+            kept_mean = _sum(kept) / len(kept)
+            kept_m2 = _sum((v - kept_mean) ** 2 for v in kept) / len(kept)
+            kept_m4 = _sum((v - kept_mean) ** 4 for v in kept) / len(kept)
+            ladder.append((k, kept_m4 / (kept_m2 * kept_m2)))
+    return CrisisAnalysis(
+        raw_kurtosis=m4 / (m2 * m2),
+        excluded_ladder=tuple(ladder),
+        top_day=top_day,
+        top_day_share=top_day_share,
+        top_shares=top_shares,
+    )
+
+
+def block_bootstrap_bands(
+    measurement: PanelMeasurement,
+    *,
+    block_days: int = BOOTSTRAP_BLOCK_DAYS,
+    repetitions: int = BOOTSTRAP_REPETITIONS,
+    seed: int = BOOTSTRAP_SEED,
+) -> ShapeBands:
+    """The block-resampled SDs of the scored shape/clustering statistics (design §19.1).
+
+    Synchronized calendar blocks of ``block_days`` decision days (the frozen spec's declared
+    minimum bootstrap length), ``repetitions`` resamples, an explicit seed; every statistic is
+    recomputed on each resample by the same code the measured column uses (its conventions, not an
+    approximation).
+    """
+    days = list(measurement.days)
+    by_day: dict[date, list[tuple[str, Decimal]]] = {}
+    for observation in measurement.observations:
+        by_day.setdefault(observation.day, []).append(
+            (observation.instrument, observation.ret_decimal)
+        )
+    day_values = [by_day.get(day, []) for day in days]
+    block_count = len(days) // block_days
+    if block_count < 2:
+        raise FitError(FitRefusal.SAMPLE_TOO_SMALL, "fewer than two blocks for the bootstrap band")
+    rng = random.Random(seed)  # noqa: S311 - a declared deterministic resampling stream, not security
+    samples: dict[str, list[Decimal]] = {
+        "standardized_kurtosis": [],
+        "standardized_skew": [],
+        "pooled_ar1_raw": [],
+        "raw_kurtosis": [],
+        **{f"q{level}": [] for level in QUANTILE_LEVELS},
+    }
+    for _ in range(repetitions):
+        resampled: list[tuple[date, list[tuple[str, Decimal]]]] = []
+        while len(resampled) < len(days):
+            block = rng.randrange(block_count)
+            for offset in range(block_days):
+                index = block * block_days + offset
+                resampled.append((days[index], day_values[index]))
+        statistics = _resample_statistics(resampled[: len(days)])
+        for key, value in statistics.items():
+            samples[key].append(value)
+    with localcontext(_WORKING):
+        return ShapeBands(
+            standardized_kurtosis=_sd(samples["standardized_kurtosis"]),
+            standardized_skew=_sd(samples["standardized_skew"]),
+            pooled_ar1_raw=_sd(samples["pooled_ar1_raw"]),
+            quantiles=tuple((level, _sd(samples[f"q{level}"])) for level in QUANTILE_LEVELS),
+            repetitions=repetitions,
+            block_days=block_days,
+            seed=seed,
+            raw_kurtosis=_sd(samples["raw_kurtosis"]),
+        )
+
+
+def _sd(values: Sequence[Decimal]) -> Decimal:
+    """The sample standard deviation of a Decimal sample (1 if it is constant and non-empty)."""
+    if len(values) < 2:
+        return Decimal(0)
+    mean = _sum(values) / len(values)
+    return _decimal_sqrt(_sum((value - mean) ** 2 for value in values) / (len(values) - 1))
+
+
+def _resample_statistics(
+    resampled: Sequence[tuple[date, Sequence[tuple[str, Decimal]]]],
+) -> Mapping[str, Decimal]:
+    """The shape/clustering statistics of one resample (the measured column's own conventions)."""
+    per_instrument: dict[str, list[tuple[date, Decimal]]] = {}
+    raw: list[Decimal] = []
+    for day, rows in resampled:
+        for instrument, value in rows:
+            per_instrument.setdefault(instrument, []).append((day, value))
+            raw.append(value)
+    with localcontext(_WORKING):
+        z_pool: list[Decimal] = []
+        series: dict[str, dict[date, Decimal]] = {}
+        for instrument, instrument_rows in per_instrument.items():
+            instrument_rows.sort()
+            values = [value for _, value in instrument_rows]
+            if len(values) < 2:
+                continue
+            count = len(values)
+            mean = _sum(values) / count
+            variance = _sum((value - mean) ** 2 for value in values) / count
+            if variance <= 0:
+                continue
+            sd = _decimal_sqrt(variance)
+            z_pool.extend((value - mean) / sd for value in values)
+            series[instrument] = dict(instrument_rows)
+        if len(z_pool) < 2:
+            raise FitError(FitRefusal.SAMPLE_TOO_SMALL, "an empty bootstrap resample")
+        mean_z = _sum(z_pool) / len(z_pool)
+        m2 = _sum((value - mean_z) ** 2 for value in z_pool) / len(z_pool)
+        m3 = _sum((value - mean_z) ** 3 for value in z_pool) / len(z_pool)
+        m4 = _sum((value - mean_z) ** 4 for value in z_pool) / len(z_pool)
+        ordered = sorted(z_pool)
+        raw_ar1, _pairs = ar1_of_squared_returns(series)
+        mean_raw = _sum(raw) / len(raw)
+        raw_m2 = _sum((value - mean_raw) ** 2 for value in raw) / len(raw)
+        raw_m4 = _sum((value - mean_raw) ** 4 for value in raw) / len(raw)
+        out: dict[str, Decimal] = {
+            "standardized_kurtosis": m4 / (m2 * m2),
+            "standardized_skew": m3 / (m2 * _decimal_sqrt(m2)),
+            "pooled_ar1_raw": raw_ar1,
+            "raw_kurtosis": raw_m4 / (raw_m2 * raw_m2),
+        }
+        for level in QUANTILE_LEVELS:
+            out[f"q{level}"] = ordered[int(Decimal(level) * (len(ordered) - 1))]
+        return out
+
+
 # ------------------------------------------------------------------ the fitted construction
 @dataclass(frozen=True, slots=True)
 class FittedVector:
-    """The fitted parameter block of the declared W-ZE construction (design §8)."""
+    """The fitted parameter block of the declared W-ZE construction (design §8; §19 v3)."""
 
     instrument_count: int
     window_days: int
@@ -864,11 +1130,51 @@ class FittedVector:
     idio_load_scale: Decimal
     factor_channel_sign: str
     shape_period_days: int
+    #: The fitted volatility-scale process (design §19.2): the amplitude applied on the active
+    #: days, the fraction of days active, the run length and the 8-day shape phase they start at.
+    scale_amplitude: Decimal
+    scale_occupancy: Decimal
+    scale_run_days: int
+    scale_phase: int
     per_instrument_scale_milli: tuple[tuple[str, Decimal], ...]
     per_instrument_scale_sha256: str
     eligible_count_path_sha256: str
     liquidity_dispersion_sha256: str
     entry_exit_rate: Fraction
+
+
+def scale_profile(
+    days: int, *, amplitude: Decimal, occupancy: Decimal, run_days: int, phase: int
+) -> tuple[Decimal, ...]:
+    """The fitted day-scale process ``S_d`` (design §19.2): ``amplitude`` on the active days.
+
+    The active days are the first ``run_days`` days of every ``stride``-th 8-day block at phase
+    ``phase``, exactly aligned to the declared shape's 8-day period; the block count follows the
+    occupancy. Deterministic, exact and a pure function of the four parameters.
+    """
+    if days < SHAPE_PERIOD_DAYS:
+        raise FitError(FitRefusal.SAMPLE_TOO_SMALL, f"{days} days is shorter than one shape period")
+    if not 0 <= phase < SHAPE_PERIOD_DAYS:
+        raise FitError(FitRefusal.SAMPLE_TOO_SMALL, f"phase {phase} is outside 0..7")
+    if not 1 <= run_days <= SHAPE_PERIOD_DAYS:
+        raise FitError(FitRefusal.SAMPLE_TOO_SMALL, f"run length {run_days} is outside 1..8")
+    profile = [Decimal(1)] * days
+    active_target = int(occupancy * days)
+    if active_target < 1:
+        raise FitError(FitRefusal.SAMPLE_TOO_SMALL, f"occupancy {occupancy} activates no day")
+    block_count = days // SHAPE_PERIOD_DAYS
+    stride = max(1, block_count // max(1, active_target // run_days))
+    placed = 0
+    block = 0
+    while placed < active_target and block < block_count:
+        base = block * SHAPE_PERIOD_DAYS
+        for offset in range(run_days):
+            index = base + (phase + offset) % SHAPE_PERIOD_DAYS
+            if index < days:
+                profile[index] = amplitude
+        placed += run_days
+        block += stride
+    return tuple(profile)
 
 
 @dataclass(frozen=True, slots=True)
@@ -938,9 +1244,18 @@ def construction_series(
     decimals (the measured panel's unit), so the scale enters divided by ``1000`` — the one place
     the unit conversion happens, and the reason the realized column is computed by the very same
     moment functions as the measured column. Each row is normalized by its own population standard
-    deviation first, so the fitted per-instrument scales ARE the measured ones (design §8.1).
+    deviation first, so the fitted per-instrument scales ARE the measured ones (design §8.1), and
+    the fitted volatility-scale process ``S_d`` (design §19.2) multiplies the whole row before the
+    per-row recentring (which keeps the zero conditional mean exact).
     """
     shape = _declared_shape(len(instruments), len(days))
+    profile = scale_profile(
+        len(days),
+        amplitude=_sig_decimal(vector.scale_amplitude, sig=ROOT_SIGNIFICANT_DIGITS),
+        occupancy=_sig_decimal(vector.scale_occupancy, sig=ROOT_SIGNIFICANT_DIGITS),
+        run_days=vector.scale_run_days,
+        phase=vector.scale_phase,
+    )
     sign = Decimal(-1) if vector.factor_channel_sign == "negative" else Decimal(1)
     scales = dict(vector.per_instrument_scale_milli)
     with localcontext(_WORKING):
@@ -949,6 +1264,9 @@ def construction_series(
             for instrument in instruments
         ]
         mean_multiplier = _sum(millis) / len(millis)
+        # the published `return_scale_milli` already carries the multiplier quadratic mean
+        # (`target_sd_milli / sqrt(mean(m^2))`), so the pooled variance of the tape below is the
+        # measured pooled variance by construction
         scale = vector.return_scale_milli / 1000
         out: dict[str, Mapping[date, Decimal]] = {}
         for index, instrument in enumerate(instruments):
@@ -956,11 +1274,16 @@ def construction_series(
             factor = vector.factor_load_scale * sign
             idio = vector.idio_load_scale
             base = [
-                lam * factor * shape.u[day_index]
-                + idio * (a * shape.b[day_index] + c * shape.e[day_index])
+                profile[day_index]
+                * (
+                    lam * factor * shape.u[day_index]
+                    + idio * (a * shape.b[day_index] + c * shape.e[day_index])
+                )
                 for day_index in range(len(days))
             ]
-            row_variance = _sum(value * value for value in base) / len(base)
+            row_mean = _sum(base) / len(base)
+            row = [value - row_mean for value in base]
+            row_variance = _sum(value * value for value in row) / len(row)
             normalizer = _decimal_sqrt(row_variance)
             if normalizer == 0:
                 raise FitError(
@@ -969,7 +1292,7 @@ def construction_series(
                 )
             multiplier = scale * (millis[index] / mean_multiplier) / normalizer
             out[instrument] = {
-                day: base[day_index] * multiplier for day_index, day in enumerate(days)
+                day: row[day_index] * multiplier for day_index, day in enumerate(days)
             }
     return out
 
@@ -1013,95 +1336,16 @@ def fitted_measurement(measurement: PanelMeasurement, vector: FittedVector) -> P
     )
 
 
-def _construction_unit_variance(
-    shape: _Shape,
-    multipliers: Sequence[Decimal],
-    factor_scale: Decimal,
-    idio_scale: Decimal,
-) -> Decimal:
-    """The pooled variance of the unit construction ``multiplier_i * base(class_i, d) / sd_i``.
+def fitted_instrument_ids(measurement: PanelMeasurement) -> tuple[str, ...]:
+    """The instruments the fitted construction carries: those with a *measurable* scale.
 
-    Each row is normalized to its own unit population standard deviation before the multiplier
-    applies (so the fitted per-instrument scales ARE the measured ones, design §8.1/§5 item 6),
-    and every channel is centred (the pooled mean is exactly 0): the pooled variance is therefore
-    the mean of ``multiplier_i**2``. ``factor_scale``/``idio_scale``/``shape`` stay in the signature
-    because they define the row whose normalization the scheme implies.
+    An instrument with fewer than two eligible returns has no measurable daily-return scale (its
+    dispersion contribution is undefined, the same PD4/PD22 warm-up rule the eligibility gate
+    applies) and is excluded from the construction; the count is published in the report's counts
+    and stated in its limits. A *zero* scale (a flat series) is kept: the instrument is real, and
+    its pairwise correlations are dropped by the zero-variance rule, never invented.
     """
-    del shape, factor_scale, idio_scale  # the normalization makes the variance their-independent
-    with localcontext(_WORKING):
-        return _sum(multiplier * multiplier for multiplier in multipliers) / len(multipliers)
-
-
-def _class_pair_correlation(shape: _Shape, factor_scale: Decimal, idio_scale: Decimal) -> Decimal:
-    """The pair-count-weighted mean pairwise correlation of the construction's four classes.
-
-    A correlation is invariant under the per-instrument multipliers, so the mean over all
-    instrument pairs is the count-weighted mean of the distinct class-pair correlations.
-    """
-    with localcontext(_WORKING):
-        iu2 = _sum(value * value for value in shape.u)
-        ib2 = _sum(value * value for value in shape.b)
-        ie2 = _sum(value * value for value in shape.e)
-        cub = _sum(x * y for x, y in zip(shape.u, shape.b, strict=True))
-        cue = _sum(x * y for x, y in zip(shape.u, shape.e, strict=True))
-        cbe = _sum(x * y for x, y in zip(shape.b, shape.e, strict=True))
-
-        def variance(loadings: tuple[Fraction, Fraction, Fraction]) -> Decimal:
-            lam, a, c = _loadings_decimal(loadings)
-            f, i, j = lam * factor_scale, a * idio_scale, c * idio_scale
-            return (
-                f * f * iu2
-                + i * i * ib2
-                + j * j * ie2
-                + 2 * f * i * cub
-                + 2 * f * j * cue
-                + 2 * i * j * cbe
-            )
-
-        def covariance(
-            first: tuple[Fraction, Fraction, Fraction],
-            second: tuple[Fraction, Fraction, Fraction],
-        ) -> Decimal:
-            lam1, a1, c1 = _loadings_decimal(first)
-            lam2, a2, c2 = _loadings_decimal(second)
-            f1, f2 = lam1 * factor_scale, lam2 * factor_scale
-            i1, i2 = a1 * idio_scale, a2 * idio_scale
-            j1, j2 = c1 * idio_scale, c2 * idio_scale
-            return (
-                f1 * f2 * iu2
-                + i1 * i2 * ib2
-                + j1 * j2 * ie2
-                + (f1 * i2 + i1 * f2) * cub
-                + (f1 * j2 + j1 * f2) * cue
-                + (i1 * j2 + j1 * i2) * cbe
-            )
-
-        counts = Counter(shape.classes)
-        classes = sorted(counts)
-        total = Decimal(0)
-        weight = 0
-        for index, first in enumerate(classes):
-            for second in classes[index:]:
-                pair_count = (
-                    counts[first] * (counts[first] - 1) // 2
-                    if first == second
-                    else counts[first] * counts[second]
-                )
-                if pair_count == 0:
-                    continue
-                variance_first = variance(first)
-                variance_second = variance(second)
-                if variance_first <= 0 or variance_second <= 0:
-                    continue
-                total += (
-                    pair_count
-                    * covariance(first, second)
-                    / (_decimal_sqrt(variance_first) * _decimal_sqrt(variance_second))
-                )
-                weight += pair_count
-        if weight == 0:
-            return Decimal(0)
-        return total / weight
+    return tuple(instrument for instrument, _ in _per_instrument_scales(measurement))
 
 
 def _bisect(
@@ -1115,7 +1359,7 @@ def _bisect(
 
     ``bracketed`` is False when the target lies outside the bracket: the returned value is then
     the boundary the function's range is closest to, and the caller publishes the gap honestly
-    (design §8.1 item 5) — a tolerance is never bent.
+    (design §8.1 item 5) - a tolerance is never bent.
     """
     with localcontext(_WORKING):
         f_low, f_high = function(low), function(high)
@@ -1133,31 +1377,163 @@ def _bisect(
         return (low + high) / 2, True
 
 
-def fitted_instrument_ids(measurement: PanelMeasurement) -> tuple[str, ...]:
-    """The instruments the fitted construction carries: those with a *measurable* scale.
+def _construction_rows(
+    shape: _Shape,
+    profile: Sequence[Decimal],
+    factor_scale: Decimal,
+    idio_scale: Decimal,
+) -> Mapping[tuple[Fraction, Fraction, Fraction], tuple[Decimal, ...]]:
+    """One centred, unit-sd row per instrument class (the scale process applied per day)."""
+    out: dict[tuple[Fraction, Fraction, Fraction], tuple[Decimal, ...]] = {}
+    for loadings in sorted(set(shape.classes)):
+        lam, a, c = _loadings_decimal(loadings)
+        raw = [
+            profile[index]
+            * (
+                lam * factor_scale * shape.u[index]
+                + idio_scale * (a * shape.b[index] + c * shape.e[index])
+            )
+            for index in range(shape.days)
+        ]
+        mean = _sum(raw) / len(raw)
+        row = [value - mean for value in raw]
+        variance = _sum(value * value for value in row) / len(row)
+        if variance <= 0:
+            raise FitError(
+                FitRefusal.SAMPLE_TOO_SMALL, f"{loadings}: a construction row has zero variance"
+            )
+        sd = _decimal_sqrt(variance)
+        out[loadings] = tuple(value / sd for value in row)
+    return out
 
-    An instrument with fewer than two eligible returns has no measurable daily-return scale (its
-    dispersion contribution is undefined, the same PD4/PD22 warm-up rule the eligibility gate
-    applies) and is excluded from the construction; the count is published in the report's counts
-    and stated in its limits. A *zero* scale (a flat series) is kept: the instrument is real, and
-    its pairwise correlations are dropped by the zero-variance rule, never invented.
+
+def _class_counts(shape: _Shape) -> Mapping[tuple[Fraction, Fraction, Fraction], int]:
+    counts: dict[tuple[Fraction, Fraction, Fraction], int] = {}
+    for loadings in shape.classes:
+        counts[loadings] = counts.get(loadings, 0) + 1
+    return counts
+
+
+def _analytic_shape_statistics(
+    shape: _Shape,
+    normalized: Sequence[Decimal],
+    profile: Sequence[Decimal],
+    factor_scale: Decimal,
+) -> tuple[Decimal, Decimal, Decimal]:
+    """``(standardized_kurtosis, standardized_skew, pooled_ar1_raw)`` by class factorization.
+
+    The fitted multipliers cancel in the standardized statistics (each row is standardized by its
+    own sd) and appear in the pooled ar1 only through ``sum_i multiplier_i**4`` per class, so the
+    evaluator is exact and cheap -- the fit grid's inner loop (design §19.2).
     """
-    return tuple(instrument for instrument, _ in _per_instrument_scales(measurement))
+    rows = _construction_rows(shape, profile, factor_scale, Decimal(1))
+    counts = _class_counts(shape)
+    with localcontext(_WORKING):
+        fourth: dict[tuple[Fraction, Fraction, Fraction], Decimal] = {}
+        for loadings, multiplier in zip(shape.classes, normalized, strict=True):
+            fourth[loadings] = fourth.get(loadings, Decimal(0)) + multiplier**4
+        z2 = z3 = z4 = Decimal(0)
+        pooled_num = pooled_den = Decimal(0)
+        for loadings, row in rows.items():
+            count = counts[loadings]
+            z2 += count * _sum(value * value for value in row)
+            z3 += count * _sum(value**3 for value in row)
+            z4 += count * _sum(value**4 for value in row)
+            squares = [value * value for value in row]
+            mean = _sum(squares) / len(squares)
+            num = _sum(
+                (squares[index] - mean) * (squares[index + 1] - mean)
+                for index in range(len(squares) - 1)
+            )
+            den = _sum((squares[index] - mean) ** 2 for index in range(len(squares) - 1))
+            pooled_num += fourth[loadings] * num
+            pooled_den += fourth[loadings] * den
+        n = len(shape.classes) * shape.days
+        m2 = z2 / n
+        m3 = z3 / n
+        m4 = z4 / n
+        ar1 = pooled_num / pooled_den if pooled_den else Decimal(0)
+        return m4 / (m2 * m2), m3 / (m2 * _decimal_sqrt(m2)), ar1
 
 
-def fit_vector(measurement: PanelMeasurement, moments: PanelMoments) -> FittedVector:
-    """Fit the declared construction's parameters to the measured moments (design §8.1).
+def _profile_rho_bar(
+    shape: _Shape,
+    profile: Sequence[Decimal],
+    factor_scale: Decimal,
+) -> Decimal:
+    """The pair-count-weighted mean pairwise correlation with the scale process applied."""
+    rows = _construction_rows(shape, profile, factor_scale, Decimal(1))
+    counts = _class_counts(shape)
+    with localcontext(_WORKING):
+        classes = sorted(rows)
+        total = Decimal(0)
+        weight = 0
+        for index, first in enumerate(classes):
+            first_row = rows[first]
+            for second in classes[index:]:
+                pair_count = (
+                    counts[first] * (counts[first] - 1) // 2
+                    if first == second
+                    else counts[first] * counts[second]
+                )
+                if pair_count == 0:
+                    continue
+                second_row = rows[second]
+                # the rows are centred and normalized, so the mean product IS the correlation
+                total += pair_count * (
+                    _sum(x * y for x, y in zip(first_row, second_row, strict=True)) / shape.days
+                )
+                weight += pair_count
+        if weight == 0:
+            return Decimal(0)
+        return total / weight
 
-    The fitted parameters are the overall return scale (matching the measured pooled variance
-    exactly), the factor-loading scale (bisection on the realized average pairwise correlation)
-    and the declared factor-channel sign (chosen to match the measured skew's sign). ``idio``
-    stays 1: the declared shape's achievable pooled kurtosis range is about [1.96, 4.46] against
-    the panel's far higher value (measured; design §12/E5), so a kurtosis fit would only trade the
-    correlation fit away.
+
+@dataclass(frozen=True, slots=True)
+class GridMember:
+    """One evaluated member of the declared fit grid (design §19.2's evidence)."""
+
+    amplitude: Decimal
+    occupancy: Decimal
+    run_days: int
+    phase: int
+    factor_load_scale: Decimal
+    standardized_kurtosis: Decimal
+    standardized_skew: Decimal
+    pooled_ar1_raw: Decimal
+    score: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class FitTargets:
+    """The refined scored targets and their bands (design §19.1)."""
+
+    standardized_kurtosis: Decimal
+    standardized_skew: Decimal
+    pooled_ar1_raw: Decimal
+    kurtosis_band: Decimal
+    skew_band: Decimal
+    ar1_band: Decimal
+
+
+def fit_vector(
+    measurement: PanelMeasurement,
+    moments: PanelMoments,
+    shape_statistics_value: ShapeStatistics,
+    bands: ShapeBands,
+) -> FittedVector:
+    """Fit the construction's parameters (design §8.1 and §19.2).
+
+    Two v2 parameters are re-solved on the extended construction (the overall scale matches the
+    measured pooled variance; the factor-load scale matches the measured average pairwise
+    correlation to the published digits) and four new ones -- the volatility-scale process's
+    amplitude, occupancy, run length and shape phase -- are chosen by the **declared enumerated
+    grid** over the three scored shape/clustering targets, scored by the maximum normalized
+    absolute deviation and tie-broken deterministically (smallest amplitude, occupancy, run
+    length, phase).
 
     Raises:
-        FitError: fewer than two instruments, a non-positive mean scale, or a construction whose
-            unit variance is zero.
+        FitError: fewer than two instruments, a non-positive mean scale, or an empty grid.
     """
     instruments = fitted_instrument_ids(measurement)
     if len(instruments) < 2:
@@ -1170,23 +1546,25 @@ def fit_vector(measurement: PanelMeasurement, moments: PanelMoments) -> FittedVe
         raise FitError(FitRefusal.SAMPLE_TOO_SMALL, "the panel's mean scale is zero")
     normalized = tuple(scales[instrument] / mean_scale for instrument in instruments)
     shape = _declared_shape(len(instruments), len(measurement.days))
-
-    def rho_of(factor_scale: Decimal) -> Decimal:
-        return _class_pair_correlation(shape, factor_scale, Decimal(1))
-
-    factor_scale, _bracketed = _bisect(
-        rho_of,
-        target=moments.average_pairwise_correlation,
-        low=Decimal("1e-6"),
-        high=Decimal("1e6"),
+    targets = FitTargets(
+        standardized_kurtosis=shape_statistics_value.standardized_kurtosis,
+        standardized_skew=shape_statistics_value.standardized_skew,
+        pooled_ar1_raw=shape_statistics_value.pooled_ar1_raw,
+        kurtosis_band=bands.standardized_kurtosis,
+        skew_band=bands.standardized_skew,
+        ar1_band=bands.pooled_ar1_raw,
     )
     sign = "negative" if moments.skew < -tolerance_of("skew", moments) else "positive"
-    unit_variance = _construction_unit_variance(shape, normalized, factor_scale, Decimal(1))
-    if unit_variance <= 0:
-        raise FitError(FitRefusal.SAMPLE_TOO_SMALL, "the construction's unit variance is zero")
+    members = fit_grid(measurement, moments, shape, normalized, targets)
+    if not members:
+        raise FitError(FitRefusal.SOLVER_DID_NOT_CONVERGE, "the fit grid is empty")
+    best = members[0]
+    factor_scale = best.factor_load_scale
+    mean_square = _sum(value * value for value in normalized) / len(normalized)
     target_variance = moments.variance_decimal * 1000 * 1000
     with localcontext(_WORKING):
-        return_scale = _decimal_sqrt(target_variance / unit_variance)
+        target_sd_milli = _decimal_sqrt(target_variance)
+        return_scale = target_sd_milli / _decimal_sqrt(mean_square)
     per_instrument = tuple((instrument, scales[instrument]) for instrument in instruments)
     return FittedVector(
         instrument_count=len(instruments),
@@ -1197,6 +1575,10 @@ def fit_vector(measurement: PanelMeasurement, moments: PanelMoments) -> FittedVe
         idio_load_scale=Decimal(1),
         factor_channel_sign=sign,
         shape_period_days=SHAPE_PERIOD_DAYS,
+        scale_amplitude=_sig_decimal(best.amplitude, sig=ROOT_SIGNIFICANT_DIGITS),
+        scale_occupancy=_sig_decimal(best.occupancy, sig=ROOT_SIGNIFICANT_DIGITS),
+        scale_run_days=best.run_days,
+        scale_phase=best.phase,
         per_instrument_scale_milli=per_instrument,
         per_instrument_scale_sha256=vector_sha256(
             [render_significant(scale, ROOT_SIGNIFICANT_DIGITS) for _, scale in per_instrument]
@@ -1210,6 +1592,101 @@ def fit_vector(measurement: PanelMeasurement, moments: PanelMoments) -> FittedVe
         ),
         entry_exit_rate=Fraction(measurement.entries + measurement.exits, measurement.transitions),
     )
+
+
+def fit_targets(shape: ShapeStatistics, bands: ShapeBands) -> FitTargets:
+    """The refined scored targets and their bands (design §19.1)."""
+    return FitTargets(
+        standardized_kurtosis=shape.standardized_kurtosis,
+        standardized_skew=shape.standardized_skew,
+        pooled_ar1_raw=shape.pooled_ar1_raw,
+        kurtosis_band=bands.standardized_kurtosis,
+        skew_band=bands.standardized_skew,
+        ar1_band=bands.pooled_ar1_raw,
+    )
+
+
+def normalized_scales(measurement: PanelMeasurement) -> tuple[Decimal, ...]:
+    """The fitted instruments' multipliers normalized by their mean (the grid's own input)."""
+    instruments = fitted_instrument_ids(measurement)
+    scales = dict(_per_instrument_scales(measurement))
+    mean = _sum(scales[instrument] for instrument in instruments) / len(instruments)
+    with localcontext(_WORKING):
+        return tuple(scales[instrument] / mean for instrument in instruments)
+
+
+def fit_grid(
+    measurement: PanelMeasurement,
+    moments: PanelMoments,
+    shape: _Shape,
+    normalized: Sequence[Decimal],
+    targets: FitTargets,
+) -> tuple[GridMember, ...]:
+    """The declared fit grid's members, best (lowest score) first (design §19.2).
+
+    The score is the maximum normalized absolute deviation over the three scored targets; the
+    sort's tie-break is the declared deterministic one (smallest amplitude, occupancy, run length,
+    phase). The returned tuple is the achievable-range evidence: the report publishes its head, so
+    a target outside every member is visible in the artifact itself.
+    """
+    members: list[GridMember] = []
+    for amplitude_text in FIT_AMPLITUDES:
+        amplitude = Decimal(amplitude_text)
+        for occupancy_text in FIT_OCCUPANCIES:
+            occupancy = Decimal(occupancy_text)
+            for run_days in FIT_RUN_DAYS:
+                for phase in FIT_PHASES:
+                    profile = scale_profile(
+                        len(measurement.days),
+                        amplitude=amplitude,
+                        occupancy=occupancy,
+                        run_days=run_days,
+                        phase=phase,
+                    )
+
+                    def rho_of(
+                        factor_scale: Decimal, _profile: Sequence[Decimal] = profile
+                    ) -> Decimal:
+                        return _profile_rho_bar(shape, _profile, factor_scale)
+
+                    factor_scale, _bracketed = _bisect(
+                        rho_of,
+                        target=moments.average_pairwise_correlation,
+                        low=Decimal("1e-6"),
+                        high=Decimal("1e6"),
+                    )
+                    kurtosis, skew, ar1 = _analytic_shape_statistics(
+                        shape, normalized, profile, factor_scale
+                    )
+                    score = max(
+                        abs(kurtosis - targets.standardized_kurtosis)
+                        / (targets.kurtosis_band or Decimal(1)),
+                        abs(skew - targets.standardized_skew) / (targets.skew_band or Decimal(1)),
+                        abs(ar1 - targets.pooled_ar1_raw) / (targets.ar1_band or Decimal(1)),
+                    )
+                    members.append(
+                        GridMember(
+                            amplitude=amplitude,
+                            occupancy=occupancy,
+                            run_days=run_days,
+                            phase=phase,
+                            factor_load_scale=factor_scale,
+                            standardized_kurtosis=kurtosis,
+                            standardized_skew=skew,
+                            pooled_ar1_raw=ar1,
+                            score=score,
+                        )
+                    )
+    members.sort(
+        key=lambda member: (
+            member.score,
+            member.amplitude,
+            member.occupancy,
+            member.run_days,
+            member.phase,
+        )
+    )
+    return tuple(members)
 
 
 def _per_instrument_scales(

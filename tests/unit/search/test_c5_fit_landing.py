@@ -1,13 +1,13 @@
 """The C5 landing record: the committed artifact, the FROZEN_v2 spec and the campaign gate.
 
 Design: ``specs/c5_fit_design.md`` §9/§10/§11. These tests read the **committed** bytes only (the
-report, the FROZEN_v1 snapshot C5 consumed and the live FROZEN_v2 spec) — never ``data/`` — so the
+report, the FROZEN_v2 snapshot C5 consumed and the live FROZEN_v3 spec) — never ``data/`` — so the
 landing is verified from the repository itself:
 
 * the artifact's declared self-digest and every internal cross-reference;
 * the spec-carries-the-artifact round trip (the fitted vector's items are the report's mapping, the
   note cites the artifact's digest);
-* the flip's **replay** from the recorded FROZEN_v1 input-of-record to the committed FROZEN_v2 text,
+* the flip's **replay** from the recorded FROZEN_v2 input-of-record to the committed FROZEN_v3 text,
   byte for byte;
 * the enumerated, narrow diff between v1 and v2 (the header refresh plus the five filled leaves);
 * the campaign-entry refusal on an unfitted generator (a copy with the leaf resolved away).
@@ -44,7 +44,7 @@ from aiquant.search.spec_fill import leaf_bodies, leaf_spans
 
 REPO = Path(__file__).resolve().parents[3]
 SPEC_PATH = REPO / "specs" / "search_spec.yaml"
-FROZEN_V1_SNAPSHOT = REPO / "tests" / "unit" / "search" / "c5_spec_frozen_v1.yaml"
+FROZEN_V2_SNAPSHOT = REPO / "tests" / "unit" / "search" / "c5_spec_frozen_v2.yaml"
 REPORT_PATH = REPO / ARTIFACT_DIR / ARTIFACT_JSON_NAME
 
 
@@ -55,7 +55,7 @@ def _report() -> dict[str, object]:
 def test_the_committed_report_is_the_landing_artifact() -> None:
     """The artifact's schema, its ten rows and its own declared self-digest."""
     report = _report()
-    assert report["schema"] == "c5_moment_fit_report_v1"
+    assert report["schema"] == "c5_moment_fit_report_v2"
     rows = report["rows"]
     assert [row["moment"] for row in rows] == [
         "daily_return_sd",
@@ -122,8 +122,16 @@ def test_the_rows_carry_every_measured_fitted_tolerance_cell() -> None:
     # every false row is published with its gap and its escalation; no row is silently dropped
     false_rows = {row["moment"] for row in report["rows"] if row["within"] is False}
     assert false_rows == {gap["moment"] for gap in report["gaps"]}
-    assert false_rows  # the declared construction's shape gaps are the record's own finding
-    assert {"skew", "kurtosis"} <= false_rows
+    # the v3 record's finding: the shape rows are matched except the skew, whose gap the grid
+    # evidence (diagnostics.fit_grid) shows is the achievable set's trade-off, never a bent band
+    assert false_rows == {"skew"}
+    diagnostics = report["diagnostics"]
+    assert diagnostics["fit_grid"]["members"] > 0
+    assert len(diagnostics["fit_grid"]["best"]) >= 3
+    assert diagnostics["raw_pooled_kurtosis"]["crisis"]["top_day"] == "2021-01-28"
+    assert diagnostics["bootstrap"]["block_days"] == 7
+    assert diagnostics["bootstrap"]["seed"] == 20261015
+    assert len(diagnostics["standardized_quantiles"]) == 9
     for gap in report["gaps"]:
         assert gap["escalation"] == "E5"
 
@@ -151,10 +159,10 @@ def test_the_published_vectors_match_their_digests() -> None:
 
 
 def test_the_spec_carries_the_artifacts_vector_and_the_artifacts_digest() -> None:
-    """The spec-reload test: the FROZEN_v2 spec's leaf is the report's mapping, item for item."""
+    """The spec-reload test: the FROZEN_v3 spec's leaf is the report's mapping, item for item."""
     report = _report()
     spec = load_frozen_search_spec(SPEC_PATH)
-    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v2"
+    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v3"
     value = spec.value("generator.fitted_vector")
     assert isinstance(value, list)
     assert tuple(value) == fitted_vector_items(
@@ -171,9 +179,9 @@ def test_the_spec_carries_the_artifacts_vector_and_the_artifacts_digest() -> Non
 
 
 def test_the_report_records_the_spec_it_was_fitted_against() -> None:
-    """The artifact's provenance names the FROZEN_v1 text it read - its input of record.
+    """The artifact's provenance names the FROZEN_v2 text it read - its input of record.
 
-    The fit ran *before* the flip, so it records ``FROZEN_v1`` and that version's canonical hash:
+    The fit ran *before* the flip, so it records ``FROZEN_v2`` and that version's canonical hash:
     the report is reproducible from (the recorded v1 text, the frozen releases). A post-flip
     re-run differs from the committed artifact in **exactly three leaves** - this status, this
     hash and the self-digest derived from them; every row, every vector and every input digest is
@@ -182,19 +190,19 @@ def test_the_report_records_the_spec_it_was_fitted_against() -> None:
     """
     report = _report()
     provenance = report["provenance"]
-    recorded = parse_search_spec(FROZEN_V1_SNAPSHOT.read_text(encoding="utf-8"))
-    assert provenance["spec_status"] == recorded.value("metadata.status") == "FROZEN_v1"
+    recorded = parse_search_spec(FROZEN_V2_SNAPSHOT.read_text(encoding="utf-8"))
+    assert provenance["spec_status"] == recorded.value("metadata.status") == "FROZEN_v2"
     assert provenance["spec_sha256"] == recorded.sha256
     assert provenance["spec_path"] == "specs/search_spec.yaml"
     live = load_search_spec(SPEC_PATH)
-    assert live.value("metadata.status") == "FROZEN_v2"
+    assert live.value("metadata.status") == "FROZEN_v3"
     assert live.sha256 != provenance["spec_sha256"]  # the recorded v1 is the fit's input
 
 
 def test_the_flip_replays_from_the_recorded_frozen_v1_text() -> None:
-    """The replay: FROZEN_v1 + this code + the artifact = the committed FROZEN_v2, byte for byte."""
+    """The replay: FROZEN_v2 + this code + the artifact = the committed FROZEN_v3, byte for byte."""
     report = _report()
-    recorded = FROZEN_V1_SNAPSHOT.read_text(encoding="utf-8")
+    recorded = FROZEN_V2_SNAPSHOT.read_text(encoding="utf-8")
     refreshed = refresh_header_comment(recorded)
     assert refreshed != recorded
     for fill in spec_fills(report):
@@ -208,19 +216,19 @@ def test_the_flip_replays_from_the_recorded_frozen_v1_text() -> None:
     from aiquant.nulls.real_fit_report import plan_spec_flip
 
     assert plan_spec_flip(recorded, report) == SPEC_PATH.read_text(encoding="utf-8")
-    # the recorded snapshot is C0b's FROZEN_v1 and the live spec is the v2 re-issue
-    assert parse_search_spec(recorded).value("metadata.status") == "FROZEN_v1"
+    # the recorded snapshot is the v2 re-issue and the live spec is the v3 completion
+    assert parse_search_spec(recorded).value("metadata.status") == "FROZEN_v2"
     assert parse_search_spec(recorded).sha256 == (
-        "93b9348c33d730a332240d8e01bc9d8bbae20069cfba46c3cc028660b939272a"
+        "03832ecfb8753b3d6959bb40cf3c0186eeb3a6512d07bbb62d0e5af602ba3cc0"
     )
     spec = parse_search_spec(SPEC_PATH.read_text(encoding="utf-8"))
-    assert spec.value("metadata.status") == "FROZEN_v2"
-    assert spec.value("metadata.spec_version") == "2"
+    assert spec.value("metadata.status") == "FROZEN_v3"
+    assert spec.value("metadata.spec_version") == "3"
 
 
 def test_the_v2_flip_moves_only_the_header_and_the_enumerated_leaves() -> None:
     """Byte preservation: every leaf outside the fill set keeps its lines; the header refreshes."""
-    recorded = FROZEN_V1_SNAPSHOT.read_text(encoding="utf-8")
+    recorded = FROZEN_V2_SNAPSHOT.read_text(encoding="utf-8")
     current = SPEC_PATH.read_text(encoding="utf-8")
     before = leaf_bodies(recorded)
     after = leaf_bodies(current)
@@ -231,11 +239,21 @@ def test_the_v2_flip_moves_only_the_header_and_the_enumerated_leaves() -> None:
         "generator.fitted_vector",
         "unresolved.c0b_measured_blocks",
     }
+    assert filled <= set(before)
     assert set(before) == set(after)
+    changed = {path for path in before if before[path] != after[path]}
+    # every change is inside the enumerated fill set; the leaves that MUST move did move (the
+    # C0b-era text of `unresolved.c0b_measured_blocks` already stated the final truth, so the
+    # v2 -> v3 flip rewrites it byte-identically, which the subset check accepts)
+    assert changed <= filled
+    assert {
+        "metadata.spec_version",
+        "metadata.status",
+        "metadata.c0a_draft_scope",
+        "generator.fitted_vector",
+    } <= changed
     for path in before:
-        if path in filled:
-            assert before[path] != after[path], path
-        else:
+        if path not in filled:
             assert before[path] == after[path], path
     # the header block ahead of the provenance comment is exactly the refreshed text: nothing
     # between the title and that comment survives unchanged by accident
@@ -249,27 +267,29 @@ def test_the_v2_flip_moves_only_the_header_and_the_enumerated_leaves() -> None:
         for index, line in enumerate(old_header)
         if all(not (start <= index < end) for start, end in spans_before.values())
     ]
-    assert "STATUS: DRAFT_v1 (C0a)." in "\n".join(outside)
-    assert "C0B-MEASURED: the two measured blocks reserved for C0b" in "\n".join(outside)
+    assert "STATUS: FROZEN_v2 (C0b -> C5)." in "\n".join(outside)
+    # the v2 snapshot already carries the refreshed header; its own title/status lines are the
+    # ones the v3 refresh replaces, which is what the outside-span check pins
+    assert "search_spec v2" in "\n".join(outside)
 
 
-def test_the_flip_refuses_an_already_v2_spec() -> None:
-    """A spec change needs a new version, never a second run of the v2 flip."""
+def test_the_flip_refuses_an_already_current_spec() -> None:
+    """A spec change needs a new version, never a second run of the current flip."""
     from aiquant.nulls.real_fit import FitError, FitRefusal
 
     with pytest.raises(FitError) as exc_info:
         apply_spec_flip(SPEC_PATH, _report())
-    assert exc_info.value.code is FitRefusal.FROZEN_SPEC_ALREADY_V2
+    assert exc_info.value.code is FitRefusal.FROZEN_SPEC_ALREADY_V3
 
 
 def test_the_superseded_status_is_refused_by_the_loader() -> None:
     """FROZEN_v1 is superseded: the campaign path never runs on the pre-C5 spec."""
-    assert SUPERSEDED_STATUSES == ("FROZEN_v1",)
+    assert SUPERSEDED_STATUSES == ("FROZEN_v1", "FROZEN_v2")
     with pytest.raises(SearchSpecNotFrozenError, match="superseded"):
-        load_frozen_search_spec(FROZEN_V1_SNAPSHOT)
+        load_frozen_search_spec(FROZEN_V2_SNAPSHOT)
     # the DRAFT snapshot keeps refusing with its own message
     draft = REPO / "tests" / "unit" / "search" / "c0b_spec_draft_v1.yaml"
-    with pytest.raises(SearchSpecNotFrozenError, match="FROZEN_v2"):
+    with pytest.raises(SearchSpecNotFrozenError, match="FROZEN_v3"):
         load_frozen_search_spec(draft)
 
 
