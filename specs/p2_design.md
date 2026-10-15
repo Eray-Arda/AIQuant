@@ -69,11 +69,14 @@ discovery performance is first viewed is the controller's; a test never reads `d
 ## 3. Module layout (exact names fixed here)
 
 ```
-src/aiquant/phase1/__init__.py     the package's public surface (site + campaign entries)
-src/aiquant/phase1/site.py         the real panel -> M2 tables, the context, the manifest builder
-src/aiquant/phase1/campaign.py     the P2 campaign entry (runner + LLM roles + registry accounting)
-src/aiquant/phase1/cli.py          `python -m aiquant.phase1.cli` / `make p2`
-tests/unit/phase1/                 1 test module per acceptance row of §12, plus support.py
+src/aiquant/phase1/__init__.py      the package's public surface (site, benchmark, campaign)
+src/aiquant/phase1/site.py          the real panel -> M2 tables, the context, the manifest builder
+src/aiquant/phase1/benchmark.py     the D148 declared venue baseline (the frozen PB5 artefact)
+src/aiquant/phase1/campaign.py      the P2 campaign entry (runner + LLM roles + registry accounting)
+src/aiquant/phase1/cli.py           `python -m aiquant.phase1.cli` / `make p2`
+tests/unit/phase1/                  one test module per acceptance row of §11, plus `p2_support.py`
+                                    (a uniquely named helper: a bare ``support`` would collide with
+                                    the campaigns suite's own helper in the shared ``sys.path``)
 ```
 
 No module of `src/aiquant/campaigns/**`, `src/aiquant/nulls/**` (imports only), `src/aiquant/search/eval/**`
@@ -182,7 +185,37 @@ store are not referenced anywhere in this package.
 
 ## 5. The campaign entry
 
-**The baseline is the frozen artefact (D148), not a re-derivation** — the wiring is §5.1.
+`run_p2_campaign(*, settings, site, config, provider, summary, registry=None, arrays_root=None,
+seed_manifest=None, cost_log=None, declared_baseline=None)` builds the P1 `LlmProposer` and
+`LlmCritic` from one provider and calls the **frozen** `run_campaign` with the site's world,
+manifest, decisions, return days and root, the C1 budget authority and the propose-stage critic
+filter:
+
+* **provider discipline** — the proposer/critic are built from a `Provider` (the in-process
+  `FakeProvider` by default); a live vendor needs `--allow-live-call` *and* its key in the environment
+  (P1's own refusal, reused verbatim: `DRY_RUN_LIVE_PROVIDER_REFUSED` / `PROVIDER_KEY_MISSING`);
+* **the [G p.28] request** is the runner's own (`campaign_id`, `world_id`, `seed`,
+  `max_hypotheses`, `max_variants_per_hypothesis`, the recorded feedback payload) — this package
+  declares no ceiling of its own;
+* **the summary** the proposer sees is discovery-only by type: `build_proposer_context` over the
+  site's own accounting (panel shape, decision/instrument counts, missingness by reason code, the
+  frozen portfolio and cost block, the budget leaves, the stopping rules). No scorecard number exists
+  before the campaign, so the block says so rather than inventing one (the P1 dry run's own rule);
+* **the budget** is C1's `RegistryBudget` when a registry is open (its reservation rule enforces the
+  ceiling and the refusals are recorded in the same transaction) and `InMemoryBudget` otherwise;
+* **the registry accounting** (PD36/[G p.26]) is checked, not asserted: after the campaign,
+  `aiquant.registry.trials.counts(registry, campaign_id)` must equal the runner's own
+  `execution.counts` for the unique-evaluation count (and its `attempts`/`authorized` counts must be
+  ≥ it), and the CLI prints both;
+* **the receipt** ([G p.26], `registry.trials.CampaignReceipt`): the digest-pinned source files
+  (the PB2 log and the three manifests — each digest identifies every archive id and byte hash
+  below it), the five tables' own digests, the spec's canonical hash, the code commit, the uv
+  lock's digest, the declared M2 schema mapping and the machine-readable decision table (span,
+  decision count, instrument count, the tables' world hash);
+* **the D148 baseline** is passed in explicitly (§5.1): `declared_baseline=None` is the
+  fixture-scale path (C6-R8's in-world series), and a non-null value is the real campaign's
+  frozen artefact — which the entry refuses today with `RUNNER_DECLARED_BASELINE_UNSUPPORTED`
+  rather than running the in-world substitute.
 
 ### 5.1 The declared venue baseline (D148)
 
@@ -214,7 +247,6 @@ baseline module), and `src/aiquant/phase1/benchmark.py` is the P2 reader:
   (`run_campaign` calls `venue_series(..., declared=None)`), so the campaign entry refuses rather
   than silently using the in-world series (`RUNNER_DECLARED_BASELINE_UNSUPPORTED`). Both are §13
   E-P2-3.
-
 
 `run_p2_campaign(*, settings, site, seed, expected_block, proposer, critic, budget, registry=None,
 seed_manifest=None, code_commit=…)` calls the **frozen** `run_campaign` with the site's world, manifest,
@@ -274,26 +306,29 @@ uv run python -m aiquant.phase1.cli --mode campaign # the ONE real campaign (ref
 
 ## 7. Provenance and the accounting block
 
-`PanelAccounting` (printed by `plan`/`campaign`, recorded in the manifest's `generator_parameters` and
-in the site's `accounting.json` next to the tables under the gitignored
-`data/reports/phase1/<campaign_id>/`):
+`PanelAccounting` (printed by `plan`/`campaign`, summarised into the manifest's
+`generator_parameters` and written as `accounting.json` next to the tables under the gitignored
+`data/reports/phase1/<campaign_id>/world/`):
 
 ```
-spec{path,status,sha256,canonical_sha256} lock{first_discovery_date,discovery_end,coverage_digest}
+spec{path,status,sha256} lock{first_discovery_date,discovery_end,coverage_digest}
 sources{membership_log{path,sha256}, klines_manifest{path,sha256}, funding_manifest{path,sha256},
         mark_manifest{path,sha256}, raw_root, provider}
 panel{decisions, decision_first, decision_last, instruments_ranked, instruments_eligible,
       instruments_bars, span_first, span_last}
-ledger{rows_scanned, rows_in_region, rows_published, rows_dropped, dropped_by_reason{...},
-       eligible_rows, eligible_without_rank}
+ledger{rows_scanned, rows_in_region, rows_published, rows_dropped, dropped_by_reason{...}}
 tables{rows{bars_daily, bars_hourly, funding, hourly_mark_bars, universe_member},
        sha256{...}, world_hash}
-bars{h24, stale_no_trade_days, incomplete_outage_days, nonpositive_close_schema_error_days,
-     pre_listing_days, files_read, archives_rehashed}
-funding{settlements, holes_without_mark, instruments_without_funding_month}
+bars{usable_days, stale_no_trade_days, incomplete_outage_days, nonpositive_close_days,
+     files_read, hourly_rows_read}
+settlements{settlements, mark_bars, holes_without_mark, hole_rows, instruments_without_archive,
+            funding_files_read, mark_files_read}
 ```
 
-Every count is a count of rows actually read or written; every "missing" carries its reason.
+Every count is a count of rows actually read or written; every "missing" carries its reason. `bars.*`
+counts are per-day (one daily bar each); `settlements.*` are per published settlement. Note the two
+row-level facts the accounting cannot express as table cells and therefore publishes here: the
+dropped ledger rows by primary reason, and the settlement holes (the class-13 decision).
 
 ## 8. Refusal boundaries (all typed, all fail closed)
 
@@ -363,8 +398,12 @@ Every count is a count of rows actually read or written; every "missing" carries
 | D148: the frozen artefact's identity, its grid, its precision and its delta | `test_p2_benchmark.py::test_the_frozen_artefact_verifies_its_own_identity`, `::test_the_artefacts_grid_is_its_own_and_one_day_short`, `::test_the_discovery_region_coverage_is_the_reported_delta`, `::test_a_grid_the_artefact_does_not_cover_refuses_with_the_options` |
 | D148: the runner delta is a typed refusal, never a silent re-derivation | `test_p2_campaign.py::test_a_declared_baseline_refuses_with_the_runner_delta` |
 | the D148 block is printed before any data read | `test_p2_cli.py::test_the_plan_prints_the_d148_benchmark_block` |
-| the [G p.26] attempt mapping is the registry's own | `test_p2_campaign.py::test_the_registry_counts_equal_the_runner_counts` (# noqa-able: `attempts`, `unique_evaluated_specifications`) |
+| the [G p.26] attempt mapping is the registry's own (`attempts`, `unique_evaluated_specifications`, the arrays) | `test_p2_campaign.py::test_the_registry_counts_equal_the_runner_counts` |
 | no test reads `data/` | `test_p2_cli.py::test_no_phase1_test_names_a_data_path` (a static scan of the test package) |
+| the ledger rule is the frozen PB2 gate's own | `test_p2_site.py::test_the_ledger_satisfies_the_frozen_pb2_rule` (`validate_pb2_ledger`, threshold from the crypto spec) |
+| a moved archive refuses before it is parsed | `test_p2_site.py::test_an_archive_digest_mismatch_refuses` |
+| the summary is discovery-only and carries the panel's own counts | `test_p2_campaign.py::test_the_discovery_summary_is_discovery_only`, `::test_the_llm_proposer_cannot_see_a_benchmark_or_region_leak` |
+| the cost plan's prompt is the proposer's own | `test_p2_campaign.py::test_the_proposer_prompt_is_the_one_the_campaign_sends` |
 
 ## 12. Escalations (controller to rule; nothing here is guessed)
 

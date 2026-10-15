@@ -476,6 +476,13 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
     settings = _settings(args, scale="frozen")
     provider = build_provider(args.provider, allow_live_call=bool(args.allow_live_call))
     spec = settings.spec
+    _write(
+        out,
+        "cost plan (declared prices; model="
+        f"{provider.identity.model_id}): calls <= 1 proposer + {settings.max_hypotheses} critic "
+        "(search.hypotheses_max); the priced upper bound is printed before the first call, once "
+        "the site exists",
+    )
     site = real_site(
         spec=spec,
         spec_path=Path(args.spec),
