@@ -161,48 +161,65 @@ def test_the_cost_bound_is_never_below_the_measured_cost(
         assert value <= sum(bounds)
 
 
-def test_the_real_campaign_refuses_with_the_undeclared_world_code(
+def _campaign_args(tmp_path: Path, spec_path: Path, **overrides: str) -> list[str]:
+    """A ``--mode campaign`` argv whose declared sources are temporary (never ``data/``)."""
+    args = {
+        "--mode": "campaign",
+        "--spec": str(spec_path),
+        "--seed": "1",
+        "--expected-block": "certification",
+        "--world-id": "W-RD",
+        "--design": "real_panel",
+        "--registry": str(tmp_path / "registry.sqlite"),
+        "--out-dir": str(tmp_path / "out"),
+        "--membership-log": str(tmp_path / "log.jsonl.gz"),
+        "--klines-manifest": str(tmp_path / "klines.json"),
+        "--funding-manifest": str(tmp_path / "funding.json"),
+        "--mark-manifest": str(tmp_path / "mark.json"),
+        "--raw-root": str(tmp_path / "raw"),
+        "--allow-dirty": "",
+    }
+    args.update(overrides)
+    argv: list[str] = []
+    for key, value in args.items():
+        argv.extend([key] if value == "" else [key, value])
+    return argv
+
+
+def test_the_real_campaign_no_longer_refuses_at_the_declaration_boundary(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], frozen_short_span: tuple[object, Path]
 ) -> None:
-    """E-P2-1: the real campaign refuses before any data read, naming the missing declaration."""
+    """E-P2-1 ruled: the real row is declared, so the campaign proceeds to its declared sources."""
     _spec, spec_path = frozen_short_span
-    assert (
-        main(
-            [
-                "--mode",
-                "campaign",
-                "--spec",
-                str(spec_path),
-                "--seed",
-                "1",
-                "--expected-block",
-                "certification",
-                "--world-id",
-                "W-RD",
-                "--design",
-                "real_panel",
-                "--registry",
-                str(tmp_path / "registry.sqlite"),
-                "--out-dir",
-                str(tmp_path / "out"),
-                "--membership-log",
-                str(tmp_path / "log.jsonl.gz"),
-                "--klines-manifest",
-                str(tmp_path / "klines.json"),
-                "--funding-manifest",
-                str(tmp_path / "funding.json"),
-                "--mark-manifest",
-                str(tmp_path / "mark.json"),
-                "--raw-root",
-                str(tmp_path / "raw"),
-                "--allow-dirty",
-            ]
-        )
-        == EXIT_REFUSED
-    )
+    assert main(_campaign_args(tmp_path, spec_path)) == EXIT_REFUSED
+    captured = capsys.readouterr()
+    assert "WORLD_NOT_DECLARED" not in captured.err
+    assert "SOURCE_MISSING" in captured.err
+    assert not (tmp_path / "registry.sqlite").exists()
+    assert not (tmp_path / "out").exists()
+
+
+def test_an_undeclared_world_still_refuses_before_any_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], frozen_short_span: tuple[object, Path]
+) -> None:
+    """The declaration boundary keeps its teeth: an id no index row declares refuses, typed."""
+    _spec, spec_path = frozen_short_span
+    assert main(_campaign_args(tmp_path, spec_path, **{"--world-id": "W-XX"})) == EXIT_REFUSED
     captured = capsys.readouterr()
     assert "WORLD_NOT_DECLARED" in captured.err
     assert not (tmp_path / "registry.sqlite").exists()
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_real_panel_under_a_synthetic_world_id_refuses(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], frozen_short_span: tuple[object, Path]
+) -> None:
+    """A real-data run is never recorded under a synthetic world id (the bound must not see it)."""
+    _spec, spec_path = frozen_short_span
+    argv = _campaign_args(tmp_path, spec_path, **{"--world-id": "W-ZE", "--design": "zero_edge"})
+    assert main(argv) == EXIT_REFUSED
+    captured = capsys.readouterr()
+    assert "REAL_PANEL_WORLD_MISMATCH" in captured.err
     assert not (tmp_path / "out").exists()
 
 

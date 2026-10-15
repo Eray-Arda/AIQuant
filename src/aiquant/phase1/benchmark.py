@@ -18,24 +18,27 @@ declared baseline input, never a re-derivation**. This module is the P2-side hal
 * :func:`benchmark_alignment` reports, day by day, which of the campaign's decision days
   the artefact carries and which it does not — a fact, never a silent trim;
 * :func:`declared_venue_baseline` builds the ``baseline.DeclaredBaseline`` the runner's
-  ``baseline.venue_series`` interface consumes, and **refuses** with the named delta when the
-  artefact does not cover the campaign's grid.
+  ``baseline.venue_series`` interface consumes **on the covered intersection of the grid and the
+  artefact's own calendar** (the ruling of §13.3), returning the series, the covered grid and the
+  days the ruling drops.
 
-Two deltas are real and are reported, not papered over (``specs/p2_design.md`` section 13 E-P2-3):
+Two deltas are real and are reported, not papered over (``specs/p2_design.md`` §12 E-P2-3), and
+both were ruled on (§13.2-§13.3):
 
 1. **The frozen artefact's own grid.** Its series carries 2,375 items whose verified
    calendar runs 2020-04-01 … 2026-10-01, while the other three baselines carry 2,376
    (2020-03-31 …); the venue benchmark's first day has no item because its
    construction holds the eligible set from the *previous* decision. Inside the locked
    discovery region the artefact therefore covers
-   2020-04-01 … 2023-12-31 (1,370 days) against the campaign's 1,371 decision days — the first
-   decision day (2020-03-31) carries no frozen value.
+   2020-04-01 … 2023-12-31 (1,370 days) against the campaign's 1,371 decision days. **Ruled:**
+   the campaign's return/baseline grid is that covered intersection — the uncovered day is dropped
+   and recorded, the decision grid is kept as-is — so :func:`declared_venue_baseline` returns a
+   :class:`DeclaredVenueBaseline` (the series **and** its grid).
 2. **The runner's interface.** ``aiquant.campaigns.runner.run_campaign`` calls
-   ``baseline.venue_series(world, decisions=..., return_days=...)`` with
-   ``declared=None``: it has no parameter for a declared baseline, so a real campaign
-   cannot pass this artefact yet. The P2
-   campaign entry refuses rather than silently re-deriving the in-world series (``P2Refusal.
-   RUNNER_DECLARED_BASELINE_UNSUPPORTED``), and the two unblocking options are in the design doc.
+   ``baseline.venue_series(world, decisions=…, return_days=…)`` and now forwards its own
+   ``declared_baseline`` parameter, so the frozen artefact reaches the runner and takes precedence
+   over the in-world construction (the P2 entry no longer refuses with
+   ``RUNNER_DECLARED_BASELINE_UNSUPPORTED``: the gap that code named is closed).
 """
 
 from __future__ import annotations
@@ -63,6 +66,7 @@ __all__ = [
     "VENUE_BENCHMARK_MODULE",
     "VENUE_BENCHMARK_NAME",
     "BenchmarkAlignment",
+    "DeclaredVenueBaseline",
     "FrozenBenchmark",
     "alignment_of",
     "declared_venue_baseline",
@@ -122,6 +126,21 @@ class FrozenBenchmark:
             "D148/C6-R8: the frozen artefact, never a re-derivation)"
         )
 
+    def identity(self) -> tuple[tuple[str, str], ...]:
+        """The artefact's identity as the record's ``key=value`` pairs (path + digest + commit).
+
+        This is what ``baseline.DeclaredBaseline.identity`` carries (and the campaign record writes
+        into ``baseline.declared.identity``): a reader of the record can re-read the exact bytes the
+        series was taken from, and the code commit that produced them, without trusting a label.
+        """
+        return (
+            ("path", self.path),
+            ("sha256", self.sha256),
+            ("freeze_path", self.freeze_path),
+            ("freeze_sha256", self.freeze_sha256),
+            ("code_commit", self.code_commit),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class BenchmarkAlignment:
@@ -156,6 +175,52 @@ class BenchmarkAlignment:
             "missing_first": list(self.missing[:5]),
             "extra_published_days": len(self.extra),
             "fully_covered": self.fully_covered,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class DeclaredVenueBaseline:
+    """The D148 declared baseline **and the grid it covers** (the E-P2-3(2) ruling's carrier).
+
+    The series and its grid travel together, so the two can never drift: ``baseline.returns`` holds
+    one value per covered day, ``decisions`` is the campaign's covered grid (which the P2 entry
+    hands to the runner as its decision and return days) and ``dropped`` names the decision days the
+    frozen artefact does not cover — the deviation the campaign record publishes. Nothing is
+    trimmed, filled or re-derived: the drop is the controller's ruling on the artefact's own
+    calendar, recorded as a fact of the run.
+    """
+
+    baseline: DeclaredBaseline
+    decisions: tuple[str, ...]
+    dropped: tuple[str, ...]
+    alignment: BenchmarkAlignment
+
+    def grid_mapping(self, *, decision_grid_days: int) -> Mapping[str, object]:
+        """The record's ``baseline.grid`` block for one campaign's own decision-grid size.
+
+        Args:
+            decision_grid_days: how many decision days the site's grid carries (the dropped days are
+                counted against it, so the block shows the whole deviation).
+        """
+        published = sorted({*self.alignment.covered, *self.alignment.extra})
+        return {
+            "rule": (
+                "the covered intersection of the campaign's decision grid and the frozen "
+                "artefact's own calendar (specs/p2_design.md section 13.3)"
+            ),
+            "decision_grid_days": decision_grid_days,
+            "campaign_return_days": len(self.decisions),
+            "covered_first": self.decisions[0] if self.decisions else None,
+            "covered_last": self.decisions[-1] if self.decisions else None,
+            "dropped_days": list(self.dropped),
+            "dropped_reason": (
+                None
+                if not self.dropped
+                else "the frozen artefact publishes no item for the day(s): the venue benchmark's "
+                "construction holds the eligible set from the previous decision (C6-R8/D148)"
+            ),
+            "artefact_grid": [published[0], published[-1]] if published else None,
+            "artefact_items": len(published),
         }
 
 
@@ -278,6 +343,47 @@ def alignment_of(
     )
 
 
+def declared_venue_baseline(
+    benchmark: FrozenBenchmark, *, decisions: Sequence[str]
+) -> DeclaredVenueBaseline:
+    """The D148 declared baseline for a campaign's decision grid, over the **covered intersection**.
+
+    The controller's ruling (``specs/p2_design.md`` §13.3): the campaign's return/baseline grid is
+    the intersection of the campaign's decision grid and the artefact's own published calendar; a
+    decision day the artefact does not cover is **dropped** — never trimmed inside the runner, never
+    filled — and the drop travels with the series so the campaign record carries it. The returned
+    series is the artefact's own items for the covered days, in the grid's order, with the
+    artefact's identity (path, digest, code commit) attached, so the record names the bytes the
+    baseline was taken against.
+
+    Raises:
+        P2Error: ``BENCHMARK_GRID_MISMATCH`` when the artefact covers **no** day of the grid (an
+            empty grid is not a campaign) or a declared day is not a quoted ``YYYY-MM-DD`` date.
+            Nothing of the artefact is mutated or re-derived.
+    """
+    alignment = alignment_of(benchmark, decisions=decisions)
+    if not alignment.covered:
+        raise P2Error(
+            P2Refusal.BENCHMARK_GRID_MISMATCH,
+            f"the frozen venue benchmark covers none of this campaign's {len(decisions)} decision "
+            f"day(s) (artefact grid {benchmark.first_day}..{benchmark.last_day} with "
+            f"{len(benchmark.days)} items): the covered intersection is empty, so there is no grid "
+            "to run and nothing is invented (specs/p2_design.md section 13.3)",
+        )
+    index = {day.isoformat(): position for position, day in enumerate(benchmark.days)}
+    covered = alignment.covered
+    return DeclaredVenueBaseline(
+        baseline=DeclaredBaseline(
+            returns=tuple(benchmark.returns[index[day]] for day in covered),
+            source=benchmark.source_label(),
+            identity=benchmark.identity(),
+        ),
+        decisions=covered,
+        dropped=alignment.missing,
+        alignment=alignment,
+    )
+
+
 def _days_between(first_iso: str, last_iso: str) -> tuple[str, ...]:
     """Every calendar day of a declared window, as ISO texts."""
     from datetime import timedelta
@@ -285,39 +391,4 @@ def _days_between(first_iso: str, last_iso: str) -> tuple[str, ...]:
     first, last = date.fromisoformat(first_iso), date.fromisoformat(last_iso)
     return tuple(
         (first + timedelta(days=offset)).isoformat() for offset in range((last - first).days + 1)
-    )
-
-
-def declared_venue_baseline(
-    benchmark: FrozenBenchmark, *, decisions: Sequence[str]
-) -> DeclaredBaseline:
-    """The D148 declared baseline for one campaign's decision grid (aligned, or a typed refusal).
-
-    The returned series is the artefact's own items for **the grid's days, in the grid's order** (a
-    declared baseline is aligned one-for-one with the campaign's return days, so the whole published
-    series — which spans past the region — is never handed on by accident).
-
-    Raises:
-        P2Error: ``BENCHMARK_GRID_MISMATCH`` when a decision day carries no frozen value — the
-            message names the delta and the two unblocking options (the runner's declared-baseline
-            parameter; the controller's ruling on the uncovered day). Nothing is trimmed and
-            nothing is re-derived (D148).
-    """
-    alignment = alignment_of(benchmark, decisions=decisions)
-    if not alignment.fully_covered:
-        raise P2Error(
-            P2Refusal.BENCHMARK_GRID_MISMATCH,
-            f"the frozen venue benchmark does not cover this campaign's grid: "
-            f"{len(alignment.missing)} decision day(s) carry no frozen value "
-            f"(first: {alignment.missing[:3]}, artefact grid {benchmark.first_day}.."
-            f"{benchmark.last_day} with {len(benchmark.days)} items); unblocking options: (1) the "
-            "campaign's grid is declared as the artefact's own covered days, or (2) the frozen "
-            "runner gains a declared-baseline parameter whose rule for an uncovered day is "
-            "ruled by the controller (specs/p2_design.md section 13 E-P2-3); a re-derivation is "
-            "forbidden (D148)",
-        )
-    index = {day.isoformat(): position for position, day in enumerate(benchmark.days)}
-    return DeclaredBaseline(
-        returns=tuple(benchmark.returns[index[day]] for day in decisions),
-        source=benchmark.source_label(),
     )

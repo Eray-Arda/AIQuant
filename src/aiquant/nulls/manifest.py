@@ -10,6 +10,11 @@ the holdout region (or the reason it has none), the generator parameter block, t
 vector and the world's tables hash. ``require_campaign_error_set`` is the exclusion, mechanically:
 the reader that computes the [G p.25] bound walks the design set and **refuses** a row whose
 ``counts_toward_campaign_error`` is false, so the friction scenario can never be pooled back in.
+
+The index declares the fixture's eight synthetic worlds **and** the real discovery panel
+(``W-RD``, added by the controller's ruling on the P2 escalation E-P2-1: the real panel is a world a
+campaign may run, and one the [G p.25] bound must never see — its
+``counts_toward_campaign_error`` is false for the second reason, not the first).
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ __all__ = [
     "DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET",
     "DESIGN_WORLD",
     "PRINCIPAL_DESIGN_IDS",
+    "REAL_PANEL_WORLD_ID",
     "WORLD_IDS",
     "CampaignErrorRow",
     "CampaignErrorSetError",
@@ -49,7 +55,11 @@ DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET: Final = "DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_
 #: The four complete-null designs (PD38; ``specs/search_spec.yaml`` ``nulls.principal_designs``).
 PRINCIPAL_DESIGN_IDS: Final[tuple[str, ...]] = ("W-ZE", "W-BL", "W-XS", "W-FN")
 
-#: Every world this work package declares, in the fixture's own order.
+#: The real discovery panel's world id (the E-P2-1 ruling; not a fixture world).
+REAL_PANEL_WORLD_ID: Final = "W-RD"
+
+#: Every world this package declares: the fixture's eight synthetic worlds in the fixture's own
+#: order, then the real discovery panel's row (``W-RD``; the controller's E-P2-1 ruling).
 WORLD_IDS: Final[tuple[str, ...]] = (
     "W-ACC",
     "W-ZE",
@@ -59,16 +69,24 @@ WORLD_IDS: Final[tuple[str, ...]] = (
     "W-LK",
     "W-FN",
     "W-FR",
+    REAL_PANEL_WORLD_ID,
 )
 
 
 class DesignRole(StrEnum):
-    """PD38's design roles (``specs/search_spec.yaml`` ``nulls.*``)."""
+    """PD38's design roles (``specs/search_spec.yaml`` ``nulls.*``) plus the real panel's.
+
+    ``REAL_DISCOVERY`` is the E-P2-1 ruling's role for :data:`REAL_PANEL_WORLD_ID`: a real-data
+    discovery panel, which is neither a null design, a suite, a power curve nor a scenario. The four
+    PD38 roles keep their own meaning; a reader that means "the principal null designs" reads
+    :func:`principal_design_set`, never "every role but this one".
+    """
 
     PRINCIPAL_NULL_DESIGN = "principal_null_design"
     STRUCTURAL_SUITE = "structural_suite"
     POWER_CURVE = "power_curve"
     SCENARIO_ONLY = "scenario_only"
+    REAL_DISCOVERY = "real_discovery"
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,13 +194,29 @@ _INDEX: Final[tuple[WorldIndexRow, ...]] = (
         holdout_days=None,
         holdout_null_reason="a_scenario_world_is_never_certified_and_never_sealed",
     ),
+    WorldIndexRow(
+        # The real discovery panel (E-P2-1 ruling). It is **runnable** (the campaign-start reader
+        # refuses ``scenario_only``, and this role is not it) and it is **never pooled** into the
+        # [G p.25] bound (``counts_toward_campaign_error`` is false, and the bound reader walks
+        # every row). The real panel is not drawn, so it carries no seed; its holdout is the C1
+        # sealed region, not a synthetic world holdout.
+        world_id=REAL_PANEL_WORLD_ID,
+        guide_name="real_panel",
+        design_role=DesignRole.REAL_DISCOVERY,
+        counts_toward_campaign_error=False,
+        base_tape="pb2_pb5_pb1_locked_region",
+        seed=None,
+        seed_null_reason="the_real_panel_is_not_drawn",
+        holdout_days=None,
+        holdout_null_reason="the_real_holdout_is_the_C1_sealed_region_never_a_world_holdout",
+    ),
 )
 
 
-#: The canonical design names of the eight declared worlds (the campaign-facing vocabulary).
-#: The C6 phases, the design decision and the exclusion reader all resolve a design through
-#: :func:`design_index`, so the friction world cannot enter a campaign error estimate under any
-#: spelling of its name.
+#: The canonical design names of the declared worlds (the campaign-facing vocabulary): the fixture's
+#: eight plus the real panel's. The C6 phases, the design decision and the exclusion reader all
+#: resolve a design through :func:`design_index`, so the friction world cannot enter a campaign
+#: error estimate under any spelling of its name, and neither can the real panel.
 DESIGN_WORLD: Final[Mapping[str, str]] = {
     "accounting": "W-ACC",
     "zero_edge": "W-ZE",
@@ -192,6 +226,7 @@ DESIGN_WORLD: Final[Mapping[str, str]] = {
     "leakage": "W-LK",
     "funding": "W-FN",
     "economic_friction": "W-FR",
+    "real_panel": REAL_PANEL_WORLD_ID,
 }
 
 
@@ -199,12 +234,12 @@ def world_index(world_id: str) -> WorldIndexRow:
     """The declared index row of one world.
 
     Raises:
-        KeyError: the world id is not one of the eight declared worlds.
+        KeyError: the world id is not one of the declared worlds (:data:`WORLD_IDS`).
     """
     for row in _INDEX:
         if row.world_id == world_id:
             return row
-    raise KeyError(f"{world_id!r} is not one of the declared C5 worlds {list(WORLD_IDS)}")
+    raise KeyError(f"{world_id!r} is not one of the declared worlds {list(WORLD_IDS)}")
 
 
 def design_index(design: str) -> WorldIndexRow:
@@ -212,10 +247,11 @@ def design_index(design: str) -> WorldIndexRow:
 
     The three spellings resolve to the same row, so a caller cannot smuggle a non-principal world
     past the exclusion reader by renaming it (the friction world resolves to ``W-FR`` under
-    ``economic_friction``, ``W-FR`` and ``economic_friction_stress_world`` alike).
+    ``economic_friction``, ``W-FR`` and ``economic_friction_stress_world`` alike; the real panel
+    resolves to ``W-RD`` under ``real_panel``, ``W-RD`` and ``real_panel``).
 
     Raises:
-        KeyError: the design is not one of the eight declared worlds under any spelling.
+        KeyError: the design is not a declared world under any spelling.
     """
     if design in DESIGN_WORLD:
         return world_index(DESIGN_WORLD[design])
@@ -223,7 +259,7 @@ def design_index(design: str) -> WorldIndexRow:
         if design in (row.world_id, row.guide_name):
             return row
     raise KeyError(
-        f"{design!r} is not one of the declared C5 designs "
+        f"{design!r} is not one of the declared designs "
         f"{sorted(DESIGN_WORLD)} / world ids {list(WORLD_IDS)}"
     )
 
@@ -337,8 +373,9 @@ def require_campaign_error_set(
 
     The [G p.25]/PD38 bound is over the four principal null designs. This reader walks the set and
     refuses any row whose ``counts_toward_campaign_error`` is false — the accounting and leakage
-    suites have no campaign error to contribute and the friction world is a scenario, so pooling it
-    in (which would *lower* the 0/400 bound to 0/500) is a refusal, not a note.
+    suites have no campaign error to contribute, the friction world is a scenario, and the real
+    discovery panel is **not a certification design at all**, so pooling any of them in (which
+    would *lower* the 0/400 bound to 0/500) is a refusal, not a note.
 
     Raises:
         CampaignErrorSetError: a row does not count toward the campaign error estimate.

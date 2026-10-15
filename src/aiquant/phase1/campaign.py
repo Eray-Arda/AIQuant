@@ -21,10 +21,16 @@ propose-stage critic filter are the runner's. What this module adds:
   campaign);
 * C1's registry wiring: the campaign row, the ledger budget, the attempt/trial rows and the two
   return arrays per evaluated candidate, the [G p.26] counts, the reproducibility receipt, and the
-  **accounting check** (the runner's own unique-evaluation count must equal the registry's).
+  **accounting check** (the runner's own unique-evaluation count must equal the registry's);
+* the campaign **grid** the run is handed (the declared baseline's covered days when one is passed,
+  §13.3) and the record's ``limits`` block: the controller's accepted, bounded deviations
+  (E-P2-4 terminated instruments, E-P2-6 no measured slice, E-P2-7 the evaluator's declared sizing
+  terms), each stated with its reason and read from the run's own objects.
 
-No live call is made here unless a caller passes a live provider, and no module of
-``aiquant.campaigns`` changes.
+No live call is made here unless a caller passes a live provider. The only ``aiquant.campaigns``
+code the controller's rulings changed for this package is the runner's declared-baseline parameter
+and the record's ``baseline.declared`` block (``specs/p2_design.md`` §13.2); the decision function,
+the budget ceiling and every other refusal boundary are the runner's own, unchanged.
 """
 
 from __future__ import annotations
@@ -35,7 +41,6 @@ from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import Any, Final, Protocol
 
-from aiquant.campaigns.baseline import DeclaredBaseline
 from aiquant.campaigns.budget import InMemoryBudget, RegistryBudget
 from aiquant.campaigns.errors import CampaignError, CampaignRefusal
 from aiquant.campaigns.interfaces import (
@@ -61,7 +66,8 @@ from aiquant.campaigns.screen import FEASIBILITY_REJECTIONS
 from aiquant.holdout.seal import AccessContext, ProposerContext, build_proposer_context
 from aiquant.nulls.manifest import WorldManifest
 from aiquant.nulls.tables import M2_HEADERS
-from aiquant.phase1.site import P2Error, P2Refusal, P2Site, PanelAccounting
+from aiquant.phase1.benchmark import DeclaredVenueBaseline
+from aiquant.phase1.site import P2Site, PanelAccounting
 from aiquant.registry.sqlite_events import Registry
 from aiquant.registry.trials import (
     AttemptRecord,
@@ -80,11 +86,12 @@ from aiquant.registry.trials import (
 from aiquant.search.eval import frozen_portfolio_specification
 from aiquant.search.eval.result import store_series
 from aiquant.search.eval.world import WorldTables
-from aiquant.search.proposer.critic import CRITIC_SYSTEM_PROMPT, LlmCritic
+from aiquant.search.proposer.critic import CRITIC_SYSTEM_PROMPT, MAX_CRITIC_ATTEMPTS, LlmCritic
 from aiquant.search.proposer.llm import (
     COST_QUANTUM,
     COST_REASON_NO_PRICE,
     CURRENCY,
+    MAX_PROPOSER_ATTEMPTS,
     PRICE_TABLE,
     LlmProposer,
 )
@@ -95,12 +102,20 @@ from aiquant.search.spec import SearchSpec
 __all__ = [
     "ACCOUNTING_MISMATCH_REASON",
     "COST_ASSUMPTION",
+    "CRITIC_ATTEMPTS",
+    "EXECUTION_TERMS_REASON",
+    "EXECUTION_TERMS_SOURCE",
+    "MEASURED_SLICE_REASON",
+    "PROPOSER_ATTEMPTS",
     "PROPOSER_MAX_OUTPUT_TOKENS",
+    "TERMINATED_READING",
+    "TERMINATED_REASON_CODE",
     "P2CampaignConfig",
     "P2CampaignResult",
     "P2SiteLike",
     "TrialRecording",
     "campaign_cost_plan",
+    "campaign_limits",
     "campaign_receipt",
     "discovery_summary",
     "open_registry",
@@ -115,15 +130,53 @@ __all__ = [
 #: declaration: the two cannot drift).
 PROPOSER_MAX_OUTPUT_TOKENS: Final = 4096
 
+#: The roles' declared attempt caps. Every printed bound prices the **cap**, never the typical one
+#: call: a response the parser refuses (``RESPONSE_MALFORMED``/``CRITIC_CHECK_MISSING``) is
+#: re-asked up to the role's cap, and every attempt is its own billed call
+#: (``aiquant.search.proposer.llm.MAX_PROPOSER_ATTEMPTS``,
+#: ``aiquant.search.proposer.critic.MAX_CRITIC_ATTEMPTS``). A printed plan that priced one call
+#: per role would be a floor, not a bound.
+PROPOSER_ATTEMPTS: Final = MAX_PROPOSER_ATTEMPTS
+CRITIC_ATTEMPTS: Final = MAX_CRITIC_ATTEMPTS
+
 #: The assumption every printed bound rests on (a real inequality, never a prediction).
 COST_ASSUMPTION: Final = (
     "upper bound: every token is at least one byte, so prompt bytes bound the prompt tokens; the "
-    "completion is bounded by the declared max_output_tokens; prices are the declared PRICE_TABLE"
+    "completion is bounded by the declared max_output_tokens; prices are the declared PRICE_TABLE; "
+    "and each role's declared re-ask cap is priced in (a bounded re-ask is up to "
+    f"{MAX_PROPOSER_ATTEMPTS} proposer / {MAX_CRITIC_ATTEMPTS} critic calls per request)"
 )
 #: Why the runner's counts and the registry's disagree (PD36: the headline N is the registry's).
 ACCOUNTING_MISMATCH_REASON: Final = (
     "the runner's unique-evaluation count and the registry's own count disagree: the campaign's "
     "headline N (PD36) is read from the registry, so the two must be the same number"
+)
+
+# ------------------------------------------------- the accepted deviations (the record's limits)
+#: E-P2-4, accepted by the controller as a bounded, recorded deviation.
+TERMINATED_REASON_CODE: Final = "outage"
+TERMINATED_READING: Final = (
+    "the M2 daily contract carries no termination cell, so a delisted instrument's post-listing "
+    "gap reads as the world's own code for a gap inside the panel (E-P2-4, accepted); a "
+    "per-instrument termination marker is a C3 table-contract change, not a P2 edit"
+)
+#: E-P2-6, accepted: [G p.32]'s slice measurement has not been made, and none is invented.
+MEASURED_SLICE_REASON: Final = (
+    "no_measured_slice_exists: [G p.32] asks for a measurement on a slice before a full run and no "
+    "real build has been executed yet; the first `--mode campaign` run prints its measured wall "
+    "clock beside the counts for the record (E-P2-6, accepted)"
+)
+#: E-P2-7: where the sizing terms come from (and why they are the evaluator's, not the venue's).
+EXECUTION_TERMS_SOURCE: Final = (
+    "the certified evaluator's own declared construction constants (search/eval/world.py "
+    "`_instruments`, the same declared block `evaluate.py` digests into every feature-cache key): "
+    "the M2 tables carry no venue metadata, so a real campaign cannot supply per-instrument lot "
+    "steps through the frozen path (E-P2-7, accepted)"
+)
+EXECUTION_TERMS_REASON: Final = (
+    "orders are lot-rounded to the declared step, so a real-panel campaign's fills differ from the "
+    "venue's by at most one lot step per order; changing these constants is a recertification "
+    "matter ([G p.25]: the certified procedures), not a P2 edit (E-P2-7, accepted)"
 )
 
 
@@ -388,10 +441,12 @@ def campaign_cost_plan(
 ) -> CostPlan:
     """The priced plan of one campaign's calls, before any of them is made.
 
-    The proposer line is exact (its prompt exists). The critic line carries the **count** of reviews
-    a campaign can make (at most the declared hypothesis ceiling) and, once the proposals exist,
+    The proposer line is exact (its prompt exists) and carries the proposer's declared attempt cap
+    as its call count. The critic line carries the **calls** a campaign can make (at most the
+    declared hypothesis ceiling, times the critic's attempt cap) and, once the proposals exist,
     their exact prompt bytes; before the proposer answers, that part of the bound is not computable
-    and the line says so (``critic_prompt_bytes=None``) — a missing term is never a zero.
+    and the line says so (``critic_prompt_bytes=None``) — a missing term is never a zero, and a
+    priced line is a bound rather than a floor.
     """
     price = PRICE_TABLE.get(provider.identity.model_id)
     if price is None:
@@ -400,7 +455,7 @@ def campaign_cost_plan(
             lines=(
                 CostPlanLine(
                     role="proposer",
-                    calls=1,
+                    calls=PROPOSER_ATTEMPTS,
                     prompt_bytes=len(proposer_prompt.system) + len(proposer_prompt.user),
                     completion_tokens=proposer_completion_tokens,
                     upper_bound_usd=None,
@@ -423,6 +478,7 @@ def campaign_cost_plan(
         prompt_bytes=proposer_bytes,
         completion_tokens=proposer_completion_tokens,
         price=price,
+        calls=PROPOSER_ATTEMPTS,
     )
     critic_bound: Decimal | None = None
     reason: str | None = "critic_prompt_unknown_until_the_proposals_exist"
@@ -439,7 +495,7 @@ def campaign_cost_plan(
         lines=(
             CostPlanLine(
                 role="proposer",
-                calls=1,
+                calls=PROPOSER_ATTEMPTS,
                 prompt_bytes=proposer_bytes,
                 completion_tokens=proposer_completion_tokens,
                 upper_bound_usd=proposer_bound,
@@ -470,7 +526,7 @@ def run_p2_campaign(
     arrays_root: Path | None = None,
     seed_manifest: Any | None = None,
     cost_log: Callable[[str], None] | None = None,
-    declared_baseline: DeclaredBaseline | None = None,
+    declared: DeclaredVenueBaseline | None = None,
 ) -> P2CampaignResult:
     """Run the one bounded campaign through the frozen runner, with the Phase-1 roles.
 
@@ -488,28 +544,19 @@ def run_p2_campaign(
         arrays_root: where the per-attempt return arrays are written (required with ``registry``).
         seed_manifest: the frozen 0C manifest, when the seed is claimed to belong to its block.
         cost_log: a sink for the printed cost plan (the CLI passes its stdout; ``None`` is silent).
-        declared_baseline: the D148 declared venue baseline (the frozen PB5 artefact, built by
-            :func:`aiquant.phase1.benchmark.declared_venue_baseline`). The frozen runner has no
-            parameter for it (``run_campaign`` computes the in-world series), so passing one is a
-            typed refusal rather than a silent re-derivation (E-P2-3); ``None`` is the fixture-scale
-            path, where C6-R8's in-world series is the ratified construction.
+        declared: the D148 declared venue baseline (the frozen PB5 artefact, built by
+            :func:`aiquant.phase1.benchmark.declared_venue_baseline`) **with the grid it covers**.
+            The entry hands the series to the runner's ``declared_baseline`` parameter and runs the
+            campaign on the covered grid (§13.3), so the declared series takes precedence over the
+            in-world construction and the day the artefact does not cover is dropped and recorded
+            rather than trimmed inside the runner. ``None`` is the fixture-scale path, where C6-R8's
+            in-world series covers the site's own grid.
 
     Raises:
         CampaignError: any runner refusal, or ``CAMPAIGN_COUNT_MISMATCH`` when the registry's counts
             disagree with the runner's (PD36: the headline N is read from the registry).
     """
     settings.require_frozen()
-    if declared_baseline is not None:
-        raise P2Error(
-            P2Refusal.RUNNER_DECLARED_BASELINE_UNSUPPORTED,
-            "the D148 declared venue baseline cannot reach the frozen runner: "
-            "aiquant.campaigns.runner.run_campaign calls "
-            "baseline.venue_series(..., declared=None) and has no parameter for the "
-            "frozen artefact, so a real campaign would silently use the in-world "
-            "series (a re-derivation, forbidden by D148); unblocking: the runner "
-            "(its owner) exposes the declared-baseline input, or the plan is "
-            "declared a fixture-scale run (specs/p2_design.md section 13 E-P2-3)",
-        )
     limits = ProposalLimits.from_spec(settings.spec)
     request = ProposerRequest(
         campaign_id=config.campaign_id,
@@ -534,7 +581,9 @@ def run_p2_campaign(
                 provider=provider,
                 proposer_prompt=prompt,
                 proposer_completion_tokens=PROPOSER_MAX_OUTPUT_TOKENS,
-                critic_calls=settings.max_hypotheses,
+                # the ceiling a campaign can spend on reviews: the hypothesis ceiling times the
+                # critic's re-ask cap ([G p.28]'s ceiling is the reviews; every attempt is a call)
+                critic_calls=settings.max_hypotheses * CRITIC_ATTEMPTS,
                 critic_completion_tokens=critic.max_output_tokens,
             ).text()
         )
@@ -551,6 +600,8 @@ def run_p2_campaign(
     logged: Critic = (
         critic if cost_log is None else _LoggedCritic(critic, log=cost_log, provider=provider)
     )
+    # the campaign's grid: the site's own decisions, or the declared baseline's covered days
+    grid = site.decisions if declared is None else declared.decisions
     world = site.world()
     outcome = run_campaign(
         settings=settings,
@@ -561,14 +612,22 @@ def run_p2_campaign(
         world=world,
         manifest=site.manifest,
         world_root=site.root,
-        decisions=site.decisions,
-        return_days=site.return_days,
+        decisions=grid,
+        return_days=grid,
         proposer=proposer,
         budget=budget,
         seed_manifest=seed_manifest,
+        declared_baseline=None if declared is None else declared.baseline,
         declared_baseline_note=config.declared_baseline_note,
         critic=logged,
         critic_evidence=_CriticEvidence(critic, config.campaign_id),
+    )
+    _record_grid_and_limits(
+        outcome.record,
+        world=world,
+        site_decisions=site.decisions,
+        grid=grid,
+        declared=declared,
     )
     recording: TrialRecording | None = None
     if registry is not None and registry_budget is not None:
@@ -606,6 +665,94 @@ def run_p2_campaign(
     )
 
 
+# ------------------------------------------------------------------- the grid and the limits
+def _record_grid_and_limits(
+    record: dict[str, Any],
+    *,
+    world: WorldTables,
+    site_decisions: tuple[str, ...],
+    grid: tuple[str, ...],
+    declared: DeclaredVenueBaseline | None,
+) -> None:
+    """Write the record's ``baseline.grid`` and ``limits`` blocks (one source, no drift).
+
+    The grid block is the declared baseline's own deviation record (the covered intersection and
+    the days the ruling drops, §13.3) or, with no declared series, the statement that the in-world
+    series covers the campaign's own grid — ``None`` with a reason, never an empty grid. The limits
+    block carries the controller's accepted, bounded deviations (E-P2-4, E-P2-6, E-P2-7) beside a
+    reference to that same grid block, so the two can never disagree.
+    """
+    grid_block: Mapping[str, object] = (
+        {
+            "rule": "the campaign's own decision grid (the in-world C6-R8 series covers it)",
+            "decision_grid_days": len(site_decisions),
+            "campaign_return_days": len(grid),
+            "dropped_days": [],
+            "dropped_reason": None,
+            "artefact_grid": None,
+            "artefact_items": None,
+            "declared_baseline": None,
+            "declared_baseline_reason": (
+                "no_declared_series_was_passed: the fixture-scale path uses C6-R8's in-world "
+                "series, which is defined on the campaign's own grid"
+            ),
+        }
+        if declared is None
+        else {
+            **declared.grid_mapping(decision_grid_days=len(site_decisions)),
+            "declared_baseline": declared.baseline.source,
+            "declared_baseline_reason": None,
+        }
+    )
+    record["baseline"]["grid"] = dict(grid_block)
+    record["limits"] = campaign_limits(world=world, grid_block=grid_block)
+
+
+def campaign_limits(*, world: WorldTables, grid_block: Mapping[str, object]) -> dict[str, object]:
+    """The record's ``limits`` block: the deviations the controller accepted as bounded.
+
+    Each is a *recorded* deviation, not a licence: the term rows say what the code does, why, and
+    what changing it would take. The execution terms are **read from the loaded world**
+    (``WorldTables.terms``, the certified construction's own declared constants), never restated as
+    literals, and a value that does not exist is ``None`` with its reason.
+    """
+    names = world.instrument_ids()
+    if names:
+        terms = world.terms(names[0])
+        terms_block: Mapping[str, object] = {
+            "instrument": terms.instrument_id,
+            "lot_step": str(terms.lot_step),
+            "tick_size": str(terms.tick_size),
+            "min_notional": str(terms.min_notional),
+            "funding_interval_hours": terms.funding_interval_hours,
+            "source": EXECUTION_TERMS_SOURCE,
+            "reason": EXECUTION_TERMS_REASON,
+        }
+    else:  # pragma: no cover - a campaign's world always declares at least one instrument
+        terms_block = {
+            "instrument": None,
+            "lot_step": None,
+            "tick_size": None,
+            "min_notional": None,
+            "funding_interval_hours": None,
+            "source": EXECUTION_TERMS_SOURCE,
+            "reason": "the_world_declares_no_instrument_to_size",
+        }
+    return {
+        "terminated_instruments": {
+            "reason_code": TERMINATED_REASON_CODE,
+            "accepted": True,
+            "reading": TERMINATED_READING,
+        },
+        "measured_slice": {
+            "value": None,
+            "reason": MEASURED_SLICE_REASON,
+        },
+        "execution_terms": terms_block,
+        "baseline_grid": dict(grid_block),
+    }
+
+
 def _combined_cost(proposer: LlmProposer, critic: LlmCritic) -> tuple[Decimal | None, str | None]:
     """Both roles' measured model cost, or ``None`` with the reason one of them is unknown.
 
@@ -637,12 +784,13 @@ def _feedback(spec: SearchSpec) -> FeedbackPayload:
 
 
 class _LoggedCritic:
-    """The critic with a per-call cost bound printed **before** the call.
+    """The critic with a per-review cost bound printed **before** the review.
 
-    Every review is a billed call ([G p.32]'s ``model_cost_per_campaign``), so the bound is
-    printed per review: once the proposals exist, the critic prompt is a pure function of the
-    proposal and the declared selection history (``LlmCritic.build_prompt``), so the bound is
-    exact rather than assumed.
+    Every review is at least one billed call ([G p.32]'s ``model_cost_per_campaign``) and up to the
+    critic's declared re-ask cap, so the printed line prices ``CRITIC_ATTEMPTS`` calls: the bound is
+    exact rather than assumed, because once the proposals exist the critic prompt is a pure function
+    of the proposal and the declared selection history (``LlmCritic.build_prompt``) — and a bounded
+    re-ask cannot spend past the cap the line names.
     """
 
     def __init__(self, inner: Critic, *, log: Callable[[str], None], provider: Provider) -> None:
@@ -665,7 +813,7 @@ class _LoggedCritic:
                 provider=self._provider,
                 proposer_prompt=Prompt(system="", user=""),
                 proposer_completion_tokens=0,
-                critic_calls=1,
+                critic_calls=CRITIC_ATTEMPTS,
                 critic_prompt_bytes=prompt_bytes,
                 critic_completion_tokens=completion,
             )

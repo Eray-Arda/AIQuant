@@ -41,11 +41,14 @@ from aiquant.campaigns.runner import CampaignSettings, require_fitted_generator
 from aiquant.holdout.seal import AccessContext, SealedAccessError
 from aiquant.nulls.tables import M2_HEADERS
 from aiquant.phase1.benchmark import (
+    DeclaredVenueBaseline,
     alignment_of,
     declared_venue_baseline,
     read_frozen_benchmark,
 )
 from aiquant.phase1.campaign import (
+    CRITIC_ATTEMPTS,
+    PROPOSER_ATTEMPTS,
     P2CampaignConfig,
     campaign_receipt,
     discovery_summary,
@@ -142,8 +145,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="python -m aiquant.phase1.cli",
         description=(
             "The P2 bounded discovery campaign: plan (no data read), dry-run (a synthetic "
-            "real-shaped panel, fake provider, no registry) or campaign (the one real run, which "
-            "refuses while the real world has no declared index row: specs/p2_design.md E-P2-1)."
+            "real-shaped panel, fake provider, no registry) or campaign (the one real run, under "
+            "the declared real-panel world W-RD / design real_panel: specs/p2_design.md §13)."
         ),
     )
     parser.add_argument("--mode", default="plan", choices=_MODES)
@@ -168,9 +171,21 @@ def build_parser() -> argparse.ArgumentParser:
             "neither - E-P2-2)"
         ),
     )
-    parser.add_argument("--world-id", default=None, help="the world id (required for campaign)")
     parser.add_argument(
-        "--design", default=None, help="the declared design (required for campaign)"
+        "--world-id",
+        default=None,
+        help=(
+            "the world id (required for campaign): the real panel's declared row is W-RD "
+            "(specs/p2_design.md section 13.1)"
+        ),
+    )
+    parser.add_argument(
+        "--design",
+        default=None,
+        help=(
+            "the declared design (required for campaign): the real panel's canonical name is "
+            "real_panel"
+        ),
     )
     parser.add_argument("--provider", default="fake", choices=_PROVIDERS)
     parser.add_argument(
@@ -287,12 +302,16 @@ def run_plan(args: argparse.Namespace, *, out: Any) -> int:
     _write(out, _benchmark_line(args, spec))
     _write(
         out,
-        "escalations (specs/p2_design.md section 12): E-P2-1 the real world has no declared index "
-        "row (blocking); E-P2-2 no Phase-1 seed block; E-P2-3 the [G p.23] baseline in two parts "
-        "(the runner has no declared-baseline parameter; the artefact's own grid starts one day "
-        "after the region's first decision day); E-P2-4 terminated instruments; E-P2-5 the "
-        "funding/mark span; E-P2-6 no measured slice; E-P2-7 the evaluator's declared execution "
-        "terms",
+        "rulings (specs/p2_design.md section 13): E-P2-1 ruled - the world index declares the real "
+        "panel (W-RD / real_panel / real_discovery, counts_toward_campaign_error=False: runnable, "
+        "never pooled into the [G p.25] bound); E-P2-3 ruled - the frozen runner takes the "
+        "declared baseline and the campaign grid is the covered intersection (the uncovered day "
+        "is dropped and recorded); E-P2-4 (terminated instruments read as outage), E-P2-6 (no "
+        "measured slice) and E-P2-7 (the evaluator's declared sizing terms) are accepted as "
+        "bounded, recorded deviations and travel in the campaign record's limits block; E-P2-5 "
+        "ruled - the funding/mark tables cover the ranked (tradeable) union; E-P2-2 stays open "
+        "(no Phase-1 seed block exists: the campaign's seed and block are declared by the "
+        "operator, never invented)",
     )
     return EXIT_OK
 
@@ -434,20 +453,21 @@ def _crypto_threshold(args: argparse.Namespace) -> Any:
     return median_daily_quote_volume_min_from_crypto_spec(Path(args.crypto_spec))
 
 
-def _declared_baseline(args: argparse.Namespace, site: P2Site, out: Any) -> Any:
+def _declared_baseline(args: argparse.Namespace, site: P2Site, out: Any) -> DeclaredVenueBaseline:
     """The D148 declared venue baseline of the campaign's own decision grid.
 
     The artefact is read and aligned **before** the campaign runs, so the operator sees its identity
-    and the delta (if any) rather than a silent in-world baseline. A grid the artefact does not
-    cover refuses here with ``BENCHMARK_GRID_MISMATCH`` (the reader never trims); a covered grid
-    returns the declared series, which the campaign entry then refuses to pass to the frozen runner
-    (``RUNNER_DECLARED_BASELINE_UNSUPPORTED``: the runner has no such parameter, and D148 forbids a
-    silent re-derivation).
+    and the grid the ruling gives the campaign (§13.3: the covered intersection) rather than a
+    silent in-world baseline. A grid the artefact does not cover at all refuses here with
+    ``BENCHMARK_GRID_MISMATCH`` (the reader never invents a day); a covered grid returns the
+    declared series **and** the grid it covers, which the campaign entry then hands to the frozen
+    runner's declared-baseline parameter.
     """
     benchmark = read_frozen_benchmark(
         report_path=Path(args.benchmark_report), freeze_path=Path(args.benchmark_freeze)
     )
     alignment = alignment_of(benchmark, decisions=site.decisions)
+    declared = declared_venue_baseline(benchmark, decisions=site.decisions)
     _write(
         out,
         "benchmark (D148): "
@@ -457,7 +477,18 @@ def _declared_baseline(args: argparse.Namespace, site: P2Site, out: Any) -> Any:
         f"precision_rounded={benchmark.precision.decimal_rounded_items} "
         f"coverage={json.dumps(dict(alignment.as_mapping()), sort_keys=True)}",
     )
-    return declared_venue_baseline(benchmark, decisions=site.decisions)
+    dropped_reason = (
+        "reason=the_frozen_artefact_publishes_no_item_for_the_dropped_day"
+        if declared.dropped
+        else "reason=null (the artefact covers every decision day)"
+    )
+    _write(
+        out,
+        "benchmark grid (the covered intersection): "
+        f"decision_days={len(site.decisions)} return_days={len(declared.decisions)} "
+        f"dropped_days={list(declared.dropped)} {dropped_reason}",
+    )
+    return declared
 
 
 def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
@@ -480,9 +511,11 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
     _write(
         out,
         "cost plan (declared prices; model="
-        f"{provider.identity.model_id}): calls <= 1 proposer + {settings.max_hypotheses} critic "
-        "(search.hypotheses_max); the priced upper bound is printed before the first call, once "
-        "the site exists",
+        f"{provider.identity.model_id}): calls <= {PROPOSER_ATTEMPTS} proposer + "
+        f"{settings.max_hypotheses} reviews x <= {CRITIC_ATTEMPTS} critic "
+        "(search.hypotheses_max; the caps are the roles' declared re-ask bounds, so the printed "
+        "bound prices every billed attempt); the priced upper bound is printed before the first "
+        "call, once the site exists",
     )
     site = real_site(
         spec=spec,
@@ -537,7 +570,7 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
             registry=registry,
             arrays_root=Path(args.out_dir) / args.campaign_id / "arrays",
             cost_log=lambda line: _write(out, line),
-            declared_baseline=declared,
+            declared=declared,
         )
         receipt = campaign_receipt(
             campaign_id=args.campaign_id,
@@ -553,10 +586,17 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
         registry.close()
     _write(out, f"registry: {registry_path} receipt_sha256={digest}")
     _write(out, f"accounting: {json.dumps(dict(result.as_mapping()), sort_keys=True)}")
+    record = result.outcome.record
+    _write(
+        out,
+        "grid (D148, the covered intersection): "
+        f"{json.dumps(dict(record['baseline']['grid']), sort_keys=True)}",
+    )
+    _write(out, f"limits: {json.dumps(dict(record['limits']), sort_keys=True)}")
     _write(
         out,
         "record sha256: "
-        + hashlib.sha256(canonical_json(dict(result.outcome.record)).encode("utf-8")).hexdigest(),
+        + hashlib.sha256(canonical_json(dict(record)).encode("utf-8")).hexdigest(),
     )
     return EXIT_OK
 
