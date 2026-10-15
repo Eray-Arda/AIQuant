@@ -2767,6 +2767,8 @@ def render_markdown(record: Mapping[str, Any]) -> str:
         "- **Not an alpha claim, not a promotion.** " + _cell(limitations["insufficiency_rule"]),
         "- **Exact LTW replication LIMITED.** " + _cell(limitations["ltw_limited"]),
         "- **Labels.** " + _cell(limitations["labels_are_load_bearing"]),
+        "- **Bounded readings ([G p.16]; D137).** " + _cell(limitations["bounded_aggregation"]),
+        "- **Funding coverage ([G p.7]; D135).** " + _cell(limitations["funding_coverage_stated"]),
         "- **Independent review.** Claimed: "
         f"`{limitations['independent_review_claimed']}`. "
         + _cell(limitations["solo_developer_note"]),
@@ -3007,7 +3009,31 @@ def render_markdown(record: Mapping[str, Any]) -> str:
     ]
     for name, value in sorted(_mapping(verdicts["labels"], "labels").items()):
         lines.append(f"- `{name}`: {_cell(value)}")
+    aggregation = verdicts["aggregation"]
+    coverage = verdicts["funding_coverage"]
     lines += [
+        "",
+        "The report's own reading limits:",
+        "",
+        (
+            "- aggregation: mode="
+            f"`{_cell(aggregation['mode'])}`, precision `{aggregation['precision']}`, exact-"
+            f"aggregation digit limit `{aggregation['max_exact_aggregation_digits']}` — "
+            + _cell(aggregation["reading_rule"])
+            if aggregation is not None
+            else "- aggregation: the report carries no such record (every aggregate is exact)"
+        ),
+        (
+            "- funding coverage (settlements found/expected): "
+            + ", ".join(
+                f"`{name}` `{row['coverage']}`"
+                for name, row in sorted(_mapping(coverage["baselines"], "c").items())
+            )
+            + " — "
+            + _cell(coverage["reading_rule"])
+            if coverage is not None
+            else "- funding coverage: the report records no settlement hole"
+        ),
         "",
         f"Forbidden label absent: `{verdicts['forbidden_label_absent']}`; comparators: "
         + ", ".join(
