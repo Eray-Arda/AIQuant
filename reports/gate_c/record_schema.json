@@ -366,6 +366,7 @@
       ],
       "properties": {
         "runtime_hours": {
+          "description": "The [G p.33] Days-9-10 declared estimate extrapolated to the certified counts, never a measured wall: the record is byte-reproducible (S28's acceptance), so a measured duration cannot enter it, and the record's cost_note says so in words. The measured wall of the certification runs is published outside the record, in docs/verification_log.md (the 2026-10-15 certification row: the phases ran in 4 m 36 s per full pass). Labeling added by C6 (C6-R16, specs/c6_design.md section 7); the type and the bounds are unchanged.",
           "type": "number",
           "minimum": 0
         },

@@ -1,7 +1,7 @@
 {
   "calendar_version": "synthetic-world-calendar-0c",
   "campaigns_per_design": 100,
-  "code_commit": "d4202cc7ea7e5075e576eb2f36b3e049ea9fe211",
+  "code_commit": "d8acc12a6e26865c0133ecf1f6b95fdae2815c7f",
   "code_commit_note": null,
   "open_exceptions": [
     "E1",

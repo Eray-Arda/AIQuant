@@ -63,7 +63,7 @@ accounting fixtures: **pass**; structural traps: **pass**
 
 runtime_hours: 19.7333333333
 
-the total covers the 400 certification campaigns + the 80 calibration campaigns + the 1000 planted power runs; compute only, because the model cost is null with reason no_llm_in_0c
+the total covers the 400 certification campaigns + the 80 calibration campaigns + the 1000 planted power runs; compute only, because the model cost is null with reason no_llm_in_0c; runtime_hours is the [G p.33] Days-9-10 declared estimate extrapolated to the certified counts, not a measured wall; the measured wall of the certification runs is published in docs/verification_log.md (2026-10-15 row: the phases ran in 4 m 36 s per full pass), and a measured duration is deliberately excluded from this byte-reproducible record
 
 ## Appendix
 
@@ -125,8 +125,8 @@ the total covers the 400 certification campaigns + the 80 calibration campaigns 
 {
   "bit_identical": true,
   "content_assertions_passed": true,
-  "manifest_sha256": "9337b83fd0e1305e909fd9b73871ea78fd5633f70ec55bb0e19312484868683c",
-  "regeneration_hash": "73bc38b24c704821f31d32869688b17b8632f8f7e1eefafb0a4d6d29fe078421"
+  "manifest_sha256": "fa586659ae61d12136c734140fd33fb49aa399bcd2c1cf5e722891f41ce94d64",
+  "regeneration_hash": "a133405a8b27bba08360ebe3b0103499e9480e6a39276ed51c59f0a39258756d"
 }
 
 ### Open exceptions (appendix, repeated in full)
