@@ -164,8 +164,8 @@ gate_c_record_binding:
     value: '19.7333333333'
     derivation: 'the extrapolation total above; the schema declares the field as a JSON number and the fixture keeps a decimal string (the house rule: no YAML float anywhere in the fixture directories)'
   cost_note:
-    value: 'the total covers the 400 certification campaigns + the 80 calibration campaigns + the 1,000 planted power runs; compute only, because the model cost is null with reason no_llm_in_0c'
-    derivation: '[G p.25] "Publish runtime and cost alongside error/power estimates"; plan section 9'
+    value: 'the total covers the 400 certification campaigns + the 80 calibration campaigns + the 1000 planted power runs; compute only, because the model cost is null with reason no_llm_in_0c; runtime_hours is the [G p.33] Days-9-10 declared estimate extrapolated to the certified counts, not a measured wall; the measured wall of the certification runs is published in docs/verification_log.md (2026-10-15 row: the phases ran in 4 m 36 s per full pass), and a measured duration is deliberately excluded from this byte-reproducible record'
+    derivation: '[G p.25] "Publish runtime and cost alongside error/power estimates"; plan section 9; the value is the record text verbatim from the RE-ISSUED reports/gate_c/gate_c.json (sha256 a5c8f754…, D149, the C6-R16 runtime-note revision): the note names runtime_hours as the [G p.33] declared estimate and points at the measured wall published in docs/verification_log.md plus its deliberate exclusion from the byte-reproducible record; the D146 text this binding carried before is superseded'
 
 open_readings:
 - id: C6-R6
