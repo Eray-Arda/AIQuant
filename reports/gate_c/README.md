@@ -32,6 +32,13 @@ printed and recorded in `manifest.json` — a fixture-scale run is not the [G p.
 4. The accounting-fixtures verdict ("accounting fixtures to pass" [G p.25]) and the structural-trap
    verdict ("all structural traps to fail safely" [G p.25]).
 5. The certified budget and its relation to Phase 1 (`real_search_budget_must_match_null` [G p.35]).
+   **Schema revision (C6-A8, written reason in `specs/c6_design.md` §7).**
+   `certified_budget.neighborhood_size` carried `minimum: 1`, which the field's realized semantics
+   cannot satisfy on a null certification: the field is the realized per-campaign maximum of the
+   neighborhood stage's evaluations across the certification records, and the 2026-10-15
+   `FROZEN_v4` run realized **0** (no candidate reached the neighborhood stage on the four
+   principal null designs), so the minimum is 0 and the honest realized value is published — never
+   floored to 1 and never omitted.
 6. Every open exception, in the [G p.34] narrow form, on page one **and** in the appendix.
 7. Sign-off roles, names and dates ([G p.34]); the statement that no independent review is claimed.
    **Schema revision (C6-A5, written reason in `specs/c6_design.md` §7).** C0a's `sign_offs` required

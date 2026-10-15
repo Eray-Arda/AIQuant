@@ -18,8 +18,8 @@ frozen fresh-seed manifest → the power cells**, compute the [G p.25] one-sided
 discipline, and build the **Gate C record** under `reports/gate_c/` conforming to the C0a schema.
 
 Not in scope: the LLM proposer (Phase 1), any real discovery performance ([G p.32]), the sealed
-real holdout (never read in 0C, PD51), and any change to the frozen C0 documents other than the one
-written-reason schema revision of §7.
+real holdout (never read in 0C, PD51), and any change to the frozen C0 documents other than the
+written-reason schema revisions of §7 (C6-A5, C6-A8).
 
 ## 2. [G] pages this work package discharges (read before coding)
 
@@ -162,6 +162,7 @@ record's first page and appendix (C6-A7, §9).
 * **C6-A7** — every open exception, 0A's E1–E5 included, is carried in `exceptions[]` (narrow form,
   `on_page_one: true`) **and** rendered in `gate_c.md`'s first-page summary and appendix. The
   builder reads `docs/exceptions.md` and refuses to *silently* drop an open exception.
+* **C6-A8 (certified-budget realized minimum)** — **schema revision, written reason** (below).
 * **C6-R2 (mixed-truth FDR)** — the mixed world's FDP uses a **declared per-candidate truth vector**
   (the c5 planted-edge world declares a plant, not a truth vector — recorded); `record.fdp_fdr`
   implements both the complete-null case and the declared mixed-truth example of the fixture with
@@ -230,6 +231,41 @@ expressed as `"type": ["string", "null"]` on `name`/`date` **plus** the enforcem
 `gate_c.validate_sign_offs` in the builder (and its test): a `SIGNED` row must carry a name and a
 `YYYY-MM-DD` date, an unsigned row must carry the marker with both null. The record written by C6 is
 unsigned; the controller signs later. `reports/gate_c/README.md` records the revision.
+
+### The schema revision (C6-A8), with its written reason
+
+`reports/gate_c/record_schema.json`'s `certified_budget.neighborhood_size` carried `minimum: 1`,
+which the field's own realized semantics cannot satisfy on a null certification. **The field's
+exact semantics** (fixed by the spec's `budget.certified_budget_rule` — "pilot_budget_with_the_
+realized_per_campaign_unique_evaluation_count_hypothesis_family_count_and_neighborhood_size_
+recorded_from_certification" — and by the `certification.real_search_budget_must_match_null` note,
+"Phase 1 is capped at the certified **realized** budget (PD41)"): the value
+`campaigns.cli._certified_budget` computes, i.e. **the realized per-campaign maximum of the
+neighborhood stage's evaluations** (`stage.neighborhood_evaluations` over the `neighborhood_study`
+stage rows) across the certification records. **The real-run outcome (2026-10-15, `FROZEN_v4`)**:
+**0** — the neighborhood stage row is present on all 400 certification records with 0 evaluations,
+because no candidate passed the cost screen and none reached the neighborhood stage on the four
+principal null designs; `campaigns_reaching_primary_test: 0` says the same on the primary test's
+own line. **Why 0 is published rather than floored or omitted**: PD41's reading is realized, and the
+rule's own words make this value a *record* ("recorded_from_certification"), not a declaration; a
+floored 1 would publish a budget no campaign used, and an omission would drop a [G p.35] required
+field. **Revision**: the minimum becomes 0; the field's type and every other schema key are
+unchanged. Checked against the same realized reading, the other two minima keep their `minimum: 1`:
+`unique_evaluations_max` (realized **9** on the same run, the maximum of
+`budget.unique_evaluations_used`) and `hypothesis_family_count` (realized **4**, the maximum of
+`hypothesis_families.count`) are positive on every one of the 400 records, and 0 for either would
+name a pilot budget of no evaluations or no hypotheses. The per-campaign code paths that could
+produce a 0 without a refusal — an empty critic-accepted proposal list (`runner.run_campaign`:
+`proposals = proposed if review is None else review.accepted`, then `record._family_structure`)
+and every proposal refused before authorization (`pipeline.execute_campaign`: the `DslError`
+compile branch and the reliance-on-an-unavailable-input pre-rejection branch both `continue`
+without a `_authorize`) — do not fire under the frozen scripted proposer/critic; a fixture-scale
+run's own derived schema already relaxes the same two realized fields with that reason (§13).
+**Open note (flagged for the Gate C decision, not resolved here)**: with the neighborhood term
+realized 0, the literal "Phase 1 must match the null budget" consequence is a Phase-1 neighborhood
+budget of 0; whether the Gate C decision proceeds at that budget, repairs and recertifies (the
+record's own `status` enum carries `repair_and_recertify`), or amends the relation is the
+controller's to rule at `reports/gate_c/`. No code path floors, omits or special-cases the value.
 
 * **C6-R12 (new, the per-campaign world draw).** [G p.25] runs "100 independent certification
   campaigns per principal null design … so repeated runs can be assessed" and PD45 records "the

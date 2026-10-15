@@ -213,6 +213,42 @@ def test_the_record_validates_against_the_amended_schema() -> None:
     assert validate_sign_offs(record) == ()
 
 
+def test_the_revised_schema_accepts_a_realized_zero_neighborhood_budget(tmp_path: Path) -> None:
+    """C6-A8: a null certification's realized 0 is published, not floored to the old minimum.
+
+    The 2026-10-15 ``FROZEN_v4`` certification realized ``neighborhood_evaluations = 0`` on every
+    record (no candidate passed the cost screen on the four principal null designs), so
+    ``cli._certified_budget`` returns 0 for the field; the record the real builder path produces
+    must validate and write. The revision lowers the floor - it does not remove it: a negative
+    value stays refused.
+    """
+    inputs = dataclasses.replace(
+        _exemplar_inputs(),
+        certified_budget={
+            "unique_evaluations_max": 9,
+            "hypothesis_family_count": 4,
+            "neighborhood_size": 0,
+            "phase_1_relation": "real_search_budget_must_match_null",
+        },
+    )
+    record = build_record(inputs)
+    schema = load_schema(SCHEMA)
+    assert record["certified_budget"]["neighborhood_size"] == 0
+    assert validate(record, schema) == []
+    assert content_assertions(record, spec=frozen_fixture_spec()) == ()
+    write_record(record, inputs, directory=tmp_path / "gate_c", schema=schema)
+    written = json.loads((tmp_path / "gate_c" / "gate_c.json").read_text(encoding="utf-8"))
+    assert written["certified_budget"]["neighborhood_size"] == 0
+    negative = deepcopy(record)
+    negative["certified_budget"]["neighborhood_size"] = -1
+    assert validate(negative, schema) == ["$.certified_budget.neighborhood_size: -1 < minimum 0"]
+    # the negative control: the pre-revision floor is exactly the refusal the 18:01 run hit, so
+    # this test is about the revision and not about the record having changed otherwise
+    old_floor = deepcopy(schema)
+    old_floor["properties"]["certified_budget"]["properties"]["neighborhood_size"]["minimum"] = 1
+    assert validate(record, old_floor) == ["$.certified_budget.neighborhood_size: 0 < minimum 1"]
+
+
 def test_the_certification_block_is_the_fixtures_own_numbers() -> None:
     """The bound sits beside the counts; the pooled row is present and informational (PD38)."""
     record = build_record(_exemplar_inputs())

@@ -197,6 +197,81 @@ def test_the_fixture_scale_certification_runs_each_campaign_on_its_own_world(
     assert len(set(draw_seeds)) == 2
 
 
+def test_a_record_that_violates_its_schema_refuses_with_the_typed_code(
+    tmp_path: Path, capsys: Any
+) -> None:
+    """A write-time schema violation is a refusal with the violated pointers - never a traceback.
+
+    The specimen is the committed schema with one impossible constraint (the code commit must match
+    ``^zzz$``), so the record the fixture-scale run builds cannot validate: ``write_record`` refuses
+    before writing anything and the CLI reports it the way every other boundary is reported
+    (``REFUSED:`` and ``EXIT_REFUSED``) instead of letting ``SchemaError`` - an untyped
+    ``ValueError`` - escape as a traceback.
+    """
+    schema = json.loads(
+        (REPO / "reports" / "gate_c" / "record_schema.json").read_text(encoding="utf-8")
+    )
+    schema["properties"]["code_commit"] = {"type": "string", "pattern": "^zzz$"}
+    hostile = tmp_path / "hostile_schema.json"
+    hostile.write_text(json.dumps(schema), encoding="utf-8")
+    out = tmp_path / "gate_c_out"
+    code = gate_c_main([*_common(tmp_path), "--out-dir", str(out), "--schema", str(hostile)])
+    assert code == EXIT_REFUSED
+    captured = capsys.readouterr()
+    assert "REFUSED: the Gate C record violates its schema:" in captured.err
+    assert "$.code_commit" in captured.err
+    assert "does not match" in captured.err
+    assert "Traceback" not in captured.err
+    # validated first: a refused write leaves no record artefact (the phases' world tables under
+    # --out-dir are the world-table root, not the record - docs/ui.md - and are not the assertion)
+    assert not (out / "gate_c.json").exists()
+    assert not (out / "manifest.json").exists()
+    assert not (out / "gate_c.md").exists()
+    assert not (out / "evidence").exists()
+
+
+def test_a_bare_calibrate_runs_the_calibration_phase(tmp_path: Path, capsys: Any) -> None:
+    """D146: ``--phase`` defaults to calibration; an explicit ``--phase`` still wins.
+
+    The documented invocation (``docs/ui.md``, ``ui/jobs.example.json``) carries no ``--phase``,
+    so a bare ``make calibrate`` runs a calibration phase - it must never launch a 100-per-design
+    certification. The assertions read the phase that actually ran (the printed line and the
+    campaign ids it recorded), not only the parser's namespace; gate-c passes its phases
+    explicitly and is unaffected.
+    """
+    assert build_parser().parse_args([]).phase == CALIBRATION_PHASE
+    default_records = tmp_path / "default.json"
+    code = calibrate_main(
+        [
+            *_common(tmp_path),
+            "--out-dir",
+            str(tmp_path / "default"),
+            "--records-out",
+            str(default_records),
+        ]
+    )
+    assert code == EXIT_OK
+    assert "phase: calibration" in capsys.readouterr().out
+    payload = json.loads(default_records.read_text(encoding="utf-8"))
+    assert [entry["campaign_id"] for entry in payload] == ["zero_edge-calibration-0001"]
+    explicit_records = tmp_path / "explicit.json"
+    code = calibrate_main(
+        [
+            *_common(tmp_path),
+            "--phase",
+            "certification",
+            "--out-dir",
+            str(tmp_path / "explicit"),
+            "--records-out",
+            str(explicit_records),
+        ]
+    )
+    assert code == EXIT_OK
+    assert "phase: certification" in capsys.readouterr().out
+    explicit = json.loads(explicit_records.read_text(encoding="utf-8"))
+    assert [entry["campaign_id"] for entry in explicit] == ["zero_edge-certification-0001"]
+
+
 def test_the_frozen_manifest_identity_is_read_from_the_spec_and_enforced(
     tmp_path: Path, capsys: Any
 ) -> None:

@@ -395,8 +395,9 @@
           "minimum": 1
         },
         "neighborhood_size": {
+          "description": "The realized per-campaign maximum of the neighborhood stage's evaluations across the certification records (PD41's realized reading). Amended by C6 (C6-A8, written reason in specs/c6_design.md section 7): a certification that realizes no neighborhood evaluation publishes 0 - the honest realized value - never a floored 1 and never an omission.",
           "type": "integer",
-          "minimum": 1
+          "minimum": 0
         },
         "phase_1_relation": {
           "const": "real_search_budget_must_match_null"
