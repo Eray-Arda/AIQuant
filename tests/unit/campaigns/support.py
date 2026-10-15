@@ -2,9 +2,13 @@
 
 The **fixture spec** is built from the real ``specs/search_spec.yaml`` tree with declared overrides
 (status, the two C0B-MEASURED blocks, MERNE, the C6-A3 draw procedure), re-validated through the
-real loader, and hashed with the real canonical procedure. Nothing here edits the real spec file:
-C0b owns it, and a campaign refuses a DRAFT spec - which is the correct behaviour today and is
-tested.
+real loader, and hashed with the real canonical procedure. Nothing here edits the real spec file.
+
+Since C0b's phase-2 freeze the real spec **is** ``FROZEN_v1`` (with the partition lock, MERNE, the
+draw procedure and the pinned manifest identity filled in), so the C6 refusal paths that need a
+not-yet-C0b spec read the **recorded pre-flip DRAFT** text instead (:data:`DRAFT_SPEC_SNAPSHOT` —
+the C0b flip's input of record, whose raw and canonical hashes are asserted against
+``reports/gate_c/c0b/manifest.json`` by the C0b suite).
 """
 
 from __future__ import annotations
@@ -28,6 +32,10 @@ from aiquant.search.spec import SearchSpec, load_search_spec, parse_search_spec,
 REPO = Path(__file__).resolve().parents[3]
 SPEC_PATH = REPO / "specs" / "search_spec.yaml"
 C6_FIXTURES = REPO / "tests" / "fixtures" / "hand" / "c6"
+
+#: The C0b flip's input of record: the pre-flip DRAFT text of ``specs/search_spec.yaml`` (no C0b
+#: leaves: unresolved partition/MERNE, no draw procedure, no pinned identity).
+DRAFT_SPEC_SNAPSHOT = REPO / "tests" / "unit" / "search" / "c0b_spec_draft_v1.yaml"
 
 #: The frozen fixture-scale manifest identity the fixture spec pins (C6's read-and-refuse leaf).
 FIXTURE_MANIFEST_ID = "SEED-C6-FIXTURE-0001"
@@ -62,6 +70,15 @@ def _set_value(tree: dict[str, Any], dotted: str, value: object) -> None:
         return
     source = node[leaf].get("source", "[G p.21, 35]; PD30")
     node[leaf] = {"value": value, "source": source, "note": "fixture override (tests only)"}
+
+
+def _remove_value(tree: dict[str, Any], dotted: str) -> None:
+    """Delete one leaf if the tree carries it (the leaf is then simply absent, never defaulted)."""
+    node: Any = tree
+    parts = dotted.split(".")
+    for part in parts[:-1]:
+        node = node[part]
+    node.pop(parts[-1], None)
 
 
 def _fixture_scale_designs(spec: SearchSpec) -> tuple[str, ...]:
@@ -100,9 +117,11 @@ def pinned_manifest_identity(spec: SearchSpec) -> dict[str, str]:
 def frozen_fixture_spec_text(*, pin_manifest: bool = True) -> str:
     """The FROZEN fixture spec as YAML text (the real tree with the declared overrides).
 
-    ``pin_manifest`` adds the C6 frozen-manifest identity leaves (``seeds.certification_manifest_
-    {id,frozen_at,sha256}``); ``pin_manifest=False`` builds the spec a campaign path must refuse
-    with ``MANIFEST_NOT_FROZEN`` (no identity is ever invented at the call site).
+    ``pin_manifest`` gives the spec the C6 frozen-manifest identity leaves (``seeds.certification_
+    manifest_{id,frozen_at,sha256}``); ``pin_manifest=False`` builds the spec a campaign path must
+    refuse with ``MANIFEST_NOT_FROZEN`` (no identity is ever invented at the call site). Since
+    C0b's flip the real tree already carries its own pins, so the unpinned variant **removes** them
+    rather than merely declining to add the fixture's own.
     """
     spec = load_search_spec(SPEC_PATH)
     tree: dict[str, Any] = deepcopy(dict(spec.tree))
@@ -113,6 +132,9 @@ def frozen_fixture_spec_text(*, pin_manifest: bool = True) -> str:
         pin = pinned_manifest_identity(provisional)
         for field, dotted in FROZEN_MANIFEST_PATHS:
             _set_value(tree, dotted, pin[field])
+    else:
+        for _field, dotted in FROZEN_MANIFEST_PATHS:
+            _remove_value(tree, dotted)
     return yaml.safe_dump(tree, sort_keys=True, allow_unicode=True)
 
 
@@ -125,6 +147,39 @@ def frozen_spec_file(tmp_path: Path, *, pin_manifest: bool = True) -> Path:
     """Write the FROZEN fixture spec to a file (the CLI reads a path)."""
     path = tmp_path / "search_spec_fixture.yaml"
     path.write_text(frozen_fixture_spec_text(pin_manifest=pin_manifest), encoding="utf-8")
+    return path
+
+
+def draft_spec() -> SearchSpec:
+    """The recorded pre-flip DRAFT spec: no partition lock, no MERNE, no procedure, no pins.
+
+    This is the C0b flip's input of record (the real spec before phase 2 froze it), parsed through
+    the real loader. It is the specimen the C6 refusal paths use now that
+    ``specs/search_spec.yaml`` itself is ``FROZEN_v1``.
+    """
+    return parse_search_spec(DRAFT_SPEC_SNAPSHOT.read_text(encoding="utf-8"))
+
+
+def draft_spec_file(tmp_path: Path) -> Path:
+    """Write the recorded DRAFT spec to a file (the CLI reads a path; those are the bytes)."""
+    path = tmp_path / "search_spec_draft.yaml"
+    path.write_text(DRAFT_SPEC_SNAPSHOT.read_text(encoding="utf-8"), encoding="utf-8")
+    return path
+
+
+def fixture_spec_file_without(tmp_path: Path, *dotted_paths: str) -> Path:
+    """The FROZEN fixture spec with the named leaves **deleted** (a missing-leaf refusal).
+
+    The deletion is re-validated through the real loader, and the resulting document is otherwise
+    the pinned fixture: the refusal the test asserts is the missing leaf's, never a bad shape.
+    """
+    tree: dict[str, Any] = deepcopy(dict(frozen_fixture_spec().tree))
+    for dotted in dotted_paths:
+        _remove_value(tree, dotted)
+    text = yaml.safe_dump(tree, sort_keys=True, allow_unicode=True)
+    parse_search_spec(text)
+    path = tmp_path / "search_spec_missing_leaf.yaml"
+    path.write_text(text, encoding="utf-8")
     return path
 
 

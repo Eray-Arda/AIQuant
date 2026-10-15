@@ -2,10 +2,15 @@
 
 Covers ``specs/c0b_design.md`` §3/§6: ``certification_manifest.py`` over C6's own readers, the
 collected refusals of ``c0b.measure``, the enumerated fill set (C0b-12) and the three stages on
-``tmp_path`` copies with synthetic report/freeze inputs. **No test here writes the real
-``specs/search_spec.yaml`` or a real artifact** (phase 1 writes nothing real, C0b-14): the freeze
-end-to-end runs on a copy inside ``tmp_path``, with the real committed PB1 matrix as the lock's
-input and a synthetic PB5 report as MERNE's.
+``tmp_path`` copies with synthetic report/freeze inputs.
+
+Since the phase-2 freeze (D138's baselines) ``specs/search_spec.yaml`` is **FROZEN_v1**: the
+flip's own tests run on the **recorded pre-flip DRAFT** text (``c0b_support.draft_spec_text``,
+whose hashes are asserted against the committed manifest), and the real-input tests assert the
+frozen state: the pins reproduce a fresh draw, and replaying the flip on a copy of the recorded
+draft reproduces the committed spec byte for byte. **No test here writes the real
+``specs/search_spec.yaml``, the real ``reports/gate_c/c0b`` artifacts or anything else outside
+``tmp_path``** — the committed artifacts are read and compared, never rewritten.
 """
 
 from __future__ import annotations
@@ -19,8 +24,10 @@ from pathlib import Path
 
 import pytest
 from c0b_support import (
+    C0B_ARTIFACTS,
     REAL_MATRIX,
     REPO,
+    draft_spec_text,
     encoded_item,
     freeze_document,
     real_spec_text,
@@ -70,17 +77,22 @@ SEEDS_INSERTED = ENUMERATED_PATHS[7:11]
 
 
 def _draft_copy(tmp_path: Path) -> Path:
-    """A copy of the real DRAFT spec (the freeze's input in every copy-based test)."""
+    """A copy of the **recorded pre-flip DRAFT** text (the flip's input, C0b-19's staleness key).
+
+    Since phase 2 the real ``specs/search_spec.yaml`` is FROZEN_v1, so the flip's own tests run on
+    the flip's input of record (``c0b_support.draft_spec_text``); its hashes are asserted against
+    ``reports/gate_c/c0b/manifest.json`` by ``test_the_recorded_draft_is_the_flips_input``.
+    """
     path = tmp_path / "spec_copy.yaml"
-    path.write_text(real_spec_text(), encoding="utf-8")
+    path.write_text(draft_spec_text(), encoding="utf-8")
     return path
 
 
 def _provisional_spec(tmp_path: Path) -> Path:
-    """A copy of the real spec with the draw procedure filled (the direct drawer's precondition)."""
+    """A copy of the DRAFT text with the draw procedure filled (the unflipped spec's draw)."""
     from c0b_support import provisional_spec_text
 
-    shape = campaign_seeds.seed_blocks_from_spec(load_search_spec(Path("specs/search_spec.yaml")))
+    shape = campaign_seeds.seed_blocks_from_spec(parse_search_spec(draft_spec_text()))
     text = provisional_spec_text(procedure=draw_procedure_text(shape))
     path = tmp_path / "spec_provisional.yaml"
     path.write_text(text, encoding="utf-8")
@@ -113,12 +125,23 @@ def _complete_measurement(tmp_path: Path, **overrides: object) -> c0b.C0bMeasure
 
 
 # -------------------------------------------------------------------------------- the drawer
-def test_the_draft_spec_has_no_draw_procedure() -> None:
-    spec = load_search_spec(Path("specs/search_spec.yaml"))
+def test_the_draft_text_has_no_draw_procedure_and_the_frozen_spec_has_one() -> None:
+    """The flip's input carries no procedure (the C6-A3 refusal); the frozen result carries it."""
+    draft = parse_search_spec(draft_spec_text())
     with pytest.raises(CampaignError) as exc_info:
-        draw_certification_manifest(spec, manifest_id=MANIFEST_ID, frozen_at=MANIFEST_FROZEN_AT)
+        draw_certification_manifest(draft, manifest_id=MANIFEST_ID, frozen_at=MANIFEST_FROZEN_AT)
     assert exc_info.value.code is CampaignRefusal.DRAW_PROCEDURE_MISSING
     assert "seeds.certification_draw_procedure" in str(exc_info.value)
+    frozen = load_search_spec(REPO / "specs" / "search_spec.yaml")
+    assert str(frozen.value("seeds.certification_draw_procedure")).startswith(
+        "disjoint_arithmetic_progressions_separated_by_100000"
+    )
+    assert (
+        draw_certification_manifest(
+            frozen, manifest_id=MANIFEST_ID, frozen_at=MANIFEST_FROZEN_AT
+        ).identity.manifest_id
+        == MANIFEST_ID
+    )
 
 
 def test_the_drawer_reuses_c6s_shape_and_identity(tmp_path: Path) -> None:
@@ -161,7 +184,7 @@ def test_a_drifted_draw_refuses(tmp_path: Path) -> None:
 
 
 # ------------------------------------------------------------------------------- the measure
-def test_the_real_measurement_collects_the_phase1_refusals() -> None:
+def test_the_real_measurement_measures_every_block_and_refuses_only_the_identity() -> None:
     """The real inputs: the lock measures, MERNE measures from the frozen report (D138), and the
     only refusal left is the undeclared certification-manifest identity (C6-R13)."""
     measurement = c0b.measure()
@@ -191,27 +214,42 @@ def test_the_real_measurement_collects_the_phase1_refusals() -> None:
     assert body["partition_lock"]["first_discovery_date"] == "2020-01-01"
 
 
-def test_the_real_measurement_draws_the_manifest_through_the_provisional_route() -> None:
-    """C0b-11: the drawer fills the procedure into a provisional copy, then draws. Since the PB5
-    freeze (D138) the real inputs refuse nothing: the lock, MERNE and the drawn manifest all
-    measure, and the DRAFT spec is still never written."""
-    measurement = c0b.measure(manifest_id=MANIFEST_ID, manifest_frozen_at=MANIFEST_FROZEN_AT)
-    codes = [code for code, _ in measurement.refusals]
-    assert codes == []
+def test_the_real_measurement_draws_from_the_frozen_procedure_and_reproduces_the_pins() -> None:
+    """C0b-11's drawer on the frozen spec: the procedure leaf is read directly (no provisional
+    copy), and a fresh draw reproduces the four pins the flip wrote — the record's own check."""
+    spec = load_search_spec(REPO / "specs" / "search_spec.yaml")
+    pinned_id = str(spec.value("seeds.certification_manifest_id"))
+    pinned_at = str(spec.value("seeds.certification_manifest_frozen_at"))
+    pinned_sha = str(spec.value("seeds.certification_manifest_sha256"))
+    measurement = c0b.measure(manifest_id=pinned_id, manifest_frozen_at=pinned_at)
+    assert [code for code, _ in measurement.refusals] == []
     assert measurement.complete is True
     assert measurement.merne is not None
     assert measurement.merne.merne_value == 2 * measurement.merne.drag.drag_daily
-    assert measurement.manifest is not None
-    assert measurement.manifest.identity.manifest_id == MANIFEST_ID
-    assert measurement.manifest.identity.frozen_at == MANIFEST_FROZEN_AT
-    # the drawn manifest's blocks are the spec's declared shape (4 designs x 20 + 100)
-    shape = measurement.manifest.shape
+    drawn = measurement.manifest
+    assert drawn is not None
+    assert (drawn.identity.manifest_id, drawn.identity.frozen_at) == (pinned_id, pinned_at)
+    # the identity leaf the flip pinned is exactly what this code draws today
+    assert drawn.identity.sha256 == pinned_sha
+    assert drawn.manifest.sha256() == pinned_sha
+    # the declared procedure leaf is this code's own rendering of the spec's shape (the flip's
+    # recipe), and the drawn blocks are that shape's declared progressions
+    shape = campaign_seeds.seed_blocks_from_spec(spec)
+    assert drawn.shape == shape
     assert len(shape.designs) == 4
-    assert measurement.manifest.manifest.block("certification", shape.designs[0]).count == 100
-    # the real DRAFT spec's own draw-procedure leaf is still absent (nothing was written)
-    spec = load_search_spec(Path("specs/search_spec.yaml"))
-    with pytest.raises(KeyError):
-        spec.value("seeds.certification_draw_procedure")
+    assert spec.value("seeds.certification_draw_procedure") == draw_procedure_text(shape)
+    calibration = drawn.manifest.block("calibration", shape.designs[0])
+    certification = drawn.manifest.block("certification", shape.designs[0])
+    assert (calibration.first, calibration.count, calibration.step) == (100000, 20, 1)
+    assert (certification.first, certification.count, certification.step) == (200000, 100, 1)
+    # the committed artifact carries this very manifest (the pins, not a re-rendering)
+    committed = json.loads((C0B_ARTIFACTS / "manifest.json").read_text(encoding="utf-8"))
+    assert committed["seed_manifest"] == {
+        "manifest_id": pinned_id,
+        "frozen_at": pinned_at,
+        "sha256": pinned_sha,
+        "canonical_json": drawn.manifest.canonical_json(),
+    }
 
 
 def test_the_real_measurement_is_deterministic() -> None:
@@ -346,8 +384,8 @@ def test_the_flip_is_deterministic_on_copies(tmp_path: Path) -> None:
     assert first_plan.filled_text == second_plan.filled_text
     assert first_plan.after_sha256 == second_plan.after_sha256
     # and applying the same plan twice can never drift (the fill tool is pure)
-    assert apply_fills(real_spec_text(), first_plan.fills) == apply_fills(
-        real_spec_text(), second_plan.fills
+    assert apply_fills(draft_spec_text(), first_plan.fills) == apply_fills(
+        draft_spec_text(), second_plan.fills
     )
 
 
@@ -398,6 +436,7 @@ def test_the_artifact_manifest_names_the_text_that_was_flipped(tmp_path: Path) -
     """The freeze stage records its own plan's before/after hashes (never a later text's)."""
     measurement = _complete_measurement(tmp_path)
     out_dir = tmp_path / "out"
+    flipped_from = Path(measurement.spec_path).read_text(encoding="utf-8")
     code = c0b_cli.main(
         [
             "--phase",
@@ -428,9 +467,11 @@ def test_the_artifact_manifest_names_the_text_that_was_flipped(tmp_path: Path) -
     assert manifest["spec"]["sha256_before"] != frozen.sha256
     assert (
         manifest["spec"]["sha256_before"]
-        == hashlib.sha256(real_spec_text().encode("utf-8")).hexdigest()
+        == hashlib.sha256(flipped_from.encode("utf-8")).hexdigest()
     )
-    assert manifest["spec"]["sha256_before_canonical"] == parse_search_spec(real_spec_text()).sha256
+    assert manifest["spec"]["sha256_before_canonical"] == parse_search_spec(flipped_from).sha256
+    # and the copy was made of the recorded DRAFT text — the same bytes the real flip consumed
+    assert flipped_from == draft_spec_text()
 
 
 def test_a_post_flip_rewrite_that_contradicts_the_frozen_leaves_refuses(tmp_path: Path) -> None:
@@ -715,3 +756,105 @@ def test_the_flip_commits_before_the_artifacts_are_written(
     assert load_search_spec(measurement.spec_path).value("metadata.status") == FROZEN_STATUS
     assert not list(Path(measurement.spec_path).parent.glob("*.c0b-pending"))
     assert (tmp_path / "out" / "manifest.json").is_file() is False
+
+
+# ------------------------------------------------------------ the committed phase-2 record
+def _pinned_identity(committed: dict[str, object]) -> tuple[str, str]:
+    """The ``(manifest_id, frozen_at)`` the committed C0b manifest records."""
+    seed_manifest = committed["seed_manifest"]
+    assert isinstance(seed_manifest, dict)
+    return str(seed_manifest["manifest_id"]), str(seed_manifest["frozen_at"])
+
+
+def _draft_copy_of(tmp_path: Path) -> Path:
+    """The recorded pre-flip DRAFT text as a file (the flip's input of record, on disk)."""
+    path = tmp_path / "search_spec.yaml"
+    path.write_text(draft_spec_text(), encoding="utf-8")
+    return path
+
+
+def test_the_recorded_draft_is_the_manifests_own_before_text() -> None:
+    """The recorded DRAFT fixture is verifiable against the committed manifest, not by assertion."""
+    committed = json.loads((C0B_ARTIFACTS / "manifest.json").read_text(encoding="utf-8"))
+    draft = draft_spec_text()
+    assert hashlib.sha256(draft.encode("utf-8")).hexdigest() == committed["spec"]["sha256_before"]
+    assert parse_search_spec(draft).sha256 == committed["spec"]["sha256_before_canonical"]
+    assert draft != real_spec_text(), "the flip changed the file on disk"
+
+
+def test_replaying_the_flip_on_the_recorded_draft_reproduces_the_frozen_spec(
+    tmp_path: Path,
+) -> None:
+    """The phase-2 record end to end: the recorded DRAFT + this code = the committed FROZEN_v1
+    spec, byte for byte, with the committed manifest's before/after hashes and the pinned draw.
+
+    ``plan_freeze`` writes nothing, so the copy of the draft is untouched by the replay; the
+    committed file is only read.
+    """
+    committed = json.loads((C0B_ARTIFACTS / "manifest.json").read_text(encoding="utf-8"))
+    spec_copy = _draft_copy_of(tmp_path)
+    draft = draft_spec_text()
+    manifest_id, frozen_at = _pinned_identity(committed)
+    measurement = c0b.measure(
+        spec_path=spec_copy, manifest_id=manifest_id, manifest_frozen_at=frozen_at
+    )
+    assert [code for code, _ in measurement.refusals] == []
+    assert measurement.complete is True
+    assert measurement.manifest is not None
+    assert measurement.manifest.identity.sha256 == committed["seed_manifest"]["sha256"]
+    plan = c0b.plan_freeze(measurement, spec_path=spec_copy)
+    assert plan.before_sha256 == committed["spec"]["sha256_before"]
+    assert plan.after_sha256 == committed["spec"]["sha256_after"]
+    assert plan.filled_text == real_spec_text(), "the flip is reproducible byte for byte"
+    assert load_search_spec(REPO / "specs" / "search_spec.yaml").sha256 == plan.after_sha256
+    assert spec_copy.read_text(encoding="utf-8") == draft, "plan_freeze writes nothing"
+
+
+def test_the_committed_artifacts_are_reproducible_from_the_recorded_inputs(tmp_path: Path) -> None:
+    """Every committed artifact file is what this code writes from the recorded inputs today.
+
+    The replay runs on a copy of the recorded DRAFT text - the flip's own input, so the recorded
+    ``status_before`` (``DRAFT_v1``) and ``sha256_before_canonical`` are the measurement's own -
+    with the one field a re-run cannot reproduce from a ``tmp_path`` copy (the spec's repository
+    ``path``) set to the committed relative path. The numbers, digests and renderings are compared
+    byte for byte, against the real files, which are never written.
+    """
+    committed = json.loads((C0B_ARTIFACTS / "manifest.json").read_text(encoding="utf-8"))
+    spec_copy = _draft_copy_of(tmp_path)
+    manifest_id, frozen_at = _pinned_identity(committed)
+    measured = c0b.measure(
+        spec_path=spec_copy, manifest_id=manifest_id, manifest_frozen_at=frozen_at
+    )
+    assert measured.complete is True
+    measurement = replace(measured, spec_path=str(Path("specs") / "search_spec.yaml"))
+    out_dir = tmp_path / "replayed"
+    written = c0b.write_artifacts(
+        measurement,
+        out_dir=out_dir,
+        spec_sha256_before=committed["spec"]["sha256_before"],
+        spec_sha256_after=committed["spec"]["sha256_after"],
+    )
+    assert {path.name for path in written} == set(c0b.ARTIFACT_FILES)
+    assert {path.name for path in C0B_ARTIFACTS.iterdir()} == set(c0b.ARTIFACT_FILES)
+    for name in c0b.ARTIFACT_FILES:
+        assert (out_dir / name).read_bytes() == (C0B_ARTIFACTS / name).read_bytes(), name
+    # the frozen spec's own leaves are the committed manifest's numbers (never re-derived here)
+    spec = load_search_spec(REPO / "specs" / "search_spec.yaml")
+    assert spec.value("partition.coverage_digest") == committed["partition_lock"]["coverage_digest"]
+    assert (
+        spec.value("partition.first_discovery_date")
+        == committed["partition_lock"]["first_discovery_date"]
+    )
+    assert (
+        spec.value("partition.market_data_cutoff")
+        == committed["partition_lock"]["market_data_cutoff"]
+    )
+    assert (
+        spec.value("merne.measured_daily_cost_drag")
+        == committed["merne"]["measured_daily_cost_drag"]
+    )
+    assert spec.value("merne.merne_value") == committed["merne"]["merne_value"]
+    assert spec.value("merne.merne_value") == str(
+        2 * Fraction(spec.value("merne.measured_daily_cost_drag"))
+    )
+    assert spec.value("metadata.status") == FROZEN_STATUS

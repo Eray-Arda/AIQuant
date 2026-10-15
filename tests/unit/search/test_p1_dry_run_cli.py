@@ -17,6 +17,7 @@ import json
 import re
 from pathlib import Path
 
+from c0b_support import draft_spec_text
 from proposer_support import REPO, frozen_spec_file
 
 from aiquant.search.proposer.cli import EXIT_OK, EXIT_REFUSED, main
@@ -136,15 +137,28 @@ def test_a_live_provider_needs_the_explicit_flag_and_its_key(
 def test_the_cli_refuses_without_the_dry_run_flag_and_on_a_draft_spec(
     tmp_path: Path, capsys: object
 ) -> None:
-    """The two entry boundaries: the flag is required; a DRAFT spec is refused."""
+    """The two entry boundaries: the flag is required; a DRAFT spec is refused, a frozen one is not.
+
+    Since C0b's phase-2 freeze the real ``specs/search_spec.yaml`` is FROZEN_v1 and the CLI accepts
+    it; the DRAFT refusal is exercised on the recorded pre-flip DRAFT text (``c0b_support``), which
+    is that same spec before the flip.
+    """
     spec = frozen_spec_file(tmp_path)
     without_flag = [arg for arg in dry_run_args(spec, tmp_path / "world") if arg != "--dry-run"]
     assert main(without_flag) == EXIT_REFUSED
     captured = capsys.readouterr()  # type: ignore[attr-defined]
     assert "pass --dry-run" in captured.err
 
-    draft = REPO / "specs" / "search_spec.yaml"
+    draft = tmp_path / "search_spec_draft_v1.yaml"
+    draft.write_text(draft_spec_text(), encoding="utf-8")
     assert main(dry_run_args(draft, tmp_path / "world")) == EXIT_REFUSED
     captured = capsys.readouterr()  # type: ignore[attr-defined]
     assert "REFUSED" in captured.err
     assert "FROZEN" in captured.err.upper()
+
+    # the committed spec is FROZEN_v1: the same command line runs the cycle and prints its status
+    real = REPO / "specs" / "search_spec.yaml"
+    assert main(dry_run_args(real, tmp_path / "world")) == EXIT_OK
+    captured = capsys.readouterr()  # type: ignore[attr-defined]
+    assert "status=FROZEN_v1" in captured.out
+    assert not (tmp_path / "world" / "search_spec.yaml").exists()

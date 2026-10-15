@@ -109,7 +109,10 @@ def test_the_frozen_reader_reproduces_the_spec_leaves() -> None:
     """Every C4 parameter is a leaf of the spec, read through the C0a loader and hashed with it."""
     parameters = load_c4_parameters()
     assert isinstance(parameters, C4Parameters)
-    assert parameters.spec_status == "DRAFT_v1"
+    # C0b's phase-2 freeze made the real spec FROZEN_v1; the reader reports the file's own leaf
+    spec = load_search_spec("specs/search_spec.yaml")
+    assert parameters.spec_status == str(spec.value("metadata.status")) == "FROZEN_v1"
+    assert parameters.spec_sha256 == spec.sha256
     assert len(parameters.spec_sha256) == 64
     assert parameters.frozen_values_hash() == f"specs/search_spec.yaml@{parameters.spec_sha256}"
     assert parameters.block_lengths_days == (7, 14, 30)

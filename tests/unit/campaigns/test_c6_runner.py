@@ -22,7 +22,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from support import frozen_fixture_spec, limits_for
+from support import draft_spec, frozen_fixture_spec, limits_for
 
 from aiquant.campaigns import pipeline, proposer
 from aiquant.campaigns.budget import RegistryBudget
@@ -106,11 +106,11 @@ def test_the_pipeline_offers_exactly_one_campaign_entry() -> None:
 
 
 # ------------------------------------------------------------------------------- the refusals
-def test_a_draft_spec_is_refused_and_the_real_spec_is_still_a_draft() -> None:
-    """The runner refuses a non-FROZEN spec (plan C6): today's real spec is DRAFT_v1."""
-    from aiquant.search.spec import load_search_spec
+def test_a_draft_spec_is_refused_and_the_real_spec_is_now_frozen() -> None:
+    """The runner refuses a non-FROZEN spec (plan C6); the real spec is FROZEN since C0b."""
+    from aiquant.search.spec import FROZEN_STATUS, load_search_spec
 
-    draft = load_search_spec()
+    draft = draft_spec()
     settings = CampaignSettings.from_spec(
         draft,
         spec_path="specs/search_spec.yaml",
@@ -122,17 +122,30 @@ def test_a_draft_spec_is_refused_and_the_real_spec_is_still_a_draft() -> None:
         settings.require_frozen()
     assert excinfo.value.code == CampaignRefusal.SPEC_NOT_FROZEN
     assert draft.value("metadata.status") == "DRAFT_v1"
+    # the real spec is the C0b flip's result: the status gate accepts it
+    real = load_search_spec()
+    assert real.value("metadata.status") == FROZEN_STATUS
+    real_settings = CampaignSettings.from_spec(
+        real,
+        spec_path="specs/search_spec.yaml",
+        code_commit=COMMIT,
+        limits=limits_for(real),
+        parameters=C4Parameters.from_search_spec(real),
+    )
+    assert real_settings.require_frozen() is None
 
 
 def test_an_unlocked_partition_is_refused() -> None:
     """PD30/C0b: the three C0B-MEASURED leaves must carry values before a campaign runs."""
     from aiquant.search.spec import load_search_spec
 
-    draft = load_search_spec()
+    draft = draft_spec()
     with pytest.raises(CampaignError) as excinfo:
         require_locked_partition(draft)
     assert excinfo.value.code == CampaignRefusal.PARTITION_NOT_LOCKED
+    # the fixture and the real (C0b-flipped) spec both carry the lock
     require_locked_partition(frozen_fixture_spec())
+    require_locked_partition(load_search_spec())
 
 
 def test_a_seed_outside_the_frozen_block_is_refused(tmp_path: Path) -> None:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -127,12 +128,45 @@ def test_the_guide_p35_search_and_certification_blocks_are_verbatim() -> None:
         assert "[G p.35]" in node["source"], path
 
 
+#: The leaves C0b **measured** (their value is evidence, not a proposed default): PD30's coverage
+#: rules are cited as the rule's authority, and the note names the C0b evidence instead of the
+#: AFK-mandate label (design C0b-1/C0b-4; the values came from the committed matrix).
+C0B_MEASURED_PATHS: frozenset[str] = frozenset(
+    {
+        "partition.market_data_cutoff",
+        "partition.first_discovery_date",
+        "partition.coverage_digest",
+    }
+)
+#: The four ``seeds`` leaves C0b **pinned** (C6-A3/C6-R13; PD39 gives the block discipline): their
+#: sources cite the C6 decisions and their notes name C0b, so the PD-default label does not apply.
+C0B_PINNED_PATHS: frozenset[str] = frozenset(
+    {
+        "seeds.certification_draw_procedure",
+        "seeds.certification_manifest_id",
+        "seeds.certification_manifest_frozen_at",
+        "seeds.certification_manifest_sha256",
+    }
+)
+
+
 def test_the_pd_defaults_carry_their_label_and_values() -> None:
     spec = load_search_spec(SPEC)
+    c0b_paths = C0B_MEASURED_PATHS | C0B_PINNED_PATHS
     for path, node in iter_parameters(spec.tree):
-        if re.search(r"\bPD\d+\b", node["source"]):
+        if re.search(r"\bPD\d+\b", node["source"]) and path not in c0b_paths:
             assert "frozen by the controller" in node["source"], path
             assert "user review pending" in node["source"], path
+    # the C0b-measured partition leaves cite their rule and name their evidence
+    for path in C0B_MEASURED_PATHS:
+        node = spec.tree[path.split(".")[0]][path.split(".")[1]]
+        assert "[G p." in node["source"], path
+        assert "reports/gate_c/c0b/partition_lock.json" in node["note"], path
+    # the pinned seeds leaves cite the C6 decisions that fix them
+    for path in C0B_PINNED_PATHS:
+        node = spec.tree[path.split(".")[0]][path.split(".")[1]]
+        assert "C6-" in node["source"], path
+        assert "C0b" in str(node.get("note", "")) or "PD39" in node["source"], path
     # the plan section-5 defaults the later work packages consume
     assert spec.value("partition.discovery_end") == "2023-12-31"
     assert spec.value("partition.validation_start") == "2024-01-01"
@@ -210,36 +244,39 @@ def test_the_pd_defaults_carry_their_label_and_values() -> None:
     assert spec.value("missing_data.missing_is_zero") is False
 
 
-def test_the_c0b_measured_blocks_carry_no_value() -> None:
-    """C0a attaches no value to the two measured blocks reserved for C0b."""
+def test_the_c0b_measured_blocks_carry_the_measured_values() -> None:
+    """The post-flip state (C0b completed): the measured blocks carry values, the marker is gone.
+
+    C0a attached no value to the two measured blocks and marked their notes ``C0B-MEASURED``; the
+    flip fills them and, per C0a-6, the marker never sits on a resolved leaf — so it appears
+    nowhere any more, and the values are the ones C0b measured (design §10).
+    """
     spec = load_search_spec(SPEC)
-    marked = {
-        path
-        for path, node in iter_parameters(spec.tree)
-        if "C0B-MEASURED" in str(node.get("note", ""))
-    }
-    assert marked == {
-        "partition.market_data_cutoff",
-        "partition.first_discovery_date",
-        "partition.coverage_digest",
-        "merne.measured_daily_cost_drag",
-        "merne.merne_value",
-        "unresolved.c0b_measured_blocks",
-    }
-    # the marker never sits on a resolved leaf: an unfilled measured block has no value
-    for path, node in iter_parameters(spec.tree):
-        if "C0B-MEASURED" in str(node.get("note", "")):
-            assert "unresolved" in node, path
-    for path in marked:
-        with pytest.raises(KeyError):
-            spec.value(path)
-    # the generator's fitted vector is C5's to fill, not C0b's, and is also unresolved
+    # the marker never sits on a resolved leaf (C0a-6): it survives only in the file's *header
+    # comment*, which documents the C0a era and which the byte-preserving flip deliberately did
+    # not touch (design C0b-12; reported to the controller as a cosmetic observation)
+    assert all(
+        "C0B-MEASURED" not in str(node.get("note", "")) for _, node in iter_parameters(spec.tree)
+    )
+    # the three partition leaves carry the measured evidence (the phase-1 measurement)
+    assert spec.value("partition.first_discovery_date") == "2020-01-01"
+    assert spec.value("partition.market_data_cutoff") == "2026-09-30"
+    assert spec.value("partition.coverage_digest") == (
+        "a961e63bc76ef4b4cc13ab8eaeb3cdcb54453c103244f9b8edab331ae1230165"
+    )
+    # the two MERNE leaves carry the exact measured fractions (C0b-6: reduced fraction strings)
+    drag = Fraction(spec.value("merne.measured_daily_cost_drag"))
+    merne = Fraction(spec.value("merne.merne_value"))
+    assert merne == 2 * drag
+    assert 0 < drag < Fraction(1, 1000)  # a sub-basis-point daily drag
+    assert str(merne) == spec.value("merne.merne_value")  # already reduced
+    # the C0a draft-scope row now records the completed state, not a placeholder
+    assert spec.value("metadata.c0a_draft_scope").startswith("c0b_complete")
+    assert "C0B-MEASURED" not in str(spec.value("metadata.c0a_draft_scope"))
+    # the generator's fitted vector is C5's to fill, not C0b's, and is still unresolved
     with pytest.raises(KeyError):
         spec.value("generator.fitted_vector")
     assert "C0B-MEASURED" not in str(spec.tree["generator"]["fitted_vector"]["note"])
-    # the C0a draft-scope row is a value that records what is still outstanding
-    assert spec.value("metadata.c0a_draft_scope").startswith("C0a_complete")
-    assert "C0B-MEASURED" in spec.value("metadata.c0a_draft_scope")
 
 
 def test_the_p35_blocks_are_transcribed_verbatim_key_by_key() -> None:
@@ -284,17 +321,10 @@ def test_the_family_definition_is_the_preregistered_reading() -> None:
 
 
 def test_every_unresolved_item_is_one_of_the_named_placeholders() -> None:
+    """After C0b exactly one placeholder remains: the generator vector, which is C5's."""
     spec = load_search_spec(SPEC)
     unresolved = {path for path, node in iter_parameters(spec.tree) if "unresolved" in node}
-    assert unresolved == {
-        "partition.market_data_cutoff",
-        "partition.first_discovery_date",
-        "partition.coverage_digest",
-        "generator.fitted_vector",
-        "merne.measured_daily_cost_drag",
-        "merne.merne_value",
-        "unresolved.c0b_measured_blocks",
-    }
+    assert unresolved == {"generator.fitted_vector"}
     for path in unresolved:
         with pytest.raises(KeyError):
             spec.value(path)
@@ -393,32 +423,43 @@ def test_minimal_document_is_valid() -> None:
 
 
 # ------------------------------------------------- the freeze discipline (DRAFT_v1 -> FROZEN_v1)
-def test_the_real_spec_is_draft_and_refused_for_campaign_use(tmp_path: Path) -> None:
+def test_the_real_spec_is_frozen_and_accepted_for_campaign_use() -> None:
+    """C0b's flip: the real spec is `FROZEN_v1` and the campaign entry accepts it.
+
+    Before the flip this asserted the DRAFT state and the loader's refusal; the measured values,
+    the pinned certification manifest and the status are the flip's record (design C0b-12), and
+    `DRAFT_v1` remains only the *refusable* status a regression would have to produce.
+    """
     spec = load_search_spec(SPEC)
-    assert spec.value("metadata.status") == DRAFT_STATUS == "DRAFT_v1"
+    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v1"
+    assert DRAFT_STATUS == "DRAFT_v1"  # the loader still knows the pre-flip status
     assert spec.value("metadata.spec_version") == 1
     assert spec.value("metadata.changes_need_new_version") is True
     assert "frozen_before_the_first_calibration_campaign" in spec.value("metadata.freeze_rule")
-    with pytest.raises(SearchSpecNotFrozenError, match="DRAFT_v1"):
-        require_frozen(spec)
-    with pytest.raises(SearchSpecNotFrozenError, match="FROZEN_v1"):
-        load_frozen_search_spec(SPEC)
-    # a FROZEN_v1 copy (the state after C0b, Gate B and C5) loads frozen
-    text = SPEC.read_text(encoding="utf-8")
-    edited = text.replace('value: "DRAFT_v1"', f'value: "{FROZEN_STATUS}"', 1)
-    assert edited != text
-    path = tmp_path / "frozen.yaml"
-    path.write_text(edited, encoding="utf-8")
-    assert load_frozen_search_spec(path).sha256 == load_search_spec(path).sha256
+    assert require_frozen(spec).sha256 == spec.sha256
+    assert load_frozen_search_spec(SPEC).sha256 == spec.sha256
+    # the C6-R13 seed-manifest identity and the C0b-measured blocks are pinned
+    for path in (
+        "seeds.certification_draw_procedure",
+        "seeds.certification_manifest_id",
+        "seeds.certification_manifest_frozen_at",
+        "seeds.certification_manifest_sha256",
+    ):
+        assert str(spec.value(path)).strip(), path
+    assert re.fullmatch(r"[0-9a-f]{64}", str(spec.value("seeds.certification_manifest_sha256")))
 
 
 def draft_spec(tmp_path: Path, status: str | None) -> Path:
-    """A COPY of the real spec with its status replaced (None renames the key away)."""
+    """A COPY of the real spec with its status replaced (None renames the key away).
+
+    The real file is `FROZEN_v1` since C0b, so every unfrozen/unknown-status case is built from a
+    copy — the refusal boundary is asserted against copies, never by weakening the real file.
+    """
     text = SPEC.read_text(encoding="utf-8")
     if status is None:
         edited = text.replace("  status:\n", "  status_renamed:\n")
     else:
-        edited = text.replace('value: "DRAFT_v1"', f"value: {status}", 1)
+        edited = text.replace(f'value: "{FROZEN_STATUS}"', f"value: {status}", 1)
     assert edited != text
     path = tmp_path / "draft.yaml"
     path.write_text(edited, encoding="utf-8")
@@ -455,33 +496,30 @@ def test_not_frozen_error_is_a_search_spec_error() -> None:
 
 
 # ---------------------------------------------------------------------------- the make target CLI
-def test_cli_prints_the_hash_and_status_for_the_draft(
+def test_cli_prints_the_hash_and_status_for_the_frozen_spec(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert main(["--spec", str(SPEC)]) == EXIT_OK
     out = capsys.readouterr().out
     spec = load_search_spec(SPEC)
     assert f"sha256: {spec.sha256}" in out
-    assert "status: DRAFT_v1" in out
+    assert "status: FROZEN_v1" in out
     assert "campaign use: refused unless metadata.status is FROZEN_v1" in out
 
 
-def test_cli_require_frozen_refuses_the_draft(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["--spec", str(SPEC), "--require-frozen"]) == EXIT_REFUSED
+def test_cli_require_frozen_refuses_a_draft_copy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Since C0b the real spec is frozen; the refusal boundary is asserted on a DRAFT copy."""
+    path = draft_spec(tmp_path, '"DRAFT_v1"')
+    assert main(["--spec", str(path), "--require-frozen"]) == EXIT_REFUSED
     err = capsys.readouterr().err
     assert err.startswith("REFUSED: ")
     assert "FROZEN_v1" in err
 
 
-def test_cli_require_frozen_allows_a_frozen_copy(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    text = SPEC.read_text(encoding="utf-8")
-    path = tmp_path / "frozen.yaml"
-    path.write_text(
-        text.replace('value: "DRAFT_v1"', f'value: "{FROZEN_STATUS}"', 1), encoding="utf-8"
-    )
-    assert main(["--spec", str(path), "--require-frozen"]) == EXIT_OK
+def test_cli_require_frozen_allows_the_real_spec(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--spec", str(SPEC), "--require-frozen"]) == EXIT_OK
     out = capsys.readouterr().out
     assert "campaign use: ALLOWED (FROZEN_v1)" in out
 

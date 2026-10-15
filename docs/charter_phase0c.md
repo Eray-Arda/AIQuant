@@ -1,13 +1,21 @@
 # AI Quant Phase 0C Charter
 
-Status: **C0a deliverable, dated 2026-10-11 — DRAFT.** Scope: **Phase 0C only** (reject noise: null
-certification and the search skeleton, through Gate C). Two measured items are reserved for **C0b**
-and carry the marker **`C0B-MEASURED`**: the partition lock's coverage evidence from PB1's
-source-by-instrument matrix, and MERNE from the PB5 baseline report (`docs/plan_phase0c.md` C0;
-see section 9). This charter, `docs/search_protocol.md` and `specs/search_spec.yaml` are **not
-valid for campaign use** while the spec's status is `DRAFT_v1`; the mechanical refusal is
-`aiquant.search.spec.require_frozen` (campaigns must load with `load_frozen_search_spec`), and the
-loader refuses every status other than `FROZEN_v1`.
+Status: **C0a deliverable, dated 2026-10-11; completed by C0b's measured freeze, 2026-10-15.** Scope:
+**Phase 0C only** (reject noise: null certification and the search skeleton, through Gate C). The two
+measured items reserved for **C0b** — the partition lock's coverage evidence from PB1's
+source-by-instrument matrix, and MERNE from the PB5 baseline report (`docs/plan_phase0c.md` C0; see
+section 9) — **are measured and bound into the spec**: `specs/search_spec.yaml` is **`FROZEN_v1`**
+(canonical hash `93b9348c33d730a332240d8e01bc9d8bbae20069cfba46c3cc028660b939272a`), carrying
+`partition.first_discovery_date = 2020-01-01`, `partition.market_data_cutoff = 2026-09-30`,
+`partition.coverage_digest = a961e63bc76ef4b4cc13ab8eaeb3cdcb54453c103244f9b8edab331ae1230165`, the
+MERNE leaves (section 9), the C6-A3 draw procedure and the pinned certification-manifest identity;
+the measured evidence is `reports/gate_c/c0b/` (section 9). The `C0B-MEASURED` marker is retired from
+the spec, this charter and the protocol by that fill (it survives only as history in the traceability
+register and `specs/c0_design.md`). **Campaign use is still gated mechanically**: the spec must load
+as `FROZEN_v1` (`aiquant.search.spec.require_frozen`; campaigns load through
+`load_frozen_search_spec`), the partition must be locked (`require_locked_partition`) and C5 must
+fill the one leaf still `unresolved`, `generator.fitted_vector` (C5's, not C0b's —
+`specs/c0_design.md` ambiguity 3).
 
 Sources: **[G]** = `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf` (39 pp.,
 v1.0, 4 Oct 2026). **[O]** = the original report *AI Quant.pdf*, applicable only where [G] is
@@ -104,10 +112,14 @@ Consequences for Phase 0C:
   5 leaves open is labelled `proposed default — frozen by controller, user review pending (C0a)`.
 - The spec is frozen (`DRAFT_v1` → `FROZEN_v1`) **before the first calibration campaign and before
   any result is viewed** [G p.3, 25], with MERNE evidence (C0b) and the generator parameters (C5)
-  filled; nothing changes afterwards without a new version and a written reason [G p.9].
+  filled; nothing changes afterwards without a new version and a written reason [G p.9]. **Landed:**
+  C0b's phase-2 freeze (2026-10-15) *is* the `DRAFT_v1` → `FROZEN_v1` transition, carrying the
+  partition lock, MERNE and the pinned certification-manifest identity; `generator.fitted_vector` is
+  still `unresolved` (C5 fills the generator parameters, `specs/c0_design.md` ambiguity 3), so the
+  campaign gate remains `require_frozen` + `require_locked_partition` + C5's own fill.
 - The ten [G p.35] `search`/`certification` manifest values are transcribed **verbatim** and diff
-  clean against the PDF once (C0 acceptance); the values and the C0B-MEASURED placeholders are
-  asserted by `tests/unit/search/test_search_spec.py`.
+  clean against the PDF once (C0 acceptance); the values and the measured C0b blocks are asserted by
+  `tests/unit/search/test_search_spec.py`.
 - [G p.37] adds that the guide's recipes and thresholds are proposed implementation choices unless
   attributed explicitly, and that no performance results or completed gate certifications are
   asserted.
@@ -165,31 +177,58 @@ market holdout is never consumed to debug tests [G p.24].
 - Real-data search, budget scale-up beyond the certified budget, and any use of equity data (0C
   consumes 0B artefacts only) [G p.32].
 
-## 9. C0a/C0b split and the C0B-MEASURED placeholders
+## 9. C0a/C0b split and the measured C0b blocks
 
 C0 is split by the plan: **C0a** (charter, protocol, spec DRAFT, registers — completable before the
-measured inputs) and **C0b** (after PB1/PB5). The two measured blocks below carry the greppable
-marker `C0B-MEASURED` in the spec, the protocol and the traceability register, and carry **no
-value** until C0b fills them (missing is never zero [G p.7]):
+measured inputs) and **C0b** (after PB1/PB5). The two blocks below were reserved in C0a with the
+greppable marker `C0B-MEASURED`, carrying **no value** while unfilled (missing is never zero
+[G p.7]); C0b measured them on 2026-10-15 and bound them into `specs/search_spec.yaml` with the
+`DRAFT_v1` → `FROZEN_v1` transition. The measured record:
 
-1. **The partition lock's coverage evidence** — the digest of PB1's source-by-instrument matrix
-   restricted to the partition evidence, the market-data cutoff (the last date meeting the coverage
-   rules) and the first discovery date [G p.21] / PD30.
-2. **MERNE** — the measured discovery-region daily cost drag of the frozen 0B cross-sectional
-   momentum baseline at 1x costs, from the PB5 baseline report, and the MERNE value derived from it
-   (2×) [G p.25] / PD46.
+1. **The partition lock's coverage evidence** ([G p.21] / PD30) — measured from the committed PB1
+   matrix (`reports/pb1/source_by_instrument.json`, whole-file SHA-256
+   `a961e63bc76ef4b4cc13ab8eaeb3cdcb54453c103244f9b8edab331ae1230165`, evidence-projection digest
+   `f0fdd88519801f3b051c73f22c7c13477461145a2c54fe6201c4fb4ae66e1d45`; the digest leaf carries the
+   whole-file hash): `partition.first_discovery_date = 2020-01-01`,
+   `partition.market_data_cutoff = 2026-09-30` (the PD30 target date itself),
+   `partition.coverage_digest = a961e63bc76ef4b4cc13ab8eaeb3cdcb54453c103244f9b8edab331ae1230165`.
+   The measured panel is 81 contiguous months (2020-01 … 2026-09) over all three required feeds; the
+   discovery region 2020-01-01..2023-12-31 supports 8 non-overlapping six-month blocks (PD32's
+   floor of 4 holds).
+2. **MERNE** ([G p.25] / PD46) — the measured discovery-region (2020-01-01..2023-12-31, 1461
+   calendar days; 1371 covered decision days) daily cost drag of the frozen 0B cross-sectional
+   momentum baseline at 1x costs, from the frozen PB5 report (`reports/pb5/baselines.json`, SHA-256
+   `2b12b896d61fe794e63d4d5d4df87a1e0db3e5af7d045ab123ea2ba9d64c9df5`, with
+   `reports/pb5/baseline_freeze.json`, SHA-256
+   `47742c946830825be51a577f1b7edf02e7194ce1db54a03e6ad407feb406cee7`), and the MERNE value derived
+   from it (2×). Both leaves are exact fractions:
+   `merne.measured_daily_cost_drag = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000`
+   (≈ 0.000376410170777541) and
+   `merne.merne_value = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000`
+   (≈ 0.000752820341555082; the `≈` renderings are 18-significant-digit readings of the exact
+   fractions, never the source). Every contributing item was read as published; the drag's precision
+   provenance (128 exact and 1243 rounded readings in the 1371-item `daily_net_account_returns`
+   series, per-series counts in `reports/gate_c/c0b/merne.json`) is recorded in the leaf's `note`.
 
-While these are unfilled the spec's status is `DRAFT_v1` and no campaign may run on it; C0b
-completes the lock, fills both rows and freezes nothing by itself — the freeze is a controller act
-after Gate B (plan section 9).
+The certification-manifest identity is pinned in the same fill (C6-R13): `SEED-0C-CERT-0001`,
+frozen 2026-10-15T12:20:00Z, canonical SHA-256
+`8027ad779d548eb89e046171ae9d4e1290babec2b675064c9b1fd92161747b4d`. The evidence set is
+`reports/gate_c/c0b/` (`partition_lock.json`, `partition_lock.md`, `merne.json`, `merne.md`,
+`manifest.json`). The freeze was performed by C0b at the controller's instruction through the
+repository's own `c0b_cli` (`--phase freeze`), and the frozen spec is reproducible from the flip's
+input of record: `tests/unit/search/test_c0b_manifest_and_freeze.py` replays the flip on
+`tests/unit/search/c0b_spec_draft_v1.yaml` (whose raw and canonical hashes are the manifest's
+`spec.sha256_before`/`sha256_before_canonical`) and byte-compares the result with the committed
+`specs/search_spec.yaml` and every committed artifact.
 
 ## 10. Related documents
 
 - `docs/plan_phase0c.md` (frozen plan, D89–D94); `docs/plan_phase0a.md` §2/§6 (operating model and
   test layers)
 - `docs/search_protocol.md` (the [G p.35] SEARCH PROTOCOL record; the frozen decision function)
-- `specs/search_spec.yaml` (v1, DRAFT_v1) and `specs/c0_design.md`
+- `specs/search_spec.yaml` (v1, FROZEN_v1) and `specs/c0_design.md`
 - `docs/traceability.md` (0C provision rows T140+, threshold register H91+)
+- `reports/gate_c/c0b/` (the C0b measured record: the lock, MERNE and the pinned manifest)
 - `docs/future_info_access_policy.md` (§5–§7 extended by the protocol's access rules)
 - `docs/exceptions.md` (the register continues at E6; no exception is opened at drafting),
   `docs/decision_log.md` (the D-log stood at D114 when this charter was drafted; the controller's

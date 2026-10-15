@@ -1,0 +1,795 @@
+{
+  "coverage_evidence": {
+    "evidence_projection_sha256": "f0fdd88519801f3b051c73f22c7c13477461145a2c54fe6201c4fb4ae66e1d45",
+    "matrix_path": "reports/pb1/source_by_instrument.json",
+    "matrix_sha256": "a961e63bc76ef4b4cc13ab8eaeb3cdcb54453c103244f9b8edab331ae1230165",
+    "projection_schema": "c0b_partition_evidence_projection_v1"
+  },
+  "discovery_blocks": 8,
+  "first_discovery_date": "2020-01-01",
+  "market_data_cutoff": "2026-09-30",
+  "method": "PD30 coverage rules as read in specs/c0b_design.md C0b-2: a date meets the rules iff its month is covered by every required daily-bar feed (um_klines, um_mark_price_klines, um_funding_rate) and at least one instrument is jointly covered in it; non-monthly rows (the unclosed trailing month's daily slice) never extend the cutoff",
+  "months": [
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 11,
+        "um_klines": 11,
+        "um_mark_price_klines": 11
+      },
+      "jointly_covered": 11,
+      "month": "2020-01"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 23,
+        "um_klines": 24,
+        "um_mark_price_klines": 24
+      },
+      "jointly_covered": 23,
+      "month": "2020-02"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 24,
+        "um_klines": 24,
+        "um_mark_price_klines": 24
+      },
+      "jointly_covered": 24,
+      "month": "2020-03"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 24,
+        "um_klines": 24,
+        "um_mark_price_klines": 24
+      },
+      "jointly_covered": 24,
+      "month": "2020-04"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 25,
+        "um_klines": 25,
+        "um_mark_price_klines": 25
+      },
+      "jointly_covered": 25,
+      "month": "2020-05"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 30,
+        "um_klines": 30,
+        "um_mark_price_klines": 30
+      },
+      "jointly_covered": 30,
+      "month": "2020-06"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 37,
+        "um_klines": 37,
+        "um_mark_price_klines": 37
+      },
+      "jointly_covered": 37,
+      "month": "2020-07"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 43,
+        "um_klines": 43,
+        "um_mark_price_klines": 43
+      },
+      "jointly_covered": 43,
+      "month": "2020-08"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 62,
+        "um_klines": 62,
+        "um_mark_price_klines": 62
+      },
+      "jointly_covered": 62,
+      "month": "2020-09"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 71,
+        "um_klines": 71,
+        "um_mark_price_klines": 71
+      },
+      "jointly_covered": 71,
+      "month": "2020-10"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 77,
+        "um_klines": 78,
+        "um_mark_price_klines": 78
+      },
+      "jointly_covered": 77,
+      "month": "2020-11"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 80,
+        "um_klines": 80,
+        "um_mark_price_klines": 81
+      },
+      "jointly_covered": 80,
+      "month": "2020-12"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 88,
+        "um_klines": 89,
+        "um_mark_price_klines": 89
+      },
+      "jointly_covered": 87,
+      "month": "2021-01"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 95,
+        "um_klines": 95,
+        "um_mark_price_klines": 98
+      },
+      "jointly_covered": 94,
+      "month": "2021-02"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 109,
+        "um_klines": 111,
+        "um_mark_price_klines": 112
+      },
+      "jointly_covered": 107,
+      "month": "2021-03"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 113,
+        "um_klines": 114,
+        "um_mark_price_klines": 117
+      },
+      "jointly_covered": 112,
+      "month": "2021-04"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 114,
+        "um_klines": 117,
+        "um_mark_price_klines": 120
+      },
+      "jointly_covered": 114,
+      "month": "2021-05"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 118,
+        "um_klines": 123,
+        "um_mark_price_klines": 126
+      },
+      "jointly_covered": 118,
+      "month": "2021-06"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 119,
+        "um_klines": 123,
+        "um_mark_price_klines": 128
+      },
+      "jointly_covered": 119,
+      "month": "2021-07"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 128,
+        "um_klines": 132,
+        "um_mark_price_klines": 137
+      },
+      "jointly_covered": 128,
+      "month": "2021-08"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 135,
+        "um_klines": 141,
+        "um_mark_price_klines": 146
+      },
+      "jointly_covered": 135,
+      "month": "2021-09"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 139,
+        "um_klines": 143,
+        "um_mark_price_klines": 150
+      },
+      "jointly_covered": 139,
+      "month": "2021-10"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 141,
+        "um_klines": 145,
+        "um_mark_price_klines": 152
+      },
+      "jointly_covered": 141,
+      "month": "2021-11"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 144,
+        "um_klines": 150,
+        "um_mark_price_klines": 157
+      },
+      "jointly_covered": 144,
+      "month": "2021-12"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 144,
+        "um_klines": 151,
+        "um_mark_price_klines": 159
+      },
+      "jointly_covered": 144,
+      "month": "2022-01"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 147,
+        "um_klines": 153,
+        "um_mark_price_klines": 162
+      },
+      "jointly_covered": 147,
+      "month": "2022-02"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 148,
+        "um_klines": 155,
+        "um_mark_price_klines": 167
+      },
+      "jointly_covered": 148,
+      "month": "2022-03"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 152,
+        "um_klines": 160,
+        "um_mark_price_klines": 172
+      },
+      "jointly_covered": 152,
+      "month": "2022-04"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 163,
+        "um_klines": 171,
+        "um_mark_price_klines": 185
+      },
+      "jointly_covered": 163,
+      "month": "2022-05"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 165,
+        "um_klines": 175,
+        "um_mark_price_klines": 194
+      },
+      "jointly_covered": 165,
+      "month": "2022-06"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 174,
+        "um_klines": 182,
+        "um_mark_price_klines": 203
+      },
+      "jointly_covered": 174,
+      "month": "2022-07"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 179,
+        "um_klines": 186,
+        "um_mark_price_klines": 184
+      },
+      "jointly_covered": 178,
+      "month": "2022-08"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 187,
+        "um_klines": 194,
+        "um_mark_price_klines": 194
+      },
+      "jointly_covered": 187,
+      "month": "2022-09"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 190,
+        "um_klines": 194,
+        "um_mark_price_klines": 197
+      },
+      "jointly_covered": 190,
+      "month": "2022-10"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 191,
+        "um_klines": 195,
+        "um_mark_price_klines": 198
+      },
+      "jointly_covered": 191,
+      "month": "2022-11"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 191,
+        "um_klines": 197,
+        "um_mark_price_klines": 200
+      },
+      "jointly_covered": 191,
+      "month": "2022-12"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 196,
+        "um_klines": 200,
+        "um_mark_price_klines": 205
+      },
+      "jointly_covered": 196,
+      "month": "2023-01"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 211,
+        "um_klines": 217,
+        "um_mark_price_klines": 219
+      },
+      "jointly_covered": 211,
+      "month": "2023-02"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 221,
+        "um_klines": 226,
+        "um_mark_price_klines": 231
+      },
+      "jointly_covered": 221,
+      "month": "2023-03"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 227,
+        "um_klines": 227,
+        "um_mark_price_klines": 237
+      },
+      "jointly_covered": 225,
+      "month": "2023-04"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 232,
+        "um_klines": 234,
+        "um_mark_price_klines": 244
+      },
+      "jointly_covered": 232,
+      "month": "2023-05"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 236,
+        "um_klines": 240,
+        "um_mark_price_klines": 250
+      },
+      "jointly_covered": 236,
+      "month": "2023-06"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 241,
+        "um_klines": 243,
+        "um_mark_price_klines": 255
+      },
+      "jointly_covered": 241,
+      "month": "2023-07"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 247,
+        "um_klines": 251,
+        "um_mark_price_klines": 251
+      },
+      "jointly_covered": 247,
+      "month": "2023-08"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 252,
+        "um_klines": 258,
+        "um_mark_price_klines": 258
+      },
+      "jointly_covered": 252,
+      "month": "2023-09"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 266,
+        "um_klines": 272,
+        "um_mark_price_klines": 272
+      },
+      "jointly_covered": 266,
+      "month": "2023-10"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 285,
+        "um_klines": 291,
+        "um_mark_price_klines": 291
+      },
+      "jointly_covered": 285,
+      "month": "2023-11"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 292,
+        "um_klines": 298,
+        "um_mark_price_klines": 298
+      },
+      "jointly_covered": 292,
+      "month": "2023-12"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 267,
+        "um_klines": 274,
+        "um_mark_price_klines": 312
+      },
+      "jointly_covered": 267,
+      "month": "2024-01"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 280,
+        "um_klines": 284,
+        "um_mark_price_klines": 284
+      },
+      "jointly_covered": 280,
+      "month": "2024-02"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 292,
+        "um_klines": 298,
+        "um_mark_price_klines": 298
+      },
+      "jointly_covered": 292,
+      "month": "2024-03"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 309,
+        "um_klines": 313,
+        "um_mark_price_klines": 315
+      },
+      "jointly_covered": 309,
+      "month": "2024-04"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 315,
+        "um_klines": 319,
+        "um_mark_price_klines": 321
+      },
+      "jointly_covered": 315,
+      "month": "2024-05"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 320,
+        "um_klines": 316,
+        "um_mark_price_klines": 328
+      },
+      "jointly_covered": 310,
+      "month": "2024-06"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 322,
+        "um_klines": 318,
+        "um_mark_price_klines": 330
+      },
+      "jointly_covered": 312,
+      "month": "2024-07"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 330,
+        "um_klines": 329,
+        "um_mark_price_klines": 345
+      },
+      "jointly_covered": 325,
+      "month": "2024-08"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 344,
+        "um_klines": 350,
+        "um_mark_price_klines": 366
+      },
+      "jointly_covered": 344,
+      "month": "2024-09"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 353,
+        "um_klines": 354,
+        "um_mark_price_klines": 375
+      },
+      "jointly_covered": 350,
+      "month": "2024-10"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 374,
+        "um_klines": 375,
+        "um_mark_price_klines": 396
+      },
+      "jointly_covered": 371,
+      "month": "2024-11"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 400,
+        "um_klines": 403,
+        "um_mark_price_klines": 424
+      },
+      "jointly_covered": 397,
+      "month": "2024-12"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 421,
+        "um_klines": 422,
+        "um_mark_price_klines": 445
+      },
+      "jointly_covered": 418,
+      "month": "2025-01"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 430,
+        "um_klines": 431,
+        "um_mark_price_klines": 454
+      },
+      "jointly_covered": 427,
+      "month": "2025-02"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 458,
+        "um_klines": 462,
+        "um_mark_price_klines": 484
+      },
+      "jointly_covered": 455,
+      "month": "2025-03"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 479,
+        "um_klines": 482,
+        "um_mark_price_klines": 505
+      },
+      "jointly_covered": 476,
+      "month": "2025-04"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 502,
+        "um_klines": 504,
+        "um_mark_price_klines": 529
+      },
+      "jointly_covered": 499,
+      "month": "2025-05"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 523,
+        "um_klines": 525,
+        "um_mark_price_klines": 552
+      },
+      "jointly_covered": 519,
+      "month": "2025-06"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 505,
+        "um_klines": 547,
+        "um_mark_price_klines": 574
+      },
+      "jointly_covered": 501,
+      "month": "2025-07"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 524,
+        "um_klines": 564,
+        "um_mark_price_klines": 568
+      },
+      "jointly_covered": 520,
+      "month": "2025-08"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 555,
+        "um_klines": 599,
+        "um_mark_price_klines": 603
+      },
+      "jointly_covered": 551,
+      "month": "2025-09"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 576,
+        "um_klines": 625,
+        "um_mark_price_klines": 631
+      },
+      "jointly_covered": 572,
+      "month": "2025-10"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 588,
+        "um_klines": 639,
+        "um_mark_price_klines": 644
+      },
+      "jointly_covered": 583,
+      "month": "2025-11"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 592,
+        "um_klines": 656,
+        "um_mark_price_klines": 660
+      },
+      "jointly_covered": 587,
+      "month": "2025-12"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 601,
+        "um_klines": 673,
+        "um_mark_price_klines": 677
+      },
+      "jointly_covered": 596,
+      "month": "2026-01"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 603,
+        "um_klines": 682,
+        "um_mark_price_klines": 689
+      },
+      "jointly_covered": 599,
+      "month": "2026-02"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 613,
+        "um_klines": 698,
+        "um_mark_price_klines": 705
+      },
+      "jointly_covered": 606,
+      "month": "2026-03"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 618,
+        "um_klines": 715,
+        "um_mark_price_klines": 718
+      },
+      "jointly_covered": 614,
+      "month": "2026-04"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 632,
+        "um_klines": 745,
+        "um_mark_price_klines": 751
+      },
+      "jointly_covered": 629,
+      "month": "2026-05"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 688,
+        "um_klines": 805,
+        "um_mark_price_klines": 812
+      },
+      "jointly_covered": 683,
+      "month": "2026-06"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 724,
+        "um_klines": 849,
+        "um_mark_price_klines": 851
+      },
+      "jointly_covered": 721,
+      "month": "2026-07"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 754,
+        "um_klines": 878,
+        "um_mark_price_klines": 882
+      },
+      "jointly_covered": 751,
+      "month": "2026-08"
+    },
+    {
+      "instruments_by_feed": {
+        "um_funding_rate": 782,
+        "um_klines": 915,
+        "um_mark_price_klines": 919
+      },
+      "jointly_covered": 779,
+      "month": "2026-09"
+    }
+  ],
+  "panel_months": 81,
+  "regions": [
+    {
+      "days": 1461,
+      "end": "2023-12-31",
+      "joint_instruments": {
+        "max": 292,
+        "median": "144",
+        "min": 11
+      },
+      "months": 48,
+      "name": "discovery",
+      "panel_months": 48,
+      "start": "2020-01-01"
+    },
+    {
+      "days": 456,
+      "end": "2025-03-31",
+      "joint_instruments": {
+        "max": 455,
+        "median": "325",
+        "min": 267
+      },
+      "months": 15,
+      "name": "validation",
+      "panel_months": 15,
+      "start": "2024-01-01"
+    },
+    {
+      "days": 548,
+      "end": "2026-09-30",
+      "joint_instruments": {
+        "max": 779,
+        "median": "1183/2",
+        "min": 476
+      },
+      "months": 18,
+      "name": "holdout",
+      "panel_months": 18,
+      "start": "2025-04-01"
+    }
+  ],
+  "schema": "c0b_partition_lock_v1",
+  "unclosed_month_slice": {
+    "feeds": [
+      "um_klines"
+    ],
+    "first_day": "2026-10-01",
+    "last_day": "2026-10-09",
+    "note": "the unclosed trailing month's daily slice: it never extends the market-data cutoff (a month is covered only when its archived month is, C0b-2)",
+    "rows": 913
+  }
+}

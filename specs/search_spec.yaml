@@ -38,9 +38,9 @@ metadata:
     source: "docs/plan_phase0c.md C0; [G p.9]"
     note: "Independent of the equity calibration spec and the 0B crypto spec; a change needs a new version and a written reason [G p.9]."
   status:
-    value: "DRAFT_v1"
+    value: "FROZEN_v1"
     source: "[G p.3, 35]; docs/plan_phase0c.md C0"
-    note: "DRAFT_v1 until the freeze conditions below are met. aiquant.search.spec requires FROZEN_v1 for campaign use and refuses every other status; this DRAFT is not valid for any campaign."
+    note: "FROZEN_v1 (C0b, frozen at 2026-10-15T12:20:00Z): the partition lock is measured from PB1's source-by-instrument matrix, MERNE is measured from the frozen PB5 baseline report on the locked discovery region and the certification seed manifest is drawn and pinned below; reached before the first calibration campaign and before any result is viewed [G p.3, 25]."
   freeze_rule:
     value: "frozen_before_the_first_calibration_campaign_after_gate_b_with_merne_evidence_and_generator_parameters_filled"
     source: "[G p.3, 16, 35]; docs/plan_phase0c.md section 9"
@@ -57,9 +57,9 @@ metadata:
     value: "AI Quant Phase 0A to Phase 1 Implementation Guide v1.0, 4 October 2026, 39 pp."
     source: "[G p.37]"
   c0a_draft_scope:
-    value: "C0a_complete_except_the_two_C0B-MEASURED_blocks_partition_lock_evidence_and_MERNE"
+    value: "c0b_complete_partition_locked_merne_measured_certification_manifest_pinned"
     source: "[G p.21, 35]; docs/plan_phase0c.md C0"
-    note: "The two measured placeholders (partition-lock coverage evidence; MERNE) carry no value; C0b fills them from PB1's source-by-instrument matrix and the PB5 baseline report. The marker appears in the note of exactly those unresolved leaves and of the unresolved section below, and on no resolved leaf."
+    note: "C0a's scope is complete and C0b's measured blocks are filled: the partition lock's coverage evidence (Evidence: reports/gate_c/c0b/partition_lock.json (C0b).), MERNE (Evidence: reports/gate_c/c0b/merne.json (C0b).) and the drawn certification seed manifest (Evidence: reports/gate_c/c0b/manifest.json (C0b).). The generator parameters remain C5's (generator.fitted_vector stays unresolved)."
 
 search:
   # [G p.35] starter manifest, `search:` block — transcribed verbatim (diff-clean requirement).
@@ -152,17 +152,17 @@ partition:
     value: "market_data_cutoff_is_the_last_date_meeting_the_coverage_rules_first_discovery_date_is_the_first_date_meeting_them_re_lock_only_before_any_search_and_record_the_deviation"
     source: "PD30 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.21]"
   market_data_cutoff:
-    unresolved: true
-    source: "[G p.21]; docs/plan_phase0c.md C0 (C0b)"
-    note: "C0B-MEASURED: filled in C0b from PB1's source-by-instrument matrix (the last date meeting the coverage rules); no value in C0a. Missing is never zero."
+    value: "2026-09-30"
+    source: "[G p.21]; PD30"
+    note: "Measured in C0b: the last day of the latest month covered by all three required feeds; the unclosed trailing month's daily slice never extends it (a month is covered only when its archived month is). Evidence: reports/gate_c/c0b/partition_lock.json (C0b)."
   first_discovery_date:
-    unresolved: true
-    source: "[G p.21]; docs/plan_phase0c.md C0 (C0b)"
-    note: "C0B-MEASURED: filled in C0b from PB1's source-by-instrument matrix (the first date meeting the coverage rules); no value in C0a."
+    value: "2020-01-01"
+    source: "[G p.21]; PD30"
+    note: "Measured in C0b from PB1's source-by-instrument matrix (schema pb1_source_by_instrument_v1, sha256 a961e63bc76ef4b4cc13ab8eaeb3cdcb54453c103244f9b8edab331ae1230165): the first day of the earliest month covered by all three required feeds (um_klines, um_mark_price_klines, um_funding_rate) with at least one jointly covered instrument; the panel carries 81 such months, discovery supports 8 six-month blocks. Evidence: reports/gate_c/c0b/partition_lock.json (C0b)."
   coverage_digest:
-    unresolved: true
-    source: "[G p.13, 21]; docs/plan_phase0c.md C0 (C0b)"
-    note: "C0B-MEASURED: the SHA-256 digest of PB1's source-by-instrument matrix restricted to the partition evidence, recorded by C0b as the lock's coverage evidence; no value in C0a."
+    value: "a961e63bc76ef4b4cc13ab8eaeb3cdcb54453c103244f9b8edab331ae1230165"
+    source: "[G p.13, 21]; PD30"
+    note: "The SHA-256 of the committed PB1 source-by-instrument matrix file (whole-file digest, verifiable byte-for-byte; the file path is recorded in the evidence artifact, never here, so the spec hash does not depend on where the repository is checked out); the partition-evidence projection digest over the measured per-month coverage facts (the 'restricted to the partition evidence' evidence) is f0fdd88519801f3b051c73f22c7c13477461145a2c54fe6201c4fb4ae66e1d45. Evidence: reports/gate_c/c0b/partition_lock.json (C0b)."
 
 purge_embargo:
   # PD31.
@@ -455,6 +455,26 @@ seeds:
   # differs from them with SEED_MANIFEST_MISMATCH; until C0b fills them, the real campaign path
   # refuses (as it already does for the DRAFT status and the C6-A3 draw procedure).
 
+  certification_draw_procedure:
+    value: "disjoint_arithmetic_progressions_separated_by_100000 (C6-A3): for each design in the spec's nulls.principal_designs order (index i from 0), the calibration block is the 20 seeds first_seed + i*1000 + k and the certification block the 100 seeds first_seed + 100000 + i*1000 + k (k = 0..count-1, step 1), first_seed = 100000, step 1; the manifest is drawn once after the procedure freeze and its identity is pinned by seeds.certification_manifest_{id,frozen_at,sha256} (PD39)"
+    source: "C6-A3; PD39; docs/plan_phase0c.md C0"
+    note: "Frozen at C0b (the C6-A3 leaf): aiquant.campaigns.seeds.draw_manifest reads it and refuses with DRAW_PROCEDURE_MISSING when absent; the drawn manifest's identity is pinned by the three leaves below (C6-R13)."
+
+  certification_manifest_id:
+    value: "SEED-0C-CERT-0001"
+    source: "C6-R13; PD39"
+    note: "The drawn certification seed manifest's declared id (C0b): Evidence: reports/gate_c/c0b/manifest.json (C0b)."
+
+  certification_manifest_frozen_at:
+    value: "2026-10-15T12:20:00Z"
+    source: "C6-R13; PD39"
+    note: "The manifest's declared freeze instant (drawn after the procedure freeze; PD39); the manifest digest below is over this instant, so a re-draw with another instant is a different manifest and refuses (SEED_MANIFEST_MISMATCH)."
+
+  certification_manifest_sha256:
+    value: "8027ad779d548eb89e046171ae9d4e1290babec2b675064c9b1fd92161747b4d"
+    source: "C6-R13; PD39"
+    note: "The canonical SHA-256 of the drawn SeedManifest (canonical JSON: sorted keys, separators (',', ':'), ensure_ascii false); C6's require_manifest_identity refuses a redrawn manifest that differs in the id, the instant or this digest. Evidence: reports/gate_c/c0b/manifest.json (C0b)."
+
 proposer:
   # PD40 ([G p.28]).
   interface:
@@ -593,13 +613,13 @@ merne:
     value: "2x_the_measured_daily_cost_drag_of_the_frozen_0b_cross_sectional_momentum_baseline_on_the_locked_discovery_region_at_1x_costs"
     source: "PD46 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
   measured_daily_cost_drag:
-    unresolved: true
-    source: "PD46 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); docs/plan_phase0c.md C0 (C0b)"
-    note: "C0B-MEASURED: from the PB5 baseline report restricted to the discovery region; fallback is to recompute the drag from the frozen baseline's stored daily return series on the discovery region, never a full-sample figure; no value in C0a."
+    value: "28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000"
+    source: "PD46 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "Measured in C0b from the frozen PB5 baseline report (sha256 2b12b896d61fe794e63d4d5d4df87a1e0db3e5af7d045ab123ea2ba9d64c9df5) and its freeze manifest (sha256 47742c946830825be51a577f1b7edf02e7194ce1db54a03e6ad407feb406cee7); the paths are recorded in reports/gate_c/c0b/merne.json, never here, so the spec hash does not depend on where the repository is checked out. The mean over the locked discovery-region days (2020-03-31..2023-12-31, 1371 days covered) of no_cost_daily_net_returns minus daily_net_account_returns of the frozen xsmom baseline at 1x costs (exact fraction; PD46). Precision: 516 of the 5485 contributing items are exact readings and 4969 are the writer's 15-significant-digit renderings (decimal_is_exact=false), used as published; Evidence: reports/gate_c/c0b/merne.json (C0b)."
   merne_value:
-    unresolved: true
-    source: "PD46 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); docs/plan_phase0c.md C0 (C0b)"
-    note: "C0B-MEASURED: 2 x the measured discovery-region cost drag, frozen in C0b before any null or power run; no value in C0a."
+    value: "28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000"
+    source: "PD46 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
+    note: "MERNE = 2 x the measured daily cost drag (PD46), frozen before any null or power run; the power grid {0, 0.5, 1, 2, 4} x MERNE over the 1- and 5-day horizons (merne.power_grid_multipliers / merne.power_horizons_days). Evidence: reports/gate_c/c0b/merne.json (C0b)."
   power_grid_multipliers:
     value: ["0", "0.5", "1", "2", "4"]
     source: "PD46 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
@@ -819,6 +839,6 @@ missing_data:
 
 unresolved:
   c0b_measured_blocks:
-    unresolved: true
+    value: "c0b_complete_partition_lock_merne_and_certification_manifest_filled_the_generator_vector_remains_for_c5"
     source: "docs/plan_phase0c.md C0; [G p.21, 35]"
-    note: "C0B-MEASURED: (1) the partition lock's coverage evidence (PB1 source-by-instrument matrix digest, market-data cutoff, first discovery date); (2) MERNE from the PB5 baseline report restricted to the discovery region. C0a carries no value for either; the spec stays DRAFT_v1 and the loader refuses it for campaign use until C0b completes and the freeze conditions are met."
+    note: "C0b completed: the partition-lock coverage evidence, MERNE and the certification seed manifest are frozen in the leaves above; the remaining unresolved leaf is generator.fitted_vector (C5's, not C0b's). This row's C0a text described the DRAFT state and is superseded here."
