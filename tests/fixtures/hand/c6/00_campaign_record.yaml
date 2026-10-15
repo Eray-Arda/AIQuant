@@ -110,7 +110,14 @@ campaigns:
       moment_vector_measured: C0B_MEASURED_not_available
     derivations:
       world_tape: 'c5/00_worlds.yaml runtime_sizing.values.world_tape_cells_wze = 32 = 4 x 8'
-      moment_vector_measured: 'PD45: the moments are fitted on the locked discovery-region panel (PB2/PB5); that panel does not exist while 0C builds offline, so the measured cell is null + reason (c5 C5-A2)'
+      moment_vector_measured: 'PD45: the moments are fitted on the locked discovery-region panel (PB2/PB5). The
+        measured cell here is null + reason (c5 C5-A2) because this EXEMPLAR carries no production-panel
+        value (the FIXTURE path only). The panel exists: C0b locked the discovery-region partition from
+        PB1''s source-by-instrument matrix and measured MERNE from the frozen PB5 report, and C5''s fit
+        filled specs/search_spec.yaml generator.fitted_vector on it (reports/gate_c/c5_fit/fit_report.json,
+        sha256 98f26b908087ba5878bc78ac25f7ab70843c92379cbb85fdc2e041de7e2a2fb4; now FROZEN_v4, all ten
+        PD45 rows inside their estimator bands), so the null cell describes this fixture, never an
+        absent panel'
       moment_vector_fitted: 'the fitted (realized) vector belongs to the world fixture; repeating it here would create a second source of truth'
   campaign_seed: 200000
   campaign_seed_derivation: 'the first certification seed of the zero_edge block of 01_seeds_calibration_power.yaml (SEED-C6-ALL-0001 certification.zero_edge.first = 200000)'
