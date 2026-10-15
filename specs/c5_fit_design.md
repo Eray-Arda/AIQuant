@@ -498,9 +498,15 @@ Run on 2026-10-15 from the worktree, reading the frozen releases in the reposito
   `no_trade`, 38 `unknown`), **164** instruments fitted (**1** excluded below two returns),
   **5,174** archives / 3,708,376 hourly rows / 164 MB read, **6,264** instrument pairs counted and
   7,266 dropped below the overlap rule;
-* artifacts: `fit_report.json` sha256 `452d8c3e75d86985e297fdf6e7c42edfd70779e0b48604ff538a5f5e672117df`
-  (95,879 B), `fit_report.md` sha256 `d7703b77489cf1939872cd138ca6870a0af4f643cf8cf9657b86734ea6c0826b`;
-  the report's declared self-digest is `071239ffc3e533d029917a2114613ab8848cec4663ed2b5eb2e9150b394c50f4`
+* the fit ran **before** the flip, so the artifact's provenance records the spec state it read
+  (`spec_status: FROZEN_v1`, `spec_sha256: 93b9348c…`, pinned by
+  `test_the_report_records_the_spec_it_was_fitted_against`). A read-only re-run after the freeze
+  differs from the committed artifact in **exactly three leaves** — that status, that hash and the
+  self-digest derived from them; the ten rows, the vectors and the input digests are byte-identical
+  (checked against a `/tmp` replay at the landing);
+* artifacts: `fit_report.json` sha256 `0d23f96438c48c36ffe8c82b548cda7a971bc3bb4b1420a44ac8d40ca3cbf5c9`
+  (95,879 B), `fit_report.md` sha256 `fd8926d9ab4a71a1bd7f2471d24714cd7910eaadd4a89a3d3f55465f6fe3f0f1`;
+  the report's declared self-digest is `4292a81959068ca74e54aca0db35c245e5c4a22313943431b4efbcc15f132075`
 * the ten rows (measured vs fitted): `daily_return_sd` **67.97281296913570685045629 vs the same to
   25 digits (within)**; `skew` **3.939207277778645175063193 vs 0.1664398681303338247703377
   (within=false, gap −3.7728)**; `kurtosis` **192.0285416551227781306933 vs 2.755128620055852274
@@ -542,7 +548,7 @@ canonical `93b9348c33d730a332240d8e01bc9d8bbae20069cfba46c3cc028660b939272a` —
 The flip (staged → re-loaded → hash-checked → `os.replace`) landed:
 
 * canonical before `93b9348c33d730a332240d8e01bc9d8bbae20069cfba46c3cc028660b939272a` (FROZEN_v1),
-  canonical after **`accfeb0b2c2f57b6078554cf7fe2654fc7d6168a00a04eecb3759c5a90884f45`** (FROZEN_v2),
+  canonical after **`03832ecfb8753b3d6959bb40cf3c0186eeb3a6512d07bbb62d0e5af602ba3cc0`** (FROZEN_v2),
   printed twice byte-identically (`make search-spec`); 207 parameters, **unresolved: 0**;
 * the five enumerated leaves (`metadata.spec_version`, `metadata.status`,
   `metadata.c0a_draft_scope`, `generator.fitted_vector`, `unresolved.c0b_measured_blocks`) plus the

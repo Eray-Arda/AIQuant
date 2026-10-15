@@ -130,7 +130,10 @@ def _parser() -> argparse.ArgumentParser:
         help="fit = measure and print (writes nothing); write = also write the artifacts; "
         "freeze = write the artifacts and flip the spec to FROZEN_v2",
     )
-    parser.add_argument("--spec", default=str(_REPO / DEFAULT_SPEC_PATH))
+    # the spec default is the repository-relative path resolved from the working directory (the
+    # ``make search-spec`` convention): the report then records ``specs/search_spec.yaml`` itself,
+    # never a machine-specific absolute or worktree-relative path
+    parser.add_argument("--spec", default=str(DEFAULT_SPEC_PATH))
     parser.add_argument(
         "--membership-log", default=str(_REPO / "data/reports/pb2/membership_log.jsonl.gz")
     )

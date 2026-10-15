@@ -1,9 +1,9 @@
 # C5 REAL FIT — the PD45 measured panel and the fitted generator vector
 
 - schema: `c5_moment_fit_report_v1`
-- spec: `.claude/worktrees/agent-a42fe30d708771930/specs/search_spec.yaml` (FROZEN_v1, canonical sha256 `93b9348c33d730a332240d8e01bc9d8bbae20069cfba46c3cc028660b939272a`)
+- spec: `specs/search_spec.yaml` (FROZEN_v1, canonical sha256 `93b9348c33d730a332240d8e01bc9d8bbae20069cfba46c3cc028660b939272a`)
 - region: 2020-01-01 .. 2023-12-31 (1371 decision days, 1370 transitions)
-- self-digest: `071239ffc3e533d029917a2114613ab8848cec4663ed2b5eb2e9150b394c50f4`
+- self-digest: `4292a81959068ca74e54aca0db35c245e5c4a22313943431b4efbcc15f132075`
 
 ## Inputs (re-hashed before use)
 
@@ -43,7 +43,7 @@
 - `liquidity_dispersion_sha256` = `555b86598b222a9f21c47a5b9dbe9cf1c36fbed35bc0e1b9c313ad984c38683b`
 - `entry_exit_rate` = `1517/1370`
 - `zero_conditional_mean` = `enforced_exactly`
-- `fit_report_sha256` = `071239ffc3e533d029917a2114613ab8848cec4663ed2b5eb2e9150b394c50f4`
+- `fit_report_sha256` = `4292a81959068ca74e54aca0db35c245e5c4a22313943431b4efbcc15f132075`
 
 ## Gaps (published, not bent)
 

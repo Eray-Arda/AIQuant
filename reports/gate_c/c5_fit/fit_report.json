@@ -50,7 +50,7 @@
   "entry_exit_rate": "1517/1370",
   "factor_channel_sign": "positive",
   "factor_load_scale": "0.3905335789365180880961719",
-  "fit_report_sha256": "071239ffc3e533d029917a2114613ab8848cec4663ed2b5eb2e9150b394c50f4",
+  "fit_report_sha256": "4292a81959068ca74e54aca0db35c245e5c4a22313943431b4efbcc15f132075",
   "idio_load_scale": "1.000000000000000000000000",
   "instrument_count_fitted": "164",
   "liquidity_dispersion_sha256": "555b86598b222a9f21c47a5b9dbe9cf1c36fbed35bc0e1b9c313ad984c38683b",
@@ -143,7 +143,7 @@
    "shape_source": "the declared W-ZE construction (specs/c5_design.md \u00a74/\u00a75.2)",
    "solver_iterations_max": 200
   },
-  "spec_path": ".claude/worktrees/agent-a42fe30d708771930/specs/search_spec.yaml",
+  "spec_path": "specs/search_spec.yaml",
   "spec_sha256": "93b9348c33d730a332240d8e01bc9d8bbae20069cfba46c3cc028660b939272a",
   "spec_status": "FROZEN_v1"
  },

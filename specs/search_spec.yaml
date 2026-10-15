@@ -51,7 +51,7 @@ metadata:
   status:
     value: "FROZEN_v2"
     source: "[G p.9]; PD45; [G p.3, 35]"
-    note: "FROZEN_v2 (C5): the written reason [G p.9] is (1) generator.fitted_vector filled from the C5 fit on the locked discovery region (PD45; reports/gate_c/c5_fit/fit_report.json, sha256 071239ffc3e533d029917a2114613ab8848cec4663ed2b5eb2e9150b394c50f4) and (2) the header comment refreshed (D141 ruling (1)). The C0b measured blocks are unchanged; FROZEN_v1 is superseded and the only status a campaign may run on is FROZEN_v2."
+    note: "FROZEN_v2 (C5): the written reason [G p.9] is (1) generator.fitted_vector filled from the C5 fit on the locked discovery region (PD45; reports/gate_c/c5_fit/fit_report.json, sha256 4292a81959068ca74e54aca0db35c245e5c4a22313943431b4efbcc15f132075) and (2) the header comment refreshed (D141 ruling (1)). The C0b measured blocks are unchanged; FROZEN_v1 is superseded and the only status a campaign may run on is FROZEN_v2."
   freeze_rule:
     value: "frozen_before_the_first_calibration_campaign_after_gate_b_with_merne_evidence_and_generator_parameters_filled"
     source: "[G p.3, 16, 35]; docs/plan_phase0c.md section 9"
@@ -70,7 +70,7 @@ metadata:
   c0a_draft_scope:
     value: "c0b_complete_partition_locked_merne_measured_certification_manifest_pinned_c5_generator_vector_filled"
     source: "[G p.21, 35]; PD45; docs/plan_phase0c.md C0"
-    note: "C0b's measured blocks are filled (partition lock, MERNE, the certification seed manifest) and C5's fit fills generator.fitted_vector; the fit report (reports/gate_c/c5_fit/fit_report.json, sha256 071239ffc3e533d029917a2114613ab8848cec4663ed2b5eb2e9150b394c50f4) publishes every measured value, fitted value and per-moment tolerance."
+    note: "C0b's measured blocks are filled (partition lock, MERNE, the certification seed manifest) and C5's fit fills generator.fitted_vector; the fit report (reports/gate_c/c5_fit/fit_report.json, sha256 4292a81959068ca74e54aca0db35c245e5c4a22313943431b4efbcc15f132075) publishes every measured value, fitted value and per-moment tolerance."
 
 search:
   # [G p.35] starter manifest, `search:` block — transcribed verbatim (diff-clean requirement).
@@ -605,9 +605,9 @@ generator:
     value: ["daily_return_sd", "skew", "kurtosis", "ar1_of_squared_returns", "average_pairwise_correlation", "cross_sectional_dispersion", "eligible_count_path", "entry_exit_rate", "liquidity_dispersion"]
     source: "PD45 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
   fitted_vector:
-    value: ["instrument_count_fitted=164", "window_days_fitted=1371", "return_variance_milli2=4620.303302937103347690373", "return_scale_milli=65.86922659591956092857760", "factor_load_scale=0.3905335789365180880961719", "idio_load_scale=1.000000000000000000000000", "factor_channel_sign=positive", "shape_period_days=8", "per_instrument_scale_sha256=6548d710856d24938ebdcdc5a50243725e96f7d6760a4fc073a10e6394db1f83", "eligible_count_path_sha256=8dd4250e957c17c2051a4ab6ae68d0d0ae29b56abb88ad8e9918332d37ef8be7", "liquidity_dispersion_sha256=555b86598b222a9f21c47a5b9dbe9cf1c36fbed35bc0e1b9c313ad984c38683b", "entry_exit_rate=1517/1370", "zero_conditional_mean=enforced_exactly", "fit_report_sha256=071239ffc3e533d029917a2114613ab8848cec4663ed2b5eb2e9150b394c50f4"]
+    value: ["instrument_count_fitted=164", "window_days_fitted=1371", "return_variance_milli2=4620.303302937103347690373", "return_scale_milli=65.86922659591956092857760", "factor_load_scale=0.3905335789365180880961719", "idio_load_scale=1.000000000000000000000000", "factor_channel_sign=positive", "shape_period_days=8", "per_instrument_scale_sha256=6548d710856d24938ebdcdc5a50243725e96f7d6760a4fc073a10e6394db1f83", "eligible_count_path_sha256=8dd4250e957c17c2051a4ab6ae68d0d0ae29b56abb88ad8e9918332d37ef8be7", "liquidity_dispersion_sha256=555b86598b222a9f21c47a5b9dbe9cf1c36fbed35bc0e1b9c313ad984c38683b", "entry_exit_rate=1517/1370", "zero_conditional_mean=enforced_exactly", "fit_report_sha256=4292a81959068ca74e54aca0db35c245e5c4a22313943431b4efbcc15f132075"]
     source: "PD45 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.24]"
-    note: "Fitted by C5 on the locked discovery-region panel (the PB2 gate's ledger and the PB5 klines release); every measured value, fitted value and per-moment tolerance is published in reports/gate_c/c5_fit/fit_report.json (sha256 071239ffc3e533d029917a2114613ab8848cec4663ed2b5eb2e9150b394c50f4). The construction is the declared W-ZE shape (specs/c5_design.md \u00a74/\u00a75.2); a row whose realized value does not reach the measured one inside the estimator band is published within=false and escalated (design E5: the production generator's shape fitting; [G p.24] fat tails and clustered volatility)."
+    note: "Fitted by C5 on the locked discovery-region panel (the PB2 gate's ledger and the PB5 klines release); every measured value, fitted value and per-moment tolerance is published in reports/gate_c/c5_fit/fit_report.json (sha256 4292a81959068ca74e54aca0db35c245e5c4a22313943431b4efbcc15f132075). The construction is the declared W-ZE shape (specs/c5_design.md \u00a74/\u00a75.2); a row whose realized value does not reach the measured one inside the estimator band is published within=false and escalated (design E5: the production generator's shape fitting; [G p.24] fat tails and clustered volatility)."
   eligibility_routed_through_pb2_gate:
     value: true
     source: "PD45 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"

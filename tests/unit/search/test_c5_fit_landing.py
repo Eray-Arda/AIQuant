@@ -170,6 +170,27 @@ def test_the_spec_carries_the_artifacts_vector_and_the_artifacts_digest() -> Non
     assert not [path for path, node in iter_parameters(spec.tree) if "unresolved" in node]
 
 
+def test_the_report_records_the_spec_it_was_fitted_against() -> None:
+    """The artifact's provenance names the FROZEN_v1 text it read - its input of record.
+
+    The fit ran *before* the flip, so it records ``FROZEN_v1`` and that version's canonical hash:
+    the report is reproducible from (the recorded v1 text, the frozen releases). A post-flip
+    re-run differs from the committed artifact in **exactly three leaves** - this status, this
+    hash and the self-digest derived from them; every row, every vector and every input digest is
+    identical (checked when the landing was recorded). The committed artifact pins the state it
+    actually consumed, which is why its self-digest is not the v2-era one.
+    """
+    report = _report()
+    provenance = report["provenance"]
+    recorded = parse_search_spec(FROZEN_V1_SNAPSHOT.read_text(encoding="utf-8"))
+    assert provenance["spec_status"] == recorded.value("metadata.status") == "FROZEN_v1"
+    assert provenance["spec_sha256"] == recorded.sha256
+    assert provenance["spec_path"] == "specs/search_spec.yaml"
+    live = load_search_spec(SPEC_PATH)
+    assert live.value("metadata.status") == "FROZEN_v2"
+    assert live.sha256 != provenance["spec_sha256"]  # the recorded v1 is the fit's input
+
+
 def test_the_flip_replays_from_the_recorded_frozen_v1_text() -> None:
     """The replay: FROZEN_v1 + this code + the artifact = the committed FROZEN_v2, byte for byte."""
     report = _report()
