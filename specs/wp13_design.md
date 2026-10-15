@@ -236,8 +236,9 @@ which has not been signed is unmistakable and no fabricated name or date can eve
 
 * the marker string `CONTROLLER-SIGNOFF-REQUIRED` is greppable across `reports/gate_a/`;
 * `signed_by` and `signed_on_utc` are `null`, and a test asserts **no** signature row carries a
-  name or a date (`test_no_signature_carries_a_value`, the analogue of C0a's
-  `test_the_c0b_measured_blocks_carry_no_value`);
+  name or a date (`test_no_signature_carries_a_value`; the C0a-side counterpart
+  `test_the_c0b_measured_blocks_carry_no_value` was renamed at the C0b freeze to
+  `test_the_c0b_measured_blocks_carry_the_measured_values`, `specs/c0b_design.md` §10c);
 * `signed_by_controller` in the decision block and `record_status` are `false` /
   `awaiting_controller_signature`.
 

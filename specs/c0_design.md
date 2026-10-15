@@ -107,8 +107,11 @@ Read in full from `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guid
 6. Rounding of the [G p.35] values → the loader rejects floats and the spec tests compare the
    literal Python values (`20`, `1000`, `4`, `2`, `1`, `100`, `"0.05"`, `10000`, `true`).
 7. The `C0B-MEASURED` marker drifting onto a resolved leaf (a value attached to a measured
-   placeholder) → `test_the_c0b_measured_blocks_carry_no_value` asserts the marker's note set is
-   exactly the six unresolved leaves and the summary row, and that every marked node is unresolved.
+   placeholder) → `test_the_c0b_measured_blocks_carry_no_value` (at the C0b freeze renamed
+   `test_the_c0b_measured_blocks_carry_the_measured_values`, which asserts the filled leaves'
+   values; the mapping is in `specs/c0b_design.md` §10c) asserted, while the spec was DRAFT, that
+   the marker's note set is exactly the six unresolved leaves and the summary row, and that every
+   marked node is unresolved.
 
 ## 6. SPEC AMBIGUITY items found (recorded, never silently decided)
 
@@ -162,7 +165,7 @@ Read in full from `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guid
 | charter, protocol and spec exist | `docs/charter_phase0c.md`, `docs/search_protocol.md`, `specs/search_spec.yaml`; `tests/unit/test_phase0c_documents.py` asserts their required anchors |
 | every later-C parameter appears in the spec with a [G] page or the frozen-default label | loader source rule + `tests/unit/search/test_search_spec.py` (PD label check) + the H-row coverage test |
 | the [G p.35] values diff clean against the PDF once | the ten values are compared literally in `test_search_spec.py`; the one-time diff against PDF page 35 is recorded in section 8 below (per-value table, all ten `match`; the two blocks are also compared key by key) |
-| the loader refuses a DRAFT spec | `require_frozen` + `test_search_spec.py::test_the_real_spec_is_draft_and_refused_for_campaign_use`; CLI `--require-frozen` exits 2 |
+| the loader refuses a DRAFT spec | `require_frozen` + `test_search_spec.py::test_the_real_spec_is_draft_and_refused_for_campaign_use` (at the C0b freeze renamed `test_the_real_spec_is_frozen_and_accepted_for_campaign_use`; `specs/c0b_design.md` §10c); CLI `--require-frozen` exits 2 |
 | a reader can compute promotion for a hypothetical registry state from the protocol alone | `docs/search_protocol.md` §(e) + the worked example; `test_phase0c_documents.py` asserts its presence |
 | the access rules name the three negative paths and the sealed boundary | protocol §(b)/§(h); asserted by the documents test |
 | the §3.3 traceability acceptance test is extended to the 0C rows | `tests/unit/test_traceability_phase0c.py` (format, sources, path resolution, number-leaf coverage, page coverage) |
