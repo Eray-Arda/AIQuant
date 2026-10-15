@@ -1,36 +1,44 @@
-# Phase 1 — Controlled search and the first defensible discovery (plan, DRAFT until Gate C)
+# Phase 1 — Controlled search and the first defensible discovery (plan, FROZEN at Gate C)
 
-Status: **DRAFT** (controller-authored under the AFK mandate, 2026-10-12; frozen at Gate C, before
-any real search). [G] = `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf` takes
+Status: **FROZEN (D147, 2026-10-15)** — controller-authored under the AFK mandate 2026-10-12; frozen
+at Gate C (D146) before any real search, carrying the certified-budget reading (PD56, revised) and
+the matched-budget obligation. [G] = `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf` takes
 precedence over [O] = `docs/sources/AI Quant.pdf`. Numeric leaves live in the **frozen**
-`specs/search_spec.yaml` (FROZEN_v1) and the **Gate C record** — this plan references them and
-never restates a number that the spec owns.
+`specs/search_spec.yaml` (**FROZEN_v4**, canonical `00dde96a…`) and the **Gate C record** — this
+plan references them and never restates a number that the spec owns.
 
 ## 0. Purpose and the one hard rule
 
 Phase 1 is the **only** phase in which real discovery performance is viewed [G p.32]. The hard
 rule that makes a discovery defensible: **the search runs at the certified budget, under the
-frozen decision function, and the historical holdout is touched exactly once** — by the frozen
-shortlist's declared primary test alone [G p.21, 25, 31]. If the search cannot run at the
+frozen decision function, the matched-budget null check at the realized operating point clears
+before any promotion claim (D146), and the historical holdout is touched exactly once** — by the
+frozen shortlist's declared primary test alone [G p.21, 25, 31]. If the search cannot run at the
 certified budget, the response is recertification (0C), never a smaller certificate with a larger
 search [G p.25]; and insufficient evidence is never converted into a positive result [G p.2].
 
-Entry conditions (all must hold before the first real proposal):
+Entry conditions (all must hold before the first real proposal — **status 2026-10-15**):
 
-1. Gate A closed (D131/D132/D134) and Gate B closed (PB6 record) with their exceptions carried.
-2. **Gate C passed**: the C1 leakage row and the C2 error/power row satisfied; the certified
-   budget published; every open exception on the record's page one and appendix.
-3. `specs/search_spec.yaml` at **FROZEN_v1** (C0b filled `partition`, `merne`, the seed-manifest
-   identity leaves; C5 filled the generator parameters) — the loader refuses any other status.
+1. Gate A closed (D131/D132/D134) and Gate B closed (D140 record) with their exceptions carried;
+   both records unsigned per the user's ruling (D143) — the sign-off rows stay reserved.
+2. **Gate C PASSED (D146)**: the C1 leakage row and the C2 error/power row satisfied — 400 null
+   campaigns, 0 failures, per-design 95% upper bound 2.95% ≤ 5%; the power curve 1.00 at 0.5×–4×
+   MERNE (CI lower 0.9705 at 1×); the certified budget published; every open exception (E1–E5) on
+   the record's page one and appendix.
+3. `specs/search_spec.yaml` at **FROZEN_v4** (C0b filled `partition`, `merne`, the seed-manifest
+   identity leaves and the draw procedure; the C5 fit landed the generator vector; the shape
+   completion and the E8 sign-mix landed all ten PD45 rows within) — the loader refuses any other
+   status.
 4. The registry (C1) live, the sealed boundary enforced, the evaluator/statistics (C3/C4) and the
-   campaign runner (C6) at the merged tip that Gate C certified (`code_commit` recorded).
+   campaign runner (C6) at the merged tip that Gate C certified (`code_commit` recorded in the
+   record's manifest).
 
 ## 1. The pipeline (P1–P6) and its gates
 
 | WP | Deliverable | Gate / evidence |
 |---|---|---|
 | P1 | **LLM proposer + critic** behind the [G p.28] process contract (the 0C scripted proposer's interface): requests carry discovery-only summaries and the recorded feedback payload; responses carry the [G p.28] hypothesis card (prediction, horizon, why the effect may exist, why it survives costs, population, what would refute it, which known factor could explain it). `prompt_hash`, model id/version, `proposer_seed` recorded per campaign ([G p.25] model randomness) — the fields the 0C record leaves null-with-reason become live | proposer/critic fixtures; a recorded campaign whose prompt hashes regenerate; the card fields non-null |
-| P2 | **The bounded search campaign** at the certified budget: ≤ the spec's hypothesis/evaluation/depth/parameter maxima, the frozen decision function stage by stage, the PD52 neighborhood study, the stopping rules; **matched null budget** (`real_search_budget_must_match_null: true` [G p.35]) | the registry's full trial record (every evaluation, unique-evaluation count = the headline N, PD36); budget accounting published |
+| P2 | **The bounded search campaign** at the certified budget (PD56 revised): ≤ the spec's hypothesis/evaluation/depth/parameter maxima, the frozen decision function stage by stage, the PD52 neighborhood study, the stopping rules; **matched null budget** (`real_search_budget_must_match_null: true` [G p.35]) and **the D146 matched-budget null check at the realized operating point before any promotion claim** | the registry's full trial record (every evaluation, unique-evaluation count = the headline N, PD36); budget accounting published; the matched-budget check's record |
 | P3 | **Shortlist freeze** (≤3 families or one predetermined ensemble, per the frozen decision function) — frozen, hashed, and registered **before** the holdout receipt | the freeze record; the sealed boundary's authorization reservation (C1) |
 | P4 | **The single holdout use**: the frozen shortlist's declared primary test reads the holdout exactly once, through the sealed path, with the one-time receipt | the receipt; the primary-test output; the audit trail (no other read exists — C1's tests) |
 | P5 | **Prospective region + handoff** [G p.31]: paper evaluation of the frozen shortlist on the prospective region; event-ledger replay of finalists; the [G p.31] handoff packet | the prospective-region record; the replay's decomposition and residuals stated |
@@ -49,10 +57,22 @@ Entry conditions (all must hold before the first real proposal):
 - **PD55 — feedback discipline.** The proposer sees only discovery-region summaries and the
   recorded feedback payload (the [G p.28] contract); `validation_feedback_to_proposer: forbidden`
   (the spec's own leaf) is enforced by the region-named access paths (C3).
-- **PD56 — the search budget is the certified realized budget**: per campaign the spec's
-  `hypotheses_max`, `unique_evaluations_max`, `expression_depth_max`, `tunable_parameters_max`;
-  the family count and neighborhood size exactly as certified (PD41/PD52). Recertification is the
-  only path to more [G p.25].
+- **PD56 — the search budget (REVISED at the freeze; D146 ruling (1))**. The search runs the frozen
+  procedures **under the spec's pilot maxima per campaign** (`hypotheses_max`,
+  `unique_evaluations_max`, `expression_depth_max`, `tunable_parameters_max`) — the ceilings the
+  certification's procedures were parameterized by — with the PD52 neighborhood construction
+  identical to the certified one (PD57). The certification's REALIZED usage (9 unique evaluations,
+  4 families, 0 neighborhood per campaign — the deterministic footprint of the 0C scripted
+  proposer, published in the Gate C record) is **recorded evidence**, not a literal per-term cap:
+  the frozen decision function's Holm multiplicity correction is the mechanism that makes the bound
+  robust to family size, and capping the LLM proposer at the scripted proposer's realized 9 would
+  certify nothing about it. **THE BINDING OBLIGATION THAT FOLLOWS**: **before ANY Phase-1 promotion
+  claim** (P3's shortlist freeze onward), the **matched-budget null check at Phase 1's realized
+  operating point** must run — the four null designs re-run at Phase 1's realized per-campaign
+  effort, its per-design bound computed (≈5 minutes; the certification measured 4 m 36 s of phases)
+  — satisfying [G p.32]'s "increase the trial budget only when … matched-budget null controls have
+  all been demonstrated". If that check's bound exceeds 0.05 on any design, repair per [G p.34] C2
+  (recertify smaller) — never certify small and search large [G p.25].
 - **PD57 — the neighborhood study is the certified PD52 grid, identically constructed** in null
   campaigns, calibration, certification and Phase 1 — one construction, never a Phase-1 variant.
 - **PD58 — the holdout is used once, by the primary test, and the seal's cost is stated.** A
@@ -95,15 +115,20 @@ Entry conditions (all must hold before the first real proposal):
 
 ## 5. Sequencing (after Gate C)
 
-1. Merge the certified tip; record the entry-conditions check (Gate A/B/C references).
-2. P1 build (LLM proposer/critic) → fixtures → review.
+1. Merge the certified tip; record the entry-conditions check (Gate A/B/C references — the status
+   block above is that record). **DONE 2026-10-15: Gate C passed (D146), tip `936c80a`.**
+2. P1 build (LLM proposer/critic) → fixtures → review. **The P1 base and the scripted-critic fixes
+   are merged; the dry run exists (`make p1-dry-run`, fixture scale, fake provider).**
 3. P2 first real campaign at the certified budget (the discovery run) → registry record.
-4. P3 shortlist freeze → **P4 the single holdout read** (the discovery decision).
-5. P5 prospective paper evaluation + replay; P6 the Phase-1 record + the independent-review
+4. **The D146 matched-budget null check** at P2's realized operating point → its bound recorded
+   **before** P3.
+5. P3 shortlist freeze → **P4 the single holdout read** (the discovery decision).
+6. P5 prospective paper evaluation + replay; P6 the Phase-1 record + the independent-review
    obligation; then **P7 the UI** (fullstack skills) and optionally paper trading + PNL.
-6. Discovery discipline: a null result is a legitimate outcome and is recorded as such [G p.2];
+7. Discovery discipline: a null result is a legitimate outcome and is recorded as such [G p.2];
    the first *defensible* discovery is the first candidate that survives the frozen gates, the
-   neighborhood study and the single holdout read — nothing less is called a discovery.
+   neighborhood study, the matched-budget check and the single holdout read — nothing less is
+   called a discovery.
 
 ## 6. Out of scope
 
