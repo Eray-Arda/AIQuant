@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec c0b nulls c5-fit calibrate gate-c recon-packet ui console phase1-dry-run
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec c0b nulls c5-fit calibrate gate-c recon-packet ui console phase1-dry-run p2
 
 check: lint format-check typecheck oracles test
 
@@ -358,6 +358,21 @@ gate-c:
 #     --allow-live-call --spec <a FROZEN search spec>
 phase1-dry-run:
 	uv run python -m aiquant.search.proposer.cli --dry-run --provider fake --spec "$(SPEC)"
+
+# P2 (docs/plan_phase1.md P2; specs/p2_design.md): the bounded discovery campaign on the REAL panel.
+# `--mode plan` (the default) prints the frozen leaves, the declared source paths, the M2 table map,
+# the D148 frozen-benchmark block and the open escalations, and reads no data. `--mode dry-run`
+# builds a SYNTHETIC real-shaped panel under a temporary directory and runs one fixture-scale
+# campaign with the in-process fake provider: no data/ read, no registry write, no live call.
+# `--mode campaign` is the ONE real campaign: it needs its declarations (--seed, --expected-block,
+# --world-id, --design) and refuses today at two named boundaries recorded in the design doc's
+# escalations - E-P2-1 (no declared real-world index row exists, so the frozen runner has no legal
+# design/manifest pair) and E-P2-3 (the frozen runner has no declared-baseline parameter, and
+# D148 binds Phase 1 to the frozen PB5 benchmark artefact). A live provider is opt-in and manual:
+#   uv run python -m aiquant.phase1.cli --mode campaign --provider deepseek --allow-live-call \
+#     --seed <int> --expected-block <block> --world-id <id> --design <name>
+p2:
+	uv run python -m aiquant.phase1.cli $(P2_ARGS)
 # WP12 (Gate A3): the equity reconciliation packet. Reads the COMMITTED runner reports
 # (reports/runner/performance.json, reports/runner/account_performance.json), the WP11
 # accounting-factor report for the definition table's LIMITED/E3 diagnostic rows, and the FROZEN

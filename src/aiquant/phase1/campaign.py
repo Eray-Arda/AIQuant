@@ -1,0 +1,949 @@
+"""The P2 campaign entry: the frozen runner, the Phase-1 roles, the registry accounting.
+
+Design: ``specs/p2_design.md`` sections 5, 6, 7 and 11. Authority: ``docs/plan_phase1.md`` P2
+(FROZEN, D147); PD53/PD54 (the roles sit behind the frozen protocols); PD55/[G p.28] (the proposer
+sees discovery-only summaries and the recorded feedback payload); [G p.25] ("Record model
+randomness,
+data-generator parameters and prompts as part of each campaign"); [G p.26]/PD36 (the registry is the
+research memory: attempts, trials, the counts reported separately, the reproducibility receipt);
+[G p.32] ("Measure ... model cost per campaign").
+
+This module **drives** ``aiquant.campaigns.runner.run_campaign`` — it does not re-implement it: the
+frozen decision function, the budget ceiling, the refusal boundaries, the campaign record and the
+propose-stage critic filter are the runner's. What this module adds:
+
+* the two Phase-1 roles built from one :class:`~aiquant.search.proposer.providers.Provider`
+  (:class:`~aiquant.search.proposer.llm.LlmProposer` and
+  :class:`~aiquant.search.proposer.critic.LlmCritic`), with a **cost plan printed before the first
+  call** and before every review call;
+* the discovery-only summary a real panel can honestly supply (panel shape, missingness by reason
+  code, the frozen portfolio and budget leaves — never a score, because no score exists before the
+  campaign);
+* C1's registry wiring: the campaign row, the ledger budget, the attempt/trial rows and the two
+  return arrays per evaluated candidate, the [G p.26] counts, the reproducibility receipt, and the
+  **accounting check** (the runner's own unique-evaluation count must equal the registry's).
+
+No live call is made here unless a caller passes a live provider, and no module of
+``aiquant.campaigns`` changes.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from decimal import ROUND_CEILING, Decimal
+from pathlib import Path
+from typing import Any, Final, Protocol
+
+from aiquant.campaigns.baseline import DeclaredBaseline
+from aiquant.campaigns.budget import InMemoryBudget, RegistryBudget
+from aiquant.campaigns.errors import CampaignError, CampaignRefusal
+from aiquant.campaigns.interfaces import (
+    Critic,
+    CritiqueOutcome,
+    FeedbackPayload,
+    Proposal,
+    ProposerRequest,
+)
+from aiquant.campaigns.pipeline import (
+    BudgetAuthority,
+    CampaignExecution,
+    CandidateOutcome,
+)
+from aiquant.campaigns.record import PASS_RATE_GATES
+from aiquant.campaigns.runner import (
+    CampaignOutcome,
+    CampaignSettings,
+    declared_feedback,
+    run_campaign,
+)
+from aiquant.campaigns.screen import FEASIBILITY_REJECTIONS
+from aiquant.holdout.seal import AccessContext, ProposerContext, build_proposer_context
+from aiquant.nulls.manifest import WorldManifest
+from aiquant.nulls.tables import M2_HEADERS
+from aiquant.phase1.site import P2Error, P2Refusal, P2Site, PanelAccounting
+from aiquant.registry.sqlite_events import Registry
+from aiquant.registry.trials import (
+    AttemptRecord,
+    CampaignReceipt,
+    Counts,
+    ResultArrayStore,
+    canonical_mapping_sha256,
+    record_attempt,
+    record_campaign,
+    record_campaign_receipt,
+    uv_lock_sha256,
+)
+from aiquant.registry.trials import (
+    counts as registry_counts,
+)
+from aiquant.search.eval import frozen_portfolio_specification
+from aiquant.search.eval.result import store_series
+from aiquant.search.eval.world import WorldTables
+from aiquant.search.proposer.critic import CRITIC_SYSTEM_PROMPT, LlmCritic
+from aiquant.search.proposer.llm import (
+    COST_QUANTUM,
+    COST_REASON_NO_PRICE,
+    CURRENCY,
+    PRICE_TABLE,
+    LlmProposer,
+)
+from aiquant.search.proposer.prompt import Prompt, PromptEnvelope, ProposalLimits, build_prompt
+from aiquant.search.proposer.providers import ModelPrice, Provider
+from aiquant.search.spec import SearchSpec
+
+__all__ = [
+    "ACCOUNTING_MISMATCH_REASON",
+    "COST_ASSUMPTION",
+    "PROPOSER_MAX_OUTPUT_TOKENS",
+    "P2CampaignConfig",
+    "P2CampaignResult",
+    "P2SiteLike",
+    "TrialRecording",
+    "campaign_cost_plan",
+    "campaign_receipt",
+    "discovery_summary",
+    "open_registry",
+    "planned_proposer_prompt",
+    "register_campaign",
+    "run_p2_campaign",
+    "upper_bound_usd",
+    "write_campaign_receipt",
+]
+
+#: The proposer's declared response ceiling, passed to the constructor **and** the cost plan (one
+#: declaration: the two cannot drift).
+PROPOSER_MAX_OUTPUT_TOKENS: Final = 4096
+
+#: The assumption every printed bound rests on (a real inequality, never a prediction).
+COST_ASSUMPTION: Final = (
+    "upper bound: every token is at least one byte, so prompt bytes bound the prompt tokens; the "
+    "completion is bounded by the declared max_output_tokens; prices are the declared PRICE_TABLE"
+)
+#: Why the runner's counts and the registry's disagree (PD36: the headline N is the registry's).
+ACCOUNTING_MISMATCH_REASON: Final = (
+    "the runner's unique-evaluation count and the registry's own count disagree: the campaign's "
+    "headline N (PD36) is read from the registry, so the two must be the same number"
+)
+
+
+class P2SiteLike(Protocol):
+    """What the campaign entry needs of a site (``CampaignSite`` and ``P2Site`` both satisfy it)."""
+
+    @property
+    def world_id(self) -> str: ...
+
+    @property
+    def design(self) -> str: ...
+
+    @property
+    def manifest(self) -> WorldManifest: ...
+
+    @property
+    def decisions(self) -> tuple[str, ...]: ...
+
+    @property
+    def return_days(self) -> tuple[str, ...]: ...
+
+    @property
+    def root(self) -> Path: ...
+
+    def world(self) -> WorldTables: ...
+
+
+@dataclass(frozen=True, slots=True)
+class P2CampaignConfig:
+    """The declarations one P2 campaign carries (its identity, seed, block and note)."""
+
+    campaign_id: str
+    seed: int
+    expected_block: str
+    declared_baseline_note: str = ""
+    calendar_version: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class TrialRecording:
+    """What the registry received for one campaign (the [G p.26] counts, published separately)."""
+
+    attempt_rows: int
+    array_pointers: int
+    counts: Counts
+
+    def as_mapping(self) -> Mapping[str, object]:
+        """The recording as the mapping a Phase-1 record publishes."""
+        return {
+            "attempt_rows": self.attempt_rows,
+            "array_pointers": self.array_pointers,
+            "attempts": self.counts.attempts,
+            "unique_evaluated_specifications": self.counts.unique_evaluated_specifications,
+            "statistically_analyzable_trials": self.counts.statistically_analyzable_trials,
+            "campaigns": self.counts.campaigns,
+            "evaluation_runs": self.counts.evaluation_runs,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class P2CampaignResult:
+    """One P2 campaign's outcome and its registry accounting."""
+
+    outcome: CampaignOutcome
+    budget_authorized: int
+    registry: TrialRecording | None
+    model_cost_per_campaign: Decimal | None = None
+    cost_reason: str | None = None
+
+    @property
+    def unique_evaluations_used(self) -> int:
+        """The runner's own unique-evaluation count (the campaign's headline N, PD36)."""
+        return self.outcome.execution.counts.unique_evaluations_used
+
+    def as_mapping(self) -> Mapping[str, object]:
+        """The accounting block the CLI prints and a record carries."""
+        return {
+            "campaign_id": self.outcome.record.get("campaign_id"),
+            "unique_evaluations_used": self.unique_evaluations_used,
+            "budget_authorized": self.budget_authorized,
+            "registry": None if self.registry is None else self.registry.as_mapping(),
+            "model_cost_per_campaign": (
+                None if self.model_cost_per_campaign is None else str(self.model_cost_per_campaign)
+            ),
+            "cost_reason": self.cost_reason,
+        }
+
+
+# ----------------------------------------------------------------------- the discovery summary
+def discovery_summary(
+    *,
+    spec: SearchSpec,
+    accounting: PanelAccounting,
+    world_id: str,
+    limits: ProposalLimits,
+) -> ProposerContext:
+    """The discovery-only summary a real panel gives the proposer ([G p.28], PD55).
+
+    Every value is a **count the site's own build produced** or a **declared** frozen value: the
+    panel's shape, the missingness by reason code, the frozen portfolio specification, the frozen
+    cost block and the budget leaves. A dry run or a first campaign has no score yet, so the block
+    says so rather than inventing one — and no validation or holdout quantity can be represented at
+    all (C1's typed redaction refuses the words themselves).
+
+    The context's field set is **closed** (``missingness``, ``exposure``, ``costs``, ``scorecard``,
+    ``rejection_reasons``), so the panel's own shape travels inside ``missingness`` beside its
+    reason-coded counts — there is no free-form block a caller could stuff a metric into.
+
+    Raises:
+        SealedAccessError: a value names validation/holdout information
+            (``build_proposer_context``).
+    """
+    portfolio = frozen_portfolio_specification()
+    scenarios = [str(item) for item in spec.value("costs.all_scenarios_reported")]
+    return build_proposer_context(
+        {
+            "missingness": {
+                "declared_source": (
+                    "the locked discovery region's PB2 gate ledger and its PB5/PB1 archives, read "
+                    "through the site's own build accounting (reason codes of the [G p.7] list)"
+                ),
+                "panel_world_id": world_id,
+                "panel_span_first": accounting.span_first,
+                "panel_span_last": accounting.span_last,
+                "panel_decisions": accounting.decisions,
+                "panel_decision_first": accounting.decision_first,
+                "panel_decision_last": accounting.decision_last,
+                "panel_instruments_ranked": accounting.instruments_ranked,
+                "panel_instruments_eligible": accounting.instruments_eligible,
+                "ledger_rows_in_region": accounting.ledger_rows_in_region,
+                "ledger_rows_published": accounting.ledger_rows_published,
+                "ledger_rows_dropped": accounting.ledger_rows_dropped,
+                "ledger_dropped_by_reason": dict(accounting.ledger_dropped_by_reason),
+                "bars_usable_days": accounting.bars_usable_days,
+                "bars_stale_no_trade_days": accounting.bars_stale_no_trade_days,
+                "bars_incomplete_outage_days": accounting.bars_incomplete_outage_days,
+                "settlements": accounting.settlements,
+                "settlements_without_mark": accounting.holes_without_mark,
+            },
+            "exposure": {
+                "declared_source": "the C3 frozen portfolio specification (a declared value)",
+                "portfolio": portfolio.portfolio,
+                "leg_rule": portfolio.leg_rule,
+                "gross_limit": str(portfolio.gross_limit),
+            },
+            "costs": {
+                "declared_source": "specs/search_spec.yaml costs.*",
+                "decision_scenario": str(spec.value("costs.decision_scenario")),
+                "scenarios_reported": scenarios,
+            },
+            "scorecard": {
+                "declared_source": (
+                    "the C6 record's gate list and the frozen budget/stopping leaves [G p.25, 28]"
+                ),
+                "pass_rate_gates": list(PASS_RATE_GATES),
+                "feasibility_rejection_vocabulary": list(FEASIBILITY_REJECTIONS),
+                "hypotheses_max": limits.max_hypotheses,
+                "variants_per_hypothesis_max": limits.max_variants_per_hypothesis,
+                "unique_evaluations_max": limits.unique_evaluations_max,
+                "stopping_rules": [str(rule) for rule in spec.value("proposer.stopping_rules")],
+            },
+            "rejection_reasons": (),
+        }
+    )
+
+
+# --------------------------------------------------------------------------------- the cost plan
+def upper_bound_usd(
+    *, prompt_bytes: int, completion_tokens: int, price: ModelPrice, calls: int = 1
+) -> Decimal:
+    """An upper bound (USD) for one call shape, rounded **up** to :data:`COST_QUANTUM`.
+
+    ``prompt_bytes`` bounds the prompt tokens (every token is at least one byte), the completion
+    is bounded by the declared ``max_output_tokens`` and the prices are the declared
+    ``PRICE_TABLE`` entries: the arithmetic is exact ``Decimal`` and the result is never
+    presented as a prediction ([G p.32]: the measured cost is read from the provider's reported
+    usage after the call).
+    """
+    prompt_cost = Decimal(prompt_bytes) * Decimal(price.prompt_usd_per_million)
+    completion_cost = Decimal(completion_tokens) * Decimal(price.completion_usd_per_million)
+    total = (prompt_cost + completion_cost) / Decimal(1_000_000) * calls
+    return total.quantize(COST_QUANTUM, rounding=ROUND_CEILING)
+
+
+@dataclass(frozen=True, slots=True)
+class CostPlanLine:
+    """One role's call plan: its call count, its prompt size and the priced upper bound."""
+
+    role: str
+    calls: int
+    prompt_bytes: int | None
+    completion_tokens: int
+    upper_bound_usd: Decimal | None
+    reason: str | None = None
+
+    def text(self) -> str:
+        """The line an operator reads (a missing bound carries its reason, never a zero)."""
+        if self.upper_bound_usd is None:
+            return f"  {self.role}: calls={self.calls} upper_bound=null reason={self.reason}"
+        return (
+            f"  {self.role}: calls={self.calls} prompt_bytes={self.prompt_bytes} "
+            f"completion_tokens<={self.completion_tokens} "
+            f"upper_bound={self.upper_bound_usd} {CURRENCY}"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class CostPlan:
+    """The pre-call cost plan of one campaign (printed before the first call)."""
+
+    model_id: str
+    lines: tuple[CostPlanLine, ...]
+    upper_bound_usd: Decimal | None
+    reason: str | None
+    assumption: str = COST_ASSUMPTION
+
+    def text(self) -> str:
+        """The plan as the printed block (the model, the lines and the declared assumption)."""
+        lines = [
+            f"cost plan (model={self.model_id}, declared prices; an upper bound, "
+            "not a prediction):",
+            *[line.text() for line in self.lines],
+        ]
+        if self.upper_bound_usd is None:
+            lines.append(f"  total upper bound: null reason={self.reason}")
+        else:
+            lines.append(f"  total upper bound so far: {self.upper_bound_usd} {CURRENCY}")
+        lines.append(f"  assumption: {self.assumption}")
+        return "\n".join(lines)
+
+
+def planned_proposer_prompt(
+    *, limits: ProposalLimits, request: ProposerRequest, summary: ProposerContext
+) -> Prompt:
+    """The exact prompt the proposer will send (built before the call, so the plan is exact).
+
+    The proposer builds its envelope from the request's own ceilings, which this call mirrors; the
+    campaign entry asserts that the hash the proposer records equals this prompt's
+    (``canonical_prompt_hash``), so a drift between the two is a test failure rather than a silent
+    cost misstatement.
+    """
+    envelope = PromptEnvelope.for_request(
+        request,
+        limits=replace(
+            limits,
+            max_hypotheses=request.max_hypotheses,
+            max_variants_per_hypothesis=request.max_variants_per_hypothesis,
+        ),
+        summary=summary,
+    )
+    return build_prompt(envelope)
+
+
+def campaign_cost_plan(
+    *,
+    provider: Provider,
+    proposer_prompt: Prompt,
+    proposer_completion_tokens: int,
+    critic_calls: int,
+    critic_prompt_bytes: int | None = None,
+    critic_completion_tokens: int = 0,
+) -> CostPlan:
+    """The priced plan of one campaign's calls, before any of them is made.
+
+    The proposer line is exact (its prompt exists). The critic line carries the **count** of reviews
+    a campaign can make (at most the declared hypothesis ceiling) and, once the proposals exist,
+    their exact prompt bytes; before the proposer answers, that part of the bound is not computable
+    and the line says so (``critic_prompt_bytes=None``) — a missing term is never a zero.
+    """
+    price = PRICE_TABLE.get(provider.identity.model_id)
+    if price is None:
+        return CostPlan(
+            model_id=provider.identity.model_id,
+            lines=(
+                CostPlanLine(
+                    role="proposer",
+                    calls=1,
+                    prompt_bytes=len(proposer_prompt.system) + len(proposer_prompt.user),
+                    completion_tokens=proposer_completion_tokens,
+                    upper_bound_usd=None,
+                    reason=COST_REASON_NO_PRICE,
+                ),
+                CostPlanLine(
+                    role="critic",
+                    calls=critic_calls,
+                    prompt_bytes=critic_prompt_bytes,
+                    completion_tokens=critic_completion_tokens,
+                    upper_bound_usd=None,
+                    reason=COST_REASON_NO_PRICE,
+                ),
+            ),
+            upper_bound_usd=None,
+            reason=COST_REASON_NO_PRICE,
+        )
+    proposer_bytes = len(proposer_prompt.system) + len(proposer_prompt.user)
+    proposer_bound = upper_bound_usd(
+        prompt_bytes=proposer_bytes,
+        completion_tokens=proposer_completion_tokens,
+        price=price,
+    )
+    critic_bound: Decimal | None = None
+    reason: str | None = "critic_prompt_unknown_until_the_proposals_exist"
+    if critic_prompt_bytes is not None:
+        critic_bound = upper_bound_usd(
+            prompt_bytes=len(CRITIC_SYSTEM_PROMPT) + critic_prompt_bytes,
+            completion_tokens=critic_completion_tokens,
+            price=price,
+            calls=critic_calls,
+        )
+        reason = None
+    return CostPlan(
+        model_id=provider.identity.model_id,
+        lines=(
+            CostPlanLine(
+                role="proposer",
+                calls=1,
+                prompt_bytes=proposer_bytes,
+                completion_tokens=proposer_completion_tokens,
+                upper_bound_usd=proposer_bound,
+            ),
+            CostPlanLine(
+                role="critic",
+                calls=critic_calls,
+                prompt_bytes=critic_prompt_bytes,
+                completion_tokens=critic_completion_tokens,
+                upper_bound_usd=critic_bound,
+                reason=reason,
+            ),
+        ),
+        upper_bound_usd=None if critic_bound is None else proposer_bound + critic_bound,
+        reason=reason,
+    )
+
+
+# ------------------------------------------------------------------------------- the entry
+def run_p2_campaign(
+    *,
+    settings: CampaignSettings,
+    site: P2SiteLike,
+    config: P2CampaignConfig,
+    provider: Provider,
+    summary: ProposerContext,
+    registry: Registry | None = None,
+    arrays_root: Path | None = None,
+    seed_manifest: Any | None = None,
+    cost_log: Callable[[str], None] | None = None,
+    declared_baseline: DeclaredBaseline | None = None,
+) -> P2CampaignResult:
+    """Run the one bounded campaign through the frozen runner, with the Phase-1 roles.
+
+    Args:
+        settings: the frozen settings (spec, code commit, limits, portfolio).
+        site: the campaign's world (a real :class:`~aiquant.phase1.site.P2Site`, or a C5
+            ``CampaignSite`` for a fixture-scale run).
+        config: the campaign's identity, seed, declared seed block and baseline note.
+        provider: the model provider; ``FakeProvider`` for every offline run, a live vendor only
+            behind the CLI's explicit flag (the P1 discipline).
+        summary: the discovery-only summary the proposer receives ([G p.28], PD55).
+        registry: the open C1 registry: the campaign row must already exist (``register_campaign``),
+            the budget is C1's ledger and the attempts/arrays are written here. ``None`` runs the
+            campaign unrecorded with a pure counter (fixture-scale runs and tests).
+        arrays_root: where the per-attempt return arrays are written (required with ``registry``).
+        seed_manifest: the frozen 0C manifest, when the seed is claimed to belong to its block.
+        cost_log: a sink for the printed cost plan (the CLI passes its stdout; ``None`` is silent).
+        declared_baseline: the D148 declared venue baseline (the frozen PB5 artefact, built by
+            :func:`aiquant.phase1.benchmark.declared_venue_baseline`). The frozen runner has no
+            parameter for it (``run_campaign`` computes the in-world series), so passing one is a
+            typed refusal rather than a silent re-derivation (E-P2-3); ``None`` is the fixture-scale
+            path, where C6-R8's in-world series is the ratified construction.
+
+    Raises:
+        CampaignError: any runner refusal, or ``CAMPAIGN_COUNT_MISMATCH`` when the registry's counts
+            disagree with the runner's (PD36: the headline N is read from the registry).
+    """
+    settings.require_frozen()
+    if declared_baseline is not None:
+        raise P2Error(
+            P2Refusal.RUNNER_DECLARED_BASELINE_UNSUPPORTED,
+            "the D148 declared venue baseline cannot reach the frozen runner: "
+            "aiquant.campaigns.runner.run_campaign calls "
+            "baseline.venue_series(..., declared=None) and has no parameter for the "
+            "frozen artefact, so a real campaign would silently use the in-world "
+            "series (a re-derivation, forbidden by D148); unblocking: the runner "
+            "(its owner) exposes the declared-baseline input, or the plan is "
+            "declared a fixture-scale run (specs/p2_design.md section 13 E-P2-3)",
+        )
+    limits = ProposalLimits.from_spec(settings.spec)
+    request = ProposerRequest(
+        campaign_id=config.campaign_id,
+        world_id=site.world_id,
+        seed=config.seed,
+        max_hypotheses=settings.max_hypotheses,
+        max_variants_per_hypothesis=settings.max_variants_per_hypothesis,
+        feedback=_feedback(settings.spec),
+    )
+    prompt = planned_proposer_prompt(limits=limits, request=request, summary=summary)
+    proposer = LlmProposer(
+        provider,
+        limits,
+        seed=config.seed,
+        summary=summary,
+        max_output_tokens=PROPOSER_MAX_OUTPUT_TOKENS,
+    )
+    critic = LlmCritic(provider, checks=limits.critic_checks, seed=config.seed)
+    if cost_log is not None:
+        cost_log(
+            campaign_cost_plan(
+                provider=provider,
+                proposer_prompt=prompt,
+                proposer_completion_tokens=PROPOSER_MAX_OUTPUT_TOKENS,
+                critic_calls=settings.max_hypotheses,
+                critic_completion_tokens=critic.max_output_tokens,
+            ).text()
+        )
+    registry_budget: RegistryBudget | None = (
+        None
+        if registry is None
+        else RegistryBudget.open(registry, config.campaign_id, settings.spec)
+    )
+    budget: BudgetAuthority = (
+        InMemoryBudget(ceiling=settings.unique_evaluations_max)
+        if registry_budget is None
+        else registry_budget
+    )
+    logged: Critic = (
+        critic if cost_log is None else _LoggedCritic(critic, log=cost_log, provider=provider)
+    )
+    world = site.world()
+    outcome = run_campaign(
+        settings=settings,
+        campaign_id=config.campaign_id,
+        seed=config.seed,
+        expected_block=config.expected_block,
+        design=site.design,
+        world=world,
+        manifest=site.manifest,
+        world_root=site.root,
+        decisions=site.decisions,
+        return_days=site.return_days,
+        proposer=proposer,
+        budget=budget,
+        seed_manifest=seed_manifest,
+        declared_baseline_note=config.declared_baseline_note,
+        critic=logged,
+        critic_evidence=_CriticEvidence(critic, config.campaign_id),
+    )
+    recording: TrialRecording | None = None
+    if registry is not None and registry_budget is not None:
+        if arrays_root is None:
+            raise CampaignError(
+                "a recorded campaign writes its evaluated candidates' return arrays, so "
+                "arrays_root is required with a registry (C6-R11: the caller records the attempts)",
+                CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+            )
+        recording = record_campaign_trials(
+            registry=registry,
+            execution=outcome.execution,
+            context=world.context,
+            settings=settings,
+            arrays_root=arrays_root,
+            calendar_version=config.calendar_version,
+        )
+        if (
+            recording.counts.unique_evaluated_specifications
+            != outcome.execution.counts.unique_evaluations_used
+        ):
+            raise CampaignError(
+                f"{ACCOUNTING_MISMATCH_REASON}: the registry counts "
+                f"{recording.counts.unique_evaluated_specifications} evaluated specifications and "
+                f"the runner {outcome.execution.counts.unique_evaluations_used}",
+                CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+            )
+    cost, cost_reason = _combined_cost(proposer, critic)
+    return P2CampaignResult(
+        outcome=outcome,
+        budget_authorized=0 if registry_budget is None else int(registry_budget.authorized),
+        registry=recording,
+        model_cost_per_campaign=cost,
+        cost_reason=cost_reason,
+    )
+
+
+def _combined_cost(proposer: LlmProposer, critic: LlmCritic) -> tuple[Decimal | None, str | None]:
+    """Both roles' measured model cost, or ``None`` with the reason one of them is unknown.
+
+    The total is the [G p.32] ``model_cost_per_campaign``: a **measured** value (the providers'
+    reported usage priced by the declared table), never the pre-call bound. A partial total is never
+    published as a total, so one unknown role makes the whole value null with the reason that role
+    recorded.
+    """
+    recording = proposer.last_recording
+    proposer_cost = None if recording is None else recording.cost_estimate
+    proposer_reason = None if recording is None else recording.cost_reason
+    critic_cost = critic.ledger.cost_estimate
+    critic_reason = critic.ledger.cost_reason
+    if proposer_cost is None or critic_cost is None:
+        return None, proposer_reason or critic_reason
+    return proposer_cost + critic_cost, None
+
+
+def _feedback(spec: SearchSpec) -> FeedbackPayload:
+    """The runner's own recorded feedback payload (never a second, drifting declaration)."""
+    recorded = declared_feedback(spec)
+    raw_content = recorded["content"]
+    content = tuple(str(item) for item in raw_content) if isinstance(raw_content, Sequence) else ()
+    return FeedbackPayload(
+        frequency=str(recorded["frequency"]),
+        content=content,
+        validation_feedback_to_proposer=str(recorded["validation_feedback_to_proposer"]),
+    )
+
+
+class _LoggedCritic:
+    """The critic with a per-call cost bound printed **before** the call.
+
+    Every review is a billed call ([G p.32]'s ``model_cost_per_campaign``), so the bound is
+    printed per review: once the proposals exist, the critic prompt is a pure function of the
+    proposal and the declared selection history (``LlmCritic.build_prompt``), so the bound is
+    exact rather than assumed.
+    """
+
+    def __init__(self, inner: Critic, *, log: Callable[[str], None], provider: Provider) -> None:
+        self._inner = inner
+        self._log = log
+        self._provider = provider
+
+    @property
+    def version(self) -> str:
+        """The wrapped critic's version (the record names the critic that reviewed)."""
+        return self._inner.version
+
+    def review(self, proposal: Proposal) -> CritiqueOutcome:
+        """Print this review's bound, then delegate."""
+        builder = getattr(self._inner, "build_prompt", None)
+        prompt_bytes = len(str(builder(proposal))) if callable(builder) else None
+        completion = int(getattr(self._inner, "max_output_tokens", 0))
+        self._log(
+            campaign_cost_plan(
+                provider=self._provider,
+                proposer_prompt=Prompt(system="", user=""),
+                proposer_completion_tokens=0,
+                critic_calls=1,
+                critic_prompt_bytes=prompt_bytes,
+                critic_completion_tokens=completion,
+            )
+            .lines[1]
+            .text()
+        )
+        return self._inner.review(proposal)
+
+    def accept(self, proposal: Proposal) -> _LoggedCritic:
+        """The advanced copy (the selection history accumulates in the delegate, as it must)."""
+        return _LoggedCritic(self._inner.accept(proposal), log=self._log, provider=self._provider)
+
+
+@dataclass(frozen=True, slots=True)
+class _CriticEvidence:
+    """The critic's evidence for one campaign, read from the shared ledger when the record is built.
+
+    The runner reads ``critic_evidence.campaign_id``/``version``/``verdict_count`` **after** the
+    campaign ran (``_recorded_critic`` is called once the pipeline returned), so the evidence is
+    derived from the verdicts the critic actually recorded rather than assembled before them: a
+    campaign whose critic recorded nothing says so (``verdict_count`` 0) and the runner refuses
+    (``CAMPAIGN_COUNT_MISMATCH``: evidence of nothing is not evidence).
+    """
+
+    critic: LlmCritic
+    campaign_id: str
+
+    @property
+    def version(self) -> str:
+        """The critic version that produced the verdicts."""
+        return self.critic.version
+
+    @property
+    def verdict_count(self) -> int:
+        """How many verdicts this campaign's critique carries (0 when the critic recorded none)."""
+        try:
+            return self.critic.campaign_evidence(self.campaign_id).verdict_count
+        except Exception:  # the critic's own typed refusal: no verdict carries this campaign id
+            return 0
+
+
+# --------------------------------------------------------------------------- the registry side
+def open_registry(path: Path) -> Registry:
+    """Open (or create) the registry at ``path`` (the caller closes it)."""
+    return Registry(path)
+
+
+def register_campaign(registry: Registry, *, campaign_id: str, code_commit: str) -> int:
+    """Record the campaign row before any of its attempts ([G p.26]: "a campaign_id above the
+    search")."""
+    return record_campaign(registry, campaign_id=campaign_id, code_commit=code_commit)
+
+
+def record_campaign_trials(
+    *,
+    registry: Registry,
+    execution: CampaignExecution,
+    context: AccessContext,
+    settings: CampaignSettings,
+    arrays_root: Path,
+    calendar_version: str,
+) -> TrialRecording:
+    """Write one attempt row per candidate and the evaluated candidates' return arrays.
+
+    The [G p.26] state vocabulary predates the C6 pipeline's stages, so the mapping is declared
+    (``specs/p2_design.md`` section 5): a compilation failure is ``invalid`` without a hash; a
+    duplicate is ``duplicate`` reusing its cached evaluation; a candidate the feasibility screen
+    refuses **before any evaluation** is ``invalid`` with its hash (the specification is not
+    executable by this pipeline, and no ``running`` transition is claimed for it); an evaluation
+    that raised is ``failed``; a completed evaluation that was screened is ``screened``, and
+    one the frozen decision function held or refused is ``rejected`` (``completed -> rejected``)
+    or ``frozen_for_validation``.
+
+    Returns:
+        The recording: how many attempt rows and array pointers were written, and the [G p.26]
+        counts recomputed from the registry alone.
+    """
+    store = ResultArrayStore(registry, arrays_root)
+    rows = pointers = 0
+    for candidate in execution.candidates:
+        record = _attempt_record(candidate, campaign_id=execution.campaign_id)
+        rows += 1
+        record_attempt(
+            registry,
+            record,
+            state_sequence=_state_sequence(candidate),
+            code_commit=settings.code_commit,
+        )
+        if candidate.evaluation is not None and record.return_vector and record.trial_id:
+            store_series(
+                store,
+                candidate.evaluation.result,
+                context=context,
+                attempt_id=candidate.attempt_id,
+                trial_id=record.trial_id,
+                campaign_id=execution.campaign_id,
+                calendar_version=calendar_version,
+                code_commit=settings.code_commit,
+            )
+            pointers += 2
+    return TrialRecording(
+        attempt_rows=rows,
+        array_pointers=pointers,
+        counts=registry_counts(registry, execution.campaign_id),
+    )
+
+
+def registry_digest(canonical_hash: str | None) -> str | None:
+    """One canonical hash in C1's stored form: the **bare** 64-hex digest (C2 writes a prefix).
+
+    ``aiquant.search.dsl`` writes a canonical hash as ``sha256:<64 hex>`` while the registry's
+    ``canonical_hash`` column is exactly 64 characters (C1's frozen schema). The conversion is
+    one-way and typed: an unprefixed digest stays as it is, and anything that is not a 64-hex digest
+    after the prefix is stripped is refused rather than stored.
+
+    Raises:
+        CampaignError: the hash is neither ``sha256:<64 hex>`` nor ``<64 hex>``.
+    """
+    if canonical_hash is None:
+        return None
+    bare = canonical_hash.removeprefix("sha256:")
+    if len(bare) != 64 or any(character not in "0123456789abcdef" for character in bare):
+        raise CampaignError(
+            f"the canonical hash {canonical_hash!r} is not a 'sha256:<64 hex>' or '<64 hex>' "
+            "digest; the registry stores the bare form (C1's frozen schema)",
+            CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+        )
+    return bare
+
+
+def _trial_id_of(digest: str) -> str:
+    """The deterministic trial id of one evaluated specification ([G p.26]'s identity link)."""
+    return f"TR-{digest[:16]}"
+
+
+def _attempt_record(candidate: CandidateOutcome, *, campaign_id: str) -> AttemptRecord:
+    """One candidate's attempt row (the mapping of ``specs/p2_design.md`` section 5)."""
+    evaluation = candidate.evaluation
+    if not candidate.compiled:
+        return AttemptRecord(
+            attempt_id=candidate.attempt_id,
+            hypothesis_id=f"HYP-{candidate.family}",
+            campaign_id=campaign_id,
+            outcome="invalid",
+            canonical_hash=None,
+            canonical_hash_reason_code="compilation_failed",
+            trial_id=None,
+            return_vector=False,
+        )
+    digest = registry_digest(candidate.canonical_hash)
+    if digest is None:  # pragma: no cover - a compiled candidate always carries its digest
+        raise CampaignError(
+            f"{candidate.attempt_id}: a compiled candidate carries no canonical hash",
+            CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+        )
+    trial_id = _trial_id_of(digest)
+    if candidate.duplicate_of is not None:
+        return AttemptRecord(
+            attempt_id=candidate.attempt_id,
+            hypothesis_id=f"HYP-{candidate.family}",
+            campaign_id=campaign_id,
+            outcome="duplicate",
+            canonical_hash=digest,
+            trial_id=trial_id,
+            return_vector=False,
+            evaluation_reused=True,
+            reuses_evaluation_of=_trial_id_of(registry_digest(candidate.duplicate_of) or ""),
+        )
+    if evaluation is None:
+        # the feasibility screen refused the program before any evaluation: no run is claimed
+        return AttemptRecord(
+            attempt_id=candidate.attempt_id,
+            hypothesis_id=f"HYP-{candidate.family}",
+            campaign_id=campaign_id,
+            outcome="invalid",
+            canonical_hash=digest,
+            trial_id=trial_id,
+            return_vector=False,
+        )
+    if candidate.refused_code is not None:
+        return AttemptRecord(
+            attempt_id=candidate.attempt_id,
+            hypothesis_id=f"HYP-{candidate.family}",
+            campaign_id=campaign_id,
+            outcome="failed",
+            canonical_hash=digest,
+            trial_id=trial_id,
+            return_vector=False,
+        )
+    return AttemptRecord(
+        attempt_id=candidate.attempt_id,
+        hypothesis_id=f"HYP-{candidate.family}",
+        campaign_id=campaign_id,
+        outcome="frozen_for_validation"
+        if candidate.frozen_for_validation
+        else ("screened" if _screened(candidate) else "rejected"),
+        canonical_hash=digest,
+        trial_id=trial_id,
+        return_vector=True,
+    )
+
+
+def _screened(candidate: CandidateOutcome) -> bool:
+    """Whether a completed evaluation passed every screen (PD52's feasibility and cost stages)."""
+    if candidate.feasibility is not None and not candidate.feasibility.passed:
+        return False
+    return not (candidate.cost is not None and not candidate.cost.passed)
+
+
+def _state_sequence(candidate: CandidateOutcome) -> tuple[str, ...]:
+    """The lifecycle the attempt row claims (only transitions the pipeline actually passed)."""
+    if not candidate.compiled:
+        return ("proposed", "invalid")
+    if candidate.duplicate_of is not None:
+        return ("proposed", "duplicate")
+    if candidate.evaluation is None:
+        return ("proposed", "invalid")
+    if candidate.refused_code is not None:
+        return ("proposed", "queued", "running", "failed")
+    if candidate.frozen_for_validation:
+        return ("proposed", "queued", "running", "completed", "screened", "frozen_for_validation")
+    return (
+        ("proposed", "queued", "running", "completed", "screened")
+        if _screened(candidate)
+        else ("proposed", "queued", "running", "completed", "rejected")
+    )
+
+
+def campaign_receipt(
+    *,
+    campaign_id: str,
+    site: P2Site,
+    spec: SearchSpec,
+    spec_path: str,
+    code_commit: str,
+    uv_lock_path: Path,
+    calendar_version: str,
+) -> CampaignReceipt:
+    """One campaign's [G p.26] reproducibility receipt, resolved from the site's own accounting.
+
+    The receipt's ``snapshot_ids`` name the **digest-pinned source files** (the PB2 log and the
+    three manifests) rather than the ~25,000 individual archive snapshots they list and pin: the
+    manifest's digest identifies every archive id and byte hash below it, so the receipt stays a
+    dependency record instead of a data dump. ``release_ids`` carry the five tables' own digests,
+    so the world the campaign read is pinned cell-for-cell by its hashes.
+    """
+    accounting = site.panel.accounting
+    return CampaignReceipt(
+        campaign_id=campaign_id,
+        snapshot_ids=(
+            *(f"{digest}:{name}" for name, digest in accounting.source_digests),
+            f"{accounting.spec_sha256}:{Path(spec_path).name}",
+        ),
+        release_ids=tuple(f"{name}:{digest}" for name, digest in accounting.table_sha256),
+        uv_lock_sha256=uv_lock_sha256(uv_lock_path),
+        calendar_version=calendar_version,
+        schema_mappings_sha256=canonical_mapping_sha256(
+            {name: list(header) for name, header in M2_HEADERS.items()}
+        ),
+        spec_sha256=spec.sha256,
+        code_commit=code_commit,
+        decision_table={
+            "region": "discovery",
+            "world_id": site.world_id,
+            "span": [accounting.span_first, accounting.span_last],
+            "decision_first": accounting.decision_first,
+            "decision_last": accounting.decision_last,
+            "decisions": accounting.decisions,
+            "instruments_ranked": accounting.instruments_ranked,
+            "instruments_eligible": accounting.instruments_eligible,
+            "world_hash": accounting.world_hash,
+            "table_rows": dict(accounting.table_rows),
+        },
+    )
+
+
+def write_campaign_receipt(
+    registry: Registry, receipt: CampaignReceipt, *, code_commit: str
+) -> str:
+    """Record the receipt and return its manifest digest ([G p.26]: one receipt per campaign)."""
+    return record_campaign_receipt(registry, receipt, code_commit=code_commit)

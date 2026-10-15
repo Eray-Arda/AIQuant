@@ -1,0 +1,583 @@
+"""``make p2``: the P2 campaign entry (plan, fixture-scale dry run, the one real campaign).
+
+Design: ``specs/p2_design.md`` section 6. Authority: ``docs/plan_phase1.md`` P2 (FROZEN, D147);
+[G p.32] ("the moment real discovery performance is first viewed" is the controller's, and the
+search skeleton must be exercised before that); the P1 provider discipline
+(``aiquant.search.proposer.cli``: a live vendor is opt-in and refused by default).
+
+Three modes, one command:
+
+* ``--mode plan`` (the default) prints what a campaign would consume — the frozen spec's leaves,
+  the declared source paths, the M2 table map and the open escalations — and **reads no data**;
+* ``--mode dry-run`` builds a **synthetic real-shaped** panel from generated inputs under a
+  temporary directory and then runs one bounded, fixture-scale campaign with the in-process fake
+  provider: no ``data/`` read, no registry write, no live call. It is the end-to-end proof that the
+  site, the roles, the runner and the screens fit together;
+* ``--mode campaign`` runs the **one** bounded real campaign: the real panel's tables from the
+  frozen releases, the declared seed and campaign identity, C1's registry budget, the attempt/trial
+  rows, the two return arrays per evaluated candidate and the reproducibility receipt.
+
+The provider gate is P1's own: ``--provider openai|deepseek`` needs ``--allow-live-call`` *and* the
+key in the environment, and the cost plan (an upper bound priced from the declared ``PRICE_TABLE``)
+is printed before the first call and before every review.
+
+Exit codes: 0 ok, 1 failed, 2 input missing, 3 refused (the campaign CLI's convention).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+import tempfile
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, Final
+
+from aiquant.campaigns.errors import CampaignError
+from aiquant.campaigns.phases import drawn_site
+from aiquant.campaigns.runner import CampaignSettings, require_fitted_generator
+from aiquant.holdout.seal import AccessContext, SealedAccessError
+from aiquant.nulls.tables import M2_HEADERS
+from aiquant.phase1.benchmark import (
+    alignment_of,
+    declared_venue_baseline,
+    read_frozen_benchmark,
+)
+from aiquant.phase1.campaign import (
+    P2CampaignConfig,
+    campaign_receipt,
+    discovery_summary,
+    open_registry,
+    register_campaign,
+    run_p2_campaign,
+    write_campaign_receipt,
+)
+from aiquant.phase1.site import (
+    M2_TABLE_FILES,
+    P2Error,
+    P2Site,
+    PanelSources,
+    build_panel_tables,
+    discovery_context,
+    real_site,
+    region_calendar,
+    span_from_spec,
+    synthetic_sources,
+)
+from aiquant.runs.errors import RunnerError
+from aiquant.search.dsl import load_limits
+from aiquant.search.eval.world import WorldTables, load_world_tables
+from aiquant.search.proposer.cli import build_provider
+from aiquant.search.proposer.errors import ProposerError
+from aiquant.search.proposer.prompt import ProposalLimits
+from aiquant.search.spec import (
+    SearchSpec,
+    SearchSpecError,
+    canonical_json,
+    load_search_spec,
+)
+from aiquant.search.stats.spec import load_c4_parameters
+
+__all__ = [
+    "DEFAULT_CAMPAIGN_ID",
+    "DEFAULT_REGISTRY",
+    "DRY_RUN_CAMPAIGN_ID",
+    "DRY_RUN_DESIGN",
+    "DRY_RUN_SEED",
+    "EXIT_FAILED",
+    "EXIT_INPUT_MISSING",
+    "EXIT_OK",
+    "EXIT_REFUSED",
+    "REPO",
+    "build_parser",
+    "main",
+    "run_campaign_mode",
+    "run_dry_run",
+    "run_plan",
+]
+
+EXIT_OK: Final = 0
+EXIT_FAILED: Final = 1
+EXIT_INPUT_MISSING: Final = 2
+EXIT_REFUSED: Final = 3
+
+#: The repository root, resolved from this file (every default path is the repository's own).
+REPO: Final = Path(__file__).resolve().parents[3]
+DEFAULT_SPEC: Final = REPO / "specs" / "search_spec.yaml"
+DEFAULT_CRYPTO_SPEC: Final = REPO / "specs" / "crypto_spec.yaml"
+DEFAULT_MEMBERSHIP_LOG: Final = REPO / "data" / "reports" / "pb2" / "membership_log.jsonl.gz"
+DEFAULT_KLINES_MANIFEST: Final = (
+    REPO / "data" / "reports" / "pb5" / "inputs" / "klines_manifest.json"
+)
+DEFAULT_FUNDING_MANIFEST: Final = (
+    REPO / "data" / "reports" / "pb1" / "funding" / "archive_manifest.json"
+)
+DEFAULT_MARK_MANIFEST: Final = REPO / "data" / "reports" / "pb1" / "mark" / "archive_manifest.json"
+DEFAULT_RAW_ROOT: Final = REPO / "data" / "raw"
+DEFAULT_OUT_DIR: Final = REPO / "data" / "reports" / "phase1"
+DEFAULT_REGISTRY: Final = REPO / "data" / "registry.sqlite"
+DEFAULT_UV_LOCK: Final = REPO / "uv.lock"
+#: The D148 frozen benchmark artefact and its freeze manifest (the declared venue baseline).
+DEFAULT_BENCHMARK_REPORT: Final = REPO / "reports" / "pb5" / "baselines.json"
+DEFAULT_BENCHMARK_FREEZE: Final = REPO / "reports" / "pb5" / "baseline_freeze.json"
+
+#: The one bounded campaign's identity (declared; a new identity is a new campaign, [G p.28]).
+DEFAULT_CAMPAIGN_ID: Final = "P2-DISCOVERY-0001"
+#: The dry run's declared seed (recorded; the fake provider is deterministic in it).
+DRY_RUN_SEED: Final = 20261016
+#: The dry run's declared world (a principal null design's fixture-scale realization).
+DRY_RUN_DESIGN: Final = "zero_edge"
+#: The fixture-scale world's own campaign identity (never the real campaign's).
+DRY_RUN_CAMPAIGN_ID: Final = "P2-DRY-RUN-0001"
+
+_MODES: Final[tuple[str, ...]] = ("plan", "dry-run", "campaign")
+_PROVIDERS: Final[tuple[str, ...]] = ("fake", "openai", "deepseek")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """The P2 parser (flat flags, the campaign CLI's shape: no subcommands)."""
+    parser = argparse.ArgumentParser(
+        prog="python -m aiquant.phase1.cli",
+        description=(
+            "The P2 bounded discovery campaign: plan (no data read), dry-run (a synthetic "
+            "real-shaped panel, fake provider, no registry) or campaign (the one real run, which "
+            "refuses while the real world has no declared index row: specs/p2_design.md E-P2-1)."
+        ),
+    )
+    parser.add_argument("--mode", default="plan", choices=_MODES)
+    parser.add_argument("--spec", default=str(DEFAULT_SPEC), help="the search spec path")
+    parser.add_argument("--crypto-spec", default=str(DEFAULT_CRYPTO_SPEC))
+    parser.add_argument("--campaign-id", default=DEFAULT_CAMPAIGN_ID)
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help=(
+            "the campaign's declared seed (required for --mode campaign: a seed is a declaration, "
+            "never invented; the frozen 0C manifest carries no Phase-1 block - E-P2-2)"
+        ),
+    )
+    parser.add_argument(
+        "--expected-block",
+        default=None,
+        help=(
+            "the seed block the runner must verify the seed against; required for --mode campaign "
+            "(the frozen runner admits calibration/certification only, and a Phase-1 seed is "
+            "neither - E-P2-2)"
+        ),
+    )
+    parser.add_argument("--world-id", default=None, help="the world id (required for campaign)")
+    parser.add_argument(
+        "--design", default=None, help="the declared design (required for campaign)"
+    )
+    parser.add_argument("--provider", default="fake", choices=_PROVIDERS)
+    parser.add_argument(
+        "--allow-live-call",
+        action="store_true",
+        help="permit a real provider call (refused without it; the key must be in the environment)",
+    )
+    parser.add_argument("--membership-log", default=str(DEFAULT_MEMBERSHIP_LOG))
+    parser.add_argument("--klines-manifest", default=str(DEFAULT_KLINES_MANIFEST))
+    parser.add_argument("--funding-manifest", default=str(DEFAULT_FUNDING_MANIFEST))
+    parser.add_argument("--mark-manifest", default=str(DEFAULT_MARK_MANIFEST))
+    parser.add_argument("--raw-root", default=str(DEFAULT_RAW_ROOT))
+    parser.add_argument(
+        "--benchmark-report",
+        default=str(DEFAULT_BENCHMARK_REPORT),
+        help="the frozen PB5 baseline report (the D148 declared venue baseline)",
+    )
+    parser.add_argument(
+        "--benchmark-freeze",
+        default=str(DEFAULT_BENCHMARK_FREEZE),
+        help="the PB5 freeze manifest the benchmark artefact's identity is verified against",
+    )
+    parser.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR))
+    parser.add_argument(
+        "--registry",
+        default=str(DEFAULT_REGISTRY),
+        help="C1's registry (the campaign's trial record; --mode dry-run never opens one)",
+    )
+    parser.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="record '<commit>-dirty' for uncommitted code (a real record prefers a clean tree)",
+    )
+    return parser
+
+
+def _settings(args: argparse.Namespace, *, scale: str) -> CampaignSettings:
+    """The frozen settings (spec gates first, the code commit resolved last, as C6's CLI does)."""
+    from dataclasses import replace
+
+    from aiquant.runs.provenance import code_commit
+
+    spec_path = Path(args.spec)
+    spec = load_search_spec(spec_path)
+    try:
+        recorded_path = str(spec_path.relative_to(REPO))
+    except ValueError:
+        recorded_path = str(spec_path)
+    settings = CampaignSettings.from_spec(
+        spec,
+        spec_path=recorded_path,
+        code_commit="",  # filled below, after the freeze gate
+        limits=load_limits(spec_path),
+        parameters=load_c4_parameters(spec_path),
+        scale=scale,
+    )
+    settings.require_frozen()
+    require_fitted_generator(spec)
+    return replace(settings, code_commit=code_commit(REPO, allow_dirty=bool(args.allow_dirty)))
+
+
+def _write(stream: Any, line: str) -> None:
+    stream.write(f"{line}\n")
+
+
+def _sources(args: argparse.Namespace) -> PanelSources:
+    """The declared real-data roots (the CLI's flags, never a working-directory search)."""
+    return PanelSources(
+        membership_log=Path(args.membership_log),
+        klines_manifest=Path(args.klines_manifest),
+        funding_manifest=Path(args.funding_manifest),
+        mark_manifest=Path(args.mark_manifest),
+        raw_root=Path(args.raw_root),
+    )
+
+
+def run_plan(args: argparse.Namespace, *, out: Any) -> int:
+    """Print what a campaign would consume; read no data (never a partial real read)."""
+    spec = load_search_spec(Path(args.spec))
+    sources = _sources(args)
+    _write(out, f"spec: {args.spec} status={spec.value('metadata.status')}")
+    _write(
+        out,
+        "leaves: "
+        f"hypotheses_max={spec.value('search.hypotheses_max')} "
+        f"unique_evaluations_max={spec.value('search.unique_evaluations_max')} "
+        f"expression_depth_max={spec.value('search.expression_depth_max')} "
+        f"tunable_parameters_max={spec.value('search.tunable_parameters_max')} "
+        f"variants_per_hypothesis_max={spec.value('proposer.variants_per_hypothesis_max')} "
+        f"shortlist_cap_families={spec.value('promotion.shortlist_cap_families')}",
+    )
+    _write(
+        out,
+        "stopping rules: " + " | ".join(str(r) for r in spec.value("proposer.stopping_rules")),
+    )
+    _write(
+        out,
+        "region: "
+        f"{spec.value('partition.first_discovery_date')}..{spec.value('partition.discovery_end')} "
+        f"coverage_digest={spec.value('partition.coverage_digest')}",
+    )
+    _write(out, "sources (existence only; --mode plan reads no data):")
+    for name, path in (
+        ("membership_log", sources.membership_log),
+        ("klines_manifest", sources.klines_manifest),
+        ("funding_manifest", sources.funding_manifest),
+        ("mark_manifest", sources.mark_manifest),
+        ("raw_root", sources.raw_root),
+    ):
+        _write(out, f"  {name}: {path} present={path.exists()}")
+    _write(out, "tables (M2 headers, written under <out-dir>/<campaign-id>/world/):")
+    for name, file_name in M2_TABLE_FILES:
+        _write(out, f"  {file_name}: {','.join(M2_HEADERS[name])}")
+    _write(out, _benchmark_line(args, spec))
+    _write(
+        out,
+        "escalations (specs/p2_design.md section 13): E-P2-1 the real world has no declared index "
+        "row (blocking); E-P2-2 no Phase-1 seed block; E-P2-3 the [G p.23] baseline in two parts "
+        "(the runner has no declared-baseline parameter; the artefact's own grid starts one day "
+        "after the region's first decision day); E-P2-4 terminated instruments; E-P2-5 the "
+        "funding/mark span; E-P2-6 no measured slice",
+    )
+    return EXIT_OK
+
+
+def _benchmark_line(args: argparse.Namespace, spec: SearchSpec) -> str:
+    """The D148 benchmark block of ``--mode plan``: the artefact, its identity and its coverage."""
+    try:
+        benchmark = read_frozen_benchmark(
+            report_path=Path(args.benchmark_report),
+            freeze_path=Path(args.benchmark_freeze),
+        )
+    except P2Error as refusal:
+        return f"benchmark: unreadable ({refusal})"
+    alignment = alignment_of(
+        benchmark,
+        decisions=(),
+        window=(
+            str(spec.value("partition.first_discovery_date")),
+            str(spec.value("partition.discovery_end")),
+        ),
+    )
+    return (
+        f"benchmark (D148): {benchmark.path} sha256={benchmark.sha256} "
+        f"code_commit={benchmark.code_commit} items={len(benchmark.days)} "
+        f"grid={benchmark.first_day}..{benchmark.last_day} "
+        f"precision_exact={benchmark.precision.exact_items} "
+        f"precision_rounded={benchmark.precision.decimal_rounded_items} "
+        f"coverage={json.dumps(dict(alignment.as_mapping()), sort_keys=True)}"
+    )
+
+
+def run_dry_run(args: argparse.Namespace, *, out: Any) -> int:
+    """Build a synthetic real-shaped panel (temporary dir), then one fixture campaign."""
+    settings = _settings(args, scale="fixture")
+    provider = build_provider(args.provider, allow_live_call=bool(args.allow_live_call))
+    spec = settings.spec
+    with tempfile.TemporaryDirectory(prefix="p2-dry-run-") as temporary:
+        root = Path(temporary)
+        first_day, last_day = span_from_spec(spec)
+        fixture = synthetic_sources(root / "synthetic", first_day=first_day, last_day=last_day)
+        panel = build_panel_tables(
+            spec=spec,
+            spec_path=Path(args.spec),
+            sources=fixture.sources,
+            median_daily_quote_volume_min=_crypto_threshold(args),
+        )
+        panel_root = root / "synthetic-world"
+        panel.tables.write(panel_root)
+        context = discovery_context(region_calendar(spec))
+        world = load_world_tables_or_refuse(panel_root, context=context)
+        _write(
+            out,
+            f"dry_run: provider={provider.identity.provider} model={provider.identity.model_id} "
+            f"scale=fixture_synthetic_real_shaped mode={args.mode}",
+        )
+        _write(
+            out,
+            "[G p.32] no real discovery performance is viewed and no data/ source is read: the "
+            "panel is generated in a temporary directory and the campaign runs on a "
+            "fixture-scale declared world with the in-process fake provider",
+        )
+        _write(
+            out,
+            "synthetic panel: "
+            f"decisions={panel.accounting.decisions} span={panel.accounting.span_first}.."
+            f"{panel.accounting.span_last} "
+            f"instruments_ranked={panel.accounting.instruments_ranked} "
+            f"ledger_rows={panel.accounting.ledger_rows_published} "
+            f"dropped={panel.accounting.ledger_rows_dropped} "
+            f"tables={dict(panel.accounting.table_rows)} "
+            f"world_hash={panel.accounting.world_hash}",
+        )
+        _write(
+            out, f"loaded: instruments={len(world.instrument_ids())} days={len(world.day_dates)}"
+        )
+        from aiquant.search.proposer.cli import fixture_scale_summary
+
+        fixture_site = drawn_site(
+            DRY_RUN_DESIGN, seed=DRY_RUN_SEED, out_dir=root / "campaign", root_name="campaign-world"
+        )
+        fixture_site.write()
+        limits = ProposalLimits.from_spec(spec)
+        summary = fixture_scale_summary(fixture_site, spec, limits)
+        result = run_p2_campaign(
+            settings=settings,
+            site=fixture_site,
+            config=P2CampaignConfig(
+                campaign_id=DRY_RUN_CAMPAIGN_ID,
+                seed=DRY_RUN_SEED,
+                expected_block="calibration",
+                declared_baseline_note="fixture-scale dry run: not a campaign result",
+                calendar_version="fixture-scale",
+            ),
+            provider=provider,
+            summary=summary,
+            cost_log=lambda line: _write(out, line),
+        )
+        record = result.outcome.record
+        counts = result.outcome.execution.counts
+        promotion = record.get("promotion")
+        _write(
+            out,
+            "campaign: "
+            f"proposals={counts.proposals} duplicates={counts.duplicate_attempts} "
+            f"distinct_specifications={counts.distinct_specifications} "
+            f"evaluations_completed={counts.evaluations_completed} "
+            f"evaluations_failed={counts.evaluations_failed} "
+            f"feasibility_rejected={counts.feasibility_rejected} "
+            f"unique_evaluations_used={counts.unique_evaluations_used} "
+            f"reached_primary_test={record.get('reached_primary_test')} "
+            f"R_b={promotion.get('R_b') if isinstance(promotion, Mapping) else None}",
+        )
+        _write(
+            out,
+            "record: "
+            f"prompt_hash={record.get('prompt_hash')} "
+            f"prompt_hash_reason={record.get('prompt_hash_reason')} "
+            f"critic_version={record.get('critic_version')} "
+            f"critic_version_reason={record.get('critic_version_reason')}",
+        )
+        _write(
+            out,
+            "measured model cost: "
+            f"model_cost_per_campaign={result.model_cost_per_campaign} "
+            f"reason={result.cost_reason} currency=USD",
+        )
+        _write(
+            out,
+            "record sha256: "
+            + hashlib.sha256(canonical_json(dict(record)).encode("utf-8")).hexdigest(),
+        )
+    return EXIT_OK
+
+
+def _crypto_threshold(args: argparse.Namespace) -> Any:
+    """The PB2 liquidity threshold, read from the frozen crypto spec (never invented)."""
+    from aiquant.phase1.site import median_daily_quote_volume_min_from_crypto_spec
+
+    return median_daily_quote_volume_min_from_crypto_spec(Path(args.crypto_spec))
+
+
+def _declared_baseline(args: argparse.Namespace, site: P2Site, out: Any) -> Any:
+    """The D148 declared venue baseline of the campaign's own decision grid.
+
+    The artefact is read and aligned **before** the campaign runs, so the operator sees its identity
+    and the delta (if any) rather than a silent in-world baseline. A grid the artefact does not
+    cover refuses here with ``BENCHMARK_GRID_MISMATCH`` (the reader never trims); a covered grid
+    returns the declared series, which the campaign entry then refuses to pass to the frozen runner
+    (``RUNNER_DECLARED_BASELINE_UNSUPPORTED``: the runner has no such parameter, and D148 forbids a
+    silent re-derivation).
+    """
+    benchmark = read_frozen_benchmark(
+        report_path=Path(args.benchmark_report), freeze_path=Path(args.benchmark_freeze)
+    )
+    alignment = alignment_of(benchmark, decisions=site.decisions)
+    _write(
+        out,
+        "benchmark (D148): "
+        f"{benchmark.path} sha256={benchmark.sha256} code_commit={benchmark.code_commit} "
+        f"grid={benchmark.first_day}..{benchmark.last_day} "
+        f"precision_exact={benchmark.precision.exact_items} "
+        f"precision_rounded={benchmark.precision.decimal_rounded_items} "
+        f"coverage={json.dumps(dict(alignment.as_mapping()), sort_keys=True)}",
+    )
+    return declared_venue_baseline(benchmark, decisions=site.decisions)
+
+
+def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
+    """The one real campaign: build the panel, run it under C1's budget, record everything."""
+    if (
+        args.seed is None
+        or args.expected_block is None
+        or args.world_id is None
+        or args.design is None
+    ):
+        _write(
+            out,
+            "REFUSED: --mode campaign needs --seed, --expected-block, --world-id and --design: "
+            "each is a declaration the record carries, and none is invented here (E-P2-2)",
+        )
+        return EXIT_INPUT_MISSING
+    settings = _settings(args, scale="frozen")
+    provider = build_provider(args.provider, allow_live_call=bool(args.allow_live_call))
+    spec = settings.spec
+    site = real_site(
+        spec=spec,
+        spec_path=Path(args.spec),
+        sources=_sources(args),
+        crypto_spec_path=Path(args.crypto_spec),
+        campaign_id=args.campaign_id,
+        world_id=args.world_id,
+        design=args.design,
+        out_dir=Path(args.out_dir),
+        seed=args.seed,
+    )
+    declared = _declared_baseline(args, site, out)
+    written = site.write()
+    _write(
+        out,
+        f"site: world_id={site.world_id} design={site.design} root={site.root} "
+        f"files={len(written)} world_hash={site.panel.accounting.world_hash}",
+    )
+    _write(
+        out,
+        "panel: "
+        f"decisions={site.panel.accounting.decisions} "
+        f"span={site.panel.accounting.span_first}..{site.panel.accounting.span_last} "
+        f"instruments_ranked={site.panel.accounting.instruments_ranked} "
+        f"instruments_eligible={site.panel.accounting.instruments_eligible} "
+        f"tables={dict(site.panel.accounting.table_rows)} "
+        f"settlement_holes={site.panel.accounting.holes_without_mark}",
+    )
+    limits = ProposalLimits.from_spec(spec)
+    summary = discovery_summary(
+        spec=spec, accounting=site.panel.accounting, world_id=site.world_id, limits=limits
+    )
+    registry_path = Path(args.registry)
+    registry = open_registry(registry_path)
+    try:
+        register_campaign(registry, campaign_id=args.campaign_id, code_commit=settings.code_commit)
+        result = run_p2_campaign(
+            settings=settings,
+            site=site,
+            config=P2CampaignConfig(
+                campaign_id=args.campaign_id,
+                seed=args.seed,
+                expected_block=args.expected_block,
+                calendar_version=(
+                    f"utc_daily_00Z_discovery_{site.panel.accounting.span_first}"
+                    f"_to_{site.panel.accounting.span_last}"
+                ),
+            ),
+            provider=provider,
+            summary=summary,
+            registry=registry,
+            arrays_root=Path(args.out_dir) / args.campaign_id / "arrays",
+            cost_log=lambda line: _write(out, line),
+            declared_baseline=declared,
+        )
+        receipt = campaign_receipt(
+            campaign_id=args.campaign_id,
+            site=site,
+            spec=spec,
+            spec_path=args.spec,
+            code_commit=settings.code_commit,
+            uv_lock_path=DEFAULT_UV_LOCK,
+            calendar_version=f"utc_daily_00Z_discovery_{site.panel.accounting.span_first}",
+        )
+        digest = write_campaign_receipt(registry, receipt, code_commit=settings.code_commit)
+    finally:
+        registry.close()
+    _write(out, f"registry: {registry_path} receipt_sha256={digest}")
+    _write(out, f"accounting: {json.dumps(dict(result.as_mapping()), sort_keys=True)}")
+    _write(
+        out,
+        "record sha256: "
+        + hashlib.sha256(canonical_json(dict(result.outcome.record)).encode("utf-8")).hexdigest(),
+    )
+    return EXIT_OK
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """The ``make p2`` entry point (``python -m aiquant.phase1.cli``)."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.mode == "plan":
+            return run_plan(args, out=sys.stdout)
+        if args.mode == "dry-run":
+            return run_dry_run(args, out=sys.stdout)
+        return run_campaign_mode(args, out=sys.stdout)
+    except (P2Error, CampaignError) as exc:
+        sys.stderr.write(f"REFUSED: {exc}\n")
+        return EXIT_REFUSED
+    except (ProposerError, SearchSpecError, SealedAccessError, RunnerError) as exc:
+        sys.stderr.write(f"REFUSED: {exc}\n")
+        return EXIT_REFUSED
+    except OSError as exc:
+        sys.stderr.write(f"INPUT MISSING: {exc}\n")
+        return EXIT_INPUT_MISSING
+
+
+def load_world_tables_or_refuse(directory: Path, *, context: AccessContext) -> WorldTables:
+    """Load a written table directory through the region-gated reader (the evaluator's own)."""
+    return load_world_tables(directory, context=context)
+
+
+if __name__ == "__main__":  # pragma: no cover - the module entry point
+    raise SystemExit(main())
