@@ -24,7 +24,9 @@ class ProposerRefusal(StrEnum):
 
     ``CARD_FIELD_*`` are the [G p.28] hypothesis-card boundaries (a field may be null only with a
     declared reason, and a field that is *omitted* is a refusal, never a default); ``PROVIDER_*``
-    are transport boundaries; ``PROMPT_*`` are the PD51/PD55 prompt-isolation boundaries.
+    are transport boundaries; ``PROMPT_*`` are the PD51/PD55 prompt-isolation boundaries;
+    ``CAMPAIGN_SCOPE_*`` are the per-campaign provenance boundaries ([G p.25]: a record's prompt
+    hash and cost belong to *its own* campaign, never to a proposer's whole history).
     """
 
     CARD_FIELD_MISSING = "CARD_FIELD_MISSING"
@@ -41,8 +43,12 @@ class ProposerRefusal(StrEnum):
     PROVIDER_TRANSPORT_ERROR = "PROVIDER_TRANSPORT_ERROR"
     PROVIDER_RESPONSE_INVALID = "PROVIDER_RESPONSE_INVALID"
     PROMPT_CONTEXT_NOT_REDACTED = "PROMPT_CONTEXT_NOT_REDACTED"
+    PROMPT_FEEDBACK_NOT_REDACTED = "PROMPT_FEEDBACK_NOT_REDACTED"
     SPEC_MISMATCH = "SPEC_MISMATCH"
+    CRITIC_CHECK_UNKNOWN = "CRITIC_CHECK_UNKNOWN"
     MODEL_PRICE_MISSING = "MODEL_PRICE_MISSING"
+    CAMPAIGN_SCOPE_MISSING = "CAMPAIGN_SCOPE_MISSING"
+    CAMPAIGN_SCOPE_MISMATCH = "CAMPAIGN_SCOPE_MISMATCH"
     DRY_RUN_LIVE_PROVIDER_REFUSED = "DRY_RUN_LIVE_PROVIDER_REFUSED"
 
 

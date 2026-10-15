@@ -25,7 +25,13 @@ import json
 from typing import Any, get_type_hints
 
 import pytest
-from proposer_support import SEED, discovery_summary, feedback_payload, proposer_request
+from proposer_support import (
+    SEED,
+    discovery_summary,
+    feedback_payload,
+    propose_for_campaign,
+    proposer_request,
+)
 
 from aiquant.campaigns.interfaces import FeedbackPayload, ProposerRequest
 from aiquant.holdout.seal import (
@@ -44,7 +50,12 @@ from aiquant.search.proposer import (
     build_prompt,
 )
 from aiquant.search.proposer.errors import ProposerError, ProposerRefusal
-from aiquant.search.proposer.prompt import CARD_FIELDS, REQUEST_CLOSE, REQUEST_OPEN
+from aiquant.search.proposer.prompt import (
+    CARD_FIELDS,
+    REQUEST_CLOSE,
+    REQUEST_OPEN,
+    redacted_feedback,
+)
 
 
 def _block(prompt_text: str) -> dict[str, Any]:
@@ -139,7 +150,7 @@ def test_a_non_redacted_summary_source_is_refused_before_any_call() -> None:
         summary=lambda request: {"missingness": {}},  # type: ignore[arg-type,return-value]
     )
     with pytest.raises(ProposerError) as excinfo:
-        proposer.propose(proposer_request(limits=limits))
+        propose_for_campaign(proposer, proposer_request(limits=limits))
     assert excinfo.value.code is ProposerRefusal.PROMPT_CONTEXT_NOT_REDACTED
     assert provider.calls == [], "no prompt was sent: the refusal precedes the call"
     assert proposer.last_recording is None
@@ -251,3 +262,48 @@ def test_the_prompt_is_deterministic_and_the_hash_regenerates() -> None:
             )
         )
     )
+
+
+def test_a_feedback_payload_that_names_validation_or_holdout_information_is_refused() -> None:
+    """The feedback channel is a free-text channel, so it is redacted by C1's own machinery.
+
+    The reviewer's probe: a payload carrying ``"holdout_net_sharpe = 1.94"`` reached a rendered
+    prompt. It cannot any more - the payload is scanned with C1's recursive rule (text, mappings,
+    sequences, at every depth) before an envelope exists, so "not a convention the caller is
+    trusted to keep" holds for both prompt inputs, not only for the summary.
+    """
+    leaked = FeedbackPayload(
+        frequency="once per campaign, after the campaign budget is exhausted",
+        content=("holdout_net_sharpe = 1.94",),
+        validation_feedback_to_proposer="forbidden",
+    )
+    limits = ProposalLimits(
+        max_hypotheses=20, max_variants_per_hypothesis=5, unique_evaluations_max=1000
+    )
+    with pytest.raises(ProposerError) as excinfo:
+        PromptEnvelope.for_request(
+            proposer_request(limits=limits, feedback=leaked),
+            limits=limits,
+            summary=discovery_summary(),
+        )
+    assert excinfo.value.code is ProposerRefusal.PROMPT_FEEDBACK_NOT_REDACTED
+    assert isinstance(excinfo.value.__cause__, SealedAccessError)
+    assert excinfo.value.__cause__.code is RefusalCode.PROPOSER_HOLDOUT_PERFORMANCE_REFUSED
+    assert "recorded_feedback_content[0]" in str(excinfo.value.__cause__), (
+        "the refusal names the exact path the leak would have travelled"
+    )
+
+
+def test_the_recorded_feedback_payload_passes_the_redaction_and_is_returned_unchanged() -> None:
+    """Non-vacuity: the campaign path's own payload passes, and the helper returns it as given."""
+    payload = feedback_payload()
+    assert redacted_feedback(payload) is payload
+    limits = ProposalLimits(
+        max_hypotheses=20, max_variants_per_hypothesis=5, unique_evaluations_max=1000
+    )
+    envelope = PromptEnvelope.for_request(
+        proposer_request(limits=limits, feedback=payload),
+        limits=limits,
+        summary=discovery_summary(),
+    )
+    assert _block(build_prompt(envelope).user)["feedback"]["content"] == list(payload.content)

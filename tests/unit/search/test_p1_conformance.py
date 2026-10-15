@@ -9,6 +9,12 @@ agreement property: with the same declared selection history, the scripted criti
 critic (through the in-process fake) return the same verdicts, because the fake mirrors the
 scripted checks rather than inventing a reviewer.
 
+**That agreement is a drift guard, not independent verification.** The fake below *calls the
+scripted critic's own check functions*, so the two implementations agree by construction: the
+test fails if the frozen check list, their order or the verdict envelope drifts apart, and it
+proves nothing about whether the checks themselves are the right checks. A reviewer that could
+disagree is the one the non-override suite builds explicitly (``FixedVerdictProvider``).
+
 The declarations themselves are cross-checked too: :data:`CARD_FIELDS`, :data:`START_LIST_FAMILIES`
 and :data:`CRITIC_CHECKS_DECLARED` must equal the spec leaves and the scripted modules' own
 lists, so a drift between the 0C reference and the Phase-1 copy fails here instead of at a
@@ -32,6 +38,7 @@ from proposer_support import (
     limits_for,
     limits_from_spec,
     proposal_limits,
+    propose_for_campaign,
     proposer_request,
 )
 
@@ -91,7 +98,7 @@ def test_both_implementations_share_the_declared_proposal_invariants(name: str) 
     dsl_limits = limits_for(frozen_fixture_spec())
     grid = set(dsl_limits.window_grid_days)
     for request in REQUESTS:
-        proposals = proposer.propose(request)
+        proposals = propose_for_campaign(proposer, request)
         assert proposals, "an implementation never returns an empty proposal set"
         ids = [proposal.attempt_id for proposal in proposals]
         assert len(set(ids)) == len(ids), "attempt ids are unique"
@@ -110,7 +117,7 @@ def test_both_implementations_share_the_declared_proposal_invariants(name: str) 
             f"{name} exceeded the declared variants per hypothesis"
         )
         # determinism: the same request returns the same proposals
-        assert proposer.propose(request) == proposals
+        assert propose_for_campaign(proposer, request) == proposals
 
 
 @pytest.mark.parametrize("name", ["scripted", "llm_fake"])
@@ -122,7 +129,7 @@ def test_both_implementations_carry_the_phase_one_card(name: str) -> None:
     null only with a reason.
     """
     proposer = implementations()[name]
-    for proposal in proposer.propose(REQUESTS[0]):
+    for proposal in propose_for_campaign(proposer, REQUESTS[0]):
         for field in CARD_FIELDS:
             value = proposal.card.value(field)
             reason = proposal.card.reason(field)
@@ -151,8 +158,10 @@ def test_the_fake_fills_every_card_field_the_scripted_proposer_leaves_null() -> 
     llm = LlmProposer(FakeProvider(), limits, seed=SEED, summary=discovery_summary())
     scripted = ScriptedProposer()
     request = REQUESTS[0]
-    llm_cards = {proposal.family: proposal.card for proposal in llm.propose(request)}
-    scripted_cards = {proposal.family: proposal.card for proposal in scripted.propose(request)}
+    llm_cards = {proposal.family: proposal.card for proposal in propose_for_campaign(llm, request)}
+    scripted_cards = {
+        proposal.family: proposal.card for proposal in propose_for_campaign(scripted, request)
+    }
     assert set(llm_cards) == set(scripted_cards)
     for family, card in llm_cards.items():
         for field in CARD_FIELDS:
@@ -265,7 +274,9 @@ def test_the_llm_critic_refuses_a_partial_verdict() -> None:
     with pytest.raises(ProposerError) as excinfo:
         partial.review(proposal)
     assert excinfo.value.code is ProposerRefusal.CRITIC_CHECK_MISSING
-    assert partial.ledger.calls == [], "a refused review records no call"
+    assert len(partial.ledger.calls) == 1, "the reviewer ran, so the billed call is recorded"
+    assert partial.ledger.calls[0].refusal_code == "CRITIC_CHECK_MISSING"
+    assert partial.ledger.verdicts == [], "a refused review records no verdict"
 
 
 def test_a_proposal_type_is_accepted_by_both_reviewers_and_nothing_else() -> None:

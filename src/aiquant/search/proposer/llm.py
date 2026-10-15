@@ -151,6 +151,15 @@ class CallRecord:
 
     ``subject_id`` is what the call was *about*: the campaign id for a proposer call, the attempt
     id for a critic call - one record shape for both roles, so a record lists them side by side.
+
+    A **billed call whose response was refused** is still a completed call: ``refusal_code`` names
+    the parse refusal (``CARD_FIELD_MISSING``, ``PROPOSAL_LIMIT_EXCEEDED``, …) and the tokens and
+    the cost are recorded as they were reported, because the model ran and the money was spent.
+    Only a call that never returned (a transport failure, a timeout) records nothing.
+
+    ``seed_capability_note`` is the provider's **declared** statement about honouring a seed. A
+    vendor capability is an assumption until it is verified, and an ignored seed would overstate
+    reproducibility, so the note travels with every row rather than living in a comment.
     """
 
     call_index: int
@@ -168,6 +177,8 @@ class CallRecord:
     cost_estimate: Decimal | None
     cost_reason: str | None
     currency: str = CURRENCY
+    refusal_code: str | None = None
+    seed_capability_note: str | None = None
 
     def __post_init__(self) -> None:
         if (self.proposer_seed is None) == (self.proposer_seed_reason is None):
@@ -212,21 +223,34 @@ class CallRecord:
             "cost_estimate": None if self.cost_estimate is None else str(self.cost_estimate),
             "cost_reason": self.cost_reason,
             "currency": self.currency,
+            "refusal_code": self.refusal_code,
+            "seed_capability_note": self.seed_capability_note,
         }
 
 
 @dataclass(frozen=True, slots=True)
 class ProposerRecording:
-    """Every completed call of a proposer, in order: the campaign's recorded provenance.
+    """**One campaign's** completed calls, in order: that campaign's recorded provenance.
+
+    A recording is scoped to one campaign by construction (:meth:`LlmProposer.start_campaign`): the
+    ``prompt_hash`` a campaign record carries must regenerate from *that campaign's* inputs, and its
+    cost line must be *that campaign's* spend - a proposer reused across a 400-campaign batch never
+    blends two campaigns into one record.
 
     ``prompt_hash`` is one call's canonical hash, or - when a campaign needed several calls - the
     SHA-256 over the canonical JSON of their ordered hashes (the same recipe as
     :func:`aiquant.search.spec.canonical_json`), so a rebuilt run regenerates it. The token and
     cost totals are ``None`` with a reason when any call lacked that value: a partial total is
-    never published as a total.
+    never published as a total. ``refused_calls`` counts the billed calls whose response was
+    refused: they are in the totals (the model ran and the money was spent) and they are named.
     """
 
     calls: tuple[CallRecord, ...] = ()
+
+    @property
+    def refused_calls(self) -> int:
+        """How many of this campaign's billed calls had their response refused by the parser."""
+        return sum(1 for call in self.calls if call.refusal_code is not None)
 
     @property
     def prompt_hash(self) -> str | None:
@@ -332,6 +356,7 @@ class ProposerRecording:
             ),
             "cost_reason": self.cost_reason,
             "currency": CURRENCY,
+            "refused_calls": self.refused_calls,
         }
 
 
@@ -357,6 +382,14 @@ class LlmProposer:
     one :class:`~aiquant.holdout.seal.ProposerContext` or as a builder the caller uses to read the
     discovery region through C1's role constructors. Both are typed: the prompt builder refuses
     anything that is not a redacted context.
+
+    **Recording is campaign-scoped, never instance-scoped.** The proposer is reused across a
+    campaign phase (one object, hundreds of campaigns, as C6's own phase code does for the scripted
+    role), so :meth:`start_campaign` opens the scope each campaign's calls are recorded into, and
+    :attr:`last_recording` / :attr:`prompt_hash` read **that scope only**. A proposal for another
+    campaign without a fresh scope is a typed refusal (``CAMPAIGN_SCOPE_MISMATCH``), and a proposal
+    before any scope is opened is ``CAMPAIGN_SCOPE_MISSING``: provenance never accumulates across
+    campaigns by accident ([G p.25]: the record's prompt hash and cost are the campaign's own).
     """
 
     __slots__ = (
@@ -364,7 +397,8 @@ class LlmProposer:
         "_limits",
         "_max_output_tokens",
         "_provider",
-        "_records",
+        "_scope_id",
+        "_scope_records",
         "_seed",
         "_summary",
         "policy_version",
@@ -384,10 +418,32 @@ class LlmProposer:
         self._limits = limits
         self._seed = seed
         self._summary = _summary_source(summary)
-        self._records: list[CallRecord] = []
+        self._scope_id: str | None = None
+        self._scope_records: list[CallRecord] = []
         self._last_response: str | None = None
         self._max_output_tokens = max_output_tokens
         self.policy_version = policy_version
+
+    @property
+    def campaign_scope(self) -> str | None:
+        """The campaign id of the open recording scope, or ``None`` before one is opened."""
+        return self._scope_id
+
+    def start_campaign(self, campaign_id: str) -> None:
+        """Open the recording scope for one campaign (replacing any previous scope).
+
+        The runner calls this before asking for proposals, so the campaign record's ``prompt_hash``
+        and cost are read from this campaign's calls alone. Reusing a proposer for a second campaign
+        is legitimate *through this method* and refused without it.
+        """
+        if not campaign_id.strip():
+            raise ProposerError(
+                "a recording scope needs a non-empty campaign id",
+                ProposerRefusal.CAMPAIGN_SCOPE_MISSING,
+            )
+        self._scope_id = campaign_id
+        self._scope_records = []
+        self._last_response = None
 
     @property
     def last_response(self) -> str | None:
@@ -422,8 +478,13 @@ class LlmProposer:
 
     @property
     def last_recording(self) -> ProposerRecording | None:
-        """Every completed call so far, or ``None`` before the first completed call."""
-        return ProposerRecording(tuple(self._records)) if self._records else None
+        """The **open campaign's** completed calls, or ``None`` before its first completed call.
+
+        The recording is scoped: a proposer that has already recorded campaign A's calls reports
+        nothing for campaign B until ``start_campaign("B")`` opens B's scope, and never reports the
+        two together.
+        """
+        return ProposerRecording(tuple(self._scope_records)) if self._scope_records else None
 
     @property
     def prompt_hash(self) -> str | None:
@@ -438,7 +499,7 @@ class LlmProposer:
         return PROMPT_HASH_REASON_NO_CALL if recording is None else recording.prompt_hash_reason
 
     def propose(self, request: ProposerRequest) -> tuple[Proposal, ...]:
-        """One [G p.28] proposal set, with its call recorded on success and nothing on failure.
+        """One [G p.28] proposal set, recorded into the open campaign scope.
 
         The **request's** ceilings are the operative ones: the campaign's own budget is what the
         model is told to respect and what the response is validated against (the same reading the
@@ -446,13 +507,33 @@ class LlmProposer:
         The proposer's constructed :class:`ProposalLimits` remain the frozen reference for the card,
         the check list, the start list and the unique-evaluation ceiling.
 
+        A **billed call whose response is refused** is still recorded (tokens, cost, the refusal
+        code) and then the refusal is re-raised: the model ran, so the cost evidence is complete
+        rather than a lower bound. Only a call that never returned - a transport failure or a
+        timeout - records nothing.
+
         Raises:
-            ProposerError: the summary is not a redacted context
-                (``PROMPT_CONTEXT_NOT_REDACTED``), the provider failed (``PROVIDER_*``), or the
-                response broke the declared contract (``CARD_*``, ``RESPONSE_MALFORMED``,
-                ``PROPOSAL_LIMIT_EXCEEDED``, ``VARIANT_LIMIT_EXCEEDED``). Nothing is recorded for
-                a call that did not return.
+            ProposerError: no scope is open (``CAMPAIGN_SCOPE_MISSING``) or the open scope is
+                another campaign (``CAMPAIGN_SCOPE_MISMATCH``); the summary is not a redacted
+                context (``PROMPT_CONTEXT_NOT_REDACTED``); the feedback payload names
+                validation/holdout information (``PROMPT_FEEDBACK_NOT_REDACTED``); the provider
+                failed (``PROVIDER_*``, nothing recorded); or the response broke the declared
+                contract (``CARD_*``, ``RESPONSE_MALFORMED``, ``PROPOSAL_LIMIT_EXCEEDED``,
+                ``VARIANT_LIMIT_EXCEEDED`` - recorded, then re-raised).
         """
+        if self._scope_id is None:
+            raise ProposerError(
+                f"no recording scope is open: call start_campaign({request.campaign_id!r}) before "
+                "proposing, so the campaign's prompt hash and cost are its own ([G p.25])",
+                ProposerRefusal.CAMPAIGN_SCOPE_MISSING,
+            )
+        if request.campaign_id != self._scope_id:
+            raise ProposerError(
+                f"the open recording scope is {self._scope_id!r} but the request is for "
+                f"{request.campaign_id!r}: call start_campaign({request.campaign_id!r}) for the "
+                "new campaign - a proposer never folds another campaign's calls into this one",
+                ProposerRefusal.CAMPAIGN_SCOPE_MISMATCH,
+            )
         summary = self._summary(request)
         if not isinstance(summary, ProposerContext):
             raise ProposerError(
@@ -478,17 +559,46 @@ class LlmProposer:
                 max_output_tokens=self._max_output_tokens,
             )
         )
-        proposals = parse_response(completion.text, request=request, limits=limits)
-        self._records.append(
-            self._call_record(
+        try:
+            proposals = parse_response(completion.text, request=request, limits=limits)
+        except ProposerError as refusal:
+            self._record_call(
                 request=request,
                 completion=completion,
                 prompt_hash=prompt_hash,
                 model_id=identity.model_id,
+                refusal_code=str(refusal.code),
             )
+            raise
+        self._record_call(
+            request=request,
+            completion=completion,
+            prompt_hash=prompt_hash,
+            model_id=identity.model_id,
+            refusal_code=None,
         )
         self._last_response = completion.text
         return proposals
+
+    def _record_call(
+        self,
+        *,
+        request: ProposerRequest,
+        completion: Completion,
+        prompt_hash: str,
+        model_id: str,
+        refusal_code: str | None,
+    ) -> None:
+        """Append one completed call to **the open campaign's** scope."""
+        self._scope_records.append(
+            self._call_record(
+                request=request,
+                completion=completion,
+                prompt_hash=prompt_hash,
+                model_id=model_id,
+                refusal_code=refusal_code,
+            )
+        )
 
     def _call_record(
         self,
@@ -497,6 +607,7 @@ class LlmProposer:
         completion: Completion,
         prompt_hash: str,
         model_id: str,
+        refusal_code: str | None,
     ) -> CallRecord:
         """The record of one completed call (usage and cost null-with-reason when missing)."""
         usage = completion.usage
@@ -510,7 +621,7 @@ class LlmProposer:
         else:
             estimated = cost_estimate(usage, price)
         return CallRecord(
-            call_index=len(self._records) + 1,
+            call_index=len(self._scope_records) + 1,
             subject_id=request.campaign_id,
             prompt_hash=prompt_hash,
             response_sha256=hashlib.sha256(completion.text.encode("utf-8")).hexdigest(),
@@ -524,4 +635,6 @@ class LlmProposer:
             tokens_reason=None if usage is not None else TOKENS_REASON_NOT_REPORTED,
             cost_estimate=estimated,
             cost_reason=cost_reason,
+            refusal_code=refusal_code,
+            seed_capability_note=self._provider.identity.seed_capability_note,
         )

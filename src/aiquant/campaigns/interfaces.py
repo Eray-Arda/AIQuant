@@ -24,6 +24,7 @@ from typing import Protocol, runtime_checkable
 __all__ = [
     "CARD_NULL_REASON_NO_LLM",
     "Critic",
+    "CriticEvidence",
     "CritiqueOutcome",
     "FeedbackPayload",
     "HypothesisCard",
@@ -193,7 +194,17 @@ class ProposerProvenance(Protocol):
 
     Both members are read-only and nullable-with-reason: a hash is present exactly when its reason
     is absent (missing is never an empty hash).
+
+    **The provenance is scoped to one campaign.** A Phase-1 proposer is reused across a phase (one
+    object, hundreds of campaigns), so the runner opens the scope with :meth:`start_campaign` before
+    asking for proposals and then reads the hash and the cost of *that* campaign: a recording that
+    accumulated across campaigns would make every record's ``prompt_hash`` fail to regenerate from
+    its own inputs ([G p.25]).
     """
+
+    def start_campaign(self, campaign_id: str) -> None:
+        """Open the recording scope for one campaign (replacing any previous scope)."""
+        ...
 
     @property
     def prompt_hash(self) -> str | None:
@@ -203,6 +214,33 @@ class ProposerProvenance(Protocol):
     @property
     def prompt_hash_reason(self) -> str | None:
         """Why no prompt hash is recorded, or ``None`` when one is."""
+        ...
+
+
+@runtime_checkable
+class CriticEvidence(Protocol):
+    """The critic's own evidence for one campaign: the version travels with the verdicts.
+
+    The campaign record's ``critic_version`` must name the critic that **actually** reviewed the
+    campaign. A version string alone cannot prove that (a caller can declare any string), so the
+    runner accepts this object instead and derives the field from it: the version, the campaign it
+    reviewed and the number of verdicts behind it are one artefact
+    (``aiquant.search.proposer.critic.CampaignCritique`` is the Phase-1 implementation).
+    """
+
+    @property
+    def campaign_id(self) -> str:
+        """The campaign these verdicts reviewed."""
+        ...
+
+    @property
+    def version(self) -> str:
+        """The critic version that produced them."""
+        ...
+
+    @property
+    def verdict_count(self) -> int:
+        """How many proposals the critique covers (evidence of nothing is not evidence)."""
         ...
 
 

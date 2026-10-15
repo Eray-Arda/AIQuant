@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 from c0b_support import (
     REAL_MATRIX,
+    REPO,
     encoded_item,
     freeze_document,
     real_spec_text,
@@ -161,15 +162,29 @@ def test_a_drifted_draw_refuses(tmp_path: Path) -> None:
 
 # ------------------------------------------------------------------------------- the measure
 def test_the_real_measurement_collects_the_phase1_refusals() -> None:
+    """The real inputs: the lock measures, MERNE measures from the frozen report (D138), and the
+    only refusal left is the undeclared certification-manifest identity (C6-R13)."""
     measurement = c0b.measure()
     assert measurement.lock is not None
     assert measurement.lock.first_discovery_date.isoformat() == "2020-01-01"
     assert measurement.lock.market_data_cutoff.isoformat() == "2026-09-30"
-    assert measurement.merne is None
+    merne = measurement.merne
+    assert merne is not None, "the frozen PB5 report + freeze (D138) make MERNE measurable"
+    assert merne.report_path == "reports/pb5/baselines.json"
+    assert merne.freeze_path == "reports/pb5/baseline_freeze.json"
+    assert (
+        merne.report_sha256 == hashlib.sha256((REPO / merne.report_path).read_bytes()).hexdigest()
+    )
+    assert (
+        merne.freeze_sha256 == hashlib.sha256((REPO / merne.freeze_path).read_bytes()).hexdigest()
+    )
+    assert merne.discovery_first_day == measurement.lock.first_discovery_date
+    assert merne.discovery_last_day.isoformat() == "2023-12-31"
+    # PD46: MERNE is 2 x the measured daily cost drag of the frozen region at 1x costs
+    assert merne.merne_value == 2 * merne.drag.drag_daily
     assert measurement.manifest is None
     codes = [code for code, _ in measurement.refusals]
-    assert "REPORT_MISSING" in codes  # the PB5 report does not exist before phase 2
-    assert "MANIFEST_IDENTITY_NOT_DECLARED" in codes
+    assert codes == ["MANIFEST_IDENTITY_NOT_DECLARED"]
     assert measurement.complete is False
     body = measurement.as_mapping()
     assert body["complete"] is False
@@ -177,11 +192,15 @@ def test_the_real_measurement_collects_the_phase1_refusals() -> None:
 
 
 def test_the_real_measurement_draws_the_manifest_through_the_provisional_route() -> None:
-    """C0b-11: the drawer fills the procedure into a provisional copy, then draws (the real spec
-    has no procedure yet, so the only phase-1 refusal left is the missing PB5 report)."""
+    """C0b-11: the drawer fills the procedure into a provisional copy, then draws. Since the PB5
+    freeze (D138) the real inputs refuse nothing: the lock, MERNE and the drawn manifest all
+    measure, and the DRAFT spec is still never written."""
     measurement = c0b.measure(manifest_id=MANIFEST_ID, manifest_frozen_at=MANIFEST_FROZEN_AT)
     codes = [code for code, _ in measurement.refusals]
-    assert codes == ["REPORT_MISSING"]
+    assert codes == []
+    assert measurement.complete is True
+    assert measurement.merne is not None
+    assert measurement.merne.merne_value == 2 * measurement.merne.drag.drag_daily
     assert measurement.manifest is not None
     assert measurement.manifest.identity.manifest_id == MANIFEST_ID
     assert measurement.manifest.identity.frozen_at == MANIFEST_FROZEN_AT

@@ -36,6 +36,7 @@ from aiquant.nulls.manifest import WorldIndexRow, WorldManifest
 __all__ = [
     "CRITIC_NOT_RUN_REASON",
     "CRITIC_ROLE_PROPOSE_STAGE_FILTER",
+    "CRITIC_VERSION_REASON_NO_EVIDENCE",
     "NO_CANDIDATE_REACHED",
     "PASS_RATE_GATES",
     "PROMOTION_REASON_FINAL_DECISION",
@@ -60,6 +61,11 @@ CRITIC_ROLE_PROPOSE_STAGE_FILTER: Final = "propose_stage_filter"
 #: Why a record's critic block carries no board: no critic was passed to the runner for this
 #: campaign (missing is never zero - the version field still names the declared critic).
 CRITIC_NOT_RUN_REASON: Final = "no_critic_passed_to_the_runner"
+
+#: Why ``critic_version`` is a declaration rather than a reviewing critic's own evidence: no
+#: critique object was recorded for the campaign (in 0C, and for any run where a critic reviewed
+#: nothing). A version recorded *with* evidence carries ``None`` here (PD54).
+CRITIC_VERSION_REASON_NO_EVIDENCE: Final = "no_critic_evidence_recorded"
 
 #: The reason a rate has no denominator ([G p.23]: a missing result is never a passing probability).
 NO_CANDIDATE_REACHED: Final = "no_candidate_reached_the_stage"
@@ -304,6 +310,7 @@ def campaign_record(
     scale: str = "frozen",
     prompt_hash: str | None = None,
     prompt_hash_reason: str | None = PROMPT_HASH_REASON_NO_LLM,
+    critic_version_reason: str | None = None,
 ) -> dict[str, Any]:
     """Build one campaign's record (every fixture field, with the derived values exact).
 
@@ -316,6 +323,11 @@ def campaign_record(
     per-check refusal counts and one board row per reviewed proposal. ``None`` records the counts
     as null with :data:`CRITIC_NOT_RUN_REASON` - no critic was passed to the runner, which is not
     the same as a critic that reviewed nothing.
+
+    ``critic_version`` names the critic that reviewed the campaign, and ``critic_version_reason``
+    carries :data:`CRITIC_VERSION_REASON_NO_EVIDENCE` when that version is a *declaration* rather
+    than a reviewing critic's own recorded evidence (PD54); when the caller passes the critic's
+    evidence object, the runner derives the version from it and the reason is ``None``.
     """
     if (prompt_hash is not None) == (prompt_hash_reason is not None):
         raise ValueError(
@@ -347,6 +359,7 @@ def campaign_record(
         "proposer_seed_reason": proposer_seed_reason,
         "critic_version": critic_version,
         "critic": _critic_block(critic),
+        "critic_version_reason": critic_version_reason,
         "feedback_exposed": dict(feedback),
         "prompt_hash": prompt_hash,
         "prompt_hash_reason": prompt_hash_reason,

@@ -25,6 +25,7 @@ from aiquant.campaigns.critic import CRITIC_VERSION
 from aiquant.campaigns.errors import CampaignError, CampaignRefusal
 from aiquant.campaigns.interfaces import (
     Critic,
+    CriticEvidence,
     FeedbackPayload,
     Proposal,
     Proposer,
@@ -37,7 +38,11 @@ from aiquant.campaigns.pipeline import (
     CampaignRequest,
     execute_campaign,
 )
-from aiquant.campaigns.record import PROMPT_HASH_REASON_NO_LLM, campaign_record
+from aiquant.campaigns.record import (
+    CRITIC_VERSION_REASON_NO_EVIDENCE,
+    PROMPT_HASH_REASON_NO_LLM,
+    campaign_record,
+)
 from aiquant.campaigns.seeds import CALIBRATION, unused_seed_probe
 from aiquant.nulls.manifest import DesignRole, WorldIndexRow, WorldManifest, design_index
 from aiquant.search.dsl import DslLimits
@@ -139,6 +144,46 @@ def declared_feedback(spec: SearchSpec) -> Mapping[str, object]:
         ),
         "critic_checks": [str(check) for check in spec.value("proposer.critic_checks")],
     }
+
+
+def _recorded_critic(
+    campaign_id: str,
+    critic_version: str | None,
+    critic_evidence: CriticEvidence | None,
+) -> tuple[str, str | None]:
+    """The ``(version, reason)`` the record carries for the critic that reviewed the campaign.
+
+    With evidence, the version is the critic's own and the reason is ``None`` - the field names a
+    critic whose verdicts exist. Without it, the version is a declaration and the record says so
+    (:data:`aiquant.campaigns.record.CRITIC_VERSION_REASON_NO_EVIDENCE`), which is the honest 0C
+    reading while no critic is wired into the campaign path ([G p.25]: evidence, not assertion).
+
+    Raises:
+        CampaignError: the evidence names another campaign, or a declared version contradicts the
+            evidence's own (``CAMPAIGN_COUNT_MISMATCH``: a record is never mislabelled).
+    """
+    if critic_evidence is None:
+        declared = CRITIC_VERSION if critic_version is None else critic_version
+        return (declared, CRITIC_VERSION_REASON_NO_EVIDENCE)
+    if critic_evidence.campaign_id != campaign_id:
+        raise CampaignError(
+            f"the critic's evidence covers the campaign {critic_evidence.campaign_id!r} but this "
+            f"campaign is {campaign_id!r}; a record never carries another campaign's review",
+            CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+        )
+    if critic_evidence.verdict_count < 1:
+        raise CampaignError(
+            f"the critic's evidence for {campaign_id!r} carries no verdicts, so it is not evidence "
+            "that anything was reviewed",
+            CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+        )
+    if critic_version is not None and critic_version != critic_evidence.version:
+        raise CampaignError(
+            f"the declared critic version {critic_version!r} contradicts the evidence's own "
+            f"{critic_evidence.version!r}; the record names the critic that actually reviewed",
+            CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+        )
+    return (critic_evidence.version, None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,6 +398,7 @@ def run_campaign(
     cache: FeatureCache | None = None,
     critic_version: str | None = None,
     critic: Critic | None = None,
+    critic_evidence: CriticEvidence | None = None,
 ) -> CampaignOutcome:
     """Run one campaign end to end and return its record.
 
@@ -374,13 +420,19 @@ def run_campaign(
         cache: an optional feature cache (the evaluator's own, region-gated).
         critic_version: the critic that reviewed the campaign, when one did (Phase 1's LLM critic
             records its own version, PD54); the 0C scripted critic's version is the default. A
-            passed ``critic`` names itself: ``critic.version`` is what the record carries.
+            passed ``critic`` names itself: ``critic.version`` is what the record carries. A
+            version passed this way is a *declaration*, and the record says so by carrying
+            :data:`aiquant.campaigns.record.CRITIC_VERSION_REASON_NO_EVIDENCE`.
         critic: the [G p.28] propose-stage filter, when one runs (reading C6-R15): every proposal is
             reviewed before the pipeline sees anything, a refused proposal is dropped and never
             evaluated, and the review is recorded. ``None`` runs no filter (the pipeline then sees
             the proposer's proposals unchanged), and a passed instance is advanced through its own
             ``accept`` - the campaign's selection history accumulates in the successor state, which
             :class:`CampaignOutcome` carries.
+        critic_evidence: the critic's own recorded verdicts for this campaign (PD54). When given,
+            the recorded ``critic_version`` is derived from it (and a ``critic_version`` that
+            disagrees is refused), so the field names a critic whose evidence exists in the same
+            artefact rather than a string assembled separately from the review it claims.
 
     Raises:
         CampaignError: any boundary refusal of ``specs/c6_design.md`` §6.
@@ -412,6 +464,11 @@ def run_campaign(
             ),
         ),
     )
+    provenance: ProposerProvenance | None = (
+        proposer if isinstance(proposer, ProposerProvenance) else None
+    )
+    if provenance is not None:
+        provenance.start_campaign(campaign_id)
     proposed = proposer.propose(request)
     review: CriticReview | None = None if critic is None else review_proposals(critic, proposed)
     proposals = proposed if review is None else review.accepted
@@ -446,9 +503,7 @@ def run_campaign(
         ),
         budget=budget,
     )
-    provenance: ProposerProvenance | None = (
-        proposer if isinstance(proposer, ProposerProvenance) else None
-    )
+    reviewed_by, critic_reason = _recorded_critic(campaign_id, critic_version, critic_evidence)
     record = campaign_record(
         campaign_id=campaign_id,
         world=manifest,
@@ -465,11 +520,11 @@ def run_campaign(
         proposer_seed=proposer.proposer_seed,
         proposer_seed_reason=proposer.proposer_seed_reason,
         critic_version=(
-            # the object that reviewed names itself; the declared string covers the no-critic run
-            critic.version
-            if critic is not None
-            else (CRITIC_VERSION if critic_version is None else critic_version)
+            # the object that reviewed names itself; otherwise the recorded evidence (or the
+            # declared string) does
+            critic.version if critic is not None else reviewed_by
         ),
+        critic_version_reason=critic_reason,
         critic=None if review is None else review.to_mapping(),
         feedback=declared_feedback(settings.spec),
         runtime_cost=None,

@@ -44,12 +44,30 @@ sequence element and string) make a validation or holdout *value* unrepresentabl
 feedback field is the campaign's recorded `FeedbackPayload`. A raw mapping is refused at runtime
 (`PROMPT_CONTEXT_NOT_REDACTED`), so the isolation is not a convention the caller is trusted to keep.
 
+The **feedback payload is free text**, so it is redacted by the same *machinery* rather than by the
+type: `redacted_feedback` scans its strings with C1's recursive rule before an envelope exists, and a
+payload that names validation/holdout information is refused (`PROMPT_FEEDBACK_NOT_REDACTED`,
+chained to C1's own refusal). The channel is closed symmetrically for both prompt inputs.
+
 **The critic cannot move a candidate** (PD54; [G p.35]). Its verdicts are `CritiqueOutcome` rows:
 recorded evidence, no more. The campaign path takes no critic at all, and the guard is asserted both
 by an AST scan (no `src/aiquant/campaigns` module outside the critic's own and the interface module
 names the verdict type or reads `.accepted`) and behaviourally (the same planted campaign records the
 same digest under a critic that rejects every proposal and one that accepts every proposal, with the
 frozen-rule promotion `R_b ≥ 1` intact in both).
+
+**The recorded `critic_version` names a critic that actually reviewed.** A version string alone
+proves nothing — any caller can declare one — so the runner derives the field from the critic's own
+evidence (`LlmCritic.campaign_evidence(campaign_id)` → a `CampaignCritique`: the version, the
+campaign and the verdict rows together) and records `critic_version_reason:
+no_critic_evidence_recorded` whenever the version is only a declaration, which is the honest 0C
+reading while no critic is wired into the campaign path. Evidence for another campaign, an evidence
+object with no verdicts, or a declared version that contradicts the evidence is a refusal.
+
+*On the in-process fake's agreement with the scripted critic:* the fake **calls the scripted
+critic's own check functions**, so the conformance suite's "both critics agree" test is a **drift
+guard** (frozen check list, order and verdict envelope), not independent verification. The
+non-override suite builds a reviewer that genuinely disagrees (`FixedVerdictProvider`).
 
 ## 3. What every call records ([G p.25], [G p.32], PD53)
 
@@ -58,16 +76,26 @@ frozen-rule promotion `R_b ≥ 1` intact in both).
 
 | Field | Meaning |
 |---|---|
-| `prompt_hash` | SHA-256 over the canonical JSON of the **exact two messages** (`canonical_prompt_hash`); a campaign's value is that hash, or the digest over the ordered hashes when a campaign needed several calls |
+| `prompt_hash` | SHA-256 over the canonical JSON of the **exact two messages** (`canonical_prompt_hash`); a campaign's value is that hash, or the digest over the ordered hashes when a campaign needed several calls — **of that campaign only** (see the scoping note below) |
 | `response_sha256` | SHA-256 of the response text (the proposals themselves are recorded as proposals) |
 | `provider`, `model_id`, `model_version` | the declared provider, the explicit model id sent as `model`, and the model string the provider reported |
 | `proposer_seed` / `proposer_seed_reason` | the seed sent, or the reason none was (`provider_accepts_no_seed_parameter`) |
 | `prompt_tokens`, `completion_tokens` / `tokens_reason` | the reported counts, or null with `provider_reported_no_usage` (missing is never zero) |
 | `cost_estimate` / `cost_reason` | tokens × the declared price table, or null with the reason |
+| `refusal_code` | the parse refusal this call's response hit (`None` for a response that parsed): a **billed** call is recorded even when its response is refused, so the cost evidence is complete rather than a lower bound |
+| `seed_capability_note` | the provider's **declared** statement about honouring a seed (see the smoke procedure) |
 
-A call that **did not complete** records nothing: the provider call and the response parse both
-finish before the recorder is touched, so a timeout, an HTTP error, a malformed body or a card
-refusal leaves no partial row.
+**The recording is scoped to one campaign.** A proposer is reused across a phase (one object,
+hundreds of campaigns), so `LlmProposer.start_campaign(campaign_id)` opens the scope that
+`last_recording`/`prompt_hash` read, and the runner calls it before asking for proposals. Proposing
+with no scope is `CAMPAIGN_SCOPE_MISSING`; proposing for another campaign without a fresh scope is
+`CAMPAIGN_SCOPE_MISMATCH`. Without that, the second campaign's `prompt_hash` would cover the first
+campaign's calls as well (failing the plan's P1 gate: the hash must regenerate from *that* campaign's
+inputs) and its cost line would be a running total.
+
+A call that **did not return** records nothing: the provider call happens before the recorder is
+touched, so a timeout or a transport error leaves no row — and the campaign's whole evidence stays
+honest, because a call that never returned was never answered.
 
 **The campaign record's live fields.** `run_campaign` reads the provenance of any proposer that
 implements `aiquant.campaigns.interfaces.ProposerProvenance` (a read-only `prompt_hash` /
@@ -128,6 +156,12 @@ artifact may depend on it.
    prints. To export from `.env` for one shell: `set -a; . ./.env; set +a`.
 2. **Prices.** Check `PRICE_TABLE` against the vendor's published list before spending anything.
 3. **Spec.** Use a FROZEN spec file (section 4); the real spec's status is still `DRAFT_v1`.
+3b. **Check the seed parameter is honoured** before relying on reproducibility. Every endpoint
+   declares its seed claim *and the evidence behind it* (`Endpoint.seeds_note`; DeepSeek's is marked
+   `UNVERIFIED`), and the note is recorded with every call. To verify: run the same prompt twice with
+   the same seed and the same model, and confirm the two responses are identical; record the outcome
+   in the endpoint's note (and set `seeds_supported=False` for a vendor that ignores the parameter,
+   which makes the record carry no seed rather than a seed that was not honoured).
 4. **Run one cycle.**
    ```console
    $ uv run python -m aiquant.search.proposer.cli --dry-run --provider deepseek \

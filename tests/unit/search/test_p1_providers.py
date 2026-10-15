@@ -15,12 +15,21 @@ from typing import Any
 
 import httpx
 import pytest
-from proposer_support import SEED, discovery_summary, proposal_limits, proposer_request
+from proposer_support import (
+    SEED,
+    StubProvider,
+    discovery_summary,
+    proposal_limits,
+    proposal_response,
+    propose_for_campaign,
+    proposer_request,
+)
 
 from aiquant.search.proposer import (
     DEEPSEEK_ENDPOINT,
     FAKE_MODEL_ID,
     OPENAI_ENDPOINT,
+    OPENAI_MODEL_ID,
     PRICE_TABLE,
     ChatCompletionsProvider,
     CompletionRequest,
@@ -193,6 +202,9 @@ def test_a_response_over_the_size_cap_is_refused() -> None:
             provider="openai",
         )
     assert excinfo.value.code is ProposerRefusal.PROVIDER_RESPONSE_INVALID
+    assert "abandoned" in str(excinfo.value), (
+        "the over-cap body is abandoned as it streams, not buffered and then refused"
+    )
 
 
 def test_a_provider_that_reports_no_usage_yields_none_not_zero() -> None:
@@ -214,7 +226,7 @@ def test_a_call_that_fails_records_nothing_in_the_proposer() -> None:
     limits = proposal_limits()
     proposer = LlmProposer(provider_with(handler), limits, seed=SEED, summary=discovery_summary())
     with pytest.raises(ProposerError) as excinfo:
-        proposer.propose(proposer_request(limits=limits))
+        propose_for_campaign(proposer, proposer_request(limits=limits))
     assert excinfo.value.code is ProposerRefusal.PROVIDER_TIMEOUT
     assert proposer.last_recording is None
     assert proposer.prompt_hash is None
@@ -271,10 +283,59 @@ def test_the_fake_provider_is_deterministic_and_priced() -> None:
     limits = proposal_limits()
     proposer = LlmProposer(FakeProvider(), limits, seed=SEED, summary=discovery_summary())
     request_row = proposer_request(limits=limits)
-    first = proposer.propose(request_row)
-    second = proposer.propose(request_row)
+    first = propose_for_campaign(proposer, request_row)
+    second = propose_for_campaign(proposer, request_row)
     assert [proposal.variant.source for proposal in first] == [
         proposal.variant.source for proposal in second
     ]
     assert FAKE_MODEL_ID in PRICE_TABLE
     assert proposer.provider.identity.provider == "fake"
+
+
+def test_the_seed_capability_is_a_declared_assumption_not_a_verified_fact() -> None:
+    """A vendor's seed parameter is claimed with its evidence, and the claim rides into the record.
+
+    An ignored seed would overstate reproducibility, so an endpoint that claims seed support must
+    state what the claim rests on, and every recorded call carries that statement.
+    """
+    for endpoint in (OPENAI_ENDPOINT, DEEPSEEK_ENDPOINT):
+        assert endpoint.seeds_supported
+        assert endpoint.seeds_note.strip(), f"{endpoint.provider} claims a seed with no evidence"
+    assert "UNVERIFIED" in DEEPSEEK_ENDPOINT.seeds_note
+    with pytest.raises(ProposerError) as excinfo:
+        Endpoint(
+            provider="seedy",
+            base_url="https://example.invalid/v1",
+            model_id="m",
+            key_env="X_API_KEY",
+        )
+    assert "no declared evidence" in str(excinfo.value)
+    limits = proposal_limits()
+    provider = StubProvider(
+        [proposal_response()],
+        provider_name="openai",
+        model_id=OPENAI_MODEL_ID,
+        seed_capability_note=DEEPSEEK_ENDPOINT.seeds_note,
+    )
+    llm = LlmProposer(provider, limits, seed=SEED, summary=discovery_summary())
+    propose_for_campaign(llm, proposer_request(limits=limits))
+    recording = llm.last_recording
+    assert recording is not None
+    assert recording.calls[0].seed_capability_note == DEEPSEEK_ENDPOINT.seeds_note
+    assert recording.calls[0].proposer_seed == SEED
+    assert (
+        recording.to_mapping()["calls"][0]["seed_capability_note"] == DEEPSEEK_ENDPOINT.seeds_note
+    )
+
+
+def test_a_provider_whose_identity_declares_no_seed_records_the_reason_and_no_note() -> None:
+    """A provider that accepts no seed records the reason, and no seed claim to qualify."""
+    limits = proposal_limits()
+    provider = StubProvider([proposal_response()], seeds_supported=False, seed_capability_note=None)
+    llm = LlmProposer(provider, limits, seed=SEED, summary=discovery_summary())
+    propose_for_campaign(llm, proposer_request(limits=limits))
+    recording = llm.last_recording
+    assert recording is not None
+    assert recording.calls[0].proposer_seed is None
+    assert recording.calls[0].proposer_seed_reason == "provider_accepts_no_seed_parameter"
+    assert recording.calls[0].seed_capability_note is None
