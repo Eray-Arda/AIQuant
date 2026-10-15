@@ -31,6 +31,7 @@ from proposer_support import (
 from aiquant.search.proposer import (
     CARD_FIELDS,
     FAKE_MODEL_ID,
+    MAX_PROPOSER_ATTEMPTS,
     PRICE_TABLE,
     CallRecord,
     FakeProvider,
@@ -87,6 +88,17 @@ def body(*hypotheses: dict[str, object]) -> str:
     return json.dumps({"hypotheses": list(rows)}, sort_keys=True)
 
 
+def refused_script(*hypotheses: dict[str, object]) -> list[str]:
+    """The malformed response, scripted for **every attempt** the re-ask policy may make.
+
+    The bounded re-ask policy (``docs/phase1_llm_proposer.md`` section 8) re-asks a
+    ``RESPONSE_MALFORMED``/``CARD_*`` refusal up to :data:`MAX_PROPOSER_ATTEMPTS` calls, so a test
+    that asserts the refusal is raised must let the stub answer every attempt: the model gives the
+    same malformed answer each time, and the last refusal is what propagates.
+    """
+    return [body(*hypotheses)] * MAX_PROPOSER_ATTEMPTS
+
+
 def proposer(provider: StubProvider, limits: ProposalLimits = LIMITS) -> LlmProposer:
     """An LLM proposer over the stub provider and the fixture summary."""
     return LlmProposer(provider, limits, seed=SEED, summary=discovery_summary())
@@ -98,7 +110,7 @@ def test_an_omitted_card_field_is_a_typed_refusal(field: str) -> None:
     """Dropping one field of the seven refuses the whole response: never a silent default."""
     incomplete = {key: value for key, value in card().items() if key != field}
     provider = StubProvider(
-        [body({"family": "trend", "card": incomplete, "variants": [variant()]})]
+        refused_script({"family": "trend", "card": incomplete, "variants": [variant()]})
     )
     with pytest.raises(ProposerError) as excinfo:
         propose_for_campaign(proposer(provider), proposer_request(limits=LIMITS))
@@ -109,15 +121,13 @@ def test_an_omitted_card_field_is_a_typed_refusal(field: str) -> None:
 def test_a_null_card_field_without_a_reason_is_refused() -> None:
     """A null says why: null with no reason is refused, not recorded as an empty rationale."""
     provider = StubProvider(
-        [
-            body(
-                {
-                    "family": "trend",
-                    "card": card(why_it_survives_costs={"value": None, "null_reason": None}),
-                    "variants": [variant()],
-                }
-            )
-        ]
+        refused_script(
+            {
+                "family": "trend",
+                "card": card(why_it_survives_costs={"value": None, "null_reason": None}),
+                "variants": [variant()],
+            }
+        )
     )
     with pytest.raises(ProposerError) as excinfo:
         propose_for_campaign(proposer(provider), proposer_request(limits=LIMITS))
@@ -150,15 +160,13 @@ def test_a_null_card_field_with_a_reason_is_recorded_verbatim() -> None:
 def test_an_empty_value_or_a_reason_beside_a_value_is_refused() -> None:
     """Two more card boundaries: an empty string is not a rationale, and a value is not null."""
     empty = StubProvider(
-        [
-            body(
-                {
-                    "family": "trend",
-                    "card": card(what_is_predicted={"value": "   ", "null_reason": "why"}),
-                    "variants": [variant()],
-                }
-            )
-        ]
+        refused_script(
+            {
+                "family": "trend",
+                "card": card(what_is_predicted={"value": "   ", "null_reason": "why"}),
+                "variants": [variant()],
+            }
+        )
     )
     with pytest.raises(ProposerError) as excinfo:
         propose_for_campaign(proposer(empty), proposer_request(limits=LIMITS))
@@ -167,15 +175,13 @@ def test_an_empty_value_or_a_reason_beside_a_value_is_refused() -> None:
         ProposerRefusal.CARD_REASON_WITHOUT_NULL,
     }
     both = StubProvider(
-        [
-            body(
-                {
-                    "family": "trend",
-                    "card": card(what_is_predicted={"value": "stated", "null_reason": "why"}),
-                    "variants": [variant()],
-                }
-            )
-        ]
+        refused_script(
+            {
+                "family": "trend",
+                "card": card(what_is_predicted={"value": "stated", "null_reason": "why"}),
+                "variants": [variant()],
+            }
+        )
     )
     with pytest.raises(ProposerError) as excinfo:
         propose_for_campaign(proposer(both), proposer_request(limits=LIMITS))
@@ -185,7 +191,9 @@ def test_an_empty_value_or_a_reason_beside_a_value_is_refused() -> None:
 def test_a_field_outside_the_frozen_card_is_refused() -> None:
     """The card is closed: an extra field is refused rather than carried into a record."""
     extra = card(extra_rationale={"value": "something else", "null_reason": None})
-    provider = StubProvider([body({"family": "trend", "card": extra, "variants": [variant()]})])
+    provider = StubProvider(
+        refused_script({"family": "trend", "card": extra, "variants": [variant()]})
+    )
     with pytest.raises(ProposerError) as excinfo:
         propose_for_campaign(proposer(provider), proposer_request(limits=LIMITS))
     assert excinfo.value.code is ProposerRefusal.RESPONSE_MALFORMED
@@ -227,7 +235,10 @@ def test_a_response_that_is_not_the_declared_contract_is_refused() -> None:
     """No JSON, no hypotheses, or an empty set: a refusal each time, never an empty proposal set."""
     for text in ("I cannot help with that.", '{"hypotheses": []}', '{"proposals": []}'):
         with pytest.raises(ProposerError) as excinfo:
-            propose_for_campaign(proposer(StubProvider([text])), proposer_request(limits=LIMITS))
+            propose_for_campaign(
+                proposer(StubProvider([text] * MAX_PROPOSER_ATTEMPTS)),
+                proposer_request(limits=LIMITS),
+            )
         assert excinfo.value.code is ProposerRefusal.RESPONSE_MALFORMED
 
 
@@ -364,9 +375,10 @@ def test_missing_usage_or_a_missing_price_records_null_with_a_reason() -> None:
 
 
 def test_a_call_record_refuses_a_half_record() -> None:
-    """The record's own invariants: an id, a hash, and a seed-or-reason / cost-or-reason pair."""
+    """The record's invariants: an id, an attempt index, a hash, the seed/cost reason pairs."""
     kwargs: dict[str, object] = {
         "call_index": 1,
+        "attempt_index": 1,
         "subject_id": "P1-TEST-0001",
         "prompt_hash": "a" * 64,
         "response_sha256": "b" * 64,
@@ -492,10 +504,15 @@ def test_a_second_call_in_the_same_campaign_accumulates_within_that_campaigns_sc
 
 
 def test_a_billed_response_that_is_refused_is_still_recorded() -> None:
-    """A paid call is a completed call: the cost evidence is complete, never a lower bound."""
+    """A paid call is a completed call: the cost evidence is complete, never a lower bound.
+
+    The re-ask policy re-asks a ``CARD_*`` refusal up to :data:`MAX_PROPOSER_ATTEMPTS` calls, and
+    each attempt is a billed call: here the model answers the same malformed way every time, so
+    **every** attempt is in the record and the campaign's cost is their sum.
+    """
     incomplete = {key: value for key, value in card().items() if key != "what_is_predicted"}
     provider = StubProvider(
-        [body({"family": "trend", "card": incomplete, "variants": [variant()]})],
+        refused_script({"family": "trend", "card": incomplete, "variants": [variant()]}),
         usage=CompletionUsage(prompt_tokens=1024, completion_tokens=2048),
         model_id=FAKE_MODEL_ID,
     )
@@ -505,13 +522,14 @@ def test_a_billed_response_that_is_refused_is_still_recorded() -> None:
     assert excinfo.value.code is ProposerRefusal.CARD_FIELD_MISSING
     recording = llm.last_recording
     assert recording is not None
-    assert len(recording.calls) == 1, "the model ran and the call was billed"
+    assert len(recording.calls) == MAX_PROPOSER_ATTEMPTS, "the model ran and every attempt billed"
+    assert [call.attempt_index for call in recording.calls] == [1, 2, MAX_PROPOSER_ATTEMPTS]
     row = recording.calls[0]
     assert row.refusal_code == "CARD_FIELD_MISSING"
     assert row.prompt_tokens == 1024
     assert row.cost_estimate == Decimal("0.000922")
-    assert recording.cost_estimate == Decimal("0.000922")
-    assert recording.refused_calls == 1
+    assert recording.cost_estimate == Decimal("0.000922") * MAX_PROPOSER_ATTEMPTS
+    assert recording.refused_calls == MAX_PROPOSER_ATTEMPTS
     assert recording.prompt_hash is not None, "a prompt was sent, so the hash exists"
 
 

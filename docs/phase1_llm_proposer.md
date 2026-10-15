@@ -214,3 +214,100 @@ untouched: it never consults the critic (PD54), so the fix changes no campaign r
   refused by default, and the suite asserts the refusal.
 * The LLM roles change neither the frozen decision function, nor the budget, nor the region rules;
   the historian of this work is `docs/plan_phase1.md` P1 and PD53–PD55.
+
+## 8. The re-ask policy and the `declared_parameters` clarification (design delta, 2026-10-16)
+
+**Why, in one paragraph.** The first live smoke call (DeepSeek, this procedure) was refused:
+
+```
+REFUSED: RESPONSE_MALFORMED: hypotheses[0].variants[0].declared_parameters.portfolio is not an
+exact number: Invalid literal for Fraction: 'top_bottom_quintile'
+```
+
+The model put a *structural choice* (the block key `portfolio` and its category value
+`top_bottom_quintile`) into `declared_parameters`, where a tunable symbol with an exact numeric
+value belongs - exactly the kind of guess the prompt must not invite, because [G p.27]'s own
+example block declares `portfolio: top_bottom_quintile` **in the source** and the cap as the
+tunable parameter. And with no re-ask policy, that one malformed response would have killed a P2
+campaign. The full design is `specs/lpr_design.md`.
+
+### 8.1 The re-ask policy
+
+* **Scope.** `LlmProposer.propose` re-asks a *completed* call whose response the parser refused
+  with `RESPONSE_MALFORMED` or a `CARD_*` code (`CARD_FIELD_MISSING`, `CARD_FIELD_EMPTY`,
+  `CARD_NULL_WITHOUT_REASON`, `CARD_REASON_WITHOUT_NULL`). Nothing else is re-asked: a provider
+  failure (`PROVIDER_*`) records nothing and propagates (a call that never returned was never
+  answered), and a ceiling breach (`PROPOSAL_LIMIT_EXCEEDED`, `VARIANT_LIMIT_EXCEEDED`) or any
+  pre-call boundary propagates on its first refusal.
+* **Bounded attempts.** One first attempt plus **two re-asks** - at most 3 calls per request, same
+  prompt, same seed, every call's request identical. The cap is the declared constant
+  `MAX_PROPOSER_ATTEMPTS` in `aiquant/search/proposer/llm.py`; it is not a CLI flag, not a
+  constructor argument and not a spec leaf. [G] states no retry count: the number is the
+  controller's declared policy default (package brief 2026-10-16), recorded in the constant.
+* **Every attempt is recorded.** Each attempt is its own `CallRecord` in the open campaign scope,
+  with its 1-based `attempt_index`, its `refusal_code` (or `None`), the tokens and the cost the
+  provider reported: the schedule is billed per call, so the campaign's cost line covers every
+  attempt rather than a lower bound. `ProposerRecording.to_mapping()` publishes `reattempts`
+  (how many of the campaign's calls were attempts after a first one: **the attempt count in the
+  campaign's evidence**) - and the dry run prints it. The recording also carries `policy_version`
+  (below), so the evidence names the policy that produced it.
+* **All attempts malformed ⇒ still refused.** With the cap reached the last refusal is re-raised
+  and every attempt stays recorded; the proposer never fabricates a proposal set, and the campaign
+  fails *with complete cost evidence* instead of failing on attempt one.
+* **The [G p.25] reading.** "Do not overwrite a failed run with a successful retry. A retry links
+  to its predecessor and declares whether inputs changed." Nothing is overwritten: the refused
+  attempts stay in the record, the attempt index links each attempt to its predecessor, and the
+  identical `prompt_hash` and seed declare that the inputs did not change.
+* **Who is unaffected.** The caller and `run_campaign` do not change (the runner still calls
+  `propose` once, unguarded); the scripted 0C proposer has no path into the policy; the in-process
+  fake provider is untouched (it simply never emits a malformed response).
+* **Not in scope (flagged to the controller).** The *critic*'s refusals are not re-asked - the
+  policy is specified for live proposer calls; the campaign path takes no critic today (PD54).
+
+### 8.2 The prompt clarification
+
+`SYSTEM_PROMPT` (`src/aiquant/search/proposer/prompt.py`) gained three instructions between the
+existing variant paragraph and the JSON skeleton, and the skeleton's leaf now reads
+`[[str, number]]`:
+
+1. `declared_windows_days` is a list of whole day counts, e.g. `[2, 7]` - never `"2d"`, never a
+   word;
+2. `declared_parameters` carries **only** the variant's tunable symbols, each as `[symbol, value]`
+   with an **exact numeric value** (a JSON number like `0.01`, or a decimal string like `"0.01"`);
+   the symbol is one the variant's `source` uses. The block keys (`strategy`, `score`, `mask`,
+   `portfolio`, `gross_limit`, `decision`, `execution`) and descriptive categories (a portfolio
+   name, a decision time, an execution rule) are **never** declared parameters: those structural
+   choices are written in `source`, where [G p.27]'s example declares
+   `portfolio: top_bottom_quintile` and `cap` as the tunable symbol;
+3. a minimal **well-formed variant example**: the full [G p.27] seven-line block with the tunable
+   `cap`, `declared_windows_days: [2, 7]` and `declared_parameters: [["cap", 0.01]]`. (The *bare*
+   expression form is deliberately not used as the example: it is refused at compile time with
+   `MISSING_CROSS_SECTIONAL_UNIVERSE`, verified offline against the frozen limits. The example's
+   values are declared ones - the repo's frozen block values and the declared example cap of
+   `tests/unit/search/proposer_support.py:declared_parameter_proposal` - never improvised
+   numbers.)
+
+The wire-shape review of the other instructed fields (`family`, `name`, `source`, the card
+`value`/`null_reason`) found no further improvised-value hazard: each is parser-checked as a
+non-empty string and the example shows them as text. One hazard is **not** fixed here and is
+flagged: the prompt cites "the frozen window grid" but the request block does not publish the grid,
+so an off-grid window parses and is refused later by the C2 compiler
+(`WINDOW_NOT_ON_GRID`) - publishing the grid would change the request-block schema.
+
+### 8.3 The policy-version bump (PD53)
+
+PD53: "a prompt change is a new `proposer_policy_version`, never a silent edit." The prompt text
+changed, so `LLM_PROPOSER_POLICY_VERSION` is **`llm-p1-proposer-v2`** (from
+`llm-p1-proposer-v1`), with the change list in the constant's comment. It reaches every campaign
+record through the existing `proposer.policy_version` → `proposer_policy_version` field of the C6
+record - no record field is added or renamed. `PROMPT_SCHEMA_VERSION` stays
+`p1-proposal-request-v1`: the *request block's* wire shape did not change; the prompt-text change
+is what the policy version carries.
+
+### 8.4 The smoke procedure after this change
+
+The procedure in section 5 stands, with one consequence to expect: a cycle can now cost up to
+three proposer calls **per propose request** where a response is malformed (each attempt is
+recorded and priced), while a cycle on well-formed responses costs exactly what it did before. The
+printed "recorded fields: proposer: {...}" row carries `policy_version=llm-p1-proposer-v2` and the
+attempt count, so the controller can see from the output alone whether a re-ask happened.

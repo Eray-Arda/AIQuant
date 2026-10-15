@@ -107,7 +107,11 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 )
 
 #: The system prompt: fixed, versioned policy text. Changing it changes every prompt hash, so it is
-#: a new proposer policy version ([G p.25], PD53).
+#: a new proposer policy version ([G p.25], PD53). The `declared_parameters` paragraph and the
+#: worked variant example are the 2026-10-16 clarification: a live model declared the block key
+#: `portfolio` with the category value `top_bottom_quintile` where a tunable symbol with an exact
+#: numeric value belongs, so the semantics are now stated and shown (docs/phase1_llm_proposer.md
+#: section 8; specs/lpr_design.md).
 SYSTEM_PROMPT: Final = (
     "You are the hypothesis proposer of a preregistered quantitative research protocol "
     "([G p.28]). You see only the discovery-region summary and the recorded feedback payload in "
@@ -121,12 +125,27 @@ SYSTEM_PROMPT: Final = (
     "chart is not a rationale ([G p.28]).\n"
     "Each variant carries a DSL source built only from the declared primitives, and declares its "
     "windows (in days, on the frozen window grid) and its parameters BEFORE any evaluation "
-    "([G p.29]). Proposal text is a declared input to a deterministic evaluator: no model invents "
-    "a result ([G p.28]).\n"
+    "([G p.27, 29]). Proposal text is a declared input to a deterministic evaluator: no model "
+    "invents a result ([G p.28]).\n"
+    "`declared_windows_days` is a list of whole day counts, e.g. [2, 7]: never a unit-suffixed "
+    'string like "2d" and never a word. `declared_parameters` carries the variant\'s tunable '
+    "symbols and nothing else, each as [symbol, value] with an exact numeric value (a JSON number "
+    'like 0.01, or a decimal string like "0.01"); the symbol is one the variant\'s `source` uses. '
+    "The block keys (strategy, score, mask, portfolio, gross_limit, decision, execution) and "
+    "descriptive categories (a portfolio name, a decision time, an execution rule) are never "
+    "declared parameters: those structural choices are written in `source`, where the protocol "
+    "declares them ([G p.27]'s example declares `portfolio: top_bottom_quintile` in the source "
+    "and the cap as the tunable symbol `cap`). Example variant:\n"
+    '{"name": "trend_cap", "source": "strategy: trend_v1\\n'
+    "score: rank(momentum(close, days=2d))\\n"
+    "mask: eligible AND past_funding_sum(days=7d) < cap\\n"
+    "portfolio: top_bottom_quintile\\ngross_limit: 0.98\\ndecision: daily_00_UTC\\n"
+    'execution: next_hour_with_delay_costs\\n", "declared_windows_days": [2, 7], '
+    '"declared_parameters": [["cap", 0.01]]}\n'
     "Answer with one JSON object and nothing else:\n"
     '{"hypotheses": [{"family": str, "card": {<card field>: {"value": str|null, '
     '"null_reason": str|null}, ...}, "variants": [{"name": str, "source": str, '
-    '"declared_windows_days": [int], "declared_parameters": [[str, str]]}]}]}'
+    '"declared_windows_days": [int], "declared_parameters": [[str, number]]}]}]}'
 )
 
 

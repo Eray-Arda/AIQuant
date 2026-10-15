@@ -43,7 +43,9 @@ from aiquant.search.proposer.critic import (
 from aiquant.search.proposer.errors import ProposerError, ProposerRefusal
 from aiquant.search.proposer.llm import (
     LLM_PROPOSER_POLICY_VERSION,
+    MAX_PROPOSER_ATTEMPTS,
     PRICE_TABLE,
+    REASK_REFUSALS,
     CallRecord,
     LlmProposer,
     ProposerRecording,
@@ -91,9 +93,11 @@ __all__ = [
     "FAKE_MODEL_ID",
     "LLM_CRITIC_VERSION",
     "LLM_PROPOSER_POLICY_VERSION",
+    "MAX_PROPOSER_ATTEMPTS",
     "OPENAI_ENDPOINT",
     "OPENAI_MODEL_ID",
     "PRICE_TABLE",
+    "REASK_REFUSALS",
     "START_LIST_FAMILIES",
     "CallRecord",
     "ChatCompletionsProvider",

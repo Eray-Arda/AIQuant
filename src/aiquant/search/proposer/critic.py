@@ -466,7 +466,13 @@ def _call_record(
     seed_reason: str | None,
     refusal_code: str | None,
 ) -> CallRecord:
-    """The record of one completed critic call (usage and cost null-with-reason when missing)."""
+    """The record of one completed critic call (usage and cost null-with-reason when missing).
+
+    ``attempt_index`` is declared ``1``: the critic has no re-ask policy (the bounded re-ask of
+    ``docs/phase1_llm_proposer.md`` section 8 is scoped to live *proposer* calls), so every review
+    is the first and only attempt of its request. The field is explicit rather than defaulted so a
+    future critic policy records its attempts the same way the proposer's does.
+    """
     usage = completion.usage
     price = PRICE_TABLE.get(identity.model_id)
     estimated: Decimal | None = None
@@ -479,6 +485,7 @@ def _call_record(
         estimated = cost_estimate(usage, price)
     return CallRecord(
         call_index=call_index,
+        attempt_index=1,
         subject_id=proposal.attempt_id,
         prompt_hash=prompt_hash,
         response_sha256=hashlib.sha256(completion.text.encode("utf-8")).hexdigest(),
