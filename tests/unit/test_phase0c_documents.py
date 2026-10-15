@@ -238,6 +238,28 @@ def test_the_gate_c_schema_is_internally_consistent() -> None:
     assert len(closed_objects) >= 15, closed_objects
 
 
+def test_the_certified_budget_schema_revision_carries_its_written_reason() -> None:
+    """C6-A8 (the C6-A5 pattern): the realized-0 relaxation is a written reason, not a silent edit.
+
+    The 2026-10-15 ``FROZEN_v4`` certification realized ``certified_budget.neighborhood_size`` = 0
+    (no candidate reached the neighborhood stage on the four null designs), which the schema's
+    ``minimum: 1`` refused. The revision fixes the field's semantics, the real-run outcome, why 0
+    is published rather than floored, and the consequence flagged for the Gate C decision, in
+    ``specs/c6_design.md`` §7; the schema description and the README point at it.
+    """
+    schema = json.loads(GATE_C_SCHEMA.read_text(encoding="utf-8"))
+    field = schema["properties"]["certified_budget"]["properties"]["neighborhood_size"]
+    assert field["minimum"] == 0
+    assert "C6-A8" in field["description"]
+    assert "specs/c6_design.md" in field["description"]
+    design = " ".join((REPO / "specs" / "c6_design.md").read_text(encoding="utf-8").split())
+    assert "The schema revision (C6-A8), with its written reason" in design
+    assert "the realized per-campaign maximum of the neighborhood stage's evaluations" in design
+    assert "2026-10-15" in design
+    assert "flagged for the Gate C decision" in design
+    assert "C6-A8" in GATE_C_README.read_text(encoding="utf-8")
+
+
 def test_the_gate_c_readme_fixes_the_layout() -> None:
     readme = GATE_C_README.read_text(encoding="utf-8")
     for name in ("gate_c.json", "manifest.json", "gate_c.md", "evidence/", "record_schema.json"):

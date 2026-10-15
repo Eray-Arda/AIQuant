@@ -2,9 +2,10 @@
 
 Design: ``specs/c6_design.md`` sections 6, 9 and 13.
 
-``calibrate`` runs one campaign phase (``--phase calibration|certification|power``) over the C5
-worlds and writes the per-campaign records; ``gate-c`` runs the calibration and certification
-phases plus the power cells and writes the Gate C record into ``reports/gate_c/``.
+``calibrate`` runs one campaign phase (``--phase calibration|certification|power``, the default
+``calibration`` — D146: a bare ``make calibrate`` must never launch a 100-per-design certification)
+over the C5 worlds and writes the per-campaign records; ``gate-c`` runs the calibration and
+certification phases plus the power cells and writes the Gate C record into ``reports/gate_c/``.
 
 Two modes:
 
@@ -54,7 +55,7 @@ from aiquant.campaigns.seeds import (
     require_manifest_identity,
     seed_blocks_from_spec,
 )
-from aiquant.gates.jsonschema_lite import load_schema
+from aiquant.gates.jsonschema_lite import SchemaError, load_schema
 from aiquant.search.dsl import load_limits
 from aiquant.search.spec import FROZEN_STATUS, load_search_spec
 from aiquant.search.stats.spec import load_c4_parameters
@@ -511,7 +512,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--phase",
-        default=CERTIFICATION_PHASE,
+        # D146 (the controller's ruling): the default is the CALIBRATION phase. A bare
+        # `make calibrate` is the documented invocation (docs/ui.md, ui/jobs.example.json) and
+        # must never launch a 100-per-design certification; gate-c passes its phases explicitly.
+        default=CALIBRATION_PHASE,
         choices=(CALIBRATION_PHASE, CERTIFICATION_PHASE, POWER_PHASE),
     )
     parser.add_argument("--spec", default=str(_SPEC))
@@ -549,7 +553,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "gate-c":
             return _run_gate_c(args)
         return _run_calibrate(args)
-    except CampaignError as exc:
+    except (CampaignError, SchemaError) as exc:
+        # a record-schema violation refuses the same way every other boundary does (the gate_b
+        # main pattern, aiquant.gates.gate_b: SchemaError beside the typed error): a clear REFUSED
+        # line carrying every violated pointer and the standard refusal exit code, never a
+        # traceback. Nothing is written by a refused write (``write_record`` validates first).
         sys.stderr.write(f"REFUSED: {exc}\n")
         return EXIT_REFUSED
     except OSError as exc:
