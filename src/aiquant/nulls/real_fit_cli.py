@@ -7,7 +7,7 @@ Design: ``specs/c5_fit_design.md``. Phases, in the C0b CLI's shape:
   and print its summary; **nothing is written**;
 * ``write`` — additionally write ``reports/gate_c/c5_fit/fit_report.json`` and ``.md`` (atomically,
   byte-identical on a re-run);
-* ``freeze`` — write the artifacts and flip ``specs/search_spec.yaml`` to ``FROZEN_v2`` through the
+* ``freeze`` — write the artifacts and flip ``specs/search_spec.yaml`` to ``FROZEN_v4`` through the
   staged/validated/committed path (design §10), printing the before/after canonical hashes.
 
 Exit codes: 0 = the phase completed; 2 = an input was missing or a boundary refused (the refusal
@@ -34,10 +34,12 @@ from aiquant.nulls.real_fit import (
     PanelMeasurement,
     _declared_shape,
     block_bootstrap_bands,
+    construction_series,
     crisis_analysis,
     fit_grid,
     fit_targets,
     fit_vector,
+    fitted_instrument_ids,
     fitted_measurement,
     measure_moments,
     measure_panel,
@@ -47,6 +49,7 @@ from aiquant.nulls.real_fit import (
     read_panel_bars,
     sha256_file,
     shape_statistics,
+    zero_mean_residual,
 )
 from aiquant.nulls.real_fit_report import (
     ARTIFACT_DIR,
@@ -108,13 +111,13 @@ ESCALATIONS: tuple[dict[str, str], ...] = (
     {
         "id": "E5",
         "statement": (
-            "the declared W-ZE construction carries the fixture's 8-day shape, whose achievable "
-            "pooled kurtosis range is about [1.96, 4.46] (measured on the tiled construction "
-            "across factor/idio mixes) while the panel's pooled kurtosis is far higher; the shape "
-            "rows (skew magnitude, kurtosis, ar1-of-squares) are therefore published with their "
-            "gaps and within=false. The production generator's shape fitting ([G p.24] fat tails "
-            "and clustered volatility; fixture C5-A1's own reading) is C5's recorded follow-up; no "
-            "tolerance is bent."
+            "the declared W-ZE construction carried only the fixture's 8-day shape at v1/v2 (its "
+            "achievable pooled kurtosis range was about [1.96, 4.46]), so the shape rows were "
+            "published with their gaps and within=false while the shape work was open. The fitted "
+            "volatility-scale process (v3, design §19) and the sign-mix (v4, design §21) landed "
+            "the shape: every row is now inside its estimator band and E5 is closed by the "
+            "mechanism, never by a bent tolerance. The achievable set's evidence stays published "
+            "in diagnostics.fit_grid."
         ),
     },
     {
@@ -123,6 +126,19 @@ ESCALATIONS: tuple[dict[str, str], ...] = (
             "D141 is a controller ruling recorded outside this repository (docs/decision_log.md "
             "carries no D141 row); this landing implements ruling (1) — the header refresh — and "
             "reports that the decision row itself is the controller's to append."
+        ),
+    },
+    {
+        "id": "E8",
+        "statement": (
+            "the sign-mix is the LAST shape mechanism commissioned before Gate C (design §21.3): "
+            "the fitted volatility-scale process gains scale_sign_mix, the share of its active "
+            "days whose whole-row contribution is sign-flipped deterministically in day order "
+            "(no randomness, no seed). It closed the skew row the v3 grid proved unreachable "
+            "beside the kurtosis; its solve needed one recorded correction (the flips precede the "
+            "per-row recentring, so the average-pairwise-correlation bisection re-solves per "
+            "(member, mix) — design §21.5). The shape work stops here and the controller rules on "
+            "acceptance before the certification proceeds."
         ),
     },
 )
@@ -135,7 +151,7 @@ def _parser() -> argparse.ArgumentParser:
         choices=("fit", "write", "freeze"),
         default="fit",
         help="fit = measure and print (writes nothing); write = also write the artifacts; "
-        "freeze = write the artifacts and flip the spec to FROZEN_v2",
+        "freeze = write the artifacts and flip the spec to FROZEN_v4",
     )
     # the spec default is the repository-relative path resolved from the working directory (the
     # ``make search-spec`` convention): the report then records ``specs/search_spec.yaml`` itself,
@@ -315,6 +331,9 @@ def _report_for(
         measured_shape=shape,
         fitted_shape=fitted_shape,
         grid=grid,
+        zero_mean_residual_max=zero_mean_residual(
+            construction_series(vector, measurement.days, fitted_instrument_ids(measurement))
+        ),
         bands=bands,
         crisis=crisis,
         spec_path=str(_relative_to(spec_path, repo_root)),

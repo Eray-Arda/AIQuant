@@ -1,4 +1,4 @@
-"""The C5 fit report artifact and the FROZEN_v2 spec flip.
+"""The C5 fit report artifact and the FROZEN_v4 spec flip.
 
 Design: ``specs/c5_fit_design.md`` §9 (the artifact) and §10 (the flip).
 
@@ -10,12 +10,12 @@ Two duties, both on top of :mod:`aiquant.nulls.real_fit`:
   float appears anywhere; the file carries a declared **self-digest** (the SHA-256 of the report's
   canonical JSON with ``fit_report_sha256`` blanked), so the artifact is checkable without being
   self-referential.
-* **the flip** — ``specs/search_spec.yaml`` ``FROZEN_v1`` -> ``FROZEN_v2``: the enumerated leaf
-  fills (``generator.fitted_vector`` among them) written through C0b's byte-preserving
-  ``aiquant.search.spec_fill`` machinery, plus the **enumerated header-comment refresh** (D141
-  ruling (1), C0b's escalation 1). The result is staged to ``<spec>.c5-pending``, re-loaded through
-  the real loader, hash-checked against the plan and only then committed with ``os.replace``
-  (C0b-19's stage/validate/commit). A spec already at ``FROZEN_v2`` refuses.
+* **the flip** — ``specs/search_spec.yaml``, from the version the fit consumed to ``FROZEN_v4``:
+  the enumerated leaf fills (``generator.fitted_vector`` among them) written through C0b's
+  byte-preserving ``aiquant.search.spec_fill`` machinery, plus the **enumerated header-comment
+  refresh** (D141 ruling (1), C0b's escalation 1). The result is staged to ``<spec>.c5-pending``,
+  re-loaded through the real loader, hash-checked against the plan and only then committed with
+  ``os.replace`` (C0b-19's stage/validate/commit). A spec already at ``FROZEN_v4`` refuses.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from aiquant.nulls.real_fit import (
     FIT_OCCUPANCIES,
     FIT_PHASES,
     FIT_RUN_DAYS,
+    FIT_SIGN_MIXES,
     MIN_PAIR_OVERLAP_DAYS,
     MOMENT_ORDER,
     ZERO_CONDITIONAL_MEAN_REASON,
@@ -96,6 +97,7 @@ FIT_VECTOR_KEYS: Final = (
     "scale_occupancy",
     "scale_run_days",
     "scale_phase",
+    "scale_sign_mix",
     "per_instrument_scale_sha256",
     "eligible_count_path_sha256",
     "liquidity_dispersion_sha256",
@@ -109,35 +111,36 @@ LIMITS: Final = (
     {
         "limit": "the_declared_construction_carries_the_fixtures_shape",
         "statement": (
-            "the fitted generator is the declared W-ZE construction (specs/c5_design.md §4): its "
-            "shape moments (skew magnitude, kurtosis, ar1-of-squares) are those of the fixture's "
-            "8-day channels tiled to the fitted window. The fit solves the overall return scale "
-            "(the measured pooled variance, exactly), the factor-load scale (bisection on the "
-            "measured average pairwise correlation) and the declared factor-channel sign (the "
-            "measured skew's sign); the per-instrument scales are the measured ones. It fits no "
-            "new shape."
+            "the fitted generator is the declared W-ZE construction (specs/c5_design.md §4) on its "
+            "fixture-scale 8-day channels tiled to the fitted window, re-scaled by the fitted "
+            "volatility-scale process and sign-mix (design §19/§21). The fit solves the overall "
+            "return scale (the measured pooled variance, exactly), the factor-load scale "
+            "(bisection on the measured average pairwise correlation, re-solved per (member, "
+            "mix)), the declared factor-channel sign (the measured skew's sign) and the scale "
+            "process's four parameters plus the sign-mix (the declared enumerated grid); the "
+            "per-instrument scales are the measured ones. It fits no shape beyond the grid's set."
         ),
     },
     {
         "limit": "shape_moment_gaps_are_published_not_bent",
         "statement": (
             "a row whose realized value does not reach the measured one inside the estimator band "
-            "is published `within: false` with its gap and escalation E5; the production shape "
-            "fitting ([G p.24] fat tails and clustered volatility; fixture C5-A1) is a recorded "
-            "follow-up."
+            "is published `within: false` with its gap and its escalation; the rule held while the "
+            "shape rows were open (v1/v2/E5) and it is what the closing mechanisms had to satisfy: "
+            "at v4 no row is published `within: false`, and no tolerance was ever widened."
         ),
     },
     {
-        "limit": "the_skew_kurtosis_trade_off_is_published",
+        "limit": "the_shape_work_stops_at_this_mechanism",
         "statement": (
-            "the declared grid's achievable set does not contain a member with BOTH the skew and "
-            "the kurtosis inside their block-resampled bands: the score-optimal member matches the "
-            "kurtosis (17.80 vs 21.88 +- 4.50) and the clustering but misses the skew (1.567 vs "
-            "1.224 +- 0.210), while a grid member matching the skew almost exactly (1.226) misses "
-            "the kurtosis by twice its band (12.95). The grid's head is published in "
-            "diagnostics.fit_grid.best, so the trade-off is visible in the artifact itself; a "
-            "further mechanism (e.g. a fitted sign-mix on the active days) is recorded as "
-            "escalation E8, and no tolerance was widened to hide it."
+            "the sign-mix is the last shape mechanism commissioned before Gate C (design §21.3). "
+            "The v3 grid proved the skew unreachable beside the kurtosis inside the declared "
+            "mechanism set; the sign flips move the skew through its band while leaving the second "
+            "and fourth moments and the squared-return autocorrelation broadly in place, so the "
+            "v4 vector lands every row inside its band. The achievable set and its head are "
+            "published in diagnostics.fit_grid.best (each member with its sign-mix), so the "
+            "reading is visible in the artifact itself; the controller rules on acceptance before "
+            "the certification proceeds."
         ),
     },
     {
@@ -162,39 +165,45 @@ LIMITS: Final = (
 _HEADER_MARKERS: Final = (
     ("# AI Quant Phase 0C search_spec v1", "# STATUS: DRAFT_v1 (C0a)."),
     ("# AI Quant Phase 0C search_spec v2", "# STATUS: FROZEN_v2 (C0b -> C5)."),
+    (
+        "# AI Quant Phase 0C search_spec v3 — FROZEN (C0b's measured freeze, re-issued by C5: the "
+        "shape/clustering completion).",
+        "# STATUS: FROZEN_v2 (C0b -> C5). The [G p.35] `search` and `certification` blocks are",
+    ),
 )
 _HEADER_SENTINEL_PREFIX: Final = "# Value provenance, classes only:"
 
 _HEADER_TITLE: Final = (
-    "# AI Quant Phase 0C search_spec v3 — FROZEN (C0b's measured freeze, re-issued by C5: the "
-    "shape/clustering completion)."
+    "# AI Quant Phase 0C search_spec v4 — FROZEN (C0b's measured freeze, re-issued by C5: the "
+    "shape/clustering and sign-mix completion)."
 )
 
 _HEADER_STATUS_BLOCK: Final = (
-    "# STATUS: FROZEN_v2 (C0b -> C5). The [G p.35] `search` and `certification` blocks are",
+    "# STATUS: FROZEN_v4 (C0b -> C5). The [G p.35] `search` and `certification` blocks are",
     "# transcribed verbatim; the PD30-PD52 defaults from plan section 5 are carried with their",
-    "# label. The ONLY status on which a campaign may run is FROZEN_v2",
-    "# (aiquant.search.spec.FROZEN_STATUS); FROZEN_v1 is superseded and refused. Nothing in this",
-    "# file may change after a campaign result is viewed [G p.3, 25].",
+    "# label. The ONLY status on which a campaign may run is FROZEN_v4",
+    "# (aiquant.search.spec.FROZEN_STATUS); FROZEN_v1, FROZEN_v2 and FROZEN_v3 are superseded and",
+    "# refused. Nothing in this file may change after a campaign result is viewed [G p.3, 25].",
     "#",
-    "# THE v3 WRITTEN REASON ([G p.9]: a change receives a new version and an explanation). Two",
+    "# THE v4 WRITTEN REASON ([G p.9]: a change receives a new version and an explanation). Two",
     "# items, and nothing else moves:",
     "#",
-    "# (1) THE SHAPE/CLUSTERING COMPLETION of the fitted production construction (the controller's",
-    "#     ruling of 2026-10-15: the certified null's tails and its volatility clustering are the",
-    "#     last gate before the 0C certification, because the primary test is a dependence-aware",
-    "#     block-resampling p-value and thin null tails make the bound optimistically small).",
-    "#     `generator.fitted_vector` gains the fitted volatility-scale process (amplitude,",
-    "#     occupancy, run length, shape phase); the scored shape rows move to the STANDARDIZED",
-    "#     pooled convention with block-resampled bands and the raw pooled kurtosis (whose top day",
-    "#     carries 93% of the fourth central sum) is published beside it with its crisis ladder.",
-    "#     The mechanism, the target reading and the achievable-range proof are in",
-    "#     specs/c5_fit_design.md §19; the grid evidence (and the skew/kurtosis trade-off) is in",
-    "#     reports/gate_c/c5_fit/fit_report.json `diagnostics.fit_grid`.",
+    "# (1) THE SIGN-MIX COMPLETION of the fitted production construction (the controller's ruling",
+    "#     of 2026-10-15: the last shape mechanism commissioned before Gate C). The fitted",
+    "#     volatility-scale process gains `scale_sign_mix`, the share of its active days whose",
+    "#     whole-row contribution is sign-flipped deterministically in day order. The v3 re-issue",
+    "#     left the standardized skew outside its band (the kurtosis/skew trade-off recorded in",
+    "#     `diagnostics.fit_grid`); a sign flip leaves the second and fourth moments and the",
+    "#     squared-return autocorrelation broadly where they were while it walks the skew through",
+    "#     its band, so every PD45 row now sits inside its estimator band and no row is published",
+    "#     `within: false`. The mechanism, the declared grid, the measured decoupling and the",
+    "#     rho-bar re-solve it required are in specs/c5_fit_design.md §21; the realized rho-bar is",
+    "#     matched to the published digits again.",
     "#",
-    "# (2) v2's own record is unchanged: the C0b measured blocks, the partition lock, MERNE",
-    "#     and the pinned certification seed manifest are the records they were, and the header",
-    "#     refresh D141 ruling (1) introduced is carried forward in this text.",
+    "# (2) the v3 record is unchanged: the fitted volatility-scale process, the standardized shape",
+    "#     reading with its block-resampled bands and the raw pooled kurtosis with its crisis",
+    "#     ladder; the C0b measured blocks, the partition lock, MERNE and the pinned certification",
+    "#     seed manifest are the records they were.",
     "#",
 )
 
@@ -310,8 +319,10 @@ def _zero_mean_row() -> dict[str, Any]:
         "measured_null_reason": ZERO_CONDITIONAL_MEAN_REASON,
         "fitted": _exact_zero(),
         "fitted_source": (
-            "the fitted construction's channels are centred per channel (each sums to exactly 0 "
-            "over the fitted window): the zero conditional mean is exact, not approximate"
+            "the fitted construction recentres every row in the declared 50-digit working "
+            "precision, so the zero conditional mean holds to that precision; the largest realized "
+            "|row sum| is published as diagnostics.zero_mean_residual_max (far below the published "
+            "25-digit rendering)"
         ),
         "tolerance": _exact_zero(),
         "tolerance_null_reason": None,
@@ -497,6 +508,7 @@ def fitted_vector_mapping(vector: FittedVector, *, fit_report_sha256: str) -> di
         "scale_occupancy": render_significant(vector.scale_occupancy, 25),
         "scale_run_days": str(vector.scale_run_days),
         "scale_phase": str(vector.scale_phase),
+        "scale_sign_mix": render_significant(vector.scale_sign_mix, 25),
         "per_instrument_scale_sha256": vector.per_instrument_scale_sha256,
         "eligible_count_path_sha256": vector.eligible_count_path_sha256,
         "liquidity_dispersion_sha256": vector.liquidity_dispersion_sha256,
@@ -534,6 +546,7 @@ def build_report(
     measured_shape: ShapeStatistics,
     fitted_shape: ShapeStatistics,
     grid: Sequence[GridMember],
+    zero_mean_residual_max: Decimal,
     bands: ShapeBands,
     crisis: CrisisAnalysis,
     spec_path: str,
@@ -656,6 +669,7 @@ def build_report(
                     "occupancies": list(FIT_OCCUPANCIES),
                     "run_days": list(FIT_RUN_DAYS),
                     "phases": list(FIT_PHASES),
+                    "sign_mixes": list(FIT_SIGN_MIXES),
                 },
                 "members": len(grid),
                 "best": [
@@ -664,6 +678,7 @@ def build_report(
                         "occupancy": render_significant(member.occupancy, 25),
                         "run_days": member.run_days,
                         "phase": member.phase,
+                        "sign_mix": render_significant(member.sign_mix, 25),
                         "standardized_kurtosis": render_significant(
                             member.standardized_kurtosis, 25
                         ),
@@ -675,9 +690,12 @@ def build_report(
                 ],
                 "note": (
                     "the declared grid is the achievable-range evidence: a scored target no "
-                    "member reaches is visible here, never hidden by a widened tolerance"
+                    "member reaches is visible here, never hidden by a widened tolerance; every "
+                    "member carries its sign-mix and the factor-load scale solving the measured "
+                    "average pairwise correlation for that (member, mix) pair"
                 ),
             },
+            "zero_mean_residual_max": render_significant(zero_mean_residual_max, 25),
             "per_instrument_scale_milli_count": len(vector.per_instrument_scale_milli),
             "bootstrap": {
                 "repetitions": bands.repetitions,
@@ -791,7 +809,7 @@ def _atomic_write(path: Path, text: str) -> None:
     os.replace(pending, path)
 
 
-# ------------------------------------------------------------------ the FROZEN_v2 flip
+# ------------------------------------------------------------------- the FROZEN_v4 flip
 def refresh_header_comment(text: str) -> str:
     """The enumerated header refresh (D141 ruling (1)); nothing else in the file is touched.
 
@@ -848,30 +866,33 @@ def _unique_prefix(lines: Sequence[str], prefix: str) -> int:
 
 
 def spec_fills(report: Mapping[str, Any]) -> tuple[LeafFill, ...]:
-    """The enumerated leaf fills of the v2 flip (design §10), in a deterministic order."""
+    """The enumerated leaf fills of the v4 flip (design §21), in a deterministic order."""
     mapping = {key: str(value) for key, value in report["generator_fitted_vector"].items()}
     digest = mapping["fit_report_sha256"]
     return (
         LeafFill(
             path="metadata.spec_version",
-            value="3",
+            value="4",
             source="[G p.9]; PD45; D141",
             note=(
-                "v3 (C5's shape/clustering completion, design §19): the fitted volatility-scale "
-                "process and the standardized shape reading; v2 was the fitted-generator re-issue, "
-                "v1 the C0b measured freeze."
+                "v4 (C5's sign-mix completion, design §21): the fitted volatility-scale process "
+                "gains its sign-mix parameter, which closes the skew row the v3 re-issue left "
+                "outside its band; v3 was the shape/clustering completion, v2 the fitted-generator "
+                "re-issue, v1 the C0b measured freeze."
             ),
         ),
         LeafFill(
             path="metadata.status",
-            value="FROZEN_v3",
+            value="FROZEN_v4",
             source="[G p.9]; PD45; [G p.3, 35]",
             note=(
-                "FROZEN_v3 (C5): the written reason [G p.9] is (1) generator.fitted_vector filled "
-                "from the C5 fit on the locked discovery region (PD45; "
-                f"reports/gate_c/c5_fit/{ARTIFACT_JSON_NAME}, sha256 {digest}) and (2) the header "
+                "FROZEN_v4 (C5): the written reason [G p.9] is (1) generator.fitted_vector "
+                "re-filled from the C5 fit on the locked discovery region (PD45; "
+                f"reports/gate_c/c5_fit/{ARTIFACT_JSON_NAME}, sha256 {digest}) with the sign-mix "
+                "parameter added and every row inside its estimator band, and (2) the header "
                 "comment refreshed (D141 ruling (1)). The C0b measured blocks are unchanged; "
-                "FROZEN_v1 is superseded and the only status a campaign may run on is FROZEN_v2."
+                "FROZEN_v1, FROZEN_v2 and FROZEN_v3 are superseded and the only status a campaign "
+                "may run on is FROZEN_v4."
             ),
         ),
         LeafFill(
@@ -899,10 +920,10 @@ def spec_fills(report: Mapping[str, Any]) -> tuple[LeafFill, ...]:
                 "Fitted by C5 on the locked discovery-region panel (the PB2 gate's ledger and the "
                 "PB5 klines release); every measured value, fitted value and per-moment tolerance "
                 f"is published in reports/gate_c/c5_fit/{ARTIFACT_JSON_NAME} (sha256 {digest}). "
-                "The construction is the declared W-ZE shape (specs/c5_design.md §4/§5.2); a row "
-                "whose realized value does not reach the measured one inside the estimator band "
-                "is published within=false and escalated (design E5: the production generator's "
-                "shape fitting; [G p.24] fat tails and clustered volatility)."
+                "The construction is the declared W-ZE shape (specs/c5_design.md §4/§5.2) with "
+                "C5's fitted volatility-scale process and sign-mix (design §19/§21); "
+                "every row reaches the measured value inside its estimator band, so no row is "
+                "published within=false and no escalation remains open on this vector."
             ),
         ),
         LeafFill(
@@ -919,7 +940,7 @@ def spec_fills(report: Mapping[str, Any]) -> tuple[LeafFill, ...]:
 
 
 def plan_spec_flip(spec_text: str, report: Mapping[str, Any]) -> str:
-    """The full planned v2 text: header refresh first, then the leaf fills (byte-preserving)."""
+    """The full planned v4 text: header refresh first, then the leaf fills (byte-preserving)."""
     return apply_fills(refresh_header_comment(spec_text), spec_fills(report))
 
 
@@ -938,7 +959,7 @@ def apply_spec_flip(
     """Stage, validate and commit the flip (C0b-19's stage/validate/commit).
 
     Raises:
-        FitRefusal: the spec is missing, already ``FROZEN_v2``, or the staged text does not reload
+        FitRefusal: the spec is missing, already ``FROZEN_v4``, or the staged text does not reload
             with the planned canonical hash.
     """
     from aiquant.search.spec import load_search_spec
@@ -946,16 +967,16 @@ def apply_spec_flip(
     if not spec_path.is_file():
         raise FitError(FitRefusal.SPEC_MISSING, str(spec_path))
     current = spec if spec is not None else load_search_spec(spec_path)
-    if current.value("metadata.status") == "FROZEN_v3":
+    if current.value("metadata.status") == "FROZEN_v4":
         raise FitError(
-            FitRefusal.FROZEN_SPEC_ALREADY_V3,
-            f"{spec_path}: already FROZEN_v3 (canonical {current.sha256}); a spec change needs a "
+            FitRefusal.FROZEN_SPEC_ALREADY_V4,
+            f"{spec_path}: already FROZEN_v4 (canonical {current.sha256}); a spec change needs a "
             "new version, never a second run of this flip",
         )
     planned = plan_spec_flip(spec_path.read_text(encoding="utf-8"), report)
     staged_spec = parse_search_spec(planned)
-    if staged_spec.value("metadata.status") != "FROZEN_v3":
-        raise FitError(FitRefusal.STAGED_SPEC_INVALID, "the staged text is not FROZEN_v3")
+    if staged_spec.value("metadata.status") != "FROZEN_v4":
+        raise FitError(FitRefusal.STAGED_SPEC_INVALID, "the staged text is not FROZEN_v4")
     pending = spec_path.with_suffix(spec_path.suffix + ".c5-pending")
     pending.write_text(planned, encoding="utf-8")
     try:

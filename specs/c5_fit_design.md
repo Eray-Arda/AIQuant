@@ -793,3 +793,200 @@ properties are untouched (the fixture tape is unchanged; the C5 gate suite and t
 pass). Every test the v3 bump invalidated was updated to assert the new truth with the same
 strength (the search-spec pins, the C6 fixture spec, the record schema's status const, the C5
 landing tests, the machinery tests' new signatures).
+
+## 21. The E8 sign-mix completion (v4) — the mechanism, the grid and the stop-boundary
+
+Ruling (2026-10-15): the sign-mix is the **last shape mechanism in 0C**. Whether or not the grid
+lands all three scored shape rows inside their ratified bands, the outcome is final for the shape
+work: if it cannot, the best-achievable point is published with the full trade-off evidence and
+the controller rules on acceptance; the certification then proceeds on whatever is frozen. No
+further shape refinement will be commissioned before Gate C. The fixture-scale worlds and the
+shuffle gates are untouched (production construction only, again).
+
+### 21.1 The mechanism
+
+One added parameter on the fitted volatility-scale process: **`scale_sign_mix`** — the fraction of
+the *active* (above-1 scale) days whose whole-row contribution is sign-flipped, flipped
+deterministically in day order (`round(mix * active_count)` of the active days, the earliest
+first). The tape is then recentred per row at the working precision, so the zero-conditional-mean
+identity survives (and its realized residual is now *published* — see §21.4).
+
+```
+r_{i,d} = k * (-1)^{flipped_d} * S_d * [ lambda_i*u_d*f + a_i*b_d + c_i*e_d ] - row_mean_i
+```
+
+**Why it decouples the two defects** (the coordinator's reading, measured): a sign flip leaves
+|r| — and therefore the second and fourth moments and the squared-return autocorrelation —
+untouched, while it moves the *third* moment. The invariance is exact for the flip *before* the
+per-row recentring; the recentring then moves every standardized statistic slightly (measured:
+kurtosis < 1 %, ar1 < 2 % across the whole mix range, table below), while the skew moves by the
+whole distance. Measured on the real panel at the v3 member (A=6, φ=0.02, L=3, p=7), by mix:
+
+| mix | standardized kurtosis | standardized skew | per-instrument ar1 mean |
+|---|---|---|---|
+| 0.00 | 17.8007 | 1.5665 | 0.08643 |
+| 0.05 | 17.7930 | 1.5871 | 0.08688 |
+| 0.10 | 17.7825 | 1.6347 | 0.08742 |
+| **0.15** | **17.8557** | **1.2445** | 0.08720 |
+| **0.20** | **17.8461** | **1.2923** | 0.08755 |
+| 0.25 | 17.9067 | 0.8822 | 0.08723 |
+| 0.50 | 17.9352 | 0.2208 | 0.08731 |
+
+The kurtosis moves by < 1 % and the ar1 by < 2 % across the whole mix range, while the skew walks
+from 1.567 through the ratified band `[1.014, 1.434]` at mix 0.15–0.20. All three scored rows are
+therefore jointly reachable — subject to the fit's grid confirming it on the realized
+construction (§21.3).
+
+### 21.2 The declared grid (revised) and the fit rule
+
+The grid is narrowed to the region the v3 run identified and gains the mix dimension:
+`A ∈ {5, 6} × φ ∈ {0.02} × L ∈ {3} × p ∈ {6, 7} × mix ∈ {0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30}`
+= **28 members**, each evaluated by the same exact per-class evaluator, scored by the same
+declared maximum-normalized-deviation rule over the same three targets, with the same
+deterministic tie-break (amplitude, occupancy, run length, phase, then mix). The factor-load
+scale solving the average-pairwise-correlation target is re-solved by bisection for **every
+`(member, mix)` pair** — never once per member — for the reason recorded in §21.5. The realized
+values of the selected member are computed by the same general moment functions as the measured
+column.
+
+### 21.3 The outcome rule (the stop-boundary)
+
+* if the selected member lands `skew`, `kurtosis` and `ar1_of_squared_returns` **all inside their
+  block-resampled bands simultaneously**, the spec is re-issued as **FROZEN_v4** (written reason:
+  the E8 sign-mix completion) with `SUPERSEDED_STATUSES = ("FROZEN_v1", "FROZEN_v2", "FROZEN_v3")`,
+  the flip replaying byte-for-byte from the recorded **v3** input of record
+  (`tests/unit/search/c5_spec_frozen_v3.yaml`);
+* if it does not, the best-achievable point is published with the grid's head as its trade-off
+  evidence and the spec is re-issued as FROZEN_v4 **anyway** (a real mechanism landed and the
+  vector changed), with the false rows and their gaps recorded exactly as before;
+* either way the shape work stops here: the report's `limits` block and this design state the
+  stop-boundary, and the controller rules on acceptance before Gate C.
+
+### 21.4 Two precision statements carried with the mechanism
+
+* **The zero-mean identity's realized residual is published.** The construction recentres each row
+  in the declared 50-digit decimal working precision (never in exact rationals), so a row's sum is
+  zero to that precision rather than bit-exactly zero; the artifact's diagnostics now carry
+  `zero_mean_residual_max` (the largest realized |row sum| over the fitted tape) and the
+  zero-conditional-mean row's source states the rounding, so the identity's claim is checkable
+  rather than asserted. The report's row keeps `fitted = 0` and `tolerance = 0` because the
+  residual is far below the published 25-digit rendering — the published cells are exact *as
+  rendered*, and the residual is printed beside them.
+* **The sign flip is deterministic and declared**: no randomness, no seed — the first
+  `round(mix * active_count)` active days in day order. `scale_sign_mix` is published in the
+  fitted vector like every other parameter.
+
+### 21.5 The ρ̄ solve: a recorded correction (first v4 run, superseded)
+
+The first v4 run solved the average-pairwise-correlation bisection **once per member**, on the
+*unflipped* rows, on the reasoning that the flips are common across instruments and therefore
+leave ρ̄ invariant. **That reasoning is wrong, and the first run's artifact measured it**: the
+flips are applied *before* each row's recentring, so they move the row means, and the row means
+enter the correlation. At the selected member (A=6, φ=0.02, L=3, p=7, mix=0.10, three flipped
+active days) the two analytic evaluations of the same `(profile, factor_scale)` differ in the
+sixth decimal:
+
+| evaluation | ρ̄ |
+|---|---|
+| analytic, no flips (the first run's bisection target) | 0.5193978466323319250234250749 |
+| analytic, flips applied (§19.3's `_construction_rows`) | 0.5193867897511080433530971353 |
+| the first run's realized tape (report row, general path) | 0.5193867897511080433530971 |
+| the measured target | 0.5193978466323319250234251 |
+
+The realized tape agrees with the **flipped** analytic to all 25 published digits — the
+construction and the evaluator were always consistent; only the bisection solved the wrong
+function, leaving the realized ρ̄ 1.11e-5 *below* the target (inside the 9.23e-3 band, so the row
+passed, but the solve was not the one the artifact claims). **Correction (landed in the same
+package, design §21.2 amended):** the bisection moves inside the mix loop and solves the flipped
+function for every `(member, mix)`, so the realized ρ̄ matches the measured ρ̄ to the published
+digits again; the fit's cost rises by 24 bisections (measured wall time is published in §22). The
+first run's artifact is superseded by the corrected run's and is not committed; the grid's head
+and the selected member may move, and the outcome rule of §21.3 applies to the corrected run.
+
+**Outcome of the corrected run** (§22): the selected member did **not** move — still A=6, φ=0.02,
+L=3, p=7, mix=0.10 — and the realized ρ̄ is the measured ρ̄ **to all 25 digits again**
+(0.5193978466323319250234251 on both sides); the re-solved factor-load scale moved in the seventh
+decimal (0.3392955886856744766019336 → 0.3393034551315334850878690), which moved the fitted
+kurtosis and skew in the fourth decimal (17.8007 → 17.8631, 1.5665 → 1.2239) without changing any
+row's `within`. The first run's artifacts (scratch only, `/tmp`) were never committed and are
+superseded by the digest-pinned record in §22.1.
+
+## 22. The v4 landing record (the sign-mix completion)
+
+### 22.1 The run and the artifacts
+
+Run 2026-10-15 from the worktree against the repository of record (`make c5-fit`'s command:
+`--phase write` twice, then `--phase freeze`; the freeze re-runs the fit). Measured wall:
+**3 m 06 s** and **3 m 11 s** for the two write runs (byte-identical) and **3 m 12 s** for the
+freeze. The freeze's artifacts are byte-identical to the write runs' (same digests), so the
+flip's write and a plain write agree exactly.
+
+* `reports/gate_c/c5_fit/fit_report.json` — schema `c5_moment_fit_report_v2`, sha256
+  **`3938d87cc1cf6af20ae1fd176c0c13b0f148ca00021e7443fe9c6aa588671871`**, self-digest
+  **`98f26b908087ba5878bc78ac25f7ab70843c92379cbb85fdc2e041de7e2a2fb4`**;
+* `reports/gate_c/c5_fit/fit_report.md` sha256
+  `a976ec155f2700e3b0fe118a583838f4046fc18a90ba2cb30d63833e87099952`;
+* the flip's input of record: `tests/unit/search/c5_spec_frozen_v3.yaml` (raw
+  `eb7a9fae14e903564cb3d975881ac8bcbf0e04939c8b7ebcbfe2eb6a48d15466`, canonical
+  `04ff2c16234e95b9d89962e4481315eaac5a585d5c2b74f93c386abb3b7d83d9` — exactly the status and
+  canonical hash the artifact's `provenance` records, because the fit ran before the flip);
+  the superseded generations' artifacts are kept: the file name is reused (the v3 report, whose
+  self-digest `139a567c…` the v3 snapshot cites, is the blob of commit `a696275`;
+  `git show a696275:reports/gate_c/c5_fit/fit_report.json`), the same convention as the v2→v3
+  re-issue;
+* `specs/search_spec.yaml` **FROZEN_v4**, canonical
+  **`00dde96a27ae61774cd01e514081f15f727ecd6a06419a88d380356ff7f0ca47`**, superseding v3
+  `04ff2c16…`, v2 `03832ecf…` and v1 `93b9348c…`; the flip filled the same five leaves as v3
+  (`metadata.spec_version`, `metadata.status`, `metadata.c0a_draft_scope`,
+  `generator.fitted_vector`, `unresolved.c0b_measured_blocks`) and replayed byte-for-byte from the
+  recorded v3 snapshot (`tests/unit/search/test_c5_fit_landing.py` proves the replay).
+
+### 22.2 The fitted vector and the rows
+
+Selected grid member: **amplitude 6, occupancy 0.02, run length 3, shape phase 7, sign-mix 0.10**
+(three of the active days sign-flipped — the first three in day order), with the re-solved
+factor-load scale `0.3393034551315334850878690` and the return scale
+`65.86922659591956092857760` milli (unchanged in all published digits).
+
+| row | measured | fitted | band | within | v3 status |
+|---|---|---|---|---|---|
+| `daily_return_sd` | 67.97281296913570685045629 | same to 25 digits | estimator SE 0.1957 | **true** | true |
+| `skew` (standardized pooled) | 1.223818588658494793857751 | 1.223943669386609867019860 | block SD 0.2101 | **true** (gap 1.25e-4) | **false** (1.5665, gap +0.343) |
+| `kurtosis` (standardized pooled) | 21.87627485360524197044396 | 17.86312382186106851579766 | block SD 4.4986 | **true** (gap 4.013) | true (17.8007) |
+| `ar1_of_squared_returns` (raw pooled) | 0.01616809420434710716495005 | 0.05698933567796469882657026 | block SD 0.103813702417727137038476987677 | **true** | true (0.05646) |
+| `average_pairwise_correlation` | 0.5193978466323319250234251 | same to 25 digits | estimator SE 0.00922638 | **true** | true |
+| `cross_sectional_dispersion` | 16.73045025295773168165500 | 16.77940078168784069406160 | estimator SE 0.9210 | **true** | true |
+| the three ledger rows + zero conditional mean | identities | identities | exact 0 | **true** | true |
+
+**All ten rows are `within: true` and the artifact's `gaps` list is empty** — the first v4-era
+state in which no row is published false. The v3 strengths are all preserved: sd and ρ̄ to 25
+digits, the scale dispersion, the ledger identities and the zero conditional mean (whose realized
+residual is published: `diagnostics.zero_mean_residual_max` = 1.04e-46, design §21.4).
+
+### 22.3 The published mechanism evidence and the stop-boundary
+
+`diagnostics.fit_grid` publishes the 28-member declared grid with each member's sign-mix
+(`declared.sign_mixes = [0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30]`) and the head's three members,
+all A=6 / φ=0.02 / L=3 / p=7 at mixes 0.10, 0.15 and 0.20 — the same region the probe table of
+§21.1 measured, with the realized values differing from the probe only in the fourth decimal
+(the probe ran the general path at the v3 member's factor scale; the fit re-solves the scale per
+mix, §21.5). The mechanism's own cost is published rather than hidden: the fitted skew is
+1.22394 against the measured 1.22382 (gap 1.25e-4, 0.06 % of the band) while the fitted kurtosis
+17.863 sits 4.013 below the measured 21.876 (89 % of its band) — the fit's score is dominated by
+the kurtosis row, exactly as the trade-off analysis predicted. The `limits` block states the
+stop-boundary (the sign-mix is the last shape mechanism before Gate C; the controller rules on
+acceptance) and escalation **E8** records the mechanism, the correction and the stop-boundary;
+**E5** is rewritten to record that the shape work landed and that no tolerance was ever widened.
+
+### 22.4 Verification at the landing
+
+Run from the worktree: the three fit runs above (byte-identity across the write pair and the
+freeze), `tests/unit/search` + `tests/unit/nulls` + `tests/unit/campaigns`, `make oracles`,
+`ruff check`/`format --check`, `mypy --strict src` and the full `make check` on the committed
+tree — the final report records each command with its real output. Every test the v4 bump
+invalidated now asserts the new truth with the same strength: the landing suite replays the flip
+from the recorded v3 snapshot and asserts the v4 status/version/pins, the search-spec suite pins
+`SUPERSEDED_STATUSES = (FROZEN_v1, FROZEN_v2, FROZEN_v3)` and the 19-item fitted vector, the C6
+fixture spec carries `FROZEN_v4`, the record schema's status const follows the loader, and the
+C0b/C4/P1 suites' pinned statuses move with it. The fixture-scale worlds, the shuffle gates and
+their exact-0 properties are untouched (the production construction only).

@@ -4,9 +4,10 @@ The **fixture spec** is built from the real ``specs/search_spec.yaml`` tree with
 (status, the two C0B-MEASURED blocks, MERNE, the C6-A3 draw procedure), re-validated through the
 real loader, and hashed with the real canonical procedure. Nothing here edits the real spec file.
 
-Since C5's re-issue the real spec **is** ``FROZEN_v2`` (C0b's measured blocks, then C5's filled
-``generator.fitted_vector`` and the refreshed header), so the C6 refusal paths that need an
-earlier spec read a recorded snapshot instead: the not-yet-C0b case reads the **recorded pre-flip
+Since C5's re-issues the real spec is **frozen** (today ``FROZEN_v4``: C0b's measured blocks,
+then C5's filled ``generator.fitted_vector``, the refreshed header, the volatility-scale process
+and the sign-mix), so the C6 refusal paths that need an earlier spec read a recorded snapshot
+instead: the not-yet-C0b case reads the **recorded pre-flip
 DRAFT** text (:data:`DRAFT_SPEC_SNAPSHOT` — the C0b flip's input of record, whose raw and
 canonical hashes are asserted against ``reports/gate_c/c0b/manifest.json`` by the C0b suite), and
 the *unfitted-generator* case is built by deleting the fitted vector from the fixture tree
@@ -63,9 +64,9 @@ FIXTURE_FITTED_VECTOR: tuple[str, ...] = (
     "fit_report_sha256=" + "f" * 64,
 )
 
-#: The declared overrides that turn the real FROZEN_v3 tree into the fixture's frozen spec.
+#: The declared overrides that turn the real FROZEN_v4 tree into the fixture's frozen spec.
 FROZEN_OVERRIDES: tuple[tuple[str, object], ...] = (
-    ("metadata.status", "FROZEN_v3"),
+    ("metadata.status", "FROZEN_v4"),
     ("partition.market_data_cutoff", "2026-09-30"),
     ("partition.first_discovery_date", "2020-01-01"),
     ("partition.coverage_digest", "b" * 64),

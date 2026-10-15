@@ -17,7 +17,7 @@ here). The fit is a **non-selecting, discovery-region-only** read of the frozen 
 
 No clock, no randomness, no network, no float: every published number is an exact ``Fraction``, a
 declared-precision ``Decimal`` (``ROUND_HALF_EVEN``) or a count. This module writes nothing;
-``real_fit_spec`` owns the artifact write and the FROZEN_v2 flip.
+``real_fit_spec`` owns the artifact write and the FROZEN_v4 flip.
 """
 
 from __future__ import annotations
@@ -80,6 +80,7 @@ __all__ = [
     "tolerance_of",
     "vector_sha256",
     "within_tolerance",
+    "zero_mean_residual",
 ]
 
 #: The measured discovery-region moments, in PD45's order (the fixture's row order).
@@ -126,11 +127,13 @@ QUANTILE_LEVELS: Final[tuple[str, ...]] = (
 BOOTSTRAP_BLOCK_DAYS: Final = 7
 BOOTSTRAP_REPETITIONS: Final = 100
 BOOTSTRAP_SEED: Final = 20261015
-#: The fit's declared grid (design §19.2): amplitudes, occupancies, run lengths, shape phases.
-FIT_AMPLITUDES: Final[tuple[str, ...]] = ("2", "3", "4", "5", "6")
-FIT_OCCUPANCIES: Final[tuple[str, ...]] = ("0.02", "0.05", "0.10")
-FIT_RUN_DAYS: Final[tuple[int, ...]] = (1, 2, 3)
-FIT_PHASES: Final[tuple[int, ...]] = (0, 4, 6, 7)
+#: The fit's declared grid (design §19.2, narrowed and extended by §21.2).
+FIT_AMPLITUDES: Final[tuple[str, ...]] = ("5", "6")
+FIT_OCCUPANCIES: Final[tuple[str, ...]] = ("0.02",)
+FIT_RUN_DAYS: Final[tuple[int, ...]] = (3,)
+FIT_PHASES: Final[tuple[int, ...]] = (6, 7)
+#: The E8 sign-mix fractions (design §21): the share of active days whose row is sign-flipped.
+FIT_SIGN_MIXES: Final[tuple[str, ...]] = ("0", "0.05", "0.10", "0.15", "0.20", "0.25", "0.30")
 #: The fit solver's iteration bound and relative bracket tolerance (design §8.1).
 SOLVER_ITERATIONS: Final = 200
 SOLVER_TOLERANCE: Final = Decimal("1e-30")
@@ -169,7 +172,7 @@ class FitRefusal(StrEnum):
     HEADER_SHAPE_UNSUPPORTED = "HEADER_SHAPE_UNSUPPORTED"
     HEADER_MARKER_NOT_UNIQUE = "HEADER_MARKER_NOT_UNIQUE"
     STAGED_SPEC_INVALID = "STAGED_SPEC_INVALID"
-    FROZEN_SPEC_ALREADY_V3 = "FROZEN_SPEC_ALREADY_V3"
+    FROZEN_SPEC_ALREADY_V4 = "FROZEN_SPEC_ALREADY_V4"
 
 
 class FitError(ValueError):
@@ -1136,6 +1139,8 @@ class FittedVector:
     scale_occupancy: Decimal
     scale_run_days: int
     scale_phase: int
+    #: The E8 sign-mix: the share of active days whose whole-row contribution is sign-flipped.
+    scale_sign_mix: Decimal
     per_instrument_scale_milli: tuple[tuple[str, Decimal], ...]
     per_instrument_scale_sha256: str
     eligible_count_path_sha256: str
@@ -1256,6 +1261,7 @@ def construction_series(
         run_days=vector.scale_run_days,
         phase=vector.scale_phase,
     )
+    flips = sign_flips(profile, _sig_decimal(vector.scale_sign_mix, sig=ROOT_SIGNIFICANT_DIGITS))
     sign = Decimal(-1) if vector.factor_channel_sign == "negative" else Decimal(1)
     scales = dict(vector.per_instrument_scale_milli)
     with localcontext(_WORKING):
@@ -1274,7 +1280,8 @@ def construction_series(
             factor = vector.factor_load_scale * sign
             idio = vector.idio_load_scale
             base = [
-                profile[day_index]
+                flips[day_index]
+                * profile[day_index]
                 * (
                     lam * factor * shape.u[day_index]
                     + idio * (a * shape.b[day_index] + c * shape.e[day_index])
@@ -1336,6 +1343,21 @@ def fitted_measurement(measurement: PanelMeasurement, vector: FittedVector) -> P
     )
 
 
+def sign_flips(profile: Sequence[Decimal], mix: Decimal) -> tuple[Decimal, ...]:
+    """The deterministic sign flips of the sign-mix (design section 21.1).
+
+    The first ``round(mix * active_count)`` active days in day order are flipped (a declared rule,
+    no randomness, no seed); every other day is +1. The flips are common across instruments, so
+    they leave the pairwise correlations untouched and move only the third moment.
+    """
+    active = [index for index, value in enumerate(profile) if value != 1]
+    if mix < 0 or mix > 1:
+        raise FitError(FitRefusal.SAMPLE_TOO_SMALL, f"sign mix {mix} is outside [0, 1]")
+    flipped_count = int((mix * len(active)).to_integral_value(rounding=ROUND_HALF_EVEN))
+    flipped = set(active[:flipped_count])
+    return tuple(Decimal(-1) if index in flipped else Decimal(1) for index in range(len(profile)))
+
+
 def fitted_instrument_ids(measurement: PanelMeasurement) -> tuple[str, ...]:
     """The instruments the fitted construction carries: those with a *measurable* scale.
 
@@ -1382,13 +1404,16 @@ def _construction_rows(
     profile: Sequence[Decimal],
     factor_scale: Decimal,
     idio_scale: Decimal,
+    flips: Sequence[Decimal] | None = None,
 ) -> Mapping[tuple[Fraction, Fraction, Fraction], tuple[Decimal, ...]]:
-    """One centred, unit-sd row per instrument class (the scale process applied per day)."""
+    """One centred, unit-sd row per instrument class (the scale process and sign-mix per day)."""
+    signs = tuple(Decimal(1) for _ in range(shape.days)) if flips is None else tuple(flips)
     out: dict[tuple[Fraction, Fraction, Fraction], tuple[Decimal, ...]] = {}
     for loadings in sorted(set(shape.classes)):
         lam, a, c = _loadings_decimal(loadings)
         raw = [
-            profile[index]
+            signs[index]
+            * profile[index]
             * (
                 lam * factor_scale * shape.u[index]
                 + idio_scale * (a * shape.b[index] + c * shape.e[index])
@@ -1419,6 +1444,7 @@ def _analytic_shape_statistics(
     normalized: Sequence[Decimal],
     profile: Sequence[Decimal],
     factor_scale: Decimal,
+    flips: Sequence[Decimal] | None = None,
 ) -> tuple[Decimal, Decimal, Decimal]:
     """``(standardized_kurtosis, standardized_skew, pooled_ar1_raw)`` by class factorization.
 
@@ -1426,7 +1452,7 @@ def _analytic_shape_statistics(
     own sd) and appear in the pooled ar1 only through ``sum_i multiplier_i**4`` per class, so the
     evaluator is exact and cheap -- the fit grid's inner loop (design §19.2).
     """
-    rows = _construction_rows(shape, profile, factor_scale, Decimal(1))
+    rows = _construction_rows(shape, profile, factor_scale, Decimal(1), flips)
     counts = _class_counts(shape)
     with localcontext(_WORKING):
         fourth: dict[tuple[Fraction, Fraction, Fraction], Decimal] = {}
@@ -1460,9 +1486,15 @@ def _profile_rho_bar(
     shape: _Shape,
     profile: Sequence[Decimal],
     factor_scale: Decimal,
+    flips: Sequence[Decimal] | None = None,
 ) -> Decimal:
-    """The pair-count-weighted mean pairwise correlation with the scale process applied."""
-    rows = _construction_rows(shape, profile, factor_scale, Decimal(1))
+    """The pair-count-weighted mean pairwise correlation with the scale process applied.
+
+    The sign-mix enters here too (design §21.1): the flips are applied *before* the per-row
+    recentring, so they move each row's mean and the correlations are **not** exactly invariant --
+    the factor scale is therefore re-solved for every ``(member, mix)`` pair.
+    """
+    rows = _construction_rows(shape, profile, factor_scale, Decimal(1), flips)
     counts = _class_counts(shape)
     with localcontext(_WORKING):
         classes = sorted(rows)
@@ -1497,6 +1529,7 @@ class GridMember:
     occupancy: Decimal
     run_days: int
     phase: int
+    sign_mix: Decimal
     factor_load_scale: Decimal
     standardized_kurtosis: Decimal
     standardized_skew: Decimal
@@ -1579,6 +1612,7 @@ def fit_vector(
         scale_occupancy=_sig_decimal(best.occupancy, sig=ROOT_SIGNIFICANT_DIGITS),
         scale_run_days=best.run_days,
         scale_phase=best.phase,
+        scale_sign_mix=_sig_decimal(best.sign_mix, sig=ROOT_SIGNIFICANT_DIGITS),
         per_instrument_scale_milli=per_instrument,
         per_instrument_scale_sha256=vector_sha256(
             [render_significant(scale, ROOT_SIGNIFICANT_DIGITS) for _, scale in per_instrument]
@@ -1606,6 +1640,21 @@ def fit_targets(shape: ShapeStatistics, bands: ShapeBands) -> FitTargets:
     )
 
 
+def zero_mean_residual(series: Mapping[str, Mapping[date, Decimal]]) -> Decimal:
+    """The largest realized ``|row sum|`` of a construction (design §21.4).
+
+    The rows are recentred in the declared 50-digit working precision, so a row's sum is zero *to
+    that precision* rather than bit-exactly zero; the artifact publishes this bound beside the
+    zero-conditional-mean row instead of asserting exactness.
+    """
+    worst = Decimal(0)
+    with localcontext(_WORKING):
+        for values in series.values():
+            total = abs(_sum(values.values()))
+            worst = max(worst, total)
+    return worst
+
+
 def normalized_scales(measurement: PanelMeasurement) -> tuple[Decimal, ...]:
     """The fitted instruments' multipliers normalized by their mean (the grid's own input)."""
     instruments = fitted_instrument_ids(measurement)
@@ -1622,12 +1671,15 @@ def fit_grid(
     normalized: Sequence[Decimal],
     targets: FitTargets,
 ) -> tuple[GridMember, ...]:
-    """The declared fit grid's members, best (lowest score) first (design §19.2).
+    """The declared fit grid's members, best (lowest score) first (design §19.2 and §21.2).
 
-    The score is the maximum normalized absolute deviation over the three scored targets; the
-    sort's tie-break is the declared deterministic one (smallest amplitude, occupancy, run length,
-    phase). The returned tuple is the achievable-range evidence: the report publishes its head, so
-    a target outside every member is visible in the artifact itself.
+    The score is the maximum normalized absolute deviation over the three scored targets. Each
+    ``(member, mix)`` pair re-solves its own factor-load scale against the measured average
+    pairwise correlation (the sign flips precede the per-row recentring, so rho-bar is not exactly
+    invariant under the mix -- design §21.5). The sort's tie-break is the declared deterministic
+    one (smallest amplitude, occupancy, run length, phase, then sign-mix). The returned tuple is
+    the achievable-range evidence: the report publishes its head, so a target outside every member
+    is visible in the artifact itself.
     """
     members: list[GridMember] = []
     for amplitude_text in FIT_AMPLITUDES:
@@ -1644,39 +1696,50 @@ def fit_grid(
                         phase=phase,
                     )
 
-                    def rho_of(
-                        factor_scale: Decimal, _profile: Sequence[Decimal] = profile
-                    ) -> Decimal:
-                        return _profile_rho_bar(shape, _profile, factor_scale)
+                    for mix_text in FIT_SIGN_MIXES:
+                        mix = Decimal(mix_text)
+                        flips = sign_flips(profile, mix)
 
-                    factor_scale, _bracketed = _bisect(
-                        rho_of,
-                        target=moments.average_pairwise_correlation,
-                        low=Decimal("1e-6"),
-                        high=Decimal("1e6"),
-                    )
-                    kurtosis, skew, ar1 = _analytic_shape_statistics(
-                        shape, normalized, profile, factor_scale
-                    )
-                    score = max(
-                        abs(kurtosis - targets.standardized_kurtosis)
-                        / (targets.kurtosis_band or Decimal(1)),
-                        abs(skew - targets.standardized_skew) / (targets.skew_band or Decimal(1)),
-                        abs(ar1 - targets.pooled_ar1_raw) / (targets.ar1_band or Decimal(1)),
-                    )
-                    members.append(
-                        GridMember(
-                            amplitude=amplitude,
-                            occupancy=occupancy,
-                            run_days=run_days,
-                            phase=phase,
-                            factor_load_scale=factor_scale,
-                            standardized_kurtosis=kurtosis,
-                            standardized_skew=skew,
-                            pooled_ar1_raw=ar1,
-                            score=score,
+                        def rho_of(
+                            factor_scale: Decimal,
+                            _profile: Sequence[Decimal] = profile,
+                            _flips: Sequence[Decimal] = flips,
+                        ) -> Decimal:
+                            # the flips are applied before the per-row recentring, so rho-bar is
+                            # NOT exactly invariant under the mix: each mix re-solves its own
+                            # factor scale (design §21.1's correction)
+                            return _profile_rho_bar(shape, _profile, factor_scale, _flips)
+
+                        factor_scale, _bracketed = _bisect(
+                            rho_of,
+                            target=moments.average_pairwise_correlation,
+                            low=Decimal("1e-6"),
+                            high=Decimal("1e6"),
                         )
-                    )
+                        kurtosis, skew, ar1 = _analytic_shape_statistics(
+                            shape, normalized, profile, factor_scale, flips
+                        )
+                        score = max(
+                            abs(kurtosis - targets.standardized_kurtosis)
+                            / (targets.kurtosis_band or Decimal(1)),
+                            abs(skew - targets.standardized_skew)
+                            / (targets.skew_band or Decimal(1)),
+                            abs(ar1 - targets.pooled_ar1_raw) / (targets.ar1_band or Decimal(1)),
+                        )
+                        members.append(
+                            GridMember(
+                                amplitude=amplitude,
+                                occupancy=occupancy,
+                                run_days=run_days,
+                                phase=phase,
+                                sign_mix=mix,
+                                factor_load_scale=factor_scale,
+                                standardized_kurtosis=kurtosis,
+                                standardized_skew=skew,
+                                pooled_ar1_raw=ar1,
+                                score=score,
+                            )
+                        )
     members.sort(
         key=lambda member: (
             member.score,
@@ -1684,6 +1747,7 @@ def fit_grid(
             member.occupancy,
             member.run_days,
             member.phase,
+            member.sign_mix,
         )
     )
     return tuple(members)
