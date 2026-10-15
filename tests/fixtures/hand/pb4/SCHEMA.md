@@ -12,7 +12,8 @@ Source of truth: [G] = `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation
 `docs/plan_phase0b.md` (frozen, D82) PB4 and PD10, PD13 v2, PD16 v2, PD20, PD21, PD24, PD27, PD28;
 `docs/decision_log.md` D82–D88 (D83 delay, D84 carry capital, D85 tolerance v2, D86 availability), D98
 (settlement-mark venue convention) and D99 (E-1: class (iii) belongs to PB4); `specs/crypto_spec.yaml`
-DRAFT_v1 (parameter paths cited per value). **No duplication of PB3**: per-fill 5+2+3 cost arithmetic,
+(authored against DRAFT_v1; now FROZEN_v3 -- the cited leaves are unchanged by the D105 freeze and the
+v2 + v3 additive amendments; parameter paths cited per value). **No duplication of PB3**: per-fill 5+2+3 cost arithmetic,
 lot rounding, min-notional drops, cancelled remainders, the class-(i)/(ii) orderings, the carry day and
 the D86 one-millisecond pair are PB3's (`tests/fixtures/hand/pb3/`); PB4 fixtures apply those rules at
 the portfolio/risk/stress layer only. All instruments are fictional, all prices synthetic, all instants

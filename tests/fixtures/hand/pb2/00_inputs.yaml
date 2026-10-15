@@ -1,6 +1,8 @@
 # PB2 hand fixture (crypto instrument master + frozen starter eligibility ledger, Gate B1).
 # Independent oracle: written by the fixture author from [G] = docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf
-# (pp.13, 14, 27, 34, 35), docs/plan_phase0b.md (frozen, D82-D88), specs/crypto_spec.yaml (DRAFT_v1) and docs/decision_log.md
+# (pp.13, 14, 27, 34, 35), docs/plan_phase0b.md (frozen, D82-D88),
+# specs/crypto_spec.yaml (authored against DRAFT_v1; now FROZEN_v3 -- the D105 freeze and the v2 + v3
+# additive amendments changed no value this fixture quotes) and docs/decision_log.md
 # (D86, D87, D88) only -- no src/ was read. The world is SYNTHETIC; the archive facts (52 dated-delivery directories,
 # 17 *SETTLED* artifacts, the non-ASCII symbols, 1000X scaling) are real [G p.14] / plan facts-table facts reproduced here as a world.
 # Do not edit values by hand: a fixture changes only through a documented re-derivation.
@@ -94,7 +96,7 @@ conventions_used:
 spec_status_at_authoring:
   path: specs/crypto_spec.yaml
   status: DRAFT_v1
-  note: labels the fixture cites are the DRAFT_v1 values; a real-data run refuses any status other than FROZEN_v1. The values this fixture needs are already frozen rows (PD-frozen or [G]); the four `unresolved` rows (dates.sample_*, unresolved.stablecoin_underlying_list, unresolved.leveraged_token_pattern_list, unresolved.spot_fallback_decision) are the ones PB2 must fill -- see SCHEMA.md U-B2-2.
+  note: 'the spec''s status at authoring, kept as the historical record -- the value stays DRAFT_v1 (the E7 convention: authoring-time records stay historically true). The spec froze later the same day as FROZEN_v1 (D105) and became FROZEN_v3 with the v2 + v3 additive amendments, which changed no value this fixture quotes; a real-data run refuses any status other than FROZEN_v3. The values this fixture needs are frozen rows (PD-frozen or [G]); of the four rows that were `unresolved` at authoring and touch this fixture, dates.sample_* and the two PD7 lists now carry values in the spec (D105, v2) and unresolved.spot_fallback_decision is still unresolved -- see SCHEMA.md U-B2-2.'
   unresolved_rows_that_touch_this_fixture:
   - unresolved.stablecoin_underlying_list
   - unresolved.leveraged_token_pattern_list

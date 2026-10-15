@@ -8,7 +8,8 @@ unrealized P&L, fees, funding, equity and traded notional, plus the [G p.17] led
 Source of truth: [G] = `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf`, pages 8, 9, 16, 17, 18, 19
 read in full (plus p.7 for the reason codes and p.27 for prefix invariance); `docs/plan_phase0b.md` (frozen, D82) PB3,
 PB4 and PD9, PD10, PD13, PD16, PD20, PD21, PD24, PD27; `docs/decision_log.md` D83–D88 and the coordinator correction of
-2026-10-11 (the PB1 slice settlement-mark verification; D98 pending); `specs/crypto_spec.yaml` (DRAFT_v1); the house style
+2026-10-11 (the PB1 slice settlement-mark verification; D98 pending); `specs/crypto_spec.yaml` (authored against
+DRAFT_v1; now FROZEN_v3 -- the cited leaves are unchanged by the D105 freeze and the v2 + v3 additive amendments); the house style
 of `tests/fixtures/hand/runner/`, `tests/fixtures/hand/d79/` and `tests/fixtures/hand/runner_account/`.
 All instruments are **fictional**, all prices are **synthetic**, all instants are real UTC. No vendor data; the fixture
 author read no file under `src/`.

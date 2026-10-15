@@ -1,4 +1,4 @@
-# PB2 hand-fixture schema (`schema_version: 1`; `specs/crypto_spec.yaml` DRAFT_v1, `docs/plan_phase0b.md` frozen D82-D88)
+# PB2 hand-fixture schema (`schema_version: 1`; `specs/crypto_spec.yaml` authored against DRAFT_v1, now FROZEN_v3, `docs/plan_phase0b.md` frozen D82-D88)
 
 Purpose: hand fixtures for **PB2 — the crypto instrument master and the frozen starter eligibility ledger (Gate B1)**
 ([G p.14, 34]; Days 9-10 [G p.33]). For each 00:00 UTC decision they carry the eligibility set with a primary reason and
@@ -9,8 +9,10 @@ stops, the PD25 symbol-family classification and the PD26 coverage condition.
 Source of truth: **[G]** = `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf`, read in full at **pp.13-14**
 (acquisition and universe) plus pp.7, 8, 27, 34, 35 for the reason vocabulary, the per-event convention, prefix invariance,
 the B1 gate row and the starter-universe field list; `docs/plan_phase0b.md` (frozen 2026-10-11, D82) PB2, its facts table and
-plan ambiguities 2, 4, 9, 10; `docs/decision_log.md` **D86, D87, D88**; `specs/crypto_spec.yaml` (DRAFT_v1 — the parameter
-paths are cited per value, and the four `unresolved` rows that touch PB2 are listed in section 11). No `src/` was read.
+plan ambiguities 2, 4, 9, 10; `docs/decision_log.md` **D86, D87, D88**; `specs/crypto_spec.yaml` (authored
+against DRAFT_v1; now FROZEN_v3 -- the values this fixture quotes are unchanged by the D105 freeze and the
+v2 + v3 additive amendments; the parameter paths are cited per value, and the four rows that were
+`unresolved` at authoring and touch PB2 are listed in section 11). No `src/` was read.
 
 The world is **synthetic**. The archive *facts* it reproduces (52 dated-delivery directories, 17 `*SETTLED*` artifacts including
 a doubled one, non-ASCII symbols without mark files, `1000X` denomination scaling) are real [G p.14] / plan facts-table facts
@@ -232,8 +234,13 @@ become eligible while `TIEB10USDT` is pushed below the cut.
 
 ## 7. CONDITIONALITY: the PD7 lists are INPUT PARAMETERS
 
-`specs/crypto_spec.yaml` carries `unresolved.stablecoin_underlying_list` and `unresolved.leveraged_token_pattern_list` with the
-note that PB2 finalises them. This fixture therefore carries the lists as **input parameters** in `00_inputs.yaml`
+When this fixture was authored, `specs/crypto_spec.yaml` carried `unresolved.stablecoin_underlying_list` and
+`unresolved.leveraged_token_pattern_list` as unresolved rows with the note that PB2 finalises them. The spec now
+(FROZEN_v3; the lists finalised in v2, D110) carries both as value rows, and its own note on the pattern list says the
+list "binds in the PB2 fixture world": the seven stablecoins are exactly the fixture's proposed default, and the frozen
+pattern list is the four patterns plus two measured `!` exemptions (JUPUSDT, SYRUPUSDT) that match no instrument in this
+world, so a test binding the conditional cases to the frozen lists resolves them exactly as this file's illustration
+does. This fixture therefore carries the lists as **input parameters** in `00_inputs.yaml`
 (`pd7_parameters`) and marks every dependent case in `06_families_and_coverage.yaml` with a `binding:` field:
 
 | case | classification | binding |
@@ -349,7 +356,9 @@ reading it encodes so a change is mechanical and visible.
   different frozen order the `primary_reason` of the 11 (D1) / 10 (D2, D3) `order_sensitive` instruments could move, and
   nothing else changes; file 01 lists them and also publishes the order-independent `failing_reasons_set`.
 - **U-B2-2 The PD7 lists.** See section 7. `unresolved.stablecoin_underlying_list` and
-  `unresolved.leveraged_token_pattern_list` are PB2's to fill with per-instrument evidence.
+  `unresolved.leveraged_token_pattern_list` were PB2's to fill with per-instrument evidence; the spec's v2 (D110) now
+  carries both as value rows (the pattern list adds the two measured `!` exemptions, which match no instrument in this
+  world), and the fixture's input-parameter treatment and the conditional cases are unchanged.
 - **U-B2-3 A partial first day and PD3.** PD23 says "a day with a missing/failed hour is a gap handled by PD3", so
   `PART23USDT` carries **both** `below_min_observed_days` and `incomplete_feature_window` at D1. A builder that treats the
   first (partial) day as a listing artefact rather than a gap must drop the second code; the fixture's primary reason does not

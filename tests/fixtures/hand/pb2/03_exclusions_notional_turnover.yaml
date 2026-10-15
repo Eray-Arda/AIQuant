@@ -1,6 +1,8 @@
 # PB2 hand fixture (crypto instrument master + frozen starter eligibility ledger, Gate B1).
 # Independent oracle: written by the fixture author from [G] = docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf
-# (pp.13, 14, 27, 34, 35), docs/plan_phase0b.md (frozen, D82-D88), specs/crypto_spec.yaml (DRAFT_v1) and docs/decision_log.md
+# (pp.13, 14, 27, 34, 35), docs/plan_phase0b.md (frozen, D82-D88),
+# specs/crypto_spec.yaml (authored against DRAFT_v1; now FROZEN_v3 -- the D105 freeze and the v2 + v3
+# additive amendments changed no value this fixture quotes) and docs/decision_log.md
 # (D86, D87, D88) only -- no src/ was read. The world is SYNTHETIC; the archive facts (52 dated-delivery directories,
 # 17 *SETTLED* artifacts, the non-ASCII symbols, 1000X scaling) are real [G p.14] / plan facts-table facts reproduced here as a world.
 # Do not edit values by hand: a fixture changes only through a documented re-derivation.
