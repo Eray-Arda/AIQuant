@@ -3,7 +3,8 @@
 The field list is the fixture's ``record_field_list.rows`` (``tests/fixtures/hand/c6/
 00_campaign_record.yaml``): campaign id, world and generator parameters, the campaign seed, the
 proposer policy version and its seed (``None`` + reason: the scripted proposer runs no RNG),
-the feedback exposed, ``prompt_hash`` (``None`` + reason ``no_llm_in_0c``), the spec hash, the code
+the feedback exposed, ``prompt_hash`` (``None`` + reason ``no_llm_in_0c`` in 0C; the Phase-1 LLM
+proposer's canonical hash with reason ``None``), the spec hash, the code
 commit, the per-stage counts **including the number of candidates reaching each stage and the number
 of campaigns that actually reached the primary test**, the hypothesis-family count and structure,
 the campaign error event ``I_b = 1[R_b > 0]``, the candidate-level pass rates kept separate, the FDR
@@ -33,9 +34,12 @@ from aiquant.campaigns.interfaces import Proposal
 from aiquant.nulls.manifest import WorldIndexRow, WorldManifest
 
 __all__ = [
+    "CRITIC_NOT_RUN_REASON",
+    "CRITIC_ROLE_PROPOSE_STAGE_FILTER",
     "NO_CANDIDATE_REACHED",
     "PASS_RATE_GATES",
     "PROMOTION_REASON_FINAL_DECISION",
+    "PROMPT_HASH_REASON_NO_LLM",
     "StageCounts",
     "campaign_aggregate",
     "campaign_record",
@@ -43,6 +47,19 @@ __all__ = [
     "mixed_truth_fdp",
     "rate_or_null",
 ]
+
+#: The reason ``prompt_hash`` is null in 0C: there is no model call to hash ([G p.25]; plan
+#: ambiguity 9; ``specs/search_spec.yaml`` ``proposer.prompt_hash_0c``). Phase 1's LLM proposer
+#: fills the field with its canonical prompt hash and this reason becomes ``None`` (PD53).
+PROMPT_HASH_REASON_NO_LLM: Final = "no_llm_in_0c"
+
+#: The critic's recorded role ([G p.28]'s propose-stage critique; reading C6-R15 in
+#: ``specs/c6_design.md``): it reviews proposals **before** the pipeline and drops the refused ones.
+CRITIC_ROLE_PROPOSE_STAGE_FILTER: Final = "propose_stage_filter"
+
+#: Why a record's critic block carries no board: no critic was passed to the runner for this
+#: campaign (missing is never zero - the version field still names the declared critic).
+CRITIC_NOT_RUN_REASON: Final = "no_critic_passed_to_the_runner"
 
 #: The reason a rate has no denominator ([G p.23]: a missing result is never a passing probability).
 NO_CANDIDATE_REACHED: Final = "no_candidate_reached_the_stage"
@@ -282,10 +299,30 @@ def campaign_record(
     proposer_seed_reason: str | None,
     critic_version: str,
     feedback: Mapping[str, object],
+    critic: Mapping[str, object] | None = None,
     runtime_cost: Mapping[str, object] | None = None,
     scale: str = "frozen",
+    prompt_hash: str | None = None,
+    prompt_hash_reason: str | None = PROMPT_HASH_REASON_NO_LLM,
 ) -> dict[str, Any]:
-    """Build one campaign's record (every fixture field, with the derived values exact)."""
+    """Build one campaign's record (every fixture field, with the derived values exact).
+
+    ``prompt_hash`` is the [G p.25] model-provenance field: null with reason
+    :data:`PROMPT_HASH_REASON_NO_LLM` while the proposer records no call (0C), and the Phase-1
+    proposer's canonical hash with reason ``None`` when it does (PD53). The pair is checked, so a
+    record never carries a hash without provenance or a null without a reason.
+
+    ``critic`` is the propose-stage filter's own block (reading C6-R15): the review counts, the
+    per-check refusal counts and one board row per reviewed proposal. ``None`` records the counts
+    as null with :data:`CRITIC_NOT_RUN_REASON` - no critic was passed to the runner, which is not
+    the same as a critic that reviewed nothing.
+    """
+    if (prompt_hash is not None) == (prompt_hash_reason is not None):
+        raise ValueError(
+            "a record carries either a prompt_hash or the reason it has none (missing is never an "
+            "empty hash): got "
+            f"prompt_hash={prompt_hash!r}, prompt_hash_reason={prompt_hash_reason!r}"
+        )
     families = _family_structure(proposals)
     promotion_r_b = counts.frozen_for_validation
     record: dict[str, Any] = {
@@ -309,9 +346,10 @@ def campaign_record(
         "proposer_seed": proposer_seed,
         "proposer_seed_reason": proposer_seed_reason,
         "critic_version": critic_version,
+        "critic": _critic_block(critic),
         "feedback_exposed": dict(feedback),
-        "prompt_hash": None,
-        "prompt_hash_reason": "no_llm_in_0c",
+        "prompt_hash": prompt_hash,
+        "prompt_hash_reason": prompt_hash_reason,
         "spec_path": spec_path,
         "spec_status_required": spec_status_required,
         "spec_sha256": spec_sha256,
@@ -334,6 +372,32 @@ def campaign_record(
         "runtime_cost": dict(runtime_cost) if runtime_cost is not None else None,
     }
     return record
+
+
+def _critic_block(critic: Mapping[str, object] | None) -> dict[str, object]:
+    """The record's ``critic`` block: the propose-stage filter's review, or null with its reason.
+
+    The block always names the role and PD54's ``overrides_promotion: False``; the review counts
+    and the board are ``None`` with :data:`CRITIC_NOT_RUN_REASON` when no critic was passed to the
+    runner, never a zero that would read as "a critic reviewed nothing".
+    """
+    if critic is None:
+        return {
+            "role": CRITIC_ROLE_PROPOSE_STAGE_FILTER,
+            "overrides_promotion": False,
+            "reviewed": None,
+            "reviewed_reason": CRITIC_NOT_RUN_REASON,
+            "accepted": None,
+            "refused": None,
+            "refused_per_check": None,
+            "board": None,
+        }
+    block: dict[str, object] = {
+        "role": CRITIC_ROLE_PROPOSE_STAGE_FILTER,
+        "overrides_promotion": False,
+    }
+    block.update(critic)
+    return block
 
 
 def campaign_aggregate(records: Sequence[Mapping[str, Any]]) -> dict[str, object]:

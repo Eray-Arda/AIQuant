@@ -71,7 +71,9 @@ not exist is `None` + a reason, never 0.
 
 * **`SeedManifest`** — `{manifest_id, schema_version, frozen_at, designs, campaigns_per_design,
   calibration_campaigns_per_design, blocks, construction}` where `blocks` maps
-  `calibration|certification → design → tuple[int, ...]`. `canonical_json()` is
+  `calibration|certification → design → tuple[int, ...]`. Its **frozen identity** (the same
+  `manifest_id`, `frozen_at` and `sha256()`) is the spec's pin, read and enforced as C6-R13
+  describes. `canonical_json()` is
   `json.dumps(..., sort_keys=True, separators=(",", ":"), ensure_ascii=False)` — the fixture's exact
   procedure, whose SHA-256 and byte length are pinned in `tests/fixtures/hand/c6/01_*.yaml`
   (`small_hand_built_manifest`). Invariants: the two blocks are disjoint per design and across
@@ -124,11 +126,14 @@ phase driver, the CLI and the tests.
 | `DRAW_PROCEDURE_MISSING` | `seeds.certification_draw_procedure` absent or unresolved in the spec (C6-A3: the exact draw procedure is a FROZEN_v1 spec leaf, filled by C0b; until then the real run refuses and only fixture worlds run) | C6-A3 |
 | `PARTITION_NOT_LOCKED` | `partition.market_data_cutoff` / `first_discovery_date` / `coverage_digest` unresolved (C0B-MEASURED) | PD30; [G p.21] |
 | `MERNE_NOT_FROZEN` | `merne.merne_value` / `measured_daily_cost_drag` unresolved **for the power phase** | PD46; C0b |
-| `SEED_MANIFEST_MISSING` / `SEED_MANIFEST_MISMATCH` | no frozen manifest, or the campaign's declared seed is not in the frozen block it claims | plan C6 |
+| `SEED_MANIFEST_MISSING` / `SEED_MANIFEST_MISMATCH` | no frozen manifest, or the campaign's declared seed is not in the frozen block it claims; also: the drawn manifest differs from the spec's frozen identity (C6-R13) | plan C6 |
 | `SEED_REUSED_ACROSS_BLOCKS` | any seed appears in both blocks | PD39 |
 | `BUDGET_CEILING_REACHED` | C1's `BudgetLedger.authorize` refuses evaluation 1,001 | [G p.28, 35] |
 | `BASELINE_MISSING` | the primary test is reached and no declared baseline series exists for the world | reading C6-R8 |
 | `CAMPAIGN_COUNT_MISMATCH` | a phase is asked for a campaign count that is not the spec's | PD41 |
+| `MANIFEST_NOT_FROZEN` | the spec carries no frozen certification-manifest identity (`seeds.certification_manifest_{id,frozen_at,sha256}`, C0b fills it at `FROZEN_v1`); the C6-A3 pattern | plan C6; PD39; C6-R13 |
+| `DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET` | a phase is asked for a design that is not a principal null design, or the runner is asked to campaign on the scenario-only friction world | PD38; [G p.24, 25]; C6-R14 |
+| `WORLD_NOT_COHERENT` / `WORLD_VARIANT_NOT_ENUMERATED` / `SHUFFLE_DETECTION_FAILED` | the pre-campaign gate of C5 §5.3 refuses the campaign's world while its site is built: the four gates fail, the realization is not a member of the enumerated draw family, or a single-row alternative passed the gates | C5 §5.3; [G p.24] |
 
 The four [G p.34] exceptions open in 0A (E1–E5) are **not** refusals; they appear on the Gate C
 record's first page and appendix (C6-A7, §9).
@@ -226,6 +231,87 @@ expressed as `"type": ["string", "null"]` on `name`/`date` **plus** the enforcem
 `YYYY-MM-DD` date, an unsigned row must carry the marker with both null. The record written by C6 is
 unsigned; the controller signs later. `reports/gate_c/README.md` records the revision.
 
+* **C6-R12 (new, the per-campaign world draw).** [G p.25] runs "100 independent certification
+  campaigns per principal null design … so repeated runs can be assessed" and PD45 records "the
+  fitted vector and the per-campaign draw seed … in every campaign manifest"; C5 §5.3.1 fixes the
+  draw: each calibration/certification campaign regenerates its world from `(world_id,
+  campaign_seed)` as the `(declared_seed + campaign_seed) mod |family|`-th member of the enumerated
+  coherent joint-day-permutation family (686 members, computed; the declared seed is the world
+  index row's), records the draw in the world manifest's
+  `generator_parameters` (`draw_seed`, `draw_kind`, `day_order`) and gates it before starting
+  (C5 §5.3.1). The identity realization stays the fixture's pinned world; the phase's `sites` are
+  one per campaign. Recorded for ratification: [G p.25] does not name the draw construction for
+  the 0C synthetic worlds, and Phase 1 inherits PD45's real generator randomness.
+* **C6-R13 (new, the frozen manifest identity).** The frozen certification manifest's identity is a
+  `FROZEN_v1` spec leaf triple — `seeds.certification_manifest_id`,
+  `seeds.certification_manifest_frozen_at`, `seeds.certification_manifest_sha256` — read at run
+  time like the C6-A3 draw procedure: absent or unresolved ⇒ `MANIFEST_NOT_FROZEN` (until C0b fills
+  them, every run refuses), and a drawn manifest that differs in any of the three ⇒
+  `SEED_MANIFEST_MISMATCH` (a redrawn manifest is never presented as the frozen one, PD39). The CLI
+  has **no default identity**: `--manifest-id`/`--frozen-at`/`--worlds` are declared fixture-scale
+  overrides (a non-fixture-scale run refuses them), and an override is printed and recorded rather
+  than silently replacing the pin; a run with no override compares the drawn manifest against it.
+* **C6-R14 (new, the design set and the accounting of a failed neighborhood evaluation).** The
+  per-design decision (`bound.decide_per_design`) and the phase start require the principal design
+  set through `nulls.manifest.design_index` + `require_campaign_error_set`
+  (`DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET`): the friction scenario, the structural suites and the
+  planted power curve never enter a campaign error estimate, and pooling never decides. On the
+  accounting side, one count governs the ledger and the runner: every authorized-and-attempted
+  canonical hash (neighborhood failures included) is a unique evaluation used, the stage-1
+  `evaluations_failed` counts `failed_proposals + failed_neighborhood`, and
+  `evaluations_attempted = evaluations_completed + evaluations_failed` with
+  `evaluations_completed` the evaluation stage's own (the fixture's chain
+  `feasibility_screen.reaching = evaluations_completed` holds). Recorded for ratification: the
+  fixture's stage-1 row reads "the 10 distinct specifications" for a campaign with six neighborhood
+  evaluations, so the fixture's C6-R3 leaf ("the denominator is named") has to state whether the
+  campaign-level failed-job denominator includes the neighborhood's *successful* runs; the pipeline
+  reports the neighborhood's runs at its own stage and in `unique_evaluations_used`, and counts its
+  failures in the evaluation stage (the review's finding).
+* **C6-R15 (new, the critic's role; recorded for ratification).** [G p.28] makes the critic a
+  **propose-stage** role ("The critic checks whether the mechanism is coherent, already represented
+  or dependent on unavailable information"), and [G p.32]'s skeleton is not faithful while nothing
+  runs it. The runner therefore takes an optional `critic` (`runner.run_campaign(..., critic=...)`)
+  and reviews **every** proposal one proposer call emitted **before the pipeline sees anything**; a
+  refused proposal is dropped and never evaluated, and the review is recorded per campaign (the
+  `critic` block: role `propose_stage_filter`, the reviewed/accepted/refused counts, the
+  per-check refusal counts, and one board row per proposal with its failed checks and detail -
+  `critic_version` still names the critic). The CLI/phase driver constructs the scripted critic
+  (`ScriptedCritic`) per campaign, so calibration/certification/power run with the filter, in the
+  serial and the pooled path alike (a fresh instance per campaign: no verdict state crosses a
+  campaign or a process boundary); Phase 1's LLM critic plugs into the same parameter. **The frozen
+  decision function is untouched** (PD54): the pipeline takes no critic and consumes no verdict, a
+  refusal can only *drop* a proposal before evaluation, and an acceptance promotes nothing. The
+  filter advances the critic **at the round boundary**: all proposals of a round are reviewed
+  against the state the round starts with, and the accepted ones then advance it through `accept`
+  (`accepted_variants` is the within-campaign duplicate guard, `represented_families` the
+  campaign's selection history - [G p.28] "reopening a family is a new campaign carrying its
+  selection history"). Recorded for ratification: advancing the state **mid-round** would make a
+  family's own sibling variants "already represented" and refuse them; measured on the fixture
+  campaign the scripted critic then drops 8 of 12 proposals and `R_b` falls from 4 to 2, so the
+  round boundary is the reading that keeps [G p.28]'s "at most five declared variants each" and the
+  recorded fixture arithmetic intact. The controller's ruling asked for "represented families =
+  families with an accepted variant so far"; this entry records the same rule **evaluated across
+  rounds** (which is what its own sentence scopes: "across the campaign's proposal rounds"), with
+  the mid-round measurement as the reason it is not applied within one round.
+  The same ruling of 2026-10-12 fixed **what the critic counts as a declaration** (the second half
+  of [G p.28]'s check, "dependent on unavailable information"): the unavailable-input check reads
+  what a source **references** through the frozen DSL's own name resolution (`dsl.unit_inputs`, the
+  parse stage: no typing, no limits, no evaluation) and accepts a name that is a *declaration*,
+  never one that is an input the pipeline lacks. Declarations are the seven [G p.27] block keys and
+  their declared values (the strategy name, portfolio, gross_limit, decision, execution - CR7)
+  **and every declared parameter symbol** (R20): a name the DSL classifies as outside the declared
+  field table, accepted exactly when the proposal's variant carries it in
+  `Variant.declared_parameters` ([G p.27]: "Use at most two tunable economic parameters in the
+  pilot … The funding cap has to be declared before evaluation"). An undeclared name is refused
+  however it is spelled, and a call outside the frozen operator set still fails closed at the parse
+  stage - a declared symbol never excuses `news_flow(...)`, because R20 makes a *bare* name a
+  symbol, not a function. The neutral case is 0C's own: no scripted variant declares a parameter and
+  the LLM fake echoes the scripted declarations, so the ruling moves no recorded number, while
+  [G p.27]'s illustrative `cap` block is now reviewable instead of refused. The mirror needs no
+  separate rule - it calls the same check over the proposal it rebuilds from the prompt, which
+  carries `declared_parameters` - and the conformance suite pins the agreement with a declared
+  parameter in play.
+
 ## 8. Campaign-level parallelism (designed in from day one)
 
 Campaigns are **independent** ([G p.25] "100 independent certification campaigns per design"): each
@@ -242,6 +328,11 @@ is the only entry point:
   the parallel output is **byte-identical** to the serial output; the test asserts exactly that on
   a real phase. Workers never write to the registry: registry writes stay in the parent, in
   deterministic order.
+* A phase **reports the mode it actually used**: with an open registry the run is serial, so
+  `PhaseResult.workers` is the actual worker count (1) and `workers_reason` names why
+  (`registry_open_no_worker_touches_the_registry`), and `to_mapping()`/the CLI print
+  `workers_mode`/`workers_reason` beside the count. A requested parallelism is never reported as
+  used ([G p.32] "cap concurrent workers").
 
 ## 9. The Gate C record
 
@@ -253,7 +344,7 @@ C6 acceptance: **bit-identical regeneration alone must NOT satisfy it**):
 | # | Assertion |
 |---|---|
 | A1 | both gate rows carry the [G p.34] `required_evidence` and `decision_if_missing` strings verbatim |
-| A2 | the computed bound sits beside the campaign counts; `decided_per_design: true` and `pooled_reported_for_information_only: true`, with the pooled row present |
+| A2 | the computed bound sits beside the campaign counts; `decided_per_design: true` and `pooled_reported_for_information_only: true`, with the pooled row present; the pooled row is the **sum of the per-design rows** and every design carries the one declared campaign count, at every scale (a fixture-scale schema relaxation never blinds this layer) |
 | A3 | `campaigns_reaching_primary_test` present (0 included) |
 | A4 | the power cells and the 1× MERNE pass rule with the CI method |
 | A5 | the accounting-fixtures and structural-trap verdicts |
@@ -308,6 +399,12 @@ ceiling case (400,000 evaluations, 333.3333333333 h) is published as the counter
 | runtime/cost extrapolation discipline ([G p.33]) | `test_c6_record.py` (the fit fields and the 1,480-unit estimate with the 14.8x literal gap) |
 | two runs of `make calibrate` / `make gate-c` identical | `test_c6_cli.py` (the CLI entries in-process, fixture worlds; every phase, serial and pooled) |
 | parallel == serial, byte-identical | `test_c6_runner.py::test_the_phase_runs_serially_and_through_the_pool_with_identical_records` and `test_c6_cli.py::test_calibrate_is_identical_serially_and_with_two_workers` |
+| each campaign draws its own world (C6-R12) | `test_c6_runner.py::test_every_campaign_runs_on_its_own_world_realization`, `test_c6_cli.py::test_the_fixture_scale_certification_runs_each_campaign_on_its_own_world`, `test_c5_gates.py::test_a_block_of_campaign_seeds_draws_a_hundred_distinct_worlds` |
+| the pre-campaign gate refuses at the campaign start (C5 §5.3.1) | `test_c5_gates.py::test_a_drawn_world_passes_the_gate_and_an_unenumerated_variant_is_refused`, `test_c6_runner.py::test_the_campaign_start_refuses_a_world_that_fails_the_pre_campaign_gate` |
+| the frozen manifest identity is pinned and enforced (C6-R13) | `test_c6_cli.py::test_the_frozen_manifest_identity_is_read_from_the_spec_and_enforced`, `::test_a_frozen_spec_without_the_pinned_manifest_identity_refuses`, `::test_a_drawn_manifest_that_differs_from_the_pin_refuses`, `test_c6_seeds_bound.py::test_the_frozen_manifest_identity_is_read_from_the_spec_and_enforced` |
+| the principal design set is enforced and the accounting is one count (C6-R14) | `test_c6_runner.py::test_a_non_principal_design_is_refused_at_the_campaign_start`, `::test_the_runner_refuses_the_scenario_world`, `::test_a_failed_neighborhood_evaluation_is_counted_by_the_ledger_and_the_runner`, `test_c6_seeds_bound.py::test_the_per_design_decision_survives_a_pooled_pass` |
+| the pooled row is the sum of the per-design rows at every scale (A2) | `test_c6_gate_c.py::test_the_pooled_row_is_the_sum_of_the_per_design_rows_at_every_scale` |
+| a phase reports the mode it actually used | `test_c6_runner.py::test_a_phase_with_a_registry_reports_the_serial_mode_it_actually_used` |
 | `make check` green | the full `make check` run recorded in the final report |
 
 ## 13. Fixture-scale execution (what `make calibrate` / `make gate-c` do on fixture worlds)
@@ -322,7 +419,11 @@ declared counts.
 
 A fixture-scale run is **not** the [G p.25] certification, so its counts are declared arguments
 (`--campaigns-per-design`, `--power-runs-per-cell`, `--worlds`) that the record prints and the
-campaign records carry as `scale: "fixture_scale"`. When the declared certification count differs
+campaign records carry as `scale: "fixture_scale"`; the derived schema keeps the per-design count a
+`const` and pins the pooled count to its sum over the declared designs, and the A2 content
+assertion (pooled == Σ per-design) is evaluated at every scale (C6-R14/the section 9 table). The
+manifest **identity** is not a fixture-scale argument: it is the spec's pin (C6-R13), and a
+fixture-scale run that overrides the shape or the identity prints and records the deviation. When the declared certification count differs
 from the frozen `nulls.campaigns_per_design`, `gate-c` validates the record against a **derived**
 schema (the frozen schema with the two count constants, the spec-path const and the two
 certified-budget minimums relaxed for the same declared reason) and writes the substitution into

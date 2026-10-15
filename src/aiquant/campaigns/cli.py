@@ -46,7 +46,13 @@ from aiquant.campaigns.phases import (
 )
 from aiquant.campaigns.runner import CampaignSettings
 from aiquant.campaigns.runtime import SliceMeasurement
-from aiquant.campaigns.seeds import SeedManifest, draw_manifest, seed_blocks_from_spec
+from aiquant.campaigns.seeds import (
+    SeedManifest,
+    draw_manifest,
+    frozen_manifest_identity,
+    require_manifest_identity,
+    seed_blocks_from_spec,
+)
 from aiquant.gates.jsonschema_lite import load_schema
 from aiquant.search.dsl import load_limits
 from aiquant.search.spec import FROZEN_STATUS, load_search_spec
@@ -139,12 +145,32 @@ def _principal_designs(settings: CampaignSettings) -> tuple[str, ...]:
 
 
 def _seed_manifest(args: argparse.Namespace, settings: CampaignSettings) -> SeedManifest:
-    """Draw the manifest from the spec's declared procedure (C6-A3: refused when absent)."""
+    """Draw the manifest from the spec's declared procedure and frozen identity (C6-A3; plan C6).
+
+    The **frozen identity** (``seeds.certification_manifest``: ``manifest_id``, ``frozen_at`` and
+    the canonical ``sha256``) is read from the spec, exactly as the draw procedure is: a spec that
+    does not carry it refuses with ``MANIFEST_NOT_FROZEN`` (until C0b fills it at ``FROZEN_v1``,
+    that is every run), and the drawn manifest must match the pin or the run refuses with
+    ``SEED_MANIFEST_MISMATCH``.
+
+    A ``--worlds``/``--manifest-id``/``--frozen-at`` override is a **declared fixture-scale
+    deviation** (the D46 pattern: a fixture-scale run is not the certification). It is printed and
+    recorded in ``manifest.json``; the pinned digest is then not comparable and is not compared
+    silently. In the frozen mode no override is accepted at all.
+    """
+    identity = frozen_manifest_identity(settings.spec)
+    overridden = bool(args.worlds) or args.manifest_id is not None or args.frozen_at is not None
+    if overridden and not args.fixture_scale:
+        raise CampaignError(
+            "a frozen (non-fixture-scale) run draws exactly the spec's frozen manifest identity "
+            "and shape: --worlds/--manifest-id/--frozen-at are declared fixture-scale overrides",
+            CampaignRefusal.SEED_MANIFEST_MISMATCH,
+        )
     designs = tuple(args.worlds) if args.worlds else _principal_designs(settings)
     if args.fixture_scale and "planted_edge" not in designs:
         designs = (*designs, "planted_edge")
     shape = seed_blocks_from_spec(settings.spec)
-    return draw_manifest(
+    manifest = draw_manifest(
         settings.spec,
         type(shape)(
             designs=designs,
@@ -152,18 +178,28 @@ def _seed_manifest(args: argparse.Namespace, settings: CampaignSettings) -> Seed
             calibration_campaigns_per_design=shape.calibration_campaigns_per_design,
             first_seed=shape.first_seed,
         ),
-        frozen_at=args.frozen_at,
-        manifest_id=args.manifest_id,
+        frozen_at=identity.frozen_at if args.frozen_at is None else args.frozen_at,
+        manifest_id=identity.manifest_id if args.manifest_id is None else args.manifest_id,
     )
+    if overridden:
+        sys.stdout.write(
+            "manifest identity: a declared fixture-scale override (--worlds/--manifest-id/"
+            f"--frozen-at) changed the shape or the identity from {identity.manifest_id} "
+            f"@{identity.frozen_at} ({identity.sha256}); the pinned digest is not compared, and "
+            "the drawn digest is recorded in the record and manifest.json\n"
+        )
+        return manifest
+    return require_manifest_identity(manifest, identity)
 
 
 def _print_phase(result: PhaseResult) -> None:
     """Print one phase's deterministic summary."""
     summary = result.to_mapping()
     sys.stdout.write(f"phase: {result.phase} scale={result.scale}\n")
+    reason = "" if result.workers_reason is None else f" reason={result.workers_reason}"
     sys.stdout.write(
         f"campaigns: {summary['campaigns']} per_design={result.campaigns_per_design} "
-        f"workers={result.workers}\n"
+        f"workers={result.workers} mode={result.execution_mode}{reason}\n"
     )
     sys.stdout.write(f"failures: {json.dumps(summary['failures_per_design'], sort_keys=True)}\n")
     sys.stdout.write(f"campaigns_reaching_primary_test: {result.campaigns_reaching_primary_test}\n")
@@ -231,21 +267,26 @@ def _run_calibrate(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _fixture_scale_schema(schema: dict[str, Any], campaigns: int) -> dict[str, Any]:
+def _fixture_scale_schema(
+    schema: dict[str, Any], campaigns: int, *, design_count: int
+) -> dict[str, Any]:
     """The schema with the two certification-count constants replaced (a written reason).
 
     A fixture-scale run is not the [G p.25] certification, so the frozen ``const`` counts cannot
-    hold; the substitution is written into ``manifest.json`` and printed, never silent.
+    hold; the substitution is written into ``manifest.json`` and printed, never silent. The
+    per-design count stays a ``const`` and the pooled count stays the **sum of the declared
+    per-design rows** (``campaigns x design_count``), so the relaxation never lets a pooled total
+    drift from the rows it reports (PD38; the pooled row is the same campaigns).
     """
     derived = deepcopy(schema)
     derived["properties"]["spec"]["properties"]["path"] = {"type": "string", "minLength": 1}
     designs = derived["properties"]["certification"]["properties"]["designs"]
     designs["items"]["properties"]["campaigns"] = {"const": campaigns, "type": "integer"}
     designs["minItems"] = 1
-    designs["maxItems"] = 4
+    designs["maxItems"] = max(design_count, 1)
     derived["properties"]["certification"]["properties"]["pooled"]["properties"]["campaigns"] = {
+        "const": campaigns * max(design_count, 1),
         "type": "integer",
-        "minimum": 1,
     }
     derived["properties"]["power"]["properties"]["runs_per_cell"] = {
         "type": "integer",
@@ -316,10 +357,20 @@ def _run_gate_c(args: argparse.Namespace) -> int:
     note: str | None = None
     declared = int(settings.spec.value("nulls.campaigns_per_design"))
     if args.fixture_scale and certification.campaigns_per_design != declared:
-        schema = _fixture_scale_schema(dict(schema), certification.campaigns_per_design)
+        if certification.decision is None:  # pragma: no cover - build_record refuses this first
+            raise CampaignError(
+                "the certification phase produced no per-design decision",
+                CampaignRefusal.UNKNOWN_PHASE,
+            )
+        design_count = len(certification.decision.designs)
+        schema = _fixture_scale_schema(
+            dict(schema), certification.campaigns_per_design, design_count=design_count
+        )
         note = (
-            f"the certification count constant ({declared}) and the pooled count constant were "
-            f"replaced by the declared fixture-scale count ({certification.campaigns_per_design}); "
+            f"the certification count constant ({declared}) was replaced by the declared "
+            f"fixture-scale count ({certification.campaigns_per_design}) and the pooled constant "
+            f"by its sum over the {design_count} declared design(s) "
+            f"({certification.campaigns_per_design * design_count}); "
             "the spec-path const and the two certified-budget minimums were relaxed for the same "
             "reason: a fixture-scale run is not the [G p.25] certification and may realize no "
             "evaluation at all"
@@ -442,8 +493,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--worlds", nargs="*", default=None)
     parser.add_argument("--campaigns-per-design", type=int, default=None)
     parser.add_argument("--power-runs-per-cell", type=int, default=None)
-    parser.add_argument("--manifest-id", default="SEED-C6-FIXTURE-0001")
-    parser.add_argument("--frozen-at", default="2026-10-12T00:00:00Z")
+    # the frozen manifest's identity comes from the spec (seeds.certification_manifest); these two
+    # are fixture-scale overrides only, never defaults (a pinned identity is never invented)
+    parser.add_argument("--manifest-id", default=None)
+    parser.add_argument("--frozen-at", default=None)
     parser.add_argument("--fixture-scale", action="store_true")
     parser.add_argument("--no-extrapolation", action="store_true")
     parser.add_argument("--allow-dirty", action="store_true")

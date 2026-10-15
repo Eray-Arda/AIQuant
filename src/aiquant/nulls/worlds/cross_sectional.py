@@ -28,9 +28,15 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Final
 
+from aiquant.nulls.gates import WorldGateReport
 from aiquant.nulls.manifest import WorldManifest, make_manifest
 from aiquant.nulls.tables import TableSet
-from aiquant.nulls.worlds.zero_edge import ZeroEdgeWorld, zero_edge_world
+from aiquant.nulls.worlds.zero_edge import (
+    ZeroEdgeWorld,
+    require_world_gate_of,
+    world_gate_of,
+    zero_edge_world,
+)
 
 __all__ = [
     "SIGNAL_TRANSFORM",
@@ -101,6 +107,22 @@ class CrossSectionalNull:
             moment_vector={row.moment: row.fitted for row in self.zero_edge.fit_report()},
             signal_transform=SIGNAL_TRANSFORM,
         )
+
+    def campaign_gate(self) -> WorldGateReport:
+        """The pre-campaign gate of this world's W-ZE realization (C5 §5.3).
+
+        The world's tables are the W-ZE tables by construction (the permutation applies to the
+        signal, not the panel), so the gate is the panel's.
+        """
+        return world_gate_of("W-XS", self.zero_edge)
+
+    def require_campaign_gate(self) -> WorldGateReport:
+        """The hard pre-campaign gate of this world's W-ZE realization (C5 §5.3).
+
+        Raises:
+            WorldGateError: the realization is not the declared, enumerated, detected one.
+        """
+        return require_world_gate_of("W-XS", self.zero_edge)
 
     def group_indices(self) -> tuple[int, ...]:
         """The tape indices of the eligible group (the permuted names)."""

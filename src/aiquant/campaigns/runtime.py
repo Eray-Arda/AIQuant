@@ -87,12 +87,21 @@ MEASUREMENT_FIELDS: Final[tuple[tuple[str, str | None, str, str], ...]] = (
 
 def measurement_field_rows(
     measurement: SliceMeasurement | None = None,
+    *,
+    model_cost_per_campaign: Decimal | None = None,
 ) -> tuple[dict[str, object], ...]:
     """The [G p.32] field rows: ``None`` with a reason until a slice measurement exists.
 
     With a measurement in hand the per-campaign fields carry the measured values and the three
     horizon fields carry the extrapolation's own stage hours; without one every value is ``None``
     with its reason.
+
+    ``model_cost_per_campaign`` is where the Phase-1 LLM roles publish their cost ([G p.32]:
+    "Measure … model cost per campaign"): the proposer/critic recording's cost estimate for one
+    campaign (``aiquant.search.proposer.llm.ProposerRecording.model_cost_per_campaign``). While no
+    model call exists - 0C, and every Phase-1 dry run - the row keeps ``None`` with
+    :data:`MODEL_COST_REASON`; a *provided* value is published as the measured value, never summed
+    into the compute-only hours.
     """
     rows: list[dict[str, object]] = []
     for field, reason, unit, denominator in MEASUREMENT_FIELDS:
@@ -112,6 +121,11 @@ def measurement_field_rows(
                 row["reason"] = None
             if row["field"] == "failed_job_rate":
                 row["value"] = str(measurement.failed_job_rate)
+                row["reason"] = None
+    if model_cost_per_campaign is not None:
+        for row in rows:
+            if row["field"] == "model_cost_per_campaign":
+                row["value"] = str(model_cost_per_campaign)
                 row["reason"] = None
     return tuple(rows)
 

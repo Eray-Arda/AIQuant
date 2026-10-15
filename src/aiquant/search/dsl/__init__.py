@@ -91,12 +91,14 @@ from aiquant.search.dsl.types import (
     FieldSpec,
     NodeType,
     UnitDimension,
+    UnitInputs,
     classify_availability,
     field_spec,
     last_settlement_before,
     newest_input_instant,
     refuse_non_strict,
     resolve_alias,
+    unit_inputs,
     validate_field_table,
 )
 
@@ -140,6 +142,7 @@ __all__ = [
     "TypedNode",
     "UncompiledExpressionError",
     "UnitDimension",
+    "UnitInputs",
     "ValidationReport",
     "WindowUse",
     "accept_for_evaluation",
@@ -165,6 +168,7 @@ __all__ = [
     "resolve_alias",
     "tokenize",
     "try_compile_source",
+    "unit_inputs",
     "validate_field_table",
     "validate_scaler_fold_scoping",
 ]

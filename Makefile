@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec nulls calibrate gate-c recon-packet ui console
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec c0b nulls calibrate gate-c recon-packet ui console phase1-dry-run
 
 check: lint format-check typecheck oracles test
 
@@ -238,12 +238,34 @@ gate-b:
 search-spec:
 	uv run python -m aiquant.search.spec_cli --spec specs/search_spec.yaml
 
+# C0b (plan_phase0c C0; PD30, PD39, PD46; specs/c0b_design.md): the MEASURED partition lock and
+# MERNE, the drawn certification seed manifest and the spec freeze. `--phase measure` (the
+# default) is READ-ONLY: it measures the lock from the committed PB1 source-by-instrument matrix
+# (reports/pb1/source_by_instrument.json), MERNE from the frozen PB5 baselines
+# (reports/pb5/baselines.json + baseline_freeze.json, the discovery-region drag, never a
+# full-sample figure) and the certification manifest (requires --manifest-id/--manifest-frozen-at:
+# C6-R13 has no default identity), prints a summary (--json for the full mapping) and EXITS 2
+# while a block is unavailable, naming it - an incomplete C0b is never a fake success.
+# `--phase write` writes reports/gate_c/c0b/ artifacts only from a complete measurement;
+# `--phase freeze` additionally applies the enumerated leaf fills to specs/search_spec.yaml
+# (byte-preserving: no comment, blank line or other leaf moves), writes it atomically and then
+# re-loads it, requiring FROZEN_v1 and C6's frozen-manifest identity round trip. Phase 1 of C0b
+# (before the PB5 freeze) runs `measure` only: no real spec or artifact is written.
+# Run it twice: every printed digest and the artifacts must not change. Examples:
+#   C0B_ARGS="--phase measure --json"
+#   C0B_ARGS="--phase freeze --manifest-id <id> --manifest-frozen-at <instant>"
+c0b:
+	uv run python -m aiquant.search.c0b_cli $(C0B_ARGS)
+
 # The 0C targets below: `nulls` became real in C5 (its recipe documents the command); `calibrate`
 # and `gate-c` remain deliberate stubs (the acquire/gate-a pattern): they print what will implement
 # them, exit 2 and never fake success. Each becomes real in its work package.
 # C5 (real from this WP): generate the eight null worlds of [G p.24] plus the funding/friction
-# cases, print every world's manifest and tables hash, the zero-edge coherence gates and the
-# exhaustive single-row shuffle enumeration (26,880 arrangements, 0 undetected alternatives), the
+# cases, print every world's manifest and tables hash, the zero-edge coherence gates, BOTH shuffle
+# enumerations (the published single-row family: 26,880 arrangements, 0 undetected alternatives;
+# the two-row family: 270,950,400 arrangements, 174 passing, 168 undetected alternatives -- outside
+# the single-row tolerance and published as such, specs/c5_design.md 5.3), the pre-campaign gate of
+# every world (coherent, enumerated, detected; a failed gate refuses with exit 1), the
 # PD45 moment-fit report (measured null + reason until C0b), the seven structural-trap outcomes
 # ([G p.24]: future-row, delayed-forecast, negative shift, centered window, full-sample scaler,
 # holdout path read, the execution-delay sensitivity) and the S28 runtime counts. It reads only the
@@ -256,12 +278,19 @@ nulls:
 
 # C6: the campaign runner's phases. `--phase calibration|certification|power` runs one phase over
 # the C5 worlds and prints the per-design bound, the calibration margin (C6-A1), the power cells
-# (PD50/C6-A2) and the [G p.33] runtime estimate; `--records-out` writes the per-campaign records.
+# (PD50/C6-A2), the ACTUAL execution mode/workers used (a registry forces the serial path: it is
+# reported as serial with its reason, never as the requested worker count) and the [G p.33] runtime
+# estimate; `--records-out` writes the per-campaign records. Each certification/calibration campaign
+# draws its OWN world realization from its frozen seed (C6-R12) and the pre-campaign gate of
+# specs/c5_design.md 5.3 runs while its site is built (a refused world never starts a campaign).
 # The FROZEN mode is the default and requires FROZEN_v1, the locked partition (C0b), the C6-A3 seed
-# draw procedure and the measured MERNE: today's spec is DRAFT_v1, so the real command REFUSES with
+# draw procedure, the frozen manifest identity (seeds.certification_manifest_{id,frozen_at,sha256},
+# C6-R13) and the measured MERNE: today's spec is DRAFT_v1, so the real command REFUSES with
 # SPEC_NOT_FROZEN - which is correct and is tested (tests/unit/campaigns/test_c6_cli.py). The
 # fixture mode (--fixture-scale, the D46 pattern) runs the same code on the fixture worlds with
-# DECLARED counts into --out-dir (never reports/gate_c/); it still requires a FROZEN_v1 document.
+# DECLARED counts into --out-dir (never reports/gate_c/); it still requires a FROZEN_v1 document,
+# and --worlds/--manifest-id/--frozen-at are its declared shape/identity overrides (printed and
+# recorded, never a silent replacement of the spec's pin).
 # Run it twice: the printed records_sha256 must not change. Examples:
 #   CALIBRATE_ARGS="--phase certification --workers 2"
 #   CALIBRATE_ARGS="--fixture-scale --spec <frozen fixture spec> --worlds zero_edge \
@@ -282,6 +311,17 @@ calibrate:
 # a fixture-scale run is not the [G p.25] certification.
 gate-c:
 	uv run python -m aiquant.campaigns.cli --command gate-c $(GATE_C_ARGS)
+
+# P1 (docs/phase1_llm_proposer.md): the Phase-1 LLM proposer/critic DRY RUN. One propose -> critique
+# cycle on the FIXTURE-SCALE null world with the in-process fake provider: no campaign, no real
+# crypto data, no live call, no API key ([G p.32]: no real discovery performance is viewed). It
+# reads the spec through the campaign-path freeze gate, so SPEC must name a FROZEN spec file - the
+# repo's own specs/search_spec.yaml is DRAFT_v1 and is refused, exactly as a campaign refuses it
+# (the C6 tests' `frozen_spec_file` builder writes one). A live provider is opt-in and manual:
+#   uv run python -m aiquant.search.proposer.cli --dry-run --provider deepseek \
+#     --allow-live-call --spec <a FROZEN search spec>
+phase1-dry-run:
+	uv run python -m aiquant.search.proposer.cli --dry-run --provider fake --spec "$(SPEC)"
 # WP12 (Gate A3): the equity reconciliation packet. Reads the COMMITTED runner reports
 # (reports/runner/performance.json, reports/runner/account_performance.json), the WP11
 # accounting-factor report for the definition table's LIMITED/E3 diagnostic rows, and the FROZEN

@@ -27,6 +27,8 @@ from aiquant.campaigns.seeds import (
     SeedManifest,
     draw_manifest,
     from_mapping,
+    frozen_manifest_identity,
+    require_manifest_identity,
     unused_seed_probe,
 )
 from aiquant.search.stats.bounds import campaign_error_bound
@@ -153,6 +155,50 @@ def test_the_draw_procedure_is_read_from_the_spec_and_refused_when_absent() -> N
     )
     assert drawn.disjointness()[4] == 5 * (20 + 100)
     assert "disjoint" in drawn.construction
+
+
+def test_the_frozen_manifest_identity_is_read_from_the_spec_and_enforced() -> None:
+    """Plan C6/PD39: the spec pins the manifest's id, freeze instant and canonical digest.
+
+    Absence is a refusal (``MANIFEST_NOT_FROZEN``; C0b fills the leaves at ``FROZEN_v1``), a drawn
+    manifest that differs in any of the three is a refusal (``SEED_MANIFEST_MISMATCH``), and the
+    matching case returns the manifest unchanged.
+    """
+    from support import frozen_fixture_spec, pinned_manifest_identity
+
+    spec = frozen_fixture_spec()
+    identity = frozen_manifest_identity(spec)
+    pin = pinned_manifest_identity(spec)
+    assert identity.manifest_id == pin["manifest_id"]
+    assert identity.frozen_at == pin["frozen_at"]
+    assert identity.sha256 == pin["sha256"]
+    shape = ManifestShape(
+        designs=("zero_edge", "broken_link", "cross_sectional", "funding", "planted_edge"),
+        certification_campaigns_per_design=100,
+        calibration_campaigns_per_design=20,
+    )
+    drawn = draw_manifest(
+        spec, shape, frozen_at=identity.frozen_at, manifest_id=identity.manifest_id
+    )
+    assert drawn.sha256() == identity.sha256
+    assert require_manifest_identity(drawn, identity) is drawn
+    other = draw_manifest(
+        spec, shape, frozen_at="2026-10-13T00:00:00Z", manifest_id=identity.manifest_id
+    )
+    with pytest.raises(CampaignError) as excinfo:
+        require_manifest_identity(other, identity)
+    assert excinfo.value.code == CampaignRefusal.SEED_MANIFEST_MISMATCH
+    assert "frozen_at" in str(excinfo.value)
+
+
+def test_an_unpinned_spec_refuses_the_manifest_identity() -> None:
+    """C6-A3's pattern: until C0b fills the leaves, every run refuses (never a CLI default)."""
+    from aiquant.search.spec import load_search_spec
+
+    with pytest.raises(CampaignError) as excinfo:
+        frozen_manifest_identity(load_search_spec())
+    assert excinfo.value.code == CampaignRefusal.MANIFEST_NOT_FROZEN
+    assert "certification_manifest" in str(excinfo.value)
 
 
 # --------------------------------------------------------------------------------- the bound

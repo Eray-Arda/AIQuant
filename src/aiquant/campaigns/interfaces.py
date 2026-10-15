@@ -29,6 +29,7 @@ __all__ = [
     "HypothesisCard",
     "Proposal",
     "Proposer",
+    "ProposerProvenance",
     "ProposerRequest",
     "Variant",
 ]
@@ -180,8 +181,40 @@ class Proposer(Protocol):
 
 
 @runtime_checkable
+class ProposerProvenance(Protocol):
+    """The optional [G p.25] provenance a proposer exposes beside its proposals.
+
+    The scripted 0C proposer records nothing (``prompt_hash`` is null with reason
+    ``no_llm_in_0c``); a Phase-1 proposer that records its calls (PD53: "model choice and prompts
+    are recorded per campaign") exposes the canonical prompt hash here, so
+    :func:`aiquant.campaigns.runner.run_campaign` fills the record's field **without importing any
+    proposer** - the runner's import rule (``tests/unit/campaigns/test_c6_runner.py``) stays intact,
+    and the campaign pipeline is unchanged by the role swap.
+
+    Both members are read-only and nullable-with-reason: a hash is present exactly when its reason
+    is absent (missing is never an empty hash).
+    """
+
+    @property
+    def prompt_hash(self) -> str | None:
+        """The campaign's canonical prompt hash, or ``None`` with :attr:`prompt_hash_reason`."""
+        ...
+
+    @property
+    def prompt_hash_reason(self) -> str | None:
+        """Why no prompt hash is recorded, or ``None`` when one is."""
+        ...
+
+
+@runtime_checkable
 class Critic(Protocol):
-    """The critic role ([G p.28]): scripted checks in 0C, an LLM critic in Phase 1."""
+    """The critic role ([G p.28]): scripted checks in 0C, an LLM critic in Phase 1.
+
+    The role is the campaign's **propose-stage filter** (reading C6-R15): the runner reviews every
+    proposal before the pipeline sees anything and passes only the accepted ones on. The critic
+    never enters the frozen decision function: a refusal drops a proposal before evaluation, an
+    acceptance promotes nothing (PD54).
+    """
 
     @property
     def version(self) -> str:
@@ -191,4 +224,15 @@ class Critic(Protocol):
     def review(self, proposal: Proposal) -> CritiqueOutcome:
         """Review one proposal: mechanism coherence, already represented, unavailable inputs,
         falsifiability."""
+        ...
+
+    def accept(self, proposal: Proposal) -> Critic:
+        """A copy of this critic with the proposal accepted: variant and family remembered.
+
+        The runner's propose-stage filter advances the critic through this method after each
+        accepted proposal, so a later round sees the variant as already accepted and the family as
+        already represented ([G p.28]'s selection history: "reopening a family is a new campaign
+        carrying its selection history"). A refused proposal is never passed here, so a refusal
+        leaves the campaign state untouched.
+        """
         ...

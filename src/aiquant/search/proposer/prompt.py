@@ -1,0 +1,595 @@
+"""The [G p.28] proposal prompt: discovery-only summaries and the recorded feedback payload only.
+
+Authority: [G p.28] (the proposer's request and the hypothesis card: "The proposer may see discovery
+diagnostics: missingness, exposure, costs, a fixed scorecard and reasons for rejection"), PD53-PD55
+(``docs/plan_phase1.md``) and the [G p.28] process contract frozen in ``docs/search_protocol.md``
+section 9. [G p.21]: "It receives no validation ranking or holdout metrics"; PD55 and the spec leaf
+``search.validation_feedback_to_proposer: forbidden`` fix that as a rule.
+
+**Isolation is typed, not conventional.** :func:`build_prompt` accepts exactly two content inputs:
+
+* :class:`aiquant.holdout.seal.ProposerContext` - C1's PD51 proposer context, whose closed field set
+  and recursive redaction (every mapping key, sequence element and string) make a validation or
+  holdout *value* unrepresentable: there is no key it could be assigned to, and
+  :func:`aiquant.holdout.seal.build_proposer_context` refuses a payload that names one. The envelope
+  re-checks the runtime type, so a raw mapping cannot be passed in place of the redacted context
+  (``PROMPT_CONTEXT_NOT_REDACTED``);
+* :class:`aiquant.campaigns.interfaces.FeedbackPayload` - the campaign's **recorded** feedback
+  payload ([G p.28]: frequency and content are part of the search algorithm and are recorded per
+  campaign, PD40).
+
+Nothing else reaches the builder, and the rendered request embeds the summary as canonical JSON, so
+the discovery block of the prompt is exactly the redacted summary and cannot carry a second channel.
+
+The response contract is the [G p.28] hypothesis card. Every one of the seven card fields must be
+**present** in a proposal; a field may be null only with a non-empty reason (the 0C record's
+nullable-with-reason discipline, plan ambiguity 9). An omitted field is a typed refusal
+(:class:`aiquant.search.proposer.errors.ProposerRefusal`), never a silent default.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import Final, cast
+
+from aiquant.campaigns.interfaces import (
+    FeedbackPayload,
+    HypothesisCard,
+    Proposal,
+    ProposerRequest,
+    Variant,
+)
+from aiquant.holdout.seal import ProposerContext
+from aiquant.search.proposer.errors import ProposerError, ProposerRefusal
+from aiquant.search.spec import SearchSpec, canonical_json
+
+__all__ = [
+    "CARD_FIELDS",
+    "CRITIC_CHECKS_DECLARED",
+    "PROMPT_SCHEMA_VERSION",
+    "REQUEST_CLOSE",
+    "REQUEST_OPEN",
+    "START_LIST_FAMILIES",
+    "SYSTEM_PROMPT",
+    "Prompt",
+    "PromptEnvelope",
+    "ProposalLimits",
+    "build_prompt",
+    "canonical_prompt_hash",
+    "card_from_mapping",
+    "parse_response",
+    "variant_from_mapping",
+]
+
+#: The prompt schema version. A prompt change is a new ``proposer_policy_version`` ([G p.25], PD53),
+#: never a silent edit; this string is part of the canonical prompt and therefore of its hash.
+PROMPT_SCHEMA_VERSION: Final = "p1-proposal-request-v1"
+
+#: The delimiters of the machine-readable request inside the user message. The in-process fake
+#: provider reads this block; a real provider sees it as part of the prompt.
+REQUEST_OPEN: Final = "<proposal_request>"
+REQUEST_CLOSE: Final = "</proposal_request>"
+
+#: The seven [G p.28] card fields in the frozen ``proposer.hypothesis_card_fields`` order. The
+#: constant is a declared copy of the spec leaf; :meth:`ProposalLimits.from_spec` refuses drift.
+CARD_FIELDS: Final[tuple[str, ...]] = (
+    "what_is_predicted",
+    "over_what_horizon",
+    "why_the_effect_might_exist",
+    "why_it_survives_costs",
+    "which_population",
+    "what_would_refute_it",
+    "which_known_factor_could_explain_it",
+)
+
+#: The four frozen critic checks ([G p.28]; ``proposer.critic_checks``), in the spec's order. The
+#: declared copy is cross-checked against the spec leaf and the scripted critic by the test suite.
+CRITIC_CHECKS_DECLARED: Final[tuple[str, ...]] = (
+    "mechanism_coherence",
+    "already_represented",
+    "dependent_on_unavailable_inputs",
+    "falsifiability",
+)
+
+#: The [G p.28] start list: "Start with trend, cross-sectional momentum, reversal with cost limits,
+#: and past-funding interactions." The prompt declares it as the permitted opening families; the
+#: test suite asserts it agrees with the scripted proposer's own list.
+START_LIST_FAMILIES: Final[tuple[str, ...]] = (
+    "trend",
+    "cross_sectional_momentum",
+    "reversal_with_cost_limit",
+    "past_funding_interaction",
+)
+
+#: The system prompt: fixed, versioned policy text. Changing it changes every prompt hash, so it is
+#: a new proposer policy version ([G p.25], PD53).
+SYSTEM_PROMPT: Final = (
+    "You are the hypothesis proposer of a preregistered quantitative research protocol "
+    "([G p.28]). You see only the discovery-region summary and the recorded feedback payload in "
+    "the request, and you must not assume any other information exists.\n"
+    "Propose at most the declared number of hypotheses. Each hypothesis names one family from the "
+    "declared start list, declares its variants, and carries the seven-field hypothesis card:\n"
+    "  what_is_predicted, over_what_horizon, why_the_effect_might_exist, why_it_survives_costs, "
+    "which_population, what_would_refute_it, which_known_factor_could_explain_it.\n"
+    "Every card field must be present in your response. A field you cannot state is null WITH a "
+    "non-empty reason string; an omitted field is refused. A story written after seeing a winning "
+    "chart is not a rationale ([G p.28]).\n"
+    "Each variant carries a DSL source built only from the declared primitives, and declares its "
+    "windows (in days, on the frozen window grid) and its parameters BEFORE any evaluation "
+    "([G p.29]). Proposal text is a declared input to a deterministic evaluator: no model invents "
+    "a result ([G p.28]).\n"
+    "Answer with one JSON object and nothing else:\n"
+    '{"hypotheses": [{"family": str, "card": {<card field>: {"value": str|null, '
+    '"null_reason": str|null}, ...}, "variants": [{"name": str, "source": str, '
+    '"declared_windows_days": [int], "declared_parameters": [[str, str]]}]}]}'
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ProposalLimits:
+    """The frozen ceilings a proposal set must respect (read from ``specs/search_spec.yaml``).
+
+    The counts are the [G p.28] pilot budget leaves the campaign path already reads
+    (``search.hypotheses_max``, ``proposer.variants_per_hypothesis_max``,
+    ``proposer.hard_ceiling_unique_evaluations``); the card and check lists are the frozen
+    ``proposer.*`` leaves. :meth:`from_spec` refuses a spec whose card list disagrees with
+    :data:`CARD_FIELDS`, so a spec edit cannot silently change the prompt contract.
+    """
+
+    max_hypotheses: int
+    max_variants_per_hypothesis: int
+    unique_evaluations_max: int
+    card_fields: tuple[str, ...] = CARD_FIELDS
+    critic_checks: tuple[str, ...] = CRITIC_CHECKS_DECLARED
+    start_list_families: tuple[str, ...] = START_LIST_FAMILIES
+
+    def __post_init__(self) -> None:
+        if self.max_hypotheses < 1:
+            raise ProposerError(
+                f"a prompt declares at least one hypothesis, got {self.max_hypotheses}",
+                ProposerRefusal.PROPOSAL_LIMIT_EXCEEDED,
+            )
+        if self.max_variants_per_hypothesis < 1:
+            raise ProposerError(
+                "a prompt declares at least one variant per hypothesis, got "
+                f"{self.max_variants_per_hypothesis}",
+                ProposerRefusal.VARIANT_LIMIT_EXCEEDED,
+            )
+        if len(set(self.card_fields)) != len(CARD_FIELDS):
+            raise ProposerError(
+                f"the card field list {self.card_fields!r} is not the frozen seven-field card "
+                f"({CARD_FIELDS!r})",
+                ProposerRefusal.SPEC_MISMATCH,
+            )
+
+    @classmethod
+    def from_spec(cls, spec: SearchSpec) -> ProposalLimits:
+        """Read the frozen limits from a validated spec tree.
+
+        Raises:
+            ProposerError: a leaf disagrees with the frozen card list (``SPEC_MISMATCH``).
+        """
+        card_fields = tuple(
+            str(field)
+            for field in cast(Sequence[object], spec.value("proposer.hypothesis_card_fields"))
+        )
+        if card_fields != CARD_FIELDS:
+            raise ProposerError(
+                f"the spec's proposer.hypothesis_card_fields {card_fields!r} differ from the "
+                f"frozen card {CARD_FIELDS!r}, so a prompt built from the spec would ask for a "
+                "different card than the 0C record stores",
+                ProposerRefusal.SPEC_MISMATCH,
+            )
+        return cls(
+            max_hypotheses=int(spec.value("search.hypotheses_max")),
+            max_variants_per_hypothesis=int(spec.value("proposer.variants_per_hypothesis_max")),
+            unique_evaluations_max=int(spec.value("proposer.hard_ceiling_unique_evaluations")),
+            card_fields=card_fields,
+            critic_checks=tuple(
+                str(check) for check in cast(Sequence[object], spec.value("proposer.critic_checks"))
+            ),
+        )
+
+
+def _json_safe(value: object) -> object:
+    """The canonical-JSON projection of a summary value (mappings, sequences, scalars).
+
+    A value that is none of those (a ``Fraction`` from a declared cost, say) is rendered as its
+    ``str``: the summary is a declared, human-authored block, and the rendering is deterministic
+    and part of the prompt hash. Numbers stay numbers so a reader of the prompt sees them exactly.
+    """
+    if isinstance(value, Mapping):
+        return {str(key): _json_safe(child) for key, child in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_json_safe(child) for child in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
+@dataclass(frozen=True, slots=True)
+class PromptEnvelope:
+    """One request to the proposer, as the prompt builder consumes it.
+
+    The typed fields are the guarantee: ``summary`` is C1's redacted
+    :class:`~aiquant.holdout.seal.ProposerContext` (not a mapping) and ``feedback`` is the recorded
+    :class:`~aiquant.campaigns.interfaces.FeedbackPayload`. The constructor re-checks both runtime
+    types, so an unredacted payload cannot be smuggled in where a summary is expected.
+    """
+
+    campaign_id: str
+    world_id: str
+    seed: int
+    limits: ProposalLimits
+    summary: ProposerContext
+    feedback: FeedbackPayload | None = None
+    schema_version: str = PROMPT_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.summary, ProposerContext):
+            raise ProposerError(
+                "the prompt's discovery input must be a ProposerContext built by "
+                "aiquant.holdout.seal.build_proposer_context (typed redaction); got "
+                f"{type(self.summary).__name__}",
+                ProposerRefusal.PROMPT_CONTEXT_NOT_REDACTED,
+            )
+        if self.feedback is not None and not isinstance(self.feedback, FeedbackPayload):
+            raise ProposerError(
+                "the prompt's feedback input must be the campaign's recorded FeedbackPayload; got "
+                f"{type(self.feedback).__name__}",
+                ProposerRefusal.PROMPT_CONTEXT_NOT_REDACTED,
+            )
+
+    @classmethod
+    def for_request(
+        cls,
+        request: ProposerRequest,
+        *,
+        limits: ProposalLimits,
+        summary: ProposerContext,
+    ) -> PromptEnvelope:
+        """The envelope of one :class:`~aiquant.campaigns.interfaces.ProposerRequest`."""
+        return cls(
+            campaign_id=request.campaign_id,
+            world_id=request.world_id,
+            seed=request.seed,
+            limits=limits,
+            summary=summary,
+            feedback=request.feedback,
+        )
+
+    def as_mapping(self) -> dict[str, object]:
+        """The envelope as the canonical JSON object the prompt embeds."""
+        feedback: dict[str, object] | None = None
+        if self.feedback is not None:
+            feedback = {
+                "frequency": self.feedback.frequency,
+                "content": list(self.feedback.content),
+                "validation_feedback_to_proposer": self.feedback.validation_feedback_to_proposer,
+            }
+        return {
+            "schema_version": self.schema_version,
+            "campaign": {
+                "campaign_id": self.campaign_id,
+                "world_id": self.world_id,
+                "seed": self.seed,
+            },
+            "limits": {
+                "max_hypotheses": self.limits.max_hypotheses,
+                "max_variants_per_hypothesis": self.limits.max_variants_per_hypothesis,
+                "unique_evaluations_max": self.limits.unique_evaluations_max,
+                "card_fields": list(self.limits.card_fields),
+                "start_list_families": list(self.limits.start_list_families),
+            },
+            "discovery_summary": {
+                "missingness": _json_safe(dict(self.summary.missingness)),
+                "exposure": _json_safe(dict(self.summary.exposure)),
+                "costs": _json_safe(dict(self.summary.costs)),
+                "scorecard": _json_safe(dict(self.summary.scorecard)),
+                "rejection_reasons": list(self.summary.rejection_reasons),
+                "holdout_access_status": (
+                    None
+                    if self.summary.holdout_access_status is None
+                    else self.summary.holdout_access_status.value
+                ),
+            },
+            "feedback": feedback,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Prompt:
+    """The two messages of one model call (the exact text whose hash is recorded)."""
+
+    system: str
+    user: str
+
+
+def build_prompt(envelope: PromptEnvelope) -> Prompt:
+    """Render the prompt: fixed system policy + the canonical request block.
+
+    The user message is prose plus the canonical JSON of :meth:`PromptEnvelope.as_mapping`, so the
+    model sees exactly the redacted summary and the recorded feedback payload and nothing else.
+    """
+    block = canonical_json(cast(Mapping[str, object], envelope.as_mapping()))
+    user = (
+        "One proposal request follows. Propose the declared hypotheses for this campaign.\n"
+        f"{REQUEST_OPEN}\n{block}\n{REQUEST_CLOSE}\n"
+    )
+    return Prompt(system=SYSTEM_PROMPT, user=user)
+
+
+def canonical_prompt_hash(prompt: Prompt) -> str:
+    """SHA-256 over the canonical JSON of the two messages (the recorded ``prompt_hash``).
+
+    The recipe is the repo's canonical one (:func:`aiquant.search.spec.canonical_json`): sorted
+    keys, no whitespace, ASCII. Two runs on identical inputs must produce the same hash, which is
+    what makes the record's ``prompt_hash`` regenerate ([G p.25]; plan P1).
+    """
+    return hashlib.sha256(
+        canonical_json({"system": prompt.system, "user": prompt.user}).encode("ascii")
+    ).hexdigest()
+
+
+def _response_object(text: str) -> Mapping[str, object]:
+    """The first JSON object in a model response, or a typed refusal.
+
+    A response wrapped in prose or a markdown fence is accepted by taking the outermost braces; a
+    response with no JSON object at all refuses (``RESPONSE_MALFORMED``).
+    """
+    candidates = [text]
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        candidates.append(text[start : end + 1])
+    for candidate in candidates:
+        try:
+            parsed: object = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, Mapping):
+            return cast(Mapping[str, object], parsed)
+    raise ProposerError(
+        "the model response carries no JSON object; a response is never parsed by guesswork",
+        ProposerRefusal.RESPONSE_MALFORMED,
+    )
+
+
+def _required(mapping: Mapping[str, object], key: str, *, where: str) -> object:
+    if key not in mapping:
+        raise ProposerError(
+            f"{where} omits the required key {key!r}; a missing field is a refusal, never a "
+            "silent default",
+            ProposerRefusal.RESPONSE_MALFORMED,
+        )
+    return mapping[key]
+
+
+def card_from_mapping(raw: object, *, where: str) -> HypothesisCard:
+    """Build the [G p.28] card, refusing an omitted field, an empty value or a null without reason.
+
+    Raises:
+        ProposerError: ``CARD_FIELD_MISSING`` (field not present), ``CARD_FIELD_EMPTY`` (a stated
+            value is empty), ``CARD_NULL_WITHOUT_REASON`` (null with no reason),
+            ``CARD_REASON_WITHOUT_NULL`` (a reason beside a stated value).
+    """
+    if not isinstance(raw, Mapping):
+        raise ProposerError(
+            f"{where} is not a mapping of card fields, got {type(raw).__name__}",
+            ProposerRefusal.RESPONSE_MALFORMED,
+        )
+    card = cast(Mapping[str, object], raw)
+    for field in CARD_FIELDS:
+        if field not in card:
+            raise ProposerError(
+                f"{where} omits the [G p.28] card field {field!r}; every one of the seven fields "
+                "must be present, as a value or as null with a reason",
+                ProposerRefusal.CARD_FIELD_MISSING,
+            )
+    extra = sorted(str(key) for key in card if key not in CARD_FIELDS)
+    if extra:
+        raise ProposerError(
+            f"{where} carries fields outside the frozen card: {extra}",
+            ProposerRefusal.RESPONSE_MALFORMED,
+        )
+    fields: list[tuple[str, str | None]] = []
+    reasons: list[tuple[str, str]] = []
+    for field in CARD_FIELDS:
+        entry = card[field]
+        if not isinstance(entry, Mapping):
+            raise ProposerError(
+                f"{where}.{field} must be an object with 'value' and 'null_reason', got "
+                f"{type(entry).__name__}",
+                ProposerRefusal.RESPONSE_MALFORMED,
+            )
+        entry_mapping = cast(Mapping[str, object], entry)
+        value = entry_mapping.get("value")
+        reason = entry_mapping.get("null_reason")
+        if reason is not None and not isinstance(reason, str):
+            raise ProposerError(
+                f"{where}.{field}.null_reason must be a string or null",
+                ProposerRefusal.RESPONSE_MALFORMED,
+            )
+        if value is None:
+            if reason is None or not reason.strip():
+                raise ProposerError(
+                    f"{where}.{field} is null without a reason; a null card field records why it "
+                    "has no value (missing is never zero, and never silent)",
+                    ProposerRefusal.CARD_NULL_WITHOUT_REASON,
+                )
+            fields.append((field, None))
+            reasons.append((field, reason))
+            continue
+        if not isinstance(value, str):
+            raise ProposerError(
+                f"{where}.{field}.value must be a string or null",
+                ProposerRefusal.RESPONSE_MALFORMED,
+            )
+        if not value.strip():
+            raise ProposerError(
+                f"{where}.{field} states an empty value; state the field or make it null with a "
+                "reason",
+                ProposerRefusal.CARD_FIELD_EMPTY,
+            )
+        if reason is not None:
+            raise ProposerError(
+                f"{where}.{field} states a value and a null_reason together",
+                ProposerRefusal.CARD_REASON_WITHOUT_NULL,
+            )
+        fields.append((field, value))
+    return HypothesisCard(fields=tuple(fields), null_reasons=tuple(reasons))
+
+
+def variant_from_mapping(raw: object, *, family: str, where: str) -> Variant:
+    """One declared variant: name, DSL source, declared windows and declared parameters."""
+    if not isinstance(raw, Mapping):
+        raise ProposerError(
+            f"{where} is not a variant object, got {type(raw).__name__}",
+            ProposerRefusal.RESPONSE_MALFORMED,
+        )
+    variant = cast(Mapping[str, object], raw)
+    name = _required(variant, "name", where=where)
+    source = _required(variant, "source", where=where)
+    windows = _required(variant, "declared_windows_days", where=where)
+    parameters = _required(variant, "declared_parameters", where=where)
+    if not isinstance(name, str) or not name.strip():
+        raise ProposerError(
+            f"{where}.name must be a non-empty string", ProposerRefusal.RESPONSE_MALFORMED
+        )
+    if not isinstance(source, str) or not source.strip():
+        raise ProposerError(
+            f"{where}.source must be a non-empty string", ProposerRefusal.RESPONSE_MALFORMED
+        )
+    if not isinstance(windows, Sequence) or isinstance(windows, (str, bytes)):
+        raise ProposerError(
+            f"{where}.declared_windows_days must be a list of integer days",
+            ProposerRefusal.RESPONSE_MALFORMED,
+        )
+    declared_windows: list[int] = []
+    for window in cast(Sequence[object], windows):
+        if isinstance(window, bool) or not isinstance(window, int):
+            raise ProposerError(
+                f"{where}.declared_windows_days carries {window!r}, not an integer day",
+                ProposerRefusal.RESPONSE_MALFORMED,
+            )
+        declared_windows.append(window)
+    if not isinstance(parameters, Sequence) or isinstance(parameters, (str, bytes)):
+        raise ProposerError(
+            f"{where}.declared_parameters must be a list of [name, value] pairs",
+            ProposerRefusal.RESPONSE_MALFORMED,
+        )
+    declared_parameters: list[tuple[str, Fraction]] = []
+    for pair in cast(Sequence[object], parameters):
+        if not isinstance(pair, Sequence) or isinstance(pair, (str, bytes)) or len(pair) != 2:
+            raise ProposerError(
+                f"{where}.declared_parameters carries {pair!r}, not a [name, value] pair",
+                ProposerRefusal.RESPONSE_MALFORMED,
+            )
+        parameter, raw_value = cast(Sequence[object], pair)
+        if not isinstance(parameter, str) or not parameter.strip():
+            raise ProposerError(
+                f"{where}.declared_parameters carries the empty name {parameter!r}",
+                ProposerRefusal.RESPONSE_MALFORMED,
+            )
+        if isinstance(raw_value, bool) or not isinstance(raw_value, (str, int, float)):
+            raise ProposerError(
+                f"{where}.declared_parameters.{parameter} carries {raw_value!r}; a declared "
+                "parameter is exact (a string or a number), never a structure",
+                ProposerRefusal.RESPONSE_MALFORMED,
+            )
+        try:
+            value = Fraction(str(raw_value))
+        except (ValueError, ZeroDivisionError) as exc:
+            raise ProposerError(
+                f"{where}.declared_parameters.{parameter} is not an exact number: {exc}",
+                ProposerRefusal.RESPONSE_MALFORMED,
+            ) from None
+        declared_parameters.append((parameter, value))
+    return Variant(
+        family=family,
+        name=name,
+        source=source,
+        declared_windows_days=tuple(declared_windows),
+        declared_parameters=tuple(declared_parameters),
+    )
+
+
+def parse_response(
+    text: str, *, request: ProposerRequest, limits: ProposalLimits
+) -> tuple[Proposal, ...]:
+    """Parse a model response into proposals, refusing anything that is not the declared contract.
+
+    The attempt ids are ``f"{campaign_id}-A{n:04d}"`` counted from 1 - the same identity scheme the
+    scripted proposer uses, so the campaign path cannot tell the two implementations apart by shape
+    ([G p.26]: "every proposal gets an attempt_id before compilation").
+
+    Raises:
+        ProposerError: ``PROPOSAL_LIMIT_EXCEEDED``/``VARIANT_LIMIT_EXCEEDED`` (the response exceeds
+            a frozen ceiling), ``CARD_*`` (the hypothesis card contract) or ``RESPONSE_MALFORMED``.
+    """
+    document = _response_object(text)
+    hypotheses = _required(document, "hypotheses", where="the response")
+    if not isinstance(hypotheses, Sequence) or isinstance(hypotheses, (str, bytes)):
+        raise ProposerError(
+            "the response's `hypotheses` must be a list",
+            ProposerRefusal.RESPONSE_MALFORMED,
+        )
+    hypothesis_rows = cast(Sequence[object], hypotheses)
+    if len(hypothesis_rows) > limits.max_hypotheses:
+        raise ProposerError(
+            f"the response proposes {len(hypothesis_rows)} hypotheses but the frozen ceiling is "
+            f"{limits.max_hypotheses} ([G p.28]); a response is refused, never truncated",
+            ProposerRefusal.PROPOSAL_LIMIT_EXCEEDED,
+        )
+    proposals: list[Proposal] = []
+    for index, raw in enumerate(hypothesis_rows, start=1):
+        where = f"hypotheses[{index - 1}]"
+        if not isinstance(raw, Mapping):
+            raise ProposerError(f"{where} is not an object", ProposerRefusal.RESPONSE_MALFORMED)
+        hypothesis = cast(Mapping[str, object], raw)
+        family = _required(hypothesis, "family", where=where)
+        if not isinstance(family, str) or not family.strip():
+            raise ProposerError(
+                f"{where}.family must be a non-empty string", ProposerRefusal.RESPONSE_MALFORMED
+            )
+        card = card_from_mapping(_required(hypothesis, "card", where=where), where=f"{where}.card")
+        variants = _required(hypothesis, "variants", where=where)
+        if not isinstance(variants, Sequence) or isinstance(variants, (str, bytes)):
+            raise ProposerError(
+                f"{where}.variants must be a list", ProposerRefusal.RESPONSE_MALFORMED
+            )
+        variant_rows = cast(Sequence[object], variants)
+        if not variant_rows:
+            raise ProposerError(
+                f"{where} declares no variants; a hypothesis declares at least one",
+                ProposerRefusal.RESPONSE_MALFORMED,
+            )
+        if len(variant_rows) > limits.max_variants_per_hypothesis:
+            raise ProposerError(
+                f"{where} declares {len(variant_rows)} variants but the frozen ceiling is "
+                f"{limits.max_variants_per_hypothesis} ([G p.28])",
+                ProposerRefusal.VARIANT_LIMIT_EXCEEDED,
+            )
+        for variant_index, variant_row in enumerate(variant_rows, start=1):
+            variant = variant_from_mapping(
+                variant_row, family=family, where=f"{where}.variants[{variant_index - 1}]"
+            )
+            proposals.append(
+                Proposal(
+                    attempt_id=f"{request.campaign_id}-A{len(proposals) + 1:04d}",
+                    family=family,
+                    variant=variant,
+                    card=card,
+                )
+            )
+    if not proposals:
+        raise ProposerError(
+            "the response proposes nothing; an empty response is a refusal, never an empty set of "
+            "proposals for a campaign",
+            ProposerRefusal.RESPONSE_MALFORMED,
+        )
+    return tuple(proposals)

@@ -15,7 +15,7 @@ manifest carries the spec hash, the code commit, the seed, the world manifest an
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,16 +23,23 @@ from typing import Any
 from aiquant.campaigns.baseline import venue_series
 from aiquant.campaigns.critic import CRITIC_VERSION
 from aiquant.campaigns.errors import CampaignError, CampaignRefusal
-from aiquant.campaigns.interfaces import FeedbackPayload, Proposer, ProposerRequest
+from aiquant.campaigns.interfaces import (
+    Critic,
+    FeedbackPayload,
+    Proposal,
+    Proposer,
+    ProposerProvenance,
+    ProposerRequest,
+)
 from aiquant.campaigns.pipeline import (
     BudgetAuthority,
     CampaignExecution,
     CampaignRequest,
     execute_campaign,
 )
-from aiquant.campaigns.record import campaign_record
+from aiquant.campaigns.record import PROMPT_HASH_REASON_NO_LLM, campaign_record
 from aiquant.campaigns.seeds import CALIBRATION, unused_seed_probe
-from aiquant.nulls.manifest import WorldIndexRow, WorldManifest, world_index
+from aiquant.nulls.manifest import DesignRole, WorldIndexRow, WorldManifest, design_index
 from aiquant.search.dsl import DslLimits
 from aiquant.search.eval import FeatureCache, FrozenPortfolioSpec, frozen_portfolio_specification
 from aiquant.search.eval.world import WorldTables
@@ -42,8 +49,12 @@ from aiquant.search.stats.spec import C4Parameters
 __all__ = [
     "CampaignOutcome",
     "CampaignSettings",
+    "CriticBoardRow",
+    "CriticReview",
     "declared_feedback",
+    "require_campaign_design",
     "require_locked_partition",
+    "review_proposals",
     "run_campaign",
 ]
 
@@ -73,6 +84,41 @@ def require_locked_partition(spec: SearchSpec) -> None:
             "[G p.21]); a campaign never runs against an unlocked partition",
             CampaignRefusal.PARTITION_NOT_LOCKED,
         )
+
+
+def require_campaign_design(design: str, manifest: WorldManifest) -> WorldIndexRow:
+    """The runner-level design refusal: a scenario world is never a campaign world.
+
+    The design resolves through :func:`aiquant.nulls.manifest.design_index` (canonical name, world
+    id or guide name), so no spelling of the economic-friction world can start a campaign here:
+    [G p.24] ("Keep a separate economic-friction stress world for that case") and [G p.25]/PD38
+    (the bound is over the principal null designs) make the exclusion a refusal at the campaign
+    start, not a note in the nulls CLI.
+
+    Raises:
+        CampaignError: the design resolves to no declared world, or to the scenario-only world
+            (``DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET``).
+    """
+    try:
+        row = design_index(design)
+    except KeyError as exc:
+        raise CampaignError(
+            str(exc), CampaignRefusal.DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET
+        ) from None
+    if row.design_role is DesignRole.SCENARIO_ONLY:
+        raise CampaignError(
+            f"the design {design!r} resolves to the scenario world {row.world_id} "
+            f"({row.guide_name}); [G p.24] keeps the economic-friction stress world separate from "
+            "the clean no-edge campaigns and the [G p.25] campaign error estimate never absorbs it",
+            CampaignRefusal.DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET,
+        )
+    if row.world_id != manifest.world_id:
+        raise CampaignError(
+            f"the design {design!r} declares the world {row.world_id} but the campaign carries the "
+            f"{manifest.world_id} manifest; a campaign record is never mislabelled",
+            CampaignRefusal.DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET,
+        )
+    return row
 
 
 def declared_feedback(spec: SearchSpec) -> Mapping[str, object]:
@@ -161,11 +207,131 @@ class CampaignSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class CriticBoardRow:
+    """One reviewed proposal's verdict (the [G p.28] critique, as the record carries it)."""
+
+    attempt_id: str
+    family: str
+    variant: str
+    accepted: bool
+    failed_checks: tuple[str, ...]
+    detail: str
+
+    def to_mapping(self) -> dict[str, object]:
+        """The row as the record stores it (a passing row names no failed check)."""
+        return {
+            "attempt_id": self.attempt_id,
+            "family": self.family,
+            "variant": self.variant,
+            "accepted": self.accepted,
+            "failed_checks": list(self.failed_checks),
+            "detail": self.detail,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class CriticReview:
+    """One propose-stage review round (reading C6-R15): what passed and what the critic said.
+
+    ``critic`` is the **advanced** instance: when the round ends, every accepted proposal advances
+    it through the critic's own :meth:`~aiquant.campaigns.interfaces.Critic.accept`, so a caller
+    that runs another round passes this instance and the campaign's selection history accumulates.
+    Nothing is cloned silently: the instance handed to the next round is the one this review
+    produced.
+    """
+
+    reviewed: int
+    accepted: tuple[Proposal, ...]
+    board: tuple[CriticBoardRow, ...]
+    critic: Critic
+
+    @property
+    def refused(self) -> int:
+        """How many reviewed proposals were refused."""
+        return self.reviewed - len(self.accepted)
+
+    def refused_per_check(self) -> dict[str, int]:
+        """How many reviewed proposals failed each frozen check (a proposal may fail several)."""
+        counts: dict[str, int] = {}
+        for row in self.board:
+            for check in row.failed_checks:
+                counts[check] = counts.get(check, 0) + 1
+        return counts
+
+    def to_mapping(self) -> dict[str, object]:
+        """The record's ``critic`` block: the version-independent review state and the board."""
+        return {
+            "reviewed": self.reviewed,
+            "reviewed_reason": None,
+            "accepted": len(self.accepted),
+            "refused": self.refused,
+            "refused_per_check": self.refused_per_check(),
+            "board": [row.to_mapping() for row in self.board],
+        }
+
+
+def review_proposals(critic: Critic, proposals: Sequence[Proposal]) -> CriticReview:
+    """The [G p.28] propose-stage filter: review one round's proposals, keep the accepted ones.
+
+    The review runs **before the pipeline sees anything**: a refused proposal is dropped and never
+    evaluated. The critic's verdicts never enter the frozen decision function (PD54): they can drop
+    a proposal before evaluation, and they can promote nothing.
+
+    **Round semantics (reading C6-R15).** A round is one proposer call - the campaign's declared
+    hypothesis set, whose proposals are the declared variants of its families ([G p.28]: "20
+    hypothesis proposals, at most five declared variants each"). Every proposal in the round is
+    reviewed against the state the round **starts** with, and the critic advances (through its own
+    ``accept``: the accepted variant joins ``accepted_variants``, its family joins
+    ``represented_families``) **when the round ends**. Advancing mid-round would make a family's own
+    sibling variants "already represented" and refuse them: measured on the fixture campaign, the
+    scripted critic then drops 8 of the 12 scripted proposals (``R_b`` 4 -> 2), so the round
+    boundary is what the scripted critic's two fields intend - ``accepted_variants`` is the
+    within-campaign duplicate guard, ``represented_families`` is the campaign's selection history
+    ("reopening a family is a new campaign carrying its selection history", [G p.28]), which a
+    *later* round of the same campaign must not spend budget on. A caller that runs another round
+    threads the returned :attr:`CriticReview.critic`; nothing is cloned silently.
+
+    Args:
+        critic: the reviewer; the passed instance answers every review in this round and is
+            advanced into :attr:`CriticReview.critic`.
+        proposals: the proposals one proposer call emitted, in their declared order.
+    """
+    accepted: list[Proposal] = []
+    board: list[CriticBoardRow] = []
+    for proposal in proposals:
+        outcome = critic.review(proposal)
+        board.append(
+            CriticBoardRow(
+                attempt_id=proposal.attempt_id,
+                family=proposal.family,
+                variant=proposal.variant.name,
+                accepted=outcome.accepted,
+                failed_checks=outcome.failed_checks,
+                detail=outcome.detail,
+            )
+        )
+        if outcome.accepted:
+            accepted.append(proposal)
+    successor = critic
+    for proposal in accepted:
+        successor = successor.accept(proposal)
+    return CriticReview(
+        reviewed=len(proposals), accepted=tuple(accepted), board=tuple(board), critic=successor
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class CampaignOutcome:
-    """One campaign's record and the pipeline execution behind it."""
+    """One campaign's record, the pipeline execution behind it, and the critic after the campaign.
+
+    ``critic`` is ``None`` when no critic was passed to :func:`run_campaign`; otherwise it is the
+    advanced instance the filter produced (the caller's own object is never mutated - a critic
+    advances through ``accept``, which returns its successor state).
+    """
 
     record: Mapping[str, Any]
     execution: CampaignExecution
+    critic: Critic | None = None
 
 
 def run_campaign(
@@ -185,6 +351,8 @@ def run_campaign(
     seed_manifest: Any | None = None,
     declared_baseline_note: str = "",
     cache: FeatureCache | None = None,
+    critic_version: str | None = None,
+    critic: Critic | None = None,
 ) -> CampaignOutcome:
     """Run one campaign end to end and return its record.
 
@@ -204,6 +372,15 @@ def run_campaign(
         seed_manifest: the frozen manifest: when given, the seed is proved to belong to its block.
         declared_baseline_note: a free-text note for a declared baseline artefact.
         cache: an optional feature cache (the evaluator's own, region-gated).
+        critic_version: the critic that reviewed the campaign, when one did (Phase 1's LLM critic
+            records its own version, PD54); the 0C scripted critic's version is the default. A
+            passed ``critic`` names itself: ``critic.version`` is what the record carries.
+        critic: the [G p.28] propose-stage filter, when one runs (reading C6-R15): every proposal is
+            reviewed before the pipeline sees anything, a refused proposal is dropped and never
+            evaluated, and the review is recorded. ``None`` runs no filter (the pipeline then sees
+            the proposer's proposals unchanged), and a passed instance is advanced through its own
+            ``accept`` - the campaign's selection history accumulates in the successor state, which
+            :class:`CampaignOutcome` carries.
 
     Raises:
         CampaignError: any boundary refusal of ``specs/c6_design.md`` §6.
@@ -217,7 +394,7 @@ def run_campaign(
             f"the block {expected_block!r} is neither calibration nor certification (PD39)",
             CampaignRefusal.SEED_MANIFEST_MISMATCH,
         )
-    row: WorldIndexRow = world_index(manifest.world_id)
+    row: WorldIndexRow = require_campaign_design(design, manifest)
     request = ProposerRequest(
         campaign_id=campaign_id,
         world_id=manifest.world_id,
@@ -235,7 +412,9 @@ def run_campaign(
             ),
         ),
     )
-    proposals = proposer.propose(request)
+    proposed = proposer.propose(request)
+    review: CriticReview | None = None if critic is None else review_proposals(critic, proposed)
+    proposals = proposed if review is None else review.accepted
     baseline_returns, baseline_note = venue_series(
         world, decisions=decisions, return_days=return_days
     )
@@ -267,6 +446,9 @@ def run_campaign(
         ),
         budget=budget,
     )
+    provenance: ProposerProvenance | None = (
+        proposer if isinstance(proposer, ProposerProvenance) else None
+    )
     record = campaign_record(
         campaign_id=campaign_id,
         world=manifest,
@@ -282,10 +464,20 @@ def run_campaign(
         proposer_policy_version=proposer.policy_version,
         proposer_seed=proposer.proposer_seed,
         proposer_seed_reason=proposer.proposer_seed_reason,
-        critic_version=CRITIC_VERSION,
+        critic_version=(
+            # the object that reviewed names itself; the declared string covers the no-critic run
+            critic.version
+            if critic is not None
+            else (CRITIC_VERSION if critic_version is None else critic_version)
+        ),
+        critic=None if review is None else review.to_mapping(),
         feedback=declared_feedback(settings.spec),
         runtime_cost=None,
         scale=settings.scale,
+        prompt_hash=None if provenance is None else provenance.prompt_hash,
+        prompt_hash_reason=(
+            PROMPT_HASH_REASON_NO_LLM if provenance is None else provenance.prompt_hash_reason
+        ),
     )
     record["budget"] = {
         "hypothesis_proposals": execution.counts.proposals,
@@ -304,4 +496,6 @@ def run_campaign(
     }
     record["held_families"] = list(execution.held_families)
     record["frozen_families"] = list(execution.frozen_families)
-    return CampaignOutcome(record=record, execution=execution)
+    return CampaignOutcome(
+        record=record, execution=execution, critic=None if review is None else review.critic
+    )

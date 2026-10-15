@@ -448,6 +448,12 @@ seeds:
     value: true
     source: "[G p.25]"
     note: "'Record model randomness, data-generator parameters and prompts as part of each campaign' [G p.25]; in 0C the prompt field is null with reason no_llm_in_0c."
+  # C0B-FROZEN: the frozen certification manifest's identity is reserved for C0b at FROZEN_v1
+  # (reading C6-R13; plan C6; PD39): `certification_manifest_id`, `certification_manifest_frozen_at`
+  # and `certification_manifest_sha256` (the canonical digest of the drawn SeedManifest). C6's
+  # manifest reader refuses their absence with MANIFEST_NOT_FROZEN and a drawn manifest that
+  # differs from them with SEED_MANIFEST_MISMATCH; until C0b fills them, the real campaign path
+  # refuses (as it already does for the DRAFT status and the C6-A3 draw procedure).
 
 proposer:
   # PD40 ([G p.28]).

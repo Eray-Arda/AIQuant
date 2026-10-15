@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Final
 
+from aiquant.nulls.manifest import design_index, require_campaign_error_set
 from aiquant.search.stats.bounds import campaign_error_bound, pooled_bound
 from aiquant.search.stats.spec import C4Parameters
 
@@ -33,6 +34,7 @@ __all__ = [
     "on_failure_path",
     "pooled_row",
     "render_bound",
+    "require_principal_design_set",
 ]
 
 #: The record's bound rendering: 16 decimal places, ``ROUND_HALF_EVEN`` (the fixture's strings:
@@ -129,10 +131,30 @@ class PerDesignDecision:
         }
 
 
+def require_principal_design_set(failure_counts: Mapping[str, int]) -> tuple[str, ...]:
+    """Accept only a per-design decision set whose every design counts toward the campaign error.
+
+    The [G p.25]/PD38 bound is over the principal null designs; a non-counting world (the
+    accounting and leakage suites, the planted power curve) and the economic-friction scenario are
+    refused, and the refusal is a *typed* one: pooling the friction world's zero failures in would
+    lower the published bound (0/500 = 0.5965 % against 0/100 = 2.9513 %) while the per-design rule
+    is exactly what PD38 fixes. This reader is what the decision uses, so the exclusion is not the
+    nulls CLI's alone.
+
+    Raises:
+        KeyError: a design resolves to no declared world under any spelling.
+        CampaignErrorSetError: a design does not count toward the campaign error estimate or is not
+            a principal null design (``DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET``).
+    """
+    rows = tuple(design_index(design) for design in failure_counts)
+    require_campaign_error_set(rows)
+    return tuple(failure_counts)
+
+
 def decide_per_design(
     failure_counts: Mapping[str, int], campaigns_per_design: int, *, parameters: C4Parameters
 ) -> PerDesignDecision:
-    """The per-design decision over the four principal designs (PD38).
+    """The per-design decision over the principal designs (PD38).
 
     Args:
         failure_counts: design id -> the number of its certification campaigns with ``I_b = 1``
@@ -141,9 +163,12 @@ def decide_per_design(
         parameters: the frozen C4 values (the 5 % requirement and the per-design rule).
 
     Raises:
-        KeyError: a design in the mapping is not one of the frozen principal designs
-            (:func:`aiquant.nulls.manifest.require_campaign_error_set` owns the set).
+        KeyError: a design in the mapping is not one of the declared worlds.
+        CampaignErrorSetError: a design does not count toward the campaign error estimate or is not
+            a principal null design: the decision refuses it rather than letting a pooled pass
+            rescue (or dilute) a failing design (PD38; [G p.25]). Pooling never decides.
     """
+    require_principal_design_set(failure_counts)
     designs = tuple(
         design_bound(design, failures, campaigns_per_design, parameters=parameters)
         for design, failures in failure_counts.items()
