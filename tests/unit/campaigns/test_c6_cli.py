@@ -20,9 +20,41 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from support import REPO, draft_spec_file, fixture_spec_file_without, frozen_spec_file
+from support import (
+    REPO,
+    SPEC_PATH,
+    draft_spec_file,
+    fixture_spec_file_without,
+    frozen_spec_file,
+    limits_for,
+)
 
-from aiquant.campaigns.cli import EXIT_OK, EXIT_REFUSED, calibrate_main, gate_c_main
+from aiquant.campaigns.cli import (
+    EXIT_OK,
+    EXIT_REFUSED,
+    _phase_config,
+    _seed_manifest,
+    build_parser,
+    calibrate_main,
+    gate_c_main,
+)
+from aiquant.campaigns.errors import CampaignError, CampaignRefusal
+from aiquant.campaigns.phases import (
+    CALIBRATION_PHASE,
+    CERTIFICATION_PHASE,
+    POWER_PHASE,
+    run_phase,
+)
+from aiquant.campaigns.runner import CampaignSettings
+from aiquant.campaigns.seeds import (
+    CALIBRATION,
+    CERTIFICATION,
+    draw_manifest,
+    seed_blocks_from_spec,
+)
+from aiquant.nulls.manifest import runtime_sizing
+from aiquant.search.spec import SearchSpec, load_search_spec, parse_search_spec
+from aiquant.search.stats.spec import C4Parameters
 
 
 def _common(tmp_path: Path) -> list[str]:
@@ -336,3 +368,128 @@ def test_every_phase_runs_on_the_fixture_worlds(tmp_path: Path, phase: str) -> N
     )
     assert code == EXIT_OK
     assert records.read_bytes().strip().startswith(b"[")
+
+
+# ------------------------------------------------- the per-phase counts (the 0C refusal)
+def _phase_settings(spec: SearchSpec, *, scale: str) -> CampaignSettings:
+    """The settings a phase needs, built without the CLI's ``_settings`` (which reads git)."""
+    return CampaignSettings.from_spec(
+        spec,
+        spec_path="specs/search_spec.yaml",
+        code_commit="0" * 40,
+        limits=limits_for(spec),
+        parameters=C4Parameters.from_search_spec(spec),
+        scale=scale,
+    )
+
+
+def test_the_phase_counts_are_the_specs_own_leaves_not_one_count_for_all(
+    tmp_path: Path,
+) -> None:
+    """PD39/[G p.25, 35]: calibration 20/design, certification 100/design - each from its own leaf.
+
+    This is the refusal the 0C certification stopped on: ``_phase_config`` took **one** count
+    (``nulls.campaigns_per_design`` = 100) for every phase, so the calibration phase asked its
+    calibration block - 20 seeds per design (PD39) - for 100 campaigns and ``run_phase`` refused
+    with ``SEED_MANIFEST_MISSING`` before drawing a world. The real spec is read (read-only); no
+    phase, campaign or world runs here.
+    """
+    spec = load_search_spec(SPEC_PATH)
+    settings = _phase_settings(spec, scale="frozen")
+    manifest = draw_manifest(
+        spec,
+        seed_blocks_from_spec(spec),
+        frozen_at="2026-10-15T12:20:00Z",
+        manifest_id="SEED-0C-CERT-0001",
+    )
+    args = build_parser().parse_args(["--spec", str(SPEC_PATH), "--out-dir", str(tmp_path)])
+    calibration = _phase_config(args, settings, manifest, phase=CALIBRATION_PHASE)
+    certification = _phase_config(args, settings, manifest, phase=CERTIFICATION_PHASE)
+    calibration_seeds = int(spec.value("seeds.calibration_campaigns_per_design"))
+    certification_seeds = int(spec.value("nulls.campaigns_per_design"))
+    assert calibration.campaigns_per_design == calibration_seeds == 20
+    assert certification.campaigns_per_design == certification_seeds == 100
+    # each count is what the phase's own block of the frozen manifest can supply, per design
+    for config, block in ((calibration, CALIBRATION), (certification, CERTIFICATION)):
+        assert config.phase == block
+        for design in manifest.designs:
+            assert len(manifest.seeds(block, design)) >= config.campaigns_per_design
+    # and the calibration count is the one the published [G p.33] estimate already assumes
+    # (specs/c6_design.md section 10: "4 x 20 calibration campaigns"); the two cannot drift apart
+    assert runtime_sizing(spec).calibration_campaigns == (
+        len(manifest.designs) * calibration.campaigns_per_design
+    )
+    # the fixture-scale override still declares the count for whichever phase it runs
+    overridden = build_parser().parse_args(
+        ["--campaigns-per-design", "1", "--out-dir", str(tmp_path)]
+    )
+    for phase in (CALIBRATION_PHASE, CERTIFICATION_PHASE):
+        assert _phase_config(overridden, settings, manifest, phase=phase).campaigns_per_design == 1
+
+
+def test_the_gate_c_composition_uses_each_phases_own_count_and_seed_block(
+    tmp_path: Path,
+) -> None:
+    """``gate-c``'s composition with **unequal** declared counts: 2 calibration vs 3 certification.
+
+    ``_run_gate_c`` composes the three phases from one declared spec. The real spec's two counts
+    are not equal (20 calibration / 100 certification per design), so a single count for every
+    phase makes the composition refuse before it draws a world - the 0C refusal, at fixture scale
+    carried here (2 vs 3). Each phase must draw from **its own** block of the frozen manifest: the
+    calibration campaigns from the calibration block, the certification campaigns from the
+    certification block.
+    """
+    spec_path = frozen_spec_file(
+        tmp_path, calibration_campaigns_per_design=2, certification_campaigns_per_design=3
+    )
+    spec = parse_search_spec(spec_path.read_text(encoding="utf-8"))
+    args = build_parser().parse_args(
+        [
+            "--spec",
+            str(spec_path),
+            "--fixture-scale",
+            "--worlds",
+            "zero_edge",
+            "--power-runs-per-cell",
+            "1",
+            "--out-dir",
+            str(tmp_path / "composed"),
+        ]
+    )
+    settings = _phase_settings(spec, scale="fixture_scale")
+    manifest = _seed_manifest(args, settings)
+    calibration = run_phase(_phase_config(args, settings, manifest, phase=CALIBRATION_PHASE))
+    certification = run_phase(_phase_config(args, settings, manifest, phase=CERTIFICATION_PHASE))
+    power = run_phase(_phase_config(args, settings, manifest, phase=POWER_PHASE))
+    assert calibration.campaigns_per_design == 2
+    assert certification.campaigns_per_design == 3
+    assert len(calibration.records) == 2
+    assert len(certification.records) == 3
+    assert [record["campaign_seed"] for record in calibration.records] == list(
+        manifest.seeds(CALIBRATION, "zero_edge")
+    )
+    assert [record["campaign_seed"] for record in certification.records] == list(
+        manifest.seeds(CERTIFICATION, "zero_edge")
+    )
+    multipliers: Any = spec.value("merne.power_grid_multipliers")
+    horizons: Any = spec.value("merne.power_horizons_days")
+    assert power.campaigns_per_design == 1
+    assert len(power.records) == len(multipliers) * len(horizons)
+    # the refusal path is unchanged: one count for every phase still refuses, it just is not the
+    # count the CLI declares any more (the calibration block holds 2 seeds, not 3)
+    one_count = build_parser().parse_args(
+        [
+            "--spec",
+            str(spec_path),
+            "--fixture-scale",
+            "--worlds",
+            "zero_edge",
+            "--campaigns-per-design",
+            "3",
+            "--out-dir",
+            str(tmp_path / "one-count"),
+        ]
+    )
+    with pytest.raises(CampaignError) as excinfo:
+        run_phase(_phase_config(one_count, settings, manifest, phase=CALIBRATION_PHASE))
+    assert excinfo.value.code == CampaignRefusal.SEED_MANIFEST_MISSING
