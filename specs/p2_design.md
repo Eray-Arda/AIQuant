@@ -436,6 +436,8 @@ dropped ledger rows by primary reason, and the settlement holes (the class-13 de
   present itself as either block (`seeds.seed_reuse_across_blocks_invalidates`, PD39). The CLI
   therefore requires `--seed` and records its provenance as a **declared** seed, and §12 E-P2-1's
   unblocking should add a `phase1` block (or an explicit `expected_block` value) to the same change.
+  **Ruled (§13.8):** the third declared block value is `phase1`, legal exactly when no seed manifest
+  is passed, and the record's `seed_block` block states it with its provenance.
 * **E-P2-3 — the declared baseline (D148), two deltas.** D148 makes the frozen PB5 artefact the
   declared venue baseline and forbids a re-derivation; the P2 reader (§5.1) verifies, aligns and
   builds it, and **two gaps block the pass-through**:
@@ -476,11 +478,10 @@ dropped ledger rows by primary reason, and the settlement holes (the class-13 de
   order and must appear in the Phase-1 record's limitations; changing it is a recertification
   matter ([G p.25]: the certified procedures), not a P2 edit.
 
-**Status after the controller's rulings (§13).** E-P2-1, E-P2-3 (both parts) and E-P2-5 are ruled
-and implemented in §13.1-§13.4; E-P2-4, E-P2-6 and E-P2-7 are **accepted as bounded, recorded
-deviations** and are carried by the campaign record's `limits` block (§13.5). E-P2-2 remains open
-as written above: the frozen runner admits `calibration`/`certification` only, the CLI still
-requires the declared `--seed` and `--expected-block`, and no Phase-1 block is invented here.
+**Status after the controller's rulings (§13).** E-P2-1, E-P2-2, E-P2-3 (both parts) and E-P2-5 are
+ruled and implemented in §13.1-§13.4 and §13.8; E-P2-4, E-P2-6 and E-P2-7 are **accepted as
+bounded, recorded deviations** and are carried by the campaign record's `limits` block (§13.5).
+Nothing in §12 remains open.
 
 ## 13. The controller's rulings (the pre-launch fix package)
 
@@ -560,7 +561,8 @@ both lists — the first decision day is not evaluated, which is what "the basel
 starts one day later" means. The **site's** decision grid is untouched: it is still the C5 fit's
 1,371-day ledger reading, validated row-by-row against the published ledger and published in the
 receipt's decision table, and no decision day is re-derived, re-dated or re-numbered. The deviation
-travels in the record (§13.5).
+travels in the record (§13.5). **The controller confirmed this reading**; no runner change was
+wanted.
 
 `phase1.benchmark` implements it: `declared_venue_baseline` returns a `DeclaredVenueBaseline`
 carrying the artefact's items for the covered days, **the covered grid itself** and the dropped
@@ -656,3 +658,32 @@ picking the first archive it finds: an archive the builder never reads would mak
 invisible (`DID NOT RAISE`), which is exactly the flake the pre-ruling tree could produce. The
 companion test tampers the funding and the mark archive of an eligible symbol as well, so all three
 read paths are pinned by construction rather than by directory order.
+
+### 13.8 E-P2-2 — Phase 1's own declared seed block
+
+**Ruling.** A Phase-1 campaign declares the third block value `phase1`. PD39's seed-manifest
+identity belongs to the 0C blocks (the frozen manifest proves `calibration` and `certification`
+seeds and holds no Phase-1 seed), so a real campaign must not label itself with either.
+
+`campaigns.runner` now declares:
+
+* `PHASE1 = "phase1"` — Phase 1's own block;
+* `DECLARED_SEED_BLOCKS = (calibration, certification, phase1)` — the values legal **without** a
+  seed manifest, which is exactly the Phase-1 case;
+* the guard reads: with a manifest, the seed is proved against it (`unused_seed_probe(…,
+  expects=expected_block)`), and only **without** one is the declared set admitted — so `phase1`
+  with a manifest refuses (`SEED_MANIFEST_MISMATCH`: no seed of the manifest belongs to that block),
+  and the two 0C blocks without a manifest behave exactly as before.
+
+**The record states it.** `record["seed_block"]` (written by the runner, beside its other blocks)
+carries `{block, seed, provenance, manifest_id, manifest_frozen_at, manifest_null_reason}`:
+`provenance` is `manifest_verified` when a manifest proved the seed (with the manifest's id and
+freeze instant) and `declared` otherwise, where the manifest fields are `None` with
+`no_seed_manifest_was_passed` — there is no manifest identity for Phase 1, and the record says so
+rather than implying one. The CLI admits the three values (`--expected-block`, argparse choices) and
+prints the block in `--mode campaign`; an unknown value still refuses, naming all three.
+
+Tests: `test_p2_campaign.py::test_phase1_is_the_declared_block_and_the_record_says_so`,
+`::test_an_unknown_block_refuses`, `::test_the_two_0c_blocks_without_a_manifest_behave_as_today`,
+`::test_phase1_is_not_a_claim_a_seed_manifest_can_verify` (with the manifest-verified control), and
+`test_p2_cli.py::test_the_cli_admits_the_three_declared_blocks`.
