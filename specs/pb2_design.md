@@ -506,7 +506,8 @@ in the decision log entry, and it is never a threshold or a gate.
    BUSD- (41) and USD1- (3) quoted perpetuals. Reading used: the quote asset must be in the frozen
    stablecoin list (so USDT, USDC and BUSD are in scope; USD1 and ETHBTC's BTC are not), recorded
    as `invalid_or_missing_metadata` with the field name `quote_asset_not_stablecoin_margined`
-   because the frozen ten-code vocabulary has no dedicated code. Reported for the controller
+   because the frozen vocabulary's ten v1 codes (of the current
+   eleven; v2 added `non_crypto_contract_type`) have no dedicated code for it. Reported for the controller
    (options: extend PD28 with BUSD/USD1 + a par convention, or add a code in a new spec version).
 4. **Metadata for delisted instruments** (escalation **E-PB2-2**, RESOLVED by the two-tier model,
    section 2.8): exchangeInfo proves only the current universe ([G p.14]), so excluding every
