@@ -5147,7 +5147,7 @@
   "bit_identical": true,
   "content_assertions_passed": true,
   "note": "regeneration_sha256 covers the canonical text of this record WITHOUT the determinism block (non-circular); bit_identical compares two independent in-process builds; content_assertions_passed is declared here and verified by tests/unit/gates/test_gate_b.py, which re-reads the committed record, re-hashes every pinned input and asserts the plan's PB6 acceptance list (the B1/B2 texts, the parity tolerance and residual, the per-component decomposition, the page-one exceptions, the unsigned signature rule). A bit-identical regeneration alone is NOT the acceptance (docs/plan_phase0c.md section 6 C6; the D122 lesson).",
-  "regeneration_sha256": "aea74e4161b22d76da291d9c69815b24b78a79e15e4ebde31666f3195ef50f25"
+  "regeneration_sha256": "0e1ff7d34e69a59354372415ac9d64ec395e6037eccb3b89e52f07e22d35405a"
  },
  "enduring_rule": "The enduring project rule is simple: every reported return must connect to a known data version, a permitted decision, an actual simulated holding and a recorded selection history.",
  "enduring_rule_body": "every reported return must connect to a known data version, a permitted decision, an actual simulated holding and a recorded selection history",
@@ -6164,8 +6164,8 @@
    "report_code_commit": "76fcb878943891fe45c17d2c0be80295c694d91b",
    "report_spec_canonical_json_sha256": "d58e347592fde1213bde411282e6788e5e65fbc84b16c9a10cb0efb157475b45"
   },
-  "code_commit": "de0ec7e7b39f469d37f126f069b69292dbe184a0",
-  "code_source_sha256": "0fcd8e0ea75d738c12c971e4b24de73094e602c76cdbcea426052ee1b388dd56",
+  "code_commit": "83b77538d36cbb3268f14c0d6361123d1e9569e6",
+  "code_source_sha256": "5199ddadc0284b432a49add6d2816fd38ca00b667b88627d1090cf767101f45a",
   "crypto_spec": {
    "canonical_sha256": "2a750ba9302705f823c5b6263a612702e68f4f57ae324f93bbf2a972d04d5ce4",
    "file_sha256": "60f831df36b41193f0a43ef1f419f542f1220fbe98219e3a2e0dcb2d92a1e385",
@@ -88178,7 +88178,7 @@
    },
    {
     "path": "docs/traceability.md",
-    "sha256": "0dc48b9612374bf7ae06978d838a2f1fcc2cfa22c1cc139c0244e471b9edfa6a"
+    "sha256": "c6a7f17f5746ad0794c003bf408772fa8a8af7678719ba9223e291427a34681a"
    },
    {
     "path": "docs/verification_log.md",

@@ -4,7 +4,7 @@ Record status: `awaiting_controller_signature` — filled by the builder, **not 
 
 - Decision: `accept_gate_b_with_documented_limitations` — derived from the B rows: b1=satisfied, b2=partially_satisfied_with_exception. No [G p.34] decision-if-missing rule is triggered (neither row is `not_satisfied`); the open exceptions are documented, which is what [G p.15, 34] require for a gate that passes the venue engine while marking exact LTW replication LIMITED
 - Phase question ([G p.2]): Does the engine account correctly for the target crypto market?; required product: Historical universe, crypto baselines, event ledger
-- Code commit (this record): `de0ec7e7b39f469d37f126f069b69292dbe184a0`; frozen baselines commit: `76fcb87`; spec `FROZEN_v3` `2a750ba9302705f8...`
+- Code commit (this record): `83b77538d36cbb3268f14c0d6361123d1e9569e6`; frozen baselines commit: `76fcb87`; spec `FROZEN_v3` `2a750ba9302705f8...`
 - Checks performed: 7 independent, manifest-verified checks (appendix B)
 - Authoritative machine-readable form: `gate_b.json`, schema `reports/gate_b/record_schema.json`
 
@@ -90,6 +90,8 @@ Each row is `CONTROLLER-SIGNOFF-REQUIRED` with a `null` name and date: the contr
 - **Not an alpha claim, not a promotion.** Insufficient independent evidence must not be converted into a positive result by relaxing a threshold.
 - **Exact LTW replication LIMITED.** exact LTW replication LIMITED ([G p.15]): the LTW paper is kept as an economic reference, a low-volume-minus-high-volume portfolio would be a liquidity sort and never the LTW size factor, and true size replication is reported unavailable (E4)
 - **Labels.** every baseline verdict is labelled VENUE ADAPTATION with venue, sample and specification version; the report's forbidden-label flag is True
+- **Bounded readings ([G p.16]; D137).** the frozen baseline report's cross-day aggregates are BOUNDED readings where its own `aggregation` record says so (mode=bounded): they are never presented as exact values, while every aggregate without such a record is exact and the per-day records and digests are untouched (D137). This record publishes no aggregate of its own from them; it publishes identities, denominators and the report's own statements
+- **Funding coverage ([G p.7]; D135).** the frozen report's `funding_coverage` block is published: a settlement whose mark the venue's tape does not carry is skipped and recorded (found/expected per baseline), never valued at a guessed number ([G p.7]; the class-13 decision, D135)
 - **Independent review.** Claimed: `False`. A solo developer can perform these reviews at different times using fresh checklists, but should seek an independent review before presenting strong performance claims.
 - **Must-nots (appendix H, 14 in full).** `Q1` Claim an exact Liu-Tsyvinski-Wu replication, or that a crypto size factor was reconstructed. `Q2` Call the equal-weight venue benchmark the total crypto market return. `Q4` Claim fine-grained fill or delay realism validated on sub-hourly data. `Q12` Claim crypto strategy promotion, or proceed to Phase 1, from this record: it is unsigned, and promotion needs Gate B signed plus Gate C and one holdout decision.
 - **The enduring rule ([G p.36], appendix K).** The enduring project rule is simple: every reported return must connect to a known data version, a permitted decision, an actual simulated holding and a recorded selection history.
@@ -98,7 +100,7 @@ Each row is `CONTROLLER-SIGNOFF-REQUIRED` with a `null` name and date: the contr
 
 ### A. Source manifest ([G p.2] source snapshot, code version)
 
-- code commit `de0ec7e7b39f469d37f126f069b69292dbe184a0`; code source digest `0fcd8e0ea75d738c...`; Python `3.11.6`; package `0.0.1`
+- code commit `83b77538d36cbb3268f14c0d6361123d1e9569e6`; code source digest `5199ddadc0284b43...`; Python `3.11.6`; package `0.0.1`
 - lockfile `uv.lock` sha256 `47712107ec13442f3b4dff7b0219c34dc6f9d373763758fa039cfda026610203`
 - crypto spec `specs/crypto_spec.yaml` `FROZEN_v3`: canonical `2a750ba9302705f823c5b6263a612702e68f4f57ae324f93bbf2a972d04d5ce4`, file `60f831df36b41193f0a43ef1f419f542f1220fbe98219e3a2e0dcb2d92a1e385`; the PB2 audit recorded `d58e347592fde1213bde411282e6788e5e65fbc84b16c9a10cb0efb157475b45` (matches: False)
 - frozen baselines: commit `76fcb878943891fe45c17d2c0be80295c694d91b` (`2026-10-15T08:24:16.548Z`, frozen before search: True); spec as recorded `FROZEN_v2` `d58e347592fde121...`; note: the crypto loader's spec digest IS the canonical-JSON digest, so the freeze records the same value under `spec_file_sha256` and `spec_canonical_json_sha256`; this record's `crypto_spec.file_sha256` publishes the byte digest of the spec file separately (PB6 design section 9, escalation 4). This is the version the PUBLISHED numbers were produced under: the spec's own `records.manifest_prior_version_provenance` row records that the pair is not rebased when the live spec gains an additive version
@@ -148,7 +150,7 @@ Documents recorded (not pinned): recorded, not pinned: these documents grow by d
 | `docs/exceptions.md` | `48e72b0b5cf24a5e4f071671fe584ad860b1621b157aee09ad5979db91cdadb1` |
 | `docs/plan_phase0b.md` | `30085ffac70846497a6de3597c94660afdb0a20c1992a204aa34a8e873355e74` |
 | `docs/status.md` | `6c7d279e732466b654065cea03aec32a6de47a98ba1167244367a9f5b4cd7efd` |
-| `docs/traceability.md` | `0dc48b9612374bf7ae06978d838a2f1fcc2cfa22c1cc139c0244e471b9edfa6a` |
+| `docs/traceability.md` | `c6a7f17f5746ad0794c003bf408772fa8a8af7678719ba9223e291427a34681a` |
 | `docs/verification_log.md` | `5d3c2a9408d8b454a4e3fb49f5e7efcd83ed7d1dab59edd4f3d117399948e562` |
 
 ### B. Checks performed ([G p.2]; run by this target, manifest-verified first)
@@ -357,6 +359,11 @@ Labels (read from `reports/pb5/baselines.json`):
 - `volatility_target`: a convention, not a promised risk outcome ([G p.19])
 - `xsmom`: a project adaptation, not an exact Liu-Tsyvinski-Wu claim ([G p.16])
 
+The report's own reading limits:
+
+- aggregation: mode=`bounded`, precision `30`, exact-aggregation digit limit `2000` — every aggregate carrying an aggregation record is a BOUNDED reading at that precision, never an exact value; every aggregate without one is exact, and the per-day records and their digests are untouched
+- funding coverage (settlements found/expected): `carry` `112204/112577`, `trend` `608523/611426`, `venue_benchmark` `0/0`, `xsmom` `0/0` — a settlement with no published mark is skipped and recorded, never valued at a guessed number ([G p.7], the class-13 decision); the per-day holes live in the gitignored provenance sidecar
+
 Forbidden label absent: `True`; comparators: `btc_buy_and_hold`, `cash`
 
 ### G. The [G p.15]/[S13] literature anchor and definition sheet
@@ -461,7 +468,7 @@ Prohibited labels: total crypto market return (without the weighting inputs and 
 
 ### L. Determinism and the enduring rule
 
-- `regeneration_sha256`: `aea74e4161b22d76da291d9c69815b24b78a79e15e4ebde31666f3195ef50f25`
+- `regeneration_sha256`: `0e1ff7d34e69a59354372415ac9d64ec395e6037eccb3b89e52f07e22d35405a`
 - `bit_identical`: True; `content_assertions_passed`: True
 - regeneration_sha256 covers the canonical text of this record WITHOUT the determinism block (non-circular); bit_identical compares two independent in-process builds; content_assertions_passed is declared here and verified by tests/unit/gates/test_gate_b.py, which re-reads the committed record, re-hashes every pinned input and asserts the plan's PB6 acceptance list (the B1/B2 texts, the parity tolerance and residual, the per-component decomposition, the page-one exceptions, the unsigned signature rule). A bit-identical regeneration alone is NOT the acceptance (docs/plan_phase0c.md section 6 C6; the D122 lesson).
 
