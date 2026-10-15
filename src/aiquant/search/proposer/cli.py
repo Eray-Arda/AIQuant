@@ -316,7 +316,11 @@ def run_dry_run(args: argparse.Namespace, *, out: Any = None) -> int:
 
 
 def _critic_row(critic: LlmCritic) -> Mapping[str, object]:
-    """The critic's recorded evidence as a summary (the verdict rows are printed above)."""
+    """The critic's recorded evidence as a summary (the verdict rows are printed above).
+
+    ``reattempts`` is the reviewer's own re-ask count, exactly as the proposer row's is: the same
+    bounded policy applies to both roles (docs/phase1_llm_proposer.md section 8).
+    """
     ledger = critic.ledger
     return {
         "version": critic.version,
@@ -329,6 +333,7 @@ def _critic_row(critic: LlmCritic) -> Mapping[str, object]:
         ),
         "cost_reason": ledger.cost_reason,
         "currency": CURRENCY,
+        "reattempts": ledger.reattempts,
     }
 
 

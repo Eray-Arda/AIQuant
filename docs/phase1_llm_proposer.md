@@ -261,8 +261,16 @@ campaign. The full design is `specs/lpr_design.md`.
 * **Who is unaffected.** The caller and `run_campaign` do not change (the runner still calls
   `propose` once, unguarded); the scripted 0C proposer has no path into the policy; the in-process
   fake provider is untouched (it simply never emits a malformed response).
-* **Not in scope (flagged to the controller).** The *critic*'s refusals are not re-asked - the
-  policy is specified for live proposer calls; the campaign path takes no critic today (PD54).
+* **The critic's live path carries the same policy** (added 2026-10-16: section 8.5): `review`'s
+  refusal path is guarded exactly as `propose`'s, so one malformed critique no longer kills a
+  campaign either.
+* **Controller rulings recorded (2026-10-16).** Two escalations from this delta were ruled and are
+  now part of the policy: (a) `PROPOSAL_LIMIT_EXCEEDED`/`VARIANT_LIMIT_EXCEEDED` are deliberately
+  **not** re-asked - a ceiling breach is a behavioral signal, re-asking an over-eager model wastes
+  calls, and the refusal is recorded; (b) the frozen **window grid stays out of the request
+  block** for P2 - an off-grid window is refused later by the C2 compiler
+  (`WINDOW_NOT_ON_GRID`), recorded per proposal; publishing the grid into the request block is a
+  schema change deferred to a future prompt schema version.
 
 ### 8.2 The prompt clarification
 
@@ -304,10 +312,48 @@ record - no record field is added or renamed. `PROMPT_SCHEMA_VERSION` stays
 `p1-proposal-request-v1`: the *request block's* wire shape did not change; the prompt-text change
 is what the policy version carries.
 
+**The critic's version does not change.** `LLM_CRITIC_VERSION` stays **`llm-p1-critic-v1`**
+(2026-10-16): PD53's version rule is prompt-driven, and the reviewer's system prompt, its four
+checks and its inputs are identical - the re-ask is behavior around an unchanged question. (The
+proposer's bump was owed to its *prompt* change; its re-ask rode along because the version changed
+anyway.) The critic's re-ask is still visible under v1: every call row it records carries its
+`attempt_index` and its refusal code, so the evidence is self-describing rather than merely
+versioned.
+
 ### 8.4 The smoke procedure after this change
 
 The procedure in section 5 stands, with one consequence to expect: a cycle can now cost up to
-three proposer calls **per propose request** where a response is malformed (each attempt is
-recorded and priced), while a cycle on well-formed responses costs exactly what it did before. The
-printed "recorded fields: proposer: {...}" row carries `policy_version=llm-p1-proposer-v2` and the
-attempt count, so the controller can see from the output alone whether a re-ask happened.
+three proposer calls **per propose request**, and up to three critic calls **per review**, where a
+response is malformed (each attempt is recorded and priced); a cycle on well-formed responses
+costs exactly what it did before. The printed "recorded fields: proposer: {...}" and
+"critic: {...}" rows carry the policy version and the attempt counts (`reattempts`), so the
+controller can see from the output alone whether a re-ask happened.
+
+### 8.5 The critic's live path: the same bounded re-ask (2026-10-16 follow-up)
+
+`LlmCritic.review` had the identical exposure: the runner's propose-stage filter calls `review`
+unguarded (`runner.py:522`), so one malformed critique killed the campaign. It now mirrors the
+proposer's policy:
+
+* **Scope.** A completed review whose response `_verdicts` refuses with `CRITIC_CHECK_MISSING` (a
+  frozen check omitted) or `RESPONSE_MALFORMED` (no JSON, a malformed verdict) is re-asked - same
+  prompt, same seed, same checks and selection history - per `CRITIC_REASK_REFUSALS`, the critic's
+  own declared set.
+* **Bounded attempts.** `MAX_CRITIC_ATTEMPTS = 3` (one first review plus two re-asks), declared in
+  the critic's module and pinned equal to `MAX_PROPOSER_ATTEMPTS` by the suite, so neither role's
+  cap can drift from the other's silently.
+* **A verdict is never re-asked.** A well-formed review stands, accepting or rejecting: the policy
+  re-asks shape errors, never judgment (PD54). `CRITIC_CHECK_UNKNOWN` (a requested check outside
+  the frozen four - a request/configuration boundary) and every `PROVIDER_*` failure propagate on
+  their first occurrence.
+* **Every attempt is recorded**, in the shared `CriticLedger`, with its `attempt_index`, its
+  `refusal_code`, tokens and cost; `CriticLedger.reattempts` (published by `to_mapping()`, printed
+  in the dry run's critic row) is the reviewer's re-ask count. All attempts malformed ⇒ the last
+  refusal is re-raised and **no verdict row is recorded**.
+* **The version stays `llm-p1-critic-v1`** (section 8.3).
+
+One consequence flagged to the controller (the P2 package is not this package's to change): the
+per-review critic cost bound printed before a review
+(`aiquant.phase1.campaign._LoggedCritic`) declares `critic_calls=1`; under this policy a review
+can consume up to `MAX_CRITIC_ATTEMPTS` calls when the response is malformed, so that printed
+bound is exact only for well-formed reviews.

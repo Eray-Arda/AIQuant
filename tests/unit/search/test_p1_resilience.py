@@ -3,21 +3,24 @@
 The first live smoke call (2026-10-16, DeepSeek) was refused with ``RESPONSE_MALFORMED`` on
 ``hypotheses[0].variants[0].declared_parameters.portfolio`` - the block key ``portfolio`` declared
 where a tunable symbol with an exact numeric value belongs - and that single refusal would have
-killed a campaign, because no re-ask policy existed. Design: ``docs/phase1_llm_proposer.md``
-section 8 and ``specs/lpr_design.md``.
+killed a campaign, because no re-ask policy existed. The **critic's live path** had the identical
+gap (``runner.py``'s ``review`` unguarded), so the same bounded policy is mirrored there. Design:
+``docs/phase1_llm_proposer.md`` sections 8.1 and 8.5, ``specs/lpr_design.md``.
 
 What is asserted here, all offline through the scripted stub provider and the in-process fake:
 
-* a completed call whose response the parser refuses (``RESPONSE_MALFORMED``/``CARD_*``) is
-  re-asked with the same prompt and the same seed, and **both attempts are recorded**;
-* all attempts malformed ⇒ the proposer still refuses at the cap, with every attempt recorded;
+* a completed call whose response the parser refuses (``RESPONSE_MALFORMED``/``CARD_*`` for the
+  proposer, ``RESPONSE_MALFORMED``/``CRITIC_CHECK_MISSING`` for the critic) is re-asked with the
+  same prompt and the same seed, and **both attempts are recorded**;
+* all attempts malformed ⇒ the role still refuses at the cap, with every attempt recorded;
 * the two malformed shapes the live call exposed (a dict-form ``declared_parameters`` and a list
   pair with a non-numeric value) refuse with the existing typed code;
-* cost accounting sums over the attempts (the campaign's spend is not a lower bound);
-* the policy version and the attempt count appear in the recorded, session and campaign evidence;
-* the cap is the declared constant: no constructor knob, no CLI knob;
-* a refusal outside the policy (a ceiling breach, a provider failure) is never re-asked, and a
-  well-formed response is never re-asked either.
+* cost accounting sums over the attempts (the spend is not a lower bound);
+* the policy versions and the attempt counts appear in the recorded, session and campaign evidence;
+* the caps are declared constants: no constructor knob, no CLI knob;
+* a refusal outside the policy (a ceiling breach, an unknown requested check, a provider failure)
+  is never re-asked, a well-formed response is never re-asked, and a **verdict** - accepting or
+  rejecting - is never re-asked.
 
 No test here makes a live call or sets an API key.
 """
@@ -34,6 +37,7 @@ import pytest
 from proposer_support import (
     SEED,
     StubProvider,
+    bare_variant_proposal,
     discovery_summary,
     frozen_fixture_spec,
     frozen_spec_file,
@@ -49,12 +53,17 @@ from proposer_support import (
 from aiquant.search.dsl import compile_source
 from aiquant.search.proposer import (
     CARD_FIELDS,
+    CRITIC_CHECKS_DECLARED,
+    CRITIC_REASK_REFUSALS,
     FAKE_MODEL_ID,
+    LLM_CRITIC_VERSION,
     LLM_PROPOSER_POLICY_VERSION,
+    MAX_CRITIC_ATTEMPTS,
     MAX_PROPOSER_ATTEMPTS,
     REASK_REFUSALS,
     CallRecord,
     FakeProvider,
+    LlmCritic,
     LlmProposer,
     ProposalLimits,
     Provider,
@@ -429,3 +438,135 @@ def test_the_prompt_states_the_declared_parameter_semantics_and_a_well_formed_ex
     assert variant.declared_windows_days == (2, 7)
     compiled = compile_source(variant.source, limits=limits_for(frozen_fixture_spec()))
     assert compiled.canonical_hash
+
+
+# ------------------------------------------------------------- the critic's mirror of the policy
+def critique_body(*, accepted: bool = True) -> str:
+    """A well-formed review: the four frozen checks, each with a boolean and a reason."""
+    return json.dumps(
+        {
+            "checks": {
+                name: {"passed": accepted, "reason": f"{name} holds or fails"}
+                for name in CRITIC_CHECKS_DECLARED
+            }
+        },
+        sort_keys=True,
+    )
+
+
+def partial_critique_body() -> str:
+    """A review that omits one frozen check (``CRITIC_CHECK_MISSING``)."""
+    full = {name: {"passed": True, "reason": f"{name} holds"} for name in CRITIC_CHECKS_DECLARED}
+    partial = {name: entry for name, entry in full.items() if name != "falsifiability"}
+    return json.dumps({"checks": partial}, sort_keys=True)
+
+
+@pytest.mark.parametrize(
+    ("malformed", "code"),
+    [
+        (partial_critique_body(), "CRITIC_CHECK_MISSING"),
+        ("not JSON at all", "RESPONSE_MALFORMED"),
+    ],
+    ids=["critic_check_missing", "response_malformed"],
+)
+def test_a_malformed_critique_is_reasked_and_the_ledger_shows_both(
+    malformed: str, code: str
+) -> None:
+    """Malformed-then-good recovers; the ledger shows attempt 1 refused and attempt 2 parsed."""
+    provider = StubProvider([malformed, critique_body()])
+    critic = LlmCritic(provider, seed=SEED)
+    outcome = critic.review(bare_variant_proposal())
+    assert outcome.accepted is True
+    assert len(provider.calls) == 2
+    assert provider.calls[0] == provider.calls[1], "same prompt, same seed, same decoding"
+    calls = critic.ledger.calls
+    assert len(calls) == 2
+    assert [call.attempt_index for call in calls] == [1, 2]
+    assert calls[0].refusal_code == code
+    assert calls[1].refusal_code is None
+    assert calls[0].prompt_hash == calls[1].prompt_hash, "the re-ask sends the same prompt"
+    assert calls[0].response_sha256 != calls[1].response_sha256, "the model answered differently"
+    assert critic.ledger.reattempts == 1
+    assert len(critic.ledger.verdicts) == 1, "the recovered review records exactly one verdict"
+
+
+def test_all_critique_attempts_malformed_refuses_at_the_cap_with_every_attempt_recorded() -> None:
+    """The cap is reached and the refusal stands: no verdict is recorded, every attempt is."""
+    provider = StubProvider([partial_critique_body()] * MAX_CRITIC_ATTEMPTS)
+    critic = LlmCritic(provider, seed=SEED)
+    with pytest.raises(ProposerError) as excinfo:
+        critic.review(bare_variant_proposal())
+    assert excinfo.value.code is ProposerRefusal.CRITIC_CHECK_MISSING
+    assert provider.remaining == 0, "the cap is reached, not exceeded"
+    assert len(provider.calls) == MAX_CRITIC_ATTEMPTS
+    calls = critic.ledger.calls
+    assert [call.attempt_index for call in calls] == [1, 2, MAX_CRITIC_ATTEMPTS]
+    assert all(call.refusal_code == "CRITIC_CHECK_MISSING" for call in calls)
+    assert critic.ledger.reattempts == MAX_CRITIC_ATTEMPTS - 1
+    assert critic.ledger.verdicts == [], "a refused review records no verdict"
+
+
+def test_the_ledger_cost_sums_every_critique_attempt() -> None:
+    """Each attempt is billed and priced: the reviewer's cost is the sum, never a lower bound."""
+    per_attempt = Decimal("0.000922")
+    provider = StubProvider(
+        [partial_critique_body(), critique_body()],
+        usage=CompletionUsage(prompt_tokens=1024, completion_tokens=2048),
+        model_id=FAKE_MODEL_ID,
+    )
+    critic = LlmCritic(provider, seed=SEED)
+    assert critic.review(bare_variant_proposal()).accepted is True
+    assert [call.cost_estimate for call in critic.ledger.calls] == [per_attempt, per_attempt]
+    assert critic.ledger.cost_estimate == per_attempt * 2
+    assert critic.ledger.to_mapping()["model_cost_per_campaign"] == str(per_attempt * 2)
+    assert critic.ledger.to_mapping()["reattempts"] == 1
+
+
+def test_a_rejecting_verdict_is_never_reasked() -> None:
+    """A well-formed review stands as its judgment: the policy re-asks shape errors, not verdicts.
+
+    The fake mirrors the scripted checks, so a selection history that already represents the
+    proposal's family makes it reject - and the rejection costs exactly one call, recorded once.
+    """
+    provider = FakeProvider()
+    critic = LlmCritic(provider, represented_families=frozenset({"trend"}), seed=SEED)
+    outcome = critic.review(bare_variant_proposal())
+    assert outcome.accepted is False
+    assert outcome.failed_checks == ("already_represented",)
+    assert len(provider.calls) == 1, "a verdict is never a reason to re-ask"
+    assert len(critic.ledger.calls) == 1
+    assert critic.ledger.reattempts == 0
+    assert critic.ledger.verdicts[0]["accepted"] is False
+
+
+def test_an_unknown_requested_check_is_not_reasked_and_records_nothing() -> None:
+    """The request-side boundary: a check outside the frozen four is refused, never re-asked."""
+    provider = FakeProvider()
+    critic = LlmCritic(provider, checks=("mechanism_coherence", "invented_check"), seed=SEED)
+    with pytest.raises(ProposerError) as excinfo:
+        critic.review(bare_variant_proposal())
+    assert excinfo.value.code is ProposerRefusal.CRITIC_CHECK_UNKNOWN
+    assert len(provider.calls) == 1, "asked once: the refusal is a boundary, not a malformed answer"
+    assert critic.ledger.calls == []
+    assert critic.ledger.verdicts == []
+
+
+def test_the_critic_policy_identity_stays_v1_and_the_two_caps_agree() -> None:
+    """PD53's version rule is prompt-driven: the critic's prompt is unchanged, so v1 stands.
+
+    The re-ask is behavior around an unchanged question; the evidence carries the attempt indices
+    under the same version, and the paired caps are pinned equal so neither role's policy can
+    drift from the other's silently.
+    """
+    assert LLM_CRITIC_VERSION == "llm-p1-critic-v1"
+    assert MAX_CRITIC_ATTEMPTS == MAX_PROPOSER_ATTEMPTS == 3
+    assert (
+        frozenset({ProposerRefusal.RESPONSE_MALFORMED, ProposerRefusal.CRITIC_CHECK_MISSING})
+        == CRITIC_REASK_REFUSALS
+    )
+    critic = LlmCritic(StubProvider([critique_body()]), seed=SEED)
+    critic.review(bare_variant_proposal())
+    assert critic.ledger.verdicts[0]["version"] == LLM_CRITIC_VERSION, (
+        "the verdict row names the version that produced it"
+    )
+    assert critic.ledger.calls[0].attempt_index == 1

@@ -1,7 +1,8 @@
 # LPR — live-proposer resilience: the bounded re-ask policy and the `declared_parameters` prompt fix
 
-Status: **design, 2026-10-16.** Authority: the controller's live-proposer resilience package brief
-(2026-10-16) and the first live smoke call's own evidence (below); PD53 (`docs/plan_phase1.md`);
+Status: **design, 2026-10-16** (updated same day with the critic mirror, §2.5, following the
+controller's follow-up instruction). Authority: the controller's live-proposer resilience package
+brief (2026-10-16) and the first live smoke call's own evidence (below); PD53 (`docs/plan_phase1.md`);
 [G p.25] ("Do not overwrite a failed run with a successful retry. A retry links to its predecessor
 and declares whether inputs changed"; "Model/version, prompt hash, response, seed, feedback exposed,
 retrieval snapshot, elapsed time and cost" are recorded provenance), [G p.27] (the DSL block
@@ -112,13 +113,47 @@ Never re-asked (first refusal propagates immediately, recorded once as today):
 | Refusal | Why not |
 |---|---|
 | `PROVIDER_*` | the call did not return; nothing to re-ask, nothing recorded ([G p.25]) |
-| `PROPOSAL_LIMIT_EXCEEDED`, `VARIANT_LIMIT_EXCEEDED` | the response broke a *frozen ceiling*; the brief scopes the policy to `RESPONSE_MALFORMED`/`CARD_*`, and re-asking a deliberate ceiling breach would spend against a refusal the response chose |
-| `PROMPT_*`, `CAMPAIGN_SCOPE_*`, `SPEC_MISMATCH`, `CRITIC_CHECK_*` | pre-call or configuration boundaries: no model call happened (or the refusal is not about the model's output) |
+| `PROPOSAL_LIMIT_EXCEEDED`, `VARIANT_LIMIT_EXCEEDED` | the response broke a *frozen ceiling*; the brief scopes the policy to `RESPONSE_MALFORMED`/`CARD_*`, and re-asking a deliberate ceiling breach would spend against a refusal the response chose (§8 ruling 1) |
+| `PROMPT_*`, `CAMPAIGN_SCOPE_*`, `SPEC_MISMATCH`, `CRITIC_CHECK_UNKNOWN` | pre-call or configuration boundaries: no model call happened (or the refusal is not about the model's output) |
 | any other code | not in the declared set; a re-ask requires an explicit policy decision |
+
+For the **critic** the set is §2.5's `CRITIC_REASK_REFUSALS`
+(`RESPONSE_MALFORMED`, `CRITIC_CHECK_MISSING`); the same rule applies - only a refusal about the
+reviewer's *answer shape* is re-asked, never a verdict and never a boundary.
 
 This scope is a deliberate reading of the brief; §8 records the two codes the brief leaves
 adjacent to the boundary (`PROPOSAL_LIMIT_EXCEEDED`/`VARIANT_LIMIT_EXCEEDED`) as flagged, not
-silently widened.
+silently widened - and the controller's ruling that they stay out (recorded there).
+
+### 2.5 The critic's mirror (2026-10-16 follow-up)
+
+`LlmCritic.review` had the identical exposure - the runner's propose-stage filter calls `review`
+unguarded (`runner.py:522`), so one malformed critique killed the campaign - and now carries the
+same policy, mechanically identical to §2.2:
+
+* **re-ask iff** `refusal.code in CRITIC_REASK_REFUSALS = {RESPONSE_MALFORMED,
+  CRITIC_CHECK_MISSING}` (read off `critic._verdicts`: the parse failures and the omitted-frozen-
+  check contract failure) and the attempt is below `MAX_CRITIC_ATTEMPTS = 3`; same prompt, same
+  seed, same checks and selection history on every attempt (the prompt is built once per review);
+* **a verdict is never re-asked** - a well-formed review stands, accepting or rejecting (PD54: a
+  verdict is recorded evidence, not a shape error); `CRITIC_CHECK_UNKNOWN` (the requested check is
+  outside the frozen four: a request/configuration boundary, refused by the provider before any
+  call row) and every `PROVIDER_*` failure propagate on their first occurrence and record nothing;
+* **every attempt is recorded** in the shared `CriticLedger` with its `attempt_index`,
+  `refusal_code`, tokens and cost; `CriticLedger.reattempts` (calls with `attempt_index > 1`) is
+  published by `to_mapping()` and printed in the dry run's critic row; all attempts malformed ⇒
+  the last refusal is re-raised and **no verdict row is recorded**;
+* **the cap is the paired constant** `MAX_CRITIC_ATTEMPTS` in `critic.py` (declared in the role's
+  own module; the suite pins it equal to `MAX_PROPOSER_ATTEMPTS`, so neither role's policy can
+  drift from the other's silently).
+
+**Version decision (recorded as the controller asked).** `LLM_CRITIC_VERSION` stays
+`llm-p1-critic-v1`. PD53's version rule is prompt-driven ("a prompt change is a new
+`proposer_policy_version`, never a silent edit") and the re-ask changes no prompt text, no check
+and no input - it is behavior around an unchanged question; only the proposer's bump was owed,
+because its *prompt* changed (its re-ask rode along since the version changed anyway). The
+critic's re-ask is nonetheless visible under v1 in its own evidence: every call row carries its
+`attempt_index` and refusal code, and each verdict row names the version that produced it.
 
 ## 3. Data contracts (the record-shape extension, with its reason)
 
@@ -128,15 +163,17 @@ added, both with the reason stated here:
 
 | Where | Field | Type | Reason |
 |---|---|---|---|
-| `CallRecord` | `attempt_index` | `int`, required, `>= 1` (refused otherwise) | [G p.25]'s "a retry links to its predecessor": the 1-based index of this call within its request. 1 = a first attempt (also every critic call: the critic has no re-ask policy, so its rows declare attempt 1 explicitly). A required field, because a default would let a proposer row silently claim to be a first attempt |
+| `CallRecord` | `attempt_index` | `int`, required, `>= 1` (refused otherwise) | [G p.25]'s "a retry links to its predecessor": the 1-based index of this call within its request/review. 1 = a first attempt; a re-ask records 2 or 3 (§2.5). A required field, because a default would let a row silently claim to be a first attempt |
 | `ProposerRecording` | `policy_version` | `str` | the proposer policy under which the campaign's calls were billed (PD53); makes the recording self-describing. Defaults to `LLM_PROPOSER_POLICY_VERSION` |
 | `ProposerRecording` (derived) | `reattempts` | `int` | the attempt count in the campaign's evidence: how many of the campaign's calls were attempts after a first one (`attempt_index > 1`), i.e. how many extra billed calls this campaign's requests needed. Published by `to_mapping()`; printed by the dry run |
+| `CriticLedger` (derived) | `reattempts` | `int` | the same derivation over the reviewer's calls (calls with `attempt_index > 1`): the critic-side re-ask count. Published by `to_mapping()`; printed in the dry run's critic row |
 
 `CallRecord.to_mapping()` gains `attempt_index`; `ProposerRecording.to_mapping()` gains
-`policy_version` and `reattempts`. Everything else is unchanged (`refused_calls`, token/cost totals,
-the `prompt_hash` recipe). A campaign that recovered from a re-ask records a `prompt_hash` that is
-the digest over the ordered attempt hashes (the existing multi-call recipe), which correctly shows
-that two calls carried the same prompt; `reattempts` makes the repetition visible in one number.
+`policy_version` and `reattempts`; `CriticLedger.to_mapping()` gains `reattempts`. Everything else
+is unchanged (`refused_calls`, token/cost totals, the `prompt_hash` recipe). A campaign that
+recovered from a re-ask records a `prompt_hash` that is the digest over the ordered attempt hashes
+(the existing multi-call recipe), which correctly shows that two calls carried the same prompt;
+`reattempts` makes the repetition visible in one number.
 
 ### 3.1 The policy-version bump (PD53)
 
@@ -145,8 +182,10 @@ is a new `proposer_policy_version`, never a silent edit". The prompt text change
 version changes with its reason recorded in the constant's comment and in
 `docs/phase1_llm_proposer.md` section 8. The version reaches every campaign record through the
 existing `proposer.policy_version` → `campaign_record(proposer_policy_version=…)` path
-(`runner.py:568`) - no record-field change is needed. `LLM_CRITIC_VERSION` is untouched: the critic's
-policy did not change (and its refusals are not re-asked; §8).
+(`runner.py:568`) - no record-field change is needed.
+
+`LLM_CRITIC_VERSION` **stays `llm-p1-critic-v1`**: the critic's re-ask changes no prompt, check or
+input, and PD53's rule is prompt-driven - the full reasoning is §2.5.
 
 `PROMPT_SCHEMA_VERSION` stays `p1-proposal-request-v1`: it names the *request block* schema
 (`PromptEnvelope.as_mapping`), whose wire shape is unchanged. The prompt *text* change is carried by
@@ -230,22 +269,29 @@ prompt string carries `\n` escapes for the source block, exactly as a JSON respo
   last refusal propagates with every attempt recorded; the proposer never fabricates proposals.
 * **INV-7 missing is never zero**: token/cost fields keep null-with-reason; `attempt_index` and
   `reattempts` are counted, never extrapolated.
-* **INV-8 the frozen protocol is untouched**: `Proposer.propose`'s signature and the runner's call
-  site are unchanged; the scripted proposer has no path into the new code.
+* **INV-8 the frozen protocol is untouched**: `Proposer.propose`'s and `Critic.review`'s
+  signatures and the runner's call sites are unchanged; the scripted proposer has no path into the
+  new code.
 * **INV-9 provenance names the policy**: the recording and the dry run publish
-  `llm-p1-proposer-v2`, and the campaign record carries it through the existing field.
+  `llm-p1-proposer-v2`, and the campaign record carries it through the existing field;
+  `LLM_CRITIC_VERSION` stays `llm-p1-critic-v1` (the critic's prompt is unchanged; §2.5), and each
+  verdict row names the version that produced it.
+* **INV-10 the critic's judgment is never overwritten**: a well-formed review - accepting or
+  rejecting - is recorded once, never re-asked; the policy only ever re-asks a shape refusal.
 
 ## 6. Failure-mode table
 
 | Situation | Record | Outcome |
 |---|---|---|
-| attempt parses | 1 row, `refusal_code=None`, `attempt_index=n` | proposals returned |
+| attempt parses | 1 row, `refusal_code=None`, `attempt_index=n` | proposals returned / verdict recorded |
 | attempt refused, re-askable, attempts remain | 1 row with the code | next attempt, same prompt/seed |
 | attempt refused, re-askable, cap reached | 1 row with the code | last refusal re-raised |
 | attempt refused, not re-askable | 1 row with the code | refusal re-raised immediately |
 | provider raises (`PROVIDER_*`) | none | refusal raised immediately, no re-ask |
 | scope missing/mismatch, summary/feedback not redacted | none | refusal before any call |
-| every attempt refused | n rows | refusal; `reattempts = n-1`; `refused_calls = n` |
+| every attempt refused | n rows | refusal; `reattempts = n-1`; `refused_calls = n` (proposer) |
+| every review attempt refused | n rows, no verdict | refusal; `ledger.reattempts = n-1` |
+| a review parses but rejects | 1 row, `refusal_code=None` | the verdict is recorded and stands |
 
 ## 7. Acceptance-test mapping (tests/unit/search/test_p1_resilience.py unless noted)
 
@@ -259,21 +305,32 @@ prompt string carries `\n` escapes for the source block, exactly as a JSON respo
 | the cap is a declared constant, not a knob | `test_the_cap_is_the_declared_constant_and_the_cli_exposes_no_knob` (constant value; `build_parser()` flags contain no attempt/retry knob) |
 | non-re-askable refusals are not re-asked | `test_a_ceiling_breach_is_not_reasked` and `test_a_provider_failure_is_not_reasked` |
 | the record shape's new invariants | `test_an_attempt_index_below_one_is_refused` (+ the existing call-record invariant test extended with `attempt_index`) |
-| existing suites stay green (never weakened) | `test_p1_card_and_recording.py` (one construction extended with the required field), `test_p1_conformance.py`, `test_p1_dry_run_cli.py`, `test_p1_prompt_isolation.py`, `test_p1_providers.py`, `test_p1_critic_nonoverride.py` |
+| **critic mirror: malformed-then-good recovers, ledger shows both** | `test_a_malformed_critique_is_reasked_and_the_ledger_shows_both` (parametrized over `CRITIC_CHECK_MISSING` and `RESPONSE_MALFORMED`) |
+| **critic mirror: all-malformed at the cap, no verdict** | `test_all_critique_attempts_malformed_refuses_at_the_cap_with_every_attempt_recorded` |
+| **critic mirror: cost sums over attempts** | `test_the_ledger_cost_sums_every_critique_attempt` |
+| **critic mirror: behavioral refusals/verdicts never re-asked** | `test_a_rejecting_verdict_is_never_reasked`, `test_an_unknown_requested_check_is_not_reasked_and_records_nothing` |
+| **critic mirror: version decision + paired caps** | `test_the_critic_policy_identity_stays_v1_and_the_two_caps_agree` |
+| existing suites stay green (never weakened) | `test_p1_card_and_recording.py` (one construction extended with the required field; the critic-refusal fixture re-scripted for the cap), `test_p1_conformance.py` (same adaptation), `test_p1_dry_run_cli.py`, `test_p1_prompt_isolation.py`, `test_p1_providers.py`, `test_p1_critic_nonoverride.py` |
 
-## 8. Out of scope, flagged for the controller
+## 8. Escalations: what was ruled, and what remains
 
-1. **The critic's refusals are not re-asked.** `LlmCritic.review` has the same one-malformed-
-   response-kills-the-round exposure; the brief scopes this package to the *proposer* call, so the
-   critic is left as-is and this is flagged. (The runner only calls the critic when a critic is
-   wired in; the campaign path takes no critic today, PD54.)
-2. **The window grid is not visible in the prompt.** A model can name an off-grid window in its
-   source; the C2 compiler refuses it later (`WINDOW_NOT_ON_GRID`), which is a campaign-level
-   failure the prompt cannot currently prevent. Publishing the PD43 grid into the request block is a
-   schema change beyond this package's scope.
-3. **`PROPOSAL_LIMIT_EXCEEDED`/`VARIANT_LIMIT_EXCEEDED` are not re-asked** (§2.4). If the
-   controller wants a ceiling breach to be re-asked too, that is one line in `REASK_REFUSALS` and
-   one new test - but it widens the policy the brief specified, so it is not taken here.
-4. **No decision-log entry.** `docs/decision_log.md` is outside this package's declared touch set;
+**Ruled by the controller (2026-10-16) and now part of the policy:**
+
+1. **`PROPOSAL_LIMIT_EXCEEDED`/`VARIANT_LIMIT_EXCEEDED` are deliberately not re-asked** (§2.4):
+   accepted - a ceiling breach is a behavioral signal, re-asking an over-eager model wastes calls,
+   and the refusal is recorded.
+2. **The frozen window grid stays out of the request block for P2**: accepted - an off-grid window
+   is refused later by the C2 compiler (`WINDOW_NOT_ON_GRID`), recorded per proposal; publishing
+   the grid into the request block is a schema change deferred to a future prompt schema version.
+3. **The critic's refusals are re-asked** (§2.5): the follow-up was taken in this package.
+
+**Open / flagged:**
+
+4. **The P2 per-review critic cost bound understates a malformed-review worst case.**
+   `aiquant.phase1.campaign._LoggedCritic` prints a per-review bound with `critic_calls=1`; under
+   the critic's re-ask a malformed review can consume up to `MAX_CRITIC_ATTEMPTS` calls. The P2
+   package is outside this package's touch set - the interaction is recorded in
+   `docs/phase1_llm_proposer.md` section 8.5 and reported to the controller.
+5. **No decision-log entry.** `docs/decision_log.md` is outside this package's declared touch set;
    the delta in `docs/phase1_llm_proposer.md` carries the decision text for the controller to
    record or ratify.

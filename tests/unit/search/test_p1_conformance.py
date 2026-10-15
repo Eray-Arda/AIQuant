@@ -49,6 +49,7 @@ from aiquant.search.dsl import compile_source
 from aiquant.search.proposer import (
     CARD_FIELDS,
     CRITIC_CHECKS_DECLARED,
+    MAX_CRITIC_ATTEMPTS,
     START_LIST_FAMILIES,
     FakeProvider,
     LlmCritic,
@@ -257,7 +258,11 @@ def test_the_critique_covers_both_verdicts() -> None:
 
 
 def test_the_llm_critic_refuses_a_partial_verdict() -> None:
-    """A response that omits a frozen check is a typed refusal, never a partial review."""
+    """A response that omits a frozen check is a typed refusal, never a partial review.
+
+    The reviewer's bounded re-ask policy answers the partial verdict for every attempt: each is a
+    billed call and is recorded; after the cap the refusal stands and no verdict is recorded.
+    """
     from proposer_support import StubProvider
 
     proposal = bare_variant_proposal()
@@ -270,12 +275,15 @@ def test_the_llm_critic_refuses_a_partial_verdict() -> None:
     partial_checks = {
         name: entry for name, entry in full_checks.items() if name != "falsifiability"
     }
-    partial = LlmCritic(StubProvider([json.dumps({"checks": partial_checks}, sort_keys=True)]))
+    partial_body = json.dumps({"checks": partial_checks}, sort_keys=True)
+    partial = LlmCritic(StubProvider([partial_body] * MAX_CRITIC_ATTEMPTS))
     with pytest.raises(ProposerError) as excinfo:
         partial.review(proposal)
     assert excinfo.value.code is ProposerRefusal.CRITIC_CHECK_MISSING
-    assert len(partial.ledger.calls) == 1, "the reviewer ran, so the billed call is recorded"
-    assert partial.ledger.calls[0].refusal_code == "CRITIC_CHECK_MISSING"
+    assert len(partial.ledger.calls) == MAX_CRITIC_ATTEMPTS, (
+        "every attempt is a recorded billed call"
+    )
+    assert all(call.refusal_code == "CRITIC_CHECK_MISSING" for call in partial.ledger.calls)
     assert partial.ledger.verdicts == [], "a refused review records no verdict"
 
 

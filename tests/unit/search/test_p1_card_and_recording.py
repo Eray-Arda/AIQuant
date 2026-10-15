@@ -31,6 +31,7 @@ from proposer_support import (
 from aiquant.search.proposer import (
     CARD_FIELDS,
     FAKE_MODEL_ID,
+    MAX_CRITIC_ATTEMPTS,
     MAX_PROPOSER_ATTEMPTS,
     PRICE_TABLE,
     CallRecord,
@@ -534,20 +535,26 @@ def test_a_billed_response_that_is_refused_is_still_recorded() -> None:
 
 
 def test_a_critic_verdict_that_is_refused_is_also_recorded() -> None:
-    """The critic's billed calls follow the same rule (the reviewer ran; the money was spent)."""
+    """The critic's billed calls follow the same rule (the reviewer ran; the money was spent).
+
+    The reviewer's bounded re-ask policy mirrors the proposer's, so the malformed verdict is
+    answered for every attempt: each is recorded with its refusal code, attempt index and cost,
+    and a refused review records no verdict.
+    """
     from aiquant.search.proposer import LlmCritic
 
     bad = json.dumps({"checks": {"mechanism_coherence": {"passed": "yes", "reason": "x"}}})
-    critic = LlmCritic(StubProvider([bad], model_id=FAKE_MODEL_ID))
+    critic = LlmCritic(StubProvider([bad] * MAX_CRITIC_ATTEMPTS, model_id=FAKE_MODEL_ID))
     with pytest.raises(ProposerError) as excinfo:
         critic.review(bare_proposal())
     assert excinfo.value.code in {
         ProposerRefusal.CRITIC_CHECK_MISSING,
         ProposerRefusal.RESPONSE_MALFORMED,
     }
-    assert len(critic.ledger.calls) == 1
-    assert critic.ledger.calls[0].refusal_code is not None
-    assert critic.ledger.calls[0].cost_estimate is not None
+    assert len(critic.ledger.calls) == MAX_CRITIC_ATTEMPTS, "the reviewer ran; every attempt billed"
+    assert [call.attempt_index for call in critic.ledger.calls] == [1, 2, MAX_CRITIC_ATTEMPTS]
+    assert all(call.refusal_code is not None for call in critic.ledger.calls)
+    assert all(call.cost_estimate is not None for call in critic.ledger.calls)
     assert critic.ledger.verdicts == [], "a refused review records no verdict"
 
 

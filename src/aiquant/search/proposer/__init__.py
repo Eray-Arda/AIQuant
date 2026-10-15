@@ -35,8 +35,10 @@ exercised by the test suite (``docs/phase1_llm_proposer.md`` carries the manual 
 from __future__ import annotations
 
 from aiquant.search.proposer.critic import (
+    CRITIC_REASK_REFUSALS,
     CRITIC_SYSTEM_PROMPT,
     LLM_CRITIC_VERSION,
+    MAX_CRITIC_ATTEMPTS,
     CriticLedger,
     LlmCritic,
 )
@@ -87,12 +89,14 @@ from aiquant.search.proposer.providers import (
 __all__ = [
     "CARD_FIELDS",
     "CRITIC_CHECKS_DECLARED",
+    "CRITIC_REASK_REFUSALS",
     "CRITIC_SYSTEM_PROMPT",
     "DEEPSEEK_ENDPOINT",
     "DEEPSEEK_MODEL_ID",
     "FAKE_MODEL_ID",
     "LLM_CRITIC_VERSION",
     "LLM_PROPOSER_POLICY_VERSION",
+    "MAX_CRITIC_ATTEMPTS",
     "MAX_PROPOSER_ATTEMPTS",
     "OPENAI_ENDPOINT",
     "OPENAI_MODEL_ID",

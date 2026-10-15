@@ -19,6 +19,13 @@ The four check names are the frozen ``proposer.critic_checks`` list, in order. A
 one is a typed refusal (``CRITIC_CHECK_MISSING``): a partial review is never recorded as a complete
 one. The critic sees the proposal and the campaign's declared selection history only - never
 performance, never a holdout value (PD55), which is exactly what the scripted critic reads.
+
+**The bounded re-ask policy** (2026-10-16) lives in :meth:`LlmCritic.review`, mirroring the
+proposer's: a completed review whose response the parser refuses with
+:data:`CRITIC_REASK_REFUSALS` (``RESPONSE_MALFORMED``/``CRITIC_CHECK_MISSING``) is re-asked - same
+prompt, same seed - up to :data:`MAX_CRITIC_ATTEMPTS` calls, each attempt its own recorded call in
+the ledger. A *verdict* is never re-asked: a well-formed review stands, accepting or rejecting.
+When every attempt is refused the last refusal is re-raised and no verdict is recorded.
 """
 
 from __future__ import annotations
@@ -58,16 +65,47 @@ from aiquant.search.proposer.providers import (
 from aiquant.search.spec import canonical_json
 
 __all__ = [
+    "CRITIC_REASK_REFUSALS",
     "CRITIC_REJECTED_CODE",
     "CRITIC_SYSTEM_PROMPT",
     "LLM_CRITIC_VERSION",
+    "MAX_CRITIC_ATTEMPTS",
     "CampaignCritique",
     "CriticLedger",
     "LlmCritic",
 ]
 
 #: The critic's version, recorded in the campaign record in place of the scripted critic's.
+#: **It stays v1 when the bounded re-ask is added (2026-10-16).** PD53's version rule is
+#: prompt-driven ("a prompt change is a new ``proposer_policy_version``, never a silent edit"), and
+#: this policy adds no prompt change: the reviewer's system prompt, its four checks and its inputs
+#: are identical - the re-ask is behavior around an unchanged question. (The proposer's bump to
+#: ``llm-p1-proposer-v2`` was owed to its *prompt* change; its re-ask rode along because the
+#: version changed anyway.) The attempt structure is still visible under v1: every call this
+#: version records carries its ``attempt_index`` and its refusal code, so the evidence is
+#: self-describing rather than merely versioned.
 LLM_CRITIC_VERSION: Final = "llm-p1-critic-v1"
+
+#: The critic's cap in the same bounded re-ask policy as the proposer's
+#: (:data:`aiquant.search.proposer.llm.MAX_PROPOSER_ATTEMPTS`): **one first review plus two
+#: re-asks**. Declared here, in the critic's own module, so each role's cap is named where it
+#: applies; the test suite pins the two equal, so neither role's policy can drift from the
+#: other's silently. It is not a CLI flag, not a constructor argument and not a spec leaf.
+MAX_CRITIC_ATTEMPTS: Final = 3
+
+#: The refusals a completed review is re-asked after: the response did not parse
+#: (``RESPONSE_MALFORMED``) or omitted one of the frozen checks (``CRITIC_CHECK_MISSING``) - the
+#: reviewer's answer broke the declared contract and could honour it on a fresh draw. A **verdict**
+#: is never re-asked: a well-formed review stands, accepting or rejecting (PD54 - a verdict is
+#: recorded evidence, not a shape error). ``CRITIC_CHECK_UNKNOWN`` (a requested check outside the
+#: frozen four: a request/configuration boundary) and every ``PROVIDER_*`` failure propagate on
+#: their first occurrence.
+CRITIC_REASK_REFUSALS: Final[frozenset[ProposerRefusal]] = frozenset(
+    {
+        ProposerRefusal.RESPONSE_MALFORMED,
+        ProposerRefusal.CRITIC_CHECK_MISSING,
+    }
+)
 
 #: The code a rejected review carries (the scripted critic's own code, so a reader sees one name).
 CRITIC_REJECTED_CODE: Final = "CRITIC_REJECTED"
@@ -100,10 +138,18 @@ class CriticLedger:
 
     A campaign may construct several :class:`LlmCritic` copies (one per accepted variant, as the
     scripted critic's ``accept`` does); they share one ledger, so the evidence stays in one place.
+    Every call row carries its ``attempt_index`` (a re-ask is a numbered attempt of its review),
+    so :attr:`reattempts` - the reviews that needed more than one call - is derived, never
+    assumed: the re-ask is visible in the critic's evidence exactly as it is in the proposer's.
     """
 
     calls: list[CallRecord] = field(default_factory=list)
     verdicts: list[dict[str, object]] = field(default_factory=list)
+
+    @property
+    def reattempts(self) -> int:
+        """How many of the critic's calls were attempts after a first one (the re-ask count)."""
+        return sum(1 for call in self.calls if call.attempt_index > 1)
 
     @property
     def prompt_hash(self) -> str | None:
@@ -146,6 +192,7 @@ class CriticLedger:
             ),
             "cost_reason": self.cost_reason,
             "currency": CURRENCY,
+            "reattempts": self.reattempts,
         }
 
 
@@ -264,38 +311,67 @@ class LlmCritic:
         The returned value is recorded evidence: the frozen decision function never consumes it
         (PD54), so a rejection cannot demote and an acceptance cannot promote.
 
+        **The bounded re-ask policy** (mirroring the proposer's, 2026-10-16): a call that completed
+        but whose response the parser refused with :data:`CRITIC_REASK_REFUSALS`
+        (``RESPONSE_MALFORMED``/``CRITIC_CHECK_MISSING``) is re-asked with the *same* prompt and
+        the *same* seed, up to :data:`MAX_CRITIC_ATTEMPTS` calls per review; each attempt is its
+        own recorded call, with its ``attempt_index`` and its refusal code ([G p.25]: nothing is
+        overwritten, and a retry links to its predecessor). A **verdict** is never re-asked: an
+        answer that parses stands, accepting or rejecting. Every other refusal propagates on its
+        first occurrence. When all attempts are refused, the last refusal is re-raised and no
+        verdict row is recorded.
+
         A **billed review whose verdict is refused** is still recorded (tokens, cost, the refusal
-        code) and the refusal is then re-raised: the reviewer ran and the money was spent, so the
+        code) before it is re-asked or re-raised: the reviewer ran and the money was spent, so the
         cost evidence is complete rather than a lower bound. Only a call that never returned - a
-        transport failure or a timeout - records nothing.
+        transport failure or a timeout - records nothing, and it is never re-asked.
 
         Raises:
-            ProposerError: a provider failure (``PROVIDER_*``, nothing recorded), or a response that
-                omits a frozen check (``CRITIC_CHECK_MISSING``) or states a malformed verdict
-                (``RESPONSE_MALFORMED``) - recorded, then re-raised.
+            ProposerError: a provider failure (``PROVIDER_*``, nothing recorded, no re-ask), or a
+                response that omits a frozen check (``CRITIC_CHECK_MISSING``) or states a
+                malformed verdict (``RESPONSE_MALFORMED``) - recorded, then re-asked up to the cap
+                and re-raised.
         """
         user = self.build_prompt(proposal)
         prompt_hash = canonical_prompt_hash(Prompt(system=CRITIC_SYSTEM_PROMPT, user=user))
         identity = self.provider.identity
-        completion = self.provider.complete(
-            CompletionRequest(
-                system=CRITIC_SYSTEM_PROMPT,
-                user=user,
-                seed=self.proposer_seed,
-                max_output_tokens=self.max_output_tokens,
+        attempt_index = 1
+        while True:
+            completion = self.provider.complete(
+                CompletionRequest(
+                    system=CRITIC_SYSTEM_PROMPT,
+                    user=user,
+                    seed=self.proposer_seed,
+                    max_output_tokens=self.max_output_tokens,
+                )
             )
-        )
-        try:
-            verdicts = _verdicts(completion.text, checks=self.checks)
-        except ProposerError as refusal:
+            try:
+                verdicts = _verdicts(completion.text, checks=self.checks)
+            except ProposerError as refusal:
+                self._record_call(
+                    proposal=proposal,
+                    completion=completion,
+                    prompt_hash=prompt_hash,
+                    identity=identity,
+                    refusal_code=str(refusal.code),
+                    attempt_index=attempt_index,
+                )
+                if (
+                    refusal.code not in CRITIC_REASK_REFUSALS
+                    or attempt_index == MAX_CRITIC_ATTEMPTS
+                ):
+                    raise
+                attempt_index += 1
+                continue
             self._record_call(
                 proposal=proposal,
                 completion=completion,
                 prompt_hash=prompt_hash,
                 identity=identity,
-                refusal_code=str(refusal.code),
+                refusal_code=None,
+                attempt_index=attempt_index,
             )
-            raise
+            break
         checks = tuple((name, passed) for name, (passed, _) in verdicts)
         accepted = all(passed for _, passed in checks)
         failures = [reason for _, (passed, reason) in verdicts if not passed]
@@ -305,13 +381,6 @@ class LlmCritic:
             accepted=accepted,
             code=None if accepted else CRITIC_REJECTED_CODE,
             detail=CRITIC_DETAIL_ACCEPTED if accepted else "; ".join(failures),
-        )
-        self._record_call(
-            proposal=proposal,
-            completion=completion,
-            prompt_hash=prompt_hash,
-            identity=identity,
-            refusal_code=None,
         )
         self.ledger.verdicts.append(
             {
@@ -335,6 +404,7 @@ class LlmCritic:
         prompt_hash: str,
         identity: ModelIdentity,
         refusal_code: str | None,
+        attempt_index: int,
     ) -> None:
         """Append one completed review to the shared ledger (the call was billed either way)."""
         self.ledger.calls.append(
@@ -347,6 +417,7 @@ class LlmCritic:
                 seed=self.proposer_seed,
                 seed_reason=self.proposer_seed_reason,
                 refusal_code=refusal_code,
+                attempt_index=attempt_index,
             )
         )
 
@@ -465,13 +536,14 @@ def _call_record(
     seed: int | None,
     seed_reason: str | None,
     refusal_code: str | None,
+    attempt_index: int,
 ) -> CallRecord:
     """The record of one completed critic call (usage and cost null-with-reason when missing).
 
-    ``attempt_index`` is declared ``1``: the critic has no re-ask policy (the bounded re-ask of
-    ``docs/phase1_llm_proposer.md`` section 8 is scoped to live *proposer* calls), so every review
-    is the first and only attempt of its request. The field is explicit rather than defaulted so a
-    future critic policy records its attempts the same way the proposer's does.
+    ``attempt_index`` is the call's 1-based attempt within its review, the link [G p.25] requires
+    of a retry: the first call of a review is attempt 1, a re-ask after a
+    ``RESPONSE_MALFORMED``/``CRITIC_CHECK_MISSING`` refusal is attempt 2 (or 3), and the record
+    shows it on the row rather than only in the review's outcome.
     """
     usage = completion.usage
     price = PRICE_TABLE.get(identity.model_id)
@@ -485,7 +557,7 @@ def _call_record(
         estimated = cost_estimate(usage, price)
     return CallRecord(
         call_index=call_index,
-        attempt_index=1,
+        attempt_index=attempt_index,
         subject_id=proposal.attempt_id,
         prompt_hash=prompt_hash,
         response_sha256=hashlib.sha256(completion.text.encode("utf-8")).hexdigest(),
