@@ -1,0 +1,28 @@
+{
+  "calendar_version": "synthetic-world-calendar-0c",
+  "campaigns_per_design": 100,
+  "code_commit": "d4202cc7ea7e5075e576eb2f36b3e049ea9fe211",
+  "code_commit_note": null,
+  "open_exceptions": [
+    "E1",
+    "E2",
+    "E3",
+    "E4",
+    "E5"
+  ],
+  "record_type": "gate_c",
+  "release_ids": [],
+  "release_ids_note": "0C campaigns read synthetic worlds; no real release is consumed",
+  "scale": "frozen",
+  "schema_derivation": null,
+  "schema_map_version": "m2-contract-0c",
+  "seed_manifest_construction": "disjoint_arithmetic_progressions_separated_by_100000 (spec procedure: disjoint_arithmetic_progressions_separated_by_100000 (C6-A3): for each design in the spec's nulls.principal_designs order (index i from 0), the calibration block is the 20 seeds first_seed + i*1000 + k and the certification block the 100 seeds first_seed + 100000 + i*1000 + k (k = 0..count-1, step 1), first_seed = 100000, step 1; the manifest is drawn once after the procedure freeze and its identity is pinned by seeds.certification_manifest_{id,frozen_at,sha256} (PD39))",
+  "seed_manifest_id": "SEED-0C-CERT-0001",
+  "seed_manifest_sha256": "8027ad779d548eb89e046171ae9d4e1290babec2b675064c9b1fd92161747b4d",
+  "snapshot_ids": [],
+  "snapshot_ids_note": "0C campaigns read no raw snapshot (the C5 worlds are generated)",
+  "spec_path": "specs/search_spec.yaml",
+  "spec_sha256": "00dde96a27ae61774cd01e514081f15f727ecd6a06419a88d380356ff7f0ca47",
+  "spec_status": "FROZEN_v4",
+  "uv_lock_sha256": "47712107ec13442f3b4dff7b0219c34dc6f9d373763758fa039cfda026610203"
+}

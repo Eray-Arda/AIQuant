@@ -1,0 +1,15 @@
+{
+  "item": "S21",
+  "pointer": "C6 power fixtures (the cell grid and the pass rule)",
+  "power_floor_context": {
+    "ci_lower_bound_min_is_the_test": false,
+    "ci_lower_bound_min_recorded": "13/20",
+    "criterion": "point estimate >= point_recovery_min at 1x MERNE per cell",
+    "pass_requirement_scope": "1x MERNE (the preregistered relevant effect of PD46)",
+    "point_recovery_min": "4/5",
+    "ratification": "C6-A2",
+    "weaker_cells_informational": true,
+    "why": "at 100 runs the point rule already requires k >= 80 and the interval's lower bound at 80 runs is 0.7227997503290864 > 0.65, so the floor can never bind; it is reported as context (the fixture's decision-boundary block)"
+  },
+  "status": "satisfied"
+}
