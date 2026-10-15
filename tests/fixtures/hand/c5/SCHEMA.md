@@ -47,7 +47,7 @@ derives every dependent value from them by exact-fraction arithmetic.
 | `ze_funding.csv` | a **declared window** of the W-ZE funding table (24 of its 96 rows): the settlements of tape days 6 and 7 (rate 0, the funding null) with the D98 settlement mark; same rule, same reproduction |
 | `ze_universe_member.csv` | the W-ZE PB2 membership ledger — the **whole** ledger table (4 decisions × 4 instruments = 16 rows): `eligible`, lagged rank, exclusions, cutoff |
 | `ze_holdout_returns.csv` | the sealed synthetic holdout artefact (not a table: the exact bytes the receipt hashes; never trimmed) |
-| `verify_oracle.py` | INDEPENDENT re-derivation: stdlib + PyYAML + `fractions`/`decimal` only, no project import. `python3 tests/fixtures/hand/c5/verify_oracle.py` (exit 0 = ALL AGREE) |
+| `verify_oracle.py` | INDEPENDENT re-derivation: stdlib + PyYAML + `fractions`/`decimal` only, no project import; it reads this directory's own files plus, read-only, `specs/c2_design.md` (the trap stages) and `specs/search_spec.yaml` (the frozen `merne.*` leaves the planted-edge values are quoted from). `python3 tests/fixtures/hand/c5/verify_oracle.py` (exit 0 = ALL AGREE) |
 | `MANIFEST.sha256` | SHA-256 of every file here except the manifest itself |
 
 Run inside this directory: `shasum -a 256 -c MANIFEST.sha256`. Fixtures are generated once and never
@@ -196,6 +196,13 @@ outside the repository; the mutations are recorded here so a reviewer can re-app
 | `trap_unchanged_set` | `04_traps.yaml` `earlier_decisions_unchanged` `[2026-07-03T00:00:00.000Z]` → `[2026-07-03T00:00:00.000Z, 2026-07-04T00:00:00.000Z]` (re-adding the changed decision, §10 item 4) | `exit=1  2 failures` |
 | `trap_stage` | `04_traps.yaml` T3b `stage: parse` → `type_check` | `exit=1  1 failure` |
 | `window_rule` | `00_worlds.yaml` the funding window rule `tape days 6 and 7` → `tape days 7 and 8` | `exit=1  1 failure` |
+| `c0b_merne_c` | `02_planted_edge.yaml` `symbols.c` numerator last digit `7` → `8` (a mistranscription of the frozen drag) | `exit=1  15 failures` |
+| `c0b_merne_M` | `02_planted_edge.yaml` `symbols.M` numerator last digit `7` → `8` | `exit=1  6 failures` |
+| `c0b_net_1day_cell` | `02_planted_edge.yaml` the `7c` cell of `daily_net_1day` denominator last digit `0` → `1` | `exit=1  1 failure` |
+| `c0b_pinned_net` | `02_planted_edge.yaml` `pinned_cell_daily_net` numerator last digit `7` → `8` | `exit=1  2 failures` |
+| `c0b_step_difference` | `02_planted_edge.yaml` `step_difference_1day` numerator last digit `7` → `8` | `exit=1  2 failures` |
+| `c0b_net_slope` | `02_planted_edge.yaml` `net_slope_per_unit_Am_1day` numerator last digit `7` → `8` | `exit=1  2 failures` |
+| `c0b_missing_derivation` | `02_planted_edge.yaml` delete the `symbols.derivations.Am` line (a value with no derivation) | `exit=1  1 failure` |
 
 Annotation (added on top of commit `bc809ff`, the two-row correction, by the same fixture author): the
 same script now reports `exit=0  768 checks, 0 failures  RESULT: ALL AGREE` (728 → 768: the added checks
@@ -205,6 +212,29 @@ scope wording), and eight one-line probes of the new pins on the same throwaway 
 passers, the identities, the undetected count, one per-pair count, the false-pair-claim phrase, the two
 scope phrases) were each detected. The `728` figure above and the table's baseline row are the
 pre-correction record and are left as history.
+
+Second annotation (the C0b drift pass, by the same fixture author, on top of commit `7586cce9`): the
+planted-edge section now also machine-checks the frozen MERNE pair and every value that depends on it,
+so the same script reports `exit=0  802 checks, 0 failures  RESULT: ALL AGREE` (768 → 802; the added
+checks are in the `02_planted_edge` section, 36 → 70). The pinned values were symbolic `2*c` at
+authoring time and were never frozen; the frozen fractions are quoted from `specs/search_spec.yaml`
+(C0b) and the new checks **re-read that file**, compare the fixture's `symbols.M` / `symbols.c` against
+the `merne.merne_value` / `merne.measured_daily_cost_drag` leaves digit for digit, re-verify the
+`M = 2c` identity on both the leaves and the declarations, and then RE-DERIVE (never copy) each
+dependent value from the declared `c`: `cost_drag_1day` = c, `cost_drag_5day` = c/5, the ratio, the ten
+`daily_net_{1,5}day` cells = (2·A·m − k)·c, the pinned cell = c = M/2, the `step_difference_*` (the
+finest grid step, `c`, 1-day and 5-day) and `net_slope_per_unit_Am_{1,5}day` (the derivative, `2c` = M)
+— plus the adjacent-cell step pattern `c, c, 2c, 4c` rebuilt from the declared multiplier list, the
+positivity of every step and of the slope, and a one-derivation-per-value check on the four re-derived
+blocks. On the same throwaway scheme: **all thirteen probes in the table above were re-run and every
+one was still detected (exit 1)** with the failure counts already recorded, except `g3_band`, which now
+exits 1 from a `KeyError` inside the two-row enumeration — its `9 failures` cell is the pre-two-row
+record, and the new behaviour is pre-existing and independent of this pass (verified by re-running the
+same mutation against the pre-pass oracle, which fails identically at its line 508); and the **seven
+new probes** added in the table above were each detected with the failure counts shown (`c0b_merne_c`
+15, `c0b_merne_M` 6, `c0b_net_1day_cell` 1, `c0b_pinned_net` 2, `c0b_step_difference` 2,
+`c0b_net_slope` 2, `c0b_missing_derivation` 1). The `728` and `768` figures remain the earlier records
+and are left as history.
 
 Lint: the repo-wide `uv run ruff check .` and `uv run ruff format --check .` are green; `pyproject.toml`
 deliberately excludes `tests/fixtures/hand/*/verify_oracle.py` from ruff (D46: the oracle is
