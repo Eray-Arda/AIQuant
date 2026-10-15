@@ -2,9 +2,10 @@
 # [G p.24]: "Planted-edge world: Add a controlled signal contribution to returns before constructing the
 # dataset" (failure exposed: "Ability to recover a real, weak effect"); "Leakage trap: Include
 # future-return and post-publication fields with forbidden availability" (failure exposed: "Structural
-# refusal of future information"). MERNE itself is C0B-MEASURED (PD46) and is carried here as the symbol
-# M; the measured daily cost drag c satisfies M = 2c by PD46. NO value is invented: every quantity below
-# is exact algebra in the two symbols, and the coefficient tables are exact rationals.
+# refusal of future information"). MERNE M and the measured daily cost drag c are FROZEN since C0b (PD46)
+# and are carried here as the exact fractions specs/search_spec.yaml holds, with M = 2c holding exactly on
+# the frozen pair. NO value is invented: every quantity below is exact arithmetic on those two frozen
+# fractions, and the coefficient tables are exact rationals.
 schema_version: 1
 fixture: c5/02_planted_edge
 purpose: 'the planted-edge construction, the PD46 strength grid, the pinned (1x, 1-day) cell and the leakage trap'
@@ -21,14 +22,14 @@ plan_refs:
 
 symbols:
   values:
-    M: 'MERNE, the minimum economically relevant net effect, per day (C0B-MEASURED from the PB5 baseline report; null + reason C0B_MEASURED_not_available)'
-    c: 'the measured daily cost drag of the frozen 0B cross-sectional momentum baseline on the locked discovery region at 1x costs (C0B-MEASURED; null + reason C0B_MEASURED_not_available)'
+    M: '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000'
+    c: '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000'
     M_relation: 'M = 2*c'
     Am: 'the planted strength multiplier A times the MERNE multiple m, over the PD46 grid'
   derivations:
-    M: 'PD46: MERNE = 2 x the measured daily cost drag of the frozen baseline on the locked discovery region at 1x costs; no value exists in C0a (specs/search_spec.yaml merne.measured_daily_cost_drag unresolved)'
-    c: 'PD46: the same measured drag; the fixture uses it as the unit of the cost side'
-    M_relation: 'PD46 verbatim: "MERNE = 2 x the measured daily cost drag" -> M = 2c; equivalently c = M/2'
+    M: 'PD46: MERNE = 2 x the measured daily cost drag of the frozen baseline on the locked discovery region at 1x costs; the FROZEN value, quoted to the digit: specs/search_spec.yaml merne.merne_value = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000 (C0b, frozen 2026-10-15T12:20:00Z; Evidence: reports/gate_c/c0b/merne.json). The leaf carries its own precision note: 516 of the 5485 contributing items are exact readings and 4969 are the writer''s 15-significant-digit renderings (decimal_is_exact=false), used as published; the fraction is carried here exactly as the spec publishes it, never re-rounded (only exact-fraction arithmetic is done on it below).'
+    c: 'PD46: the same measured drag, the unit of the cost side; the FROZEN value, quoted to the digit: specs/search_spec.yaml merne.measured_daily_cost_drag = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000 (C0b; same evidence artifact and the same precision note as M). Both fractions are in lowest terms (gcd(numerator, denominator) = 1).'
+    M_relation: 'PD46 verbatim: "MERNE = 2 x the measured daily cost drag" -> M = 2c; equivalently c = M/2. Verified exactly on the two frozen fractions: they share one numerator, and c''s denominator is exactly twice M''s denominator, so 2 x c = numerator/(M denominator) = M (2 x 37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000 = 75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000). No rounding is introduced by the relation.'
     Am: 'PD46: the power grid plants {0, 0.5x, 1x, 2x, 4x} x MERNE; A is the plant amplitude and m the multiplier, so the per-day planted effect is A*m*M'
 
 world_W_PE:
@@ -57,11 +58,14 @@ world_W_PE:
       cost burden, so the fixture uses the measured quantity as its unit and never re-derives a
       turnover-dependent fee. The daily drag at a 5-day holding horizon is c/5 (reading R5, needs
       ratification).'
-    values: {cost_drag_1day: 'c', cost_drag_5day: 'c/5', ratio: '1/5'}
+    values:
+      cost_drag_1day: '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000'
+      cost_drag_5day: '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/379758575498924860238616445236803650529697990091030120943621217148176665588053956979200000000000000000000'
+      ratio: '1/5'
     derivations:
-      cost_drag_1day: 'the measured daily drag at 1x costs (PD46, C0B-MEASURED) -- the unit'
-      cost_drag_5day: 'a strategy rebalancing once per 5 days has one fifth of the daily turnover of a daily rebalancer at the same per-rebalance cost: c*(1/5) = c/5 (reading R5, needs ratification)'
-      ratio: '(c/5)/c = 1/5'
+      cost_drag_1day: 'the measured daily drag at 1x costs (PD46) = the frozen merne.measured_daily_cost_drag declared as c above -- the unit'
+      cost_drag_5day: 'a strategy rebalancing once per 5 days has one fifth of the daily turnover of a daily rebalancer at the same per-rebalance cost: c x (1/5) = c/5 = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/379758575498924860238616445236803650529697990091030120943621217148176665588053956979200000000000000000000 (the numerator is unchanged and the denominator is c''s denominator x 5; reading R5, needs ratification)'
+      ratio: '(c/5)/c = 1/5, and numerically (c/5)/(c) = 1/5 by construction -- the ratio is independent of c''s value'
 
 power_grid:
   note: 'PD46: the grid is {0, 0.5x, 1x, 2x, 4x} x MERNE across 1- and 5-day holding horizons. The
@@ -73,29 +77,33 @@ power_grid:
     horizons_days: ['1', '5']
     daily_net_1day_coefficients_of_c: ['-1', '0', '1', '3', '7']
     daily_net_5day_coefficients_of_c: ['-1/5', '4/5', '9/5', '19/5', '39/5']
+    daily_net_1day: ['-28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000', '0', '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000', '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/25317238366594990682574429682453576701979866006068674729574747809878444372536930465280000000000000000000', '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/10850245014254996006817612721051532872277085431172289169817749061376476159658684485120000000000000000000']
+    daily_net_5day: ['-28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/379758575498924860238616445236803650529697990091030120943621217148176665588053956979200000000000000000000', '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/94939643874731215059654111309200912632424497522757530235905304287044166397013489244800000000000000000000', '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/42195397277658317804290716137422627836633110010114457882624579683130740620894884108800000000000000000000', '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/19987293447311834749400865538779139501563052110054216891769537744640877136213366156800000000000000000000', '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/9737399371767304108682472954789837193069179233103336434451826080722478604821896332800000000000000000000']
     break_even_multiplier_1day: '1/2'
     break_even_multiplier_5day: '1/10'
     pinned_cell: 'multiplier 1 x MERNE at the 1-day horizon'
     pinned_cell_daily_net_coefficient: '1'
-    pinned_cell_daily_net: 'c = M/2 > 0'
+    pinned_cell_daily_net: '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000'
   derivations:
     multipliers: 'specs/search_spec.yaml merne.power_grid_multipliers = [0, 0.5, 1, 2, 4] (PD46)'
     horizons_days: 'specs/search_spec.yaml merne.power_horizons_days = [1, 5] (PD46, "[G p.25] requires more than one holding horizon")'
     daily_net_1day_coefficients_of_c: 'daily net = A*m*M - c = A*m*(2c) - c = (2*A*m - 1)*c: A*m=0 -> -c (-1); 1/2 -> 0*c (0); 1 -> 1*c; 2 -> 3*c; 4 -> 7*c'
     daily_net_5day_coefficients_of_c: 'daily net = A*m*M - c/5 = A*m*2c - c/5 = (2*A*m - 1/5)*c: 0 -> -1/5; 1/2 -> (1 - 1/5) = 4/5; 1 -> (2-1/5) = 9/5; 2 -> (4-1/5) = 19/5; 4 -> (8-1/5) = 39/5'
+    daily_net_1day: 'the same five cells with the frozen c substituted: net = coefficient x c, exact and already reduced. Every cell keeps c''s numerator N = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527 and divides c''s denominator by the integer k of its coefficient (k = 1, 3, 7 for -1, 3, 7), because k divides D and does not divide N: -1 x c = -N/D; 0 x c = 0 exactly (the break-even cell); 1 x c = N/D; 3 x c = N/(D/3); 7 x c = N/(D/7). Check on a calculator: in every cell (printed denominator) x k = D = 75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000. No decimal appears anywhere; nothing is rounded.'
+    daily_net_5day: 'the same five cells at the 5-day horizon: net = coefficient x c with the coefficients -1/5, 4/5, 9/5, 19/5, 39/5, so the denominator is 5 x D divided by the integer k of the coefficient (k = 1, 4, 9, 19, 39) and the numerator is N again: -c/5 = -N/(5D); 4c/5 = N/(5D/4); 9c/5 = N/(5D/9); 19c/5 = N/(5D/19); 39c/5 = N/(5D/39). Check on a calculator: in every cell (printed denominator) x k = 5D = 379758575498924860238616445236803650529697990091030120943621217148176665588053956979200000000000000000000. The 5-day drag c/5 is reading R5 (needs ratification); the arithmetic does not depend on that reading.'
     break_even_multiplier_1day: 'solve (2*A*m - 1)*c = 0 -> A*m = 1/2: the 0.5x MERNE cell breaks even EXACTLY at 1-day costs. This is the arithmetic behind PD46''s choice of the 2x margin: MERNE itself (1x) clears its own cost drag by exactly 100 % (net = +c)'
     break_even_multiplier_5day: 'solve (2*A*m - 1/5)*c = 0 -> A*m = 1/10: at the 5-day horizon the break-even sits at one tenth of MERNE, because the daily drag is one fifth as large'
     pinned_cell: 'the task-pinned cell: strength 1 x MERNE, holding horizon 1 day'
     pinned_cell_daily_net_coefficient: '(2*1 - 1) = 1'
-    pinned_cell_daily_net: 'net = 1*c = c; with c = M/2 this is M/2, so the strategy earns half of MERNE net of costs per day'
+    pinned_cell_daily_net: 'net = 1*c = c = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000; with c = M/2 (checked exactly on the frozen pair) this is M/2 > 0, so the strategy earns half of MERNE net of costs per day'
   monotonicity:
     values:
-      step_difference_1day: '2*c'
-      step_difference_5day: '2*c'
+      step_difference_1day: '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000'
+      step_difference_5day: '28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000'
       strictly_increasing: 'true'
     derivations:
-      step_difference_1day: 'd/d(A*m) of (2*A*m - 1)*c = 2c > 0: adjacent PD46 multipliers differ by 0.5 in A*m, so the net difference per step is 0.5*2c = c > 0'
-      step_difference_5day: 'the same derivative at the 5-day horizon: 2c > 0'
+      step_difference_1day: 'd/d(A*m) of (2*A*m - 1)*c = 2*c = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/37975857549892486023861644523680365052969799009103012094362121714817666558805395697920000000000000000000 > 0, substituted with the frozen c (the printed quantity is the per-unit-A*m difference, which equals M itself because 2c = M). The difference between ADJACENT PD46 grid cells, whose multipliers differ by 0.5 in A*m, is half of it: 0.5*2c = c = 28588998051557201893224980295145112346904678601676784471707180660864753338501871551742112611525822527/75951715099784972047723289047360730105939598018206024188724243429635333117610791395840000000000000000000 > 0. Both quantities are positive, so the monotonicity claim holds on either reading of the key; the key name and the two quantities are reported, not silently re-keyed.'
+      step_difference_5day: 'the same derivative at the 5-day horizon: 2*c = the same fraction as above > 0, and the adjacent-cell difference is again c > 0'
       strictly_increasing: 'the net sequence is strictly increasing in the planted strength for c > 0 (PD46''s measured drag is a positive quantity): recovery monotonicity (C5 acceptance "planted-edge monotonicity") follows from the planted MEAN being monotone; the RECOVERED FRACTION is C6''s measurement'
 
 leakage_trap:

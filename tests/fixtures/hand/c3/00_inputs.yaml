@@ -2,8 +2,9 @@
 # Written by the independent fixture author from docs/plan_phase0c.md section 6 C3 and section 6.0
 # (S1, S2, S3, S25), specs/c2_design.md + tests/fixtures/hand/c2/SCHEMA.md (the CompiledProgram
 # contract and readings R4/R5/R6/R9/R10/R15/R17/R18/R19), docs/plan_phase0b.md PD5/PD9/PD10/PD20/
-# PD21/PD22/PD23/PD27, docs/decision_log.md D83/D86/D98/D128, specs/search_spec.yaml (DRAFT_v1) and
-# [G] pages 7, 17, 18, 19, 20, 27 read in full -- BEFORE any C3 production code exists ([G p.8]).
+# PD21/PD22/PD23/PD27, docs/decision_log.md D83/D86/D98/D128, specs/search_spec.yaml (authored against
+# DRAFT_v1; now FROZEN_v1 -- the cited leaves are unchanged by the C0b freeze) and [G] pages 7, 17, 18,
+# 19, 20, 27 read in full -- BEFORE any C3 production code exists ([G p.8]).
 # No file under src/ was read; no project code is imported. Schema, readings and escalations:
 # tests/fixtures/hand/c3/SCHEMA.md. Every value is exact; every value sits under a derivation.
 schema_version: 1
@@ -22,7 +23,8 @@ plan_refs:
 - specs/c2_design.md sections 3.2, 5.1; tests/fixtures/hand/c2/SCHEMA.md section 7
 - docs/plan_phase0b.md PD5, PD9, PD10, PD20, PD21, PD22, PD23, PD27
 - docs/decision_log.md D83, D86, D98, D128
-- specs/search_spec.yaml (DRAFT_v1) dsl_limits, missing_score
+- specs/search_spec.yaml (authored against DRAFT_v1; now FROZEN_v1 -- the cited leaves are unchanged by
+  the C0b freeze) dsl_limits, missing_score
 
 calendar:
   kind: REAL UTC days and hours, 24/7 (no exchange sessions)
