@@ -57,7 +57,11 @@ pass; a suspected defect goes back to `quant-fixture-author` for a documented re
   column is an integer 1..24. Load with `Fraction`/`Decimal`, never float.
 - List order is significant where stated (`failing_reasons` in the proposed attribution order, `eligible_ids` and `records`
   ascending by instrument id, tie members in code-point id order). Key order inside mappings is not significant.
-- **Reason vocabulary** used exactly (the ten codes frozen in `specs/crypto_spec.yaml` `eligibility.exclusion_reason_codes`):
+- **Reason vocabulary** used exactly — the **ten** codes below, each a member of the **eleven**-code frozen
+  `specs/crypto_spec.yaml` `eligibility.exclusion_reason_codes` (FROZEN_v3): v2 added
+  `non_crypto_contract_type` ("a venue contract family outside this project's crypto perpetual universe",
+  measured `TRADIFI_PERPETUAL`) and the ten v1 codes are unchanged. No instrument in this synthetic world
+  carries a non-crypto contract type, so the fixture exercises the ten and never the eleventh:
   `not_perpetual_dated_delivery`, `archive_settled_artifact`, `below_min_observed_days`,
   `below_median_daily_quote_volume`, `incomplete_feature_window`, `invalid_or_missing_metadata`,
   `mark_or_funding_coverage_missing`, `stablecoin_underlying`, `leveraged_token`, `outside_top_50`.
@@ -334,7 +338,8 @@ carrying `stablecoin_underlying` and continue through the remaining stages.
 hourly probe file with the daily aggregates, re-implements the whole eligibility pipeline (usable-day sets, slicing medians,
 its own sort key, its own PD7 and family classifiers), re-derives every count, ranking, tie group, notional sum, turnover,
 suspension, mark and equity, and then checks the encoding (every number under a derivation, `decimal_is_exact` consistent with
-the fraction, no NaN/infinity, the ten-code vocabulary, `(instrument_id, day)` uniqueness). It ends with planned counts written
+the fraction, no NaN/infinity, the ten-code fixture vocabulary — the ten v1 codes the fixture uses, of the frozen eleven
+(section 1) — `(instrument_id, day)` uniqueness). It ends with planned counts written
 as **independent literals** (50/50/50 eligible, 59/60/60 before the cut, 9/10/10 cut, 8/9/9 not computable,
 323,697,999.99 / 308,999,999.99, 1/13 and 0, 19/20 qualifying, 1,000,250 / 1,000,270, one PD17 stop) so that a silent edit of
 the world is caught. A mutation check (a median, the observed-day count, a primary reason, the tie order, a rank, the turnover,

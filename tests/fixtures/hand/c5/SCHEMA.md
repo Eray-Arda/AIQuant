@@ -25,9 +25,14 @@ and know which rule produced it — without guessing and without reading product
 
 `[O]` is not used. **No number is invented**: every expected value is derived from this directory's own
 inputs by the arithmetic in its derivation, or is a frozen value quoted with its source. Where PD45's
-*measured* moments would be needed, the value is `null` with the reason `C0B_MEASURED_not_available` —
-the measured panel (PB2/PB5) does not exist while 0C builds offline, and inventing a measured value is
-forbidden ([G p.3], plan §5 PD45). `MERNE` `M` and the measured daily cost drag `c` are not placeholders:
+*measured* moments would be needed, this directory's **fixture-scale** report carries `null` with the
+reason `C0B_MEASURED_not_available` — the fixture is built offline and embeds no production-panel value,
+and inventing a measured value is forbidden ([G p.3], plan §5 PD45). The reason code names the fixture
+path only, never an absent panel: the panel exists — C0b locked the discovery-region partition from
+PB1's source-by-instrument matrix and measured MERNE from the frozen PB5 report — and PD45's generator
+is fitted on it by C5 (`specs/search_spec.yaml` `generator.fitted_vector`, FROZEN_v4;
+`reports/gate_c/c5_fit/fit_report.json`, sha256 `98f26b90…`, all ten rows within their bands).
+`MERNE` `M` and the measured daily cost drag `c` are not placeholders:
 C0b froze both as exact fractions in `specs/search_spec.yaml` (`merne.merne_value`,
 `merne.measured_daily_cost_drag`), and `02_planted_edge.yaml` quotes those two fractions to the digit and
 derives every dependent value from them by exact-fraction arithmetic.
@@ -141,7 +146,7 @@ parameter, they do not carry a benchmark series.
 | # | Ambiguity | Reading applied | Needs |
 |---|---|---|---|
 | C5-A1 | [G p.24] requires "fat tails **and** clustered volatility", but on an 8-point zero-mean window the two compete (kurtosis is maximized by a single dominant outlier, the AR(1) of squares by blocks; a zero-mean sample cannot have both at full strength) | W-ZE realizes **both weakly and exactly**: pooled excess kurtosis `+161245/426409` (simple returns `+0.17` and pooled raw kurtosis `3.39`) and per-instrument squared-return AR(1) `(0.242, 0.316, −0.070, 0.049)`. The fixture pins the realized values, the gate band and the escalation; the production generator (longer window, larger cross-section) must reach the **measured** magnitudes, which C0b fills | ratification + the C0b measured vector |
-| C5-A2 | PD45 lists nine fitted moments; the measured panel does not exist while 0C builds | the moment-fit report publishes the **shape**: `measured: null` + reason `C0B_MEASURED_not_available` for every row, the fitted (realized) value, the per-moment tolerance as `null` + reason `tolerance_bound_to_measured_value` — except the zero-conditional-mean row, whose tolerance is the exact 0 that [G p.24]/PD45 state | a one-line freeze at FROZEN_v1 |
+| C5-A2 | PD45 lists nine fitted moments; the fixture cannot carry the measured values while it is built offline | the **fixture-scale** moment-fit report (`01_zero_edge.yaml` `moment_fit_report`) publishes the **shape**: `measured: null` + reason `C0B_MEASURED_not_available` for every row, the fitted (fixture-realized) value, the per-moment tolerance as `null` + reason `tolerance_bound_to_measured_value` — except the zero-conditional-mean row, whose tolerance is the exact 0 that [G p.24]/PD45 state. The two reason codes describe this FIXTURE path only, never an absent production panel: the panel exists — C0b locked the discovery-region partition from PB1's matrix and measured MERNE from the frozen PB5 report — and PD45's generator is fitted on it by C5 (`specs/search_spec.yaml` `generator.fitted_vector`, FROZEN_v4; `reports/gate_c/c5_fit/fit_report.json`, sha256 `98f26b90…`; all ten rows within their bands) | none open: the spec froze and the production fit then filled the vector (now FROZEN_v4); this fixture's offline shape is a declared property, not a placeholder |
 | C5-A3 | [G p.24]'s broken-link world "shift signals versus outcomes in calendar blocks beyond their dependence horizon" does not name the horizon's source | the horizon is PD31's label/holding horizon (1 trading day for the daily pilot), the shift `K = 2` days; the fixture pins the pair-index set of every `K ∈ {0,1,2,3}` and the in-sample identity that the `+1` and `−1` pairings consume the **same 7 products** (so the sign of a shift is invisible in-sample; only availability separates them) | ratification of the horizon source |
 | C5-A4 | The full-sample-scaler trap has **no code** in C2's closed refusal list (`c2/04_future_dependence.yaml` states the fold obligation, "not arrayed") | the trap is pinned with the mechanism (the C2 compile-time obligation: a scaler node carries a fold id and a training-segment interval) and a **proposed** code `SCALER_NOT_FOLD_SCOPED`, marked as not-in-the-c2-list | C2 schema bump or an explicit exemption |
 | C5-A5 | The planted world's 5-name cross-section and the c3 frozen portfolio specification give `floor(5/5) = 1` name per leg and a binding 10 % instrument cap, so the realized legs are ±0.10, not ±0.5 | the plant arithmetic uses the **realized capped weights** (`0.20·δ` for a symmetric plant), consistent with c3's own consequence | c3-A1 ratification (already open) |

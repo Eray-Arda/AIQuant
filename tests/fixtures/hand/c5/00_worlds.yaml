@@ -211,7 +211,15 @@ reason_codes:
     values: [deterministic_replay_no_rng, C0B_MEASURED_not_available, tolerance_bound_to_measured_value, fixture_no_rng_in_structural_suite, no_position, not_eligible_pb2_gate]
     derivations:
       deterministic_replay_no_rng: 'the accounting world replays the c3 fixtures, which carry no RNG, so the seed field is null with this reason rather than 0 (missing is never zero)'
-      C0B_MEASURED_not_available: 'PD45''s measured moments come from the locked discovery-region panel (PB2/PB5), which does not exist while 0C builds offline (plan section 3 prerequisite 1); no value is invented'
+      C0B_MEASURED_not_available: 'the FIXTURE path only: this directory is built offline against its own
+        arithmetic and embeds no production-panel value, so every measured cell is null rather than
+        invented. The production panel EXISTS: C0b locked the discovery-region partition from PB1''s
+        source-by-instrument matrix and measured MERNE from the frozen PB5 report, and C5''s fit filled
+        specs/search_spec.yaml generator.fitted_vector on the locked panel (fit report
+        reports/gate_c/c5_fit/fit_report.json, sha256
+        98f26b908087ba5878bc78ac25f7ab70843c92379cbb85fdc2e041de7e2a2fb4; now FROZEN_v4) with all ten
+        PD45 rows inside their estimator bands. The code names what THIS fixture does not carry, never
+        an absent panel'
       tolerance_bound_to_measured_value: 'the per-moment tolerance is set at FROZEN_v1 from the measured value + its sampling error; a placeholder would be an invented threshold'
       fixture_no_rng_in_structural_suite: 'W-ACC and W-LK are structural suites, not random worlds'
       no_position: 'c3-A4: an unheld instrument''s funding contribution is null, not 0'
