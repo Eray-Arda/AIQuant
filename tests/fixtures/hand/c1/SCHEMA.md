@@ -10,8 +10,9 @@ Source of truth: **[G]** = `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementa
 (39 pp., v1.0, 4 Oct 2026), pages **21, 26, 28, 34–35** read in full; the frozen plan
 `docs/plan_phase0c.md` (D89–D94) §6.0 and §6 **C1** and §7; `docs/search_protocol.md` (C0a, the
 [G p.35] SEARCH PROTOCOL record) §(b), (e), (g), (h), 9 and 10; `docs/charter_phase0c.md` (C0a) §3–§6;
-`specs/search_spec.yaml` (authored against `DRAFT_v1`; now `FROZEN_v1` — the cited leaves are unchanged by
-the C0b freeze) `registry.*`, `region_scoping.*`, `promotion.*`;
+`specs/search_spec.yaml` (authored against `DRAFT_v1`; now `FROZEN_v4` — the C0b freeze landed as
+`FROZEN_v1` and the C5 re-issues superseded it; v2-v4 changed only `generator.fitted_vector`, `metadata`
+and `unresolved`, so the cited leaves are unchanged) `registry.*`, `region_scoping.*`, `promotion.*`;
 `specs/wp1_design.md` §3.3–§3.4 (the 0A registry contract C1 extends); `docs/future_info_access_policy.md`
 §§5–7; `docs/decision_log.md` D17 and D89; `docs/exceptions.md` (no exception is opened by these
 fixtures). **[G] takes precedence**; where a number is not in [G] it is a PD30–PD52 controller default

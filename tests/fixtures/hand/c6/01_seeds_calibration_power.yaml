@@ -2,8 +2,11 @@
 # The seed blocks, the disjointness rule, the reused-seed invalidation case, the canonical manifest hash
 # and the margin arithmetic are all exact: every number is an arithmetic progression, a count, a
 # binomial bound or an algebra step, and the oracle re-derives all of them. The power cells' RECOVERY
-# values are measurements and do not exist while 0C builds: they are null with a reason, and only the
-# rule, its decision boundary and one fully worked CI exemplar are pinned.
+# values are measurements this EXEMPLAR carries no production value for (the FIXTURE path only): they
+# are null with a reason, and only the rule, its decision boundary and one fully worked CI exemplar are
+# pinned. The real runs have landed -- the Gate C record is committed, status
+# proceed_to_phase_1_at_certified_budget (D146) -- so the absent cells describe this fixture, never an
+# absent run.
 schema_version: 1
 fixture: c6/01_seeds_calibration_power
 purpose: 'the calibration/certification seed manifest (two disjoint blocks), the reused-seed
@@ -224,9 +227,11 @@ pd49_calibration_margin:
 
 power_cells:
   note: 'PD46/PD50: the strength grid x the holding horizons, 100 planted runs per cell, Clopper-Pearson
-    CI, the pass rule at 1x MERNE. The RECOVERY of a cell is a measurement and does not exist while 0C
-    builds; only the rule, its decision boundary and one worked CI exemplar are pinned here. The daily
-    net arithmetic per cell is the c5 (2*A*m - 1)*c chain and IS exact.'
+    CI, the pass rule at 1x MERNE. The RECOVERY of a cell is a measurement this EXEMPLAR carries no
+    production value for (the FIXTURE path only); only the rule, its decision boundary and one worked CI
+    exemplar are pinned here. The real runs have landed -- the Gate C record is committed (D146) -- so
+    the absent recovery values describe this fixture, never an absent run. The daily net arithmetic per
+    cell is the c5 (2*A*m - 1)*c chain and IS exact.'
   pass_rule:
     statement: '[G p.25] "Suggested target: at least 80% recovery at the preregistered relevant effect,
       with a confidence interval. Do not require every realization of a weak planted signal to pass."'

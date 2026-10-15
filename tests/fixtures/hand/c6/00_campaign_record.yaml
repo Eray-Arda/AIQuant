@@ -134,7 +134,7 @@ campaigns:
   prompt_hash_reason: no_llm_in_0c
   prompt_hash_derivation: 'plan ambiguity 9 / section 6 C6: the 0C proposer is scripted, so there is no prompt to hash; the field exists now so Phase 1 fills it without a schema change. A hash of nothing is not the empty hash: missing is never zero.'
   spec_path: specs/search_spec.yaml
-  spec_status_required: FROZEN_v1
+  spec_status_required: FROZEN_v4
   spec_sha256: '0000000000000000000000000000000000000000000000000000000000000000'
   spec_sha256_value_status: exemplar_placeholder_not_a_digest
   spec_sha256_derivation: 'the campaign runner refuses to start without a FROZEN spec ([G p.3], plan C6), so the real record always carries a computed sha256 of the frozen file; the fixture cannot supply one without inventing a digest, so it carries the labelled placeholder'
@@ -351,7 +351,7 @@ campaigns:
   prompt_hash_reason: no_llm_in_0c
   prompt_hash_derivation: 'as C6-CAMP-0001'
   spec_path: specs/search_spec.yaml
-  spec_status_required: FROZEN_v1
+  spec_status_required: FROZEN_v4
   spec_sha256: '0000000000000000000000000000000000000000000000000000000000000000'
   spec_sha256_value_status: exemplar_placeholder_not_a_digest
   spec_sha256_derivation: 'as C6-CAMP-0001'
@@ -595,9 +595,10 @@ fdp_fdr:
 runtime_cost_field_types:
   note: 'plan C6 requires runtime and cost in the per-campaign record; [G p.25] "Publish runtime and cost
     alongside error/power estimates" and [G p.32] "Measure evaluation seconds, memory peak, failed-job
-    rate and model cost per campaign." These are MEASURED-ONLY: no campaign run exists while 0C builds,
-    so every value is null with a reason and only the definition is pinned (04_runtime_and_cost.yaml
-    carries the extrapolation discipline).'
+    rate and model cost per campaign." These are MEASURED-ONLY: this EXEMPLAR carries no production
+    value, so every value is null with a reason and only the definition is pinned. The real runs have
+    landed -- the Gate C record is committed (D146) -- so the null cells describe this fixture, never an
+    absent run (04_runtime_and_cost.yaml carries the extrapolation discipline).'
   rows:
   - field: seconds_per_evaluation
     value: null

@@ -1,8 +1,10 @@
 # AI Quant Phase 0C work package C5 (null worlds and structural traps) hand fixtures.
 # Written by the independent fixture author from docs/plan_phase0c.md section 6 C5 and section 6.0
 # (S17, S18, S21, S28), section 5 PD38/PD45/PD46/PD49/PD50/PD51, specs/search_spec.yaml (authored against
-# DRAFT_v1; now FROZEN_v1 -- the cited leaves are unchanged by the C0b freeze, except
-# merne.measured_daily_cost_drag / merne.merne_value, filled and quoted by 02_planted_edge.yaml)
+# DRAFT_v1; now FROZEN_v4 -- the C0b freeze landed as FROZEN_v1 and the C5 re-issues superseded it; of the
+# cited leaves the freeze filled merne.measured_daily_cost_drag / merne.merne_value, quoted by
+# 02_planted_edge.yaml, and v2-v4 changed only generator.fitted_vector, the production fit referenced but
+# never quoted here)
 # nulls/generator/merne/power/seeds/region_scoping, and [G] page 24 read in full -- BEFORE any C5
 # production code exists ([G p.8]). No file under src/ was read; no project code is imported.
 # Schema, readings, escalations: tests/fixtures/hand/c5/SCHEMA.md.
@@ -21,9 +23,11 @@ guide_refs:
 plan_refs:
 - docs/plan_phase0c.md section 6 C5 (the acceptance list), section 6.0 S17/S18/S21/S28, section 7
 - docs/plan_phase0c.md section 5: PD38, PD45, PD46, PD49, PD50, PD51
-- specs/search_spec.yaml (authored against DRAFT_v1; now FROZEN_v1 -- the cited leaves are unchanged by
-  the C0b freeze, except merne.measured_daily_cost_drag / merne.merne_value, filled and quoted by
-  02_planted_edge.yaml) nulls, generator, merne, power, seeds, region_scoping
+- specs/search_spec.yaml (authored against DRAFT_v1; now FROZEN_v4 -- the C0b freeze landed as FROZEN_v1
+  and the C5 re-issues superseded it; of the cited leaves the freeze filled
+  merne.measured_daily_cost_drag / merne.merne_value, quoted by 02_planted_edge.yaml, and v2-v4 changed
+  only generator.fitted_vector, the production fit referenced but never quoted here) nulls, generator,
+  merne, power, seeds, region_scoping
 - docs/plan_phase0b.md PD5, PD9, PD10, PD20, PD21, PD22, PD23, PD31; docs/decision_log.md D83, D86, D98
 - tests/fixtures/hand/c3/SCHEMA.md (the M2 table contract); c2/SCHEMA.md section 5 and c1/SCHEMA.md
   section 4 (the refusal codes, referenced and never re-derived)

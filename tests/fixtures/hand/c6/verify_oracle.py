@@ -566,7 +566,7 @@ def file_03():
     check(rec["schema_version"] == 1 and rec["record_type"] == "gate_c", "03: version and type")
     check(rec["status"] in ("proceed_to_phase_1_at_certified_budget", "repair_and_recertify"),
           "03: status enum")
-    check(rec["spec"]["path"] == "specs/search_spec.yaml" and rec["spec"]["status"] == "FROZEN_v1",
+    check(rec["spec"]["path"] == "specs/search_spec.yaml" and rec["spec"]["status"] == "FROZEN_v4",
           "03: spec block")
     check(len(rec["code_commit"]) == 40, "03: code_commit 40 chars")
     check(len(rec["seed_manifest_sha256"]) == 64, "03: seed manifest digest 64 chars")

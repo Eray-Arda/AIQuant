@@ -69,7 +69,7 @@ record_exemplar:
   status: proceed_to_phase_1_at_certified_budget
   spec:
     path: specs/search_spec.yaml
-    status: FROZEN_v1
+    status: FROZEN_v4
     sha256: '0000000000000000000000000000000000000000000000000000000000000000'
     sha256_value_status: exemplar_placeholder_not_a_digest
   code_commit: '0000000000000000000000000000000000000000'

@@ -1,7 +1,8 @@
 # AI Quant Phase 0C work package C2 (the DSL: typed grammar and compiler) hand fixtures.
 # Generated once by the independent fixture author from docs/plan_phase0c.md section 6 C2, section 7,
-# specs/search_spec.yaml (authored against DRAFT_v1; now FROZEN_v1 -- the cited leaves are unchanged by
-# the C0b freeze) and [G pp.26-27]; never edited by hand to make a test pass.
+# specs/search_spec.yaml (authored against DRAFT_v1; now FROZEN_v4 -- the C0b freeze landed as FROZEN_v1
+# and the C5 re-issues superseded it; v2-v4 changed only generator.fitted_vector, metadata and unresolved,
+# so the cited leaves are unchanged) and [G pp.26-27]; never edited by hand to make a test pass.
 # Schema and every applied reading: tests/fixtures/hand/c2/SCHEMA.md
 # [G] = docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf (physical page = footer "N / 39")
 # Every expected number carries a `derivations` entry of the same shape, showing the arithmetic step by step.
