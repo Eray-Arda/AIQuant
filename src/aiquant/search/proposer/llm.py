@@ -15,12 +15,23 @@ the frozen decision function.
 
 Two disciplines are mechanical here:
 
-* **a failed call records nothing.** The provider call and the response parse both complete before
-  the recorder is touched, so a timeout, an HTTP error or a card refusal leaves the recording
-  exactly as it was - a half-record is never written (PD53's recording is per *completed* call);
+* **a call that did not return records nothing.** A transport failure or a timeout happens before
+  the recorder is touched, so the recording stays exactly as it was - a half-record is never
+  written. A *completed* call whose response the parser refuses is different: the model ran and
+  the call was billed, so it is recorded with its ``refusal_code``, tokens and cost, and then it is
+  re-asked or re-raised;
 * **missing is never zero.** A provider that reports no usage, or a model with no declared price,
   yields ``None`` with a reason for the token counts and the cost estimate, never a 0 that would
   read as a measured value.
+
+The **bounded re-ask policy** (2026-10-16) lives in :meth:`LlmProposer.propose`: a completed call
+whose response the parser refuses with ``RESPONSE_MALFORMED`` or a ``CARD_*`` code is re-asked -
+same prompt, same seed - up to :data:`MAX_PROPOSER_ATTEMPTS` calls per request, each attempt its
+own recorded call in the open campaign scope. When every attempt is refused the last refusal is
+re-raised: the policy spends and records, it never fabricates ([G p.25]: "Do not overwrite a
+failed run with a successful retry. A retry links to its predecessor and declares whether inputs
+changed" - the ``attempt_index`` is that link, and the identical ``prompt_hash`` and seed declare
+that the inputs did not change).
 
 The prompt hash is over the exact two messages the model receives (:func:`canonical_prompt_hash`),
 so a rebuilt prompt regenerates the recorded hash; a prompt change is a new
@@ -61,9 +72,11 @@ __all__ = [
     "COST_REASON_NO_PRICE",
     "COST_REASON_NO_USAGE",
     "LLM_PROPOSER_POLICY_VERSION",
+    "MAX_PROPOSER_ATTEMPTS",
     "NO_SEED_REASON_PROVIDER_UNSUPPORTED",
     "PRICE_TABLE",
     "PROMPT_HASH_REASON_NO_CALL",
+    "REASK_REFUSALS",
     "TOKENS_REASON_NOT_REPORTED",
     "CallRecord",
     "LlmProposer",
@@ -71,8 +84,34 @@ __all__ = [
     "cost_estimate",
 ]
 
-#: The proposer's policy version, recorded in every campaign record ([G p.25], PD53).
-LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v1"
+#: The proposer's policy version, recorded in every campaign record ([G p.25], PD53). PD53: "a
+#: prompt change is a new ``proposer_policy_version``, never a silent edit". **v2 (2026-10-16)**
+#: changes: the `declared_parameters` / `declared_windows_days` prompt clarification with the
+#: worked variant example (``prompt.SYSTEM_PROMPT``), and the bounded re-ask policy
+#: (:data:`MAX_PROPOSER_ATTEMPTS`, :data:`REASK_REFUSALS`). v1 was the initial P1 build.
+#: ``prompt.PROMPT_SCHEMA_VERSION`` stays v1: the request block's schema did not change.
+LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v2"
+
+#: The bounded re-ask policy's cap: **one first attempt plus two re-asks** per
+#: :meth:`LlmProposer.propose` request. The controller specified the number (package brief
+#: 2026-10-16); [G] states no retry count. It is a declared constant - not a CLI flag, not a
+#: constructor argument and not a spec leaf - so every phase-1 caller runs the same policy, and a
+#: change to it is a new ``proposer_policy_version``.
+MAX_PROPOSER_ATTEMPTS: Final = 3
+
+#: The refusals a completed live proposer call is re-asked after: the response did not parse
+#: (``RESPONSE_MALFORMED``) or broke the card contract (``CARD_*``). Everything else propagates on
+#: its first refusal: a ``PROVIDER_*`` failure never returned (nothing to re-ask), and a frozen
+#: ceiling breach or a pre-call boundary is a deliberate refusal, not a fresh-draw shape error.
+REASK_REFUSALS: Final[frozenset[ProposerRefusal]] = frozenset(
+    {
+        ProposerRefusal.RESPONSE_MALFORMED,
+        ProposerRefusal.CARD_FIELD_MISSING,
+        ProposerRefusal.CARD_FIELD_EMPTY,
+        ProposerRefusal.CARD_NULL_WITHOUT_REASON,
+        ProposerRefusal.CARD_REASON_WITHOUT_NULL,
+    }
+)
 
 #: Why a campaign records no prompt hash: no call has completed yet.
 PROMPT_HASH_REASON_NO_CALL: Final = "no_llm_call_recorded"
@@ -152,6 +191,12 @@ class CallRecord:
     ``subject_id`` is what the call was *about*: the campaign id for a proposer call, the attempt
     id for a critic call - one record shape for both roles, so a record lists them side by side.
 
+    ``attempt_index`` is the 1-based index of this call **within its request**, the link [G p.25]
+    requires of a retry ("A retry links to its predecessor and declares whether inputs changed").
+    ``1`` is a first attempt - and every critic call, because the critic has no re-ask policy -
+    while a re-ask records ``2``, ``3``, …. It is a required field rather than a default so a row
+    cannot silently claim to be a first attempt.
+
     A **billed call whose response was refused** is still a completed call: ``refusal_code`` names
     the parse refusal (``CARD_FIELD_MISSING``, ``PROPOSAL_LIMIT_EXCEEDED``, …) and the tokens and
     the cost are recorded as they were reported, because the model ran and the money was spent.
@@ -163,6 +208,7 @@ class CallRecord:
     """
 
     call_index: int
+    attempt_index: int
     subject_id: str
     prompt_hash: str
     response_sha256: str
@@ -181,6 +227,12 @@ class CallRecord:
     seed_capability_note: str | None = None
 
     def __post_init__(self) -> None:
+        if self.attempt_index < 1:
+            raise ProposerError(
+                f"the attempt index {self.attempt_index} counts from 1: a call is a first attempt "
+                "or a numbered re-ask, never an unnumbered one",
+                ProposerRefusal.RESPONSE_MALFORMED,
+            )
         if (self.proposer_seed is None) == (self.proposer_seed_reason is None):
             raise ProposerError(
                 "a call records either a seed or the reason there is none, never both and never "
@@ -209,6 +261,7 @@ class CallRecord:
         """The call as the row a Phase-1 record publishes."""
         return {
             "call_index": self.call_index,
+            "attempt_index": self.attempt_index,
             "subject_id": self.subject_id,
             "prompt_hash": self.prompt_hash,
             "response_sha256": self.response_sha256,
@@ -239,18 +292,38 @@ class ProposerRecording:
 
     ``prompt_hash`` is one call's canonical hash, or - when a campaign needed several calls - the
     SHA-256 over the canonical JSON of their ordered hashes (the same recipe as
-    :func:`aiquant.search.spec.canonical_json`), so a rebuilt run regenerates it. The token and
-    cost totals are ``None`` with a reason when any call lacked that value: a partial total is
-    never published as a total. ``refused_calls`` counts the billed calls whose response was
-    refused: they are in the totals (the model ran and the money was spent) and they are named.
+    :func:`aiquant.search.spec.canonical_json`), so a rebuilt run regenerates it. A campaign that
+    recovered from a re-ask therefore records the digest over its attempts' hashes, repeated
+    hashes included: two calls really did carry the same prompt. The token and cost totals are
+    ``None`` with a reason when any call lacked that value: a partial total is never published as
+    a total. ``refused_calls`` counts the billed calls whose response was refused: they are in the
+    totals (the model ran and the money was spent) and they are named.
+
+    ``policy_version`` names the proposer policy the calls were billed under (PD53), and
+    :attr:`reattempts` is the campaign's attempt count - how many extra calls its requests needed
+    (:data:`MAX_PROPOSER_ATTEMPTS` bounds each request). Both are evidence: a reader of the
+    recording sees the policy and the re-ask effort without inferring either from elsewhere.
     """
 
     calls: tuple[CallRecord, ...] = ()
+    #: The proposer policy the calls were billed under (PD53); a recording is self-describing.
+    policy_version: str = LLM_PROPOSER_POLICY_VERSION
 
     @property
     def refused_calls(self) -> int:
         """How many of this campaign's billed calls had their response refused by the parser."""
         return sum(1 for call in self.calls if call.refusal_code is not None)
+
+    @property
+    def reattempts(self) -> int:
+        """The campaign's re-ask count: how many of its calls were attempts after a first one.
+
+        ``attempt_index`` counts from 1 within each request, so a call whose index exceeds 1 is
+        exactly one re-ask: the count is the number of extra billed calls the policy caused - the
+        attempt count the campaign's evidence publishes. (Within one request, the last call's
+        ``attempt_index`` is how many attempts that request took.)
+        """
+        return sum(1 for call in self.calls if call.attempt_index > 1)
 
     @property
     def prompt_hash(self) -> str | None:
@@ -341,6 +414,7 @@ class ProposerRecording:
         return {
             "calls": [call.to_mapping() for call in self.calls],
             "call_count": len(self.calls),
+            "policy_version": self.policy_version,
             "prompt_hash": self.prompt_hash,
             "prompt_hash_reason": self.prompt_hash_reason,
             "provider": self.calls[0].provider if self.calls else None,
@@ -357,6 +431,7 @@ class ProposerRecording:
             "cost_reason": self.cost_reason,
             "currency": CURRENCY,
             "refused_calls": self.refused_calls,
+            "reattempts": self.reattempts,
         }
 
 
@@ -390,6 +465,10 @@ class LlmProposer:
     campaign without a fresh scope is a typed refusal (``CAMPAIGN_SCOPE_MISMATCH``), and a proposal
     before any scope is opened is ``CAMPAIGN_SCOPE_MISSING``: provenance never accumulates across
     campaigns by accident ([G p.25]: the record's prompt hash and cost are the campaign's own).
+
+    **The bounded re-ask policy** lives in :meth:`propose`: a completed call whose response the
+    parser refuses with :data:`REASK_REFUSALS` is re-asked - same prompt, same seed - up to
+    :data:`MAX_PROPOSER_ATTEMPTS` calls per request, each attempt its own recorded call.
     """
 
     __slots__ = (
@@ -482,9 +561,13 @@ class LlmProposer:
 
         The recording is scoped: a proposer that has already recorded campaign A's calls reports
         nothing for campaign B until ``start_campaign("B")`` opens B's scope, and never reports the
-        two together.
+        two together. It carries the policy version the calls were billed under (PD53).
         """
-        return ProposerRecording(tuple(self._scope_records)) if self._scope_records else None
+        if not self._scope_records:
+            return None
+        return ProposerRecording(
+            calls=tuple(self._scope_records), policy_version=self.policy_version
+        )
 
     @property
     def prompt_hash(self) -> str | None:
@@ -507,19 +590,28 @@ class LlmProposer:
         The proposer's constructed :class:`ProposalLimits` remain the frozen reference for the card,
         the check list, the start list and the unique-evaluation ceiling.
 
+        **The bounded re-ask policy.** A call that completed but whose response the parser refused
+        with :data:`REASK_REFUSALS` (``RESPONSE_MALFORMED``/``CARD_*``) is re-asked with the *same*
+        prompt and the *same* seed, up to :data:`MAX_PROPOSER_ATTEMPTS` calls per request; each
+        attempt is its own recorded call, with its ``attempt_index`` and its refusal code ([G p.25]:
+        nothing is overwritten, and a retry links to its predecessor). Every other refusal
+        propagates on its first occurrence. When all attempts are refused, the last refusal is
+        re-raised and the proposer never fabricates a proposal set.
+
         A **billed call whose response is refused** is still recorded (tokens, cost, the refusal
-        code) and then the refusal is re-raised: the model ran, so the cost evidence is complete
+        code) before it is re-asked or re-raised: the model ran, so the cost evidence is complete
         rather than a lower bound. Only a call that never returned - a transport failure or a
-        timeout - records nothing.
+        timeout - records nothing, and it is never re-asked.
 
         Raises:
             ProposerError: no scope is open (``CAMPAIGN_SCOPE_MISSING``) or the open scope is
                 another campaign (``CAMPAIGN_SCOPE_MISMATCH``); the summary is not a redacted
                 context (``PROMPT_CONTEXT_NOT_REDACTED``); the feedback payload names
                 validation/holdout information (``PROMPT_FEEDBACK_NOT_REDACTED``); the provider
-                failed (``PROVIDER_*``, nothing recorded); or the response broke the declared
-                contract (``CARD_*``, ``RESPONSE_MALFORMED``, ``PROPOSAL_LIMIT_EXCEEDED``,
-                ``VARIANT_LIMIT_EXCEEDED`` - recorded, then re-raised).
+                failed (``PROVIDER_*``, nothing recorded, no re-ask); or the response broke the
+                declared contract (``CARD_*``, ``RESPONSE_MALFORMED`` - recorded, then re-asked up
+                to the cap and re-raised; ``PROPOSAL_LIMIT_EXCEEDED``,
+                ``VARIANT_LIMIT_EXCEEDED`` - recorded, then re-raised on the first refusal).
         """
         if self._scope_id is None:
             raise ProposerError(
@@ -551,34 +643,41 @@ class LlmProposer:
         prompt = build_prompt(envelope)
         prompt_hash = canonical_prompt_hash(prompt)
         identity = self._provider.identity
-        completion = self._provider.complete(
-            CompletionRequest(
-                system=prompt.system,
-                user=prompt.user,
-                seed=self.proposer_seed,
-                max_output_tokens=self._max_output_tokens,
+        attempt_index = 1
+        while True:
+            completion = self._provider.complete(
+                CompletionRequest(
+                    system=prompt.system,
+                    user=prompt.user,
+                    seed=self.proposer_seed,
+                    max_output_tokens=self._max_output_tokens,
+                )
             )
-        )
-        try:
-            proposals = parse_response(completion.text, request=request, limits=limits)
-        except ProposerError as refusal:
+            try:
+                proposals = parse_response(completion.text, request=request, limits=limits)
+            except ProposerError as refusal:
+                self._record_call(
+                    request=request,
+                    completion=completion,
+                    prompt_hash=prompt_hash,
+                    model_id=identity.model_id,
+                    refusal_code=str(refusal.code),
+                    attempt_index=attempt_index,
+                )
+                if refusal.code not in REASK_REFUSALS or attempt_index == MAX_PROPOSER_ATTEMPTS:
+                    raise
+                attempt_index += 1
+                continue
             self._record_call(
                 request=request,
                 completion=completion,
                 prompt_hash=prompt_hash,
                 model_id=identity.model_id,
-                refusal_code=str(refusal.code),
+                refusal_code=None,
+                attempt_index=attempt_index,
             )
-            raise
-        self._record_call(
-            request=request,
-            completion=completion,
-            prompt_hash=prompt_hash,
-            model_id=identity.model_id,
-            refusal_code=None,
-        )
-        self._last_response = completion.text
-        return proposals
+            self._last_response = completion.text
+            return proposals
 
     def _record_call(
         self,
@@ -588,6 +687,7 @@ class LlmProposer:
         prompt_hash: str,
         model_id: str,
         refusal_code: str | None,
+        attempt_index: int,
     ) -> None:
         """Append one completed call to **the open campaign's** scope."""
         self._scope_records.append(
@@ -597,6 +697,7 @@ class LlmProposer:
                 prompt_hash=prompt_hash,
                 model_id=model_id,
                 refusal_code=refusal_code,
+                attempt_index=attempt_index,
             )
         )
 
@@ -608,6 +709,7 @@ class LlmProposer:
         prompt_hash: str,
         model_id: str,
         refusal_code: str | None,
+        attempt_index: int,
     ) -> CallRecord:
         """The record of one completed call (usage and cost null-with-reason when missing)."""
         usage = completion.usage
@@ -622,6 +724,7 @@ class LlmProposer:
             estimated = cost_estimate(usage, price)
         return CallRecord(
             call_index=len(self._scope_records) + 1,
+            attempt_index=attempt_index,
             subject_id=request.campaign_id,
             prompt_hash=prompt_hash,
             response_sha256=hashlib.sha256(completion.text.encode("utf-8")).hexdigest(),

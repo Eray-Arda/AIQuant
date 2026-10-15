@@ -1,0 +1,431 @@
+"""The live-proposer resilience package: the bounded re-ask policy and the prompt clarification.
+
+The first live smoke call (2026-10-16, DeepSeek) was refused with ``RESPONSE_MALFORMED`` on
+``hypotheses[0].variants[0].declared_parameters.portfolio`` - the block key ``portfolio`` declared
+where a tunable symbol with an exact numeric value belongs - and that single refusal would have
+killed a campaign, because no re-ask policy existed. Design: ``docs/phase1_llm_proposer.md``
+section 8 and ``specs/lpr_design.md``.
+
+What is asserted here, all offline through the scripted stub provider and the in-process fake:
+
+* a completed call whose response the parser refuses (``RESPONSE_MALFORMED``/``CARD_*``) is
+  re-asked with the same prompt and the same seed, and **both attempts are recorded**;
+* all attempts malformed ⇒ the proposer still refuses at the cap, with every attempt recorded;
+* the two malformed shapes the live call exposed (a dict-form ``declared_parameters`` and a list
+  pair with a non-numeric value) refuse with the existing typed code;
+* cost accounting sums over the attempts (the campaign's spend is not a lower bound);
+* the policy version and the attempt count appear in the recorded, session and campaign evidence;
+* the cap is the declared constant: no constructor knob, no CLI knob;
+* a refusal outside the policy (a ceiling breach, a provider failure) is never re-asked, and a
+  well-formed response is never re-asked either.
+
+No test here makes a live call or sets an API key.
+"""
+
+from __future__ import annotations
+
+import inspect
+import json
+from decimal import Decimal
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+from proposer_support import (
+    SEED,
+    StubProvider,
+    discovery_summary,
+    frozen_fixture_spec,
+    frozen_spec_file,
+    limits_for,
+    limits_from_spec,
+    proposal_limits,
+    proposal_response,
+    propose_for_campaign,
+    proposer_request,
+    run_fixture_campaign,
+)
+
+from aiquant.search.dsl import compile_source
+from aiquant.search.proposer import (
+    CARD_FIELDS,
+    FAKE_MODEL_ID,
+    LLM_PROPOSER_POLICY_VERSION,
+    MAX_PROPOSER_ATTEMPTS,
+    REASK_REFUSALS,
+    CallRecord,
+    FakeProvider,
+    LlmProposer,
+    ProposalLimits,
+    Provider,
+    parse_response,
+)
+from aiquant.search.proposer.cli import EXIT_OK, build_parser, main
+from aiquant.search.proposer.errors import ProposerError, ProposerRefusal
+from aiquant.search.proposer.prompt import SYSTEM_PROMPT, variant_from_mapping
+from aiquant.search.proposer.providers import CompletionUsage
+
+LIMITS = ProposalLimits(
+    max_hypotheses=20, max_variants_per_hypothesis=5, unique_evaluations_max=1000
+)
+
+
+def complete_card() -> dict[str, object]:
+    """A complete seven-field card (the response's required shape)."""
+    return {field: {"value": f"{field} is stated", "null_reason": None} for field in CARD_FIELDS}
+
+
+def valid_variant_row(*, name: str = "trend_w2") -> dict[str, object]:
+    """One well-formed variant row (parses; the proposer tests do not compile it)."""
+    return {
+        "name": name,
+        "source": "rank(momentum(close, days=2d))",
+        "declared_windows_days": [2],
+        "declared_parameters": [],
+    }
+
+
+def response_with_variant(
+    variant_row: dict[str, object], *, card: dict[str, object] | None = None
+) -> str:
+    """A one-hypothesis response carrying the declared variant row."""
+    row: dict[str, object] = {
+        "family": "trend",
+        "card": complete_card() if card is None else card,
+        "variants": [variant_row],
+    }
+    return json.dumps({"hypotheses": [row]}, sort_keys=True)
+
+
+def live_malformed_response() -> str:
+    """The first live call's own refusal shape: the block key declared with its category value.
+
+    The live refusal was ``RESPONSE_MALFORMED`` on
+    ``hypotheses[0].variants[0].declared_parameters.portfolio is not an exact number: Invalid
+    literal for Fraction: 'top_bottom_quintile'`` - the model took ``portfolio`` from the request's
+    discovery summary / the [G p.27] block and declared it as a tunable parameter.
+    """
+    return response_with_variant(
+        {
+            "name": "trend_w2",
+            "source": "rank(momentum(close, days=2d))",
+            "declared_windows_days": [2],
+            "declared_parameters": [["portfolio", "top_bottom_quintile"]],
+        }
+    )
+
+
+def dict_form_malformed_response() -> str:
+    """The adjacent shape: ``declared_parameters`` as an object instead of the required list."""
+    return response_with_variant(
+        {
+            "name": "trend_w2",
+            "source": "rank(momentum(close, days=2d))",
+            "declared_windows_days": [2],
+            "declared_parameters": {"portfolio": "top_bottom_quintile"},
+        }
+    )
+
+
+def card_missing_response() -> str:
+    """A response that omits one of the seven card fields (``CARD_FIELD_MISSING``)."""
+    incomplete = {
+        field: entry for field, entry in complete_card().items() if field != "what_is_predicted"
+    }
+    return response_with_variant(valid_variant_row(), card=incomplete)
+
+
+def proposer(provider: Provider, limits: ProposalLimits = LIMITS) -> LlmProposer:
+    """An LLM proposer over the declared provider and the fixture summary."""
+    return LlmProposer(provider, limits, seed=SEED, summary=discovery_summary())
+
+
+# ------------------------------------------------------------------------- the bounded re-ask
+@pytest.mark.parametrize(
+    ("malformed", "code"),
+    [
+        (live_malformed_response(), "RESPONSE_MALFORMED"),
+        (card_missing_response(), "CARD_FIELD_MISSING"),
+    ],
+    ids=["response_malformed", "card_field_missing"],
+)
+def test_a_malformed_first_attempt_is_reasked_and_the_recording_shows_both(
+    malformed: str, code: str
+) -> None:
+    """Malformed-then-good recovers; the record shows attempt 1 refused and attempt 2 parsed."""
+    provider = StubProvider([malformed, proposal_response()])
+    llm = proposer(provider)
+    limits = proposal_limits()
+    proposals = propose_for_campaign(llm, proposer_request(limits=limits))
+    assert len(proposals) == 1, "the re-ask's proposals are what the caller receives"
+    recording = llm.last_recording
+    assert recording is not None
+    assert len(recording.calls) == 2
+    first, second = recording.calls
+    assert first.attempt_index == 1
+    assert first.refusal_code == code
+    assert second.attempt_index == 2
+    assert second.refusal_code is None
+    assert first.prompt_hash == second.prompt_hash, "the re-ask sends the same prompt"
+    assert first.response_sha256 != second.response_sha256, "the model answered differently"
+    assert provider.calls[0] == provider.calls[1], "same prompt, same seed, same decoding"
+    assert recording.reattempts == 1
+    assert recording.refused_calls == 1
+    assert recording.prompt_hash != first.prompt_hash, (
+        "the campaign's hash covers both attempts (the multi-call recipe)"
+    )
+
+
+def test_all_attempts_malformed_refuses_with_the_cap_reached_and_every_attempt_recorded() -> None:
+    """The cap is reached and the refusal stands: nothing is fabricated, everything is recorded."""
+    provider = StubProvider([live_malformed_response()] * MAX_PROPOSER_ATTEMPTS)
+    llm = proposer(provider)
+    with pytest.raises(ProposerError) as excinfo:
+        propose_for_campaign(llm, proposer_request(limits=proposal_limits()))
+    assert excinfo.value.code is ProposerRefusal.RESPONSE_MALFORMED
+    assert provider.remaining == 0, "the cap is reached, not exceeded"
+    assert len(provider.calls) == MAX_PROPOSER_ATTEMPTS
+    recording = llm.last_recording
+    assert recording is not None
+    assert [call.attempt_index for call in recording.calls] == [1, 2, MAX_PROPOSER_ATTEMPTS]
+    assert [call.refusal_code for call in recording.calls] == ["RESPONSE_MALFORMED"] * len(
+        recording.calls
+    )
+    assert recording.reattempts == MAX_PROPOSER_ATTEMPTS - 1
+    assert recording.refused_calls == MAX_PROPOSER_ATTEMPTS
+    assert len({call.prompt_hash for call in recording.calls}) == 1, (
+        "every attempt carried the same prompt"
+    )
+
+
+@pytest.mark.parametrize(
+    ("malformed", "markers"),
+    [
+        (live_malformed_response(), ("is not an exact number", "top_bottom_quintile")),
+        (dict_form_malformed_response(), ("must be a list of [name, value] pairs",)),
+    ],
+    ids=["non_numeric_pair", "dict_form"],
+)
+def test_the_live_malformed_declared_parameters_shapes_refuse_with_response_malformed(
+    malformed: str, markers: tuple[str, ...]
+) -> None:
+    """The parser still refuses both live shapes with its existing typed code, never repairing."""
+    limits = proposal_limits()
+    request = proposer_request(limits=limits)
+    with pytest.raises(ProposerError) as excinfo:
+        parse_response(malformed, request=request, limits=limits)
+    assert excinfo.value.code is ProposerRefusal.RESPONSE_MALFORMED
+    assert "declared_parameters" in str(excinfo.value)
+    for marker in markers:
+        assert marker in str(excinfo.value)
+
+
+def test_a_ceiling_breach_is_not_reasked() -> None:
+    """A frozen-ceiling breach propagates on its first refusal (it is not a shape error)."""
+    limits = proposal_limits(max_hypotheses=1)
+    two_hypotheses = json.dumps(
+        {
+            "hypotheses": [
+                {"family": "trend", "card": complete_card(), "variants": [valid_variant_row()]},
+                {
+                    "family": "cross_sectional_momentum",
+                    "card": complete_card(),
+                    "variants": [valid_variant_row(name="cross_sectional_momentum_w2")],
+                },
+            ]
+        },
+        sort_keys=True,
+    )
+    provider = StubProvider([two_hypotheses, proposal_response()])
+    llm = proposer(provider)
+    with pytest.raises(ProposerError) as excinfo:
+        propose_for_campaign(llm, proposer_request(limits=limits))
+    assert excinfo.value.code is ProposerRefusal.PROPOSAL_LIMIT_EXCEEDED
+    assert len(provider.calls) == 1, "one call: a ceiling breach is refused immediately"
+    recording = llm.last_recording
+    assert recording is not None
+    assert len(recording.calls) == 1
+    assert recording.calls[0].refusal_code == "PROPOSAL_LIMIT_EXCEEDED"
+    assert recording.calls[0].attempt_index == 1
+    assert recording.reattempts == 0
+
+
+def test_a_provider_failure_is_not_reasked_and_records_nothing() -> None:
+    """A call that never returned was never answered: no re-ask, no record."""
+    failure = ProposerError("the provider timed out", ProposerRefusal.PROVIDER_TIMEOUT)
+    provider = StubProvider([failure, proposal_response()])
+    llm = proposer(provider)
+    with pytest.raises(ProposerError) as excinfo:
+        propose_for_campaign(llm, proposer_request(limits=proposal_limits()))
+    assert excinfo.value.code is ProposerRefusal.PROVIDER_TIMEOUT
+    assert len(provider.calls) == 1
+    assert provider.remaining == 1
+    assert llm.last_recording is None
+
+
+def test_a_well_formed_response_is_never_reasked() -> None:
+    """The healthy path costs one call: the policy only ever re-asks a refused response."""
+    provider = FakeProvider()
+    llm = proposer(provider)
+    propose_for_campaign(llm, proposer_request(limits=proposal_limits()))
+    assert len(provider.calls) == 1
+    recording = llm.last_recording
+    assert recording is not None
+    assert recording.reattempts == 0
+    assert recording.refused_calls == 0
+
+
+def test_the_recorded_cost_sums_every_attempt_not_just_the_last() -> None:
+    """Each attempt is billed and priced: the campaign's cost is the sum, never a lower bound."""
+    per_attempt = Decimal("0.000922")
+    provider = StubProvider(
+        [live_malformed_response(), proposal_response()],
+        usage=CompletionUsage(prompt_tokens=1024, completion_tokens=2048),
+        model_id=FAKE_MODEL_ID,
+    )
+    llm = proposer(provider)
+    propose_for_campaign(llm, proposer_request(limits=proposal_limits()))
+    recording = llm.last_recording
+    assert recording is not None
+    assert [call.cost_estimate for call in recording.calls] == [per_attempt, per_attempt]
+    assert recording.prompt_tokens == 2048
+    assert recording.completion_tokens == 4096
+    assert recording.cost_estimate == per_attempt * 2
+    assert recording.to_mapping()["model_cost_per_campaign"] == str(per_attempt * 2)
+    assert recording.to_mapping()["reattempts"] == 1
+
+
+# --------------------------------------------------------------------- the recorded evidence
+def test_the_recording_names_the_reask_policy_version() -> None:
+    """PD53: the recording names the policy that billed it - the bumped v2, never a silent edit."""
+    llm = proposer(StubProvider([proposal_response()]))
+    propose_for_campaign(llm, proposer_request(limits=proposal_limits()))
+    assert LLM_PROPOSER_POLICY_VERSION == "llm-p1-proposer-v2"
+    assert llm.policy_version == "llm-p1-proposer-v2"
+    recording = llm.last_recording
+    assert recording is not None
+    assert recording.policy_version == "llm-p1-proposer-v2"
+    assert recording.to_mapping()["policy_version"] == "llm-p1-proposer-v2"
+
+
+def test_the_campaign_record_carries_the_bumped_policy_version(tmp_path: Path) -> None:
+    """The version reaches the C6 record through the existing field (no record-shape change)."""
+    llm = LlmProposer(FakeProvider(), limits_from_spec(), seed=SEED, summary=discovery_summary())
+    outcome = run_fixture_campaign(tmp_path, llm, campaign_id="P1-LPR-CAMP")
+    record = outcome.record
+    assert record["proposer_policy_version"] == "llm-p1-proposer-v2"
+    assert record["proposer_policy_version"] == llm.policy_version
+    assert record["prompt_hash"] == llm.prompt_hash
+    assert record["prompt_hash_reason"] is None
+
+
+def test_the_dry_run_session_evidence_names_the_policy_and_the_attempts(
+    tmp_path: Path, capsys: object
+) -> None:
+    """The dry run's printed session evidence carries both re-ask fields."""
+    spec = frozen_spec_file(tmp_path)
+    code = main(
+        [
+            "--dry-run",
+            "--provider",
+            "fake",
+            "--spec",
+            str(spec),
+            "--out-dir",
+            str(tmp_path / "world"),
+            "--seed",
+            "20261012",
+        ]
+    )
+    captured = capsys.readouterr()  # type: ignore[attr-defined]
+    assert code == EXIT_OK
+    assert '"policy_version": "llm-p1-proposer-v2"' in captured.out
+    assert '"reattempts": 0' in captured.out
+
+
+# --------------------------------------------------------------------------- the cap's shape
+def test_the_cap_is_a_declared_constant_with_no_constructor_or_cli_knob() -> None:
+    """The policy is fixed in code: one attempt plus two re-asks, for every caller."""
+    assert MAX_PROPOSER_ATTEMPTS == 3
+    assert (
+        frozenset(
+            {
+                ProposerRefusal.RESPONSE_MALFORMED,
+                ProposerRefusal.CARD_FIELD_MISSING,
+                ProposerRefusal.CARD_FIELD_EMPTY,
+                ProposerRefusal.CARD_NULL_WITHOUT_REASON,
+                ProposerRefusal.CARD_REASON_WITHOUT_NULL,
+            }
+        )
+        == REASK_REFUSALS
+    )
+    parameters = set(inspect.signature(LlmProposer.__init__).parameters)
+    assert parameters == {
+        "self",
+        "provider",
+        "limits",
+        "seed",
+        "summary",
+        "policy_version",
+        "max_output_tokens",
+    }, "no attempt/retry knob on the constructor"
+    help_text = build_parser().format_help().lower()
+    for word in ("attempt", "retry", "re-ask", "reask"):
+        assert word not in help_text, f"the CLI exposes no {word!r} knob"
+
+
+def test_an_attempt_index_below_one_is_refused_and_the_field_is_required() -> None:
+    """The record shape's new invariant: an attempt index counts from 1 and is never defaulted."""
+    kwargs: dict[str, object] = {
+        "call_index": 1,
+        "attempt_index": 1,
+        "subject_id": "P1-TEST-0001",
+        "prompt_hash": "a" * 64,
+        "response_sha256": "b" * 64,
+        "provider": "stub",
+        "model_id": "stub-model-v1",
+        "model_version": "stub-model-v1",
+        "proposer_seed": SEED,
+        "proposer_seed_reason": None,
+        "prompt_tokens": 1,
+        "completion_tokens": 1,
+        "tokens_reason": None,
+        "cost_estimate": Decimal("0.000001"),
+        "cost_reason": None,
+    }
+    record = CallRecord(**kwargs)  # type: ignore[arg-type]
+    assert record.attempt_index == 1
+    assert record.to_mapping()["attempt_index"] == 1
+    missing = {key: value for key, value in kwargs.items() if key != "attempt_index"}
+    with pytest.raises(TypeError):
+        CallRecord(**missing)  # type: ignore[arg-type]
+    with pytest.raises(ProposerError) as excinfo:
+        CallRecord(**{**kwargs, "attempt_index": 0})  # type: ignore[arg-type]
+    assert excinfo.value.code is ProposerRefusal.RESPONSE_MALFORMED
+    assert "counts from 1" in str(excinfo.value)
+
+
+# ---------------------------------------------------------------------------- the prompt fix
+def test_the_prompt_states_the_declared_parameter_semantics_and_a_well_formed_example() -> None:
+    """The clarification is in the prompt, and its example variant passes the parser and compiler.
+
+    The example is extracted from the prompt text itself and fed through the real
+    ``variant_from_mapping`` and ``compile_source``: the shape the prompt teaches is the shape the
+    pipeline accepts (the live model's block-key/category confusion cannot be taught by it).
+    """
+    assert "[symbol, value]" in SYSTEM_PROMPT
+    assert "[[str, number]]" in SYSTEM_PROMPT
+    for block_key in ("strategy", "score", "mask", "portfolio", "gross_limit"):
+        assert block_key in SYSTEM_PROMPT
+    marker = "Example variant:\n"
+    start = SYSTEM_PROMPT.index(marker) + len(marker)
+    end = SYSTEM_PROMPT.index("\n", start)
+    example = json.loads(SYSTEM_PROMPT[start:end])
+    assert isinstance(example, dict)
+    variant = variant_from_mapping(example, family="trend", where="the prompt example")
+    assert variant.declared_parameters == (("cap", Fraction(1, 100)),), (
+        "the example's one declared parameter is the tunable symbol with its exact value"
+    )
+    assert variant.declared_windows_days == (2, 7)
+    compiled = compile_source(variant.source, limits=limits_for(frozen_fixture_spec()))
+    assert compiled.canonical_hash

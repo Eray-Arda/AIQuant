@@ -333,7 +333,11 @@ def _critic_row(critic: LlmCritic) -> Mapping[str, object]:
 
 
 def _recording_row(proposer: LlmProposer) -> Mapping[str, object]:
-    """The proposer's recorded provenance (the live ``prompt_hash`` the campaign record carries)."""
+    """The proposer's recorded provenance (the live ``prompt_hash`` the campaign record carries).
+
+    ``policy_version`` and ``reattempts`` are the session's re-ask evidence: which policy billed
+    the cycle and how many extra calls it needed (docs/phase1_llm_proposer.md section 8).
+    """
     recording = proposer.last_recording
     if recording is None:
         return {"prompt_hash": proposer.prompt_hash, "prompt_hash_reason": None}
@@ -351,6 +355,7 @@ def _recording_row(proposer: LlmProposer) -> Mapping[str, object]:
             None if recording.cost_estimate is None else str(recording.cost_estimate)
         ),
         "cost_reason": recording.cost_reason,
+        "reattempts": recording.reattempts,
     }
 
 
