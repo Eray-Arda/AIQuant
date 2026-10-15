@@ -12,6 +12,7 @@ evaluator, not only by the loader.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from tests.unit.campaigns.support import frozen_fixture_spec
@@ -461,6 +462,153 @@ def test_the_printed_bound_covers_a_reasked_critique(
     )
     assert any(f"critic: calls={CRITIC_ATTEMPTS}" in line for line in lines[1:])
     assert len(bounds) == 2  # the plan's priced proposer bound and the review's own
+
+
+def test_phase1_is_the_declared_block_and_the_record_says_so(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """E-P2-2 ruled: a Phase-1 campaign declares ``phase1``, with no seed-manifest identity.
+
+    The 0C blocks are proved against their frozen manifest (PD39); Phase 1 has no such manifest and
+    must not present itself as either block, so ``phase1`` is legal exactly when no manifest is
+    passed — and the record states that provenance explicitly instead of leaving the block implied.
+    """
+    from aiquant.campaigns.runner import SEED_MANIFEST_NULL_REASON
+
+    spec, spec_path = frozen_short_span
+    settings = _settings(spec_path, spec)
+    site = _fixture_site(spec, tmp_path / "site")
+    limits = ProposalLimits.from_spec(spec)
+    summary = fixture_scale_summary(site, spec, limits)  # type: ignore[arg-type]
+    result = run_p2_campaign(
+        settings=settings,
+        site=site,  # type: ignore[arg-type]
+        config=P2CampaignConfig(campaign_id="P2-TEST-PHASE1", seed=SEED, expected_block="phase1"),
+        provider=FakeProvider(),
+        summary=summary,
+    )
+    block = result.outcome.record["seed_block"]
+    assert block["block"] == "phase1"
+    assert block["seed"] == SEED
+    assert block["provenance"] == "declared"
+    assert block["manifest_id"] is None
+    assert block["manifest_frozen_at"] is None
+    assert block["manifest_null_reason"] == SEED_MANIFEST_NULL_REASON
+    assert "no_seed_manifest_was_passed" in block["manifest_null_reason"]
+
+
+def test_an_unknown_block_refuses(frozen_short_span: FrozenSpec, tmp_path: Path) -> None:
+    """A block outside the declared set refuses, naming all three admitted values."""
+    from aiquant.campaigns.errors import CampaignError, CampaignRefusal
+
+    spec, spec_path = frozen_short_span
+    settings = _settings(spec_path, spec)
+    site = _fixture_site(spec, tmp_path / "site")
+    limits = ProposalLimits.from_spec(spec)
+    summary = fixture_scale_summary(site, spec, limits)  # type: ignore[arg-type]
+    with pytest.raises(CampaignError) as refusal:
+        run_p2_campaign(
+            settings=settings,
+            site=site,  # type: ignore[arg-type]
+            config=P2CampaignConfig(
+                campaign_id="P2-TEST-BADBLOCK", seed=SEED, expected_block="pilot"
+            ),
+            provider=FakeProvider(),
+            summary=summary,
+        )
+    assert refusal.value.code is CampaignRefusal.SEED_MANIFEST_MISMATCH
+    for value in ("calibration", "certification", "phase1"):
+        assert value in str(refusal.value)
+
+
+@pytest.mark.parametrize("block", ["calibration", "certification"])
+def test_the_two_0c_blocks_without_a_manifest_behave_as_today(
+    frozen_short_span: FrozenSpec, tmp_path: Path, block: str
+) -> None:
+    """The 0C blocks stay legal without a manifest (the fixture-scale path, unchanged)."""
+    spec, spec_path = frozen_short_span
+    settings = _settings(spec_path, spec)
+    site = _fixture_site(spec, tmp_path / "site")
+    limits = ProposalLimits.from_spec(spec)
+    summary = fixture_scale_summary(site, spec, limits)  # type: ignore[arg-type]
+    result = run_p2_campaign(
+        settings=settings,
+        site=site,  # type: ignore[arg-type]
+        config=P2CampaignConfig(
+            campaign_id=f"P2-TEST-{block.upper()}", seed=SEED, expected_block=block
+        ),
+        provider=FakeProvider(),
+        summary=summary,
+    )
+    entry = result.outcome.record["seed_block"]
+    assert entry["block"] == block
+    assert entry["seed"] == SEED
+    assert entry["provenance"] == "declared"
+    assert entry["manifest_id"] is None
+    assert entry["manifest_null_reason"] is not None
+
+
+def test_phase1_is_not_a_claim_a_seed_manifest_can_verify(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """With the frozen manifest, ``phase1`` refuses: none of its seeds belongs to that block."""
+    from aiquant.campaigns.errors import CampaignError, CampaignRefusal
+
+    spec, spec_path = frozen_short_span
+    settings = _settings(spec_path, spec)
+    site = _fixture_site(spec, tmp_path / "site")
+    limits = ProposalLimits.from_spec(spec)
+    summary = fixture_scale_summary(site, spec, limits)  # type: ignore[arg-type]
+    manifest = _fixture_seed_manifest(spec)
+    seed = manifest.seeds("calibration", "zero_edge")[0]
+    with pytest.raises(CampaignError) as refusal:
+        run_p2_campaign(
+            settings=settings,
+            site=site,  # type: ignore[arg-type]
+            config=P2CampaignConfig(
+                campaign_id="P2-TEST-PHASE1-MANIFEST", seed=seed, expected_block="phase1"
+            ),
+            provider=FakeProvider(),
+            summary=summary,
+            seed_manifest=manifest,
+        )
+    assert refusal.value.code is CampaignRefusal.SEED_MANIFEST_MISMATCH
+    assert "not to phase1" in str(refusal.value)
+    # the positive control: the same seed IS legal under its own block, proved by the manifest,
+    # and that record carries the manifest's identity instead of a declared-label reason
+    accepted = run_p2_campaign(
+        settings=settings,
+        site=site,  # type: ignore[arg-type]
+        config=P2CampaignConfig(
+            campaign_id="P2-TEST-CALIB-MANIFEST", seed=seed, expected_block="calibration"
+        ),
+        provider=FakeProvider(),
+        summary=summary,
+        seed_manifest=manifest,
+    )
+    entry = accepted.outcome.record["seed_block"]
+    assert entry["block"] == "calibration"
+    assert entry["seed"] == seed
+    assert entry["provenance"] == "manifest_verified"
+    assert entry["manifest_id"] == manifest.manifest_id
+    assert entry["manifest_frozen_at"] == manifest.frozen_at
+    assert entry["manifest_null_reason"] is None
+
+
+def _fixture_seed_manifest(spec: SearchSpec) -> Any:
+    """The fixture-scale frozen seed manifest (C6's own draw, at the fixture's counts)."""
+    from aiquant.campaigns.seeds import ManifestShape, draw_manifest
+
+    return draw_manifest(
+        spec,
+        ManifestShape(
+            designs=("zero_edge",),
+            certification_campaigns_per_design=2,
+            calibration_campaigns_per_design=1,
+        ),
+        frozen_at="2026-10-12T00:00:00Z",
+        manifest_id="SEED-P2-FIXTURE-0001",
+    )
 
 
 def test_the_record_carries_the_declared_artefacts_identity(

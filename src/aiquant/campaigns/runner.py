@@ -43,7 +43,7 @@ from aiquant.campaigns.record import (
     PROMPT_HASH_REASON_NO_LLM,
     campaign_record,
 )
-from aiquant.campaigns.seeds import CALIBRATION, unused_seed_probe
+from aiquant.campaigns.seeds import CALIBRATION, CERTIFICATION, unused_seed_probe
 from aiquant.nulls.manifest import DesignRole, WorldIndexRow, WorldManifest, design_index
 from aiquant.search.dsl import DslLimits
 from aiquant.search.eval import FeatureCache, FrozenPortfolioSpec, frozen_portfolio_specification
@@ -52,6 +52,8 @@ from aiquant.search.spec import FROZEN_STATUS, SearchSpec, require_frozen
 from aiquant.search.stats.spec import C4Parameters
 
 __all__ = [
+    "DECLARED_SEED_BLOCKS",
+    "PHASE1",
     "CampaignOutcome",
     "CampaignSettings",
     "CriticBoardRow",
@@ -63,6 +65,24 @@ __all__ = [
     "review_proposals",
     "run_campaign",
 ]
+
+#: Phase 1's own declared seed block (the E-P2-2 ruling): a real campaign is neither the
+#: calibration nor the certification block (PD39's seed-manifest identity belongs to the 0C
+#: blocks), and the frozen 0C manifest carries no Phase-1 seeds — so this block is a
+#: **declaration** the record carries, never a manifest claim.
+PHASE1: Final = "phase1"
+
+#: The blocks a campaign may declare when it carries **no** seed manifest: the two 0C blocks
+#: (whose frozen manifest is the 0C one) and Phase 1's own. With a manifest, ``phase1`` is not
+#: legal: the manifest proves a seed's block and none of its seeds belongs to Phase 1 (PD39).
+DECLARED_SEED_BLOCKS: Final[tuple[str, ...]] = (CALIBRATION, CERTIFICATION, PHASE1)
+
+#: Why a record's seed block carries no manifest identity: no manifest was passed, so the block is
+#: the campaign's own declaration (the Phase-1 case; the 0C blocks' proof needs the 0C manifest).
+SEED_MANIFEST_NULL_REASON: Final = (
+    "no_seed_manifest_was_passed: the block is a declared label of this campaign, not a manifest "
+    "identity (the frozen 0C manifest proves only the calibration and certification blocks)"
+)
 
 #: The C0B-MEASURED leaves the partition lock fills (C0b; PD30; [G p.21]).
 _PARTITION_LOCK_PATHS: tuple[str, ...] = (
@@ -460,7 +480,11 @@ def run_campaign(
         settings: the frozen settings (spec, code commit, limits, portfolio).
         campaign_id: the campaign's identity (``[G p.26]`` "a campaign_id above the search").
         seed: the campaign's declared seed (from the frozen manifest's block).
-        expected_block: the block the seed must belong to (``calibration``/``certification``).
+        expected_block: the block the campaign declares its seed belongs to: ``calibration`` or
+            ``certification`` (proved against the frozen 0C manifest when one is passed) or
+            ``phase1`` — Phase 1's own declared block, legal exactly when no manifest is passed
+            (E-P2-2: the 0C manifest holds no Phase-1 seeds, so ``phase1`` is never a claim a
+            manifest could verify). The block is recorded in ``seed_block`` with its provenance.
         design: the design id the campaign certifies (PD38's principal designs).
         world: the loaded world (its region is the caller's declared context).
         manifest: the world's manifest ([G p.25]: generator parameters and seed per campaign).
@@ -503,10 +527,13 @@ def run_campaign(
     require_locked_partition(settings.spec)
     require_fitted_generator(settings.spec)
     if seed_manifest is not None:
+        # the manifest proves the block: a phase1 claim is not one of its blocks and refuses
         unused_seed_probe(seed_manifest, seed, expects=expected_block)
-    elif expected_block not in (CALIBRATION, "certification"):
+    elif expected_block not in DECLARED_SEED_BLOCKS:
         raise CampaignError(
-            f"the block {expected_block!r} is neither calibration nor certification (PD39)",
+            f"the block {expected_block!r} is neither calibration nor certification nor "
+            f"{PHASE1} (PD39: the two 0C blocks are proved against their frozen manifest; "
+            f"{PHASE1} is Phase 1's own declared block and carries no manifest - E-P2-2)",
             CampaignRefusal.SEED_MANIFEST_MISMATCH,
         )
     row: WorldIndexRow = require_campaign_design(design, manifest)
@@ -607,6 +634,17 @@ def run_campaign(
         ),
     }
     record["world_root"] = str(world_root)
+    # the seed's block and its provenance: a declared label, or the frozen manifest that proved it.
+    # A Phase-1 campaign declares `phase1` and carries no manifest identity, because none exists
+    # for that block (E-P2-2; PD39: the manifest is the 0C blocks' identity, not a Phase-1 claim).
+    record["seed_block"] = {
+        "block": expected_block,
+        "seed": seed,
+        "provenance": "manifest_verified" if seed_manifest is not None else "declared",
+        "manifest_id": None if seed_manifest is None else str(seed_manifest.manifest_id),
+        "manifest_frozen_at": None if seed_manifest is None else str(seed_manifest.frozen_at),
+        "manifest_null_reason": None if seed_manifest is not None else SEED_MANIFEST_NULL_REASON,
+    }
     record["baseline"] = {
         "note": baseline_note,
         "declared": None if declared_baseline is None else declared_baseline.record_block(),
