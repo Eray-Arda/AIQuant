@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from aiquant.campaigns.baseline import venue_series
 from aiquant.campaigns.critic import CRITIC_VERSION
@@ -58,6 +58,7 @@ __all__ = [
     "CriticReview",
     "declared_feedback",
     "require_campaign_design",
+    "require_fitted_generator",
     "require_locked_partition",
     "review_proposals",
     "run_campaign",
@@ -69,6 +70,12 @@ _PARTITION_LOCK_PATHS: tuple[str, ...] = (
     "partition.first_discovery_date",
     "partition.coverage_digest",
 )
+
+#: The generator leaf a campaign needs filled (PD45; C5's fit; D141's operator note).
+_GENERATOR_PATH: Final = "generator.fitted_vector"
+#: The one item the filled vector must carry: the zero conditional mean is enforced, exactly
+#: ([G p.24]/PD45 state it; the min-is-not-validation point is that an *unfilled* leaf refuses).
+_GENERATOR_REQUIRED_ITEM: Final = "zero_conditional_mean=enforced_exactly"
 
 
 def require_locked_partition(spec: SearchSpec) -> None:
@@ -88,6 +95,46 @@ def require_locked_partition(spec: SearchSpec) -> None:
             f"the partition lock is not filled: {missing} carry no value (C0B-MEASURED; PD30; "
             "[G p.21]); a campaign never runs against an unlocked partition",
             CampaignRefusal.PARTITION_NOT_LOCKED,
+        )
+
+
+def require_fitted_generator(spec: SearchSpec) -> None:
+    """Refuse a campaign while the zero-edge generator is unfitted (PD45; D141's operator note).
+
+    The campaign worlds are generated from the fitted generator parameters, so a spec whose
+    ``generator.fitted_vector`` is unresolved — the pre-C5 state — must not start one. The check
+    is deliberately minimal and typed (the *values* are the fit report's and the C5 tests' to
+    verify): the leaf must exist, be a non-empty list of ``key=value`` strings, and carry the
+    zero-conditional-mean declaration the fitted vector is defined to hold. It is called beside
+    :func:`require_locked_partition` at every campaign entry.
+
+    Raises:
+        CampaignError: the leaf is unresolved, empty, or not the declared block
+            (``GENERATOR_NOT_FITTED``).
+    """
+    try:
+        value = spec.value(_GENERATOR_PATH)
+    except KeyError:
+        raise CampaignError(
+            f"{_GENERATOR_PATH} carries no value (unresolved): the zero-edge generator is unfitted "
+            "and a campaign never runs on it (PD45; D141; the C5 fit fills the vector and the fit "
+            "report publishes every measured/fitted/tolerance cell)",
+            CampaignRefusal.GENERATOR_NOT_FITTED,
+        ) from None
+    items = value if isinstance(value, list) else [value]
+    if not items or any(not isinstance(item, str) or "=" not in item for item in items):
+        raise CampaignError(
+            f"{_GENERATOR_PATH} is not the fitted vector's declared block (a non-empty list of "
+            f"'key=value' strings), got {value!r}; a campaign never runs on a malformed generator "
+            "record (PD45)",
+            CampaignRefusal.GENERATOR_NOT_FITTED,
+        )
+    if _GENERATOR_REQUIRED_ITEM not in items:
+        raise CampaignError(
+            f"{_GENERATOR_PATH} does not carry {_GENERATOR_REQUIRED_ITEM!r}: the fitted vector "
+            "must state the enforced zero conditional mean ([G p.24]/PD45); an incomplete record "
+            "is not a fitted generator",
+            CampaignRefusal.GENERATOR_NOT_FITTED,
         )
 
 
@@ -439,6 +486,7 @@ def run_campaign(
     """
     settings.require_frozen()
     require_locked_partition(settings.spec)
+    require_fitted_generator(settings.spec)
     if seed_manifest is not None:
         unused_seed_probe(seed_manifest, seed, expects=expected_block)
     elif expected_block not in (CALIBRATION, "certification"):

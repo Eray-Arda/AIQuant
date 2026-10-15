@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec c0b nulls calibrate gate-c recon-packet ui console phase1-dry-run
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec c0b nulls c5-fit calibrate gate-c recon-packet ui console phase1-dry-run
 
 check: lint format-check typecheck oracles test
 
@@ -292,6 +292,25 @@ c0b:
 # (the project value is C0b's measured MERNE, PD46).
 nulls:
 	uv run python -m aiquant.nulls.cli $(NULLS_ARGS)
+
+# C5 REAL FIT (PD45; specs/c5_fit_design.md): the measured discovery-region panel and the fitted
+# generator vector. `--phase fit` (the default) is READ-ONLY: it reads the PB2 gate's own ledger
+# (data/reports/pb2/membership_log.jsonl.gz), the PB5 klines release manifest
+# (data/reports/pb5/inputs/klines_manifest.json) and the raw monthly archives under data/raw
+# (every archive re-hashed against its manifest digest before it is parsed), measures the nine PD45
+# moments on the locked discovery region (data/ is read-only; no campaign and no campaign result is
+# ever read), fits the declared zero-edge construction's parameters, prints the ten rows
+# (measured / fitted / tolerance / within) and WRITES NOTHING. `--phase write` writes
+# reports/gate_c/c5_fit/fit_report.json|.md (atomic, byte-identical on a re-run); `--phase freeze`
+# additionally flips specs/search_spec.yaml to FROZEN_v2 (the enumerated leaf fills + the D141
+# header refresh, staged/validated/committed) and prints the before/after canonical hashes. The
+# default input paths point at the repository of record; `--repo-root` names it and every recorded
+# path is repo-relative (never absolute). Run it twice: every printed digest must not change.
+#   C5_FIT_ARGS="--phase fit"
+#   C5_FIT_ARGS="--phase write"
+#   C5_FIT_ARGS="--phase freeze --repo-root /path/to/the/repository/of/record"
+c5-fit:
+	uv run python -m aiquant.nulls.real_fit_cli $(C5_FIT_ARGS)
 
 # C6: the campaign runner's phases. `--phase calibration|certification|power` runs one phase over
 # the C5 worlds and prints the per-design bound, the calibration margin (C6-A1), the power cells

@@ -466,8 +466,21 @@ def _docstrings(tree: ast.AST) -> set[ast.Constant]:
     return found
 
 
+#: The C5 REAL FIT's two modules: the ONE enumerated exception to the offline rule. The fit's
+#: whole job is to measure PD45's moments on the frozen PB2/PB5 releases under ``data/`` - a
+#: non-selecting, discovery-region-only use the plan exempts (docs/plan_phase0c.md section 1 rule
+#: 3). The exception is not a hole: the fit's next test pins that its data paths are *declared CLI
+#: arguments*, that they are the only ``data/`` literals, and that nothing is written there.
+FIT_MODULES: frozenset[str] = frozenset({"real_fit.py", "real_fit_cli.py"})
+
+
 def test_the_nulls_package_reads_no_data_directory_and_no_network() -> None:
-    """A static guard: the C5 package never reads ``data/`` and imports no network surface."""
+    """A static guard: the C5 worlds never read ``data/``; no module imports a network surface.
+
+    The C5 real fit (PD45) is the enumerated exception to the first half - its own guard is
+    :func:`test_the_fit_reads_data_only_through_declared_arguments` - and the network half binds
+    every module, the fit included.
+    """
     forbidden = {"requests", "urllib", "socket", "subprocess", "httpx"}
     package = REPO / "src" / "aiquant" / "nulls"
     for path in sorted(package.rglob("*.py")):
@@ -480,12 +493,64 @@ def test_the_nulls_package_reads_no_data_directory_and_no_network() -> None:
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imported.add(node.module.split(".")[0])
         assert not (imported & forbidden), path
+        if path.name in FIT_MODULES:
+            continue
         docstrings = _docstrings(tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 if node in docstrings:
                     continue
                 assert "data/" not in node.value, f"{path}: a literal names the data directory"
+
+
+def test_the_fit_reads_data_only_through_declared_arguments() -> None:
+    """The fit's data reads are declared CLI arguments; nothing under ``data/`` is ever written.
+
+    The three ``data/`` literals live in ``real_fit_cli._parser``'s argument defaults (resolved
+    against ``--repo-root`` at run time); ``real_fit.py`` - the measurement module - carries none
+    at all and takes every path as an argument. No write call names ``data/`` either.
+    """
+    fit_module = REPO / "src" / "aiquant" / "nulls" / "real_fit.py"
+    cli_module = REPO / "src" / "aiquant" / "nulls" / "real_fit_cli.py"
+    assert "data/" not in fit_module.read_text(encoding="utf-8")
+    tree = ast.parse(cli_module.read_text(encoding="utf-8"))
+    parser = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_parser"
+    )
+    defaults = {
+        node.value
+        for node in ast.walk(parser)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and "data/" in node.value
+    }
+    assert defaults == {
+        "data/reports/pb2/membership_log.jsonl.gz",
+        "data/reports/pb5/inputs/klines_manifest.json",
+        "data/raw",
+    }
+    # outside _parser, no literal (the module docstring aside: it documents, it does not read)
+    # names data/ at all: a path is an argument, never a constant
+    first = tree.body[0]
+    module_doc_node = first.value if isinstance(first, ast.Expr) else None
+    outside = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and "data/" in node.value
+        and not any(node is child for child in ast.walk(parser))
+        and node is not module_doc_node
+    ]
+    assert outside == []
+    # and no write call carries a data/ path
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            if name in {"write_text", "write_bytes", "open", "mkdir", "replace", "unlink"}:
+                for argument in [*node.args, *node.keywords]:
+                    value = getattr(argument, "value", None)
+                    assert not (isinstance(value, str) and "data/" in value), name
 
 
 def test_friction_world_is_excluded_from_the_campaign_error_accounting() -> None:

@@ -318,9 +318,21 @@ def write_report_and_freeze(directory: Path, **overrides: Any) -> tuple[Path, Pa
 
 
 # ------------------------------------------------------------------------------- spec texts
+#: The **FROZEN_v1** input of record: the C0b flip's own output text, captured from the committed
+#: tree immediately before C5 re-issued the spec as ``FROZEN_v2`` (the C0b precedent: the DRAFT
+#: snapshot above is the earlier input of record). The C0b replay tests compare against this file,
+#: never against the live spec, which C5's flip replaced.
+FROZEN_V1_SNAPSHOT = REPO / "tests" / "unit" / "search" / "c5_spec_frozen_v1.yaml"
+
+
 def real_spec_text() -> str:
-    """The committed ``specs/search_spec.yaml`` text — **FROZEN_v1** since C0b's flip."""
+    """The committed ``specs/search_spec.yaml`` text — **FROZEN_v2** since C5's re-issue."""
     return REAL_SPEC.read_text(encoding="utf-8")
+
+
+def frozen_v1_spec_text() -> str:
+    """The recorded **FROZEN_v1** text: exactly what the C0b flip produced and C5 consumed."""
+    return FROZEN_V1_SNAPSHOT.read_text(encoding="utf-8")
 
 
 def draft_spec_text() -> str:

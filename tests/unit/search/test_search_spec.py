@@ -20,6 +20,7 @@ from aiquant.search.spec import (
     DEFAULT_SPEC_PATH,
     DRAFT_STATUS,
     FROZEN_STATUS,
+    SUPERSEDED_STATUSES,
     SearchSpecError,
     SearchSpecNotFrozenError,
     canonical_json,
@@ -150,9 +151,22 @@ C0B_PINNED_PATHS: frozenset[str] = frozenset(
 )
 
 
+#: The leaves C5 filled when it re-issued the spec as ``FROZEN_v2`` ([G p.9]; PD45; D141): their
+#: sources cite the decisions that fill them, so the C0a "proposed default" label does not apply.
+C5_FILLED_PATHS: frozenset[str] = frozenset(
+    {
+        "metadata.spec_version",
+        "metadata.status",
+        "metadata.c0a_draft_scope",
+        "generator.fitted_vector",
+        "unresolved.c0b_measured_blocks",
+    }
+)
+
+
 def test_the_pd_defaults_carry_their_label_and_values() -> None:
     spec = load_search_spec(SPEC)
-    c0b_paths = C0B_MEASURED_PATHS | C0B_PINNED_PATHS
+    c0b_paths = C0B_MEASURED_PATHS | C0B_PINNED_PATHS | C5_FILLED_PATHS
     for path, node in iter_parameters(spec.tree):
         if re.search(r"\bPD\d+\b", node["source"]) and path not in c0b_paths:
             assert "frozen by the controller" in node["source"], path
@@ -162,6 +176,15 @@ def test_the_pd_defaults_carry_their_label_and_values() -> None:
         node = spec.tree[path.split(".")[0]][path.split(".")[1]]
         assert "[G p." in node["source"], path
         assert "reports/gate_c/c0b/partition_lock.json" in node["note"], path
+    # the leaves C5 filled cite PD45/D141 and name the fit report that carries the evidence
+    fit_digest = str(spec.value("generator.fitted_vector")[13]).split("=", 1)[1]
+    for path in C5_FILLED_PATHS:
+        node = spec.tree[path.split(".")[0]][path.split(".")[1]]
+        assert "PD45" in node["source"] or "D141" in node["source"], path
+        if path == "generator.fitted_vector":
+            assert "PD45" in node["source"], path
+            assert "reports/gate_c/c5_fit/fit_report.json" in node["note"], path
+            assert fit_digest in node["note"], path
     # the pinned seeds leaves cite the C6 decisions that fix them
     for path in C0B_PINNED_PATHS:
         node = spec.tree[path.split(".")[0]][path.split(".")[1]]
@@ -273,10 +296,24 @@ def test_the_c0b_measured_blocks_carry_the_measured_values() -> None:
     # the C0a draft-scope row now records the completed state, not a placeholder
     assert spec.value("metadata.c0a_draft_scope").startswith("c0b_complete")
     assert "C0B-MEASURED" not in str(spec.value("metadata.c0a_draft_scope"))
-    # the generator's fitted vector is C5's to fill, not C0b's, and is still unresolved
-    with pytest.raises(KeyError):
-        spec.value("generator.fitted_vector")
+    # C5's fit filled the generator's vector (PD45): the declared block, digests pinned
+    vector = spec.value("generator.fitted_vector")
+    assert isinstance(vector, list)
+    assert len(vector) == 14
+    items = dict(item.split("=", 1) for item in vector)
+    assert items["zero_conditional_mean"] == "enforced_exactly"
+    assert items["shape_period_days"] == "8"
+    assert items["factor_channel_sign"] in ("positive", "negative")
+    assert re.fullmatch(r"[0-9a-f]{64}", items["fit_report_sha256"])
     assert "C0B-MEASURED" not in str(spec.tree["generator"]["fitted_vector"]["note"])
+    # D141 ruling (1): the stale header comment is refreshed. The marker now appears ONLY in the
+    # refreshed text's own sentence about the state it superseded; the pre-refresh sentences ("the
+    # two measured blocks reserved for C0b carry `unresolved: true` and the marker C0B-MEASURED in
+    # their note") are gone
+    text = SPEC.read_text(encoding="utf-8")
+    assert "the two measured blocks reserved for C0b" not in text
+    assert "carry `unresolved: true` and the marker" not in text
+    assert text.count("C0B-MEASURED") == 1
 
 
 def test_the_p35_blocks_are_transcribed_verbatim_key_by_key() -> None:
@@ -321,13 +358,17 @@ def test_the_family_definition_is_the_preregistered_reading() -> None:
 
 
 def test_every_unresolved_item_is_one_of_the_named_placeholders() -> None:
-    """After C0b exactly one placeholder remains: the generator vector, which is C5's."""
+    """After C5 no placeholder remains: C0b filled its blocks and C5 the generator vector.
+
+    The placeholder *shape* is still refused by the loader (the MINIMAL fixture carries one), so
+    the boundary remains tested; the real spec no longer needs it.
+    """
     spec = load_search_spec(SPEC)
     unresolved = {path for path, node in iter_parameters(spec.tree) if "unresolved" in node}
-    assert unresolved == {"generator.fitted_vector"}
-    for path in unresolved:
-        with pytest.raises(KeyError):
-            spec.value(path)
+    assert unresolved == set()
+    placeholder = parse_search_spec(MINIMAL)
+    with pytest.raises(KeyError):
+        placeholder.value("unresolved.a")
 
 
 def test_a_missing_parameter_path_raises() -> None:
@@ -423,17 +464,18 @@ def test_minimal_document_is_valid() -> None:
 
 
 # ------------------------------------------------- the freeze discipline (DRAFT_v1 -> FROZEN_v1)
-def test_the_real_spec_is_frozen_and_accepted_for_campaign_use() -> None:
-    """C0b's flip: the real spec is `FROZEN_v1` and the campaign entry accepts it.
+def test_the_real_spec_is_frozen_and_accepted_for_campaign_use(tmp_path: Path) -> None:
+    """C5's re-issue: the real spec is `FROZEN_v2` and the campaign entry accepts it.
 
-    Before the flip this asserted the DRAFT state and the loader's refusal; the measured values,
-    the pinned certification manifest and the status are the flip's record (design C0b-12), and
-    `DRAFT_v1` remains only the *refusable* status a regression would have to produce.
+    C0b's flip reached `FROZEN_v1`; C5 filled `generator.fitted_vector` and refreshed the header,
+    so the spec was re-issued as `FROZEN_v2` ([G p.9]) and `FROZEN_v1` is a *superseded* status the
+    loader refuses. `DRAFT_v1` remains the other refusable status a regression would produce.
     """
     spec = load_search_spec(SPEC)
-    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v1"
+    assert spec.value("metadata.status") == FROZEN_STATUS == "FROZEN_v2"
+    assert SUPERSEDED_STATUSES == ("FROZEN_v1",)
     assert DRAFT_STATUS == "DRAFT_v1"  # the loader still knows the pre-flip status
-    assert spec.value("metadata.spec_version") == 1
+    assert spec.value("metadata.spec_version") == "2"
     assert spec.value("metadata.changes_need_new_version") is True
     assert "frozen_before_the_first_calibration_campaign" in spec.value("metadata.freeze_rule")
     assert require_frozen(spec).sha256 == spec.sha256
@@ -447,6 +489,10 @@ def test_the_real_spec_is_frozen_and_accepted_for_campaign_use() -> None:
     ):
         assert str(spec.value(path)).strip(), path
     assert re.fullmatch(r"[0-9a-f]{64}", str(spec.value("seeds.certification_manifest_sha256")))
+    # the superseded version is refused by the loader itself, never by convention
+    superseded = draft_spec(tmp_path, '"FROZEN_v1"')
+    with pytest.raises(SearchSpecNotFrozenError, match="superseded"):
+        load_frozen_search_spec(superseded)
 
 
 def draft_spec(tmp_path: Path, status: str | None) -> Path:
@@ -468,7 +514,7 @@ def draft_spec(tmp_path: Path, status: str | None) -> Path:
 
 def test_a_status_flip_changes_the_hash(tmp_path: Path) -> None:
     path = draft_spec(tmp_path, '"FROZEN_v0"')
-    with pytest.raises(SearchSpecNotFrozenError, match="FROZEN_v1"):
+    with pytest.raises(SearchSpecNotFrozenError, match="FROZEN_v2"):
         load_frozen_search_spec(path)
     # flipping only the status changes the hash: the status is part of the canonical tree
     assert load_search_spec(path).sha256 != load_search_spec(SPEC).sha256
@@ -476,12 +522,12 @@ def test_a_status_flip_changes_the_hash(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "status",
-    ['"FROZEN_v2"', '"frozen_v1"', '"DRAFT_v2"', "1", "true"],
+    ['"FROZEN_v1"', '"frozen_v2"', '"DRAFT_v2"', "2", "true"],
 )
-def test_a_status_that_is_not_frozen_v1_is_refused(tmp_path: Path, status: str) -> None:
+def test_a_status_that_is_not_the_frozen_one_is_refused(tmp_path: Path, status: str) -> None:
     path = draft_spec(tmp_path, status)
     assert load_search_spec(path).sha256  # an unfrozen copy still loads
-    with pytest.raises(SearchSpecNotFrozenError, match="FROZEN_v1"):
+    with pytest.raises(SearchSpecNotFrozenError, match="FROZEN_v2"):
         load_frozen_search_spec(path)
 
 
@@ -503,25 +549,25 @@ def test_cli_prints_the_hash_and_status_for_the_frozen_spec(
     out = capsys.readouterr().out
     spec = load_search_spec(SPEC)
     assert f"sha256: {spec.sha256}" in out
-    assert "status: FROZEN_v1" in out
-    assert "campaign use: refused unless metadata.status is FROZEN_v1" in out
+    assert "status: FROZEN_v2" in out
+    assert "campaign use: refused unless metadata.status is FROZEN_v2" in out
 
 
 def test_cli_require_frozen_refuses_a_draft_copy(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Since C0b the real spec is frozen; the refusal boundary is asserted on a DRAFT copy."""
+    """Since C5 the real spec is frozen; the refusal boundary is asserted on a DRAFT copy."""
     path = draft_spec(tmp_path, '"DRAFT_v1"')
     assert main(["--spec", str(path), "--require-frozen"]) == EXIT_REFUSED
     err = capsys.readouterr().err
     assert err.startswith("REFUSED: ")
-    assert "FROZEN_v1" in err
+    assert "FROZEN_v2" in err
 
 
 def test_cli_require_frozen_allows_the_real_spec(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--spec", str(SPEC), "--require-frozen"]) == EXIT_OK
     out = capsys.readouterr().out
-    assert "campaign use: ALLOWED (FROZEN_v1)" in out
+    assert "campaign use: ALLOWED (FROZEN_v2)" in out
 
 
 def test_cli_refuses_a_missing_file(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:

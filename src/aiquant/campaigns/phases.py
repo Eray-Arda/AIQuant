@@ -34,7 +34,12 @@ from aiquant.campaigns.parallel import map_declared, worker_cap
 from aiquant.campaigns.power import PowerGrid, power_grid_from_spec, power_rule_from_spec
 from aiquant.campaigns.power import power_cell as build_power_cell
 from aiquant.campaigns.proposer import ScriptedProposer
-from aiquant.campaigns.runner import CampaignOutcome, CampaignSettings, run_campaign
+from aiquant.campaigns.runner import (
+    CampaignOutcome,
+    CampaignSettings,
+    require_fitted_generator,
+    run_campaign,
+)
 from aiquant.campaigns.runtime import Extrapolation, SliceMeasurement, extrapolate
 from aiquant.campaigns.seeds import CALIBRATION, CERTIFICATION, SeedManifest
 from aiquant.holdout.seal import AccessContext, Region
@@ -503,6 +508,7 @@ def run_phase(config: PhaseConfig) -> PhaseResult:
     """
     settings = config.settings
     settings.require_frozen()
+    require_fitted_generator(settings.spec)
     if config.phase == POWER_PHASE:
         return _run_power_phase(config)
     if config.phase not in (CALIBRATION_PHASE, CERTIFICATION_PHASE):

@@ -44,28 +44,58 @@ class SpecFillError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class LeafFill:
-    """One leaf to write: its dotted path, the exact string value, the source and an optional note.
+    """One leaf to write: its dotted path, the exact value, the source and an optional note.
 
     ``insert_after`` names the dotted path of the **section or leaf** whose span end the new leaf
     is inserted at (required when the target path does not exist yet; refused when both apply).
     After a section the new leaf lands inside it (one level deeper, at the end of its span); after
     a leaf it lands at that leaf's own level (as the next sibling, which chains a block of new
     leaves in one deterministic pass).
+
+    Exactly one of ``value`` (a quoted string scalar) and ``value_items`` (an **inline list** of
+    quoted strings, rendered ``value: ["a", "b"]`` on one line) must be given. The list form is the
+    C5 extension: ``specs/search_spec.yaml``'s vector leaves are lists of strings, and the scanner's
+    line grammar admits an inline list (it admits no block-list items — a ``- "item"`` line is not
+    a key line and is refused, which is why the list form is inline by construction).
     """
 
     path: str
-    value: str
-    source: str
+    value: str | None = None
+    source: str = ""
     note: str | None = None
     insert_after: str | None = None
+    value_items: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
-        for name in ("path", "value", "source"):
-            text = getattr(self, name)
-            if not isinstance(text, str) or not text.strip():
-                raise SpecFillError(f"a fill needs a non-empty {name}, got {text!r}")
-            if "\n" in text:
-                raise SpecFillError(f"a fill's {name} must be single-line, got {text!r}")
+        if not isinstance(self.path, str) or not self.path.strip():
+            raise SpecFillError(f"a fill needs a non-empty path, got {self.path!r}")
+        if "\n" in self.path:
+            raise SpecFillError(f"a fill's path must be single-line, got {self.path!r}")
+        if (self.value is None) == (self.value_items is None):
+            raise SpecFillError(
+                "a fill carries exactly one of value (a string scalar) and value_items (an inline "
+                f"list of strings), got value={self.value!r} value_items={self.value_items!r}"
+            )
+        if self.value is not None:
+            if not isinstance(self.value, str) or not self.value.strip():
+                raise SpecFillError(f"a fill needs a non-empty value, got {self.value!r}")
+            if "\n" in self.value:
+                raise SpecFillError(f"a fill's value must be single-line, got {self.value!r}")
+        else:
+            items = self.value_items
+            if items is None:  # pragma: no cover - the xor check above refuses this
+                raise SpecFillError("a fill's value_items must not be None here")
+            if len(items) == 0:
+                raise SpecFillError("a fill's value_items must not be empty")
+            for item in items:
+                if not isinstance(item, str) or not item.strip():
+                    raise SpecFillError(f"a value_items entry must be a non-empty string: {item!r}")
+                if "\n" in item:
+                    raise SpecFillError(f"a value_items entry must be single-line: {item!r}")
+        if not isinstance(self.source, str) or not self.source.strip():
+            raise SpecFillError(f"a fill needs a non-empty source, got {self.source!r}")
+        if "\n" in self.source:
+            raise SpecFillError(f"a fill's source must be single-line, got {self.source!r}")
         if self.note is not None:
             if not isinstance(self.note, str) or not self.note.strip():
                 raise SpecFillError(
@@ -73,10 +103,6 @@ class LeafFill:
                 )
             if "\n" in self.note:
                 raise SpecFillError(f"a fill's note must be single-line, got {self.note!r}")
-        if not isinstance(self.value, str):
-            raise SpecFillError(
-                f"a fill's value must be a string (the quoted-scalar rule), got {type(self.value)}"
-            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,10 +122,24 @@ def _render_line(indent: int, key: str, raw: str) -> str:
     return f"{' ' * indent}{key}: {json.dumps(raw, ensure_ascii=True)}"
 
 
-def render_block(*, indent: int, key: str, value: str, source: str, note: str | None) -> list[str]:
-    """The rendered key line + body of one leaf (a quoted string value and source/note)."""
+def render_block(
+    *,
+    indent: int,
+    key: str,
+    value: str | None = None,
+    value_items: tuple[str, ...] | None = None,
+    source: str,
+    note: str | None,
+) -> list[str]:
+    """The rendered key line + body of one leaf (a quoted value/list and source/note)."""
     lines = [f"{' ' * indent}{key}:"]
-    lines.append(_render_line(indent + 2, "value", value))
+    if value_items is not None:
+        rendered = ", ".join(json.dumps(item, ensure_ascii=True) for item in value_items)
+        lines.append(f"{' ' * (indent + 2)}value: [{rendered}]")
+    elif value is not None:
+        lines.append(_render_line(indent + 2, "value", value))
+    else:  # pragma: no cover - LeafFill refuses this before the renderer runs
+        raise SpecFillError("a fill carries exactly one of value and value_items")
     lines.append(_render_line(indent + 2, "source", source))
     if note is not None:
         lines.append(_render_line(indent + 2, "note", note))
@@ -263,6 +303,7 @@ def apply_fills(text: str, fills: Sequence[LeafFill]) -> str:
                 indent=node.indent,
                 key=node.key,
                 value=fill.value,
+                value_items=fill.value_items,
                 source=fill.source,
                 note=fill.note,
             )[1:]
@@ -284,7 +325,12 @@ def apply_fills(text: str, fills: Sequence[LeafFill]) -> str:
         # stays at that leaf's own level (the next sibling)
         indent = anchor.indent if anchor.is_leaf else anchor.indent + 2
         block = render_block(
-            indent=indent, key=key, value=fill.value, source=fill.source, note=fill.note
+            indent=indent,
+            key=key,
+            value=fill.value,
+            value_items=fill.value_items,
+            source=fill.source,
+            note=fill.note,
         )
         position = anchor.span_end
         if position == len(lines) and lines and lines[-1] == "":

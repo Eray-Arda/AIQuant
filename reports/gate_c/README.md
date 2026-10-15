@@ -41,6 +41,13 @@ printed and recorded in `manifest.json` — a fixture-scale run is not the [G p.
    {`CONTROLLER-SIGNOFF-REQUIRED`, `SIGNED`} with `name` and `date` present but `null` unless signed.
    The lite validator supports no `if`/`then`, so the conditional is enforced by
    `aiquant.gate_c.validate_sign_offs` (and its test).
+
+   **Schema revision (C5, the FROZEN_v2 re-issue; written reason in `specs/c5_fit_design.md` §10).**
+   ``spec.status`` was `const "FROZEN_v1"`. C5 filled `generator.fitted_vector` and refreshed the
+   spec header, so `specs/search_spec.yaml` was re-issued as `FROZEN_v2` ([G p.9]; PD45; D141) and
+   the loader's `FROZEN_STATUS` moved with it; the record's own `spec.status` is written from that
+   constant, so the const follows it to `FROZEN_v2` (a record carrying a superseded status is
+   refused by the loader before it is ever built). No other schema key moves.
 8. The [G p.21] limitation statement (a sealed historical test controls project access but cannot
    establish that a model had no prior knowledge) and the [G p.36] enduring rule verbatim.
 9. The per-S-item evidence mapping (where each `docs/plan_phase0c.md` §6.0 row is satisfied).
