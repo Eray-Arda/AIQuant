@@ -1,0 +1,467 @@
+# P2 — the bounded discovery campaign on the REAL panel (design)
+
+Status: **P2 build, dated 2026-10-16** (revised the same day for **D148**, the C6-R8 ratification).
+Authority: `docs/plan_phase1.md` (FROZEN, D147) row P2 and §5.3-§5.4; **D148** (the outstanding 0C
+ratifications: C6-R8 binding on Phase 1 — the frozen PB5 benchmark artefact is the declared venue
+baseline); PD56 (revised at the freeze; D146 ruling (1)); PD52 (the neighborhood, identically
+constructed); PD53/PD54/PD55 (the proposer/critic roles and the feedback discipline); PD51 (region
+discipline); PD36/[G p.26] (the registry counts); [G p.28-29, 32, 35-36].
+
+[G] = `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf`; `[G p.N]` is the printed
+page number (= PDF page index + 1, as every other spec in this repo uses it). This document adds no
+threshold: every number it needs is read from the frozen `specs/search_spec.yaml` (FROZEN_v4,
+canonical `00dde96a…`), the Gate C record (`reports/gate_c/`, D146) or the locked partition. Where a
+number is *not* in a frozen artefact, it appears in §12 **Escalations** and nowhere else.
+
+Companion: `docs/phase1_llm_proposer.md` (P1's roles and the manual smoke procedure), `specs/c6_design.md`
+(the campaign machinery this package drives, unchanged), `specs/c5_fit_design.md` (the real-panel
+readers this package reuses).
+
+## 0. The one thing to know first
+
+**P2 adds a site, not a pipeline.** The frozen decision function (C6's `run_campaign` →
+`execute_campaign`), the C3 evaluator, the C4 statistics, the registry and the region seal are
+untouched. This package supplies what C6 deliberately left outside: a *real-data* `WorldTables` +
+`WorldManifest` + `AccessContext` (the "site"), the Phase-1 LLM proposer/critic wired to it, and the
+command that runs the ONE bounded campaign.
+
+**And one boundary is blocked by the frozen code (§12 E-P2-1).** `aiquant.campaigns.runner.run_campaign`
+binds a campaign to the eight worlds declared in `aiquant.nulls.manifest._INDEX`
+(`require_campaign_design`): a real-panel world has no declared index row, so a real P2 campaign
+**refuses** (`DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET`) until the row is declared by its owner. The
+package is complete to that boundary, fails closed at it with a typed refusal that names the fix, and
+is verified end to end (propose → evaluate → screen) at fixture scale, where a declared world exists.
+Reaching that boundary is P2's blocking escalation; nothing here weakens a frozen check to pass it.
+
+## 1. Scope
+
+In scope:
+
+* `src/aiquant/phase1/site.py` — the real site: the five M2 tables from the frozen 0B releases, the
+  discovery-region context, the per-instrument accounting, the manifest builder;
+* `src/aiquant/phase1/benchmark.py` — the **D148** declared venue baseline: the frozen PB5
+  `venue_benchmark` artefact read, verified and aligned against the campaign's decision grid (§5.1);
+* `src/aiquant/phase1/campaign.py` — the campaign entry: settings from the frozen spec, the [G p.28]
+  request, the LLM proposer/critic, the C1 registry budget, the campaign receipt, the accounting
+  check (runner counts == registry counts, PD36);
+* `src/aiquant/phase1/cli.py` + `make p2` — the operator entry: plan, fixture-scale dry run, and the
+  one real campaign, behind the live-call gate and a printed cost bound.
+* `tests/unit/phase1/**` — the acceptance tests of §11.
+
+Out of scope (owned elsewhere, do not duplicate): the C5 worlds and the null campaigns (C5/C6), the
+matched-budget null check (D146: it runs **after** P2, on its own record), the shortlist freeze (P3),
+the holdout (P4), the LLM provider layer and the prompt contract (P1, `aiquant.search.proposer`), the
+Makefile's other targets. **No real campaign is run by this package** ([G p.32]: the moment real
+discovery performance is first viewed is the controller's; a test never reads `data/`).
+
+## 2. The [G] pages this work package discharges (read before coding)
+
+| [G] page | What it fixes here |
+|---|---|
+| p.28 | The bounded agent cycle: 20 hypothesis proposals, ≤ 5 declared variants each, a hard total ceiling of unique evaluations, the hypothesis card, **stopping rules** ("stop at its fixed budget or on an infrastructure/data defect"), the shortlist cap (P3's, not P2's). |
+| p.29 | Neighborhoods chosen **before** evaluating; the screen (median retains ≥ half the selected variants' positive net mean). PD52 supplies the construction; the certification's is reused identically (PD57). |
+| p.21, 26 | The partition, the region-named access paths, the one-time receipt, the three roles: the proposer sees discovery-only summaries, never validation/holdout metrics. |
+| p.25 | "Match candidate budgets, adaptive feedback and number of hypothesis families"; "Record model randomness, data-generator parameters and prompts as part of each campaign"; "Publish runtime and cost alongside error/power estimates". |
+| p.26 | The registry is the research memory: attempt/trial ids above the hypothesis and a campaign above the search; the six record groups; append-only transitions; counts reported separately; the reproducibility receipt. |
+| p.31-32 | Compute planning ("about 5.26 million instrument-bars at 100 instruments and six years of hourly data"), "measure on a slice", and the rule that Phase 1's budget may only grow once throughput, storage and matched-budget null controls are demonstrated (the D146 obligation, not P2's). |
+| p.36 | The enduring rule: every reported return connects to a known data version, a permitted decision, an actual simulated holding and a recorded selection history. |
+
+## 3. Module layout (exact names fixed here)
+
+```
+src/aiquant/phase1/__init__.py      the package's public surface (site, benchmark, campaign)
+src/aiquant/phase1/site.py          the real panel -> M2 tables, the context, the manifest builder
+src/aiquant/phase1/benchmark.py     the D148 declared venue baseline (the frozen PB5 artefact)
+src/aiquant/phase1/campaign.py      the P2 campaign entry (runner + LLM roles + registry accounting)
+src/aiquant/phase1/cli.py           `python -m aiquant.phase1.cli` / `make p2`
+tests/unit/phase1/                  one test module per acceptance row of §11, plus `p2_support.py`
+                                    (a uniquely named helper: a bare ``support`` would collide with
+                                    the campaigns suite's own helper in the shared ``sys.path``)
+```
+
+No module of `src/aiquant/campaigns/**`, `src/aiquant/nulls/**` (imports only), `src/aiquant/search/eval/**`
+or the fixtures under `tests/fixtures/hand/**` is edited by this package.
+
+## 4. Data contracts
+
+### 4.1 The five M2 tables and their real sources
+
+The C3 evaluator reads exactly five release tables (`aiquant.search.eval.world.RELEASE_FILES`), whose
+headers are fixed by `aiquant.nulls.tables.M2_HEADERS` (the c3 fixture's SCHEMA §4 contract). The real
+site emits the **same** files with the **same** headers, rendered by the **same** rules
+(`render_12_significant` for prices, `render_fraction` for exact rationals, `render_bool`,
+`render_instant_text`). The build reads:
+
+| M2 table | real source (frozen) | row construction |
+|---|---|---|
+| `bars_daily.csv` | PB5 inputs manifest (`data/reports/pb5/inputs/klines_manifest.json`, the C5 fit's own reading) → the raw `um_klines` monthly archives under `data/raw/binance/<snapshot_id>/` | one row per (panel instrument, UTC day) over the locked span; derived by `aiquant.crypto.universe_audit.daily_bars_for_rows` (the project's own PD2/PD23 derivation), values converted exactly once from the vendor's decimal literals (`exact_from_float`, D53) |
+| `bars_hourly.csv` | the same archives' **1-hour rows** | two rows per (panel instrument, decision day): the `signal_price_bar` opening at 23:00 of the preceding day and the `fill_bar` opening at 01:00 of the decision day (PD20/D83's fill instant, `world.fill_instant_text`); the archived OHLCV is published verbatim |
+| `funding.csv` | PB1 funding manifest (`data/reports/pb1/funding/archive_manifest.json`) → `um_funding_rate` monthly archives | one row per realized settlement: `calc_time` = the archived `calc_time` floored to the hour (the 0B convention); `funding_interval_hours` and `rate` as published; `settlement_mark` = the **D98** read (the open of the hourly `markPriceKlines` bar opening at the settlement instant); `settlement_mark_alternative_d86` = the D86 sentence (the close of the bar ending at that instant, falling back to the D98 bar's own open when the hour is absent — `panels.settlement_mark_read`'s own declared fallback) |
+| `hourly_mark_bars.csv` | PB1 mark manifest (`data/reports/pb1/mark/archive_manifest.json`) → `um_mark_price_klines` monthly archives | one row per (instrument, settlement instant present in `funding.csv`), from the same published bar `funding.csv` read its settlement mark from — so `world.assert_settlement_mark` (the D98 cross-check) agrees by construction |
+| `universe_member.csv` | the PB2 gate's published ledger (`data/reports/pb2/membership_log.jsonl.gz`), restricted to the locked discovery region | one row per **ranked** ledger row, mapped cell-for-cell (§4.2) |
+
+Every archive read is re-hashed against its manifest `sha256` before it is parsed (the C5 fit's rule;
+a mismatch is a typed refusal). `rows_scanned`/`rows_in_region`/per-reason counts of the ledger and
+every per-table row count are recorded in the site's accounting (§7) and printed by the CLI.
+
+### 4.2 The ledger mapping (PB2 row → `universe_member` cell)
+
+| M2 cell | PB2 log field | rule |
+|---|---|---|
+| `universe_id` | `universe_id` | verbatim (`binance_usdm_starter_v1`) |
+| `decision_time` | `decision_time_utc` | rendered to the venue's millisecond UTC form (`2020-03-31T00:00:00.000Z`) |
+| `instrument_id` | `instrument_id` | verbatim |
+| `eligible` | `eligible` | `true`/`false` |
+| `lagged_rank` | `lagged_liquidity_rank` | the integer, incl. ranks beyond the top-50 cut (the gate publishes them) |
+| `lagged_median_daily_quote_volume` | `median_daily_quote_volume_usd` | the exact rational of the published decimal string |
+| `exclusion_reasons` | `failing_reasons` | `;`-joined, in the gate's own order (empty for an eligible row) |
+| `supporting_information_cutoff` | `information_cutoff_day` | `<day>T23:59:59.999Z` (the D86 close of the decision's information day) |
+
+**Rows without a computable median are dropped from the table, with their reasons recorded.** The M2
+row contract requires a rank and a median for every row (`world._int`/`_fraction`: an empty cell is a
+load-time refusal), and the ledger's unranked rows carry `null` for both with a
+`not_computable_reason`. Filling them would be a zero that reads as a value, so they stay out of the
+table; the site's accounting publishes how many were dropped and by which primary reason (in the
+discovery region: 1,311,747 of 1,440,921 rows — the `below_min_observed_days`/`non_crypto_contract_type`
+population, i.e. instruments the gate screened but never ranked). The C3 consumer reads an absent
+membership row as "not eligible at this decision", which is exactly what the dropped rows mean.
+The published rows are validated against the frozen PB2 rule with the project's own reader
+(`aiquant.nulls.tables.validate_pb2_ledger`, threshold read from `specs/crypto_spec.yaml`
+`eligibility.median_daily_quote_volume_min` via `load_frozen_crypto_spec`).
+
+### 4.3 The panel, the span and the decision grid
+
+* **Span**: `partition.first_discovery_date` … `partition.discovery_end` (2020-01-01 … 2023-12-31,
+  the locked region). The world's day index is the **calendar offset** from the span's first day, so
+  `_previous_day_iso` always resolves inside the span; a span day with no daily row for any
+  instrument is a typed build refusal (it would break the carried-book valuation silently).
+* **Panel instruments**: the union of the ledger's **ranked** instruments over the region (209 in the
+  locked region; the 166 that are ever eligible are a subset — the C5 fit's own panel).
+* **Decision grid**: `aiquant.nulls.real_fit.read_membership_log`'s `days` (the C5 fit's reading of
+  the same log: 1,371 decisions, 2020-03-31 … 2023-12-31); the site **asserts** that this reading and
+  the row-level ledger it builds agree on the eligible set of every decision, so the campaign's grid
+  is the fit's panel grid by construction, not by resemblance.
+* **`return_days` = `decisions`** (the certified convention: the position entered at 01:00 of day `d`
+  is valued at `d`'s close; `CampaignSite` uses the same).
+
+### 4.4 Availability and reason codes (missing is never zero)
+
+* A daily bar is `usable` iff it has 24/24 hourly slots and a positive close (PD2/PD23); a complete
+  day with a zero quote volume is usable **with** the stale `no_trade` reason (its return is a genuine
+  zero, the 0A D64 reading);
+* a day with 1..23 slots is unusable with reason `outage` (a gap in the derived bar; `specs/pb2_design.md`
+  §2.6 "a day with 1..23 hours is unusable and is a gap (PD3)"; the C3 world names the same code for
+  the 23-of-24 gap);
+* a non-positive close is unusable with reason `schema_error` (the contract forbids the value; the
+  count is published and must be zero on the real panel);
+* a day inside the panel with no row at all keeps the world's own code (`outage`), a day before an
+  instrument's first bar is `pre_listing` — both produced by `WorldTables`, neither fabricated here;
+* an instrument the venue stopped listing keeps its real bars and is absent afterwards: the M2 daily
+  contract carries no termination cell, so the gap reads as `outage` (recorded, §12 E-P2-4).
+
+*Reading recorded*: `aiquant.nulls.real_fit.read_panel_bars` labels an incomplete day `no_trade` (its
+reason string only feeds the fit's missingness accounting, where unusable days are excluded from
+returns either way). The site uses the C3 consumer's own vocabulary (§4.4) because the value it
+produces becomes a `DailyBar.reason` a strategy can read.
+
+### 4.5 The world manifest and the region context
+
+`WorldManifest` carries `world_id`, the index row's role fields, the generator parameters, the moment
+vector and the world's tables hash. For a real panel the manifest is built **from the declared index
+row** (`aiquant.nulls.manifest.make_manifest`), with:
+
+* `tables_hash` = `TableSet.world_hash()` of the real tables (the same digest the C5 worlds print);
+* `generator_parameters` = the **real** provenance: the two lock dates, the coverage digest, the spec's
+  canonical hash, the PB2/PB5/PB1 source digests, the row counts and the decision/instrument counts
+  (`key=value` strings, the same shape the fitted vector uses) — so "generator parameters … as part of
+  each campaign" ([G p.25]) is answered with the real world's own parameters, not a synthetic draw;
+* `moment_vector` = the C5 fit's published measured vector digest (`fit_report_sha256` from the frozen
+  spec's `generator.fitted_vector`), i.e. the panel the fit measured, cited rather than recomputed.
+
+The context is `AccessContext.for_evaluator(RegionCalendar.from_search_spec(spec))` — declared region
+`discovery` — and every table row is loaded through `load_world_tables`, whose per-row
+`require_in_region` call fails closed on any row outside the region. The holdout seal and its receipt
+store are not referenced anywhere in this package.
+
+## 5. The campaign entry
+
+`run_p2_campaign(*, settings, site, config, provider, summary, registry=None, arrays_root=None,
+seed_manifest=None, cost_log=None, declared_baseline=None)` builds the P1 `LlmProposer` and
+`LlmCritic` from one provider and calls the **frozen** `run_campaign` with the site's world,
+manifest, decisions, return days and root, the C1 budget authority and the propose-stage critic
+filter:
+
+* **provider discipline** — the proposer/critic are built from a `Provider` (the in-process
+  `FakeProvider` by default); a live vendor needs `--allow-live-call` *and* its key in the environment
+  (P1's own refusal, reused verbatim: `DRY_RUN_LIVE_PROVIDER_REFUSED` / `PROVIDER_KEY_MISSING`);
+* **the [G p.28] request** is the runner's own (`campaign_id`, `world_id`, `seed`,
+  `max_hypotheses`, `max_variants_per_hypothesis`, the recorded feedback payload) — this package
+  declares no ceiling of its own;
+* **the summary** the proposer sees is discovery-only by type: `build_proposer_context` over the
+  site's own accounting (panel shape, decision/instrument counts, missingness by reason code, the
+  frozen portfolio and cost block, the budget leaves, the stopping rules). No scorecard number exists
+  before the campaign, so the block says so rather than inventing one (the P1 dry run's own rule);
+* **the budget** is C1's `RegistryBudget` when a registry is open (its reservation rule enforces the
+  ceiling and the refusals are recorded in the same transaction) and `InMemoryBudget` otherwise;
+* **the registry accounting** (PD36/[G p.26]) is checked, not asserted: after the campaign,
+  `aiquant.registry.trials.counts(registry, campaign_id)` must equal the runner's own
+  `execution.counts` for the unique-evaluation count (and its `attempts`/`authorized` counts must be
+  ≥ it), and the CLI prints both;
+* **the receipt** ([G p.26], `registry.trials.CampaignReceipt`): the digest-pinned source files
+  (the PB2 log and the three manifests — each digest identifies every archive id and byte hash
+  below it), the five tables' own digests, the spec's canonical hash, the code commit, the uv
+  lock's digest, the declared M2 schema mapping and the machine-readable decision table (span,
+  decision count, instrument count, the tables' world hash);
+* **the D148 baseline** is passed in explicitly (§5.1): `declared_baseline=None` is the
+  fixture-scale path (C6-R8's in-world series), and a non-null value is the real campaign's
+  frozen artefact — which the entry refuses today with `RUNNER_DECLARED_BASELINE_UNSUPPORTED`
+  rather than running the in-world substitute.
+
+### 5.1 The declared venue baseline (D148)
+
+C6-R8 (``specs/c6_design.md``) recorded that "the real (Phase 1) campaigns must take the frozen
+benchmark artefact instead"; **D148 ratified it and made it binding on Phase 1**. The artefact is the
+PB5-frozen `venue_benchmark` series of `reports/pb5/baselines.json` (2,375 daily items; the report's
+`header.code_commit 76fcb878…`; the freeze manifest `reports/pb5/baseline_freeze.json` pins the
+baseline module), and `src/aiquant/phase1/benchmark.py` is the P2 reader:
+
+* **identity** — `aiquant.search.merne`'s own readers verify the report marker, the freeze manifest
+  (`frozen_before_search`, a full 40-hex commit, the `venue_benchmark` module pin) and the report's
+  commit against the freeze's; the two arms (`daily_net_account_returns`, `no_cost_daily_net_returns`)
+  must be the same series (they are, for a baseline with no fees, no funding and no impact: verified
+  on the committed artefact and asserted by a test), so the C6-R8 "no cost" reading is provable
+  rather than assumed;
+* **shape and calendar** — the items are read with C0b-18's conventions (`merne._exact_series`: a
+  plain exact string or the encoded `{fraction | fraction_sha256(+fraction_chars), decimal,
+  decimal_is_exact}` mapping, per-item precision recorded, no item skipped), and the per-day calendar
+  is the artefact's own (`eligible_count` keys, C0b-7) — never an assumed grid;
+* **alignment** — `alignment_of` reports, day by day, which decision days the artefact covers, which
+  it does not, and which published days the campaign does not use; `declared_venue_baseline` returns
+  the `baseline.DeclaredBaseline` (the artefact's items for the grid, in the grid's order) or refuses
+  with `BENCHMARK_GRID_MISMATCH`, naming the delta and the unblocking options. **Nothing is trimmed
+  and nothing is re-derived**;
+* **the two deltas** — (1) the artefact's own grid starts **2020-04-01** (the venue benchmark's first
+  day has no item: its construction holds the eligible set from the *previous* decision; the other
+  three baselines start 2020-03-31), so inside the locked region it covers 1,370 days against the
+  campaign's 1,371 decision days; (2) the frozen runner has **no declared-baseline parameter**
+  (`run_campaign` calls `venue_series(..., declared=None)`), so the campaign entry refuses rather
+  than silently using the in-world series (`RUNNER_DECLARED_BASELINE_UNSUPPORTED`). Both are §12 E-P2-3.
+
+`run_p2_campaign(*, settings, site, seed, expected_block, proposer, critic, budget, registry=None,
+seed_manifest=None, code_commit=…)` calls the **frozen** `run_campaign` with the site's world, manifest,
+decisions, return days and root, the P1 `LlmProposer` and `LlmCritic`, and the C1 budget authority:
+
+* **provider discipline** — the proposer/critic are built from a `Provider` (the in-process
+  `FakeProvider` by default); a live vendor needs `--allow-live-call` *and* its key in the environment
+  (P1's own refusal, reused verbatim: `DRY_RUN_LIVE_PROVIDER_REFUSED` / `PROVIDER_KEY_MISSING`);
+* **the [G p.28] request** is the runner's own (`campaign_id`, `world_id`, `seed`,
+  `max_hypotheses`, `max_variants_per_hypothesis`, the recorded feedback payload) — this package
+  declares no ceiling of its own;
+* **the summary** the proposer sees is discovery-only by type: `build_proposer_context` over the
+  site's own accounting (panel shape, decision/instrument counts, missingness by reason code, the
+  frozen portfolio and cost block, the budget leaves, the stopping rules). No scorecard number exists
+  before the campaign, so the block says so rather than inventing one (the P1 dry run's own rule);
+* **the budget** is C1's `RegistryBudget` when a registry is open (its reservation rule enforces the
+  ceiling and the refusals are recorded in the same transaction) and `InMemoryBudget` otherwise;
+* **the registry accounting** (PD36/[G p.26]) is checked, not asserted: after the campaign,
+  `aiquant.registry.trials.counts(registry, campaign_id)` must equal the runner's own
+  `execution.counts` for the unique-evaluation count (and its `attempts`/`authorized` counts must be
+  ≥ it), and the CLI prints both;
+* **the receipt** ([G p.26], `registry.trials.CampaignReceipt`): the snapshot ids of every archive
+  read, the close digests of the PB2 log and the manifests, the spec's canonical hash, the code
+  commit, the uv lock's digest and the machine-readable decision table (span, decision count,
+  instrument count, the tables' world hash).
+
+### 5.2 Stopping rules (read from the spec, never restated)
+
+The campaign stops per `proposer.stopping_rules` (three declared strings, printed by `plan`): at the
+fixed budget (`search.unique_evaluations_max`), or on an infrastructure/data defect; a family stops
+when all its declared variants fail the cost/feasibility screen; reopening a family is a new campaign
+carrying its selection history (PD52/§5 rule, none of which this package re-implements — the frozen
+pipeline owns the screens).
+
+## 6. The command (`make p2`) and the cost bound
+
+```
+uv run python -m aiquant.phase1.cli --mode plan     # the data map, counts, spec leaves, no read of data/
+uv run python -m aiquant.phase1.cli --mode dry-run  # fixture-scale synthetic real-shaped panel, fake provider
+uv run python -m aiquant.phase1.cli --mode campaign # the ONE real campaign (refuses today: §12 E-P2-1)
+```
+
+* `--site real|synthetic` (default `real`), `--spec`, `--campaign-id` (default `P2-DISCOVERY-0001`),
+  `--seed` (**required** for `campaign`: the seed is a declaration, never invented), `--provider`,
+  `--allow-live-call`, `--registry`, `--out-dir`, the declared source paths and the D148 artefact
+  paths (`--benchmark-report` / `--benchmark-freeze`, defaulting to the committed `reports/pb5`
+  pair); `--mode plan` prints the artefact's identity, its per-item precision and its coverage of
+  the locked region **before** anything is read, and `--mode campaign` aligns it against the
+  campaign's own decision grid before the run;
+* **before any call** the CLI prints the cost plan: the call count (one proposer call plus at most
+  `search.hypotheses_max` critic calls), the exact prompt byte counts and an **upper bound** in USD
+  from the declared `PRICE_TABLE`, computed with the byte-bound (every token is at least one byte, so
+  `prompt_tokens ≤ prompt_bytes`) and the declared `max_output_tokens`; the critic calls' bound is
+  printed after the proposer response, once the proposals (hence their prompts) exist — never a
+  predicted token count presented as a measurement;
+* exit codes follow the campaign CLI: 0 ok, 1 failed, 2 input missing, 3 refused.
+
+## 7. Provenance and the accounting block
+
+`PanelAccounting` (printed by `plan`/`campaign`, summarised into the manifest's
+`generator_parameters` and written as `accounting.json` next to the tables under the gitignored
+`data/reports/phase1/<campaign_id>/world/`):
+
+```
+spec{path,status,sha256} lock{first_discovery_date,discovery_end,coverage_digest}
+sources{membership_log{path,sha256}, klines_manifest{path,sha256}, funding_manifest{path,sha256},
+        mark_manifest{path,sha256}, raw_root, provider}
+panel{decisions, decision_first, decision_last, instruments_ranked, instruments_eligible,
+      instruments_bars, span_first, span_last}
+ledger{rows_scanned, rows_in_region, rows_published, rows_dropped, dropped_by_reason{...}}
+tables{rows{bars_daily, bars_hourly, funding, hourly_mark_bars, universe_member},
+       sha256{...}, world_hash}
+bars{usable_days, stale_no_trade_days, incomplete_outage_days, nonpositive_close_days,
+     files_read, hourly_rows_read}
+settlements{settlements, mark_bars, holes_without_mark, hole_rows, instruments_without_archive,
+            funding_files_read, mark_files_read}
+```
+
+Every count is a count of rows actually read or written; every "missing" carries its reason. `bars.*`
+counts are per-day (one daily bar each); `settlements.*` are per published settlement. Note the two
+row-level facts the accounting cannot express as table cells and therefore publishes here: the
+dropped ledger rows by primary reason, and the settlement holes (the class-13 decision).
+
+## 8. Refusal boundaries (all typed, all fail closed)
+
+| Code | Condition |
+|---|---|
+| `SPEC_NOT_FROZEN` / `PARTITION_NOT_LOCKED` | the spec is not FROZEN_v4 / a lock leaf is unresolved (the runner's own gates) |
+| `SOURCE_MISSING` | a declared source file is absent (log, manifest, archive) |
+| `ARCHIVE_DIGEST_MISMATCH` | an archive's bytes disagree with its manifest `sha256` |
+| `LEDGER_SCHEMA_UNSUPPORTED` | a ledger row is not the PB2 `universe_member` shape |
+| `LEDGER_RULE_VIOLATED` | `validate_pb2_ledger` refuses the built ledger (threshold from the crypto spec) |
+| `PANEL_EMPTY` / `NO_DECISIONS` | the region carries no ranked row / no decision |
+| `SPAN_DAY_WITHOUT_BARS` | a day of the locked span has no daily row at all |
+| `SETTLEMENT_WITHOUT_MARK` (recorded, not raised) | a realized settlement whose mark hour the venue's tape does not carry is **skipped and recorded** (the class-13 decision; the hole count is published, never valued at a guess) |
+| `LEDGER_DECISION_MISMATCH` | the fit's ledger reading and the row-level ledger disagree on a decision |
+| `WORLD_NOT_DECLARED` | the world id has no declared index row (the runner's `DESIGN_NOT_IN_THE_CAMPAIGN_ERROR_SET`, raised before any data is read — §12 E-P2-1) |
+| `BENCHMARK_UNREADABLE` / `BENCHMARK_SERIES_MISSING` / `BENCHMARK_IDENTITY_MISMATCH` | the D148 artefact is missing, is not the writer's shape, carries no `venue_benchmark` record, or contradicts its own freeze (§5.1) |
+| `BENCHMARK_GRID_MISMATCH` | the frozen series does not cover the campaign's decision days (the delta is named; nothing is trimmed — §12 E-P2-3) |
+| `RUNNER_DECLARED_BASELINE_UNSUPPORTED` | a declared baseline was passed and the frozen runner has no parameter for it (D148 forbids the silent in-world substitute — §12 E-P2-3) |
+| `LIVE_PROVIDER_REFUSED` / `PROVIDER_KEY_MISSING` | a live vendor without `--allow-live-call` / without its key (P1's own codes) |
+| `CAMPAIGN_COUNT_MISMATCH` | the registry's counts disagree with the runner's (PD36), or a canonical hash is not the 64-hex form C1's schema stores |
+
+## 9. Failure modes considered
+
+1. **A silent panel drift**: the site is built from archives whose bytes moved → archive digests are
+   re-verified against the manifests, and the manifests' digests are recorded.
+2. **A wrong decision grid**: the campaign could run on a grid the C5 fit never measured → the
+   eligible-set cross-check (§4.3) refuses instead.
+3. **A fabricated zero**: an unranked ledger row or a missing mark could become a 0 → dropped with a
+   reason / refused; no cell is ever invented (§4.2, §4.4).
+4. **A region leak**: a row outside the locked region reaching the evaluator → `load_world_tables`
+   gates every row; the negative test asserts the refusal (§10 R3).
+5. **A cost overrun**: a live call could be made before the operator sees the price → the plan prints
+   the bound before the call and the live path needs the explicit flag.
+6. **A budget that does not match the nulls**: the ceiling is read from the frozen spec only
+   (`search.unique_evaluations_max`), and the realized counts are recorded for the D146 check's
+   inputs; this package never selects a budget.
+7. **A registry that disagrees with the run**: the counts check (§5) refuses and prints both sides.
+8. **A prompt that leaks the sealed region**: the summary is a `ProposerContext` (typed redaction) and
+   the feedback payload is the runner's own recorded block; any validation/holdout token refuses.
+
+## 10. Recorded readings (decisions taken here, all cited)
+
+| # | Reading | Authority |
+|---|---|---|
+| R1 | The site's daily span is the **discovery region only** (no pre-2020 warm-up read): a window longer than the available history is a missing feature that the DSL's own warm-up rules handle, not a licence to read before the lock. | PD30/PD51; `partition.coverage_rule`; [G p.21] |
+| R2 | An incomplete day is `outage` in the M2 table (the C3 consumer's vocabulary) even though the C5 fit's `read_panel_bars` labels the same day `no_trade` in its own accounting. | `specs/pb2_design.md` §2.6; `world.py` module docstring |
+| R3 | Prices are published at 12 significant digits (`render_12_significant`) and volumes/rates as exact rationals, i.e. the M2 contract of `aiquant.nulls.tables`; the evaluator therefore computes returns from the published cells exactly as it does on the certified worlds. | `specs/c5_design.md` §11 item 1; `nulls/tables.py` |
+| R4 | `bars_hourly` publishes the `signal_price_bar` (23:00 of the preceding day) beside the `fill_bar` (01:00 of the decision day) — the certified construction's two kinds; the evaluator reads only `fill_bar` (`account._fill_prices`). | `nulls/worlds/common.py`; `world.fill_bar` |
+| R5 | The funding/mark tables carry the **eligible union**'s realized stream (166 instruments), not the 209 ranked ones: an instrument that is never eligible is never held by the frozen portfolio, so its settlements charge zero by construction; the restriction and its reason are recorded. | `phases.py`'s certified construction; [G p.14] (the gate's ledger is the authority) |
+| R6 | The declared baseline is the **no-cost** arm of the frozen `venue_benchmark` (C6-R8's "no cost"), and the reader refuses unless the artefact's net and no-cost arms are the same series — so the choice is provable, never assumed. | D148; C6-R8; the committed artefact's own values |
+| R7 | The registry stores the **bare** 64-hex canonical hash (C1's frozen schema) while the C2 compiler writes `sha256:<64 hex>`; the conversion is explicit (`registry_digest`) and refuses anything that is not a 64-hex digest. | C1's `trial_attempt` schema; `dsl/canonical.py` |
+| R8 | The execution terms the real campaign's orders are sized with (lot step `0.001`, tick `0.01`, minimum notional `10`, an 8-hour funding interval) are the **frozen construction's declared constants** (`evaluate.py`'s declared block, `world._instruments`), not the venue's per-instrument metadata: P2 runs the same procedures the certification ran, and the Phase-1 record must state that a real-panel campaign's fills are lot-rounded to the declared step. Changing them is a recertification matter, not a P2 edit. | `evaluate.py` `_declared_terms`; PD56; [G p.25] |
+| R9 | The [G p.26] attempt states are mapped from the C6 pipeline's stages as §5 declares (a pre-evaluation feasibility rejection is `invalid` with its hash and claims no `running` transition), and the attempt's `hypothesis_id` is `HYP-<family>`, its deterministic `trial_id` is `TR-<digest[:16]>`. | [G p.26]'s state list; `registry/sqlite_events.TRIAL_TRANSITIONS` |
+
+## 11. How the acceptance tests are satisfied (named tests)
+
+| Acceptance (plan/D146) | Test |
+|---|---|
+| the site builds the real panel's tables (real mode) | `tests/unit/phase1/test_p2_site.py::test_the_synthetic_panel_builds_the_five_m2_tables` — the real builder, fed a **generated real-shaped** input set (gz ledger, PB1-shaped manifests, zipped kline/funding/mark CSVs) in `tmp_path`; the real-path unit of the builder is the same function the real run calls |
+| the ledger mapping and its drop accounting | `test_p2_site.py::test_unranked_ledger_rows_are_dropped_with_their_reasons` |
+| the region gate fails closed | `test_p2_site.py::test_a_validation_region_row_is_refused_at_load` (and a direct `require_in_region` negative) |
+| the tables load through the frozen evaluator | `test_p2_site.py::test_the_built_tables_load_through_load_world_tables` |
+| propose → evaluate → screen, end to end, in-process | `test_p2_campaign.py::test_propose_evaluate_screen_end_to_end` (fixture-scale declared world, `FakeProvider`, propose/compile/evaluate/screen stages asserted), plus `test_p2_campaign.py::test_the_pipeline_runs_on_the_synthetic_real_shaped_panel` (the synthetic panel's tables through the pipeline) |
+| the registry's counts == the runner's (PD36) | `test_p2_campaign.py::test_the_registry_counts_equal_the_runner_counts` |
+| a live provider is refused without the flag; the cost bound prints before any call and is never below the measured cost | `test_p2_cli.py::test_a_live_provider_is_refused_without_the_flag`, `::test_the_cost_bound_is_never_below_the_measured_cost`, `::test_the_dry_run_runs_the_synthetic_panel_and_a_campaign` |
+| the real campaign refuses at the undeclared-world boundary (E-P2-1) | `test_p2_cli.py::test_the_real_campaign_refuses_with_the_undeclared_world_code` |
+| D148: the frozen artefact's identity, its grid, its precision and its delta | `test_p2_benchmark.py::test_the_frozen_artefact_verifies_its_own_identity`, `::test_the_artefacts_grid_is_its_own_and_one_day_short`, `::test_the_discovery_region_coverage_is_the_reported_delta`, `::test_a_grid_the_artefact_does_not_cover_refuses_with_the_options` |
+| D148: the runner delta is a typed refusal, never a silent re-derivation | `test_p2_campaign.py::test_a_declared_baseline_refuses_with_the_runner_delta` |
+| the D148 block is printed before any data read | `test_p2_cli.py::test_the_plan_prints_the_d148_benchmark_block` |
+| the [G p.26] attempt mapping is the registry's own (`attempts`, `unique_evaluated_specifications`, the arrays) | `test_p2_campaign.py::test_the_registry_counts_equal_the_runner_counts` |
+| no test reads `data/` | `test_p2_cli.py::test_no_phase1_test_names_a_data_path` (a static scan of the test package) |
+| the ledger rule is the frozen PB2 gate's own | `test_p2_site.py::test_the_ledger_satisfies_the_frozen_pb2_rule` (`validate_pb2_ledger`, threshold from the crypto spec) |
+| a moved archive refuses before it is parsed | `test_p2_site.py::test_an_archive_digest_mismatch_refuses` |
+| the summary is discovery-only and carries the panel's own counts | `test_p2_campaign.py::test_the_discovery_summary_is_discovery_only`, `::test_the_llm_proposer_cannot_see_a_benchmark_or_region_leak` |
+| the cost plan's prompt is the proposer's own | `test_p2_campaign.py::test_the_proposer_prompt_is_the_one_the_campaign_sends` |
+
+## 12. Escalations (controller to rule; nothing here is guessed)
+
+* **E-P2-1 (BLOCKING) — the real world has no declared identity.** `run_campaign` binds `design` to
+  `manifest.world_id` through `aiquant.nulls.manifest.design_index`, whose `_INDEX` declares the eight
+  C5 synthetic worlds only. A real-panel world therefore has **no** legal `(design, manifest)` pair:
+  passing `zero_edge` would record the campaign as a principal null design with
+  `counts_toward_campaign_error: true` and would pool a real-data run into the [G p.25] campaign-error
+  estimate (PD38/[G p.24] forbid exactly that), and passing an undeclared id refuses. **Options, in
+  order of preference**: (1) the C5/C6 owner declares a real world index row —
+  `world_id="W-RD"` ("real discovery"), `guide_name="real_panel"`, `design_role` ∈ the declared enum
+  (a new role `real_discovery` is the honest one; `DesignRole` is C5's file), `counts_toward_campaign_error=False`,
+  `base_tape="pb2_pb5_pb1_locked_region"`, `seed=None` with a reason (`the_real_panel_is_not_drawn`),
+  `holdout_days=None` with a reason (`the_real_holdout_is_the_C1_sealed_region_never_a_world_holdout`);
+  (2) the runner exposes the design binding as data (a `WorldIndexRow` parameter) instead of looking it
+  up. Until one lands, `make p2 --mode campaign` refuses with `WORLD_NOT_DECLARED` (exit 3) before
+  reading a single archive.
+* **E-P2-2 — the Phase-1 campaign's seed block is undeclared.** The runner accepts
+  `expected_block ∈ {calibration, certification}` with no seed manifest (its proof path needs the
+  frozen 0C manifest, whose 400 seeds belong to the certification). A real Phase-1 campaign must not
+  present itself as either block (`seeds.seed_reuse_across_blocks_invalidates`, PD39). The CLI
+  therefore requires `--seed` and records its provenance as a **declared** seed, and §12 E-P2-1's
+  unblocking should add a `phase1` block (or an explicit `expected_block` value) to the same change.
+* **E-P2-3 — the declared baseline (D148), two deltas.** D148 makes the frozen PB5 artefact the
+  declared venue baseline and forbids a re-derivation; the P2 reader (§5.1) verifies, aligns and
+  builds it, and **two gaps block the pass-through**:
+  1. **The runner's interface.** `run_campaign` calls
+     `baseline.venue_series(world, decisions=..., return_days=...)` with `declared=None` — it has no
+     parameter for a declared baseline. Options: (a) the runner's owner adds
+     `declared_baseline: DeclaredBaseline | None = None` and forwards it to `venue_series` (the
+     smallest change; `venue_series` already implements the declared path and its
+     `BASELINE_MISSING` refusal); (b) the phase driver/caller passes it through the same channel.
+     Until one lands, `--mode campaign` refuses with `RUNNER_DECLARED_BASELINE_UNSUPPORTED` rather
+     than running the in-world series.
+  2. **The artefact's own grid.** The frozen `venue_benchmark` series carries 2,375 items from
+     **2020-04-01**, while the campaign's decision grid (the C5 fit's ledger reading) is 1,371 days
+     from **2020-03-31**: the artefact covers 1,370 of them. A declared baseline is aligned
+     one-for-one with the return days, so the controller must rule: (a) the campaign's grid is
+     declared as the artefact's covered days (1,370; the first decision day, whose eligible set is
+     BTC/ETH/BCH, is dropped and the deviation recorded), or (b) the runner's declared-baseline rule
+     gains a declared treatment for an uncovered day (a reason-coded missing value — but the frozen
+     primary test's arithmetic (`daily_net_excess`, PD33) has no missing-value branch, so this is a
+     real design decision, not a plumbing one), or (c) the artefact is re-frozen with a first-day
+     item (a PB5 re-run, not a P2 edit). Nothing is trimmed, filled or re-derived here.
+* **E-P2-4 — terminated instruments.** The M2 daily contract has no `terminated` cell, so post-delisting
+  gaps read as `outage` (the world's own code for a gap inside the panel). A per-instrument termination
+  marker needs a table-contract change (C3's file).
+* **E-P2-5 — the funding/mark tables' span.** They carry the eligible union's settlements over the
+  locked span (§10 R5). If the controller wants the full ranked union (209) or the full screened
+  population, the change is a parameter, not a redesign; the row-count cost of each option is printed
+  by `--mode plan`.
+* **E-P2-6 — the campaign's own runtime estimate.** [G p.32] asks for a slice measurement before a
+  full run; P2's real build has never been executed (no real run in this package), so no measured
+  seconds/campaign exist and none is invented. The first `--mode campaign` run prints its measured
+  wall clock beside the counts for the record.
+* **E-P2-7 — the execution terms of a real-panel campaign (§10 R8).** The certified evaluator sizes
+  orders with its own declared constants (lot step `0.001`, tick `0.01`, minimum notional `10`,
+  8-hour funding) and takes the *first instrument's* terms as the month's terms (`evaluate.py`);
+  the M2 tables carry no venue metadata, so a real campaign cannot supply the venue's
+  per-instrument lot steps through the frozen path. The deviation is bounded by one lot step per
+  order and must appear in the Phase-1 record's limitations; changing it is a recertification
+  matter ([G p.25]: the certified procedures), not a P2 edit.
