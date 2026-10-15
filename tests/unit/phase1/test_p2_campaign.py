@@ -49,6 +49,10 @@ FrozenSpec = tuple[SearchSpec, Path]
 CODE_COMMIT = "0" * 39 + "a"
 DRY_RUN_DESIGN = "zero_edge"
 SEED = 20261016
+#: The D148 frozen artefact the declared-baseline tests read (committed, never ``data/``).
+REPO = Path(__file__).resolve().parents[3]
+BENCHMARK_REPORT = REPO / "reports" / "pb5" / "baselines.json"
+BENCHMARK_FREEZE = REPO / "reports" / "pb5" / "baseline_freeze.json"
 
 
 def _settings(spec_path: Path, spec: SearchSpec) -> CampaignSettings:
@@ -186,7 +190,42 @@ def test_propose_evaluate_screen_end_to_end(frozen_short_span: FrozenSpec, tmp_p
     assert record["critic_version_reason"] is None
     assert record["feedback_exposed"]["validation_feedback_to_proposer"] == "forbidden"
     assert len(provider.calls) >= 1 + 1  # one propose call plus at least one review
-    assert any(line.startswith("cost plan") for line in lines)
+    # the printed bound prices the roles' declared re-ask caps, never the typical one call: the
+    # first entry is the pre-call plan block (its proposer and critic lines), and every later
+    # entry is one review's own bound (campaign_cost_plan / _LoggedCritic)
+    from aiquant.phase1.campaign import CRITIC_ATTEMPTS, PROPOSER_ATTEMPTS
+
+    def _calls(line: str) -> int:
+        return int(line.split("calls=")[1].split()[0])
+
+    plan_lines = lines[0].splitlines()
+    assert plan_lines[0].startswith("cost plan")
+    plan_proposer = next(line for line in plan_lines if line.strip().startswith("proposer:"))
+    plan_critic = next(line for line in plan_lines if line.strip().startswith("critic:"))
+    assert _calls(plan_proposer) == PROPOSER_ATTEMPTS
+    assert _calls(plan_critic) == settings.max_hypotheses * CRITIC_ATTEMPTS
+    reviews = [line for line in lines[1:] if line.strip().startswith("critic:")]
+    assert reviews, "no per-review bound was printed"
+    assert all(_calls(line) == CRITIC_ATTEMPTS for line in reviews)
+    assert all("upper_bound=" in line and "null" not in line for line in reviews)
+    assert "upper_bound=" in plan_proposer
+    assert "null" not in plan_proposer
+    # before the proposals exist the critic prompt is unknown: the plan says so rather than zero
+    assert "upper_bound=null" in plan_critic
+    assert "critic_prompt_unknown_until_the_proposals_exist" in plan_critic
+    # the in-world path, unchanged: no declared series was passed, and the record says so
+    from aiquant.campaigns.baseline import BASELINE_NOTE
+
+    baseline = record["baseline"]
+    assert baseline["note"] == BASELINE_NOTE
+    assert baseline["declared"] is None
+    assert "no_declared_series_was_passed" in baseline["declared_reason"]
+    grid = baseline["grid"]
+    assert grid["declared_baseline"] is None
+    assert "no_declared_series_was_passed" in grid["declared_baseline_reason"]
+    assert grid["dropped_days"] == []
+    assert grid["campaign_return_days"] == len(site.decisions)  # type: ignore[attr-defined]
+    assert record["world_root"] == str(site.root)  # type: ignore[attr-defined]
 
 
 def test_the_registry_counts_equal_the_runner_counts(
@@ -232,28 +271,350 @@ def test_the_registry_counts_equal_the_runner_counts(
         registry.close()
 
 
-def test_a_declared_baseline_refuses_with_the_runner_delta(
+def test_a_declared_baseline_takes_precedence_over_the_in_world_series(
     frozen_short_span: FrozenSpec, tmp_path: Path
 ) -> None:
-    """D148: the frozen runner has no declared-baseline input, so passing one is a typed refusal."""
+    """D148: the declared series is the series — the in-world construction is not even computed."""
+    from fractions import Fraction
+
+    from aiquant.campaigns.baseline import BASELINE_NOTE
+    from aiquant.phase1.benchmark import BenchmarkAlignment, DeclaredVenueBaseline
+
     spec, spec_path = frozen_short_span
     settings = _settings(spec_path, spec)
     site = _fixture_site(spec, tmp_path / "site")
     limits = ProposalLimits.from_spec(spec)
     summary = fixture_scale_summary(site, spec, limits)  # type: ignore[arg-type]
-    with pytest.raises(P2Error) as refusal:
+    world = site.world()  # type: ignore[attr-defined]
+    in_world, in_world_note = venue_series(
+        world,
+        decisions=site.decisions,
+        return_days=site.return_days,  # type: ignore[attr-defined]
+    )
+    declared_series = DeclaredBaseline(
+        returns=tuple(Fraction(1, 1000) for _ in site.return_days),  # type: ignore[attr-defined]
+        source="the test's declared series",
+        identity=(("sha256", "a" * 64), ("code_commit", "b" * 40)),
+    )
+    assert in_world != declared_series.returns  # the two paths are distinguishable
+    series, note = venue_series(
+        world,
+        decisions=site.decisions,  # type: ignore[attr-defined]
+        return_days=site.return_days,  # type: ignore[attr-defined]
+        declared=declared_series,
+    )
+    assert series == declared_series.returns
+    assert note == declared_series.note() != in_world_note == BASELINE_NOTE
+    declared = DeclaredVenueBaseline(
+        baseline=declared_series,
+        decisions=site.decisions,  # type: ignore[attr-defined]
+        dropped=(),
+        alignment=BenchmarkAlignment(
+            covered=site.decisions,
+            missing=(),
+            extra=(),  # type: ignore[attr-defined]
+        ),
+    )
+    result = run_p2_campaign(
+        settings=settings,
+        site=site,  # type: ignore[arg-type]
+        config=P2CampaignConfig(
+            campaign_id="P2-TEST-DECLARED", seed=SEED, expected_block="calibration"
+        ),
+        provider=FakeProvider(),
+        summary=summary,
+        declared=declared,
+    )
+    record = result.outcome.record
+    baseline = record["baseline"]
+    assert baseline["note"].startswith("declared baseline artefact: ")
+    assert "the test's declared series" in baseline["note"]
+    assert BASELINE_NOTE not in baseline["note"]
+    assert baseline["declared"]["identity"] == {"sha256": "a" * 64, "code_commit": "b" * 40}
+    assert baseline["declared"]["identity_reason"] is None
+    assert baseline["declared_reason"] is None
+
+
+def test_a_declared_baseline_that_does_not_cover_the_return_days_refuses(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """A declared series is aligned one-for-one: a short one refuses, never trimmed (D148)."""
+    from fractions import Fraction
+
+    from aiquant.campaigns.errors import CampaignError, CampaignRefusal
+    from aiquant.phase1.benchmark import BenchmarkAlignment, DeclaredVenueBaseline
+
+    spec, spec_path = frozen_short_span
+    settings = _settings(spec_path, spec)
+    site = _fixture_site(spec, tmp_path / "site")
+    limits = ProposalLimits.from_spec(spec)
+    summary = fixture_scale_summary(site, spec, limits)  # type: ignore[arg-type]
+    world = site.world()  # type: ignore[attr-defined]
+    short = DeclaredBaseline(returns=(Fraction(1, 1000),), source="a one-row series")
+    assert len(site.return_days) == 2  # type: ignore[attr-defined]
+    with pytest.raises(CampaignError) as refusal:
+        venue_series(
+            world,
+            decisions=site.decisions,  # type: ignore[attr-defined]
+            return_days=site.return_days,  # type: ignore[attr-defined]
+            declared=short,
+        )
+    assert refusal.value.code is CampaignRefusal.BASELINE_MISSING
+    assert "never trimmed" in str(refusal.value)
+    # the entry must actually hand the declared series to the runner: a runner that ignored the
+    # parameter would silently derive the in-world series and this refusal would not happen
+    declared = DeclaredVenueBaseline(
+        baseline=short,
+        decisions=site.return_days,  # type: ignore[attr-defined]
+        dropped=(),
+        alignment=BenchmarkAlignment(
+            covered=site.return_days,
+            missing=(),
+            extra=(),  # type: ignore[attr-defined]
+        ),
+    )
+    with pytest.raises(CampaignError) as through_the_entry:
         run_p2_campaign(
             settings=settings,
             site=site,  # type: ignore[arg-type]
             config=P2CampaignConfig(
-                campaign_id="P2-TEST-BASE", seed=SEED, expected_block="calibration"
+                campaign_id="P2-TEST-SHORT", seed=SEED, expected_block="calibration"
             ),
             provider=FakeProvider(),
             summary=summary,
-            declared_baseline=DeclaredBaseline(returns=(), source="test artefact"),
+            declared=declared,
         )
-    assert refusal.value.code is P2Refusal.RUNNER_DECLARED_BASELINE_UNSUPPORTED
-    assert "D148" in str(refusal.value)
+    assert through_the_entry.value.code is CampaignRefusal.BASELINE_MISSING
+    assert "2 return days" in str(through_the_entry.value)
+
+
+def test_the_printed_bound_covers_a_reasked_critique(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """[G p.32]: the pre-call bound prices the re-ask cap, so a bounded re-ask stays under it.
+
+    The stub serves one valid proposal, then a critique that omits a frozen check (the parser
+    refuses it with ``CRITIC_CHECK_MISSING``), then a well-formed verdict: the critic re-asks once,
+    exactly as it does live, and every attempt is a billed call. The measured model cost must still
+    sit under the sum of the printed bounds — a printed plan that priced one call per role would be
+    a floor, not the bound it claims to be.
+    """
+    from decimal import Decimal
+    from json import dumps
+
+    from tests.unit.search.proposer_support import StubProvider, proposal_response
+
+    from aiquant.search.proposer import CRITIC_CHECKS_DECLARED
+    from aiquant.search.proposer.llm import FAKE_MODEL_ID
+
+    spec, spec_path = frozen_short_span
+    settings = _settings(spec_path, spec)
+    site = _fixture_site(spec, tmp_path / "site")
+    limits = ProposalLimits.from_spec(spec)
+    summary = fixture_scale_summary(site, spec, limits)  # type: ignore[arg-type]
+
+    def critique(*, omit: str | None = None) -> str:
+        checks = {
+            name: {"passed": True, "reason": f"{name} holds"}
+            for name in CRITIC_CHECKS_DECLARED
+            if name != omit
+        }
+        return dumps({"checks": checks}, sort_keys=True)
+
+    provider = StubProvider(
+        [proposal_response(), critique(omit=CRITIC_CHECKS_DECLARED[0]), critique()],
+        model_id=FAKE_MODEL_ID,
+    )
+    lines: list[str] = []
+    result = run_p2_campaign(
+        settings=settings,
+        site=site,  # type: ignore[arg-type]
+        config=P2CampaignConfig(
+            campaign_id="P2-TEST-REASK", seed=SEED, expected_block="calibration"
+        ),
+        provider=provider,
+        summary=summary,
+        cost_log=lines.append,
+    )
+    assert result.outcome.execution.counts.proposals == 1
+    # one propose call plus two review calls: the refused critique was re-asked (PD54's cap)
+    assert len(provider.calls) == 3
+    bounds = [
+        Decimal(row.split("upper_bound=")[1].split()[0])
+        for line in lines
+        for row in line.splitlines()
+        if "upper_bound=" in row and "null" not in row
+    ]
+    assert bounds, "the run printed no priced bound"
+    measured = result.model_cost_per_campaign
+    assert measured is not None
+    assert measured <= sum(bounds)
+    # the printed lines price the caps: the plan's proposer line and the review's own line carry
+    # three calls each, and the plan's critic ceiling is the hypothesis ceiling times the cap
+    from aiquant.phase1.campaign import CRITIC_ATTEMPTS, PROPOSER_ATTEMPTS
+
+    assert PROPOSER_ATTEMPTS == CRITIC_ATTEMPTS == 3
+    plan_rows = lines[0].splitlines()
+    assert any(f"proposer: calls={PROPOSER_ATTEMPTS}" in row for row in plan_rows)
+    assert any(
+        f"critic: calls={settings.max_hypotheses * CRITIC_ATTEMPTS}" in row for row in plan_rows
+    )
+    assert any(f"critic: calls={CRITIC_ATTEMPTS}" in line for line in lines[1:])
+    assert len(bounds) == 2  # the plan's priced proposer bound and the review's own
+
+
+def test_the_record_carries_the_declared_artefacts_identity(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """The record names the bytes: the frozen artefact's path, digests and code commit."""
+    from aiquant.phase1.benchmark import declared_venue_baseline, read_frozen_benchmark
+
+    spec, spec_path = frozen_short_span
+    settings = _settings(spec_path, spec)
+    site = _fixture_site(spec, tmp_path / "site")
+    limits = ProposalLimits.from_spec(spec)
+    summary = fixture_scale_summary(site, spec, limits)  # type: ignore[arg-type]
+    benchmark = read_frozen_benchmark(report_path=BENCHMARK_REPORT, freeze_path=BENCHMARK_FREEZE)
+    declared = declared_venue_baseline(benchmark, decisions=site.decisions)  # type: ignore[attr-defined]
+    assert declared.dropped == ()
+    result = run_p2_campaign(
+        settings=settings,
+        site=site,  # type: ignore[arg-type]
+        config=P2CampaignConfig(
+            campaign_id="P2-TEST-IDENTITY", seed=SEED, expected_block="calibration"
+        ),
+        provider=FakeProvider(),
+        summary=summary,
+        declared=declared,
+    )
+    record = result.outcome.record
+    block = record["baseline"]["declared"]
+    assert block["identity"] == {
+        "path": benchmark.path,
+        "sha256": benchmark.sha256,
+        "freeze_path": benchmark.freeze_path,
+        "freeze_sha256": benchmark.freeze_sha256,
+        "code_commit": benchmark.code_commit,
+    }
+    assert len(block["identity"]["code_commit"]) == 40
+    assert block["identity"]["sha256"] in record["baseline"]["note"]
+    grid = record["baseline"]["grid"]
+    assert grid["declared_baseline"].startswith(benchmark.path)
+    assert grid["campaign_return_days"] == len(site.decisions)  # type: ignore[attr-defined]
+    assert grid["dropped_days"] == []
+
+
+def test_the_record_limits_state_the_accepted_deviations(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """E-P2-4/6/7 are recorded as bounded deviations, with the sizing terms read from the world."""
+    spec, spec_path = frozen_short_span
+    settings = _settings(spec_path, spec)
+    site = _fixture_site(spec, tmp_path / "site")
+    limits = ProposalLimits.from_spec(spec)
+    summary = fixture_scale_summary(site, spec, limits)  # type: ignore[arg-type]
+    result = run_p2_campaign(
+        settings=settings,
+        site=site,  # type: ignore[arg-type]
+        config=P2CampaignConfig(
+            campaign_id="P2-TEST-LIMITS", seed=SEED, expected_block="calibration"
+        ),
+        provider=FakeProvider(),
+        summary=summary,
+    )
+    record = result.outcome.record
+    block = record["limits"]
+    assert block["terminated_instruments"]["accepted"] is True
+    assert block["terminated_instruments"]["reason_code"] == "outage"
+    assert "E-P2-4" in block["terminated_instruments"]["reading"]
+    assert block["measured_slice"]["value"] is None
+    assert "E-P2-6" in block["measured_slice"]["reason"]
+    assert "no_measured_slice_exists" in block["measured_slice"]["reason"]
+    world = site.world()  # type: ignore[attr-defined]
+    terms = world.terms(world.instrument_ids()[0])
+    execution = block["execution_terms"]
+    assert execution["instrument"] == terms.instrument_id
+    assert execution["lot_step"] == str(terms.lot_step) == "1/1000"
+    assert execution["tick_size"] == str(terms.tick_size) == "1/100"
+    assert execution["min_notional"] == str(terms.min_notional) == "10"
+    assert execution["funding_interval_hours"] == terms.funding_interval_hours == 8
+    assert "E-P2-7" in execution["reason"]
+    assert "recertification" in execution["reason"]
+    # the limits block cites the record's own grid block: one source, no drift
+    assert block["baseline_grid"] == record["baseline"]["grid"]
+
+
+def test_the_campaign_runs_on_the_declared_grid_and_records_the_drop(tmp_path: Path) -> None:
+    """E-P2-3(2) end to end: the run is the covered intersection and the dropped days are recorded.
+
+    The synthetic panel's span starts where its own ledger does, but the artefact's calendar starts
+    2020-04-01, so the covered intersection is exactly the artifact's days inside the panel's grid —
+    the same shape as the real campaign's 1,370 of 1,371.
+    """
+    from fractions import Fraction
+
+    from p2_support import short_span_spec, synthetic_site
+
+    from aiquant.phase1.benchmark import declared_venue_baseline, read_frozen_benchmark
+
+    spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
+    settings = _settings(spec_path, spec)
+    site, panel, _fixture, _root = synthetic_site(tmp_path, spec=spec, spec_path=spec_path)
+    benchmark = read_frozen_benchmark(report_path=BENCHMARK_REPORT, freeze_path=BENCHMARK_FREEZE)
+    declared = declared_venue_baseline(benchmark, decisions=site.decisions)
+    assert len(site.decisions) == 49
+    assert len(declared.decisions) == 20
+    assert declared.decisions[0] == "2020-04-01"
+    assert declared.dropped[0] == "2020-03-03"
+    assert declared.dropped[-1] == "2020-03-31"
+    assert all(Fraction(value) in benchmark.returns for value in declared.baseline.returns)
+    limits = ProposalLimits.from_spec(spec)
+    summary = discovery_summary(
+        spec=spec, accounting=panel.accounting, world_id=site.world_id, limits=limits
+    )
+    result = run_p2_campaign(
+        settings=settings,
+        site=site,
+        config=P2CampaignConfig(
+            campaign_id="P2-TEST-GRID", seed=SEED, expected_block="calibration"
+        ),
+        provider=FakeProvider(),
+        summary=summary,
+        declared=declared,
+    )
+    record = result.outcome.record
+    grid = record["baseline"]["grid"]
+    assert grid["decision_grid_days"] == 49
+    assert grid["campaign_return_days"] == 20
+    assert grid["dropped_days"] == list(declared.dropped)
+    assert isinstance(grid["dropped_reason"], str)
+    assert record["limits"]["baseline_grid"] == grid
+    evaluated = [
+        candidate
+        for candidate in result.outcome.execution.candidates
+        if candidate.evaluation is not None
+    ]
+    assert evaluated, "the campaign evaluated no candidate"
+    for candidate in evaluated:
+        assert len(candidate.evaluation.result.series.days) == 20  # type: ignore[union-attr]
+    assert benchmark.days[0].isoformat() == "2020-04-01"
+    assert len(site.decisions) == 49  # the site's own grid is untouched by the drop
+
+
+def test_a_declared_grid_the_artefact_never_covers_refuses(tmp_path: Path) -> None:
+    """A panel whose grid lies entirely before the artefact's calendar has no covered day."""
+    from p2_support import short_span_spec, synthetic_site
+
+    from aiquant.phase1.benchmark import declared_venue_baseline, read_frozen_benchmark
+
+    spec, spec_path = short_span_spec(tmp_path, first_day="2020-01-01", last_day="2020-01-30")
+    _settings(spec_path, spec)
+    site, _panel, _fixture, _root = synthetic_site(tmp_path, spec=spec, spec_path=spec_path)
+    benchmark = read_frozen_benchmark(report_path=BENCHMARK_REPORT, freeze_path=BENCHMARK_FREEZE)
+    with pytest.raises(P2Error) as refusal:
+        declared_venue_baseline(benchmark, decisions=site.decisions)
+    assert refusal.value.code is P2Refusal.BENCHMARK_GRID_MISMATCH
+    assert "empty" in str(refusal.value)
 
 
 def test_the_discovery_summary_is_discovery_only(

@@ -115,14 +115,37 @@ def equal_weight_lagged_venue(
 
 @dataclass(frozen=True, slots=True)
 class DeclaredBaseline:
-    """A baseline a caller declares explicitly (the real frozen artefact's shape)."""
+    """A baseline a caller declares explicitly (the real frozen artefact's shape).
+
+    ``returns`` is the series, one value per return day, and ``source`` is the label every consumer
+    records beside it. ``identity`` is the optional **artefact identity** the series was read from
+    (its path, its digests and the code commit that produced it, as ``key=value`` pairs): a declared
+    series that comes from a frozen artefact carries it, and the runner writes it into the record's
+    ``baseline.declared`` block. A series declared without an artefact behind it carries none and
+    says so (:meth:`identity_reason`), never an empty claim that reads as a verified one.
+    """
 
     returns: tuple[Fraction, ...]
     source: str
+    identity: tuple[tuple[str, str], ...] = ()
 
     def note(self) -> str:
         """The label recorded beside the series."""
         return f"declared baseline artefact: {self.source}"
+
+    def identity_reason(self) -> str | None:
+        """Why the series carries no artefact identity (``None`` when it carries one)."""
+        if self.identity:
+            return None
+        return "the_declared_series_carries_no_artefact_identity"
+
+    def record_block(self) -> dict[str, object]:
+        """The record's ``baseline.declared`` block: the label and the artefact's own facts."""
+        return {
+            "source": self.source,
+            "identity": dict(self.identity),
+            "identity_reason": self.identity_reason(),
+        }
 
 
 def venue_series(
@@ -134,14 +157,21 @@ def venue_series(
 ) -> tuple[tuple[Fraction, ...], str]:
     """``(series, note)``: the declared artefact when one is given, else the in-world construction.
 
+    The declared series **takes precedence**: when one is given, the in-world construction is not
+    computed at all, so a real campaign's baseline is never a re-derivation (D148/C6-R8).
+
     Raises:
-        CampaignError: neither exists (``BASELINE_MISSING``).
+        CampaignError: a declared series whose row count is not the campaign's return-day count (a
+            declared baseline is aligned one-for-one with the return days and is **never** trimmed,
+            repeated or filled: ``BASELINE_MISSING``), or neither series exists.
     """
     if declared is not None:
         if len(declared.returns) != len(return_days):
             raise CampaignError(
                 f"the declared baseline has {len(declared.returns)} rows for "
-                f"{len(return_days)} return days",
+                f"{len(return_days)} return days: a declared series is aligned one-for-one with "
+                "the return days and is never trimmed, repeated or filled (D148/C6-R8; the missing "
+                "coverage is the declaring caller's to fix, not this reader's to repair)",
                 CampaignRefusal.BASELINE_MISSING,
             )
         return (declared.returns, declared.note())

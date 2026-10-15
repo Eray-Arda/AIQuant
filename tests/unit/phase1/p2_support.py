@@ -19,11 +19,16 @@ from typing import Any
 import yaml
 from tests.unit.campaigns.support import frozen_fixture_spec
 
+from aiquant.holdout.seal import AccessContext
+from aiquant.nulls.manifest import WorldManifest, make_manifest
 from aiquant.phase1.site import (
+    P2Site,
     PanelTables,
     SyntheticFixture,
     build_panel_tables,
+    discovery_context,
     median_daily_quote_volume_min_from_crypto_spec,
+    region_calendar,
     synthetic_sources,
 )
 from aiquant.search.spec import SearchSpec, parse_search_spec
@@ -36,9 +41,14 @@ FIXTURE_FIRST_DAY = "2020-01-01"
 FIXTURE_LAST_DAY = "2020-01-30"
 #: The fixture's instruments (five eligible names: the frozen portfolio's leg rule needs five).
 FIXTURE_SYMBOLS = ("AAAUSDT", "BBBUSDT", "CCCUSDT", "EEEUSDT", "FFFUSDT")
+#: The fixture site's declared world (a certified design: the fixture-scale path of the entry).
+FIXTURE_WORLD_ID = "W-ZE"
+FIXTURE_DESIGN = "zero_edge"
 
 
-def short_span_spec(tmp_path: Path, *, last_day: str = FIXTURE_LAST_DAY) -> tuple[SearchSpec, Path]:
+def short_span_spec(
+    tmp_path: Path, *, last_day: str = FIXTURE_LAST_DAY, first_day: str = FIXTURE_FIRST_DAY
+) -> tuple[SearchSpec, Path]:
     """The FROZEN fixture spec with a short locked span, written to ``tmp_path``.
 
     Returns:
@@ -47,7 +57,7 @@ def short_span_spec(tmp_path: Path, *, last_day: str = FIXTURE_LAST_DAY) -> tupl
     base = frozen_fixture_spec()
     tree: dict[str, Any] = deepcopy(dict(base.tree))
     for dotted, value in (
-        ("partition.first_discovery_date", FIXTURE_FIRST_DAY),
+        ("partition.first_discovery_date", first_day),
         ("partition.discovery_end", last_day),
     ):
         node: Any = tree
@@ -62,6 +72,59 @@ def short_span_spec(tmp_path: Path, *, last_day: str = FIXTURE_LAST_DAY) -> tupl
     path = tmp_path / "search_spec_short_span.yaml"
     path.write_text(yaml.safe_dump(tree, sort_keys=True, allow_unicode=True), encoding="utf-8")
     return parse_search_spec(path.read_text(encoding="utf-8")), path
+
+
+def fitted_vector_of(spec: SearchSpec) -> dict[str, str]:
+    """The fixture spec's ``generator.fitted_vector`` as a ``key=value`` mapping."""
+    items = spec.value("generator.fitted_vector")
+    listed = items if isinstance(items, list) else [items]
+    out: dict[str, str] = {}
+    for item in listed:
+        key, _, value = str(item).partition("=")
+        out[key] = value
+    return out
+
+
+def synthetic_site(
+    tmp_path: Path,
+    *,
+    spec: SearchSpec,
+    spec_path: Path,
+    campaign_id: str = "P2-TEST-SYNTH-0001",
+    symbols: tuple[str, ...] = FIXTURE_SYMBOLS,
+) -> tuple[P2Site, PanelTables, SyntheticFixture, Path]:
+    """A declared fixture site over the synthetic real-shaped panel (the entry's own object).
+
+    The site is built exactly as :func:`aiquant.phase1.site.real_site` builds one — the panel
+    through the real builder, the manifest from a declared index row, the discovery context — with
+    the generated input set standing in for the frozen releases. Returns ``(site, panel, fixture,
+    root)`` with the panel already written under ``root``.
+    """
+    panel, fixture, root = synthetic_panel(
+        tmp_path, spec=spec, spec_path=spec_path, symbols=symbols
+    )
+    manifest: WorldManifest = make_manifest(
+        FIXTURE_WORLD_ID,
+        tables_hash=panel.tables.world_hash(),
+        generator_parameters=panel.accounting.manifest_parameters(),
+        moment_vector=fitted_vector_of(spec),
+        moment_vector_null_reason=None,
+    )
+    context: AccessContext = discovery_context(region_calendar(spec))
+    return (
+        P2Site(
+            campaign_id=campaign_id,
+            world_id=FIXTURE_WORLD_ID,
+            design=FIXTURE_DESIGN,
+            panel=panel,
+            manifest=manifest,
+            context=context,
+            root=root,
+        ),
+        panel,
+        fixture,
+        root,
+    )
 
 
 def synthetic_panel(

@@ -67,7 +67,13 @@ from aiquant.crypto.universe_audit import (
     exact_from_float,
 )
 from aiquant.holdout.seal import AccessContext, Region, RegionCalendar, Store, require_in_region
-from aiquant.nulls.manifest import WorldManifest, make_manifest, world_index
+from aiquant.nulls.manifest import (
+    DesignRole,
+    WorldManifest,
+    design_index,
+    make_manifest,
+    world_index,
+)
 from aiquant.nulls.real_fit import (
     read_klines_manifest,
     read_membership_log,
@@ -154,12 +160,12 @@ class P2Refusal(StrEnum):
     NO_DECISIONS = "NO_DECISIONS"
     SPAN_DAY_WITHOUT_BARS = "SPAN_DAY_WITHOUT_BARS"
     WORLD_NOT_DECLARED = "WORLD_NOT_DECLARED"
+    REAL_PANEL_WORLD_MISMATCH = "REAL_PANEL_WORLD_MISMATCH"
     SYNTHETIC_INPUT_UNSUPPORTED = "SYNTHETIC_INPUT_UNSUPPORTED"
     BENCHMARK_UNREADABLE = "BENCHMARK_UNREADABLE"
     BENCHMARK_SERIES_MISSING = "BENCHMARK_SERIES_MISSING"
     BENCHMARK_IDENTITY_MISMATCH = "BENCHMARK_IDENTITY_MISMATCH"
     BENCHMARK_GRID_MISMATCH = "BENCHMARK_GRID_MISMATCH"
-    RUNNER_DECLARED_BASELINE_UNSUPPORTED = "RUNNER_DECLARED_BASELINE_UNSUPPORTED"
 
 
 class P2Error(ValueError):
@@ -695,6 +701,10 @@ def build_settlement_tables(
     and recorded** (the class-13 decision: the hole is published, the settlement is never valued at
     a guessed mark).
 
+    ``instruments`` is the **tradeable** set: the ranked union the evaluator's panel is built over
+    (a mask need not consult ``eligible``, so a ranked-but-never-eligible instrument can be held and
+    must carry its settlements — E-P2-5, ``specs/p2_design.md`` §13.4).
+
     Raises:
         P2Error: an archive is missing or its digest disagrees (``SOURCE_MISSING`` /
             ``ARCHIVE_DIGEST_MISMATCH``).
@@ -965,11 +975,17 @@ def build_panel_tables(
             f"the locked span's day(s) {missing_days[:5]} carry no daily bar at all: the world's "
             "carried-book valuation would have no previous day (a span day is never silent)",
         )
+    # The funding/mark span is the **ranked** union (the evaluator's own panel instruments), not the
+    # eligible one: the panel is built over every instrument the world declares and a proposal's
+    # mask need not consult `eligible`, so a ranked-but-never-eligible instrument is rankable and
+    # holdable - and `execution.day_funding_charges` charges only what the funding table carries, so
+    # an instrument outside its span would be charged a silent zero (E-P2-5; specs/p2_design.md
+    # section 13.4: the measured cost of the extension is +17.7 % archives, +17.2 % bytes).
     settlements = build_settlement_tables(
         funding_entries=read_archive_manifest(sources.funding_manifest, feed="um_funding_rate"),
         mark_entries=read_archive_manifest(sources.mark_manifest, feed="um_mark_price_klines"),
         reader=reader,
-        instruments=ledger_read.eligible_instruments,
+        instruments=ledger_read.ranked_instruments,
         span_first=first_day,
         span_last=last_day,
     )
@@ -1090,19 +1106,38 @@ def real_site(
 ) -> P2Site:
     """The real-panel site of one campaign: build the tables, then the manifest and the context.
 
+    The world and the design must resolve to the **real discovery panel's** declared index row
+    (``W-RD`` / ``real_panel``, the E-P2-1 ruling, §13.1): the site is the one component that knows
+    its tables are real, so it refuses to label them with a synthetic world — a real-data campaign
+    recorded as a principal null design is exactly the pooling the [G p.25] bound machinery must
+    never see. The check runs before any archive is read.
+
     Raises:
-        P2Error: ``WORLD_NOT_DECLARED`` when the world id has no declared index row — the frozen
-            world index describes the eight C5 synthetic worlds only, so a real panel currently has
-            no legal campaign identity (``specs/p2_design.md`` section 13 E-P2-1). The refusal fires
-            **before** any archive is read.
+        P2Error: ``WORLD_NOT_DECLARED`` when the world id has no declared index row (a synthetic
+            world id is declared but is not this site's: ``REAL_PANEL_WORLD_MISMATCH``, which the
+            design argument must resolve to the same row); the refusal fires **before** any archive
+            is read.
     """
-    if world_id not in {row.world_id for row in _declared_rows()}:
+    declared = {row.world_id for row in _declared_rows()}
+    if world_id not in declared:
         raise P2Error(
             P2Refusal.WORLD_NOT_DECLARED,
-            f"{world_id!r} is not a declared world (the world index carries "
-            f"{sorted(row.world_id for row in _declared_rows())}): a real-panel campaign needs a "
-            "declared real-world index row with counts_toward_campaign_error=False before it can "
-            "run (specs/p2_design.md section 13 E-P2-1); nothing was read and nothing written",
+            f"{world_id!r} is not a declared world (the world index carries {sorted(declared)}): a "
+            "real-panel campaign runs under the declared real-panel row (specs/p2_design.md "
+            "section 13.1); nothing was read and nothing written",
+        )
+    try:
+        design_row = design_index(design)
+    except KeyError as exc:
+        raise P2Error(P2Refusal.WORLD_NOT_DECLARED, str(exc)) from None
+    if design_row.world_id != world_id or design_row.design_role is not DesignRole.REAL_DISCOVERY:
+        raise P2Error(
+            P2Refusal.REAL_PANEL_WORLD_MISMATCH,
+            f"the real panel's site cannot carry the world {world_id!r} / design {design!r}: the "
+            f"design resolves to {design_row.world_id} ({design_row.design_role}), and the real "
+            "panel's own row is the only world a real-data campaign may be recorded under (a "
+            "real-data run under a synthetic id would enter the [G p.25] campaign-error estimate: "
+            "specs/p2_design.md section 13.1); nothing was read and nothing written",
         )
     panel = build_panel_tables(
         spec=spec,

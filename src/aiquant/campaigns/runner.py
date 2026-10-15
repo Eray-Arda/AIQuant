@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from aiquant.campaigns.baseline import venue_series
+from aiquant.campaigns.baseline import DeclaredBaseline, venue_series
 from aiquant.campaigns.critic import CRITIC_VERSION
 from aiquant.campaigns.errors import CampaignError, CampaignRefusal
 from aiquant.campaigns.interfaces import (
@@ -417,12 +417,17 @@ def review_proposals(critic: Critic, proposals: Sequence[Proposal]) -> CriticRev
 class CampaignOutcome:
     """One campaign's record, the pipeline execution behind it, and the critic after the campaign.
 
+    ``record`` is the record's own mutable JSON mapping: the runner writes its ``budget``,
+    ``world_root``, ``baseline``, ``held_families`` and ``frozen_families`` blocks into it, and a
+    phase driver (``aiquant.phase1.campaign``) may add its own declared blocks (the campaign's grid
+    and limits) to the same mapping before the record is hashed or written.
+
     ``critic`` is ``None`` when no critic was passed to :func:`run_campaign`; otherwise it is the
     advanced instance the filter produced (the caller's own object is never mutated - a critic
     advances through ``accept``, which returns its successor state).
     """
 
-    record: Mapping[str, Any]
+    record: dict[str, Any]
     execution: CampaignExecution
     critic: Critic | None = None
 
@@ -442,6 +447,7 @@ def run_campaign(
     proposer: Proposer,
     budget: BudgetAuthority,
     seed_manifest: Any | None = None,
+    declared_baseline: DeclaredBaseline | None = None,
     declared_baseline_note: str = "",
     cache: FeatureCache | None = None,
     critic_version: str | None = None,
@@ -464,7 +470,15 @@ def run_campaign(
         proposer: the (swappable) proposer.
         budget: the budget authority (C1's ledger for a recorded campaign).
         seed_manifest: the frozen manifest: when given, the seed is proved to belong to its block.
-        declared_baseline_note: a free-text note for a declared baseline artefact.
+        declared_baseline: the **declared** venue baseline a real campaign takes (D148/C6-R8: the
+            frozen artefact, never a re-derivation). When given it **takes precedence** over the
+            in-world equal-weight construction, its label becomes the record's baseline note and its
+            ``identity`` is written into the record's ``baseline.declared`` block. A declared
+            series that does not carry exactly one value per return day refuses
+            (``BASELINE_MISSING``: nothing is trimmed or filled). ``None`` is the fixture-scale
+            path, where C6-R8's in-world series is the ratified construction.
+        declared_baseline_note: a free-text note for a declared baseline artefact (recorded beside
+            the note the series carries).
         cache: an optional feature cache (the evaluator's own, region-gated).
         critic_version: the critic that reviewed the campaign, when one did (Phase 1's LLM critic
             records its own version, PD54); the 0C scripted critic's version is the default. A
@@ -522,7 +536,7 @@ def run_campaign(
     review: CriticReview | None = None if critic is None else review_proposals(critic, proposed)
     proposals = proposed if review is None else review.accepted
     baseline_returns, baseline_note = venue_series(
-        world, decisions=decisions, return_days=return_days
+        world, decisions=decisions, return_days=return_days, declared=declared_baseline
     )
     if declared_baseline_note:
         baseline_note = f"{baseline_note}; {declared_baseline_note}"
@@ -595,6 +609,12 @@ def run_campaign(
     record["world_root"] = str(world_root)
     record["baseline"] = {
         "note": baseline_note,
+        "declared": None if declared_baseline is None else declared_baseline.record_block(),
+        "declared_reason": (
+            "no_declared_series_was_passed: the in-world construction was used (C6-R8)"
+            if declared_baseline is None
+            else None
+        ),
         "decision_scenario": str(settings.spec.value("costs.decision_scenario")),
         "scenarios_reported": list(settings.spec.value("costs.all_scenarios_reported")),
     }

@@ -15,17 +15,22 @@ Two public surfaces:
   accounting check (the runner's count == the registry's).
 
 :mod:`aiquant.phase1.benchmark` is the **D148** declared venue baseline (the frozen PB5
-``venue_benchmark`` artefact read, verified and aligned against the campaign's decision grid, never
-re-derived), and :mod:`aiquant.phase1.cli` is the operator entry (``make p2``). No module of
-``aiquant.campaigns``, ``aiquant.nulls`` or the C3 evaluator is modified by this package, and no
-real campaign is run by it: the controller launches P2 ([G p.32]: the moment real discovery
-performance is first viewed).
+``venue_benchmark`` artefact read, verified and aligned against the campaign's covered grid, never
+re-derived), and :mod:`aiquant.phase1.cli` is the operator entry (``make p2``). The controller's
+rulings on this package's escalations (``specs/p2_design.md`` §13) are the only changes this
+package makes outside itself: the declared real-world index row (``nulls/manifest.py``), the
+runner's declared-baseline parameter and the record's declared-baseline block
+(``campaigns/runner.py``, ``campaigns/baseline.py``), and the real-panel site's own grid and limits
+(here). Everything else of ``aiquant.campaigns``, ``aiquant.nulls`` and the C3 evaluator is
+untouched, and no real campaign is run by this package: the controller launches P2 ([G p.32]: the
+moment real discovery performance is first viewed).
 """
 
 from __future__ import annotations
 
 from aiquant.phase1.benchmark import (
     BenchmarkAlignment,
+    DeclaredVenueBaseline,
     FrozenBenchmark,
     alignment_of,
     declared_venue_baseline,
@@ -35,6 +40,7 @@ from aiquant.phase1.campaign import (
     P2CampaignConfig,
     P2CampaignResult,
     TrialRecording,
+    campaign_limits,
     campaign_receipt,
     discovery_summary,
     run_p2_campaign,
@@ -57,6 +63,7 @@ from aiquant.phase1.site import (
 __all__ = [
     "ArchiveEntry",
     "BenchmarkAlignment",
+    "DeclaredVenueBaseline",
     "FrozenBenchmark",
     "P2CampaignConfig",
     "P2CampaignResult",
@@ -70,6 +77,7 @@ __all__ = [
     "TrialRecording",
     "alignment_of",
     "build_panel_tables",
+    "campaign_limits",
     "campaign_receipt",
     "declared_venue_baseline",
     "discovery_context",
