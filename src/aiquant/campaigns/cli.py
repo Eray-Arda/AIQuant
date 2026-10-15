@@ -49,6 +49,7 @@ from aiquant.campaigns.phases import (
 from aiquant.campaigns.runner import CampaignSettings, require_fitted_generator
 from aiquant.campaigns.runtime import SliceMeasurement
 from aiquant.campaigns.seeds import (
+    FrozenManifestIdentity,
     SeedManifest,
     draw_manifest,
     frozen_manifest_identity,
@@ -56,6 +57,7 @@ from aiquant.campaigns.seeds import (
     seed_blocks_from_spec,
 )
 from aiquant.gates.jsonschema_lite import SchemaError, load_schema
+from aiquant.runs.errors import RunnerError
 from aiquant.search.dsl import load_limits
 from aiquant.search.spec import FROZEN_STATUS, load_search_spec
 from aiquant.search.stats.spec import load_c4_parameters
@@ -177,6 +179,80 @@ def _principal_designs(settings: CampaignSettings) -> tuple[str, ...]:
     return tuple(str(design) for design in designs)
 
 
+def _is_the_pinned_manifest(manifest: SeedManifest, identity: FrozenManifestIdentity) -> bool:
+    """Whether the drawn manifest **is** the frozen one (id, freeze instant, canonical digest)."""
+    return (
+        manifest.manifest_id == identity.manifest_id
+        and manifest.frozen_at == identity.frozen_at
+        and manifest.sha256() == identity.sha256
+    )
+
+
+def _spec_declared_manifest(
+    settings: CampaignSettings, identity: FrozenManifestIdentity
+) -> SeedManifest:
+    """The manifest the spec's **own declared shape** draws: what the pin must describe (C6-R13).
+
+    The shape is the spec's frozen leaves (``seed_blocks_from_spec``) and the identity the pin's
+    own ``manifest_id``/``frozen_at``, so the reconstruction is a pure function of the spec: its
+    canonical digest equals the pinned ``sha256`` exactly when the pin describes this spec's
+    declared certification manifest.
+    """
+    return draw_manifest(
+        settings.spec,
+        seed_blocks_from_spec(settings.spec),
+        frozen_at=identity.frozen_at,
+        manifest_id=identity.manifest_id,
+    )
+
+
+def _fixture_scale_identity_note(
+    settings: CampaignSettings, manifest: SeedManifest, identity: FrozenManifestIdentity
+) -> str | None:
+    """The written reason a fixture-scale run does not compare its drawn manifest with the pin.
+
+    A fixture-scale run substitutes the manifest **shape** with declared arguments (the D46
+    pattern; C6-A6's precedent): the design set gains ``planted_edge`` so the power phase draws
+    from its own certification seed block while the counts stay the spec's. The pin covers the
+    spec's declared **certification** manifest, so a substituted draw can never equal it - and the
+    substitution must be admitted out loud rather than by weakening the pin.
+
+    The skip is therefore narrow and is itself checked before it is taken: it applies only when
+
+    * the drawn manifest is **not** the pinned one (a drawn manifest that *is* the pin is returned
+      with nothing to record), and
+    * the pin **verifies against the spec's own declared shape**
+      (:func:`_spec_declared_manifest`, the C0b pin's own construction).
+
+    A pin that does not describe the spec's declared shape - absent, or mutated, or drawn for some
+    other shape - fails that check and ``require_manifest_identity`` is enforced, so a redrawn or
+    foreign manifest is still refused (``SEED_MANIFEST_MISMATCH``).
+
+    Returns:
+        The note (printed by the caller and written into the fixture ``manifest.json``), or
+        ``None`` when the comparison must run.
+    """
+    if _is_the_pinned_manifest(manifest, identity):
+        return None
+    declared = _spec_declared_manifest(settings, identity)
+    if declared.sha256() != identity.sha256:
+        return None
+    return (
+        "skipped: FIXTURE_SCALE_MANIFEST_SUBSTITUTION - the pin "
+        f"({identity.manifest_id} @ {identity.frozen_at}, sha256 {identity.sha256}) verifies "
+        "against the spec's own declared certification shape (designs "
+        f"{list(declared.designs)}, {declared.campaigns_per_design} certification and "
+        f"{declared.calibration_campaigns_per_design} calibration campaigns per design, first "
+        f"seed {declared.seeds('calibration', declared.designs[0])[0]}), and this fixture-scale "
+        f"run draws a declared substitution of it (designs {list(manifest.designs)}: the "
+        "principal designs plus planted_edge, the power phase's own seed block), drawn sha256 "
+        f"{manifest.sha256()}; the pinned digest is therefore not comparable and is not compared "
+        "- a fixture-scale run is not the [G p.25] certification (C6-A6's pattern) - while the "
+        "pinned digest itself was verified against the spec's declared shape first; the drawn "
+        "digest is recorded in the record and in manifest.json"
+    )
+
+
 def _seed_manifest(args: argparse.Namespace, settings: CampaignSettings) -> SeedManifest:
     """Draw the manifest from the spec's declared procedure and frozen identity (C6-A3; plan C6).
 
@@ -190,6 +266,13 @@ def _seed_manifest(args: argparse.Namespace, settings: CampaignSettings) -> Seed
     deviation** (the D46 pattern: a fixture-scale run is not the certification). It is printed and
     recorded in ``manifest.json``; the pinned digest is then not comparable and is not compared
     silently. In the frozen mode no override is accepted at all.
+
+    A fixture-scale run with **no** override still substitutes the shape (``planted_edge`` joins the
+    design set), so its drawn digest cannot equal the certification pin on a spec whose pin is the
+    real one either. That substitution is admitted only when the pin verifies against the spec's
+    declared shape, is printed like every other declared deviation and is recorded in the fixture
+    ``manifest.json`` (:func:`_fixture_scale_identity_note`); the frozen (non-fixture-scale) path
+    always enforces the pin.
     """
     identity = frozen_manifest_identity(settings.spec)
     overridden = bool(args.worlds) or args.manifest_id is not None or args.frozen_at is not None
@@ -222,6 +305,11 @@ def _seed_manifest(args: argparse.Namespace, settings: CampaignSettings) -> Seed
             "the drawn digest is recorded in the record and manifest.json\n"
         )
         return manifest
+    if args.fixture_scale:
+        note = _fixture_scale_identity_note(settings, manifest, identity)
+        if note is not None:
+            sys.stdout.write(f"manifest identity: {note}\n")
+            return manifest
     return require_manifest_identity(manifest, identity)
 
 
@@ -381,6 +469,13 @@ def _run_gate_c(args: argparse.Namespace) -> int:
         repo_root=Path(args.repo_root),
     )
     manifest = _seed_manifest(args, settings)
+    # the same note `_seed_manifest` printed (one helper, one condition): recorded in the fixture
+    # manifest.json beside the schema derivation, and absent from a real run's manifest
+    manifest_identity_note = (
+        _fixture_scale_identity_note(settings, manifest, frozen_manifest_identity(settings.spec))
+        if args.fixture_scale
+        else None
+    )
     calibration = run_phase(_phase_config(args, settings, manifest, phase=CALIBRATION_PHASE))
     certification = run_phase(_phase_config(args, settings, manifest, phase=CERTIFICATION_PHASE))
     power = run_phase(_phase_config(args, settings, manifest, phase=POWER_PHASE))
@@ -410,7 +505,14 @@ def _run_gate_c(args: argparse.Namespace) -> int:
         )
         sys.stdout.write(f"schema derivation: {note}\n")
     out_dir = Path(args.out_dir) if args.fixture_scale else _REPO / "reports" / "gate_c"
-    written = write_record(record, inputs, directory=out_dir, schema=schema, schema_note=note)
+    written = write_record(
+        record,
+        inputs,
+        directory=out_dir,
+        schema=schema,
+        schema_note=note,
+        manifest_identity_note=manifest_identity_note,
+    )
     for path in written:
         sys.stdout.write(f"wrote {path}\n")
     sys.stdout.write(f"status: {record['status']}\n")
@@ -546,18 +648,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     """The entry point: ``calibrate`` returns after one phase, ``gate-c`` writes the record."""
     args = build_parser().parse_args(argv)
     if args.out_dir is None:
+        # the documented fixture homes (``specs/c6_design.md`` §13, the ``gate-c`` recipe comment):
+        # ``data/reports/campaigns`` for the campaign phases and ``data/reports/gate_c_fixture`` for
+        # a fixture-scale Gate C record, so a fixture record never shares a directory with the
+        # campaign artefacts (and never touches ``reports/gate_c/``)
         args.out_dir = str(
-            _FIXTURE_OUT if args.fixture_scale else _REPO / "data" / "reports" / "campaigns"
+            _FIXTURE_GATE_C_OUT if args.fixture_scale and args.command == "gate-c" else _FIXTURE_OUT
         )
     try:
         if args.command == "gate-c":
             return _run_gate_c(args)
         return _run_calibrate(args)
-    except (CampaignError, SchemaError) as exc:
+    except (CampaignError, SchemaError, RunnerError) as exc:
         # a record-schema violation refuses the same way every other boundary does (the gate_b
-        # main pattern, aiquant.gates.gate_b: SchemaError beside the typed error): a clear REFUSED
-        # line carrying every violated pointer and the standard refusal exit code, never a
-        # traceback. Nothing is written by a refused write (``write_record`` validates first).
+        # main pattern, aiquant.gates.gate_b: SchemaError beside the typed error), and so does the
+        # runner's own refusal type (``aiquant.runs.errors.RunnerError``: e.g. the provenance
+        # boundary's "the runner code is not committed" on a dirty tree, whose docstring already
+        # says the run is REFUSED). Each one prints a clear REFUSED line with the standard refusal
+        # exit code, never a traceback. Nothing is written by a refused write
+        # (``write_record`` validates first).
         sys.stderr.write(f"REFUSED: {exc}\n")
         return EXIT_REFUSED
     except OSError as exc:

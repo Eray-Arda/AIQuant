@@ -225,12 +225,24 @@ class Extrapolation:
         return Decimal(self.total.hours)
 
     def cost_note(self) -> str:
-        """The record's ``cost_note`` line ([G p.25]: published beside the estimates)."""
+        """The record's ``cost_note`` line ([G p.25]: published beside the estimates).
+
+        The line labels the number it travels with: ``runtime_hours`` is the [G p.33] Days-9-10
+        **declared estimate** extrapolated to the certified counts, never a measured wall. A
+        measured duration cannot enter a byte-reproducible artefact and is deliberately excluded
+        from it, so the measured wall of the certification runs is published outside the record, in
+        ``docs/verification_log.md`` (the 2026-10-15 certification row: the phases ran in 4 m 36 s
+        per full pass). The text is a code constant: two regenerations write it byte-identically.
+        """
         return (
             f"the total covers the {self.stages[0].units} certification campaigns + the "
             f"{self.stages[1].units} calibration campaigns + the {self.stages[2].units} planted "
             "power runs; compute only, because the model cost is null with reason "
-            f"{MODEL_COST_REASON}"
+            f"{MODEL_COST_REASON}; runtime_hours is the [G p.33] Days-9-10 declared estimate "
+            "extrapolated to the certified counts, not a measured wall; the measured wall of the "
+            "certification runs is published in docs/verification_log.md (2026-10-15 row: the "
+            "phases ran in 4 m 36 s per full pass), and a measured duration is deliberately "
+            "excluded from this byte-reproducible record"
         )
 
 

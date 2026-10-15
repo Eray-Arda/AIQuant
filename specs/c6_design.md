@@ -347,6 +347,23 @@ controller's to rule at `reports/gate_c/`. No code path floors, omits or special
   separate rule - it calls the same check over the proposal it rebuilds from the prompt, which
   carries `declared_parameters` - and the conformance suite pins the agreement with a declared
   parameter in play.
+* **C6-R16 (new, declared reading) — `runtime_hours` is a declared estimate, never a measured
+  wall.** The record's acceptance is byte-identical regeneration plus the A1-A12 contents
+  (S28), and a measured duration cannot enter a byte-reproducible artefact: wall-clock seconds
+  differ between hosts and between runs of the same host. The published
+  `runtime_and_cost.runtime_hours` is therefore the [G p.33] Days-9-10 **declared estimate**
+  extrapolated to the certified counts by `runtime.extrapolate` (the declared slice measurement is
+  the CLI's `_DECLARED_SLICE` unless `--no-extrapolation`), and the record's `cost_note` labels it
+  in words: it names the estimate, points at the measured wall of the certification runs
+  (`docs/verification_log.md`, the 2026-10-15 certification row: the phases ran in 4 m 36 s per
+  full pass) and states that a measured duration is deliberately excluded from the record. The
+  note is a code constant (`runtime.Extrapolation.cost_note`), so two regenerations write it
+  byte-identically. `reports/gate_c/record_schema.json`'s `runtime_and_cost.runtime_hours` carries
+  the same reading as a **description** (a description edit, not a field revision: the type, the
+  bounds, the required list and every other key of the block are unchanged, so the C6-A5/C6-A8
+  revision procedure does not apply). No number is invented here: `19.7333333333` is the declared
+  estimate the [G p.33] discipline fixes, and `4 m 36 s` is the published measurement the
+  verification log carries.
 
 ## 8. Campaign-level parallelism (designed in from day one)
 
@@ -404,7 +421,10 @@ certification campaigns + 4 × 20 calibration campaigns + the 1,000 planted powe
 units), publishes the [G p.33] literal 100-campaign estimate beside it with its own source label,
 and prints their **14.8× ratio** rather than one number that hides the other (C6-R7). The per-unit
 count is the **realized** unique-evaluation count of the runs, never the 1,000 ceiling (PD41); the
-ceiling case (400,000 evaluations, 333.3333333333 h) is published as the counterfactual.
+ceiling case (400,000 evaluations, 333.3333333333 h) is published as the counterfactual. The
+published `runtime_hours` is this **declared estimate**, never a measured wall, and the record's
+`cost_note` labels it as such (C6-R16, §7): the measured wall of the certification runs is published
+outside the record, in `docs/verification_log.md` (the 2026-10-15 certification row).
 
 ## 11. Failure modes considered
 

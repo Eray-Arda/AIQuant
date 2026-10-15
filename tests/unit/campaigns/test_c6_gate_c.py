@@ -287,6 +287,25 @@ def test_the_gate_rows_and_the_verbatim_statements() -> None:
     assert record["runtime_and_cost"]["runtime_hours"] == pytest.approx(19.7333333333)
 
 
+def test_the_record_labels_its_runtime_as_a_declared_estimate() -> None:
+    """The record's ``runtime_hours`` is the [G p.33] declared estimate, and its note says so.
+
+    A measured wall cannot enter a byte-reproducible record (S28), so the number must not read as
+    one: the note names the estimate, points at the measured wall's published home
+    (``docs/verification_log.md``, the 2026-10-15 certification row) and states the exclusion. The
+    markdown twin carries the same line, so a reader of either artefact sees the label.
+    """
+    record = build_record(_exemplar_inputs())
+    note = record["runtime_and_cost"]["cost_note"]
+    assert "the [G p.33] Days-9-10 declared estimate" in note
+    assert "not a measured wall" in note
+    assert "docs/verification_log.md" in note
+    assert "4 m 36 s" in note
+    assert "deliberately excluded from this byte-reproducible record" in note
+    assert record["runtime_and_cost"]["runtime_hours"] == pytest.approx(19.7333333333)
+    assert note in render_markdown(record)
+
+
 def test_every_open_exception_is_on_page_one_and_in_the_appendix() -> None:
     """C6-A7: the register's open rows (today E1-E5) are carried and rendered twice."""
     exceptions = open_exceptions(REGISTER)
