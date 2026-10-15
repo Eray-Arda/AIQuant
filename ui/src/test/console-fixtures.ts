@@ -1,0 +1,486 @@
+/**
+ * Fixture payloads for the console panel tests.
+ *
+ * Small synthetic samples that follow the REAL payload shapes `ui/scripts/console-*.mjs` emits —
+ * only the fields a panel reads, arranged as the service arranges them. Production payloads (a
+ * registry with thousands of candidates, a 50 000-byte log tail, a multi-MB Gate C record) are
+ * never copied into the repository.
+ */
+import type {
+  ActivityPayload,
+  CampaignsPayload,
+  Candidate,
+  FindingsPayload,
+  JobStatus,
+  OverviewPayload,
+  TrialsPayload,
+} from "../console/types";
+
+/** The job every Activity fixture varies, so a test can spread it without an index lookup. */
+export const PAIR_JOB: JobStatus = {
+  id: "pb5-baselines-pair",
+  label: "PB5 frozen baselines — concurrent pair A + B",
+  phase: "0B",
+  command: "zsh /tmp/pb5_pair_conc.sh",
+  started_at_utc: "2026-10-12T13:33:18Z",
+  expected_completion_utc: null,
+  notes: "attempt 2, detached from fc7da34",
+  pid: 41337,
+  pid_source: 'the manifest entry\'s "pid"',
+  pid_file: null,
+  pid_alive: true,
+  verdict: "running",
+  verdict_basis: "pid 41337 is alive and the log advanced between the two observations",
+  log: {
+    declared_path: "/tmp/pb5_pair_conc.log",
+    present: true,
+    error: null,
+    mtime_utc: "2026-10-12T17:59:58.000Z",
+    seconds_since_last_write: 2,
+    byte_range: { start: 0, end: 48, total_bytes: 48, returned_bytes: 48 },
+    truncated: false,
+    text: "== PB5 A + B concurrent 2026-10-12T13:33:18Z ==\n",
+  },
+  log_advancing: true,
+  observed_window_seconds: 5,
+  elapsed_seconds: 16002,
+  started_in_future: false,
+  elapsed_note: null,
+  artifacts: [
+    { path: "reports/pb5/baselines.json", state: "absent", basis: "not produced yet" },
+    {
+      path: "reports/pb5/baselines.md",
+      state: "present",
+      bytes: 2048,
+      mtime_utc: "2026-10-12T12:00:00.000Z",
+      url: "/artifacts/reports/pb5/baselines.md",
+    },
+  ],
+};
+
+export const ACTIVITY_RUNNING: ActivityPayload = {
+  as_of_utc: "2026-10-12T18:00:00.000Z",
+  recorded: true,
+  reason: null,
+  error: null,
+  manifest: { path: "data/runs/jobs.json", present: true, bytes: 640, mtime_utc: "2026-10-12T13:33:18.000Z" },
+  jobs: [PAIR_JOB],
+  invalid_entries: [],
+  tail_bytes: 8192,
+  liveness_note:
+    "a job is never reported as running on the strength of a fresh log alone: the pid decides, and the log only corroborates.",
+};
+
+/** The same run, after it exited: the pid is gone but the log is still there and recent. */
+export const ACTIVITY_DEAD_PID: ActivityPayload = {
+  ...ACTIVITY_RUNNING,
+  jobs: [
+    {
+      ...PAIR_JOB,
+      pid_alive: false,
+      verdict: "not_running",
+      verdict_basis: "pid 41337 does not exist (the process has exited)",
+      log_advancing: null,
+      log: { ...PAIR_JOB.log, text: "PB5 CONCURRENT PAIR DONE\n", byte_range: null, truncated: null },
+    },
+  ],
+};
+
+export const ACTIVITY_NONE_RECORDED: ActivityPayload = {
+  as_of_utc: "2026-10-12T18:00:00.000Z",
+  recorded: false,
+  reason: "no jobs manifest exists at this path",
+  error: null,
+  manifest: { path: "data/runs/jobs.json", present: false },
+  jobs: [],
+  invalid_entries: [],
+  tail_bytes: 8192,
+  liveness_note: "a job is never reported as running on the strength of a fresh log alone.",
+};
+
+export const OVERVIEW: OverviewPayload = {
+  as_of_utc: "2026-10-12T18:00:00.000Z",
+  activity: { recorded: true, manifest_path: "data/runs/jobs.json", jobs: 1, running: 1, invalid_entries: 0 },
+  trials: {
+    available: true,
+    reason: null,
+    candidates: 3,
+    promoted: 1,
+    source: { path: "data/registry.sqlite", sha256: "a".repeat(64), bytes: 73728, mtime_utc: "2026-10-12T17:00:00.000Z" },
+    schema: { user_version: 3, expected_user_version: 3, tables: 17, missing_tables: [] },
+  },
+  findings: { holdout_reads_recorded: 0 },
+  campaigns: {
+    available: false,
+    reason: "absent",
+    records: null,
+    source: null,
+    gate_c_available: false,
+    gate_c_status: null,
+    gate_c_present_properties: 0,
+    gate_c_required_properties: 21,
+  },
+};
+
+const SAMPLE_DSL = [
+  "strategy: trend_v1",
+  "score: rank(momentum(close, days=1d))",
+  "mask: eligible",
+  "portfolio: top_bottom_quintile",
+  "gross_limit: 0.98",
+  "decision: daily_00_UTC",
+  "execution: next_hour_with_delay_costs",
+].join("\n");
+
+/** The promoted candidate every Trials fixture varies, so a test can spread it without an index. */
+export const PROMOTED_CANDIDATE: Candidate = {
+  attempt_id: "att-0001",
+  trial_id: "trial-0001",
+  hypothesis_id: "hyp-0001",
+  campaign_id: "cal-zero-edge-0001",
+  canonical_hash: "c".repeat(64),
+  canonical_hash_reason_code: null,
+  state: "frozen_for_validation",
+  state_source: "trial_attempt.outcome",
+  derived_state: "frozen_for_validation",
+  derived_state_source: "the last event's to_state (Registry.current_state)",
+  state_transitions: [
+    { event_id: 1, from_state: null, to_state: "proposed", created_at_utc: "2026-10-12T09:00:00.000000Z" },
+    {
+      event_id: 2,
+      from_state: "screened",
+      to_state: "frozen_for_validation",
+      created_at_utc: "2026-10-12T09:00:00.000000Z",
+    },
+  ],
+  chain_position: 5,
+  created_at_utc: "2026-10-12T09:09:00.000000Z",
+  code_commit: "0".repeat(40),
+  return_vector: true,
+  evaluation_reused: false,
+  parent_ids: null,
+  reuses_evaluation_of: null,
+  retry_of: null,
+  predecessor_state: null,
+  inputs_changed: null,
+  predecessor_canonical_hash: null,
+  family: "cross_sectional_reversal",
+  mechanism: "cross_sectional_reversal mechanism",
+  expected_sign: "positive",
+  falsification_condition: "the effect reverses out of sample",
+  null_reasons: { parent_ids: "no_predecessor" },
+  canonical_dsl: SAMPLE_DSL,
+  original_proposal: SAMPLE_DSL,
+  parameters: [],
+  portfolio_rule: "top_bottom_quintile",
+  compiler_version: "c2-v1",
+  spec_code_commit: "0".repeat(40),
+  gate_values: [
+    { gate: "feasibility", verdict: "passed" },
+    { gate: "primary_test", verdict: "not_rejected" },
+  ],
+  rejection_reasons: null,
+  costs: { declared_scenario: "1x", taker_bp_per_side: 10 },
+  proposer_policy_version: "scripted-pd40-v1",
+  proposer_seed: 4242,
+  seed_reason: null,
+  model_version: null,
+  prompt_hash: null,
+  elapsed_time_seconds: 12.5,
+  cost: { currency: "USD", amount: "0.00", reason: "no_llm_in_0c" },
+};
+
+export const TRIALS_AVAILABLE: TrialsPayload = {
+  as_of_utc: "2026-10-12T18:00:00.000Z",
+  available: true,
+  source: { path: "data/registry.sqlite", sha256: "b".repeat(64), bytes: 73728, mtime_utc: "2026-10-12T17:00:00.000Z" },
+  schema: { user_version: 3, expected_user_version: 3, tables: 17, missing_tables: [] },
+  tallies: {
+    label: "tally of the rows rendered below",
+    by_state: {
+      proposed: 0,
+      invalid: 1,
+      duplicate: 0,
+      queued: 0,
+      running: 0,
+      failed: 0,
+      completed: 0,
+      screened: 0,
+      rejected: 1,
+      frozen_for_validation: 1,
+      frozen_for_holdout: 0,
+      final_decision: 0,
+    },
+    candidates: 3,
+    total_attempts_in_registry: 3,
+    truncated: false,
+    limit: 200,
+  },
+  candidates: [PROMOTED_CANDIDATE],
+  lifecycle: {
+    states: [
+      "proposed",
+      "invalid",
+      "duplicate",
+      "queued",
+      "running",
+      "failed",
+      "completed",
+      "screened",
+      "rejected",
+      "frozen_for_validation",
+      "frozen_for_holdout",
+      "final_decision",
+    ],
+    initial: "proposed",
+    terminal: ["invalid", "duplicate", "failed", "rejected", "final_decision"],
+    transitions: [
+      ["proposed", "queued"],
+      ["screened", "frozen_for_validation"],
+    ],
+    chain_stages: [
+      ["proposed"],
+      ["invalid", "duplicate", "queued"],
+      ["running"],
+      ["failed", "completed"],
+      ["screened", "rejected"],
+      ["frozen_for_validation"],
+      ["rejected", "frozen_for_holdout"],
+      ["final_decision"],
+    ],
+    first_position: { proposed: 0, frozen_for_validation: 5 },
+  },
+  holdout_receipts: [],
+  campaign_receipts: [],
+  campaign_events: [],
+  warnings: [],
+  limit: 200,
+  max_limit: 2000,
+};
+
+/** A candidate whose DSL never compiled, and whose derived state disagrees with its row. */
+export const TRIALS_NO_DSL: TrialsPayload = {
+  ...TRIALS_AVAILABLE,
+  candidates: [
+    {
+      ...PROMOTED_CANDIDATE,
+      attempt_id: "att-0003",
+      trial_id: null,
+      canonical_hash: null,
+      canonical_hash_reason_code: "compilation_failed",
+      state: "invalid",
+      derived_state: "screened",
+      state_transitions: [],
+      chain_position: 1,
+      family: "past_funding_interaction",
+      canonical_dsl: null,
+      return_vector: false,
+      gate_values: null,
+      elapsed_time_seconds: null,
+      cost: null,
+      null_reasons: { parent_ids: "no_predecessor" },
+    },
+  ],
+};
+
+export const TRIALS_ABSENT: TrialsPayload = {
+  as_of_utc: "2026-10-12T18:00:00.000Z",
+  available: false,
+  reason: "absent",
+  error: null,
+  limit: 200,
+  max_limit: 2000,
+};
+
+export const TRIALS_EMPTY: TrialsPayload = {
+  ...TRIALS_AVAILABLE,
+  candidates: [],
+  tallies: { ...TRIALS_AVAILABLE.tallies!, candidates: 0, total_attempts_in_registry: 0 },
+};
+
+export const FINDINGS: FindingsPayload = {
+  as_of_utc: "2026-10-12T18:00:00.000Z",
+  promoted: {
+    states: ["frozen_for_validation", "frozen_for_holdout", "final_decision"],
+    count: 1,
+    source: "trial_attempt.outcome, restricted to the promotion states",
+    candidates: [
+      {
+        attempt_id: "att-0001",
+        trial_id: "trial-0001",
+        campaign_id: "cal-zero-edge-0001",
+        family: "cross_sectional_reversal",
+        state: "frozen_for_validation",
+        canonical_hash: "c".repeat(64),
+        canonical_dsl: SAMPLE_DSL,
+        created_at_utc: "2026-10-12T09:09:00.000000Z",
+        gate_values: [{ gate: "primary_test", verdict: "not_rejected" }],
+        rejection_reasons: null,
+        parent_ids: null,
+      },
+    ],
+  },
+  shortlist: [
+    {
+      campaign_id: "cal-zero-edge-0001",
+      design: "zero_edge",
+      cap: 3,
+      shortlist_reaching: 4,
+      frozen_families: ["trend", "funding_carry"],
+      held_families: [{ family: "volatility", reason: "shortlist_cap_held" }],
+      frozen_families_count: 2,
+      held_for_shortlist_cap: 1,
+      shortlist_reason: "shortlist_cap_held",
+    },
+  ],
+  holdout: {
+    recorded_reads: 0,
+    receipts: [],
+    exposure_events: [],
+    status: "never_used",
+    status_basis: "no holdout_access_receipt row exists in this registry, so no holdout read has been recorded",
+    never_used_reason: "the real holdout is never read in Phase 0C (PD51); no read has been recorded",
+  },
+  discovery_record: null,
+  absent: [
+    {
+      what: "The shortlist freeze record (P3, PD58)",
+      reason: "the P3 shortlist freeze record has no writer and no path in the repository yet",
+      where_the_data_is: "inside each campaign record: frozen_families, held_families, and stages[7] shortlist_cap",
+      authority: "docs/plan_phase1.md P3",
+    },
+    {
+      what: "The Phase-1 / discovery record (P6)",
+      reason: "the P6 Phase-1 record has no builder, no path and no schema in the repository yet",
+      where_the_data_is: null,
+      authority: "docs/plan_phase1.md P6",
+    },
+  ],
+  sources: {
+    registry: { path: "data/registry.sqlite", sha256: "d".repeat(64), bytes: 73728, mtime_utc: "2026-10-12T17:00:00.000Z" },
+    registry_available: true,
+    registry_reason: null,
+    campaigns_available: true,
+    campaigns_reason: null,
+    campaigns_source: {
+      path: "data/reports/campaigns/records.json",
+      sha256: "e".repeat(64),
+      bytes: 4096,
+      mtime_utc: "2026-10-12T16:00:00.000Z",
+    },
+  },
+};
+
+export const CAMPAIGNS: CampaignsPayload = {
+  as_of_utc: "2026-10-12T18:00:00.000Z",
+  records: {
+    available: true,
+    source: {
+      path: "data/reports/campaigns/records.json",
+      sha256: "f".repeat(64),
+      bytes: 4096,
+      mtime_utc: "2026-10-12T16:00:00.000Z",
+    },
+    count: 1,
+    invalid: [],
+    records: [
+      {
+        campaign_id: "cal-zero-edge-0001",
+        world_id: "zero_edge",
+        design: "zero_edge",
+        design_role: "principal",
+        scale: "fixture_scale",
+        campaign_seed: 4242,
+        code_commit: "0".repeat(40),
+        spec_path: "specs/search_spec.yaml",
+        spec_sha256: "1".repeat(64),
+        reached_primary_test: true,
+        stages: [
+          { stage: 0, name: "admission", reaching: 12, rejected: 0, passed_to_next: 12 },
+          {
+            stage: 7,
+            name: "shortlist_cap",
+            order: 6,
+            reaching: 4,
+            frozen_families: 3,
+            held_for_shortlist_cap: 1,
+            cap: 3,
+          },
+          { stage: 4, name: "primary_test", reaching: 4, null_reasons: { candidate_p: "no_candidate_reached_the_stage" } },
+        ],
+        stage_names: ["admission", "shortlist_cap", "primary_test"],
+        candidate_level_pass_rates: [
+          { gate: "primary_test", reached: 4, passed: 4, rate: "4/4" },
+          { gate: "cost_screen", reached: 0, passed: 0, rate: null, null_reason: "no_candidate_reached_the_stage" },
+        ],
+        critic: {
+          reviewed: 12,
+          reviewed_reason: null,
+          accepted: 4,
+          refused: 8,
+          refused_per_check: { depends_on_unavailable_inputs: 8 },
+          board: [
+            {
+              attempt_id: "att-0001",
+              family: "trend",
+              variant: "trend_v1",
+              accepted: true,
+              failed_checks: [],
+              detail: "mechanism coherence: pass",
+            },
+            {
+              attempt_id: "att-0002",
+              family: "past_funding_interaction",
+              variant: "carry_v1",
+              accepted: false,
+              failed_checks: ["depends_on_unavailable_inputs"],
+              detail: "the C3 panel carries close, eligible and quote_volume only",
+            },
+          ],
+        },
+        promotion: { R_b: 4, I_b: 1, final_decision: null, final_decision_reason: "final_decision_is_phase_1_only" },
+        budget: { hypothesis_proposals: 12, unique_evaluations_used: 14, scheduler_ceiling_respected: true },
+        frozen_families: ["trend", "funding_carry", "cross_sectional_reversal"],
+        held_families: [{ family: "volatility", reason: "shortlist_cap_held" }],
+        runtime_cost: null,
+        runtime_cost_key_present: true,
+        proposer_policy_version: "scripted-pd40-v1",
+        proposer_seed: null,
+        proposer_seed_reason: "deterministic_scripted_proposer_no_rng",
+        critic_version: "scripted-critic-v1",
+        prompt_hash: null,
+        prompt_hash_reason: "no_llm_in_0c",
+        hypothesis_families: { count: 3, declared_variants_per_family: 5 },
+      },
+    ],
+  },
+  gate_c: {
+    available: false,
+    reason: "absent",
+    error: null,
+    path: "reports/gate_c/gate_c.json",
+    required: [
+      "schema_version",
+      "record_type",
+      "status",
+      "spec",
+      "code_commit",
+      "seed_manifest_sha256",
+      "partition_lock",
+      "gates",
+      "certification",
+      "campaigns_reaching_primary_test",
+      "power",
+      "accounting_fixtures_verdict",
+      "structural_traps_verdict",
+      "runtime_and_cost",
+      "certified_budget",
+      "exceptions",
+      "sign_offs",
+      "limitations",
+      "s_item_evidence",
+      "determinism",
+      "enduring_rule",
+    ],
+  },
+};

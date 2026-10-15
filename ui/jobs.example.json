@@ -1,0 +1,79 @@
+{
+  "_comment": [
+    "The jobs manifest CONVENTION, as a copyable example (this file is documentation and is never read by the console).",
+    "",
+    "Copy it to data/runs/jobs.json — gitignored, and the path the console reads by default — or have a",
+    "launcher write that path directly. `--manifest <path>` overrides it.",
+    "",
+    "Schema (schema_version 1). Required per job:",
+    "  id                 a stable id; it is also the key the liveness history is tracked under",
+    "  label              what a viewer reads first",
+    "  phase              the programme phase, e.g. \"0B\", \"0C\", \"1\"",
+    "  command            the command line, verbatim, so the entry says what was actually run",
+    "  started_at_utc     ISO 8601 UTC. Write a Z time; a local time here will read as the future",
+    "  log_path           the file whose tail is shown. repo:<relative> | tmp:<relative> | <repo-relative> | an absolute path",
+    "  artifacts          repository-relative paths under reports/ or data/reports/",
+    "Optional per job:",
+    "  pid                the process whose existence decides liveness",
+    "  pid_file           a file holding the pid, when the launcher writes one (repo: / tmp: / absolute)",
+    "  expected_completion_utc, notes",
+    "",
+    "At least one of pid / pid_file is needed for liveness to be ESTABLISHABLE. With neither, the console",
+    "reports \"cannot be established\" rather than inferring anything from the log — a fresh log mtime is",
+    "never treated as evidence that a process is alive.",
+    "",
+    "One job entry per process whose liveness you want to watch. A launcher that forks its real work into",
+    "children should declare the child that writes the log you will actually read; otherwise the panel",
+    "honestly reports \"running · no output\" for a parent that is merely waiting."
+  ],
+  "schema_version": 1,
+  "jobs": [
+    {
+      "id": "pb5-baselines-pair",
+      "label": "PB5 frozen baselines — the concurrent pair A + B",
+      "phase": "0B",
+      "command": "zsh /tmp/pb5_pair_conc.sh",
+      "started_at_utc": "2026-10-12T13:33:18Z",
+      "pid": 20629,
+      "pid_file": null,
+      "log_path": "/tmp/pb5_pair_conc.log",
+      "artifacts": [
+        "reports/pb5/baselines.json",
+        "reports/pb5/baselines.md",
+        "reports/pb5/baseline_freeze.json"
+      ],
+      "expected_completion_utc": null,
+      "notes": "attempt 2, detached from the clean tip"
+    },
+    {
+      "id": "pb5-baselines-runA",
+      "label": "PB5 baselines — run A (the --freeze run, writing reports/pb5/)",
+      "phase": "0B",
+      "command": "uv run python -m aiquant.crypto.baselines_cli --freeze",
+      "started_at_utc": "2026-10-12T13:33:18Z",
+      "pid": 20638,
+      "pid_file": null,
+      "log_path": "/tmp/pb5_runA.log",
+      "artifacts": [
+        "reports/pb5/baselines.json",
+        "reports/pb5/baselines.md",
+        "reports/pb5/baseline_freeze.json"
+      ],
+      "expected_completion_utc": null,
+      "notes": "the freeze run: it writes the committed baselines and the freeze manifest."
+    },
+    {
+      "id": "example-with-a-pid-file",
+      "label": "An example showing the pid_file form",
+      "phase": "1",
+      "command": "uv run python -m aiquant.campaigns.cli --command calibrate --records-out data/reports/campaigns/records.json",
+      "started_at_utc": "2026-10-12T13:33:18Z",
+      "pid": null,
+      "pid_file": "tmp:aiquant-calibrate.pid",
+      "log_path": "data/reports/campaigns/calibrate.log",
+      "artifacts": ["data/reports/campaigns/records.json"],
+      "expected_completion_utc": null,
+      "notes": "when a launcher writes `echo $$ > $TMPDIR/aiquant-calibrate.pid`, declare pid_file instead of pid. The file must contain the pid and nothing else."
+    }
+  ]
+}

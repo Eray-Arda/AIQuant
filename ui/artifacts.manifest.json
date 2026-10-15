@@ -1,0 +1,214 @@
+{
+  "version": 1,
+  "note": "The canonical artifact list. Paths are repository-relative; the browser fetches <base>/<path> where <base> defaults to /artifacts. `required: false` means the artifact is legitimately absent until its producing job has run - an absent artifact renders as 'not produced yet', never as a zero.",
+  "artifacts": [
+    {
+      "id": "gate_a_record",
+      "path": "reports/gate_a/gate_a.json",
+      "panel": "gate_a",
+      "label": "Gate A record (machine)",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "gate_a_markdown",
+      "path": "reports/gate_a/gate_a.md",
+      "panel": "gate_a",
+      "label": "Gate A record (human)",
+      "format": "markdown",
+      "required": false
+    },
+    {
+      "id": "gate_a_schema",
+      "path": "reports/gate_a/record_schema.json",
+      "panel": "gate_a",
+      "label": "Gate A record schema",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "wp12_packet",
+      "path": "reports/wp12/packet.json",
+      "panel": "wp12",
+      "label": "WP12 reconciliation packet",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "wp12_packet_markdown",
+      "path": "reports/wp12/packet.md",
+      "panel": "wp12",
+      "label": "WP12 reconciliation packet (human)",
+      "format": "markdown",
+      "required": false
+    },
+    {
+      "id": "wp12_evidence_by_instrument",
+      "path": "reports/wp12/evidence_by_instrument.json",
+      "panel": "wp12",
+      "label": "WP12 evidence by instrument",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "runner_account_performance",
+      "path": "reports/runner/account_performance.json",
+      "panel": "equity",
+      "label": "Runner account performance",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "runner_performance",
+      "path": "reports/runner/performance.json",
+      "panel": "equity",
+      "label": "Runner performance",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "runner_counts_and_distributions",
+      "path": "reports/runner/counts_and_distributions.json",
+      "panel": "equity",
+      "label": "Runner counts and signal distributions",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "pb2_universe",
+      "path": "reports/pb2/universe.json",
+      "panel": "pb2",
+      "label": "PB2 crypto universe audit",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "pb2_universe_markdown",
+      "path": "reports/pb2/universe.md",
+      "panel": "pb2",
+      "label": "PB2 crypto universe audit (human)",
+      "format": "markdown",
+      "required": false
+    },
+    {
+      "id": "pb2_universe_runtime",
+      "path": "reports/pb2/universe_runtime.json",
+      "panel": "pb2",
+      "label": "PB2 runtime estimate",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "pb5_baselines",
+      "path": "reports/pb5/baselines.json",
+      "panel": "pb5",
+      "label": "PB5 frozen crypto baselines",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "pb5_baselines_markdown",
+      "path": "reports/pb5/baselines.md",
+      "panel": "pb5",
+      "label": "PB5 frozen crypto baselines (human)",
+      "format": "markdown",
+      "required": false
+    },
+    {
+      "id": "pb5_baseline_freeze",
+      "path": "reports/pb5/baseline_freeze.json",
+      "panel": "pb5",
+      "label": "PB5 freeze manifest",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "pb5_detail_rows",
+      "path": "data/reports/pb5/baselines_detail.jsonl.gz",
+      "panel": "pb5",
+      "label": "PB5 per-day detail rows (gitignored)",
+      "format": "jsonl.gz",
+      "required": false
+    },
+    {
+      "id": "gate_b_record",
+      "path": "reports/gate_b/gate_b.json",
+      "panel": "gate_b",
+      "label": "Gate B record (machine)",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "gate_b_markdown",
+      "path": "reports/gate_b/gate_b.md",
+      "panel": "gate_b",
+      "label": "Gate B record (human)",
+      "format": "markdown",
+      "required": false
+    },
+    {
+      "id": "gate_b_schema",
+      "path": "reports/gate_b/record_schema.json",
+      "panel": "gate_b",
+      "label": "Gate B record schema",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "gate_c_record",
+      "path": "reports/gate_c/gate_c.json",
+      "panel": "gate_c",
+      "label": "Gate C record (machine)",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "gate_c_markdown",
+      "path": "reports/gate_c/gate_c.md",
+      "panel": "gate_c",
+      "label": "Gate C record (human)",
+      "format": "markdown",
+      "required": false
+    },
+    {
+      "id": "gate_c_manifest",
+      "path": "reports/gate_c/manifest.json",
+      "panel": "gate_c",
+      "label": "Gate C dependency-resolution manifest",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "gate_c_schema",
+      "path": "reports/gate_c/record_schema.json",
+      "panel": "gate_c",
+      "label": "Gate C record schema",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "c0b_partition_lock",
+      "path": "reports/gate_c/c0b/partition_lock.json",
+      "panel": "gate_c",
+      "label": "C0b measured partition lock",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "c0b_merne",
+      "path": "reports/gate_c/c0b/merne.json",
+      "panel": "gate_c",
+      "label": "C0b MERNE measurement",
+      "format": "json",
+      "required": false
+    },
+    {
+      "id": "c0b_manifest",
+      "path": "reports/gate_c/c0b/manifest.json",
+      "panel": "gate_c",
+      "label": "C0b dependency manifest",
+      "format": "json",
+      "required": false
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec nulls calibrate gate-c recon-packet
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec nulls calibrate gate-c recon-packet ui console
 
 check: lint format-check typecheck oracles test
 
@@ -318,6 +318,28 @@ recon-packet:
 # GATE_A_ARGS=--allow-dirty records '<sha>-dirty' for uncommitted code.
 gate-a:
 	uv run python -m aiquant.gates.gate_a $(GATE_A_ARGS)
+
+# UI v1 (docs/ui.md): the read-only dashboard over the committed artifacts. Installs the
+# pinned npm dependencies and type-checks + builds the static bundle into ui/dist/. It reads
+# the repository and writes nothing outside ui/ (node_modules and dist are gitignored).
+# This target only builds. To look at it: `cd ui && npm run dev` (http://127.0.0.1:5173);
+# to run the vitest suite: `cd ui && npm test`; to refresh the digest index after artifacts
+# have appeared or changed: `cd ui && npm run index`. The artifact server is read-only and
+# binds to 127.0.0.1 by default because it serves the repository's reports/ and data/reports/.
+ui:
+	cd ui && npm install
+	cd ui && npm run build
+
+# The admin console v2: the same bundle plus the read-only data layer (Activity, Trials,
+# Findings, Campaigns) served by one stdlib-only Node service on 127.0.0.1. GET and HEAD
+# only; it never executes a shell, never writes to the repository, and opens the registry
+# with mode=ro on a copy in its own temporary directory. Point it at another checkout with
+#   make console CONSOLE_ARGS="--repo-root /path/to/checkout --port 5174"
+# and see ui/scripts/console-cli.mjs --help for the rest.
+console:
+	cd ui && npm install
+	cd ui && npm run build
+	cd ui && npm run console -- $(CONSOLE_ARGS)
 
 # The targets below are deliberate stubs: they exit 2 and never fake success.
 acquire:
