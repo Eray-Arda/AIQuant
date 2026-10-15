@@ -7,7 +7,8 @@ refusal is a campaign-entry matter (plan_phase0c section 8; specs/c0_design.md a
 
 ``--require-frozen`` is the campaign entry used by the later ``make calibrate``: it calls the
 loader's :func:`aiquant.search.spec.require_frozen` and exits 2 with the refusal message when the
-status is not ``FROZEN_v1``. The command reads no network and no data/ files; the output is a pure
+status is not ``FROZEN_STATUS`` (``FROZEN_v2``; ``FROZEN_v1`` is superseded). The command reads
+no network and no data/ files; the output is a pure
 function of the spec file (determinism: two runs print the same hash).
 """
 
@@ -20,6 +21,7 @@ from pathlib import Path
 
 from aiquant.search.spec import (
     DEFAULT_SPEC_PATH,
+    FROZEN_STATUS,
     SearchSpecError,
     iter_parameters,
     load_search_spec,
@@ -31,7 +33,8 @@ __all__ = ["EXIT_OK", "EXIT_REFUSED", "main"]
 EXIT_OK: int = 0
 EXIT_REFUSED: int = 2
 _REFUSED_HINT: str = (
-    "campaign use: refused unless metadata.status is FROZEN_v1 (enforce with --require-frozen)"
+    f"campaign use: refused unless metadata.status is {FROZEN_STATUS} "
+    "(enforce with --require-frozen)"
 )
 
 
@@ -50,7 +53,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--require-frozen",
         action="store_true",
-        help="campaign entry: refuse any status other than FROZEN_v1 (exit 2)",
+        help=f"campaign entry: refuse any status other than {FROZEN_STATUS} (exit 2)",
     )
     args = parser.parse_args(argv)
     spec_path: Path = args.spec
@@ -70,7 +73,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"spec_version: {spec.value('metadata.spec_version')}",
         f"sha256: {spec.sha256}",
         f"parameters: {n_parameters} (unresolved: {n_unresolved})",
-        "campaign use: ALLOWED (FROZEN_v1)" if args.require_frozen else _REFUSED_HINT,
+        f"campaign use: ALLOWED ({FROZEN_STATUS})" if args.require_frozen else _REFUSED_HINT,
     ]
     sys.stdout.write("".join(line + "\n" for line in lines))
     return EXIT_OK

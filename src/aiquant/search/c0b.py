@@ -58,13 +58,20 @@ from aiquant.search.partition import (
     partition_request_from_spec,
 )
 from aiquant.search.spec import (
-    FROZEN_STATUS,
     SearchSpec,
     SearchSpecError,
-    load_frozen_search_spec,
+    SearchSpecNotFrozenError,
     parse_search_spec,
 )
 from aiquant.search.spec_fill import LeafFill, SpecFillError, apply_fills
+
+#: The status C0b's flip **wrote** (``specs/c0b_design.md`` C0b-12). It is pinned here, not read
+#: from the loader: C5 re-issued the spec as ``FROZEN_v2`` ([G p.9]; PD45) and moved
+#: ``aiquant.search.spec.FROZEN_STATUS`` with it, while the C0b record (its fills, its artifacts
+#: and the replay tests over its recorded copies) must keep producing and accepting exactly the
+#: bytes it produced. A C0b flip on a copy therefore writes ``FROZEN_v1``; the *loader's* frozen
+#: status — and so a campaign's — is ``FROZEN_v2``.
+C0B_FROZEN_STATUS: Final = "FROZEN_v1"
 
 __all__ = [
     "ARTIFACT_FILES",
@@ -365,10 +372,10 @@ def spec_fills(measurement: C0bMeasurement) -> tuple[LeafFill, ...]:
     fills: list[LeafFill] = [
         LeafFill(
             path="metadata.status",
-            value=FROZEN_STATUS,
+            value=C0B_FROZEN_STATUS,
             source="[G p.3, 35]; docs/plan_phase0c.md C0",
             note=(
-                f"{FROZEN_STATUS} (C0b, frozen at {identity.frozen_at}): the partition lock is "
+                f"{C0B_FROZEN_STATUS} (C0b, frozen at {identity.frozen_at}): the partition lock is "
                 "measured from PB1's source-by-instrument matrix, MERNE is measured from the "
                 "frozen PB5 baseline report on the locked discovery region and the certification "
                 "seed manifest is drawn and pinned below; reached before the first calibration "
@@ -630,7 +637,7 @@ def artifact_mappings(
                     if spec_sha256_before is not None
                     else measurement.spec_sha256
                 ),
-                "status_after": FROZEN_STATUS if spec_sha256_after is not None else None,
+                "status_after": C0B_FROZEN_STATUS if spec_sha256_after is not None else None,
                 "sha256_after": spec_sha256_after,
                 "sha256_before_canonical": measurement.spec_sha256,
                 "sha256_before_note": (
@@ -682,8 +689,14 @@ def artifact_mappings(
     }
 
 
-def frozen_leaf_contradictions(measurement: C0bMeasurement) -> tuple[tuple[str, str, str], ...]:
+def frozen_leaf_contradictions(
+    measurement: C0bMeasurement,
+) -> tuple[tuple[str, str, str | None], ...]:
     """``(path, frozen value, measured value)`` for every enumerated leaf a frozen spec contradicts.
+
+    The measured value is ``LeafFill.value``; it is ``None`` only for a fill that carries an inline
+    list (``value_items``, the C5 extension) — C0b's own fill set is all string scalars, so the row
+    shape never changes for a C0b measurement.
 
     The freeze is a one-way transition, so a stage that runs after it publishes **evidence for the
     frozen record**: this check compares the measurement's own leaf values against the leaves the
@@ -700,9 +713,9 @@ def frozen_leaf_contradictions(measurement: C0bMeasurement) -> tuple[tuple[str, 
         status = str(spec.value("metadata.status"))
     except KeyError:
         return ()
-    if status != FROZEN_STATUS:
+    if status != C0B_FROZEN_STATUS:
         return ()
-    rows: list[tuple[str, str, str]] = []
+    rows: list[tuple[str, str, str | None]] = []
     for fill in spec_fills(measurement):
         try:
             frozen = str(spec.value(fill.path))
@@ -746,7 +759,7 @@ def write_artifacts(
             for path, frozen, measured in contradictions[:4]
         )
         raise C0bError(
-            f"the spec at {measurement.spec_path} is {FROZEN_STATUS} and this measurement "
+            f"the spec at {measurement.spec_path} is {C0B_FROZEN_STATUS} and this measurement "
             f"contradicts {len(contradictions)} of its frozen leaves ({detail}); the artifacts "
             "never publish evidence against the frozen record (the report or the declared "
             "identity changed after the flip)",
@@ -788,6 +801,29 @@ class FreezePlan:
     fills: tuple[LeafFill, ...]
 
 
+def _load_c0b_frozen(path: Path | str) -> SearchSpec:
+    """Parse a C0b-flipped spec and require the status C0b writes (``FROZEN_v1``).
+
+    Not the loader's ``load_frozen_search_spec``: the loader's frozen status moved to
+    ``FROZEN_v2`` when C5 re-issued the spec, and C0b's own staged/committed text is
+    ``FROZEN_v1`` by design (this module's ``C0B_FROZEN_STATUS``).
+
+    Raises:
+        SearchSpecNotFrozenError: the parsed text is not ``FROZEN_v1``.
+    """
+    spec = parse_search_spec(Path(path).read_text(encoding="utf-8"))
+    try:
+        status = str(spec.value("metadata.status"))
+    except KeyError:
+        raise SearchSpecNotFrozenError("metadata.status is missing") from None
+    if status != C0B_FROZEN_STATUS:
+        raise SearchSpecNotFrozenError(
+            f"metadata.status is {status!r}, not {C0B_FROZEN_STATUS!r}: the C0b flip writes only "
+            "its own recorded status"
+        )
+    return spec
+
+
 def plan_freeze(
     measurement: C0bMeasurement, *, spec_path: Path | str = DEFAULT_SPEC_PATH
 ) -> FreezePlan:
@@ -815,10 +851,10 @@ def plan_freeze(
         current_status = str(current.value("metadata.status"))
     except KeyError:
         current_status = ""
-    if current_status == FROZEN_STATUS:
+    if current_status == C0B_FROZEN_STATUS:
         raise C0bError(
-            f"{target}: the spec is already {FROZEN_STATUS} (canonical {current.sha256}); the flip "
-            "runs once, and a later change needs a new version with a written reason "
+            f"{target}: the spec is already {C0B_FROZEN_STATUS} (canonical {current.sha256}); "
+            "the flip runs once, and a later change needs a new version with a written reason "
             "(metadata.changes_need_new_version; [G p.9])",
             C0bRefusal.SPEC_ALREADY_FROZEN,
         )
@@ -870,7 +906,7 @@ def apply_freeze(plan: FreezePlan) -> str:
     pending = target.with_name(target.name + ".c0b-pending")
     try:
         pending.write_text(plan.filled_text, encoding="utf-8")
-        staged = load_frozen_search_spec(pending)
+        staged = _load_c0b_frozen(pending)
         if staged.sha256 != plan.after_sha256:
             raise C0bError(
                 f"{pending}: the staged flip's canonical hash {staged.sha256} is not the planned "
@@ -892,6 +928,6 @@ def validate_frozen_spec(plan: FreezePlan) -> SearchSpec:
         SearchSpecError: the loader refuses the written file.
         CampaignError: C6's ``MANIFEST_NOT_FROZEN``/``SEED_MANIFEST_MISMATCH`` refusals.
     """
-    spec = load_frozen_search_spec(plan.spec_path)
+    spec = _load_c0b_frozen(plan.spec_path)
     require_round_trip(spec)
     return spec

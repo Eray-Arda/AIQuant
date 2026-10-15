@@ -7,9 +7,11 @@ untouched and their version numbering is independent. This module mirrors the di
 
 * the real file is ``DRAFT_v1`` while C0a's two measured blocks (``C0B-MEASURED``: the partition
   lock's coverage evidence and MERNE) carry no value; the only status on which a campaign may run
-  is :data:`FROZEN_STATUS` (``FROZEN_v1``), reached after Gate B with MERNE filled from the PB5
-  baseline report and the generator parameters filled by C5 (plan section 9), before the first
-  calibration campaign and before any result is viewed [G p.3, 25].
+  is :data:`FROZEN_STATUS` (``FROZEN_v2``): C0b reached ``FROZEN_v1`` with MERNE filled from the
+  PB5 baseline report and the partition lock evidenced, and C5 re-issued the spec as ``FROZEN_v2``
+  ([G p.9]) with the generator parameters filled (PD45) and the header refreshed — so
+  ``FROZEN_v1`` is a *superseded* status and is refused (plan section 9, before the first
+  calibration campaign and before any result is viewed [G p.3, 25]).
 * a ``source`` may cite a ``[G p.N]`` page, a ``PDn`` proposed default (frozen by the controller
   under the AFK mandate of 2026-10-11, user review pending; plan_phase0c section 5), or a
   ``Dn``/``En`` identifier.
@@ -44,6 +46,7 @@ __all__ = [
     "DEFAULT_SPEC_PATH",
     "DRAFT_STATUS",
     "FROZEN_STATUS",
+    "SUPERSEDED_STATUSES",
     "SearchSpec",
     "SearchSpecError",
     "SearchSpecNotFrozenError",
@@ -57,8 +60,13 @@ __all__ = [
 ]
 
 DEFAULT_SPEC_PATH: Final = Path("specs/search_spec.yaml")
-#: The only ``metadata.status`` on which a campaign may run (plan_phase0c C0).
-FROZEN_STATUS: Final = "FROZEN_v1"
+#: The only ``metadata.status`` on which a campaign may run (plan_phase0c C0; PD45; [G p.9]).
+#: ``FROZEN_v1`` was C0b's measured freeze; C5 re-issued the spec as ``FROZEN_v2`` with
+#: ``generator.fitted_vector`` filled and the stale header refreshed, so ``v1`` is superseded.
+FROZEN_STATUS: Final = "FROZEN_v2"
+#: The superseded frozen statuses: frozen once, refused now (a campaign never runs on the
+#: pre-C5 spec, whose ``generator.fitted_vector`` is unresolved).
+SUPERSEDED_STATUSES: Final = ("FROZEN_v1",)
 #: The C0a status: format-valid, hashable, and refused by :func:`require_frozen`.
 DRAFT_STATUS: Final = "DRAFT_v1"
 _SOURCE_RE: Final = re.compile(r"(\[G p\.\d+[^\]]*\]|\bPD\d+\b|\bD\d+\b|\bE\d+\b)")
@@ -101,7 +109,7 @@ class SearchSpecError(ValueError):
 
 
 class SearchSpecNotFrozenError(SearchSpecError):
-    """A campaign path was asked to run on a spec that is not ``FROZEN_v1`` (plan_phase0c C0)."""
+    """A campaign path was asked to run on a spec that is not ``FROZEN_v2`` (plan_phase0c C0)."""
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -260,7 +268,9 @@ def require_frozen(spec: SearchSpec) -> SearchSpec:
     """Return ``spec`` if its ``metadata.status`` is :data:`FROZEN_STATUS`, else refuse.
 
     Raises:
-        SearchSpecNotFrozenError: the status is missing, not a string, or not ``FROZEN_v1``.
+        SearchSpecNotFrozenError: the status is missing, not a string, or not ``FROZEN_v2``. A
+            *superseded* frozen status (``FROZEN_v1``) refuses with its own message: the campaign
+            path never runs on the pre-C5 spec, whose ``generator.fitted_vector`` is unresolved.
     """
     try:
         status = spec.value("metadata.status")
@@ -268,6 +278,12 @@ def require_frozen(spec: SearchSpec) -> SearchSpec:
         raise SearchSpecNotFrozenError(
             "metadata.status is missing: the search spec is not frozen"
         ) from None
+    if status in SUPERSEDED_STATUSES:
+        raise SearchSpecNotFrozenError(
+            f"metadata.status is {status!r}, a superseded frozen status: the spec was re-issued as "
+            f"{FROZEN_STATUS!r} with generator.fitted_vector filled (PD45; C5) and a campaign must "
+            "not run on the version it supersedes"
+        )
     if status != FROZEN_STATUS:
         raise SearchSpecNotFrozenError(
             f"metadata.status is {status!r}, not {FROZEN_STATUS!r}: a campaign must not run on a "
@@ -277,5 +293,5 @@ def require_frozen(spec: SearchSpec) -> SearchSpec:
 
 
 def load_frozen_search_spec(path: Path | str = DEFAULT_SPEC_PATH) -> SearchSpec:
-    """Read, validate and hash the spec, and require ``FROZEN_v1`` (entry of campaign runs)."""
+    """Read, validate and hash the spec, and require ``FROZEN_v2`` (entry of campaign runs)."""
     return require_frozen(load_search_spec(path))

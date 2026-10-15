@@ -44,7 +44,7 @@ from aiquant.campaigns.phases import (
     PhaseResult,
     run_phase,
 )
-from aiquant.campaigns.runner import CampaignSettings
+from aiquant.campaigns.runner import CampaignSettings, require_fitted_generator
 from aiquant.campaigns.runtime import SliceMeasurement
 from aiquant.campaigns.seeds import (
     SeedManifest,
@@ -102,6 +102,7 @@ def _settings(
         scale=scale,
     )
     settings.require_frozen()
+    require_fitted_generator(spec)
     return replace(settings, code_commit=code_commit(repo_root, allow_dirty=allow_dirty))
 
 

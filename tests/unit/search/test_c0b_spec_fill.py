@@ -384,9 +384,9 @@ def test_a_written_value_is_a_quoted_string_the_loader_reads_exactly() -> None:
 
 
 def test_the_fill_tool_never_mutates_its_input_and_the_real_spec_is_frozen() -> None:
-    """The tool is pure; the real file on disk is the FROZEN_v1 result of C0b's flip."""
+    """The tool is pure; the real file on disk is C5's FROZEN_v2 re-issue of C0b's freeze."""
     spec = load_search_spec(REAL_SPEC)
-    assert spec.value("metadata.status") == "FROZEN_v1"
+    assert spec.value("metadata.status") == "FROZEN_v2"
     assert require_frozen(spec).sha256 == spec.sha256
     # the recorded DRAFT text is still fillable (the flip's input of record), and the real file's
     # bytes are untouched by any of this

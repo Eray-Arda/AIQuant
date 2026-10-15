@@ -4,11 +4,13 @@ The **fixture spec** is built from the real ``specs/search_spec.yaml`` tree with
 (status, the two C0B-MEASURED blocks, MERNE, the C6-A3 draw procedure), re-validated through the
 real loader, and hashed with the real canonical procedure. Nothing here edits the real spec file.
 
-Since C0b's phase-2 freeze the real spec **is** ``FROZEN_v1`` (with the partition lock, MERNE, the
-draw procedure and the pinned manifest identity filled in), so the C6 refusal paths that need a
-not-yet-C0b spec read the **recorded pre-flip DRAFT** text instead (:data:`DRAFT_SPEC_SNAPSHOT` —
-the C0b flip's input of record, whose raw and canonical hashes are asserted against
-``reports/gate_c/c0b/manifest.json`` by the C0b suite).
+Since C5's re-issue the real spec **is** ``FROZEN_v2`` (C0b's measured blocks, then C5's filled
+``generator.fitted_vector`` and the refreshed header), so the C6 refusal paths that need an
+earlier spec read a recorded snapshot instead: the not-yet-C0b case reads the **recorded pre-flip
+DRAFT** text (:data:`DRAFT_SPEC_SNAPSHOT` — the C0b flip's input of record, whose raw and
+canonical hashes are asserted against ``reports/gate_c/c0b/manifest.json`` by the C0b suite), and
+the *unfitted-generator* case is built by deleting the fitted vector from the fixture tree
+(:func:`fixture_spec_file_without`).
 """
 
 from __future__ import annotations
@@ -41,15 +43,35 @@ DRAFT_SPEC_SNAPSHOT = REPO / "tests" / "unit" / "search" / "c0b_spec_draft_v1.ya
 FIXTURE_MANIFEST_ID = "SEED-C6-FIXTURE-0001"
 FIXTURE_MANIFEST_FROZEN_AT = "2026-10-12T00:00:00Z"
 
-#: The declared overrides that turn the real DRAFT tree into a FROZEN fixture spec.
+#: The fixture's declared generator vector: the same ``key=value`` block shape the real spec's
+#: ``generator.fitted_vector`` carries (C5 filled it at FROZEN_v2), at fixture scale. The campaign
+#: entry's ``require_fitted_generator`` reads this block's shape, so the fixture must carry it.
+FIXTURE_FITTED_VECTOR: tuple[str, ...] = (
+    "instrument_count_fitted=4",
+    "window_days_fitted=9",
+    "return_variance_milli2=25",
+    "return_scale_milli=5",
+    "factor_load_scale=1",
+    "idio_load_scale=1",
+    "factor_channel_sign=positive",
+    "shape_period_days=8",
+    "per_instrument_scale_milli_sha256=" + "c" * 64,
+    "eligible_count_path_sha256=" + "d" * 64,
+    "liquidity_dispersion_sha256=" + "e" * 64,
+    "entry_exit_rate=0",
+    "zero_conditional_mean=enforced_exactly",
+    "fit_report_sha256=" + "f" * 64,
+)
+
+#: The declared overrides that turn the real FROZEN_v2 tree into the fixture's frozen spec.
 FROZEN_OVERRIDES: tuple[tuple[str, object], ...] = (
-    ("metadata.status", "FROZEN_v1"),
+    ("metadata.status", "FROZEN_v2"),
     ("partition.market_data_cutoff", "2026-09-30"),
     ("partition.first_discovery_date", "2020-01-01"),
     ("partition.coverage_digest", "b" * 64),
     ("merne.measured_daily_cost_drag", "1/200"),
     ("merne.merne_value", "1/100"),
-    ("generator.fitted_vector", "fixture-scale declared vector (tests only)"),
+    ("generator.fitted_vector", list(FIXTURE_FITTED_VECTOR)),
     (
         "seeds.certification_draw_procedure",
         "declared fixture draw: disjoint arithmetic progressions per design, separated by 100000, "
