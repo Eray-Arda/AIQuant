@@ -25,14 +25,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 #: fields the class-7 encoding does not cover. It is admitted by the NAMED exception below (the
 #: default stays 24 MiB for everything else); the absolute cap still applies.
 DATA_BUDGET_BYTES = 24 * 1024 * 1024
+#: Everything (source PDFs included) must stay under the repository-size absolute cap.
+ABSOLUTE_BUDGET_BYTES = 50 * 1024 * 1024
 #: Documented, one-off exceptions to the data budget: the frozen crypto baselines are the project's
 #: central evidence artifact and are per-day detailed by design (D138); admitted up to the absolute
 #: cap. A follow-up optimization (encoding the remaining per-day fields) would remove the need.
 DATA_BUDGET_EXCEPTIONS: dict[str, int] = {
     "reports/pb5/baselines.json": ABSOLUTE_BUDGET_BYTES,
 }
-#: Everything (source PDFs included) must stay under the repository-size absolute cap.
-ABSOLUTE_BUDGET_BYTES = 50 * 1024 * 1024
 
 _SKIP_TOP = {
     ".git",
