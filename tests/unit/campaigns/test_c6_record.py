@@ -14,7 +14,7 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any
 
-from support import frozen_fixture_spec
+from support import REPO, frozen_fixture_spec
 
 from aiquant.campaigns.record import (
     StageCounts,
@@ -304,7 +304,26 @@ def test_the_extrapolation_covers_the_whole_committed_exercise(c6: dict[str, Any
     assert result.ceiling_evaluations == int(ceiling["evaluations"]) == 400_000
     assert result.ceiling_hours == ceiling["hours"] == "333.3333333333"
     assert len(result.rules) == len(fixture["extrapolation_discipline"]["rules"]) == 5
-    assert result.cost_note().endswith("no_llm_in_0c")
+    # the published note, pinned exactly: the number it travels with is labelled as the [G p.33]
+    # DECLARED estimate, the measured wall is pointed at out of the record, and the exclusion of a
+    # measured duration is stated (the pre-fix note ended at the `no_llm_in_0c` clause and read as
+    # if `runtime_hours` were a measurement)
+    assert result.cost_note() == (
+        "the total covers the 400 certification campaigns + the 80 calibration campaigns + the "
+        "1000 planted power runs; compute only, because the model cost is null with reason "
+        "no_llm_in_0c; runtime_hours is the [G p.33] Days-9-10 declared estimate extrapolated to "
+        "the certified counts, not a measured wall; the measured wall of the certification runs "
+        "is published in docs/verification_log.md (2026-10-15 row: the phases ran in 4 m 36 s per "
+        "full pass), and a measured duration is deliberately excluded from this byte-reproducible "
+        "record"
+    )
+    # the note cites a published row: the number it names is READ from the log, never invented
+    row = next(
+        line
+        for line in (REPO / "docs" / "verification_log.md").read_text(encoding="utf-8").splitlines()
+        if line.startswith("| 2026-10-15 | **THE 0C CERTIFICATION**")
+    )
+    assert "4 m 36 s" in row
 
 
 def test_the_g32_sizing_reference_is_reproduced_from_its_own_inputs(c6: dict[str, Any]) -> None:

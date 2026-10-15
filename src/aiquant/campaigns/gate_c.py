@@ -700,6 +700,7 @@ def write_record(
     directory: Path,
     schema: Mapping[str, Any],
     schema_note: str | None = None,
+    manifest_identity_note: str | None = None,
 ) -> tuple[Path, ...]:
     """Validate and write ``gate_c.json``, ``manifest.json``, ``gate_c.md`` and ``evidence/``.
 
@@ -710,6 +711,10 @@ def write_record(
         schema: the record schema (``reports/gate_c/record_schema.json``, or its fixture-scale
             derivation: see ``schema_note``).
         schema_note: the written reason the schema was derived, recorded in ``manifest.json``.
+        manifest_identity_note: the written reason a fixture-scale run's drawn manifest was not
+            compared against the pinned identity (C6-R13; the C6-A6 substitution pattern),
+            recorded in ``manifest.json`` beside ``schema_derivation``. ``None`` writes no key, so
+            a real run's ``manifest.json`` is byte-unchanged.
 
     Raises:
         SchemaError: the record violates the schema (the message lists every violation).
@@ -725,7 +730,7 @@ def write_record(
     gate_path = directory / "gate_c.json"
     gate_path.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     written.append(gate_path)
-    manifest = {
+    manifest: dict[str, object] = {
         **dict(inputs.manifest),
         "record_type": "gate_c",
         "spec_path": inputs.spec_path,
@@ -741,6 +746,10 @@ def write_record(
         "campaigns_per_design": inputs.certification.campaigns_per_design,
         "scale": inputs.certification.scale,
     }
+    if manifest_identity_note is not None:
+        # a real run's manifest.json keeps its exact key set: the key is written only when a
+        # fixture-scale substitution actually skipped the pin comparison
+        manifest["manifest_identity_note"] = manifest_identity_note
     manifest_path = directory / "manifest.json"
     manifest_path.write_text(
         json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8"

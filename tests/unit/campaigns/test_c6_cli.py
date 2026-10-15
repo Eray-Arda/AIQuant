@@ -6,12 +6,17 @@ content assertions (not regeneration alone), and the status gate must refuse a D
 real ``specs/search_spec.yaml`` has been frozen since C0b's phase-2 freeze (re-issued by C5, today
 ``FROZEN_v4``), so every DRAFT-refusal test reads the **recorded pre-flip DRAFT** text
 (``support.draft_spec_file``) on a ``tmp_path`` path, and no test here may put the CLI into the
-real (non-fixture-scale) mode against the repo.
+real (non-fixture-scale) mode against the repo - the one real-mode entry below
+(``test_a_dirty_tree_refuses_...``) refuses at the provenance boundary before it reads, draws or
+writes anything, against a throw-away git repository under ``tmp_path``. A fixture-scale run on
+the **real pinned spec** is exercised end to end and writes only under
+``data/reports/gate_c_fixture/`` (the documented gitignored home).
 """
 
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -50,6 +55,7 @@ from aiquant.campaigns.seeds import (
     CALIBRATION,
     CERTIFICATION,
     draw_manifest,
+    frozen_manifest_identity,
     seed_blocks_from_spec,
 )
 from aiquant.nulls.manifest import runtime_sizing
@@ -406,7 +412,11 @@ def test_a_campaign_phase_without_the_draw_procedure_is_refused(
 
     Since C0b's freeze the real spec carries its own procedure, so the specimen is the pinned
     fixture with that one leaf deleted; the run is refused before any world is written (the
-    ``--out-dir`` under ``tmp_path`` proves it).
+    ``--out-dir`` under ``tmp_path`` proves it). The run is a **real-mode** run against the repo, so
+    it must declare ``--allow-dirty``: the specimen is about the missing draw-procedure leaf, and
+    without the flag a developer's uncommitted edit would refuse at the provenance boundary first
+    (before the runner's refusal type was handled, that boundary raised straight out of ``main``)
+    and the assertion below would test the tree's state rather than the leaf.
     """
     spec = fixture_spec_file_without(tmp_path, "seeds.certification_draw_procedure")
     code = calibrate_main(
@@ -419,6 +429,7 @@ def test_a_campaign_phase_without_the_draw_procedure_is_refused(
             str(REPO),
             "--out-dir",
             str(tmp_path / "out"),
+            "--allow-dirty",
         ]
     )
     assert code == EXIT_REFUSED
@@ -568,3 +579,120 @@ def test_the_gate_c_composition_uses_each_phases_own_count_and_seed_block(
     with pytest.raises(CampaignError) as excinfo:
         run_phase(_phase_config(one_count, settings, manifest, phase=CALIBRATION_PHASE))
     assert excinfo.value.code == CampaignRefusal.SEED_MANIFEST_MISSING
+
+
+# ------------------------------------------- the fixture-scale end-to-end on the REAL pinned spec
+def test_the_fixture_scale_gate_c_runs_end_to_end_on_the_real_pinned_spec(capsys: Any) -> None:
+    """A fixture-scale ``gate-c`` on the REAL spec is runnable, and its substitution is recorded.
+
+    The fixture-scale draw substitutes the manifest **shape**: the design set gains ``planted_edge``
+    (the power phase's own certification seed block) while the counts stay the spec's frozen leaves.
+    The spec's pin covers the declared certification shape, so a substituted draw can never equal
+    it, and before the fix the run refused ``SEED_MANIFEST_MISMATCH`` before drawing a world. The
+    substitution is now admitted **out loud and only after the pin itself is verified** against the
+    spec's own declared shape (the C0b pin's construction): the skip is printed, its written reason
+    lands in ``manifest.json`` beside the C6-A6 count substitution, and the run writes only under
+    ``data/reports/gate_c_fixture/`` - the documented gitignored home, never ``reports/gate_c/``.
+    """
+    spec = load_search_spec(SPEC_PATH)
+    identity = frozen_manifest_identity(spec)
+    # the premise the skip rests on: the real pin IS the canonical digest of the manifest the
+    # spec's own declared shape draws (the controller's pre-campaign check reproduced it too)
+    declared = draw_manifest(
+        spec,
+        seed_blocks_from_spec(spec),
+        frozen_at=identity.frozen_at,
+        manifest_id=identity.manifest_id,
+    )
+    assert declared.sha256() == identity.sha256
+    committed_record = REPO / "reports" / "gate_c" / "gate_c.json"
+    committed_bytes = committed_record.read_bytes()
+    # no --out-dir: the default lands in the documented fixture home (data/reports/gate_c_fixture)
+    code = gate_c_main(
+        ["--fixture-scale", "--campaigns-per-design", "1", "--power-runs-per-cell", "1"]
+    )
+    assert code == EXIT_OK
+    captured = capsys.readouterr().out
+    assert "manifest identity: skipped: FIXTURE_SCALE_MANIFEST_SUBSTITUTION" in captured
+    assert "content_assertions_passed: True" in captured
+    out = REPO / "data" / "reports" / "gate_c_fixture"
+    record = json.loads((out / "gate_c.json").read_text(encoding="utf-8"))
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    note = manifest["manifest_identity_note"]
+    assert note.startswith("skipped: FIXTURE_SCALE_MANIFEST_SUBSTITUTION")
+    assert identity.sha256 in note  # the pin that was verified before the skip
+    assert "planted_edge" in note  # the declared shape substitution, named
+    assert manifest["seed_manifest_sha256"] in note  # the drawn digest, recorded in the note
+    # the drawn manifest is a substitution: it is recorded, and it is NOT the certification pin
+    assert manifest["seed_manifest_sha256"] == record["seed_manifest_sha256"]
+    assert manifest["seed_manifest_sha256"] != identity.sha256
+    assert manifest["seed_manifest_id"] == identity.manifest_id
+    # the run is a declared fixture-scale run, never presentable as the certification
+    assert manifest["scale"] == "fixture_scale"
+    assert manifest["campaigns_per_design"] == 1
+    assert record["certification"]["designs"][0]["campaigns"] == 1
+    assert record["determinism"]["content_assertions_passed"] is True
+    # the committed record is untouched: a fixture-scale run never writes reports/gate_c/
+    assert committed_record.read_bytes() == committed_bytes
+
+
+# ----------------------------------------------------- the dirty-tree refusal (typed, no traceback)
+def _dirty_code_repo(tmp_path: Path) -> Path:
+    """A throw-away git repository whose scoped code path is modified (test_provenance's pattern).
+
+    ``PROVENANCE_PATHS`` is scoped to ``src/aiquant`` (plus the calibration spec and the Makefile),
+    so modifying ``src/aiquant/mod.py`` makes the tree dirty at that boundary while the repository
+    itself is a real one: no monkeypatch stands in for ``git``.
+    """
+    repo = tmp_path / "dirty-code"
+    (repo / "src" / "aiquant").mkdir(parents=True)
+    (repo / "src" / "aiquant" / "mod.py").write_text("X = 1\n", encoding="utf-8")
+    (repo / "README.md").write_text("x\n", encoding="utf-8")
+
+    def git(*arguments: str) -> None:
+        subprocess.run(  # noqa: S603  (constant argument vector, no shell)
+            ["git", "-C", str(repo), *arguments],  # noqa: S607
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.invalid")
+    git("config", "user.name", "t")
+    git("add", "-A")
+    git("commit", "-q", "-m", "init")
+    (repo / "src" / "aiquant" / "mod.py").write_text("X = 2\n", encoding="utf-8")
+    return repo
+
+
+@pytest.mark.parametrize("entry", ["calibrate", "gate-c"])
+def test_a_dirty_tree_is_refused_through_the_typed_handler_not_a_traceback(
+    tmp_path: Path, capsys: Any, entry: str
+) -> None:
+    """A real-mode run on a dirty tree is REFUSED, never a traceback.
+
+    ``aiquant.runs.provenance.code_commit`` refuses a dirty tree - its own docstring says "the run
+    is REFUSED" - by raising ``aiquant.runs.errors.RunnerError``. The campaign CLI typed its own
+    refusals (``CampaignError``/``SchemaError``) but not that one, so the error escaped ``main`` as
+    a traceback instead of the house refusal line. It is typed like every other refusal:
+    ``REFUSED: <message>`` on stderr and the standard refusal exit code, nothing written.
+    """
+    assert EXIT_REFUSED == 3
+    repo = _dirty_code_repo(tmp_path)
+    arguments = [
+        "--spec",
+        str(SPEC_PATH),
+        "--repo-root",
+        str(repo),
+        "--out-dir",
+        str(tmp_path / "out"),
+    ]
+    code = (calibrate_main if entry == "calibrate" else gate_c_main)(arguments)
+    assert code == EXIT_REFUSED
+    captured = capsys.readouterr()
+    assert captured.out == ""  # refused before a phase, a draw or a write
+    assert captured.err.startswith("REFUSED: ")
+    assert "is not committed" in captured.err
+    assert "Traceback" not in captured.err
+    assert not (tmp_path / "out").exists()
