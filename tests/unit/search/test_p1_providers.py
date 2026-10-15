@@ -88,19 +88,35 @@ def test_the_request_body_carries_the_messages_and_the_declared_parameters_only(
         return httpx.Response(200, json=ok_body(usage={"prompt_tokens": 3, "completion_tokens": 4}))
 
     completion = provider_with(handler).complete(request())
+    # The real OpenAI endpoint measured seeds_supported=False (2026-10-16): no seed is sent.
     assert set(seen["body"]) == {
         "model",
         "messages",
         "temperature",
         "max_tokens",
         "response_format",
-        "seed",
     }
+    assert "seed" not in seen["body"]
     assert seen["body"]["messages"] == [
         {"role": "system", "content": "system policy"},
         {"role": "user", "content": "user content"},
     ]
-    assert seen["body"]["seed"] == SEED
+    # ... and a DECLARING endpoint does send it (the seed-support path stays covered).
+    declared = Endpoint(
+        provider="declared",
+        base_url="https://example.invalid/v1",
+        model_id=OPENAI_MODEL_ID,
+        key_env="X_API_KEY",
+        seeds_note="declared: a test endpoint's seed claim and the evidence behind it",
+    )
+    declared_seen: dict[str, Any] = {}
+
+    def declared_handler(incoming: httpx.Request) -> httpx.Response:
+        declared_seen["body"] = json.loads(incoming.content.decode("utf-8"))
+        return httpx.Response(200, json=ok_body(usage={"prompt_tokens": 3, "completion_tokens": 4}))
+
+    provider_with(declared_handler, endpoint=declared).complete(request())
+    assert declared_seen["body"]["seed"] == SEED
     assert seen["body"]["model"] == OPENAI_ENDPOINT.model_id
     assert KEY not in seen["text"], "the credential never appears in a request body"
     assert seen["authorization"] == f"Bearer {KEY}"
@@ -296,12 +312,15 @@ def test_the_seed_capability_is_a_declared_assumption_not_a_verified_fact() -> N
     """A vendor's seed parameter is claimed with its evidence, and the claim rides into the record.
 
     An ignored seed would overstate reproducibility, so an endpoint that claims seed support must
-    state what the claim rests on, and every recorded call carries that statement.
+    state what the claim rests on, and every recorded call carries that statement. MEASURED
+    2026-10-16 (the doc's two-call check): BOTH real endpoints FAILED it, so both now declare
+    ``seeds_supported=False`` with the measurement in the note — the seed is not sent, and the
+    records carry the reason instead of a seed that was not honoured. A claiming endpoint must
+    still state its evidence (the constructor refuses one that does not).
     """
     for endpoint in (OPENAI_ENDPOINT, DEEPSEEK_ENDPOINT):
-        assert endpoint.seeds_supported
-        assert endpoint.seeds_note.strip(), f"{endpoint.provider} claims a seed with no evidence"
-    assert "UNVERIFIED" in DEEPSEEK_ENDPOINT.seeds_note
+        assert not endpoint.seeds_supported
+        assert "MEASURED 2026-10-16" in endpoint.seeds_note, endpoint.provider
     with pytest.raises(ProposerError) as excinfo:
         Endpoint(
             provider="seedy",
@@ -311,20 +330,21 @@ def test_the_seed_capability_is_a_declared_assumption_not_a_verified_fact() -> N
         )
     assert "no declared evidence" in str(excinfo.value)
     limits = proposal_limits()
+    declared_note = "declared: a test endpoint's seed claim and the evidence behind it"
     provider = StubProvider(
         [proposal_response()],
         provider_name="openai",
         model_id=OPENAI_MODEL_ID,
-        seed_capability_note=DEEPSEEK_ENDPOINT.seeds_note,
+        seed_capability_note=declared_note,
     )
     llm = LlmProposer(provider, limits, seed=SEED, summary=discovery_summary())
     propose_for_campaign(llm, proposer_request(limits=limits))
     recording = llm.last_recording
     assert recording is not None
-    assert recording.calls[0].seed_capability_note == DEEPSEEK_ENDPOINT.seeds_note
+    assert recording.calls[0].seed_capability_note == declared_note
     assert recording.calls[0].proposer_seed == SEED
     assert (
-        recording.to_mapping()["calls"][0]["seed_capability_note"] == DEEPSEEK_ENDPOINT.seeds_note
+        recording.to_mapping()["calls"][0]["seed_capability_note"] == declared_note
     )
 
 

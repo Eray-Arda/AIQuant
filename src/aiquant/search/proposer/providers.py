@@ -268,10 +268,15 @@ OPENAI_ENDPOINT: Final = Endpoint(
     base_url="https://api.openai.com/v1",
     model_id=OPENAI_MODEL_ID,
     key_env="OPENAI_API_KEY",
+    seeds_supported=False,
     seeds_note=(
-        "declared: the OpenAI chat-completions API documents a `seed` request parameter "
-        "(best-effort determinism); verify with the two-call check in docs/phase1_llm_proposer.md "
-        "before relying on it"
+        "MEASURED 2026-10-16 (the doc section-5 two-call check, run against the frozen spec): two "
+        "same-seed (20261012) dry-run cycles returned DIFFERENT responses on "
+        "gpt-4.1-mini-2025-04-14 (2 vs 6 proposals); one earlier pair happened to match and was "
+        "not reproduced. The API documents `seed` as best-effort determinism; the measurement "
+        "shows it is not honoured reproducibly, so the seed is not sent and the records carry no "
+        "seed rather than a seed that was not honoured (doc section 5 step 3b). Reproducibility of "
+        "a call rests on its recorded prompt_hash + response_sha256 + model id/version."
     ),
 )
 
@@ -281,11 +286,15 @@ DEEPSEEK_ENDPOINT: Final = Endpoint(
     base_url="https://api.deepseek.com/v1",
     model_id=DEEPSEEK_MODEL_ID,
     key_env="DEEPSEEK_API_KEY",
+    seeds_supported=False,
     seeds_note=(
-        "UNVERIFIED vendor claim: DeepSeek's OpenAI-compatible chat-completions API is documented"
-        " to accept `seed`; this repo has not run the vendor, so the capability is an assumption "
-        "until "
-        "the two-call check in docs/phase1_llm_proposer.md is run and recorded"
+        "MEASURED 2026-10-16 (the doc section-5 two-call check, run against the frozen spec): two "
+        "same-seed (20261012) dry-run cycles returned different responses (deepseek-chat, "
+        "reported as deepseek-flash; same proposal count, different tokens/costs/text). The "
+        "vendor's `seed` claim was UNVERIFIED before the run; the measurement fails it, so the "
+        "seed is not sent and the records carry no seed rather than a seed that was not honoured "
+        "(doc section 5 step 3b). Reproducibility of a call rests on its recorded prompt_hash + "
+        "response_sha256 + model id/version."
     ),
 )
 

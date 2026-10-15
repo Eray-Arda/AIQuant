@@ -157,11 +157,18 @@ artifact may depend on it.
 2. **Prices.** Check `PRICE_TABLE` against the vendor's published list before spending anything.
 3. **Spec.** Use a FROZEN spec file (section 4); the real spec's status is still `DRAFT_v1`.
 3b. **Check the seed parameter is honoured** before relying on reproducibility. Every endpoint
-   declares its seed claim *and the evidence behind it* (`Endpoint.seeds_note`; DeepSeek's is marked
-   `UNVERIFIED`), and the note is recorded with every call. To verify: run the same prompt twice with
-   the same seed and the same model, and confirm the two responses are identical; record the outcome
-   in the endpoint's note (and set `seeds_supported=False` for a vendor that ignores the parameter,
-   which makes the record carry no seed rather than a seed that was not honoured).
+   declares its seed claim *and the evidence behind it* (`Endpoint.seeds_note`). To verify: run the
+   same prompt twice with the same seed and the same model, and confirm the two responses are
+   identical; record the outcome in the endpoint's note (and set `seeds_supported=False` for a
+   vendor that ignores the parameter, which makes the record carry no seed rather than a seed that
+   was not honoured).
+   **OUTCOME (measured 2026-10-16, both endpoints, the frozen spec):** the check FAILED for both —
+   OpenAI (gpt-4.1-mini-2025-04-14) returned different responses on two same-seed cycles under the
+   v2 prompt (2 vs 6 proposals; one earlier v1-prompt pair matched and was not reproduced), and
+   DeepSeek (deepseek-chat) likewise differed. **Both endpoints now set `seeds_supported=False`**;
+   the seed is not sent, and the records carry `proposer_seed_reason` (the vendor's parameter is
+   not honoured) instead of a seed. A call's reproducibility rests on its recorded `prompt_hash` +
+   `response_sha256` + model id/version, exactly as the call rows already carry.
 4. **Run one cycle.**
    ```console
    $ uv run python -m aiquant.search.proposer.cli --dry-run --provider deepseek \
