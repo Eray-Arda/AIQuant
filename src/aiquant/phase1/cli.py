@@ -287,11 +287,12 @@ def run_plan(args: argparse.Namespace, *, out: Any) -> int:
     _write(out, _benchmark_line(args, spec))
     _write(
         out,
-        "escalations (specs/p2_design.md section 13): E-P2-1 the real world has no declared index "
+        "escalations (specs/p2_design.md section 12): E-P2-1 the real world has no declared index "
         "row (blocking); E-P2-2 no Phase-1 seed block; E-P2-3 the [G p.23] baseline in two parts "
         "(the runner has no declared-baseline parameter; the artefact's own grid starts one day "
         "after the region's first decision day); E-P2-4 terminated instruments; E-P2-5 the "
-        "funding/mark span; E-P2-6 no measured slice",
+        "funding/mark span; E-P2-6 no measured slice; E-P2-7 the evaluator's declared execution "
+        "terms",
     )
     return EXIT_OK
 
