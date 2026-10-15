@@ -21,14 +21,21 @@ from aiquant.nulls.real_fit import (
     FitRefusal,
     InstrumentBars,
     MembershipLedger,
+    _declared_shape,
+    block_bootstrap_bands,
+    crisis_analysis,
+    fit_grid,
+    fit_targets,
     fit_vector,
     fitted_instrument_ids,
     fitted_measurement,
     measure_moments,
     measure_panel,
+    normalized_scales,
     read_klines_manifest,
     read_membership_log,
     render_significant,
+    shape_statistics,
     vector_sha256,
 )
 from aiquant.nulls.real_fit_report import (
@@ -87,13 +94,28 @@ def _report() -> dict[str, object]:
     ledger = _ledger()
     measurement = measure_panel(ledger, _bars())
     moments = measure_moments(measurement)
-    vector = fit_vector(measurement, moments)
-    fitted = measure_moments(fitted_measurement(measurement, vector))
+    shape = shape_statistics(measurement)
+    bands = block_bootstrap_bands(measurement, repetitions=8)
+    vector = fit_vector(measurement, moments, shape, bands)
+    fitted_panel = fitted_measurement(measurement, vector)
+    fitted = measure_moments(fitted_panel)
+    grid = fit_grid(
+        measurement,
+        moments,
+        _declared_shape(len(vector.per_instrument_scale_milli), len(measurement.days)),
+        normalized_scales(measurement),
+        fit_targets(shape, bands),
+    )
     return build_report(
         measurement=measurement,
         moments=moments,
         vector=vector,
         fitted_moments=fitted,
+        measured_shape=shape,
+        fitted_shape=shape_statistics(fitted_panel),
+        grid=grid,
+        bands=bands,
+        crisis=crisis_analysis(measurement),
         spec_path="specs/search_spec.yaml",
         spec_status="FROZEN_v1",
         spec_sha256="0" * 64,
@@ -234,6 +256,10 @@ def test_the_fitted_column_is_a_pure_function_of_the_published_vector() -> None:
         idio_load_scale=Decimal(items["idio_load_scale"]),
         factor_channel_sign=items["factor_channel_sign"],
         shape_period_days=int(items["shape_period_days"]),
+        scale_amplitude=Decimal(items["scale_amplitude"]),
+        scale_occupancy=Decimal(items["scale_occupancy"]),
+        scale_run_days=int(items["scale_run_days"]),
+        scale_phase=int(items["scale_phase"]),
         per_instrument_scale_milli=scales,
         per_instrument_scale_sha256=items["per_instrument_scale_sha256"],
         eligible_count_path_sha256=items["eligible_count_path_sha256"],
@@ -248,7 +274,15 @@ def test_the_fitted_column_is_a_pure_function_of_the_published_vector() -> None:
     recomputed = measure_moments(fitted_measurement(measurement, rebuilt))
     measured_moments = measure_moments(measurement)
     original = measure_moments(
-        fitted_measurement(measurement, fit_vector(measurement, measured_moments))
+        fitted_measurement(
+            measurement,
+            fit_vector(
+                measurement,
+                measured_moments,
+                shape_statistics(measurement),
+                block_bootstrap_bands(measurement, repetitions=8),
+            ),
+        )
     )
     assert recomputed.daily_return_sd_milli == original.daily_return_sd_milli
     assert recomputed.average_pairwise_correlation == original.average_pairwise_correlation

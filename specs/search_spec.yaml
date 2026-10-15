@@ -1,4 +1,4 @@
-# AI Quant Phase 0C search_spec v2 — FROZEN (C0b's measured freeze, re-issued by C5).
+# AI Quant Phase 0C search_spec v3 — FROZEN (C0b's measured freeze, re-issued by C5: the shape/clustering completion).
 #
 # Authority: `docs/plan_phase0c.md` (frozen 2026-10-11, D89-D94), subordinate to [G] =
 # docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf (v1.0, 4 Oct 2026, 39 pp.).
@@ -17,23 +17,24 @@
 # (aiquant.search.spec.FROZEN_STATUS); FROZEN_v1 is superseded and refused. Nothing in this
 # file may change after a campaign result is viewed [G p.3, 25].
 #
-# THE v2 WRITTEN REASON ([G p.9]: a change receives a new version and an explanation). Two
+# THE v3 WRITTEN REASON ([G p.9]: a change receives a new version and an explanation). Two
 # items, and nothing else moves:
 #
-# (1) `generator.fitted_vector` is FILLED by C5 — the plan's §9 step 5 obligation (PD45: the
-#     generator moments are fitted, not invented, on the locked discovery-region panel). The
-#     fit measures the nine PD45 moments on the panel (the PB2 gate's ledger and the PB5
-#     klines release), fits the declared zero-edge construction's parameters and publishes
-#     every measured value, fitted value and per-moment tolerance in
-#     reports/gate_c/c5_fit/fit_report.json. A row whose realized value does not reach the
-#     measured one inside the estimator band is published `within: false` and escalated (the
-#     production generator's shape fitting is a recorded C5 follow-up, design E5) — never a
-#     bent tolerance.
+# (1) THE SHAPE/CLUSTERING COMPLETION of the fitted production construction (the controller's
+#     ruling of 2026-10-15: the certified null's tails and its volatility clustering are the
+#     last gate before the 0C certification, because the primary test is a dependence-aware
+#     block-resampling p-value and thin null tails make the bound optimistically small).
+#     `generator.fitted_vector` gains the fitted volatility-scale process (amplitude,
+#     occupancy, run length, shape phase); the scored shape rows move to the STANDARDIZED
+#     pooled convention with block-resampled bands and the raw pooled kurtosis (whose top day
+#     carries 93% of the fourth central sum) is published beside it with its crisis ladder.
+#     The mechanism, the target reading and the achievable-range proof are in
+#     specs/c5_fit_design.md §19; the grid evidence (and the skew/kurtosis trade-off) is in
+#     reports/gate_c/c5_fit/fit_report.json `diagnostics.fit_grid`.
 #
-# (2) this header is REFRESHED (D141 ruling (1); C0b §10c escalation 1): the C0a reservation
-#     text and the C0B-MEASURED marker described the pre-freeze state, which the C0b freeze
-#     and this fill made false. C0b's evidence (the measured partition lock, MERNE and the
-#     pinned certification seed manifest) is unchanged and remains the frozen record it was.
+# (2) v2's own record is unchanged: the C0b measured blocks, the partition lock, MERNE
+#     and the pinned certification seed manifest are the records they were, and the header
+#     refresh D141 ruling (1) introduced is carried forward in this text.
 #
 # Value provenance, classes only:
 #   * "[G p.N]"                        — a number or rule stated in the guide;
@@ -45,13 +46,13 @@
 
 metadata:
   spec_version:
-    value: "2"
+    value: "3"
     source: "[G p.9]; PD45; D141"
-    note: "v2 (C5): generator.fitted_vector filled from the fit and the header comment refreshed (D141 ruling (1)); v1 was the C0b measured freeze."
+    note: "v3 (C5's shape/clustering completion, design \u00a719): the fitted volatility-scale process and the standardized shape reading; v2 was the fitted-generator re-issue, v1 the C0b measured freeze."
   status:
-    value: "FROZEN_v2"
+    value: "FROZEN_v3"
     source: "[G p.9]; PD45; [G p.3, 35]"
-    note: "FROZEN_v2 (C5): the written reason [G p.9] is (1) generator.fitted_vector filled from the C5 fit on the locked discovery region (PD45; reports/gate_c/c5_fit/fit_report.json, sha256 4292a81959068ca74e54aca0db35c245e5c4a22313943431b4efbcc15f132075) and (2) the header comment refreshed (D141 ruling (1)). The C0b measured blocks are unchanged; FROZEN_v1 is superseded and the only status a campaign may run on is FROZEN_v2."
+    note: "FROZEN_v3 (C5): the written reason [G p.9] is (1) generator.fitted_vector filled from the C5 fit on the locked discovery region (PD45; reports/gate_c/c5_fit/fit_report.json, sha256 139a567c06eca26f6d9ef035bd472d6cdec229a6120237c15fe2879097e8afef) and (2) the header comment refreshed (D141 ruling (1)). The C0b measured blocks are unchanged; FROZEN_v1 is superseded and the only status a campaign may run on is FROZEN_v2."
   freeze_rule:
     value: "frozen_before_the_first_calibration_campaign_after_gate_b_with_merne_evidence_and_generator_parameters_filled"
     source: "[G p.3, 16, 35]; docs/plan_phase0c.md section 9"
@@ -70,7 +71,7 @@ metadata:
   c0a_draft_scope:
     value: "c0b_complete_partition_locked_merne_measured_certification_manifest_pinned_c5_generator_vector_filled"
     source: "[G p.21, 35]; PD45; docs/plan_phase0c.md C0"
-    note: "C0b's measured blocks are filled (partition lock, MERNE, the certification seed manifest) and C5's fit fills generator.fitted_vector; the fit report (reports/gate_c/c5_fit/fit_report.json, sha256 4292a81959068ca74e54aca0db35c245e5c4a22313943431b4efbcc15f132075) publishes every measured value, fitted value and per-moment tolerance."
+    note: "C0b's measured blocks are filled (partition lock, MERNE, the certification seed manifest) and C5's fit fills generator.fitted_vector; the fit report (reports/gate_c/c5_fit/fit_report.json, sha256 139a567c06eca26f6d9ef035bd472d6cdec229a6120237c15fe2879097e8afef) publishes every measured value, fitted value and per-moment tolerance."
 
 search:
   # [G p.35] starter manifest, `search:` block — transcribed verbatim (diff-clean requirement).
@@ -605,9 +606,9 @@ generator:
     value: ["daily_return_sd", "skew", "kurtosis", "ar1_of_squared_returns", "average_pairwise_correlation", "cross_sectional_dispersion", "eligible_count_path", "entry_exit_rate", "liquidity_dispersion"]
     source: "PD45 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"
   fitted_vector:
-    value: ["instrument_count_fitted=164", "window_days_fitted=1371", "return_variance_milli2=4620.303302937103347690373", "return_scale_milli=65.86922659591956092857760", "factor_load_scale=0.3905335789365180880961719", "idio_load_scale=1.000000000000000000000000", "factor_channel_sign=positive", "shape_period_days=8", "per_instrument_scale_sha256=6548d710856d24938ebdcdc5a50243725e96f7d6760a4fc073a10e6394db1f83", "eligible_count_path_sha256=8dd4250e957c17c2051a4ab6ae68d0d0ae29b56abb88ad8e9918332d37ef8be7", "liquidity_dispersion_sha256=555b86598b222a9f21c47a5b9dbe9cf1c36fbed35bc0e1b9c313ad984c38683b", "entry_exit_rate=1517/1370", "zero_conditional_mean=enforced_exactly", "fit_report_sha256=4292a81959068ca74e54aca0db35c245e5c4a22313943431b4efbcc15f132075"]
+    value: ["instrument_count_fitted=164", "window_days_fitted=1371", "return_variance_milli2=4620.303302937103347690373", "return_scale_milli=65.86922659591956092857760", "factor_load_scale=0.3392955886856744766019336", "idio_load_scale=1.000000000000000000000000", "factor_channel_sign=positive", "shape_period_days=8", "scale_amplitude=6.000000000000000000000000", "scale_occupancy=0.02000000000000000000000000", "scale_run_days=3", "scale_phase=7", "per_instrument_scale_sha256=6548d710856d24938ebdcdc5a50243725e96f7d6760a4fc073a10e6394db1f83", "eligible_count_path_sha256=8dd4250e957c17c2051a4ab6ae68d0d0ae29b56abb88ad8e9918332d37ef8be7", "liquidity_dispersion_sha256=555b86598b222a9f21c47a5b9dbe9cf1c36fbed35bc0e1b9c313ad984c38683b", "entry_exit_rate=1517/1370", "zero_conditional_mean=enforced_exactly", "fit_report_sha256=139a567c06eca26f6d9ef035bd472d6cdec229a6120237c15fe2879097e8afef"]
     source: "PD45 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5); [G p.24]"
-    note: "Fitted by C5 on the locked discovery-region panel (the PB2 gate's ledger and the PB5 klines release); every measured value, fitted value and per-moment tolerance is published in reports/gate_c/c5_fit/fit_report.json (sha256 4292a81959068ca74e54aca0db35c245e5c4a22313943431b4efbcc15f132075). The construction is the declared W-ZE shape (specs/c5_design.md \u00a74/\u00a75.2); a row whose realized value does not reach the measured one inside the estimator band is published within=false and escalated (design E5: the production generator's shape fitting; [G p.24] fat tails and clustered volatility)."
+    note: "Fitted by C5 on the locked discovery-region panel (the PB2 gate's ledger and the PB5 klines release); every measured value, fitted value and per-moment tolerance is published in reports/gate_c/c5_fit/fit_report.json (sha256 139a567c06eca26f6d9ef035bd472d6cdec229a6120237c15fe2879097e8afef). The construction is the declared W-ZE shape (specs/c5_design.md \u00a74/\u00a75.2); a row whose realized value does not reach the measured one inside the estimator band is published within=false and escalated (design E5: the production generator's shape fitting; [G p.24] fat tails and clustered volatility)."
   eligibility_routed_through_pb2_gate:
     value: true
     source: "PD45 (frozen by the controller 2026-10-11, user review pending; docs/plan_phase0c.md section 5)"

@@ -63,9 +63,9 @@ FIXTURE_FITTED_VECTOR: tuple[str, ...] = (
     "fit_report_sha256=" + "f" * 64,
 )
 
-#: The declared overrides that turn the real FROZEN_v2 tree into the fixture's frozen spec.
+#: The declared overrides that turn the real FROZEN_v3 tree into the fixture's frozen spec.
 FROZEN_OVERRIDES: tuple[tuple[str, object], ...] = (
-    ("metadata.status", "FROZEN_v2"),
+    ("metadata.status", "FROZEN_v3"),
     ("partition.market_data_cutoff", "2026-09-30"),
     ("partition.first_discovery_date", "2020-01-01"),
     ("partition.coverage_digest", "b" * 64),

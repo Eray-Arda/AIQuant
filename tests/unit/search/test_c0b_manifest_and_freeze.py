@@ -825,7 +825,7 @@ def test_replaying_the_flip_on_the_recorded_draft_reproduces_the_frozen_spec(
     assert plan.after_sha256 == committed["spec"]["sha256_after"]
     assert plan.filled_text == frozen_v1_spec_text(), "the flip is reproducible byte for byte"
     live = load_search_spec(REPO / "specs" / "search_spec.yaml")
-    assert live.value("metadata.status") == FROZEN_STATUS == "FROZEN_v2"
+    assert live.value("metadata.status") == FROZEN_STATUS == "FROZEN_v3"
     assert live.sha256 != plan.after_sha256  # C5's re-issue is a different spec
     assert spec_copy.read_text(encoding="utf-8") == draft, "plan_freeze writes nothing"
 
@@ -881,7 +881,7 @@ def test_the_committed_artifacts_are_reproducible_from_the_recorded_inputs(tmp_p
     )
     assert spec.value("metadata.status") == C0B_FROZEN_STATUS
     live = load_search_spec(REPO / "specs" / "search_spec.yaml")
-    assert live.value("metadata.status") == FROZEN_STATUS == "FROZEN_v2"
+    assert live.value("metadata.status") == FROZEN_STATUS == "FROZEN_v3"
     # the C0b-measured leaves are unchanged by the re-issue (nothing else moved)
     for path in (
         "partition.coverage_digest",

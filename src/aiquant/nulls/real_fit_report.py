@@ -31,14 +31,22 @@ from pathlib import Path
 from typing import Any, Final
 
 from aiquant.nulls.real_fit import (
+    FIT_AMPLITUDES,
+    FIT_OCCUPANCIES,
+    FIT_PHASES,
+    FIT_RUN_DAYS,
     MIN_PAIR_OVERLAP_DAYS,
     MOMENT_ORDER,
     ZERO_CONDITIONAL_MEAN_REASON,
+    CrisisAnalysis,
     FitError,
     FitRefusal,
     FittedVector,
+    GridMember,
     PanelMeasurement,
     PanelMoments,
+    ShapeBands,
+    ShapeStatistics,
     canonical_json,
     render_significant,
     sqrt_decimal,
@@ -69,7 +77,7 @@ __all__ = [
     "write_artifacts",
 ]
 
-REPORT_SCHEMA: Final = "c5_moment_fit_report_v1"
+REPORT_SCHEMA: Final = "c5_moment_fit_report_v2"
 ARTIFACT_JSON_NAME: Final = "fit_report.json"
 ARTIFACT_MD_NAME: Final = "fit_report.md"
 ARTIFACT_DIR: Final = "reports/gate_c/c5_fit"
@@ -84,6 +92,10 @@ FIT_VECTOR_KEYS: Final = (
     "idio_load_scale",
     "factor_channel_sign",
     "shape_period_days",
+    "scale_amplitude",
+    "scale_occupancy",
+    "scale_run_days",
+    "scale_phase",
     "per_instrument_scale_sha256",
     "eligible_count_path_sha256",
     "liquidity_dispersion_sha256",
@@ -116,6 +128,19 @@ LIMITS: Final = (
         ),
     },
     {
+        "limit": "the_skew_kurtosis_trade_off_is_published",
+        "statement": (
+            "the declared grid's achievable set does not contain a member with BOTH the skew and "
+            "the kurtosis inside their block-resampled bands: the score-optimal member matches the "
+            "kurtosis (17.80 vs 21.88 +- 4.50) and the clustering but misses the skew (1.567 vs "
+            "1.224 +- 0.210), while a grid member matching the skew almost exactly (1.226) misses "
+            "the kurtosis by twice its band (12.95). The grid's head is published in "
+            "diagnostics.fit_grid.best, so the trade-off is visible in the artifact itself; a "
+            "further mechanism (e.g. a fitted sign-mix on the active days) is recorded as "
+            "escalation E8, and no tolerance was widened to hide it."
+        ),
+    },
+    {
         "limit": "the_ledger_rows_are_identities",
         "statement": (
             "eligible_count_path, entry_exit_rate and liquidity_dispersion are the PB2 gate's own "
@@ -132,12 +157,17 @@ LIMITS: Final = (
     },
 )
 
-_HEADER_TITLE_PREFIX: Final = "# AI Quant Phase 0C search_spec v1"
-_HEADER_STATUS_PREFIX: Final = "# STATUS: DRAFT_v1 (C0a)."
+#: The (title, status) marker prefixes of each header generation the refresh knows how to
+#: replace; the sentinel is the first line after the refreshed span in every generation.
+_HEADER_MARKERS: Final = (
+    ("# AI Quant Phase 0C search_spec v1", "# STATUS: DRAFT_v1 (C0a)."),
+    ("# AI Quant Phase 0C search_spec v2", "# STATUS: FROZEN_v2 (C0b -> C5)."),
+)
 _HEADER_SENTINEL_PREFIX: Final = "# Value provenance, classes only:"
 
 _HEADER_TITLE: Final = (
-    "# AI Quant Phase 0C search_spec v2 — FROZEN (C0b's measured freeze, re-issued by C5)."
+    "# AI Quant Phase 0C search_spec v3 — FROZEN (C0b's measured freeze, re-issued by C5: the "
+    "shape/clustering completion)."
 )
 
 _HEADER_STATUS_BLOCK: Final = (
@@ -147,23 +177,24 @@ _HEADER_STATUS_BLOCK: Final = (
     "# (aiquant.search.spec.FROZEN_STATUS); FROZEN_v1 is superseded and refused. Nothing in this",
     "# file may change after a campaign result is viewed [G p.3, 25].",
     "#",
-    "# THE v2 WRITTEN REASON ([G p.9]: a change receives a new version and an explanation). Two",
+    "# THE v3 WRITTEN REASON ([G p.9]: a change receives a new version and an explanation). Two",
     "# items, and nothing else moves:",
     "#",
-    "# (1) `generator.fitted_vector` is FILLED by C5 — the plan's §9 step 5 obligation (PD45: the",
-    "#     generator moments are fitted, not invented, on the locked discovery-region panel). The",
-    "#     fit measures the nine PD45 moments on the panel (the PB2 gate's ledger and the PB5",
-    "#     klines release), fits the declared zero-edge construction's parameters and publishes",
-    "#     every measured value, fitted value and per-moment tolerance in",
-    "#     reports/gate_c/c5_fit/fit_report.json. A row whose realized value does not reach the",
-    "#     measured one inside the estimator band is published `within: false` and escalated (the",
-    "#     production generator's shape fitting is a recorded C5 follow-up, design E5) — never a",
-    "#     bent tolerance.",
+    "# (1) THE SHAPE/CLUSTERING COMPLETION of the fitted production construction (the controller's",
+    "#     ruling of 2026-10-15: the certified null's tails and its volatility clustering are the",
+    "#     last gate before the 0C certification, because the primary test is a dependence-aware",
+    "#     block-resampling p-value and thin null tails make the bound optimistically small).",
+    "#     `generator.fitted_vector` gains the fitted volatility-scale process (amplitude,",
+    "#     occupancy, run length, shape phase); the scored shape rows move to the STANDARDIZED",
+    "#     pooled convention with block-resampled bands and the raw pooled kurtosis (whose top day",
+    "#     carries 93% of the fourth central sum) is published beside it with its crisis ladder.",
+    "#     The mechanism, the target reading and the achievable-range proof are in",
+    "#     specs/c5_fit_design.md §19; the grid evidence (and the skew/kurtosis trade-off) is in",
+    "#     reports/gate_c/c5_fit/fit_report.json `diagnostics.fit_grid`.",
     "#",
-    "# (2) this header is REFRESHED (D141 ruling (1); C0b §10c escalation 1): the C0a reservation",
-    "#     text and the C0B-MEASURED marker described the pre-freeze state, which the C0b freeze",
-    "#     and this fill made false. C0b's evidence (the measured partition lock, MERNE and the",
-    "#     pinned certification seed manifest) is unchanged and remains the frozen record it was.",
+    "# (2) v2's own record is unchanged: the C0b measured blocks, the partition lock, MERNE",
+    "#     and the pinned certification seed manifest are the records they were, and the header",
+    "#     refresh D141 ruling (1) introduced is carried forward in this text.",
     "#",
 )
 
@@ -288,14 +319,51 @@ def _zero_mean_row() -> dict[str, Any]:
     }
 
 
+def _scored_values(
+    moment: str,
+    moments: PanelMoments,
+    fitted: PanelMoments,
+    measured_shape: ShapeStatistics,
+    fitted_shape: ShapeStatistics,
+    bands: ShapeBands,
+) -> tuple[Decimal, Decimal, Decimal]:
+    """``(measured, fitted, tolerance)`` of one scored row (design §19.1).
+
+    The shape/clustering rows are scored on the refined statistics with their **block-resampled**
+    bands; the scale and dependence rows keep the estimator-SE tolerance of design §7 (their
+    estimators are not crisis-driven).
+    """
+    if moment == "kurtosis":
+        return (
+            measured_shape.standardized_kurtosis,
+            fitted_shape.standardized_kurtosis,
+            bands.standardized_kurtosis,
+        )
+    if moment == "skew":
+        return (
+            measured_shape.standardized_skew,
+            fitted_shape.standardized_skew,
+            bands.standardized_skew,
+        )
+    if moment == "ar1_of_squared_returns":
+        return (
+            measured_shape.pooled_ar1_raw,
+            fitted_shape.pooled_ar1_raw,
+            bands.pooled_ar1_raw,
+        )
+    measured, fitted_value = _moment_pair(moment, moments, fitted)
+    return measured, fitted_value, tolerance_of(moment, moments)
+
+
 def _measured_row(
     moment: str,
     moments: PanelMoments,
     fitted: PanelMoments,
+    measured: Decimal,
+    fitted_value: Decimal,
     tolerance: Decimal,
     within: bool,
 ) -> dict[str, Any]:
-    measured, fitted_value = _moment_pair(moment, moments, fitted)
     count = moments.observation_count
     if moment == "daily_return_sd":
         measured_cell = _root_cell(
@@ -309,32 +377,54 @@ def _measured_row(
         band = _decimal_cell(tolerance, digits=30, source=f"sd SE: sd/sqrt(2n), n = {count}")
     elif moment == "skew":
         measured_cell = _decimal_cell(
-            measured, digits=25, source=f"pooled population skewness at n = {count}"
+            measured,
+            digits=25,
+            source=(
+                "STANDARDIZED pooled population skewness (each instrument's returns divided by "
+                f"its own population sd; design §19.1) at n = {count}; the raw pooled skewness "
+                f"{render_significant(moments.skew, 25)} is published in the diagnostics"
+            ),
         )
         fitted_cell = _decimal_cell(
-            fitted_value, digits=25, source="realized on the fitted construction"
+            fitted_value,
+            digits=25,
+            source="realized on the fitted construction (the same standardized convention)",
         )
-        band = _decimal_cell(tolerance, digits=30, source=f"classic skewness SE at n = {count}")
+        band = _decimal_cell(
+            tolerance,
+            digits=30,
+            source="block-resampled SD (7-day synchronized blocks; design §19.1)",
+        )
     elif moment == "kurtosis":
         measured_cell = _decimal_cell(
             measured,
             digits=25,
             source=(
-                f"pooled population raw kurtosis at n = {count}; excess = "
-                f"{render_significant(moments.kurtosis_excess, 25)}"
+                "STANDARDIZED pooled population raw kurtosis (each instrument's returns divided "
+                "by its own population sd; design §19.1) at n = "
+                f"{moments.observation_count}; the raw pooled kurtosis "
+                f"{render_significant(moments.kurtosis, 25)} is published in the diagnostics with "
+                "its crisis ladder"
             ),
         )
         fitted_cell = _decimal_cell(
-            fitted_value, digits=25, source="realized on the fitted construction"
+            fitted_value,
+            digits=25,
+            source="realized on the fitted construction (the same standardized convention)",
         )
-        band = _decimal_cell(tolerance, digits=30, source=f"classic kurtosis SE at n = {count}")
+        band = _decimal_cell(
+            tolerance,
+            digits=30,
+            source="block-resampled SD (7-day synchronized blocks; design §19.1)",
+        )
     elif moment == "ar1_of_squared_returns":
         measured_cell = _decimal_cell(
             measured,
             digits=25,
             source=(
                 "observation-weighted pooled AR(1) of centred squared returns over "
-                f"{moments.consecutive_pairs} calendar-consecutive pairs"
+                f"{moments.consecutive_pairs} calendar-consecutive pairs (the v2 convention, "
+                "unchanged; the per-instrument median is published in the diagnostics)"
             ),
         )
         fitted_cell = _decimal_cell(
@@ -343,7 +433,7 @@ def _measured_row(
         band = _decimal_cell(
             tolerance,
             digits=30,
-            source=f"Bartlett SE 1/sqrt(pairs), pairs = {moments.consecutive_pairs}",
+            source="block-resampled SD (7-day synchronized blocks; design §19.1)",
         )
     elif moment == "average_pairwise_correlation":
         measured_cell = _decimal_cell(
@@ -403,6 +493,10 @@ def fitted_vector_mapping(vector: FittedVector, *, fit_report_sha256: str) -> di
         "idio_load_scale": render_significant(vector.idio_load_scale, 25),
         "factor_channel_sign": vector.factor_channel_sign,
         "shape_period_days": str(vector.shape_period_days),
+        "scale_amplitude": render_significant(vector.scale_amplitude, 25),
+        "scale_occupancy": render_significant(vector.scale_occupancy, 25),
+        "scale_run_days": str(vector.scale_run_days),
+        "scale_phase": str(vector.scale_phase),
         "per_instrument_scale_sha256": vector.per_instrument_scale_sha256,
         "eligible_count_path_sha256": vector.eligible_count_path_sha256,
         "liquidity_dispersion_sha256": vector.liquidity_dispersion_sha256,
@@ -437,6 +531,11 @@ def build_report(
     moments: PanelMoments,
     vector: FittedVector,
     fitted_moments: PanelMoments,
+    measured_shape: ShapeStatistics,
+    fitted_shape: ShapeStatistics,
+    grid: Sequence[GridMember],
+    bands: ShapeBands,
+    crisis: CrisisAnalysis,
     spec_path: str,
     spec_status: str,
     spec_sha256: str,
@@ -447,7 +546,7 @@ def build_report(
     run_record: Mapping[str, Any],
     escalations: Sequence[Mapping[str, str]],
 ) -> dict[str, Any]:
-    """Assemble the ``c5_moment_fit_report_v1`` mapping, self-digest filled (design §9)."""
+    """Assemble the ``c5_moment_fit_report_v2`` mapping, self-digest filled (design §9/§19)."""
     rows: list[dict[str, Any]] = []
     gaps: list[dict[str, Any]] = []
     for moment in MOMENT_ORDER:
@@ -459,14 +558,17 @@ def build_report(
                 {"moment": moment, "units": _units_of(moment), **_ledger_row(moment, measurement)}
             )
             continue
-        tolerance = tolerance_of(moment, moments)
-        measured, fitted_value = _moment_pair(moment, moments, fitted_moments)
+        measured, fitted_value, tolerance = _scored_values(
+            moment, moments, fitted_moments, measured_shape, fitted_shape, bands
+        )
         within = within_tolerance(fitted_value, measured, tolerance)
         rows.append(
             {
                 "moment": moment,
                 "units": _units_of(moment),
-                **_measured_row(moment, moments, fitted_moments, tolerance, within),
+                **_measured_row(
+                    moment, moments, fitted_moments, measured, fitted_value, tolerance, within
+                ),
             }
         )
         if not within:
@@ -507,6 +609,81 @@ def build_report(
                 [instrument, render_significant(value, 25)]
                 for instrument, value in vector.per_instrument_scale_milli
             ],
+        },
+        "diagnostics": {
+            "revision": "v2: the shape rows are scored on the standardized pool with block-"
+            "resampled bands (design §19.1)",
+            "standardized_quantiles": [
+                {
+                    "level": level,
+                    "measured": render_significant(measured_value, 25),
+                    "fitted": render_significant(fitted_value, 25),
+                    "band": render_significant(band, 25),
+                    "within": within_tolerance(fitted_value, measured_value, band),
+                }
+                for (level, measured_value), (_, fitted_value), (_, band) in zip(
+                    measured_shape.quantiles,
+                    fitted_shape.quantiles,
+                    bands.quantiles,
+                    strict=True,
+                )
+            ],
+            "per_instrument_ar1_median": {
+                "measured": render_significant(measured_shape.per_instrument_ar1_median, 25),
+                "fitted": render_significant(fitted_shape.per_instrument_ar1_median, 25),
+                "instruments": measured_shape.instrument_ar1_count,
+            },
+            "raw_pooled_kurtosis": {
+                "measured": render_significant(measured_shape.raw_kurtosis, 25),
+                "fitted": render_significant(fitted_shape.raw_kurtosis, 25),
+                "band": render_significant(bands.raw_kurtosis, 25),
+                "crisis": {
+                    "top_day": crisis.top_day,
+                    "top_day_share": render_significant(crisis.top_day_share, 25),
+                    "top_shares": [
+                        {"days": days, "share": render_significant(share, 25)}
+                        for days, share in crisis.top_shares
+                    ],
+                    "excluded_ladder": [
+                        {"excluded": excluded, "kurtosis": render_significant(value, 25)}
+                        for excluded, value in crisis.excluded_ladder
+                    ],
+                },
+            },
+            "fit_grid": {
+                "declared": {
+                    "amplitudes": list(FIT_AMPLITUDES),
+                    "occupancies": list(FIT_OCCUPANCIES),
+                    "run_days": list(FIT_RUN_DAYS),
+                    "phases": list(FIT_PHASES),
+                },
+                "members": len(grid),
+                "best": [
+                    {
+                        "amplitude": render_significant(member.amplitude, 25),
+                        "occupancy": render_significant(member.occupancy, 25),
+                        "run_days": member.run_days,
+                        "phase": member.phase,
+                        "standardized_kurtosis": render_significant(
+                            member.standardized_kurtosis, 25
+                        ),
+                        "standardized_skew": render_significant(member.standardized_skew, 25),
+                        "pooled_ar1_raw": render_significant(member.pooled_ar1_raw, 25),
+                        "score": render_significant(member.score, 25),
+                    }
+                    for member in grid[:5]
+                ],
+                "note": (
+                    "the declared grid is the achievable-range evidence: a scored target no "
+                    "member reaches is visible here, never hidden by a widened tolerance"
+                ),
+            },
+            "per_instrument_scale_milli_count": len(vector.per_instrument_scale_milli),
+            "bootstrap": {
+                "repetitions": bands.repetitions,
+                "block_days": bands.block_days,
+                "seed": bands.seed,
+            },
         },
         "limits": [dict(item) for item in LIMITS],
         "escalations": [dict(item) for item in escalations],
@@ -622,8 +799,22 @@ def refresh_header_comment(text: str) -> str:
         FitRefusal: a marker is missing or ambiguous (the flip refuses a text it cannot attribute).
     """
     lines = text.split("\n")
-    title_index = _unique_prefix(lines, _HEADER_TITLE_PREFIX)
-    status_index = _unique_prefix(lines, _HEADER_STATUS_PREFIX)
+    matches = [
+        (_unique_prefix(lines, title), _unique_prefix(lines, status))
+        for title, status in _HEADER_MARKERS
+    ]
+    # exactly one generation's markers are present (a marker present twice is refused above)
+    present = [
+        (title_index, status_index)
+        for title_index, status_index in matches
+        if title_index != -1 and status_index != -1
+    ]
+    if len(present) != 1:
+        raise FitError(
+            FitRefusal.HEADER_MARKER_NOT_UNIQUE,
+            f"{len(present)} header generations matched; the refresh needs exactly one",
+        )
+    title_index, status_index = present[0]
     sentinel_index = _unique_prefix(lines, _HEADER_SENTINEL_PREFIX)
     if not (title_index < status_index < sentinel_index):
         raise FitError(
@@ -642,13 +833,18 @@ def refresh_header_comment(text: str) -> str:
 
 
 def _unique_prefix(lines: Sequence[str], prefix: str) -> int:
+    """The unique line index starting with ``prefix``, or -1 when the prefix is absent.
+
+    Raises:
+        FitError: the prefix matches more than one line (the refresh refuses an ambiguous text).
+    """
     matches = [index for index, line in enumerate(lines) if line.startswith(prefix)]
-    if len(matches) != 1:
+    if len(matches) > 1:
         raise FitError(
             FitRefusal.HEADER_MARKER_NOT_UNIQUE,
-            f"{prefix!r} matches {len(matches)} lines; the refresh needs exactly one",
+            f"{prefix!r} matches {len(matches)} lines; the refresh needs at most one",
         )
-    return matches[0]
+    return matches[0] if matches else -1
 
 
 def spec_fills(report: Mapping[str, Any]) -> tuple[LeafFill, ...]:
@@ -658,19 +854,20 @@ def spec_fills(report: Mapping[str, Any]) -> tuple[LeafFill, ...]:
     return (
         LeafFill(
             path="metadata.spec_version",
-            value="2",
+            value="3",
             source="[G p.9]; PD45; D141",
             note=(
-                "v2 (C5): generator.fitted_vector filled from the fit and the header comment "
-                "refreshed (D141 ruling (1)); v1 was the C0b measured freeze."
+                "v3 (C5's shape/clustering completion, design §19): the fitted volatility-scale "
+                "process and the standardized shape reading; v2 was the fitted-generator re-issue, "
+                "v1 the C0b measured freeze."
             ),
         ),
         LeafFill(
             path="metadata.status",
-            value="FROZEN_v2",
+            value="FROZEN_v3",
             source="[G p.9]; PD45; [G p.3, 35]",
             note=(
-                "FROZEN_v2 (C5): the written reason [G p.9] is (1) generator.fitted_vector filled "
+                "FROZEN_v3 (C5): the written reason [G p.9] is (1) generator.fitted_vector filled "
                 "from the C5 fit on the locked discovery region (PD45; "
                 f"reports/gate_c/c5_fit/{ARTIFACT_JSON_NAME}, sha256 {digest}) and (2) the header "
                 "comment refreshed (D141 ruling (1)). The C0b measured blocks are unchanged; "
@@ -749,16 +946,16 @@ def apply_spec_flip(
     if not spec_path.is_file():
         raise FitError(FitRefusal.SPEC_MISSING, str(spec_path))
     current = spec if spec is not None else load_search_spec(spec_path)
-    if current.value("metadata.status") == "FROZEN_v2":
+    if current.value("metadata.status") == "FROZEN_v3":
         raise FitError(
-            FitRefusal.FROZEN_SPEC_ALREADY_V2,
-            f"{spec_path}: already FROZEN_v2 (canonical {current.sha256}); a spec change needs a "
+            FitRefusal.FROZEN_SPEC_ALREADY_V3,
+            f"{spec_path}: already FROZEN_v3 (canonical {current.sha256}); a spec change needs a "
             "new version, never a second run of this flip",
         )
     planned = plan_spec_flip(spec_path.read_text(encoding="utf-8"), report)
     staged_spec = parse_search_spec(planned)
-    if staged_spec.value("metadata.status") != "FROZEN_v2":
-        raise FitError(FitRefusal.STAGED_SPEC_INVALID, "the staged text is not FROZEN_v2")
+    if staged_spec.value("metadata.status") != "FROZEN_v3":
+        raise FitError(FitRefusal.STAGED_SPEC_INVALID, "the staged text is not FROZEN_v3")
     pending = spec_path.with_suffix(spec_path.suffix + ".c5-pending")
     pending.write_text(planned, encoding="utf-8")
     try:
