@@ -172,7 +172,7 @@ small_hand_built_manifest:
   derivations:
     canonical_json: 'keys sorted by code point at every level (blocks, calibration, broken_link, certification, zero_edge, calibration_campaigns_per_design, campaigns_per_design, designs, frozen_at, manifest_id, schema_version); separators (",", ":") with no whitespace; ensure_ascii false; the arrays keep their declared order'
     canonical_bytes: 'the UTF-8 length of canonical_json; the oracle asserts this equals len(canonical_json.encode())'
-    manifest_sha256: 'sha256 over the 394 canonical bytes; the oracle rebuilds the mapping from manifest: above and re-hashes, so a drift in any field breaks the digest (the seed_manifest_sha256 field of the Gate C record and of the frozen spec carries this value)'
+    manifest_sha256: 'sha256 over the 394 canonical bytes; the oracle rebuilds the mapping from manifest: above and re-hashes, so a drift in any field breaks the digest (this TOY digest is the value the Gate C record''s exemplar in 03_gate_c_record.yaml carries in its seed_manifest_sha256 field; the frozen spec carries the REAL drawn manifest''s digest in seeds.certification_manifest_sha256, a different value)'
 
 pd49_calibration_margin:
   note: 'PD49: "on calibration seeds, zero promotions across the 20 calibration campaigns per design".
@@ -354,11 +354,22 @@ open_readings:
     the frozen cell size.'
   status: 'finding for the controller (PD50''s stated purpose is "the floor keeps the gate falsifiable")'
 - id: C6-A3
-  reading: 'the certification seed manifest is described as "drawn after the procedure is frozen"; the
-    DRAW PROCEDURE (who draws, from what space, and how the freeze is evidenced) is unnamed by [G p.25]
-    and PD39, which fix only the separation and the counts.'
-  status: 'spec ambiguity -- escalated, no draw procedure invented; this fixture derives the blocks as
-    disjoint arithmetic progressions purely so every range is checkable'
+  reading: 'RESOLVED by C0b. The C0a escalation was that the certification seed manifest is described as
+    "drawn after the procedure is frozen" while the DRAW PROCEDURE (who draws, from what space, and how
+    the freeze is evidenced) is unnamed by [G p.25] and PD39, which fix only the separation and the
+    counts. C0b froze the procedure in specs/search_spec.yaml seeds.certification_draw_procedure (the
+    leaf cites (C6-A3) itself): for each design in nulls.principal_designs order (index i from 0) the
+    calibration block is the seeds first_seed + i*1000 + k and the certification block the seeds
+    first_seed + 100000 + i*1000 + k (k = 0..count-1, step 1), first_seed = 100000, step 1; the manifest
+    is drawn once after the procedure freeze and its identity is pinned by
+    seeds.certification_manifest_id / _frozen_at / _sha256 (the reader refuses DRAW_PROCEDURE_MISSING,
+    MANIFEST_NOT_FROZEN and SEED_MANIFEST_MISMATCH).'
+  status: 'closed at C0b: the blocks declared above are exactly that frozen procedure''s output
+    (design_order = nulls.principal_designs order, firsts 100000/101000/102000/103000 and
+    200000/201000/202000/203000, counts 20/100, step 1), so the fixture''s declared shape is now the
+    spec''s own construction rather than a substitute for a missing procedure. No value above changed.
+    The entry stays in this list because the oracle asserts its presence; it records the escalation and
+    its closure.'
 - id: C6-R5
   reading: 'PD50 says "weaker cells are reported without a pass requirement"; the stronger cells (2x and
     4x MERNE) are unnamed by [G p.25] and PD50, so this fixture applies the pass rule only to the 1x

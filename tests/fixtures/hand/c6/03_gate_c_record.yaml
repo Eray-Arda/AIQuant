@@ -61,8 +61,9 @@ record_exemplar:
   exemplar_note: 'DECLARED INPUTS, not measurements: the certification counts, the campaigns that reached
     the primary test and the power recoveries are inputs chosen so the arithmetic is checkable; the
     runtime hours are derived in 04_runtime_and_cost.yaml; the digests are either computed from the
-    small declared objects in the other C6 files or the labelled placeholder. A real record replaces
-    every one of them with the measured/derived value.'
+    small declared objects in the other C6 files, quoted from the partition lock C0b measured (the frozen
+    specs/search_spec.yaml leaves), or the labelled placeholder (the spec hash and the code commit). A
+    real record replaces every placeholder with the measured/derived value.'
   schema_version: 1
   record_type: gate_c
   status: proceed_to_phase_1_at_certified_budget
@@ -80,13 +81,20 @@ record_exemplar:
     validation_end: '2025-03-31'
     holdout_start: '2025-04-01'
     holdout_end: '2026-09-30'
-    market_data_cutoff: 'C0B-MEASURED (the placeholder string below stands for the C0b-filled date)'
-    first_discovery_date: 'C0B-MEASURED (the placeholder string below stands for the C0b-filled date)'
-    coverage_evidence_digest: '0000000000000000000000000000000000000000000000000000000000000000'
-    coverage_evidence_digest_value_status: exemplar_placeholder_not_a_digest
-    derivation: 'PD30 / [G p.21]: the illustrative partition dates; market_data_cutoff and
-      first_discovery_date are the two C0B-MEASURED leaves (docs/search_protocol.md section (a)) and the
-      digest is the SHA-256 of PB1''s source-by-instrument matrix restricted to the partition evidence.'
+    market_data_cutoff: '2026-09-30'
+    first_discovery_date: '2020-01-01'
+    coverage_evidence_digest: 'a961e63bc76ef4b4cc13ab8eaeb3cdcb54453c103244f9b8edab331ae1230165'
+    coverage_evidence_digest_value_status: frozen_search_spec_value_not_a_placeholder
+    derivation: 'PD30 / [G p.21]: the illustrative partition dates plus the C0b-measured lock.
+      market_data_cutoff = 2026-09-30 and first_discovery_date = 2020-01-01 are the frozen
+      specs/search_spec.yaml leaves partition.market_data_cutoff / partition.first_discovery_date
+      (docs/search_protocol.md section (a); C0b, measured from PB1''s source-by-instrument matrix, whose
+      digest is a961e63b...). coverage_evidence_digest is the frozen partition.coverage_digest leaf: the
+      whole-file SHA-256 of the committed PB1 source-by-instrument matrix, the digest a reader can verify
+      byte-for-byte; the partition-evidence projection digest
+      f0fdd88519801f3b051c73f22c7c13477461145a2c54fe6201c4fb4ae66e1d45 is carried beside it inside the
+      lock record (reports/gate_c/c0b/partition_lock.json), not in this field (specs/c0b_design.md
+      C0b-4).'
   gates:
     c1:
       required_evidence: 'Forbidden operators and sealed-path access fail safely'
@@ -312,10 +320,12 @@ schema_findings:
       record departs from the Gate A precedent. Not decided here.'
   - id: C6-A6
     field: partition_lock.market_data_cutoff, partition_lock.first_discovery_date, partition_lock.coverage_evidence_digest
-    finding: 'the schema requires plain strings (the digest also a 64-hex pattern), so the C0B-MEASURED
-      unresolved state of C0a cannot be expressed in the record -- unlike the hand fixtures, where the
-      same leaves are null with reason C0B_MEASURED_not_available.'
-    consequence: 'no real conflict: the record is written after C0b fills the partition lock, so the
-      fields always have values. The fixture marks its exemplar values as placeholders instead of
-      inventing a date or a digest.'
+    finding: 'the schema requires plain strings (the digest also a 64-hex pattern); the C0a draft of the
+      spec held these three leaves as C0B-MEASURED with no value, a state a record field cannot express,
+      so C0a carried placeholder strings in the exemplar instead of inventing values (historical: C0b
+      has since filled the leaves).'
+    consequence: 'no real conflict, and none remains after the C0b freeze: the record is written after
+      the lock, so the three fields carry the frozen specs/search_spec.yaml leaves and the exemplar
+      above now carries exactly those values -- market_data_cutoff 2026-09-30, first_discovery_date
+      2020-01-01 and the a961e63b... coverage digest -- rather than a placeholder string.'
     resolution_needed: 'none required; recorded for completeness'
