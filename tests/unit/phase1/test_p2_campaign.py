@@ -11,6 +11,7 @@ evaluator, not only by the loader.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -609,6 +610,218 @@ def _fixture_seed_manifest(spec: SearchSpec) -> Any:
         frozen_at="2026-10-12T00:00:00Z",
         manifest_id="SEED-P2-FIXTURE-0001",
     )
+
+
+def test_the_real_site_layout_puts_the_record_beside_the_world(tmp_path: Path) -> None:
+    """The real site's layout: ``<out_dir>/<campaign_id>/record.json`` next to ``world/``."""
+    from hashlib import sha256
+
+    from p2_support import short_span_spec, synthetic_site
+
+    from aiquant.phase1.campaign import RECORD_FILE, campaign_directory
+
+    spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
+    settings = _settings(spec_path, spec)
+    site, panel, _fixture, _root = synthetic_site(tmp_path, spec=spec, spec_path=spec_path)
+    assert site.root.name == "world"  # the real layout's own shape
+    assert campaign_directory(site.root) == site.root.parent
+    limits = ProposalLimits.from_spec(spec)
+    summary = discovery_summary(
+        spec=spec, accounting=panel.accounting, world_id=site.world_id, limits=limits
+    )
+    result = run_p2_campaign(
+        settings=settings,
+        site=site,
+        config=P2CampaignConfig(
+            campaign_id="P2-TEST-RECORD-REAL", seed=SEED, expected_block="phase1"
+        ),
+        provider=FakeProvider(),
+        summary=summary,
+    )
+    assert result.record_path == site.root.parent / RECORD_FILE
+    assert result.record_path.is_file()
+    text = result.record_path.read_text(encoding="ascii")
+    assert result.record_sha256 == sha256(text.encode("ascii")).hexdigest()
+    # the record and the world it ran on: the record names the root and the tables' hash
+    payload = json.loads(text)
+    assert payload["world_root"] == str(site.root)
+    assert payload["generator_parameters"]["tables_hash"] == panel.tables.world_hash()
+
+
+def test_the_record_and_its_exit_breakdown_are_persisted(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """The record lands beside the world and its bytes hash to the value the run reports.
+
+    The Phase-1 evidence artifact is the world **plus** the record **plus** the registry receipt;
+    the record is canonical JSON, so a reader re-hashes the file and compares it with the printed
+    SHA-256, and its ``pipeline_exits`` block says why every proposal left the pipeline.
+    """
+    from hashlib import sha256
+
+    from aiquant.phase1.campaign import RECORD_FILE, pipeline_exits
+
+    spec, spec_path = frozen_short_span
+    settings = _settings(spec_path, spec)
+    site = _fixture_site(spec, tmp_path / "site")
+    limits = ProposalLimits.from_spec(spec)
+    summary = fixture_scale_summary(site, spec, limits)  # type: ignore[arg-type]
+    result = run_p2_campaign(
+        settings=settings,
+        site=site,  # type: ignore[arg-type]
+        config=P2CampaignConfig(campaign_id="P2-TEST-RECORD", seed=SEED, expected_block="phase1"),
+        provider=FakeProvider(),
+        summary=summary,
+    )
+    assert result.record_path is not None
+    assert result.record_path.name == RECORD_FILE
+    # the fixture site keeps its tables directly in its root, so the record lands there, with them
+    assert result.record_path.parent == site.root  # type: ignore[attr-defined]
+    assert result.record_path.is_file()
+    text = result.record_path.read_text(encoding="ascii")
+    assert result.record_sha256 == sha256(text.encode("ascii")).hexdigest()
+    assert json.loads(text) == dict(result.outcome.record)  # the file IS the record
+    # the exit breakdown is in the persisted record, classified from the pipeline's own outcomes
+    exits = result.outcome.record["pipeline_exits"]
+    assert exits == dict(pipeline_exits(result.outcome.execution))
+    counts = result.outcome.execution.counts
+    assert sum(exits.values()) == counts.proposals  # every proposal exits exactly once
+    assert all(
+        stage
+        in {
+            "compile_refused",
+            "duplicate",
+            "pre_evaluation_refused",
+            "evaluation_failed",
+            "feasibility_screen",
+            "cost_screen",
+            "neighborhood_screen",
+            "kept",
+        }
+        for stage in (key.split(":", 1)[0] for key in exits)
+    )
+    assert result.as_mapping()["record_sha256"] == result.record_sha256
+    assert result.as_mapping()["pipeline_exits"] == exits
+
+
+def test_a_campaign_the_critic_stops_before_the_pipeline_names_the_gate(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """Zero evaluations with a visible reason: the critic refused the round, and the record says so.
+
+    This is the shape the first real campaign showed (P1-REAL-0001: three proposals, three critic
+    reviews, nothing evaluated). The pipeline receives only the critic's accepted proposals, so an
+    all-refused round leaves the counts at zero — the *reason* is the critic's own recorded verdict
+    plus an empty ``pipeline_exits`` map, and both are in the record the decision cites.
+    """
+    from json import dumps
+
+    from tests.unit.search.proposer_support import StubProvider, proposal_response
+
+    from aiquant.search.proposer import CRITIC_CHECKS_DECLARED
+    from aiquant.search.proposer.llm import FAKE_MODEL_ID
+
+    spec, spec_path = frozen_short_span
+    settings = _settings(spec_path, spec)
+    site = _fixture_site(spec, tmp_path / "site")
+    limits = ProposalLimits.from_spec(spec)
+    summary = fixture_scale_summary(site, spec, limits)  # type: ignore[arg-type]
+    rejected = dumps(
+        {
+            "checks": {
+                name: {"passed": False, "reason": f"{name} does not hold"}
+                for name in CRITIC_CHECKS_DECLARED
+            }
+        },
+        sort_keys=True,
+    )
+    provider = StubProvider([proposal_response(), rejected], model_id=FAKE_MODEL_ID)
+    result = run_p2_campaign(
+        settings=settings,
+        site=site,  # type: ignore[arg-type]
+        config=P2CampaignConfig(
+            campaign_id="P2-TEST-CRITIC-STOP", seed=SEED, expected_block="phase1"
+        ),
+        provider=provider,
+        summary=summary,
+    )
+    record = result.outcome.record
+    counts = result.outcome.execution.counts
+    assert record["critic"]["reviewed"] == 1
+    assert record["critic"]["accepted"] == 0
+    assert record["critic"]["refused"] == 1
+    assert record["critic"]["refused_per_check"] == dict.fromkeys(CRITIC_CHECKS_DECLARED, 1)
+    assert record["critic"]["board"][0]["accepted"] is False
+    assert counts.proposals == 0  # the pipeline saw nothing: the critique filtered it out
+    assert counts.evaluations_attempted == 0
+    assert counts.unique_evaluations_used == 0
+    assert record["pipeline_exits"] == {}
+    assert len(provider.calls) == 2  # one propose call and one review: no evaluation, no re-ask
+    assert record["reached_primary_test"] is False
+
+
+def test_the_registry_records_the_neighborhoods_own_evaluations(tmp_path: Path) -> None:
+    """PD52's variants are specifications the campaign **ran**: the registry counts them, and their
+    return arrays are stored.
+
+    [G p.26] gives every distinct executable specification a ``trial_id`` and a canonical hash, and
+    PD36 makes the registry's unique-evaluation count the campaign's headline N — so a recording
+    that stopped at the proposals would report a count below the runner's own and lose the
+    neighborhood's returns. This is the case the first real campaign's re-run would have hit.
+    """
+    from p2_support import short_span_spec, synthetic_site
+
+    spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
+    settings = _settings(spec_path, spec)
+    site, panel, _fixture, _root = synthetic_site(tmp_path, spec=spec, spec_path=spec_path)
+    limits = ProposalLimits.from_spec(spec)
+    summary = discovery_summary(
+        spec=spec, accounting=panel.accounting, world_id=site.world_id, limits=limits
+    )
+    registry = Registry(tmp_path / "registry.sqlite")
+    try:
+        register_campaign(registry, campaign_id="P2-TEST-NEIGH", code_commit=CODE_COMMIT)
+        result = run_p2_campaign(
+            settings=settings,
+            site=site,
+            config=P2CampaignConfig(
+                campaign_id="P2-TEST-NEIGH",
+                seed=SEED,
+                expected_block="phase1",
+                calendar_version="fixture-scale",
+            ),
+            provider=FakeProvider(),
+            summary=summary,
+            registry=registry,
+            arrays_root=tmp_path / "arrays",
+        )
+        execution = result.outcome.execution
+        trials = execution.neighborhood_trials
+        assert trials, "the campaign ran no neighborhood variant"
+        # the screen counts every declared variant; the trials are the ones that were actually run
+        # (a variant whose hash an earlier evaluation already holds is reused, not re-evaluated)
+        assert len(trials) <= execution.counts.neighborhood_evaluations
+        ran_proposals = {
+            candidate.canonical_hash
+            for candidate in execution.candidates
+            if candidate.evaluation is not None
+        }
+        assert execution.counts.unique_evaluations_used == len(ran_proposals) + len(trials)
+        assert all(trial.evaluation is not None for trial in trials)  # every slot completed here
+        assert all(trial.attempt_id.endswith(f"N{trial.slot_index:02d}") for trial in trials)
+        recording = result.registry
+        assert recording is not None
+        published = registry_counts(registry, "P2-TEST-NEIGH")
+        # the registry's N is the runner's N, and it counts the variants as trials of their own
+        assert published.unique_evaluated_specifications == execution.counts.unique_evaluations_used
+        assert published.unique_evaluated_specifications == result.unique_evaluations_used
+        assert published.attempts == recording.attempt_rows
+        assert recording.attempt_rows == len(execution.candidates) + len(trials)
+        assert published.evaluation_runs >= len(trials)
+        # every ran specification has its two arrays: proposals and variants alike
+        assert recording.array_pointers == 2 * published.statistically_analyzable_trials
+    finally:
+        registry.close()
 
 
 def test_the_record_carries_the_declared_artefacts_identity(

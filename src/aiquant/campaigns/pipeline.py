@@ -59,6 +59,7 @@ __all__ = [
     "CampaignExecution",
     "CampaignRequest",
     "CandidateOutcome",
+    "NeighborhoodTrial",
     "execute_campaign",
 ]
 
@@ -163,6 +164,33 @@ class CandidateOutcome:
 
 
 @dataclass(frozen=True, slots=True)
+class NeighborhoodTrial:
+    """One PD52 neighborhood slot the campaign actually **ran** (its specification and outcome).
+
+    The neighborhood's variants are distinct executable specifications: they are authorized against
+    the budget and evaluated like any other candidate, so [G p.26] gives every one of them a
+    ``trial_id`` and a canonical hash, and a failed one counts as attempted search with no return
+    vector. The pipeline evaluated them, so it publishes them here — the caller's registry recording
+    is what turns them into attempt rows and result arrays (and what makes the registry's
+    unique-evaluation count the runner's own, instead of the proposals' alone).
+    """
+
+    owner_attempt_id: str
+    owner_canonical_hash: str
+    owner_family: str
+    slot_index: int
+    source: str
+    canonical_hash: str
+    evaluation: EvaluationOutcome | None
+    refused_code: str | None
+
+    @property
+    def attempt_id(self) -> str:
+        """The variant's own attempt id: the owning candidate's, plus its declared slot index."""
+        return f"{self.owner_attempt_id}-N{self.slot_index:02d}"
+
+
+@dataclass(frozen=True, slots=True)
 class CampaignExecution:
     """One campaign's result: its candidates, its counts and its primary-test report."""
 
@@ -174,6 +202,7 @@ class CampaignExecution:
     frozen_families: tuple[str, ...]
     held_families: tuple[str, ...]
     notes: tuple[str, ...] = field(default_factory=tuple)
+    neighborhood_trials: tuple[NeighborhoodTrial, ...] = field(default_factory=tuple)
 
     @property
     def unique_evaluations_used(self) -> int:
@@ -436,6 +465,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
     }
     primary_family: dict[str, tuple[Fraction, ...]] = {}
     neighborhood_evaluations = 0
+    neighborhood_trials: list[NeighborhoodTrial] = []
 
     for survivor in survivors:
         survivor_hash = survivor.canonical_hash
@@ -465,7 +495,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         means: dict[str, Fraction] = {
             candidate_digest: ledger.evaluated[candidate_digest].summary.daily_mean
         }
-        for slot in slot_sources:
+        for slot_index, slot in enumerate(slot_sources):
             try:
                 slot_program = compile_source(slot, limits=request.limits)
             except DslError:
@@ -495,11 +525,35 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
                 # authorizations always agree, including neighborhood failures)
                 ledger.unique_hashes.append(slot_digest)
                 neighborhood_evaluations += 1
+                neighborhood_trials.append(
+                    NeighborhoodTrial(
+                        owner_attempt_id=survivor.attempt_id,
+                        owner_canonical_hash=candidate_digest,
+                        owner_family=ledger.proposals[candidate_digest].family,
+                        slot_index=slot_index,
+                        source=slot,
+                        canonical_hash=slot_digest,
+                        evaluation=None,
+                        refused_code=type(exc).__name__,
+                    )
+                )
                 continue
             ledger.evaluated[slot_digest] = slot_outcome
             ledger.unique_hashes.append(slot_digest)
             means[slot_digest] = slot_outcome.summary.daily_mean
             neighborhood_evaluations += 1
+            neighborhood_trials.append(
+                NeighborhoodTrial(
+                    owner_attempt_id=survivor.attempt_id,
+                    owner_canonical_hash=candidate_digest,
+                    owner_family=ledger.proposals[candidate_digest].family,
+                    slot_index=slot_index,
+                    source=slot,
+                    canonical_hash=slot_digest,
+                    evaluation=slot_outcome,
+                    refused_code=None,
+                )
+            )
         neighborhood = neighborhood_screen(
             candidate=candidate_digest,
             slots=slot_sources,
@@ -619,6 +673,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         ),
         held_families=held_families,
         notes=notes,
+        neighborhood_trials=tuple(neighborhood_trials),
     )
 
 

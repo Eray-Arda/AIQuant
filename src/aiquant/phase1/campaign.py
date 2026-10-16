@@ -35,6 +35,7 @@ the budget ceiling and every other refusal boundary are the runner's own, unchan
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, Decimal
@@ -54,6 +55,7 @@ from aiquant.campaigns.pipeline import (
     BudgetAuthority,
     CampaignExecution,
     CandidateOutcome,
+    NeighborhoodTrial,
 )
 from aiquant.campaigns.record import PASS_RATE_GATES
 from aiquant.campaigns.runner import (
@@ -97,7 +99,7 @@ from aiquant.search.proposer.llm import (
 )
 from aiquant.search.proposer.prompt import Prompt, PromptEnvelope, ProposalLimits, build_prompt
 from aiquant.search.proposer.providers import ModelPrice, Provider
-from aiquant.search.spec import SearchSpec
+from aiquant.search.spec import SearchSpec, canonical_json
 
 __all__ = [
     "ACCOUNTING_MISMATCH_REASON",
@@ -105,25 +107,31 @@ __all__ = [
     "CRITIC_ATTEMPTS",
     "EXECUTION_TERMS_REASON",
     "EXECUTION_TERMS_SOURCE",
+    "EXIT_STAGES",
     "MEASURED_SLICE_REASON",
     "PROPOSER_ATTEMPTS",
     "PROPOSER_MAX_OUTPUT_TOKENS",
+    "RECORD_FILE",
     "TERMINATED_READING",
     "TERMINATED_REASON_CODE",
+    "WORLD_ROOT_NAME",
     "P2CampaignConfig",
     "P2CampaignResult",
     "P2SiteLike",
     "TrialRecording",
     "campaign_cost_plan",
+    "campaign_directory",
     "campaign_limits",
     "campaign_receipt",
     "discovery_summary",
     "open_registry",
+    "pipeline_exits",
     "planned_proposer_prompt",
     "register_campaign",
     "run_p2_campaign",
     "upper_bound_usd",
     "write_campaign_receipt",
+    "write_campaign_record",
 ]
 
 #: The proposer's declared response ceiling, passed to the constructor **and** the cost plan (one
@@ -238,18 +246,25 @@ class TrialRecording:
 
 @dataclass(frozen=True, slots=True)
 class P2CampaignResult:
-    """One P2 campaign's outcome and its registry accounting."""
+    """One P2 campaign's outcome, its registry accounting and its persisted record."""
 
     outcome: CampaignOutcome
     budget_authorized: int
     registry: TrialRecording | None
     model_cost_per_campaign: Decimal | None = None
     cost_reason: str | None = None
+    record_path: Path | None = None
+    record_sha256: str | None = None
 
     @property
     def unique_evaluations_used(self) -> int:
         """The runner's own unique-evaluation count (the campaign's headline N, PD36)."""
         return self.outcome.execution.counts.unique_evaluations_used
+
+    @property
+    def exits(self) -> Mapping[str, int]:
+        """Why every proposal left the pipeline (``stage:code`` -> count; see pipeline_exits)."""
+        return pipeline_exits(self.outcome.execution)
 
     def as_mapping(self) -> Mapping[str, object]:
         """The accounting block the CLI prints and a record carries."""
@@ -262,6 +277,9 @@ class P2CampaignResult:
                 None if self.model_cost_per_campaign is None else str(self.model_cost_per_campaign)
             ),
             "cost_reason": self.cost_reason,
+            "record_path": None if self.record_path is None else str(self.record_path),
+            "record_sha256": self.record_sha256,
+            "pipeline_exits": dict(self.exits),
         }
 
 
@@ -629,6 +647,12 @@ def run_p2_campaign(
         grid=grid,
         declared=declared,
     )
+    # why every proposal left the pipeline, in the record the operator's decision will cite: a
+    # campaign whose candidates never reached an evaluation says so with its codes, not with zeros
+    outcome.record["pipeline_exits"] = dict(pipeline_exits(outcome.execution))
+    record_path, record_sha256 = write_campaign_record(
+        outcome.record, directory=campaign_directory(site.root)
+    )
     recording: TrialRecording | None = None
     if registry is not None and registry_budget is not None:
         if arrays_root is None:
@@ -662,7 +686,98 @@ def run_p2_campaign(
         registry=recording,
         model_cost_per_campaign=cost,
         cost_reason=cost_reason,
+        record_path=record_path,
+        record_sha256=record_sha256,
     )
+
+
+#: The record's file name inside the campaign's own directory (beside ``world/``).
+RECORD_FILE: Final = "record.json"
+#: The real site's world root's name: the record lands in its parent (the campaign's directory).
+WORLD_ROOT_NAME: Final = "world"
+#: The stage labels of :func:`pipeline_exits` (the pipeline's exits, in the order it reaches them).
+EXIT_STAGES: Final[tuple[str, ...]] = (
+    "compile_refused",
+    "duplicate",
+    "pre_evaluation_refused",
+    "evaluation_failed",
+    "feasibility_screen",
+    "cost_screen",
+    "neighborhood_screen",
+    "kept",
+)
+
+
+def pipeline_exits(execution: CampaignExecution) -> Mapping[str, int]:
+    """Every proposal's exit from the frozen pipeline, counted by ``stage:code``.
+
+    The [G p.28] stopping rules and the [G p.26] counts say *how many* candidates left; this says
+    **why**, one classification per proposal, from the pipeline's own outcomes — so an operator
+    staring at a campaign with zero evaluations sees which gate refused the candidates (a compile
+    refusal, the propose-stage critic, the C6-R10 pre-evaluation check, a raised evaluation, or a
+    screen's reason code). Every proposal is classified exactly once, so the counts sum to the
+    campaign's proposal count; a code the pipeline did not record is named
+    ``code_not_recorded`` rather than silently folded into a zero.
+    """
+    counts: dict[str, int] = {}
+
+    def bump(stage: str, code: str | None) -> None:
+        key = f"{stage}:{code or 'code_not_recorded'}"
+        counts[key] = counts.get(key, 0) + 1
+
+    for candidate in execution.candidates:
+        if not candidate.compiled:
+            bump("compile_refused", candidate.refused_code)
+        elif candidate.duplicate_of is not None:
+            bump("duplicate", "reused_an_evaluated_specification")
+        elif candidate.evaluation is None:
+            if candidate.feasibility is not None and not candidate.feasibility.passed:
+                bump("pre_evaluation_refused", candidate.feasibility.code)
+            else:
+                bump("evaluation_failed", candidate.refused_code)
+        elif candidate.feasibility is not None and not candidate.feasibility.passed:
+            bump("feasibility_screen", candidate.feasibility.code)
+        elif candidate.cost is not None and not candidate.cost.passed:
+            bump("cost_screen", candidate.cost.code)
+        elif candidate.neighborhood is not None and not candidate.neighborhood.passed:
+            bump("neighborhood_screen", candidate.neighborhood.code)
+        else:
+            bump(
+                "kept",
+                "frozen_for_validation"
+                if candidate.frozen_for_validation
+                else ("reached_the_primary_test" if candidate.adjusted_p is not None else None),
+            )
+    return counts
+
+
+def write_campaign_record(record: Mapping[str, Any], *, directory: Path) -> tuple[Path, str]:
+    """Write the campaign record into ``directory`` and return ``(path, sha256)``.
+
+    The [G p.26] reproducibility receipt is the registry's half of the evidence; this is the
+    campaign's own half, and the caller places it beside the world the campaign ran on (the real
+    site writes ``data/reports/phase1/<campaign_id>/record.json`` next to ``world/``;
+    :func:`campaign_directory` resolves that for either site shape). The bytes written are the
+    record's canonical JSON — **exactly** the bytes the printed SHA-256 is taken over — so a reader
+    can re-hash the file and compare it with what the operator saw, and the record's own
+    ``world_root``/``tables_hash`` link it to the tables and to the receipt's decision table.
+    """
+    text = canonical_json(dict(record))
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / RECORD_FILE
+    path.write_text(text, encoding="ascii")
+    return path, hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+def campaign_directory(root: Path) -> Path:
+    """The campaign's own directory for a site whose tables live at ``root``.
+
+    The real P2 site's root is ``<out_dir>/<campaign_id>/world``, so the record lands in
+    ``<out_dir>/<campaign_id>`` — beside ``world/``, which is what the evidence artifact is. A
+    fixture-scale site keeps its tables directly in its root, so the record lands there, with the
+    world it describes.
+    """
+    return root.parent if root.name == WORLD_ROOT_NAME else root
 
 
 # ------------------------------------------------------------------- the grid and the limits
@@ -876,7 +991,7 @@ def record_campaign_trials(
     arrays_root: Path,
     calendar_version: str,
 ) -> TrialRecording:
-    """Write one attempt row per candidate and the evaluated candidates' return arrays.
+    """Write one attempt row per candidate (and per neighborhood variant it ran) plus the arrays.
 
     The [G p.26] state vocabulary predates the C6 pipeline's stages, so the mapping is declared
     (``specs/p2_design.md`` section 5): a compilation failure is ``invalid`` without a hash; a
@@ -886,6 +1001,12 @@ def record_campaign_trials(
     that raised is ``failed``; a completed evaluation that was screened is ``screened``, and
     one the frozen decision function held or refused is ``rejected`` (``completed -> rejected``)
     or ``frozen_for_validation``.
+
+    PD52's neighborhood variants are distinct executable specifications the campaign **ran**
+    (``execution.neighborhood_trials``): each gets its own attempt row and, when it completed, its
+    own return arrays — [G p.26] gives every distinct executable specification a ``trial_id`` and a
+    canonical hash, and only recording them makes the registry's unique-evaluation count the
+    runner's own (the headline N, PD36) instead of the proposals' alone.
 
     Returns:
         The recording: how many attempt rows and array pointers were written, and the [G p.26]
@@ -914,10 +1035,54 @@ def record_campaign_trials(
                 code_commit=settings.code_commit,
             )
             pointers += 2
+    for trial in execution.neighborhood_trials:
+        record = _neighborhood_attempt(trial, campaign_id=execution.campaign_id)
+        rows += 1
+        record_attempt(
+            registry,
+            record,
+            state_sequence=(
+                ("proposed", "queued", "running", "completed", "screened")
+                if trial.evaluation is not None
+                else ("proposed", "queued", "running", "failed")
+            ),
+            code_commit=settings.code_commit,
+        )
+        if trial.evaluation is not None and record.trial_id:
+            store_series(
+                store,
+                trial.evaluation.result,
+                context=context,
+                attempt_id=trial.attempt_id,
+                trial_id=record.trial_id,
+                campaign_id=execution.campaign_id,
+                calendar_version=calendar_version,
+                code_commit=settings.code_commit,
+            )
+            pointers += 2
     return TrialRecording(
         attempt_rows=rows,
         array_pointers=pointers,
         counts=registry_counts(registry, execution.campaign_id),
+    )
+
+
+def _neighborhood_attempt(trial: NeighborhoodTrial, *, campaign_id: str) -> AttemptRecord:
+    """One neighborhood variant's attempt row (a distinct executable specification that ran)."""
+    digest = registry_digest(trial.canonical_hash)
+    if digest is None:  # pragma: no cover - a ran variant always carries its digest
+        raise CampaignError(
+            f"{trial.attempt_id}: a neighborhood variant carries no canonical hash",
+            CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+        )
+    return AttemptRecord(
+        attempt_id=trial.attempt_id,
+        hypothesis_id=f"HYP-{trial.owner_family}",
+        campaign_id=campaign_id,
+        outcome="screened" if trial.evaluation is not None else "failed",
+        canonical_hash=digest,
+        trial_id=_trial_id_of(digest),
+        return_vector=trial.evaluation is not None,
     )
 
 
