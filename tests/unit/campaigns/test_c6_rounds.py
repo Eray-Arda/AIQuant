@@ -299,6 +299,36 @@ def test_the_certified_phase_records_hash_to_the_pre_loop_value(tmp_path: Path) 
     )
 
 
+def test_the_certified_fixture_compiles_every_proposal_and_carries_no_refusal_key(
+    tmp_path: Path,
+) -> None:
+    """The certified campaign compiles every proposal: the compile-refusal list is empty.
+
+    `specs/p2_design.md` §18: the per-refusal evidence lists (``compile_refusals``,
+    ``feasibility_refusals``) are written by the Phase-1 record writer — the frozen runner this
+    certified path goes through does not write them at all, which is why the pinned digests above
+    cannot move. This is the mechanism beside the byte proof: **no scripted proposal fails to
+    compile**, so even the Phase-1 writer would add no compile list here. (The fixture world's
+    short history does make the [G p.29] screen refuse some candidates — that is the fixture's own
+    recorded behaviour, and a Phase-1 campaign over it publishes the screen's rows; the certified
+    runner's record is unchanged either way.)
+    """
+    from aiquant.phase1.campaign import compile_refusals, feasibility_refusals
+
+    outcome = _campaign(
+        tmp_path,
+        critic=ScriptedCritic(),
+        campaign_id="FILTER-CAMP",
+        manifest_id=PIN_MANIFEST_ID,
+    )
+    assert outcome.execution.counts.proposals > 0
+    assert all(candidate.compiled for candidate in outcome.execution.candidates)
+    assert compile_refusals(outcome.execution) == ()
+    assert feasibility_refusals(outcome.execution)  # the fixture's own screen refusals, recorded
+    assert "compile_refusals" not in outcome.record
+    assert "feasibility_refusals" not in outcome.record
+
+
 def test_a_round_count_below_one_refuses(tmp_path: Path) -> None:
     """A campaign proposes at least once: ``0`` and ``-1`` are refused before any call."""
     for bad in (0, -1):

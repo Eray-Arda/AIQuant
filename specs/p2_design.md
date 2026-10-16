@@ -425,6 +425,8 @@ dropped ledger rows by primary reason, and the settlement holes (the class-13 de
 | the exit evidence names the missing instrument and day (§13.13) | `test_p2_real_data_edges.py::test_a_failed_evaluation_publishes_the_missing_instrument_and_day` |
 | the D148 block is printed before any data read | `test_p2_cli.py::test_the_plan_prints_the_d148_benchmark_block` |
 | the [G p.26] attempt mapping is the registry's own (`attempts`, `unique_evaluated_specifications`, the arrays) | `test_p2_campaign.py::test_the_registry_counts_equal_the_runner_counts` |
+| the real panel's bars read the venue's daily archives where the monthly ones are short (§17) | `test_p2_site.py::test_the_union_reads_a_day_the_monthly_archive_lacks`, `::test_the_union_prefers_the_monthly_archive_hour_for_hour`, `::test_the_union_is_independent_of_manifest_order`, `::test_the_klines_projection_carries_the_period_kind_and_is_monthly_by_default`, `tests/unit/test_p2_real_tape.py` (the 38 real instrument-days and the unchanged eligible sets; presence-conditional) |
+| the refusal evidence names the compiler's and the screen's own reasons (§18) | `test_p2_campaign.py::test_a_compile_refusal_names_the_dsl_code_and_the_detail`, `::test_a_feasibility_refusal_names_the_screens_code_and_detail`, `test_p2_real_data_edges.py::test_the_screen_still_refuses_a_held_name_the_world_does_not_price`, `tests/unit/campaigns/test_c6_rounds.py::test_the_certified_fixture_compiles_every_proposal_and_carries_no_refusal_key` |
 | no test reads `data/` | `test_p2_cli.py::test_no_phase1_test_names_a_data_path` (a static scan of the test package) |
 | the ledger rule is the frozen PB2 gate's own | `test_p2_site.py::test_the_ledger_satisfies_the_frozen_pb2_rule` (`validate_pb2_ledger`, threshold from the crypto spec) |
 | a moved archive refuses before it is parsed | `test_p2_site.py::test_an_archive_digest_mismatch_refuses` |
@@ -1642,3 +1644,264 @@ its slots now walk. Named tests: the parameterized study's slots compile, walk a
 integer and a decimal case, against the compiler's own rendering of the hand-written literal), the
 refusal shapes with their codes and the still-running study, the reconciliation, the no-parameter
 regression and the certified-digest re-verification.
+
+## 17. The real panel's bars read the venue's daily archives where the monthly archives are short (the P1-REAL-0008 blocker)
+
+**What this section is.** The controller's package brief of 2026-10-16, part 1: the search's measured
+blocker. Every evaluated candidate of P1-REAL-0006/0007/0008 (6 of 6) was refused by the declared
+feasibility screen `unresolved_terminal_positions` ([G p.29], `screen.feasibility_screen`), and the
+cause is a **tape defect on disk that the PB1 refresh already fixed**: the venue's `um_klines`
+monthly archives for 2022-02 and 2022-04 are short of days the venue itself publishes as daily
+files, while the panel's bar builder read the monthly archives only. This section records the ruling,
+the union construction, the identity move it forces, and the scope proof. It cites [G p.7] (missing
+is never zero; a correction is a new version, never a silent rebind), [G p.21] ("Begin discovery only
+when its audited universe exists") and D155 §(5)/D158 — **the staging ruling this deliberately
+supersedes for the real path, and only for it**.
+
+### 17.1 The verified blocker (measured, read-only, on this checkout)
+
+| fact | value |
+|---|---|
+| live manifest the site read (`data/reports/pb5/inputs/klines_manifest.json`) | sha256 `4bc5cee3136b917129a328802715c7739376eb0a08c1d907cb63486c9b78464c`, 32,813 entries (24,411 monthly `um_klines` + 8,216 daily + 186 `spot_klines`) |
+| merged manifest the PB1 backfill produced (`data/reports/pb1/census/staged/pb5_inputs_klines_manifest_with_backfill.json`) | sha256 `b466046c4a660414c818aae4830e08e6517025d83c0241578f64b76fd6972a5d`, 38,641 entries (24,411 monthly + **14,044 daily** + 186 `spot_klines`) |
+| backfill pass manifest (`data/reports/pb1/backfill/archive_manifest.json`) | sha256 `3ab4ac64f4e444d8befa9813e18b0797f3c50efa99b5a319c7dc948ee53871ec`, 5,828 daily entries over **87 distinct days** (5,505 downloaded + 323 already present, its own `measurement`), every entry checksum-verified |
+| 2022-02 monthly coverage | **50 of the 153** monthly `2022-02` entries end `2022-02-25T23:59:59.999Z` (101 end 02-28; 2 end earlier still); the venue's daily `2022-02-26` files (49 symbols) are in the merged manifest and absent from the live one |
+| 2022-04 monthly coverage | **51 of the 160** monthly `2022-04` entries start `2022-04-03T00:00:00.000Z` (103 start 04-01; 2 start 04-01T03:00); the daily `2022-04-01` files (50 symbols) are in the merged manifest and absent from the live one |
+| eligible-but-unpriced instrument-days in the 0008 world (its own `world/bars_daily.csv` against the PB2 log's eligible sets, restricted to the panel's 1,371 decision days) | **38**, on exactly two decision days: 2022-02-26 (18 names) and 2022-04-01 (20 names) |
+| every one of those names | has a checksum-verified daily archive in the merged manifest and its bytes under `data/raw/binance/<snapshot_id>/` |
+
+The refusal is the screen's own: a position `held_before` on a day the world prices no bar — a
+held instrument with **no `bars_daily` row at all** (`world.daily_bar(...) is None`, `screen.py`)
+— is `unresolved_terminal_positions`, and the delivered world made that true for 38 instrument-days
+that the venue's own tape prices. The live manifest's own daily entries (8,216) do not cover those
+days: the backfill's 5,828 entries are precisely the hole-filling days, and D155 §(5) kept them
+staged because the reader then ignored daily entries anyway. **The reader change is this package.**
+
+### 17.2 The union construction (the monthly archive wins; a daily entry fills only what the monthly coverage lacks)
+
+**The rule.** The real panel's bars are built from the **merged manifest's `um_klines` entries of
+both kinds**: `read_klines_manifest(..., include_daily=True)` projects the monthly and the daily
+entries, each carrying its own `period_kind`, and `site.build_bar_tables` merges their **hourly
+rows per instrument by the row's own `open_time`**, with the monthly rows taking precedence:
+
+* the union is a **row-level set union keyed by `open_time_ms`**, not a file-level preference: a
+  monthly archive that carries an hour the daily file also carries wins that hour, and a daily file
+  fills exactly the hours the monthly coverage lacks (the requirement's precedence, and the only
+  reading that uses the venue's own truth without inventing a merge);
+* it is **deterministic and independent of file order**: the selected entries are sorted by
+  `(period_kind rank, period, snapshot_id)` before any read and the merge is `setdefault` on that
+  sorted sequence, so the monthly rows are laid down first and a re-ordered manifest produces the
+  same rows, the same bars and the same tables;
+* the derived bar, its usability and its reason codes are `universe_audit.daily_bars_for_rows`'s own
+  PD2/PD23 rules, unchanged: a day is usable iff it carries 24/24 hours and a positive close, a
+  zero-quote-volume day is `no_trade`, an incomplete day is `outage` ([G p.7]: never a zero);
+* a missing day stays missing. The union **never fabricates** a bar: a day no entry covers produces
+  no row (the span-day refusal of §8 is unchanged), and the non-positive-close/`schema_error`
+  handling is untouched.
+
+**Sources.** The site's `PanelSources.klines_manifest` now points at the **merged** staged artifact
+(`phase1/cli.py::DEFAULT_KLINES_MANIFEST`; a path, never a pin inside the module), and the panel
+reads it through the C5 fit's own reader with daily entries included. The **raw archives** are the
+same raw zone (the backfill wrote the venue's daily zips into it; each is re-hashed against its
+manifest `sha256` before it is parsed, exactly as the monthly ones are).
+
+**The certified/null worlds are not touched, and it is provable rather than asserted.** The
+synthetic worlds (C5/C6, the fixture worlds, the dry run) never read a PB1 manifest: the site's
+synthetic input set is generated per test (`synthetic_sources`), C5's `read_panel_bars` sees only
+what `read_klines_manifest`'s **default** returns — monthly entries, byte-identical selection — and
+this package changes no other module. The proof is the pinned digests re-verifying (`41beacce…`,
+`ebdfb193…`), the whole C5 fit suite, and the P2 site suite.
+
+### 17.3 The identity move (a deliberate data-version event; the frozen benchmark is not re-pinned)
+
+The campaign receipt's `snapshot_ids` pin `{digest}:klines_manifest`
+(`phase1.campaign.campaign_identity` → `campaign_receipt`), so the receipt now states the merged
+manifest's digest; `release_ids` pin the five tables' digests and `decision_table.world_hash` moves
+with the rebuilt `bars_daily`. Three consequences are the declared behaviour of machinery already in
+place, not new policy, and are recorded here so the next reader does not mistake them for drift:
+
+* the **panel cache** goes cold once (its key is version + world digest, `search/eval/panelcache.py`);
+  the next campaign rebuilds the panel and then serves it warm, and the record's `cache` block
+  publishes the miss reason;
+* the **reuse guard re-opens every previously evaluated specification** under the changed inputs
+  (D153 §(2): "a data-version change re-opens every specification (fresh evaluation,
+  `inputs_changed`)"), because the identity comparison is exactly the receipt cells above;
+* **prior campaign records stand as recorded**: they pin their own receipts on the tape they read
+  ([G p.7]: a correction produces a new version; the old record is history, not an error).
+
+**No new threshold and no new pin is invented.** The merged manifest's digest above is *evidence of
+this measurement*, not a constant the code enforces: the site reads the path it is given and records
+its digest, exactly as it did for the live file.
+
+**The frozen benchmark (D148/C6-R8, `reports/pb5/baselines.json`) is NOT recomputed and NOT
+re-pinned.** The decision function's venue comparison is taken **over the campaign's own return-day
+grid**, index for index: `execute_campaign`'s primary test subtracts
+`request.baseline_returns[index]` from the candidate's own net return at the same index
+(`campaigns/pipeline.py`, the `differential` comprehension in the primary-test stage), and the
+declared series is asserted to be exactly as long as the return days and is **never trimmed,
+repeated or filled** (`campaigns/baseline.py::venue_series`). The campaign runs on the **covered
+intersection** of the site's decision grid and the artefact's own calendar (§13.3), so:
+
+* the artefact's grid is unchanged by this package — **measured on the artefact itself**: its
+  `venue_benchmark` calendar is 2,375 days from **2020-04-01**, its only decision day outside the
+  site's 1,371 is **2020-03-31**, and the two defect days (**2022-02-26, 2022-04-01**) are
+  artefact days, so no day is added or dropped by the tape fix and the covered intersection stays
+  1,370 days;
+* the two days' **baseline values are the artefact's own published values**, untouched;
+* what changes is the **candidate's** return on those two days: its books are now priced by the
+  venue's tape instead of being carried without a bar, so its differential is a real measurement on
+  days where it was previously a carried-book reading. That is the intended effect of the fix and
+  the reason the world digest moves;
+* had the fix moved the **grid** (added a day the artefact does not cover), the correct action would
+  have been to escalate rather than invent a fill; it does not, and the test below pins the covered
+  intersection's length and the dropped day after the fix (the same reading `test_p2_benchmark.py`
+  pins for the artefact).
+
+### 17.4 Scope
+
+In scope: `nulls/real_fit.py::read_klines_manifest` (+ `KlinesEntry.period_kind`),
+`phase1/site.py::build_real_bars`'s section (`build_bar_tables`, and the selection at its call
+site), `phase1/cli.py::DEFAULT_KLINES_MANIFEST`. Nothing else. Out of scope: the membership log
+(the eligibility sets are a separate, pinned source; they are **not** rebuilt — the panel's grid is
+the fit's own reading, validated row-by-row in `build_panel_tables`), the funding/mark readers, the
+benchmark artefact, the certified/null worlds, and the evaluation function.
+
+Tests that move (restated, never weakened): none of the existing site tests change meaning — the
+synthetic fixture carries no daily entries, so its tables (rows, counts and digest-shape
+assertions) are identical. Added: the union's precedence and order-independence, the
+`include_daily` projection, and the real-tape coverage test (§17.5).
+
+### 17.5 Named tests
+
+* `test_p2_site.py::test_the_union_reads_a_day_the_monthly_archive_lacks` — a synthetic input set
+  whose monthly kline archive ends the day before the last decision day and which carries the
+  venue's daily entry for it: the union prices the day (24/24, usable) where the monthly-only read
+  carries **no row at all** (the screen's own `None`), with the eligibility rows identical between
+  the two builds;
+* `test_p2_site.py::test_the_union_prefers_the_monthly_archive_hour_for_hour` — a daily entry whose
+  closes are shifted by 1/4 for every hour while the monthly archive keeps hours 00..12: the fill
+  bar (01:00, present in both) is exactly the monthly build's, the 23:00 bar (only the daily
+  carries it) is the shifted value, and the control build's day stays incomplete;
+* `test_p2_site.py::test_the_union_is_independent_of_manifest_order` — two daily entries for one
+  day and the manifest reversed: identical `bars_daily`, `bars_hourly` and `world_hash`;
+* `test_p2_site.py::test_the_klines_projection_carries_the_period_kind_and_is_monthly_by_default` —
+  `read_klines_manifest`'s default returns exactly the monthly entries (C5's own contract), and
+  `include_daily=True` adds the daily ones with their `period_kind`;
+* `tests/unit/test_p2_real_tape.py` (outside the P2 package, which is scanned for `data/` names) —
+  the real-tape verification, **presence-conditional** (it skips when this checkout does not carry
+  the gitignored artifacts, the `test_french_hand_rows.py` pattern; `AIQUANT_REPO_ROOT` names the
+  checkout that does when the tests run from a worktree's own):
+  `::test_the_merged_manifest_is_the_staged_backfill_and_the_pb5_inputs_manifest_is_untouched`
+  (the digests `b466046c…` / `4bc5cee3…` / `e3fbe2a2…` and the daily entries' coverage of the
+  unpriced names), `::test_the_two_days_eligible_sets_are_the_logs_own_and_unchanged` (the pinned
+  50-name lists), `::test_the_monthly_only_read_leaves_the_38_instrument_days_unpriced` (the
+  pre-fix world's own shape), `::test_the_union_prices_every_one_of_the_38_instrument_days` (all
+  38 instrument-days become usable 24/24 bars, with the span's own day indexes);
+* `test_p2_cli.py::test_the_default_klines_manifest_is_the_merged_backfill_artifact` — the CLI's
+  default path names the staged merged artifact (the switch the real campaign reads).
+
+### 17.6 The measured outcome (the rebuilt world)
+
+The rebuilt panel, measured read-only on this checkout against the P1-REAL-0008 world (the merged
+manifest, the same PB2 log, the same raw root; the build writes nothing):
+
+| fact | P1-REAL-0008 world | rebuilt (§17.2) |
+|---|---|---|
+| `world_hash` | `8071f31b5e127fa4cace82daf631f8cdc9d0b4223b1d7af53cab114fb22b7519` | **`75e2ac1f9f3651cab28a68251255fdc5be400bf1b4360e103781e7935cb1de16`** |
+| source `klines_manifest` digest | `4bc5cee3…` | **`b466046c…`** |
+| `bars_daily` / `bars_hourly` rows | 172,401 / 341,417 | 172,714 / 342,043 |
+| `funding` / `hourly_mark_bars` / `universe_member` rows | 515,990 / 515,990 / 129,174 | identical |
+| usable / stale / incomplete day-bars | 168,946 / 3,237 / 218 | 169,199 / 3,297 / 218 |
+| bars files read / hourly rows read | 12,040 / 8,701,931 | 15,139 / 8,776,307 |
+| 2022-02-26: eligible priced & usable | 50 eligible, 32 priced | **50 eligible, 50 priced and usable** |
+| 2022-04-01: eligible priced & usable | 50 eligible, 30 priced | **50 eligible, 50 priced and usable** |
+
+A row-level diff against the 0008 world's own `bars_daily.csv`: **313 rows added, 0 changed, 0
+removed** — the union only adds instrument-days (the two defect days' 47 + 48 and their neighbours
+2022-02-27/28 and 2022-04-02, plus scattered days where a monthly archive was short; the added rows
+include ranked-but-not-eligible instruments, which is why they exceed the 38 eligible ones). The
+funding, mark and ledger tables are untouched, and the build's wall clock was 161 s (the reader now
+verifies and parses 3,099 more archives).
+
+## 18. The refusal evidence: a per-proposal compile list and a per-candidate feasibility list
+
+**What this section is.** The controller's package brief of 2026-10-16, part 2 (extended the same
+day). P1-REAL-0008's record says `compile_refused:DslRefusalError: 4` and
+`feasibility_screen:unresolved_terminal_positions: 4` and **nothing else**: the exits name the
+class, and the four compile refusals carry no DSL code and no detail, while the screen's own
+`FeasibilityOutcome.detail` ("<instruments> are held on a day the world does not price") never
+reaches the record. [G p.28] says the campaign records "rejected, duplicate and failed proposals as
+well as valid runs"; the P1-REAL-0003 fix already established the shape for evaluation failures
+(`evaluation_failures`, §13.13: name the instrument and the day). This section extends the same
+evidence to the two stages that still published only counts.
+
+### 18.1 The shape (one style, two lists)
+
+Two list keys, beside `pipeline_exits` and shaped exactly like `evaluation_failures` — one row per
+refused proposal, sorted by `attempt_id`, each row carrying the attempt's identity and its own
+published reason:
+
+```
+"compile_refusals": [
+  {"attempt_id": "...", "family": "...", "code": "<the DSL's own closed-list refusal code>",
+   "detail": "<the refusal's own message>"}],
+"feasibility_refusals": [
+  {"attempt_id": "...", "family": "...", "code": "<the screen's code, [G p.29]>",
+   "detail": "<the screen's own detail, naming the instruments and the day>"}]
+```
+
+* **`compile_refusals`** — every candidate whose program the grammar refused. `code` is the DSL's
+  **own typed refusal code** where the compiler exposes one
+  (`screen.dsl_refusal_code`: a `DslRefusalError`'s frozen `RefusalCode`, else the exception's own
+  class name), and `detail` is `dsl_refusal_detail` (the refusal's message; for a non-DSL error,
+  its `str`). The pipeline records both on the candidate (`CandidateOutcome.refused_dsl_code` /
+  `.refused_detail`), **beside** the unchanged `refused_code` (the exception's class name) — which
+  is exactly why `pipeline_exits`' key stays `compile_refused:DslRefusalError`: the exit map's
+  vocabulary is the class it always published, and the new list carries the DSL's own code and the
+  detail. Nothing is renamed and no exit key moves.
+* **`feasibility_refusals`** — every candidate a failed `FeasibilityOutcome` refused: the
+  **pre-evaluation** first pass (the C6-R10 field check, `reliance_on_an_unavailable_input`) and the
+  **post-evaluation** [G p.29] screen over a completed walk (the 0008 case). `code` is the screen's
+  own code and `detail` its own detail string; the exits map already distinguishes the two stages,
+  so no stage field is duplicated per row.
+* **presence is the evidence.** Each key is written **only when at least one row exists**: a
+  campaign that refused nothing produces exactly the record it produced before this package. (This
+  is stricter than `evaluation_failures`, which is always present; the brief's byte-identity
+  requirement and the D158 precedent — "the record gains … only when a refusal fired" — fix the
+  choice.) Neither key is written by `campaigns/runner.py`, so the C6 fixture and phase records
+  (`41beacce…`, `ebdfb193…`) cannot move.
+
+### 18.2 The screen's detail gains the day
+
+`unresolved_terminal_positions`'s detail is extended from "«instruments» are held on a day the world
+does not price" to a deterministic list naming **each instrument with the day it was held unpriced**
+(`build_bar_tables`-independent: the screen's own day records and the world's own day grid), keeping
+the instrument list first so the existing reading is a prefix rather than a replacement — the 0003
+lesson at the screen: an instrument name alone does not tell an operator *when*. No other screen's
+detail, code or order changes, and `FEASIBILITY_REJECTIONS` is untouched.
+
+### 18.3 Scope
+
+In scope: `campaigns/pipeline.py` (the compile branch's two new fields on `CandidateOutcome`),
+`phase1/campaign.py` (the two new evidence functions and the conditional record keys, plus
+`P2CampaignResult.as_mapping()`), `campaigns/screen.py` (one detail string). Out of scope: the exit
+map's keys and counts, the registry rows, the attempt states (`_reached_the_evaluator`), the
+neighborhood studies (§16.7's slot refusals are a different, already-published list), and every
+certified path.
+
+Named tests: `test_p2_campaign.py::test_a_compile_refusal_names_the_dsl_code_and_the_detail` (a
+fixture-scale campaign whose program carries a line the grammar has no production for: the exits key
+stays `compile_refused:DslRefusalError`, the list carries `UNRESTRICTED_CODE_EXECUTION` and the
+refusal's own message),
+`test_p2_campaign.py::test_a_feasibility_refusal_names_the_screens_code_and_detail` (a program that
+compiles and reads `past_funding_sum`: the exits stage is `pre_evaluation_refused`, the list carries
+the screen's code and its detail naming the field),
+`test_p2_campaign.py::test_the_record_and_its_exit_breakdown_are_persisted` (the fixture campaign's
+refused candidates are all in the list, the compile key is absent) and
+`::test_a_campaign_the_critic_stops_before_the_pipeline_names_the_gate` (nothing refused ⇒ **both**
+keys absent — the byte-identity rule),
+`test_p2_real_data_edges.py::test_the_screen_still_refuses_a_held_name_the_world_does_not_price`
+(the screen's detail names the held instrument **and the day**),
+`tests/unit/campaigns/test_c6_rounds.py::test_the_certified_fixture_compiles_every_proposal_and_carries_no_refusal_key`
+(no certified proposal fails to compile; the frozen runner's record carries neither key, which is why
+the pinned digests `41beacce…`/`ebdfb193…` re-verify above them).

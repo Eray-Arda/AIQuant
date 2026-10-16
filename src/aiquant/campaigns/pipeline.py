@@ -208,6 +208,12 @@ class CandidateOutcome:
     #: The raised evaluation's own message when the candidate did not complete (its instrument and
     #: day for a missing observation): the exit evidence an operator needs without a traceback.
     refused_detail: str | None = None
+    #: A **compile** refusal's own DSL code (`screen.dsl_refusal_code`: a ``DslRefusalError``'s
+    #: frozen ``RefusalCode``, or the exception's own class name when the compiler raised another
+    #: ``DslError``). It sits beside ``refused_code`` — which stays the exception class the exit map
+    #: publishes — so the record's per-refusal evidence names the grammar's own code without moving
+    #: an exit key (`specs/p2_design.md` §18.1).
+    refused_dsl_code: str | None = None
     #: The **prior registry evaluation** this candidate reused, when it did (§15): set only for a
     #: cross-campaign reuse (a specification a prior campaign's attempt already evaluated at these
     #: inputs). It is ``None`` for an in-campaign duplicate — whose target is the campaign's own
@@ -235,6 +241,7 @@ class CandidateOutcome:
             "duplicate_of": self.duplicate_of,
             "family": self.family,
             "refused_detail": self.refused_detail,
+            "refused_dsl_code": self.refused_dsl_code,
             "reused_prior": self.reused_prior,
         }
         values.update(changes)
@@ -747,11 +754,17 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             try:
                 program = compile_source(proposal.variant.source, limits=request.limits)
             except DslError as exc:
+                # the refusal's evidence (§18.1): the exit map keeps the exception's own class as
+                # its code (`compile_refused:DslRefusalError`, unchanged), and the candidate carries
+                # the DSL's **own** typed refusal code and message beside it, so the record can name
+                # what the grammar refused instead of only that something did
                 outcomes[index] = CandidateOutcome(
                     attempt_id=proposal.attempt_id,
                     canonical_hash=None,
                     compiled=False,
                     refused_code=type(exc).__name__,
+                    refused_detail=dsl_refusal_detail(exc),
+                    refused_dsl_code=dsl_refusal_code(exc),
                     evaluation=None,
                     net_mean_1x=None,
                     net_mean_2x=None,

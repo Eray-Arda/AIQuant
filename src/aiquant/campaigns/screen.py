@@ -302,7 +302,7 @@ def feasibility_screen(
         )
     terminal = sorted(
         {
-            instrument
+            (instrument, record.day_iso)
             for record in day_records
             for instrument in record.held_before
             # a position the walk RESOLVED this day is inert, never "unresolved" (D130): the
@@ -312,11 +312,15 @@ def feasibility_screen(
         }
     )
     if terminal:
+        held = sorted({instrument for instrument, _day in terminal})
         return FeasibilityOutcome(
             candidate=candidate,
             passed=False,
             code="unresolved_terminal_positions",
-            detail=f"{terminal} are held on a day the world does not price",
+            detail=(
+                f"{held} are held on a day the world does not price "
+                f"({', '.join(f'{instrument} {day_iso}' for instrument, day_iso in terminal)})"
+            ),
         )
     return FeasibilityOutcome(candidate=candidate, passed=True, code=None, detail="feasible")
 

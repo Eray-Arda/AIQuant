@@ -370,6 +370,22 @@ def test_the_campaign_refuses_without_its_declared_identity(
     assert "phase1" in captured.out
 
 
+def test_the_default_klines_manifest_is_the_merged_backfill_artifact() -> None:
+    """The real site reads the **merged** PB1 manifest (`specs/p2_design.md` §17.2).
+
+    The venue's daily entries for the days its monthly archives omit exist only in the merged file
+    the PB1 backfill staged, so reading it is a behaviour of the reader change, not an operator's
+    convenience: the default path names the staged artifact, and the PB5 inputs manifest the chain
+    read (D155's restored pin) stays on disk untouched and is not this path's input.
+    """
+    from aiquant.phase1.cli import DEFAULT_KLINES_MANIFEST
+
+    assert DEFAULT_KLINES_MANIFEST.name == "pb5_inputs_klines_manifest_with_backfill.json"
+    assert DEFAULT_KLINES_MANIFEST.parent.name == "staged"
+    assert DEFAULT_KLINES_MANIFEST.parent.parent.name == "census"
+    assert DEFAULT_KLINES_MANIFEST.parent.parent.parent.name == "pb1"
+
+
 def test_no_phase1_test_names_a_data_path() -> None:
     """The package's own rule: no P2 test reads (or names) the gitignored data zone."""
     forbidden = (

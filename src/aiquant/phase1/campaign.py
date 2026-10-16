@@ -143,8 +143,10 @@ __all__ = [
     "campaign_identity",
     "campaign_limits",
     "campaign_receipt",
+    "compile_refusals",
     "discovery_summary",
     "evaluation_failures",
+    "feasibility_refusals",
     "open_registry",
     "panel_cache_block",
     "pipeline_exits",
@@ -341,13 +343,23 @@ class P2CampaignResult:
         return evaluation_failures(self.outcome.execution)
 
     @property
+    def compile_refusals(self) -> tuple[Mapping[str, str | None], ...]:
+        """What every program the grammar refused said (see :func:`compile_refusals`)."""
+        return compile_refusals(self.outcome.execution)
+
+    @property
+    def feasibility_refusals(self) -> tuple[Mapping[str, str | None], ...]:
+        """What every candidate the feasibility screen refused said (its own code and detail)."""
+        return feasibility_refusals(self.outcome.execution)
+
+    @property
     def workers_block(self) -> Mapping[str, object]:
         """How the evaluations ran: the workers used, the mode and the reason ([G p.32])."""
         return workers_block(self.outcome.execution)
 
     def as_mapping(self) -> Mapping[str, object]:
         """The accounting block the CLI prints and a record carries."""
-        return {
+        mapping: dict[str, object] = {
             "campaign_id": self.outcome.record.get("campaign_id"),
             "unique_evaluations_used": self.unique_evaluations_used,
             "budget_authorized": self.budget_authorized,
@@ -362,6 +374,12 @@ class P2CampaignResult:
             "evaluation_failures": [dict(row) for row in self.failures],
             "workers": dict(self.workers_block),
         }
+        # the refusal evidence mirrors the record's own rule (§18.1): present only when it fired
+        if self.compile_refusals:
+            mapping["compile_refusals"] = [dict(row) for row in self.compile_refusals]
+        if self.feasibility_refusals:
+            mapping["feasibility_refusals"] = [dict(row) for row in self.feasibility_refusals]
+        return mapping
 
 
 # ----------------------------------------------------------------------- the discovery summary
@@ -847,6 +865,17 @@ def run_p2_campaign(
     outcome.record["evaluation_failures"] = [
         dict(row) for row in evaluation_failures(outcome.execution)
     ]
+    # the refusal evidence, one list per stage (§18.1): the exit map names the class, these name
+    # what the grammar refused (its own typed code and detail) and what the feasibility screen
+    # refused (its code and its instrument-and-day detail). Each key is written **only when a
+    # refusal fired**: a campaign that refused nothing keeps the certified record's key set, byte
+    # for byte (the D158 precedent).
+    refusals = compile_refusals(outcome.execution)
+    if refusals:
+        outcome.record["compile_refusals"] = [dict(row) for row in refusals]
+    screen_refusals = feasibility_refusals(outcome.execution)
+    if screen_refusals:
+        outcome.record["feasibility_refusals"] = [dict(row) for row in screen_refusals]
     # how the evaluations ran ([G p.32]): the workers actually used, the mode and the reason —
     # never a requested parallelism dressed up as an exercised one
     workers_evidence = dict(workers_block(outcome.execution))
@@ -1024,10 +1053,12 @@ def evaluation_failures(
     by attempt id, and a candidate that completed carries no row (its evidence is its result).
 
     Only an attempt that **ran and did not complete** carries failure evidence: a candidate that
-    failed to compile is ``compile_refused`` in the exits (its code is the compiler's, not an
-    evaluation's), and a duplicate — an in-campaign one reusing its first instance's evaluation, or
-    a specification whose prior evaluation a reuse-enabled campaign took (§15) — ran nothing at all,
-    so it must not be published as a failed evaluation with no code and no detail.
+    failed to compile is ``compile_refused`` in the exits and carries its own evidence row in
+    :func:`compile_refusals` (its code is the compiler's, not an evaluation's), a candidate the
+    feasibility screen refused carries :func:`feasibility_refusals`'s row, and a duplicate — an
+    in-campaign one reusing its first instance's evaluation, or a specification whose prior
+    evaluation a reuse-enabled campaign took (§15) — ran nothing at all, so it must not be published
+    as a failed evaluation with no code and no detail.
     """
     rows = [
         {
@@ -1042,6 +1073,64 @@ def evaluation_failures(
         and candidate.duplicate_of is None
         and candidate.evaluation is None
         and _reached_the_evaluator(candidate)
+    ]
+    return tuple(sorted(rows, key=lambda row: str(row["attempt_id"])))
+
+
+def compile_refusals(
+    execution: CampaignExecution,
+) -> tuple[Mapping[str, str | None], ...]:
+    """What every program the grammar refused said, one row per refused proposal.
+
+    ``pipeline_exits`` names the exit's class (``compile_refused:DslRefusalError``); this names the
+    **evidence**: the DSL's own typed refusal code where the compiler exposes one
+    (``screen.dsl_refusal_code``: a ``DslRefusalError``'s frozen ``RefusalCode``, else the
+    exception's own class name) and the refusal's own message (``screen.dsl_refusal_detail``) — the
+    P1-REAL-0008 lesson, where four of eight proposals failed to compile and the record could say
+    only that four did, naming neither the grammar's code nor the detail (§18.1). Rows are sorted
+    by attempt id; a candidate that compiled carries no row.
+
+    The exit map is deliberately untouched: its ``compile_refused:<code>`` key keeps the exception
+    class name the frozen pipeline always published, and the grammar's own code travels here.
+    """
+    rows = [
+        {
+            "attempt_id": candidate.attempt_id,
+            "family": candidate.family,
+            "code": candidate.refused_dsl_code or candidate.refused_code,
+            "detail": candidate.refused_detail,
+        }
+        for candidate in execution.candidates
+        if not candidate.compiled
+    ]
+    return tuple(sorted(rows, key=lambda row: str(row["attempt_id"])))
+
+
+def feasibility_refusals(
+    execution: CampaignExecution,
+) -> tuple[Mapping[str, str | None], ...]:
+    """What every candidate the feasibility screen refused said, one row per candidate.
+
+    [G p.29]'s reject list (insufficient valid history, impossible orders, unidentified return
+    sources, unresolved terminal positions, excessive concentration, reliance on an unavailable
+    input) is applied by ``campaigns.screen.feasibility_screen``, whose own ``detail`` names what
+    the screen saw — for ``unresolved_terminal_positions`` the held instruments **and the day** each
+    was held unpriced (the §18.2 extension). The exits map distinguishes the two places the screen
+    runs (``pre_evaluation_refused:<code>`` before a walk, ``feasibility_screen:<code>`` after one);
+    this list publishes the screen's own code and detail for both, so a reader never has to rebuild
+    a campaign's world by hand to learn *why* its candidates were refused — the P1-REAL-0008 chain,
+    where every evaluated candidate died on ``unresolved_terminal_positions`` with no evidence in
+    the record. Rows are sorted by attempt id; a candidate the screen passed carries no row.
+    """
+    rows = [
+        {
+            "attempt_id": candidate.attempt_id,
+            "family": candidate.family,
+            "code": None if candidate.feasibility is None else candidate.feasibility.code,
+            "detail": None if candidate.feasibility is None else candidate.feasibility.detail,
+        }
+        for candidate in execution.candidates
+        if candidate.feasibility is not None and not candidate.feasibility.passed
     ]
     return tuple(sorted(rows, key=lambda row: str(row["attempt_id"])))
 

@@ -275,7 +275,13 @@ def render_significant(value: Decimal, digits: int) -> str:
 # ------------------------------------------------------------------ the frozen inputs
 @dataclass(frozen=True, slots=True)
 class KlinesEntry:
-    """One ``um_klines`` monthly archive row from the PB5 klines manifest."""
+    """One ``um_klines`` archive row from the PB5 klines manifest (monthly by default).
+
+    ``period_kind`` is the manifest's own kind cell: ``"month"`` (the C5 fit's contract and the
+    projection's default) or ``"day"`` (the venue's daily archive, which
+    :func:`read_klines_manifest` returns only when a caller asks for it — the P2 site's union,
+    ``specs/p2_design.md`` §17.2).
+    """
 
     symbol: str
     period: str
@@ -284,12 +290,20 @@ class KlinesEntry:
     byte_size: int
     row_count: int
     schema_label: str
+    period_kind: str = "month"
 
 
 def read_klines_manifest(
-    path: Path, *, expected_sha256: str | None = None
+    path: Path, *, expected_sha256: str | None = None, include_daily: bool = False
 ) -> tuple[KlinesEntry, ...]:
-    """Read the klines manifest and return its ``um_klines`` monthly entries.
+    """Read the klines manifest and return its ``um_klines`` entries.
+
+    The projection is **monthly by default** — the C5 fit's own contract, byte-identical to what
+    every existing caller read. ``include_daily=True`` adds the ``period_kind == "day"`` entries
+    (each carrying its own ``period_kind``), which is what the P2 site's bar builder needs to cover
+    the instrument-days the monthly archives lack (``specs/p2_design.md`` §17.2): the venue
+    publishes a daily file for a day its monthly file omits, and the merged manifest the PB1
+    backfill produced carries both.
 
     Raises:
         FitRefusal: the file is missing, its digest disagrees with the pinned one, or an entry
@@ -308,11 +322,12 @@ def read_klines_manifest(
     entries = loaded.get("entries") if isinstance(loaded, dict) else None
     if not isinstance(entries, list):
         raise FitError(FitRefusal.MANIFEST_SCHEMA_UNSUPPORTED, f"{path}: no 'entries' list")
+    wanted: frozenset[str] = frozenset({"month", "day"}) if include_daily else frozenset({"month"})
     out: list[KlinesEntry] = []
     for entry in entries:
         if not isinstance(entry, dict):
             raise FitError(FitRefusal.MANIFEST_SCHEMA_UNSUPPORTED, f"{path}: a non-mapping entry")
-        if entry.get("feed") != "um_klines" or entry.get("period_kind") != "month":
+        if entry.get("feed") != "um_klines" or entry.get("period_kind") not in wanted:
             continue
         try:
             out.append(
@@ -324,6 +339,7 @@ def read_klines_manifest(
                     byte_size=int(entry["byte_size"]),
                     row_count=int(entry["row_count"]),
                     schema_label=str(entry["schema_label"]),
+                    period_kind=str(entry["period_kind"]),
                 )
             )
         except (KeyError, TypeError, ValueError) as exc:

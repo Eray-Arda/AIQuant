@@ -378,6 +378,11 @@ def test_the_screen_still_refuses_a_held_name_the_world_does_not_price(tmp_path:
     assert not outcome.passed
     assert outcome.code == "unresolved_terminal_positions"
     assert DELISTED in outcome.detail
+    # ... and **when**: the detail pairs every held instrument with the day the world does not
+    # price it (§18.2). P1-REAL-0008's record could name the class only, so diagnosing its refusal
+    # meant loading the campaign's world by hand; the screen's own sentence now carries the day.
+    assert "2026-03-08" in outcome.detail
+    assert f"{DELISTED} 2026-03-08" in outcome.detail
 
 
 def _assert_the_declared_invariants(run: AccountRun) -> None:

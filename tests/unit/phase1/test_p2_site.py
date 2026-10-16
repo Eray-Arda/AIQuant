@@ -8,9 +8,13 @@ the real one, the data is not. No test of this package reads ``data/``.
 from __future__ import annotations
 
 import gzip
+import hashlib
+import io
 import json
 import zipfile
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as dtime
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 
@@ -25,6 +29,7 @@ from p2_support import (
 
 from aiquant.crypto.spec import load_frozen_crypto_spec
 from aiquant.holdout.seal import SealedAccessError, Store, require_in_region
+from aiquant.nulls.real_fit import read_klines_manifest
 from aiquant.nulls.tables import M2_HEADERS, TableSet, render_bool, validate_pb2_ledger
 from aiquant.phase1.site import (
     ACCOUNTING_FILE,
@@ -42,6 +47,7 @@ from aiquant.phase1.site import (
     real_site,
     region_calendar,
     span_days,
+    synthetic_sources,
 )
 from aiquant.search.eval.world import load_world_tables
 from aiquant.search.spec import SearchSpec
@@ -385,3 +391,391 @@ def test_the_ledger_reader_refuses_a_non_pb2_row(tmp_path: Path) -> None:
     with pytest.raises(P2Error) as refusal:
         read_ledger(path, first_day=date(2020, 1, 1), last_day=date(2020, 1, 2))
     assert refusal.value.code is P2Refusal.LEDGER_SCHEMA_UNSUPPORTED
+
+
+# ------------------------------------------- the monthly + daily union (`specs/p2_design.md` §17)
+#: The feed the union's entries carry (the um_klines archive family).
+KLINES_FEED = "um_klines"
+
+
+def _kline_text_of(fixture: SyntheticFixture, snapshot_id: str) -> str:
+    """One raw kline archive's CSV text (the raw zone's own layout: one file per snapshot)."""
+    directory = fixture.sources.raw_root / fixture.sources.provider / snapshot_id
+    archives = sorted(directory.glob("*.zip"))
+    assert len(archives) == 1, archives
+    with zipfile.ZipFile(archives[0]) as archive:
+        names = archive.namelist()
+        assert len(names) == 1, names
+        return archive.read(names[0]).decode("utf-8")
+
+
+def _write_zip(raw_root: Path, provider: str, name: str, text: str) -> tuple[str, str, int]:
+    """Write one archive into the raw zone and return ``(snapshot_id, sha256, byte_size)``."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(f"{name}.csv", text)
+    payload = buffer.getvalue()
+    digest = hashlib.sha256(payload).hexdigest()
+    snapshot_id = f"{provider}-{digest[:16]}"
+    directory = raw_root / provider / snapshot_id
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / f"{name}.zip").write_bytes(payload)
+    return snapshot_id, digest, len(payload)
+
+
+def _monthly_entry(fixture: SyntheticFixture, *, symbol: str) -> dict[str, object]:
+    """One symbol's monthly ``um_klines`` manifest entry."""
+    document = json.loads(fixture.sources.klines_manifest.read_text(encoding="utf-8"))
+    monthly = [
+        entry
+        for entry in document["entries"]
+        if entry["feed"] == KLINES_FEED
+        and entry["period_kind"] == "month"
+        and entry["symbol"] == symbol
+    ]
+    assert len(monthly) == 1, monthly
+    return monthly[0]
+
+
+def _day_lines_of(text: str, day_iso: str) -> tuple[list[str], list[str]]:
+    """The venue's own 24 hourly rows of one day, and the archive's other rows."""
+    midnight = int(
+        datetime.combine(date.fromisoformat(day_iso), dtime(0, 0), tzinfo=UTC).timestamp() * 1000
+    )
+    day_lines: list[str] = []
+    other: list[str] = []
+    for line in text.splitlines():
+        opened = int(line.split(",", 1)[0])
+        (day_lines if midnight <= opened < midnight + 86_400_000 else other).append(line)
+    assert len(day_lines) == 24, day_lines
+    return day_lines, other
+
+
+def _split_klines_day(
+    fixture: SyntheticFixture,
+    *,
+    symbol: str,
+    day_iso: str,
+    month_text: str,
+    day_lines: list[str],
+    monthly_hours: frozenset[int],
+    daily_deltas: tuple[str, ...] = ("0.25",),
+    include_daily: bool = True,
+) -> None:
+    """Rewrite one symbol's klines into the real defect's shape (§17.1).
+
+    ``month_text``/``day_lines`` are the venue's pristine rows (read once, before any rewrite). The
+    monthly archive keeps ``day_iso``'s rows of ``monthly_hours`` only (the venue's truncated
+    month); a daily archive carries the day's full 24 hours with its close column shifted by each
+    ``daily_deltas`` entry (inside the row's own high/low, so the venue's own parser accepts it and
+    a test can tell the two tapes apart). ``include_daily=False`` writes the same monthly archive
+    and leaves the manifest without a daily entry: the control, exactly the read the pre-package
+    build made.
+    """
+    manifest_path = fixture.sources.klines_manifest
+    document = json.loads(manifest_path.read_text(encoding="utf-8"))
+    kept = [
+        line
+        for line in month_text.splitlines()
+        if line not in set(day_lines) or _hour_of(line, day_iso) in monthly_hours
+    ]
+    assert len(kept) == len(month_text.splitlines()) - (24 - len(monthly_hours))
+    entries = [
+        entry
+        for entry in document["entries"]
+        if not (
+            entry["feed"] == KLINES_FEED
+            and entry["symbol"] == symbol
+            and entry["period_kind"] == "day"
+            and entry["period"] == day_iso
+        )
+    ]
+    document["entries"] = entries
+    entry = next(
+        entry
+        for entry in entries
+        if entry["feed"] == KLINES_FEED
+        and entry["period_kind"] == "month"
+        and entry["symbol"] == symbol
+    )
+    snapshot_id, digest, size = _write_zip(
+        fixture.sources.raw_root,
+        fixture.sources.provider,
+        f"{symbol}-1h-{entry['period']}",
+        "\n".join(kept) + "\n",
+    )
+    entry.update(
+        {
+            "sha256": digest,
+            "byte_size": size,
+            "snapshot_id": snapshot_id,
+            "row_count": len(kept),
+            "first_open_time_utc": "2020-01-01T00:00:00.000000Z",
+            "last_close_time_utc": f"{day_iso}T23:59:59.999000Z",
+        }
+    )
+    daily = [
+        {
+            **entry,
+            "period": day_iso,
+            "period_kind": "day",
+            "row_count": len(day_lines),
+            "url": f"synthetic://daily/{symbol}-1h-{day_iso}-{index}.zip",
+            **_daily_archive(fixture, symbol, day_iso, index, delta, day_lines),
+        }
+        for index, delta in enumerate(daily_deltas)
+    ]
+    if include_daily:
+        entries.extend(daily)
+    manifest_path.write_text(
+        json.dumps(document, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+
+def _hour_of(line: str, day_iso: str) -> int:
+    """One hourly row's UTC hour within its own day (the row's open time is its first field)."""
+    midnight = int(
+        datetime.combine(date.fromisoformat(day_iso), dtime(0, 0), tzinfo=UTC).timestamp() * 1000
+    )
+    return (int(line.split(",", 1)[0]) - midnight) // 3_600_000
+
+
+def _daily_archive(
+    fixture: SyntheticFixture,
+    symbol: str,
+    day_iso: str,
+    index: int,
+    delta: str,
+    day_lines: list[str],
+) -> dict[str, object]:
+    """One daily archive's manifest cells (its closes shifted by ``delta``, inside high/low)."""
+    modified = [
+        ",".join(
+            [
+                *line.split(",")[:4],
+                str(Decimal(line.split(",")[4]) + Decimal(delta)),
+                *line.split(",")[5:],
+            ]
+        )
+        for line in day_lines
+    ]
+    name = f"{symbol}-1h-{day_iso}" if index == 0 else f"{symbol}-1h-{day_iso}-{index}"
+    snapshot_id, digest, size = _write_zip(
+        fixture.sources.raw_root, fixture.sources.provider, name, "\n".join(modified) + "\n"
+    )
+    return {"sha256": digest, "byte_size": size, "snapshot_id": snapshot_id}
+
+
+def _build(spec: SearchSpec, spec_path: Path, fixture: SyntheticFixture) -> PanelTables:
+    """The real builder over the fixture's (possibly rewritten) sources."""
+    return build_panel_tables(
+        spec=spec,
+        spec_path=spec_path,
+        sources=fixture.sources,
+        median_daily_quote_volume_min=median_daily_quote_volume_min_from_crypto_spec(CRYPTO_SPEC),
+    )
+
+
+def _daily_row(panel: PanelTables, instrument: str, day_iso: str) -> tuple[str, ...] | None:
+    """One instrument-day's ``bars_daily`` row, or ``None`` when the table carries no row."""
+    for row in panel.tables.rows("bars_daily"):
+        if row[0] == instrument and row[3] == day_iso:
+            return row
+    return None
+
+
+def _hourly_rows(panel: PanelTables, instrument: str, day_iso: str) -> tuple[tuple[str, ...], ...]:
+    """One instrument-decision's ``bars_hourly`` rows, in table order."""
+    return tuple(
+        row
+        for row in panel.tables.rows("bars_hourly")
+        if row[0] == instrument and row[2].startswith(day_iso)
+    )
+
+
+def _defect_tape(tmp_path: Path) -> tuple[SyntheticFixture, list[str], str]:
+    """A generated input set plus the venue's own rows of the last fixture day.
+
+    Returns ``(fixture, day_lines, month_text)``: the synthetic real-shaped input set, the 24
+    hourly rows of ``FIXTURE_LAST_DAY`` for the first eligible symbol, and that symbol's monthly
+    CSV text — both read **before** any rewrite, so a test can rebuild the defect and its control
+    from the same pristine tape (the helper rewrites the archive in place).
+    """
+    fixture = synthetic_sources(
+        tmp_path / "inputs",
+        first_day=date.fromisoformat(FIXTURE_FIRST_DAY),
+        last_day=date.fromisoformat(FIXTURE_LAST_DAY),
+    )
+    entry = _monthly_entry(fixture, symbol=FIXTURE_SYMBOLS[0])
+    month_text = _kline_text_of(fixture, str(entry["snapshot_id"]))
+    day_lines, _other = _day_lines_of(month_text, FIXTURE_LAST_DAY)
+    return fixture, day_lines, month_text
+
+
+def test_the_union_reads_a_day_the_monthly_archive_lacks(
+    tmp_path: Path, frozen_short_span: FrozenSpec
+) -> None:
+    """The 0008 blocker's shape: a day the monthly archive omits is priced by its daily entry.
+
+    The monthly archive ends the day before the last decision day (the venue's truncated month, the
+    real 2022-02/2022-04 shape); the venue's daily file for that day carries all 24 hours. The
+    union prices the day as a usable 24/24 bar; the control — the same monthly archive with no
+    daily entry, exactly the read the pre-package build made — carries **no row at all** for that
+    instrument-day, which is what made the feasibility screen refuse it (§17.1).
+    """
+    spec, spec_path = frozen_short_span
+    day_iso = FIXTURE_LAST_DAY
+    instrument = f"binance_usdm:{FIXTURE_SYMBOLS[0]}"
+    fixture, day_lines, month_text = _defect_tape(tmp_path)
+    # the control first: the monthly archive without the day at all (the truncated month)
+    _split_klines_day(
+        fixture,
+        symbol=FIXTURE_SYMBOLS[0],
+        day_iso=day_iso,
+        month_text=month_text,
+        day_lines=day_lines,
+        monthly_hours=frozenset(),
+        include_daily=False,
+    )
+    control = _build(spec, spec_path, fixture)
+    assert _daily_row(control, instrument, day_iso) is None
+    # ... and the union: the same monthly archive, plus the venue's daily entry for the day
+    _split_klines_day(
+        fixture,
+        symbol=FIXTURE_SYMBOLS[0],
+        day_iso=day_iso,
+        month_text=month_text,
+        day_lines=day_lines,
+        monthly_hours=frozenset(),
+    )
+    priced = _build(spec, spec_path, fixture)
+    row = _daily_row(priced, instrument, day_iso)
+    assert row is not None
+    assert row[6] == "24", row
+    assert row[8] == render_bool(True), row
+    assert row[9] == "", row
+    # the day's close is the daily tape's own last hour, shifted by the marker delta (1/4)
+    pristine_close = Decimal(day_lines[-1].split(",")[4])
+    assert row[4] == str(Fraction(pristine_close + Decimal("0.25"))), row
+    # the eligibility sets are the membership log's own source, untouched by the union: the two
+    # builds publish the same ledger rows (the site never re-decides eligibility)
+    assert control.tables.rows("universe_member") == priced.tables.rows("universe_member")
+    assert priced.accounting.instruments_eligible == control.accounting.instruments_eligible
+    assert priced.accounting.bars_usable_days > control.accounting.bars_usable_days
+
+
+def test_the_union_prefers_the_monthly_archive_hour_for_hour(
+    tmp_path: Path, frozen_short_span: FrozenSpec
+) -> None:
+    """Hour for hour the monthly archive wins: a daily entry fills only what the month lacks."""
+    spec, spec_path = frozen_short_span
+    day_iso = FIXTURE_LAST_DAY
+    instrument = f"binance_usdm:{FIXTURE_SYMBOLS[0]}"
+    fixture, day_lines, month_text = _defect_tape(tmp_path)
+    complete = _build(spec, spec_path, fixture)
+    # the monthly keeps hours 00..12 (the fill bar 01:00 included); the daily carries all 24 hours
+    # with every close shifted by the marker delta
+    _split_klines_day(
+        fixture,
+        symbol=FIXTURE_SYMBOLS[0],
+        day_iso=day_iso,
+        month_text=month_text,
+        day_lines=day_lines,
+        monthly_hours=frozenset(range(13)),
+    )
+    union = _build(spec, spec_path, fixture)
+    # the shared hours keep the monthly tape's values (the daily's shifted closes never appear):
+    # the fill bar (01:00, which the monthly archive carries) is byte-identical to the pristine
+    # build's, while the day's 23:00 bar — an hour only the daily carries — is the daily's own
+    union_rows = _hourly_rows(union, instrument, day_iso)
+    complete_rows = _hourly_rows(complete, instrument, day_iso)
+    union_fill = [row for row in union_rows if row[10] == "fill_bar"]
+    union_signal = [row for row in union_rows if row[10] == "signal_price_bar"]
+    complete_fill = [row for row in complete_rows if row[10] == "fill_bar"]
+    complete_signal = [row for row in complete_rows if row[10] == "signal_price_bar"]
+    assert union_fill
+    assert union_fill == complete_fill
+    assert len(union_signal) == len(complete_signal) == 1
+    assert Fraction(union_signal[0][7]) == Fraction(complete_signal[0][7]) + Fraction(1, 4)
+    # the day is completed by the hours only the daily carries, and its close is the daily's own
+    # last hour: the pristine month's close for hour 23 plus the marker delta
+    union_row = _daily_row(union, instrument, day_iso)
+    complete_row = _daily_row(complete, instrument, day_iso)
+    assert union_row is not None
+    assert complete_row is not None
+    assert union_row[6] == complete_row[6] == "24"
+    assert union_row[4] == str(Fraction(complete_row[4]) + Fraction(1, 4)), union_row
+    # the control (the monthly only) is the same day, incomplete: hours 13..23 are the month's gap
+    _split_klines_day(
+        fixture,
+        symbol=FIXTURE_SYMBOLS[0],
+        day_iso=day_iso,
+        month_text=month_text,
+        day_lines=day_lines,
+        monthly_hours=frozenset(range(13)),
+        include_daily=False,
+    )
+    control = _build(spec, spec_path, fixture)
+    control_row = _daily_row(control, instrument, day_iso)
+    assert control_row is not None
+    assert control_row[6] != "24"
+    assert control_row[8] == render_bool(False), control_row
+
+
+def test_the_union_is_independent_of_manifest_order(
+    tmp_path: Path, frozen_short_span: FrozenSpec
+) -> None:
+    """The same entries in any order (and a repeated daily entry) build the same world."""
+    spec, spec_path = frozen_short_span
+    day_iso = FIXTURE_LAST_DAY
+    fixture, day_lines, month_text = _defect_tape(tmp_path)
+    # two daily files for the same day: the merge must settle which is used by its own declared
+    # order (kind, period, snapshot id), never by the manifest's file order
+    _split_klines_day(
+        fixture,
+        symbol=FIXTURE_SYMBOLS[0],
+        day_iso=day_iso,
+        month_text=month_text,
+        day_lines=day_lines,
+        monthly_hours=frozenset(),
+        daily_deltas=("0.25", "0.5"),
+    )
+    canonical = _build(spec, spec_path, fixture)
+    document = json.loads(fixture.sources.klines_manifest.read_text(encoding="utf-8"))
+    document["entries"] = list(reversed(document["entries"]))
+    fixture.sources.klines_manifest.write_text(
+        json.dumps(document, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    shuffled = _build(spec, spec_path, fixture)
+    assert shuffled.tables.world_hash() == canonical.tables.world_hash()
+    assert shuffled.tables.rows("bars_daily") == canonical.tables.rows("bars_daily")
+    assert shuffled.tables.rows("bars_hourly") == canonical.tables.rows("bars_hourly")
+
+
+def test_the_klines_projection_carries_the_period_kind_and_is_monthly_by_default(
+    tmp_path: Path, frozen_short_span: FrozenSpec
+) -> None:
+    """C5's contract is the default; the union's daily entries appear only when asked for."""
+    _spec, _spec_path = frozen_short_span
+    day_iso = FIXTURE_LAST_DAY
+    fixture, day_lines, month_text = _defect_tape(tmp_path)
+    _split_klines_day(
+        fixture,
+        symbol=FIXTURE_SYMBOLS[0],
+        day_iso=day_iso,
+        month_text=month_text,
+        day_lines=day_lines,
+        monthly_hours=frozenset(),
+    )
+    monthly = read_klines_manifest(fixture.sources.klines_manifest)
+    both = read_klines_manifest(fixture.sources.klines_manifest, include_daily=True)
+    assert monthly
+    assert all(entry.period_kind == "month" for entry in monthly)
+    assert len(both) == len(monthly) + 1
+    assert {entry.period_kind for entry in both} == {"month", "day"}
+    day = next(entry for entry in both if entry.period_kind == "day")
+    assert day.symbol == FIXTURE_SYMBOLS[0]
+    assert day.period == day_iso
+    assert day.row_count == 24
+    # the default projection is exactly what the pre-package reader returned: same rows, same order
+    assert monthly == tuple(entry for entry in both if entry.period_kind == "month")

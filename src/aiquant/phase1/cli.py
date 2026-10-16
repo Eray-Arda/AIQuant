@@ -114,8 +114,21 @@ REPO: Final = Path(__file__).resolve().parents[3]
 DEFAULT_SPEC: Final = REPO / "specs" / "search_spec.yaml"
 DEFAULT_CRYPTO_SPEC: Final = REPO / "specs" / "crypto_spec.yaml"
 DEFAULT_MEMBERSHIP_LOG: Final = REPO / "data" / "reports" / "pb2" / "membership_log.jsonl.gz"
+#: The real site's klines manifest: the **merged** PB1 artifact (the monthly archives the venue
+#: published *plus* the daily entries the backfill pass downloaded for the days the monthly files
+#: omit). `specs/p2_design.md` §17: the panel's bars are the row-level union of the two, the
+#: monthly archive winning every instrument-hour it carries, and the PB5 inputs manifest (monthly
+#: only for the defect days) is superseded for the real path — D155 §(5)'s staging ruling applied
+#: while the reader ignored daily entries; this package makes them visible, so the site reads the
+#: merged file and the campaign receipt pins its digest (a deliberate data-version event).
 DEFAULT_KLINES_MANIFEST: Final = (
-    REPO / "data" / "reports" / "pb5" / "inputs" / "klines_manifest.json"
+    REPO
+    / "data"
+    / "reports"
+    / "pb1"
+    / "census"
+    / "staged"
+    / "pb5_inputs_klines_manifest_with_backfill.json"
 )
 DEFAULT_FUNDING_MANIFEST: Final = (
     REPO / "data" / "reports" / "pb1" / "funding" / "archive_manifest.json"
