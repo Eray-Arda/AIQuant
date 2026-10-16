@@ -131,6 +131,10 @@ DEFAULT_BENCHMARK_FREEZE: Final = REPO / "reports" / "pb5" / "baseline_freeze.js
 
 #: The declared evaluation-worker default (E-P2-8): four walks in flight, inside the host cap.
 DEFAULT_WORKERS: Final = 4
+#: The declared round-count default (E-P2-9): one round - the certified path, and the campaign's
+#: shape is a declaration the operator makes (`--rounds`), exactly like `--seed` or `--world-id`.
+#: A larger default would multiply the printed bound of a real run by a number nobody declared.
+DEFAULT_ROUNDS: Final = 1
 #: The on-disk panel cache's directory name under the campaign out-dir ([G p.32]).
 CACHE_DIR_NAME: Final = "cache"
 #: The one bounded campaign's identity (declared; a new identity is a new campaign, [G p.28]).
@@ -250,6 +254,20 @@ def build_parser() -> argparse.ArgumentParser:
             "record publishes the workers actually used and why"
         ),
     )
+    parser.add_argument(
+        "--rounds",
+        type=int,
+        default=DEFAULT_ROUNDS,
+        help=(
+            "how many proposal rounds the campaign may run (specs/p2_design.md section 14, E-P2-9: "
+            "one round is one proposer call, the same request every round). The loop stops on its "
+            "own rules first -- the fixed budget, a family whose variants all failed the screens, "
+            "two consecutive empty rounds -- and the record's `rounds` block names the rounds that "
+            "ran and the rule that stopped the campaign. The default is 1 (the certified one-round "
+            "path); the campaign's shape is a declaration, like --seed and --world-id, so the "
+            "operator declares it"
+        ),
+    )
     return parser
 
 
@@ -349,6 +367,30 @@ def _cache_line(record: Mapping[str, Any]) -> str:
         f"cache: version={block.get('version')} world_digest={block.get('world_digest')} "
         f"hits={block.get('hits')} misses={block.get('misses')} "
         f"disk={block.get('disk')}{tail}"
+    )
+
+
+def _rounds_line(record: Mapping[str, Any], *, declared: int) -> str:
+    """The loop's own evidence (E-P2-9; §14): the rounds, the stop rule, the per-round counts.
+
+    A campaign that declared one round carries no ``rounds`` block: its record is the certified
+    pre-loop record, byte for byte (§14's scope guarantee), so the line prints the declared count
+    and says exactly that rather than an empty block. From two rounds on, the record's own block is
+    printed -- the rounds that ran, the rule that stopped the campaign, one row per round -- so an
+    operator reads the stop rule instead of inferring it from the counts.
+    """
+    block = record.get("rounds")
+    if not isinstance(block, Mapping):
+        return (
+            f"rounds: declared={declared} (the one-round path: the record is the certified "
+            "pre-loop record, specs/p2_design.md section 14)"
+        )
+    rows = block.get("per_round")
+    per_round = [dict(row) for row in rows] if isinstance(rows, Sequence) else []
+    return (
+        f"rounds: declared={declared} count={block.get('count')} "
+        f"stop_reason={block.get('stop_reason')} "
+        f"per_round={json.dumps(per_round, sort_keys=True)}"
     )
 
 
@@ -536,10 +578,12 @@ def run_dry_run(args: argparse.Namespace, *, out: Any) -> int:
             summary=summary,
             cost_log=lambda line: _write(out, line),
             workers=args.workers,
+            campaign_rounds=args.rounds,
         )
         record = result.outcome.record
         counts = result.outcome.execution.counts
         _write(out, _counts_line(counts, record))
+        _write(out, _rounds_line(record, declared=args.rounds))
         _write(out, _critic_line(record))
         _write(out, _exits_line(result.exits))
         _write(out, _failures_line(result.failures))
@@ -632,10 +676,11 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
         out,
         "cost plan (declared prices; model="
         f"{provider.identity.model_id}): calls <= {PROPOSER_ATTEMPTS} proposer + "
-        f"{settings.max_hypotheses} reviews x <= {CRITIC_ATTEMPTS} critic "
-        "(search.hypotheses_max; the caps are the roles' declared re-ask bounds, so the printed "
-        "bound prices every billed attempt); the priced upper bound is printed before the first "
-        "call, once the site exists",
+        f"{settings.max_hypotheses} reviews x <= {CRITIC_ATTEMPTS} critic PER ROUND, for up to "
+        f"--rounds {args.rounds} rounds (search.hypotheses_max; the caps are the roles' declared "
+        "re-ask bounds, so the printed bound prices every billed attempt); the priced upper bound "
+        "of each round is printed before that round's proposer call, once the site exists, and the "
+        "loop stops at the budget, at a stopped family or at two empty rounds (E-P2-9)",
     )
     site = real_site(
         spec=spec,
@@ -692,6 +737,7 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
             cost_log=lambda line: _write(out, line),
             declared=declared,
             workers=args.workers,
+            campaign_rounds=args.rounds,
             cache_dir=(
                 Path(args.cache_dir) if args.cache_dir else Path(args.out_dir) / CACHE_DIR_NAME
             ),
@@ -713,6 +759,7 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
     # the pipeline's own counts and the reason behind them, in the campaign branch's own words
     # (the same lines the dry run prints: one shape for both surfaces)
     _write(out, _counts_line(result.outcome.execution.counts, record))
+    _write(out, _rounds_line(record, declared=args.rounds))
     _write(out, _critic_line(record))
     _write(out, _exits_line(result.exits))
     _write(out, _failures_line(result.failures))

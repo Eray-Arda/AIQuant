@@ -32,6 +32,9 @@ class CampaignRefusal(StrEnum):
     SEED_MANIFEST_MISMATCH = "SEED_MANIFEST_MISMATCH"
     SEED_REUSED_ACROSS_BLOCKS = "SEED_REUSED_ACROSS_BLOCKS"
     CAMPAIGN_COUNT_MISMATCH = "CAMPAIGN_COUNT_MISMATCH"
+    #: A campaign's declared round count is not a positive integer (``rounds`` is how many proposer
+    #: calls the loop may make; round 1 is the certified path and always runs).
+    CAMPAIGN_ROUNDS_INVALID = "CAMPAIGN_ROUNDS_INVALID"
     BUDGET_CEILING_REACHED = "BUDGET_CEILING_REACHED"
     BASELINE_MISSING = "BASELINE_MISSING"
     CANDIDATE_NOT_COMPILED = "CANDIDATE_NOT_COMPILED"
