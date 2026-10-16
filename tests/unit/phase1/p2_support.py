@@ -12,6 +12,8 @@ Nothing here reads ``data/``.
 
 from __future__ import annotations
 
+import itertools
+from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -47,19 +49,30 @@ FIXTURE_DESIGN = "zero_edge"
 
 
 def short_span_spec(
-    tmp_path: Path, *, last_day: str = FIXTURE_LAST_DAY, first_day: str = FIXTURE_FIRST_DAY
+    tmp_path: Path,
+    *,
+    last_day: str = FIXTURE_LAST_DAY,
+    first_day: str = FIXTURE_FIRST_DAY,
+    max_hypotheses: int | None = None,
 ) -> tuple[SearchSpec, Path]:
     """The FROZEN fixture spec with a short locked span, written to ``tmp_path``.
+
+    ``max_hypotheses`` overrides the declared hypothesis ceiling when a scenario wants more admitted
+    proposals than the frozen 20 (§16.1: the ceiling is hard, so a campaign that proposes 12 per
+    round must declare room for the rounds it asks to run). ``None`` keeps the frozen leaf.
 
     Returns:
         ``(spec, path)`` — the validated spec object and the file the CLI reads it from.
     """
     base = frozen_fixture_spec()
     tree: dict[str, Any] = deepcopy(dict(base.tree))
-    for dotted, value in (
+    overrides: list[tuple[str, object]] = [
         ("partition.first_discovery_date", first_day),
         ("partition.discovery_end", last_day),
-    ):
+    ]
+    if max_hypotheses is not None:
+        overrides.append(("search.hypotheses_max", max_hypotheses))
+    for dotted, value in overrides:
         node: Any = tree
         parts = dotted.split(".")
         for part in parts[:-1]:
@@ -72,6 +85,19 @@ def short_span_spec(
     path = tmp_path / "search_spec_short_span.yaml"
     path.write_text(yaml.safe_dump(tree, sort_keys=True, allow_unicode=True), encoding="utf-8")
     return parse_search_spec(path.read_text(encoding="utf-8")), path
+
+
+def stub_clock() -> Callable[[], float]:
+    """A deterministic **declared** clock: one whole second per read (a test's own time).
+
+    ``run_p2_campaign`` measures its runtime/cost actuals with the clock it is given (§16.4), so a
+    test that asserts a record's byte identity between two runs passes this one: the same run shape
+    reads the clock the same number of times, so every interval is exactly one second and the
+    measured block is identical. The counter is a fresh iterator per run, so the two runs agree by
+    construction rather than by timing luck.
+    """
+    ticks = itertools.count()
+    return lambda: float(next(ticks))
 
 
 def fitted_vector_of(spec: SearchSpec) -> dict[str, str]:

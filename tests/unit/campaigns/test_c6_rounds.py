@@ -43,9 +43,9 @@ from aiquant.campaigns.phases import CERTIFICATION_PHASE, PhaseConfig, planted_s
 from aiquant.campaigns.proposer import FAMILY_NAMES, ScriptedProposer
 from aiquant.campaigns.rounds import (
     FIXED_BUDGET_REACHED,
+    HYPOTHESIS_CEILING_REACHED,
     NO_PROGRESS_ROUNDS_K,
     NO_PROGRESS_TWO_EMPTY_ROUNDS,
-    ROUNDS_EXHAUSTED,
     STOPPED_FAMILY_ALL_VARIANTS_FAILED,
 )
 from aiquant.campaigns.runner import CampaignOutcome, CampaignSettings, run_campaign
@@ -146,6 +146,18 @@ def _settings(spec: SearchSpec | None = None) -> CampaignSettings:
         parameters=C4Parameters.from_search_spec(resolved),
         scale="fixture_scale",
     )
+
+
+#: The declared ceiling the multi-round scenarios that want three rounds of twelve proposals carry
+#: (§16.1: the hypothesis ceiling is hard, so a campaign that proposes 12 + 12 + 12 must declare
+#: room for 36 admissions). The override goes through the real loader, like the fixture-span
+#: overrides: the ceiling is a spec value, never a runtime argument.
+ROOM_FOR_THREE_ROUNDS = 40
+
+
+def _with_room() -> SearchSpec:
+    """The fixture spec with a declared ceiling that can pay for the scenario's three rounds."""
+    return _spec_with((("search.hypotheses_max", ROOM_FOR_THREE_ROUNDS),))
 
 
 def _manifest(
@@ -332,35 +344,60 @@ def test_the_budget_stop_never_authorizes_a_round_it_cannot_pay_for(tmp_path: Pa
 
 
 def test_the_family_stop_refuses_a_dead_family_and_never_reevaluates_it(tmp_path: Path) -> None:
-    """[G p.28]: a family whose fixed variants all failed the screen is never evaluated again.
+    """[G p.28]'s hard ceiling (§16.1, the controller's ruling): 20 admitted of 24 drawn, 4 refused.
 
-    With no critic to drop the re-proposal first, rounds 2 and 3 hand the driver the same twelve
-    proposals: the six belonging to the two dead families are refused **by the driver**
-    (``stopped_families`` 6 per round, nothing authorized, nothing evaluated) while the six of the
-    two surviving families enter — and, being the same specifications round 1 already evaluated,
-    they consume no new unique evaluation ([G p.26]: the campaign's distinct count stays 14, the
-    one-round value). The loop runs the three declared rounds, so the reason is the declaration.
+    With no critic to drop the re-proposal first, rounds 2 hands the driver the same twelve
+    proposals: the round **admits only the first eight** (the remaining room of
+    ``search.hypotheses_max = 20``), refusing the tail of the model's declared order with the
+    recorded code ``hypothesis_ceiling_reached`` — and the six admitted proposals of the two dead
+    families are then refused **by the driver** (``stopped_families``) while the six of the two
+    surviving families enter. Being the same specifications round 1 already evaluated, those
+    consume no new unique evaluation ([G p.26]: the campaign's distinct count stays 14, the
+    one-round value). The campaign now stands **at** its ceiling, so the pre-round guard refuses a
+    third round: the reason is the fixed budget, not the declaration — and the two numbers the
+    ruling asks for are recorded and reconcile exactly (24 drawn = 20 admitted + 4 refused). The
+    dead families never reached the pipeline again.
     """
     outcome = _campaign(tmp_path, rounds=3, campaign_id="ROUNDS-FAMILY-STOP")
     counts = outcome.execution.counts
     rows = _per_round(outcome.record)
-    assert [row["index"] for row in rows] == [1, 2, 3]
-    assert [row["proposed"] for row in rows] == [12, 12, 12]
-    assert [row["stopped_families"] for row in rows] == [0, 6, 6]
-    assert [row["evaluated"] for row in rows] == [9, 6, 6]
-    assert [row["screened"] for row in rows] == [8, 2, 2]
-    assert [row["reviewed"] for row in rows] == [None, None, None], "no critic ran"
-    assert counts.proposals == 12 + 6 + 6
+    assert [row["index"] for row in rows] == [1, 2]
+    assert [row["proposed"] for row in rows] == [12, 12]
+    assert [row["drawn"] for row in rows] == [12, 12]
+    assert [row["admitted"] for row in rows] == [12, 8]
+    assert [row["refused_by_ceiling"] for row in rows] == [0, 4]
+    assert [row["stopped_families"] for row in rows] == [0, 2]
+    assert [row["evaluated"] for row in rows] == [9, 6]
+    assert [row["screened"] for row in rows] == [8, 2]
+    assert [row["reviewed"] for row in rows] == [None, None], "no critic ran"
+    assert rows[1]["rejected_per_check"] == {HYPOTHESIS_CEILING_REACHED: 4}, (
+        "the round's own refusals by code: the ceiling's tail, and no critic check"
+    )
+    assert counts.proposals == 12 + 6
     assert counts.unique_evaluations_used == FIXTURE_UNIQUE
-    # the recorded reading E4 (specs/p2_rounds_design.md §10): the guard reads the campaign's
-    # realized totals, so the two later rounds' surviving-family proposals carry the campaign past
-    # the spec's own proposal ceiling - recorded and visible (the total sits beside the maximum),
-    # never silent, and never truncated mid-response ([G p.28])
-    assert outcome.record["budget"]["hypothesis_proposals"] == 24
-    assert outcome.record["budget"]["hypothesis_proposals_max"] == 20
+    # the ruling's arithmetic, both numbers recorded (the draw the proposer returned and the
+    # admitted count), reconciling exactly - and the ceiling's own number sitting at its maximum
+    budget = outcome.record["budget"]
+    assert budget["hypothesis_proposals"] == 18, "the pipeline's own count keeps its meaning"
+    assert budget["hypothesis_proposals_max"] == 20
+    assert budget["hypothesis_proposals_drawn"] == 24
+    assert budget["hypothesis_proposals_admitted"] == 20
+    assert budget["hypothesis_proposals_refused_by_ceiling"] == 4
+    assert (
+        budget["hypothesis_proposals_admitted"] + budget["hypothesis_proposals_refused_by_ceiling"]
+        == budget["hypothesis_proposals_drawn"]
+    )
+    assert budget["hypothesis_proposals_admitted"] <= budget["hypothesis_proposals_max"]
     block = _rounds_of(outcome.record)
-    assert block["count"] == 3
-    assert block["stop_reason"] == ROUNDS_EXHAUSTED
+    assert block["count"] == 2
+    assert block["stop_reason"] == FIXED_BUDGET_REACHED
+    assert (block["drawn"], block["admitted"], block["refused_by_ceiling"]) == (24, 20, 4)
+    # the refused tail is classified once in the campaign's exits, and it never reached the critic
+    # or the pipeline: no attempt row, no authorization, no evaluation
+    from aiquant.phase1.campaign import pipeline_exits
+
+    exits = pipeline_exits(outcome.execution)
+    assert exits["hypothesis_ceiling_refused:hypothesis_ceiling_reached"] == 4
     # the dead families never reached the pipeline again: round 1's candidates are the only ones
     later = {candidate.family for candidate in outcome.execution.candidates[FIXTURE_PROPOSALS:]}
     assert later == set(LIVE_FAMILIES)
@@ -381,6 +418,7 @@ def test_a_round_of_stopped_families_names_the_family_stop(tmp_path: Path) -> No
         tmp_path,
         rounds=5,
         proposer=DeadOnlyAfterRoundOne(),
+        spec=_with_room(),
         campaign_id="ROUNDS-FAMILY-CAUSE",
     )
     rows = _per_round(without_critic.record)
@@ -395,6 +433,7 @@ def test_a_round_of_stopped_families_names_the_family_stop(tmp_path: Path) -> No
         rounds=5,
         critic=ScriptedCritic(),
         proposer=DeadOnlyAfterRoundOne(),
+        spec=_with_room(),
         campaign_id="ROUNDS-FAMILY-CAUSE-CRITIC",
     )
     rows = _per_round(with_critic.record)
@@ -419,7 +458,13 @@ def test_the_no_progress_stop_fires_at_two_empty_rounds(tmp_path: Path) -> None:
     refusals, all ``already_represented``.
     """
     critic = ScriptedCritic(represented_families=frozenset(FAMILY_NAMES))
-    outcome = _campaign(tmp_path, rounds=5, critic=critic, campaign_id="ROUNDS-NO-PROGRESS")
+    outcome = _campaign(
+        tmp_path,
+        rounds=5,
+        critic=critic,
+        spec=_with_room(),
+        campaign_id="ROUNDS-NO-PROGRESS",
+    )
     block = _rounds_of(outcome.record)
     assert block["count"] == NO_PROGRESS_ROUNDS_K == 2
     assert block["stop_reason"] == NO_PROGRESS_TWO_EMPTY_ROUNDS
@@ -448,7 +493,13 @@ def test_the_represented_families_are_refused_in_later_rounds(tmp_path: Path) ->
     is *not* the family stop: two families survived the screens (their variants are accepted and
     evaluated), so the stop is the model's own draws failing the same gates twice.
     """
-    outcome = _campaign(tmp_path, rounds=3, critic=ScriptedCritic(), campaign_id="ROUNDS-HISTORY")
+    outcome = _campaign(
+        tmp_path,
+        rounds=3,
+        critic=ScriptedCritic(),
+        spec=_with_room(),
+        campaign_id="ROUNDS-HISTORY",
+    )
     record = outcome.record
     assert record["critic"]["reviewed"] == 36
     assert record["critic"]["accepted"] == 12
@@ -476,7 +527,13 @@ def test_the_attempt_ids_are_unique_across_rounds(tmp_path: Path) -> None:
     ``trial_attempt`` primary key is why this matters — the board, the exit evidence and the attempt
     rows all address a proposal by that id.
     """
-    outcome = _campaign(tmp_path, rounds=3, critic=ScriptedCritic(), campaign_id="ROUNDS-IDS")
+    outcome = _campaign(
+        tmp_path,
+        rounds=3,
+        critic=ScriptedCritic(),
+        spec=_with_room(),
+        campaign_id="ROUNDS-IDS",
+    )
     board = outcome.record["critic"]["board"]
     assert isinstance(board, list)
     ids = [str(row["attempt_id"]) for row in board]
@@ -496,7 +553,13 @@ def test_the_campaign_totals_are_the_rounds_totals(tmp_path: Path) -> None:
     ``promotion`` and the family structure. The three rounds' twelve accepted proposals are round
     1's alone, so every campaign total is the certified one-round value.
     """
-    outcome = _campaign(tmp_path, rounds=3, critic=ScriptedCritic(), campaign_id="ROUNDS-TOTALS")
+    outcome = _campaign(
+        tmp_path,
+        rounds=3,
+        critic=ScriptedCritic(),
+        spec=_with_room(),
+        campaign_id="ROUNDS-TOTALS",
+    )
     record = outcome.record
     rows = _per_round(record)
     counts = outcome.execution.counts
@@ -572,6 +635,7 @@ def test_one_pipeline_call_per_round_and_the_critic_threads_across(tmp_path: Pat
         rounds=3,
         critic=ScriptedCritic(),
         proposer=CountingProposer(),
+        spec=_with_room(),
         campaign_id="ROUNDS-CALLS",
     )
     assert calls == ["ROUNDS-CALLS"] * 3

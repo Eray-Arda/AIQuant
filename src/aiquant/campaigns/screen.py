@@ -46,6 +46,7 @@ __all__ = [
     "feasibility_screen",
     "neighborhood_screen",
     "neighborhood_slots",
+    "refused_neighborhood",
     "universe_variant_source",
 ]
 
@@ -95,13 +96,19 @@ class NeighborhoodSlot:
 
 @dataclass(frozen=True, slots=True)
 class NeighborhoodOutcome:
-    """One candidate's neighborhood: its declared slots, its distinct evaluations and the screen."""
+    """One candidate's neighborhood: its declared slots, its distinct evaluations and the screen.
+
+    ``median_net_mean`` is ``None`` exactly when the study was **refused before it ran** (§16.2: a
+    slot colliding with a differently-declared walk refuses the candidate's study with
+    ``declared_parameters_conflict``): a refused study has no median, and missing is never zero. A
+    study that ran always reports its median, passing or failing.
+    """
 
     candidate: str
     slots: tuple[NeighborhoodSlot, ...]
     variant_slots: int
     evaluations_run: int
-    median_net_mean: Fraction
+    median_net_mean: Fraction | None
     selected_net_mean: Fraction
     threshold: Fraction
     passed: bool
@@ -365,6 +372,50 @@ def neighborhood_screen(
         threshold=threshold,
         passed=passed,
         code=None if passed else "neighborhood_median_below_half",
+    )
+
+
+def refused_neighborhood(
+    *,
+    candidate: str,
+    slots: Sequence[str],
+    canonical_hashes: Sequence[str | None],
+    selected_net_mean: Fraction,
+    code: str,
+) -> NeighborhoodOutcome:
+    """A neighborhood study the pipeline refused **before it ran** (§16.2).
+
+    The refusal the declaration gate produces: a slot's canonical text collides with a walk made
+    under another declared table, and the study cannot be completed at the candidate's own
+    declaration (serving the other walk's mean is forbidden; silently dropping the slot would
+    weaken the study; re-walking the text under a second declaration is the escalated C6-R17
+    identity question). The outcome therefore reports the **declared** slots (their own hashes, the
+    uncompiled ones as ``neighborhood_screen`` reports them), ``evaluations_run = 0`` — nothing ran
+    — no median (``None``, never a zero) and the refusal's own code, with ``passed = False``.
+
+    ``threshold`` stays the candidate's own derived value (the selected mean's half): it depends on
+    nothing the refusal touched, and the frozen rule's own threshold is published whether a study
+    ran or not.
+    """
+    outcomes = tuple(
+        NeighborhoodSlot(
+            slot_kind=_slot_kind(slot),
+            source=slot,
+            canonical_hash="" if hashed is None else hashed,
+            duplicate_of=None,
+        )
+        for slot, hashed in zip(slots, canonical_hashes, strict=True)
+    )
+    return NeighborhoodOutcome(
+        candidate=candidate,
+        slots=outcomes,
+        variant_slots=len(slots),
+        evaluations_run=0,
+        median_net_mean=None,
+        selected_net_mean=selected_net_mean,
+        threshold=selected_net_mean / 2,
+        passed=False,
+        code=code,
     )
 
 

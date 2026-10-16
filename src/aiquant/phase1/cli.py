@@ -386,6 +386,28 @@ def _cache_line(record: Mapping[str, Any]) -> str:
     )
 
 
+def _runtime_line(record: Mapping[str, Any]) -> str:
+    """The measured runtime and cost (§16.4; [G p.25, 32]), or the block's own absence.
+
+    Read from ``record["runtime_cost"]``: the real campaign path fills it with measurements, while a
+    record built by the certified runner carries ``None`` (a missing measurement, never a zero).
+    """
+    block = record.get("runtime_cost")
+    if not isinstance(block, Mapping):
+        return "runtime_cost: none (the record states no runtime measurement)"
+    bounds = block.get("usd_upper_bounds")
+    total = bounds.get("total") if isinstance(bounds, Mapping) else None
+    return (
+        f"runtime: campaign={block.get('campaign_seconds')}s "
+        f"per_round={block.get('per_round_seconds')} "
+        f"panel={block.get('panel_seconds')}s evaluation={block.get('evaluation_seconds')}s "
+        f"seconds_per_evaluation={block.get('seconds_per_evaluation')} "
+        f"failed_job_rate={block.get('failed_job_rate')} "
+        f"usd_upper_bound={total} model_cost={block.get('model_cost_per_campaign')} "
+        f"model_cost_reason={block.get('model_cost_reason')}"
+    )
+
+
 def _rounds_line(record: Mapping[str, Any], *, declared: int) -> str:
     """The loop's own evidence (E-P2-9; §14): the rounds, the stop rule, the per-round counts.
 
@@ -638,6 +660,7 @@ def run_dry_run(args: argparse.Namespace, *, out: Any) -> int:
         _write(out, _failures_line(result.failures))
         _write(out, _workers_line(result.outcome.execution))
         _write(out, _cache_line(record))
+        _write(out, _runtime_line(record))
         _write(
             out,
             "record: "
@@ -817,6 +840,7 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
     _write(out, _exits_line(result.exits))
     _write(out, _failures_line(result.failures))
     _write(out, _workers_line(result.outcome.execution))
+    _write(out, _runtime_line(record))
     _write(
         out,
         "seed block (E-P2-2): " + json.dumps(dict(record["seed_block"]), sort_keys=True),

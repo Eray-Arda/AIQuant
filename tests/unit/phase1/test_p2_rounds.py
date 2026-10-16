@@ -10,18 +10,26 @@ own reason is the family stop, measured, not assumed.
 The certified default is pinned here too: ``campaign_rounds`` defaults to 1, and a one-round
 campaign's record is the certified (pre-loop) record — the loop's ``rounds`` block exists exactly
 when the campaign declared more than one round.
+
+Two declarations travel with those scenarios since §16.1 and §16.4: a campaign that asks for three
+rounds of twelve proposals **declares a ceiling that can pay for them** (the frozen 20 cannot — the
+ceiling is hard now), and every run that asserts a record's byte identity passes a **declared stub
+clock** (the runtime/cost actuals are measurements, so two runs agree because their inputs do).
 """
 
 from __future__ import annotations
 
+from decimal import Decimal
 from inspect import signature
 from pathlib import Path
 from typing import Any
 
 import pytest
+from p2_support import short_span_spec, stub_clock
 
 from aiquant.campaigns.phases import drawn_site
 from aiquant.campaigns.rounds import (
+    FIXED_BUDGET_REACHED,
     NO_PROGRESS_ROUNDS_K,
     ROUNDS_EXHAUSTED,
     STOPPED_FAMILY_ALL_VARIANTS_FAILED,
@@ -81,10 +89,12 @@ def _run(
     registry: Registry | None = None,
     arrays_root: Path | None = None,
     workers: int = 1,
+    clock: Any = None,
 ) -> Any:
     """One fixture-scale P2 campaign through the entry (the tests' single call site)."""
     limits = ProposalLimits.from_spec(spec)
     summary = fixture_scale_summary(site, spec, limits)
+    extra: dict[str, Any] = {} if clock is None else {"clock": clock}
     return run_p2_campaign(
         settings=_settings(spec_path, spec),
         site=site,
@@ -101,12 +111,13 @@ def _run(
         arrays_root=arrays_root,
         workers=workers,
         campaign_rounds=campaign_rounds,
+        **extra,
     )
 
 
 # ------------------------------------------------------------------ the loop at the entry's surface
 def test_the_entry_runs_the_declared_rounds_and_names_the_family_stop(
-    frozen_short_span: FrozenSpec, tmp_path: Path
+    frozen_short_span_with_room: FrozenSpec, tmp_path: Path
 ) -> None:
     """Three declared rounds: the loop runs them, the critic threads, the reason names the rule.
 
@@ -115,7 +126,7 @@ def test_the_entry_runs_the_declared_rounds_and_names_the_family_stop(
     the **family stop**, the rounds that ran are recorded one by one, and the campaign's totals stay
     round 1's (12 proposals, 9 unique evaluations) — a multi-round campaign is one campaign.
     """
-    spec, spec_path = frozen_short_span
+    spec, spec_path = frozen_short_span_with_room
     campaign_id = "P2-TEST-ROUNDS"
     result = _run(
         _site(tmp_path, tag="site"), spec, spec_path, campaign_id=campaign_id, campaign_rounds=3
@@ -150,7 +161,7 @@ def test_the_entry_runs_the_declared_rounds_and_names_the_family_stop(
 
 
 def test_a_campaign_that_runs_its_rounds_is_still_one_recorded_campaign(
-    frozen_short_span: FrozenSpec, tmp_path: Path
+    frozen_short_span_with_room: FrozenSpec, tmp_path: Path
 ) -> None:
     """One registry row, one campaign's attempts, and PD36's like-for-like count across rounds.
 
@@ -159,7 +170,7 @@ def test_a_campaign_that_runs_its_rounds_is_still_one_recorded_campaign(
     no attempt row of their own and no new evaluation (the family stop refuses before the pipeline,
     and the critic's refusal never reaches it).
     """
-    spec, spec_path = frozen_short_span
+    spec, spec_path = frozen_short_span_with_room
     campaign_id = "P2-TEST-ROUNDS-REG"
     registry = Registry(tmp_path / "registry.sqlite")
     try:
@@ -188,7 +199,7 @@ def test_a_campaign_that_runs_its_rounds_is_still_one_recorded_campaign(
 
 
 def test_every_round_carries_the_same_request(
-    frozen_short_span: FrozenSpec, tmp_path: Path
+    frozen_short_span_with_room: FrozenSpec, tmp_path: Path
 ) -> None:
     """[G p.28]/PD55: no mid-campaign feedback — every round's proposer call sends the same request.
 
@@ -198,7 +209,7 @@ def test_every_round_carries_the_same_request(
     calls, by contrast, carry the selection history the round starts with — the state that makes a
     later round's re-proposal a refusal.
     """
-    spec, spec_path = frozen_short_span
+    spec, spec_path = frozen_short_span_with_room
     limits = ProposalLimits.from_spec(spec)
     site = _site(tmp_path, tag="site-prompts")
     summary = fixture_scale_summary(site, spec, limits)
@@ -235,7 +246,7 @@ def test_every_round_carries_the_same_request(
 
 
 def test_the_printed_plan_precedes_each_rounds_call(
-    frozen_short_span: FrozenSpec, tmp_path: Path
+    frozen_short_span_with_room: FrozenSpec, tmp_path: Path
 ) -> None:
     """§14/[G p.29]: the priced plan of a round is printed **before** that round's proposer call.
 
@@ -244,7 +255,7 @@ def test_the_printed_plan_precedes_each_rounds_call(
     it is spent, and the round's own bound (the proposer's attempt cap and the round's reviews) is
     the printed one rather than a whole-campaign estimate.
     """
-    spec, spec_path = frozen_short_span
+    spec, spec_path = frozen_short_span_with_room
     lines: list[str] = []
     _run(
         _site(tmp_path, tag="site-plan"),
@@ -266,13 +277,13 @@ def test_the_printed_plan_precedes_each_rounds_call(
     assert markers[1].startswith("round 2 of 3: authorized=9/1000")
     assert markers[2].startswith("round 3 of 3: authorized=9/1000")
     # every plan prices the proposer's attempt cap and the round's reviews, and the critic's line
-    # carries the reviews a round can make (the hypothesis ceiling times its re-ask cap) with its
-    # prompt bytes unknown until the proposals exist: a bound, never a sentence it cannot stand
-    from tests.unit.campaigns.support import frozen_fixture_spec
-
+    # carries the reviews a round can make (the **declared** hypothesis ceiling — the spec under
+    # test's own, read from it — times its re-ask cap) with its prompt bytes unknown until the
+    # proposals exist: a bound, never a sentence it cannot stand
     from aiquant.phase1.campaign import CRITIC_ATTEMPTS, PROPOSER_ATTEMPTS
 
-    ceiling = int(frozen_fixture_spec().value("search.hypotheses_max"))
+    ceiling = int(spec.value("search.hypotheses_max"))
+    assert ceiling == 60, "the scenario declares its own ceiling; the printed bound must be it"
     for plan in plans:
         assert f"proposer: calls={PROPOSER_ATTEMPTS}" in plan
         assert f"critic: calls={ceiling * CRITIC_ATTEMPTS}" in plan
@@ -286,15 +297,17 @@ def test_the_printed_plan_precedes_each_rounds_call(
 
 
 def test_serial_and_parallel_runs_agree_across_rounds(
-    frozen_short_span: FrozenSpec, tmp_path: Path
+    frozen_short_span_with_room: FrozenSpec, tmp_path: Path
 ) -> None:
     """[G p.32]'s parallelism contract holds for a multi-round campaign: the same records.
 
     The fork pool takes the rounds' evaluation batches while every ledger, budget and critic write
     stays in the parent, in declared order; the two runs' records differ only in the workers block
     that must report how each actually ran (a requested parallelism is never reported as used).
+    Both runs pass the **same declared clock** (their own fresh stub), so the measured runtime/cost
+    block is identical too — the run shape reads it the same number of times.
     """
-    spec, spec_path = frozen_short_span
+    spec, spec_path = frozen_short_span_with_room
     site = _site(tmp_path, tag="site-workers")
     records: dict[str, dict[str, Any]] = {}
     executions: dict[str, Any] = {}
@@ -306,6 +319,7 @@ def test_serial_and_parallel_runs_agree_across_rounds(
             campaign_id="P2-TEST-ROUNDS-WORKERS",
             campaign_rounds=3,
             workers=workers,
+            clock=stub_clock(),
         )
         records[label] = dict(result.outcome.record)
         executions[label] = result.outcome.execution
@@ -320,6 +334,24 @@ def test_serial_and_parallel_runs_agree_across_rounds(
     assert records["serial"]["workers"] != records["pool"]["workers"]
     left = {key: value for key, value in records["serial"].items() if key != "workers"}
     right = {key: value for key, value in records["pool"].items() if key != "workers"}
+    # the runtime/cost actuals carry the same workers sub-block (they read it from the run's own
+    # object), so the two documents differ exactly in the two blocks that must report how each run
+    # actually ran — and nowhere else
+    runtime_serial = dict(left.pop("runtime_cost"))
+    runtime_pool = dict(right.pop("runtime_cost"))
+    without_workers = ["workers"]
+    assert {key: value for key, value in runtime_serial.items() if key not in without_workers} == {
+        key: value for key, value in runtime_pool.items() if key not in without_workers
+    }, "the measured runtime/cost block agrees field for field"
+    assert runtime_serial["workers"] == records["serial"]["workers"]
+    assert runtime_pool["workers"] == records["pool"]["workers"]
+    # the per-round intervals are differences of the declared clock's **readings** (§16.4): with
+    # the stub's one-second reads they are all positive, and the campaign's elapsed seconds is their
+    # sum plus exactly one read (the pre-loop one, before the first round's proposer call)
+    intervals = [Decimal(value) for value in runtime_serial["per_round_seconds"]]
+    assert len(intervals) == 3, "one interval per round that ran"
+    assert all(value > 0 for value in intervals), "an interval is never negative"
+    assert sum(intervals) + 1 == Decimal(str(runtime_serial["campaign_seconds"]))
     assert left == right
     assert left["rounds"]["count"] == 3
 
@@ -331,16 +363,30 @@ def test_the_default_rounds_is_one_and_the_record_is_the_certified_one(
 
     §14's scope guarantee and the entry's contract: the caller declares the campaign's shape, so a
     fixture-scale campaign that declares nothing runs the certified one-round path — the same record
-    the pre-loop entry wrote, and the same call count one round always cost.
+    the pre-loop entry wrote, and the same call count one round always cost. The two runs pass the
+    same declared clock, which is what makes their records comparable byte for byte now that the
+    runtime/cost actuals are measured (§16.4: same inputs, same bytes — the clock is an input).
     """
     spec, spec_path = frozen_short_span
     assert signature(run_p2_campaign).parameters["campaign_rounds"].default == 1
     assert DEFAULT_ROUNDS == 1
     assert build_parser().parse_args([]).rounds == DEFAULT_ROUNDS
+    from time import monotonic
+
+    assert signature(run_p2_campaign).parameters["clock"].default is monotonic, (
+        "the declared clock defaults to the real one (a declared input, not a hidden global)"
+    )
     site = _site(tmp_path, tag="site-default")
-    default = _run(site, spec, spec_path, campaign_id="P2-TEST-DEFAULT")
+    default = _run(site, spec, spec_path, campaign_id="P2-TEST-DEFAULT", clock=stub_clock())
     digest = default.record_sha256
-    explicit = _run(site, spec, spec_path, campaign_id="P2-TEST-DEFAULT", campaign_rounds=1)
+    explicit = _run(
+        site,
+        spec,
+        spec_path,
+        campaign_id="P2-TEST-DEFAULT",
+        campaign_rounds=1,
+        clock=stub_clock(),
+    )
     assert "rounds" not in default.outcome.record
     assert "rounds" not in explicit.outcome.record
     assert digest is not None
@@ -356,9 +402,10 @@ def test_the_cli_rounds_flag_reaches_the_entry(
     The dry run is the fixture-scale smoke of the very path the real campaign takes, so it is where
     the flag is exercised end to end: with ``--rounds 3`` the output names the three rounds that ran
     and the rule that stopped the campaign; with the default it says the record is the certified
-    one-round record instead of printing an empty block.
+    one-round record instead of printing an empty block. The spec it reads declares a ceiling that
+    can pay for three rounds (§16.1: the ceiling is a spec value, and it is hard).
     """
-    _spec, spec_path = frozen_short_span
+    _spec, spec_path = short_span_spec(tmp_path, max_hypotheses=60)
     argv = [
         "--mode",
         "dry-run",
@@ -393,3 +440,130 @@ def test_the_cli_rounds_flag_reaches_the_entry(
     assert "CAMPAIGN_ROUNDS_INVALID" in capsys.readouterr().err
     assert NO_PROGRESS_ROUNDS_K == 2, "the ratified default is stated once, in rounds.py"
     assert ROUNDS_EXHAUSTED == "requested_rounds_completed"
+
+
+# ------------------------------------------------------- the declared hypothesis ceiling (§16.1)
+def test_a_rounds_one_campaign_never_exceeds_the_declared_ceiling(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """§16.1's ruling at the entry, on the certified ``rounds=1`` shape: 6 admitted, 6 refused.
+
+    The scripted proposer's draw is twelve proposals per round; the spec under test declares
+    ``search.hypotheses_max = 6``. The round therefore admits the **first six** in the model's
+    declared order and refuses the tail: the six refused ones are never reviewed, never evaluated
+    and never authorized, the record publishes both numbers with their exact reconciliation
+    (``drawn = 6 admitted + 6 refused``), and the campaign's exits classify the refused tail once.
+    A ``rounds=1`` campaign carries no ``rounds`` block (the certified record's own discipline), so
+    the budget block and the exits are the whole record of the ceiling here.
+    """
+    spec, spec_path = short_span_spec(tmp_path, max_hypotheses=6)
+    result = _run(
+        _site(tmp_path, tag="site-ceiling-one"), spec, spec_path, campaign_id="P2-TEST-CEIL-1"
+    )
+    record = result.outcome.record
+    budget = record["budget"]
+    assert "rounds" not in record, "a one-round campaign's record is the certified one"
+    assert budget["hypothesis_proposals_max"] == 6
+    assert budget["hypothesis_proposals_drawn"] == FIXTURE_PROPOSALS == 12
+    assert budget["hypothesis_proposals_admitted"] == 6
+    assert budget["hypothesis_proposals_refused_by_ceiling"] == 6
+    assert (
+        budget["hypothesis_proposals_admitted"] + budget["hypothesis_proposals_refused_by_ceiling"]
+        == budget["hypothesis_proposals_drawn"]
+    ), "the ruling's exact reconciliation"
+    assert budget["hypothesis_proposals"] <= 6, "the pipeline's own count can never exceed it"
+    exits = record["pipeline_exits"]
+    assert exits["hypothesis_ceiling_refused:hypothesis_ceiling_reached"] == 6
+    assert sum(exits.values()) == FIXTURE_PROPOSALS, (
+        "every drawn proposal is classified exactly once: the admitted ones by the pipeline, the "
+        "refused ones by the ceiling"
+    )
+    # the refused tail was never reviewed: the critic's evidence covers the admitted six only
+    assert record["critic"]["reviewed"] == 6
+    assert result.outcome.execution.counts.proposals == 6
+
+
+def test_a_multi_round_campaign_stops_when_its_ceiling_is_full(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """§16.1: the pre-round guard reads the **admitted** totals, so the ceiling is never exceeded.
+
+    Three declared rounds of twelve proposals against a ceiling of 20: round 1 admits 12, round 2
+    admits the remaining 8 and refuses 4, and the campaign is then full — so the guard refuses a
+    third round (``fixed_budget_reached``) rather than making a proposer call whose admission
+    capacity is spent. The per-round rows carry the ruling's numbers and their reconciliation.
+    """
+    spec, spec_path = short_span_spec(tmp_path, max_hypotheses=20)
+    result = _run(
+        _site(tmp_path, tag="site-ceiling-many"),
+        spec,
+        spec_path,
+        campaign_id="P2-TEST-CEIL-3",
+        campaign_rounds=3,
+    )
+    record = result.outcome.record
+    block = record["rounds"]
+    assert block["count"] == 2, "the third round is not authorized: the campaign is full"
+    assert block["stop_reason"] == FIXED_BUDGET_REACHED
+    rows = block["per_round"]
+    assert [row["drawn"] for row in rows] == [12, 12]
+    assert [row["admitted"] for row in rows] == [12, 8]
+    assert [row["refused_by_ceiling"] for row in rows] == [0, 4]
+    assert [row["proposed"] for row in rows] == [row["drawn"] for row in rows]
+    for row in rows:
+        assert row["drawn"] == row["admitted"] + row["refused_by_ceiling"]
+    assert (block["drawn"], block["admitted"], block["refused_by_ceiling"]) == (24, 20, 4)
+    assert rows[1]["rejected_per_check"] == {
+        "already_represented": 8,
+        "hypothesis_ceiling_reached": 4,
+    }, (
+        "the round's refusals by code: the critic refused all eight admitted proposals (this "
+        "fixture scale has no live family left), and the ceiling refused the four it never admitted"
+    )
+    assert rows[1]["reviewed"] == 8 == rows[1]["admitted"], "the critic reviews the admitted set"
+    assert rows[1]["refused"] == 8 == rows[1]["refused_by_ceiling"] + 4, (
+        "the two counts are different things: the critic's refusals are within the admitted set"
+    )
+    budget = record["budget"]
+    assert budget["hypothesis_proposals_admitted"] == budget["hypothesis_proposals_max"] == 20
+    assert budget["hypothesis_proposals_refused_by_ceiling"] == 4
+    assert record["pipeline_exits"]["hypothesis_ceiling_refused:hypothesis_ceiling_reached"] == 4
+    # the ceiling was reached by admission, not by evaluation: this fixture campaign evaluates 9
+    assert budget["unique_evaluations_used"] < budget["unique_evaluations_max"]
+    assert budget["scheduler_ceiling_respected"] is True
+
+
+def test_the_evaluation_ceiling_is_the_budget_authoritys_own(tmp_path: Path) -> None:
+    """§16.1: the 1,000-evaluation ceiling is **not** duplicated here — the authority is hard.
+
+    The declared hypothesis ceiling is a driver rule (it admits and refuses proposals); the
+    evaluation ceiling is the budget authority's reservation rule ([G p.28]: "The scheduler refuses
+    further evaluations when the budget is exhausted"), and this package adds no second check for
+    it. The evidence is the authority itself: with a ceiling of two distinct specifications the
+    third authorization refuses with ``BUDGET_CEILING_REACHED``, a duplicate is free, and C1's
+    ledger over a real registry reports the spec's own ceiling.
+    """
+    from aiquant.campaigns.budget import InMemoryBudget, RegistryBudget
+    from aiquant.campaigns.errors import CampaignError, CampaignRefusal
+    from aiquant.registry.trials import record_campaign
+    from aiquant.search.spec import load_search_spec
+
+    memory = InMemoryBudget(ceiling=2)
+    memory.authorize("sha256:" + "a" * 64, code_commit=CODE_COMMIT)
+    memory.authorize("sha256:" + "a" * 64, code_commit=CODE_COMMIT)  # a duplicate is free
+    memory.authorize("sha256:" + "b" * 64, code_commit=CODE_COMMIT)
+    with pytest.raises(CampaignError) as refusal:
+        memory.authorize("sha256:" + "c" * 64, code_commit=CODE_COMMIT)
+    assert refusal.value.code is CampaignRefusal.BUDGET_CEILING_REACHED
+    assert "above the ceiling 2" in str(refusal.value)
+
+    _spec, spec_path = short_span_spec(tmp_path, max_hypotheses=20)
+    registry = Registry(tmp_path / "budget.sqlite")
+    try:
+        record_campaign(registry, campaign_id="P2-TEST-BUDGET", code_commit=CODE_COMMIT)
+        ledger = RegistryBudget.open(registry, "P2-TEST-BUDGET", load_search_spec(spec_path))
+        assert ledger.ceiling == 1000, "the ceiling is the spec's own value, never an argument"
+        ledger.authorize("sha256:" + "a" * 64, code_commit=CODE_COMMIT)
+        assert ledger.authorized == 1
+    finally:
+        registry.close()

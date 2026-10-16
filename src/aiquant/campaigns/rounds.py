@@ -44,6 +44,7 @@ if TYPE_CHECKING:  # the round carries the runner's own review type: no import c
 
 __all__ = [
     "FIXED_BUDGET_REACHED",
+    "HYPOTHESIS_CEILING_REACHED",
     "MULTI_ROUND_PRIMARY_NOTE",
     "NO_PROGRESS_ROUNDS_K",
     "NO_PROGRESS_TWO_EMPTY_ROUNDS",
@@ -51,10 +52,13 @@ __all__ = [
     "STOPPED_FAMILY_ALL_VARIANTS_FAILED",
     "STOP_REASONS",
     "CampaignRound",
+    "HypothesisAccounting",
+    "admit_to_the_ceiling",
     "budget_reached",
     "campaign_critic_block",
     "campaign_execution",
     "campaign_totals",
+    "hypothesis_accounting",
     "round_numbering",
     "stop_after",
     "stopped_families",
@@ -63,6 +67,13 @@ __all__ = [
 #: The loop ran the caller's declared round count without another rule firing (the ``rounds=1``
 #: default's own reason: the campaign was asked for one round and proposed one round).
 ROUNDS_EXHAUSTED: Final = "requested_rounds_completed"
+
+#: The refusal code of a proposal the declared hypothesis ceiling refused (§16.1): the model drew
+#: it, the campaign admitted only the first ``remaining`` of the round's declared order, and this
+#: one was refused **before the critic**, never evaluated, never authorized. It is recorded in the
+#: round's ``rejected_per_check`` and (through ``CampaignExecution.ceiling_refused``) in the
+#: campaign's exits under the stage ``hypothesis_ceiling_refused``.
+HYPOTHESIS_CEILING_REACHED: Final = "hypothesis_ceiling_reached"
 
 #: The campaign has already reached a declared ceiling and no further round is authorized ([G p.28]
 #: "Stop the campaign at its fixed budget"; the ceilings are ``search.hypotheses_max`` and
@@ -116,6 +127,12 @@ class CampaignRound:
     over the campaign), ``entering`` is what the critic accepted and the family stop did not refuse
     — exactly the proposals the frozen pipeline saw — and ``stopped_families`` counts the accepted
     proposals the driver refused because their family was stopped (§3.2 of the design).
+
+    ``refused_by_ceiling`` is the tail of a draw the **declared hypothesis ceiling** refused
+    (§16.1): the proposals beyond the round's remaining room, in declared order, which never reached
+    the critic, the pipeline or the budget. ``admitted`` is the complement — what the round's
+    offer contributed to the campaign's declared hypothesis count — so
+    ``len(proposed) == admitted + len(refused_by_ceiling)`` always holds.
     """
 
     index: int
@@ -124,23 +141,45 @@ class CampaignRound:
     critic: CriticReview | None
     stopped_families: int
     execution: CampaignExecution
+    refused_by_ceiling: tuple[Proposal, ...] = ()
 
     @property
     def empty(self) -> bool:
         """Whether zero accepted-and-evaluable proposals entered the pipeline this round."""
         return not self.entering
 
+    @property
+    def drawn(self) -> int:
+        """The draw the round's proposer call returned (the reconciliation's left side)."""
+        return len(self.proposed)
+
+    @property
+    def admitted(self) -> int:
+        """The proposals the declared hypothesis ceiling admitted (the campaign's own count)."""
+        return len(self.proposed) - len(self.refused_by_ceiling)
+
     def to_mapping(self) -> dict[str, object]:
         """The round's own evidence (§14's ``per_round`` row: the round's counts, named once)."""
         counts = self.execution.counts
         review = self.critic
+        refused_per_check = {} if review is None else dict(review.refused_per_check())
+        if self.refused_by_ceiling:
+            # the round's refusals by code, one map: the critic's own checks and the ceiling's
+            # refusal (§16.1). A round that refused nothing by ceiling adds no key, so the code's
+            # presence IS the evidence (the count is ``refused_by_ceiling`` beside it).
+            refused_per_check[HYPOTHESIS_CEILING_REACHED] = len(self.refused_by_ceiling)
         return {
             "index": self.index,
             "proposed": len(self.proposed),
+            "drawn": self.drawn,
+            "admitted": self.admitted,
+            "refused_by_ceiling": len(self.refused_by_ceiling),
             "reviewed": None if review is None else review.reviewed,
             "accepted": None if review is None else len(review.accepted),
             "refused": None if review is None else review.refused,
-            "rejected_per_check": None if review is None else review.refused_per_check(),
+            "rejected_per_check": (
+                None if review is None and not self.refused_by_ceiling else refused_per_check
+            ),
             "evaluated": counts.evaluations_completed,
             "failed": counts.evaluations_failed,
             "screened": (
@@ -152,6 +191,78 @@ class CampaignRound:
             "repeated_specifications": counts.duplicate_attempts,
             "stopped_families": self.stopped_families,
         }
+
+
+def admit_to_the_ceiling(
+    proposals: Sequence[Proposal], *, already_admitted: int, max_hypotheses: int
+) -> tuple[tuple[Proposal, ...], tuple[Proposal, ...]]:
+    """One round's draw under the declared hypothesis ceiling (§16.1; [G p.28]).
+
+    A campaign never exceeds ``search.hypotheses_max`` ("a hard total ceiling", [G p.28]): the
+    round **admits the first ``remaining`` proposals in the model's declared order** and refuses the
+    tail, which is then recorded (``refused_by_ceiling``, the ``hypothesis_ceiling_reached`` code in
+    the round's ``rejected_per_check`` and the campaign's exits) and never evaluated. The response
+    itself is still parsed in full — [G p.28]'s "refused, never truncated" is the parser's rule, and
+    the campaign's refusal is the driver's, typed and counted.
+
+    Args:
+        proposals: the round's draw, in the model's declared order (already re-identified over the
+            campaign, so a refused proposal still has the attempt id it was given).
+        already_admitted: the campaign's admitted proposals so far (the round's own admission is
+            added to this by the caller after the round).
+        max_hypotheses: the frozen ``search.hypotheses_max`` (a spec value, never a runtime
+            argument).
+
+    Returns:
+        ``(admitted, refused)`` in declared order, with ``len(admitted) + len(refused) ==
+        len(proposals)`` (the exact reconciliation the record publishes).
+    """
+    remaining = max(max_hypotheses - already_admitted, 0)
+    if len(proposals) <= remaining:
+        return (tuple(proposals), ())
+    return (tuple(proposals[:remaining]), tuple(proposals[remaining:]))
+
+
+@dataclass(frozen=True, slots=True)
+class HypothesisAccounting:
+    """The campaign's declared-hypothesis accounting over its rounds (§16.1, §16.3).
+
+    ``drawn`` is what the proposer calls returned, ``admitted`` what the declared ceiling let into
+    the campaign, ``refused_by_ceiling`` the complement — with ``drawn == admitted +
+    refused_by_ceiling`` exactly, and ``admitted <= max_hypotheses`` by construction.
+    """
+
+    drawn: int
+    admitted: int
+    refused_by_ceiling: int
+    max_hypotheses: int
+
+    @property
+    def reconciles(self) -> bool:
+        """Whether the counts add up exactly (a record whose counts did not would be a bug)."""
+        return self.drawn == self.admitted + self.refused_by_ceiling
+
+    def to_mapping(self) -> dict[str, int]:
+        """The accounting as the budget block's own keys."""
+        return {
+            "hypothesis_proposals_drawn": self.drawn,
+            "hypothesis_proposals_admitted": self.admitted,
+            "hypothesis_proposals_refused_by_ceiling": self.refused_by_ceiling,
+        }
+
+
+def hypothesis_accounting(
+    rounds: Sequence[CampaignRound], *, max_hypotheses: int
+) -> HypothesisAccounting:
+    """The campaign's hypothesis accounting, summed over the rounds it ran (§16.1)."""
+    drawn = sum(round_.drawn for round_ in rounds)
+    admitted = sum(round_.admitted for round_ in rounds)
+    return HypothesisAccounting(
+        drawn=drawn,
+        admitted=admitted,
+        refused_by_ceiling=drawn - admitted,
+        max_hypotheses=max_hypotheses,
+    )
 
 
 def round_numbering(
@@ -180,15 +291,16 @@ def budget_reached(
 ) -> bool:
     """Whether the campaign has already reached a declared ceiling ([G p.28, 35]).
 
-    Read from the campaign's **realized totals**: the proposals the pipeline saw (its own count) and
-    the distinct specifications whose evaluation ran (the rounds' reported evaluated hashes — the
-    same set the budget authority charges for, [G p.26]: a duplicate consumes no new unique
-    evaluation). Called before a round is authorized, never mid-round: the round's offer is the
-    model's own draw and is refused, never truncated ([G p.28]).
+    Read from the campaign's **realized totals**: the proposals the declared hypothesis ceiling
+    **admitted** (the ceiling's own unit, §16.1: a draw the ceiling truncated contributes only what
+    it admitted, and a refusal is never charged against the ceiling) and the distinct specifications
+    whose evaluation ran (the rounds' reported evaluated hashes — the same set the budget authority
+    charges for, [G p.26]: a duplicate consumes no new unique evaluation). Called before a round is
+    authorized: the driver never makes a proposer call whose admission capacity is already spent.
     """
-    proposals = sum(round_.execution.counts.proposals for round_ in rounds)
+    admitted = sum(round_.admitted for round_ in rounds)
     evaluations = len({digest for round_ in rounds for digest in round_.execution.evaluated_hashes})
-    return proposals >= max_hypotheses or evaluations >= unique_evaluations_max
+    return admitted >= max_hypotheses or evaluations >= unique_evaluations_max
 
 
 def _passed_the_screens(candidate: CandidateOutcome) -> bool:
@@ -268,6 +380,20 @@ def _nullable_sum(values: Sequence[int | None]) -> int | None:
     if not present:
         return None
     return sum(present)
+
+
+def _summed_seconds(rounds: Sequence[CampaignRound]) -> float | None:
+    """The rounds' measured evaluation seconds, or ``None`` when any round has no measurement.
+
+    A partial total is never published as a total (the role recordings' own rule): with the
+    evaluation timer declared every round reports one and the aggregate is their sum; without it
+    every round reports ``None`` and so does the campaign. A mixed sequence is not a total either —
+    the missing term is never a zero.
+    """
+    values = [round_.execution.evaluation_seconds for round_ in rounds]
+    if not values or any(value is None for value in values):
+        return None
+    return sum(value for value in values if value is not None)
 
 
 def campaign_totals(rounds: Sequence[CampaignRound]) -> StageCounts:
@@ -350,9 +476,11 @@ def campaign_execution(rounds: Sequence[CampaignRound], *, campaign_id: str) -> 
     The rounds' candidates, neighborhood trials, frozen candidates, frozen/held families and notes
     are concatenated **in round order** (so a one-round campaign's aggregate is that round's own
     object, field for field), the counts are :func:`campaign_totals`, the workers are the merge of
-    :func:`_campaign_workers`, and ``primary`` is the single round's report when there is exactly
-    one round — with several rounds it is ``None`` with :data:`MULTI_ROUND_PRIMARY_NOTE`, because
-    each round's own report belongs to that round's family.
+    :func:`_campaign_workers`, ``ceiling_refused`` is the rounds' refused-by-ceiling attempt ids in
+    round order (§16.1: the campaign's exits classify them), and ``primary`` is the single round's
+    report when there is exactly one round — with several rounds it is ``None`` with
+    :data:`MULTI_ROUND_PRIMARY_NOTE`, because each round's own report belongs to that round's
+    family.
     """
     notes = tuple(note for round_ in rounds for note in round_.execution.notes)
     if len(rounds) > 1:
@@ -383,6 +511,10 @@ def campaign_execution(rounds: Sequence[CampaignRound], *, campaign_id: str) -> 
         evaluated_hashes=tuple(
             digest for round_ in rounds for digest in round_.execution.evaluated_hashes
         ),
+        ceiling_refused=tuple(
+            proposal.attempt_id for round_ in rounds for proposal in round_.refused_by_ceiling
+        ),
+        evaluation_seconds=_summed_seconds(rounds),
     )
 
 

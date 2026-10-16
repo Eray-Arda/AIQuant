@@ -25,7 +25,7 @@ never touch a registry or a ledger.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any, Final, Protocol, TypeAlias
@@ -42,6 +42,7 @@ from aiquant.campaigns.screen import (
     feasibility_screen,
     neighborhood_screen,
     neighborhood_slots,
+    refused_neighborhood,
 )
 from aiquant.crypto.ledger.costs import CostModel
 from aiquant.holdout.seal import AccessContext
@@ -176,6 +177,11 @@ class CampaignRequest:
     #: evaluation, consumes no evaluation budget and is never walked. ``None`` is the certified
     #: path: every specification is evaluated as it always was.
     prior_evaluations: PriorEvaluations | None = None
+    #: The **declared clock** the evaluation timer reads (§16.4; [G p.32] "Measure evaluation
+    #: seconds"): each batch of walks is timed in the parent, so a forked worker never touches a
+    #: clock and the walk's own determinism is untouched. ``None`` (the certified paths) measures
+    #: nothing: the campaign's ``evaluation_seconds`` is then ``None``, never a zero.
+    timer: Callable[[], float] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,6 +290,15 @@ class CampaignExecution:
     #: specification in two rounds (the budget authority charges the duplicate nothing, and PD36's
     #: registry comparison counts distinct hashes too).
     evaluated_hashes: tuple[str, ...] = field(default_factory=tuple)
+    #: The attempt ids of the proposals the **declared hypothesis ceiling** refused before the
+    #: pipeline (§16.1; [G p.28]'s hard total ceiling): the round's own refusal, recorded here so
+    #: the campaign's exits (``phase1.campaign.pipeline_exits``) classify it exactly once. Empty on
+    #: every certified path (a draw below the ceiling refuses nothing).
+    ceiling_refused: tuple[str, ...] = field(default_factory=tuple)
+    #: The measured wall seconds the evaluation batches took, or ``None`` when no timer was
+    #: declared (§16.4; [G p.32] "Measure evaluation seconds"): read in the parent around each
+    #: batch, so the value is a measurement and the workers stay pure.
+    evaluation_seconds: float | None = None
 
     @property
     def unique_evaluations_used(self) -> int:
@@ -341,6 +356,36 @@ def _declaration_conflict(
         "part of the specification ([G p.26, p.27]) and a candidate is never evaluated under "
         "another declaration's value"
     )
+
+
+def _reuse_conflict(
+    ledger: _Ledger, declared: Sequence[tuple[str, Fraction]], digest: str
+) -> str | None:
+    """Whether the recorded walk of ``digest`` may be reused under ``declared`` — every reuse site.
+
+    The one gate every reuse passes through: the candidate's direct path, the candidate's deferred
+    path and the PD52 neighborhood slot path (§16.2). It refuses in **two** cases, both visibly:
+
+    * the walk ran under a **different** declared table (:func:`_declaration_conflict`'s reading);
+    * the walk's declared table was **not recorded** at all, so the reuse cannot be proved to be the
+      requester's own. Every walked digest registers its declaration (``_Ledger.declarations``:
+      proposal walks in the 1x stage, slot walks as they run), so this case is unreachable in the
+      current flow — it is refused rather than raised so a gap in the ledger can never become a
+      crash or a silently served value (§16.2).
+
+    Args:
+        ledger: the campaign's running ledger (its ``declarations`` map is the record of truth).
+        declared: the requester's own declared parameter table (declared order, exact rationals).
+        digest: the canonical hash whose recorded walk would be reused.
+    """
+    evaluated = ledger.declarations.get(digest)
+    if evaluated is None:
+        return (
+            f"the specification's canonical text ({digest}) was already walked but the walk's "
+            "declared parameter table was not recorded, so the reuse cannot be proved to be this "
+            "requester's own; it is refused rather than guessed (specs/p2_design.md section 16.2)"
+        )
+    return _declaration_conflict(declared, evaluated)
 
 
 def _refused_redeclaration(proposal: Proposal, digest: str, detail: str) -> CandidateOutcome:
@@ -542,7 +587,7 @@ def _evaluate_batch(
     *,
     cost_model: Any,
     workers: int,
-) -> tuple[tuple[EvaluationOutcome | _FailedEvaluation, ...], int, str | None]:
+) -> tuple[tuple[EvaluationOutcome | _FailedEvaluation, ...], int, str | None, float | None]:
     """Run one batch of evaluations in declared order: the serial reference, or the fork pool.
 
     The parent performs every ledger write (authorize before the batch, screen and record after it)
@@ -552,9 +597,11 @@ def _evaluate_batch(
     built **once per campaign** in the parent, never per candidate.
 
     Returns:
-        ``(results, workers_used, reason)`` — the results in declared order, the **actual** worker
-        count, and the reason the serial path was kept (``None`` when the pool ran), so a campaign
-        never reports a parallelism it did not use.
+        ``(results, workers_used, reason, seconds)`` — the results in declared order, the **actual**
+        worker count, the reason the serial path was kept (``None`` when the pool ran), and the
+        batch's measured wall seconds (``None`` when the request declares no timer: missing is never
+        a zero, §16.4), so a campaign never reports a parallelism it did not use and never a
+        runtime it did not measure.
     """
     global _WORKER_EVALUATION, _WORKER_COST_MODEL  # noqa: PLW0603 - the fork inherits them
     cap = worker_cap(workers)
@@ -567,28 +614,29 @@ def _evaluate_batch(
     else:
         reason = None
     if reason is not None:
-        return (
-            tuple(
-                _evaluate_one(
-                    request,
-                    program,
-                    multiplier=multiplier,
-                    cost_model=cost_model,
-                    declared_parameters=declared,
-                )
-                for program, multiplier, declared in items
-            ),
-            1,
-            reason,
+        started = None if request.timer is None else request.timer()
+        results = tuple(
+            _evaluate_one(
+                request,
+                program,
+                multiplier=multiplier,
+                cost_model=cost_model,
+                declared_parameters=declared,
+            )
+            for program, multiplier, declared in items
         )
+        seconds = None if started is None or request.timer is None else request.timer() - started
+        return (results, 1, reason, seconds)
     _WORKER_EVALUATION = request
     _WORKER_COST_MODEL = cost_model
+    started = None if request.timer is None else request.timer()
     try:
         run = map_declared(_evaluation_worker, tuple(items), workers=cap)
     finally:
         _WORKER_EVALUATION = None
         _WORKER_COST_MODEL = None
-    return (tuple(run.results), run.workers, None)
+    seconds = None if started is None or request.timer is None else request.timer() - started
+    return (tuple(run.results), run.workers, None, seconds)
 
 
 def _merge_workers(
@@ -678,6 +726,9 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
     history = _history_days(request.world, request.decision_days)
     workers_used = 1
     workers_reason: str | None = "worker_cap_is_one"
+    # the evaluation timer's own accumulator (§16.4): ``None`` while no timer is declared, so a
+    # campaign without one reports no measurement rather than a measured zero
+    evaluation_seconds: float | None = None if request.timer is None else 0.0
 
     # ---- the 1x stage ------------------------------------------------------------------------
     # The parent decides and **authorizes** in declared order (compile, dedup, the C6-R10 field
@@ -716,7 +767,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             ledger.programs[digest] = program
             ledger.proposals[digest] = proposal
             if digest in ledger.evaluated:
-                conflict = _declaration_conflict(declaration, ledger.declarations[digest])
+                conflict = _reuse_conflict(ledger, declaration, digest)
                 if conflict is not None:
                     # a repeated specification that was denied the reuse: it is the dedup stage's
                     # own kind of attempt (no walk, no distinct specification — the stage counts,
@@ -811,7 +862,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             _authorize(budget, digest, request)
             queued.add(digest)
             batch.append((index, proposal, program, digest))
-        results, batch_workers, batch_reason = _evaluate_batch(
+        results, batch_workers, batch_reason, batch_seconds = _evaluate_batch(
             request,
             tuple(
                 (program, 1, proposal.variant.declared_parameters)
@@ -820,6 +871,8 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             cost_model=cost_model,
             workers=request.workers,
         )
+        if batch_seconds is not None and evaluation_seconds is not None:
+            evaluation_seconds += batch_seconds
         workers_used, workers_reason = _merge_workers(
             workers_used, workers_reason, batch_workers, batch_reason
         )
@@ -874,9 +927,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             if reused_outcome is None:
                 next_round.append((index, proposal))
                 continue
-            conflict = _declaration_conflict(
-                proposal.variant.declared_parameters, ledger.declarations[digest]
-            )
+            conflict = _reuse_conflict(ledger, proposal.variant.declared_parameters, digest)
             if conflict is not None:
                 # the batch twin of the reuse gate above: this repeat is not the evaluated
                 # specification's own walk either, so it is refused rather than handed its result
@@ -917,7 +968,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             continue
         cost_batch.append((index, 2))
         cost_batch.append((index, 3))
-    cost_results, batch_workers, batch_reason = _evaluate_batch(
+    cost_results, batch_workers, batch_reason, batch_seconds = _evaluate_batch(
         request,
         tuple(
             _walk(ledger, _candidate_hash(outcomes[index]), multiplier)
@@ -926,6 +977,8 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         cost_model=cost_model,
         workers=request.workers,
     )
+    if batch_seconds is not None and evaluation_seconds is not None:
+        evaluation_seconds += batch_seconds
     workers_used, workers_reason = _merge_workers(
         workers_used, workers_reason, batch_workers, batch_reason
     )
@@ -1035,10 +1088,23 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         means: dict[str, Fraction] = {
             candidate_digest: ledger.evaluated[candidate_digest].summary.daily_mean
         }
-        # the slots: prepared and authorized in declared order, then one batch (the parent's own
-        # ledger and trial receipts stay ordered; the walks are what the pool takes)
+        # the owner's own declared table: the table this slot's walk would run under (``_walk``), so
+        # it is the table the reuse gate compares against a colliding walk's own (§16.2)
+        owner_declaration = ledger.declarations.get(candidate_digest)
+        if owner_declaration is None:  # pragma: no cover - a survivor's own walk registers one
+            raise CampaignError(
+                f"the surviving candidate {candidate_digest} carries no recorded declared "
+                "parameter table, so its neighborhood's slots cannot be proved to be its own "
+                "(specs/p2_design.md section 16.2)",
+                CampaignRefusal.CANDIDATE_NOT_COMPILED,
+            )
+        # the slots: **first** compiled and passed through the reuse gate (pure: no authorization,
+        # no walk), then authorized and walked in declared order. The two passes are the §16.2 rule:
+        # a refused study must leave no budget reservation behind, so nothing is authorized until
+        # every slot's identity is settled.
         slot_batch: list[tuple[int, str, str, CompiledProgram]] = []
         slot_queued: set[str] = set()
+        slot_conflict: str | None = None
         for slot_index, slot in enumerate(slot_sources):
             try:
                 slot_program = compile_source(slot, limits=request.limits)
@@ -1047,36 +1113,61 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
                 continue
             slot_digest = slot_program.canonical_hash
             hashed.append(slot_digest)
+            if slot_conflict is not None:
+                # the study is already refused: keep compiling (pure) so the refusal's outcome
+                # reports **every** declared slot, and settle no further identity and authorize
+                # nothing
+                continue
             if slot_digest in means or slot_digest in slot_queued:
                 continue
             if slot_digest in ledger.evaluated:
-                # A slot whose canonical text was already walked reuses that walk's mean — the
-                # **unguarded** twin of the candidate reuse gate (``_declaration_conflict``). The
-                # slot's own declared table is its owner's (PD52's parameter step is a declared
-                # source comment today), so a slot can collide with a walk that ran under another
-                # declaration; whether the *slot* should instead be its own walk is part of the
-                # escalated identity question (``specs/c6_design.md`` C6-R17) and is not decided by
-                # inventing a third refusal here.
+                # A slot whose canonical text was already walked reuses that walk's mean **only**
+                # under the slot's own declared table (its owner's): a walk that ran under another
+                # declaration is not this slot's own evaluation, and the reuse gate refuses it
+                # (§16.2, the D155 §(2) commission — the twin of the candidate gate). The wider
+                # question (whether the *slot* should instead be its own walk, i.e. that the
+                # identity should carry the declared table) stays the escalated C6-R17 question.
+                slot_conflict = _reuse_conflict(ledger, owner_declaration, slot_digest)
+                if slot_conflict is not None:
+                    continue
                 means[slot_digest] = ledger.evaluated[slot_digest].summary.daily_mean
                 continue
-            if neighborhood_evaluations + len(slot_batch) >= request.neighborhood_max_evaluations:
-                raise CampaignError(
-                    f"the neighborhood exceeds PD52's {request.neighborhood_max_evaluations} "
-                    "evaluations per campaign",
-                    CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
-                )
-            _authorize(budget, slot_digest, request)
             slot_queued.add(slot_digest)
             slot_batch.append((slot_index, slot, slot_digest, slot_program))
-        slot_results, batch_workers, batch_reason = _evaluate_batch(
+        if slot_conflict is not None:
+            # the study is refused before anything is authorized or walked: the candidate carries a
+            # refused neighborhood (no median — missing is never zero), counted as a
+            # neighborhood rejection and classified in the exits under the declaration code
+            ledger.neighborhood_rejected += 1
+            updated[survivor.attempt_id] = survivor.with_values(
+                neighborhood=refused_neighborhood(
+                    candidate=candidate_digest,
+                    slots=slot_sources,
+                    canonical_hashes=hashed,
+                    selected_net_mean=means[candidate_digest],
+                    code=DECLARATION_CONFLICT,
+                )
+            )
+            continue
+        if neighborhood_evaluations + len(slot_batch) >= request.neighborhood_max_evaluations:
+            raise CampaignError(
+                f"the neighborhood exceeds PD52's {request.neighborhood_max_evaluations} "
+                "evaluations per campaign",
+                CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+            )
+        for _slot_index, _slot, slot_digest, _slot_program in slot_batch:
+            _authorize(budget, slot_digest, request)
+        slot_results, batch_workers, batch_reason, _batch_seconds = _evaluate_batch(
             request,
             tuple(
-                (slot_program, 1, ledger.declarations[candidate_digest])
+                (slot_program, 1, owner_declaration)
                 for _index, _slot, _digest, slot_program in slot_batch
             ),
             cost_model=cost_model,
             workers=request.workers,
         )
+        if _batch_seconds is not None and evaluation_seconds is not None:
+            evaluation_seconds += _batch_seconds
         workers_used, workers_reason = _merge_workers(
             workers_used, workers_reason, batch_workers, batch_reason
         )
@@ -1109,6 +1200,9 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
                 neighborhood_trials.append(run_report)
                 continue
             ledger.evaluated[slot_digest] = result
+            # the walk's own declaration is registered like a proposal's (§16.2): the reuse gate
+            # reads it, and a later collision is compared against the table this walk ran under
+            ledger.declarations[slot_digest] = owner_declaration
             ledger.unique_hashes.append(slot_digest)
             means[slot_digest] = result.summary.daily_mean
             neighborhood_evaluations += 1
@@ -1236,6 +1330,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         workers_reason=workers_reason,
         neighborhood_trials=tuple(neighborhood_trials),
         evaluated_hashes=tuple(ledger.unique_hashes),
+        evaluation_seconds=evaluation_seconds,
     )
 
 
