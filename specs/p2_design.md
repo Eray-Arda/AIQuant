@@ -417,6 +417,7 @@ dropped ledger rows by primary reason, and the settlement holes (the class-13 de
 | a failed evaluation's attempt records its run, and the registry's count is the runner's (§13.13) | `test_p2_real_data_edges.py::test_a_failed_evaluation_publishes_the_missing_instrument_and_day`, `::test_a_crash_inside_an_evaluation_is_a_recorded_exit_not_a_death` (both with a registry, on the campaign path), `test_p2_campaign.py::test_the_registry_records_the_neighborhoods_own_evaluations` |
 | an order with no fill bar is unfilled (`no_trade`), never a refusal (§13.13) | `test_p2_real_data_edges.py::test_an_order_without_a_fill_bar_is_unfilled_and_the_record_says_so`, `::test_an_unfillable_entry_never_invents_a_position` |
 | a held position marks on an incomplete day, a row-less covered day and never across a hole (§13.13) | `test_p2_real_data_edges.py::test_a_held_position_on_an_incomplete_day_marks_at_that_days_own_close`, `::test_a_row_less_day_inside_a_covered_month_is_a_venue_no_trade_day`, `tests/unit/search/test_c3_eval_units.py::test_the_held_mark_reads_the_books_own_three_cases` |
+| a terminal closes at the tape's last real observation, class 8 included (§13.14) | `test_p2_real_data_edges.py::test_a_terminal_whose_tape_ends_on_an_incomplete_day_closes_at_that_close`, `::test_a_terminal_whose_last_row_has_no_traded_close_refuses`, `tests/unit/search/test_c3_eval_units.py::test_the_terminal_read_takes_the_tape_s_last_real_observation` |
 | the exit evidence names the missing instrument and day (§13.13) | `test_p2_real_data_edges.py::test_a_failed_evaluation_publishes_the_missing_instrument_and_day` |
 | the D148 block is printed before any data read | `test_p2_cli.py::test_the_plan_prints_the_d148_benchmark_block` |
 | the [G p.26] attempt mapping is the registry's own (`attempts`, `unique_evaluated_specifications`, the arrays) | `test_p2_campaign.py::test_the_registry_counts_equal_the_runner_counts` |
@@ -920,3 +921,46 @@ snapshots are short of their own month's end** (52 of them in 2022-02 alone), wh
 both the missing fill bars and the row-less tails of those months. The walk's new readings make the
 campaign runnable through them and record exactly what happened; a refreshed/backfilled PB1
 manifest (the D135 class-13 "backfill FIRST" precedent) would remove the cells themselves.
+
+### 13.14 P1-REAL-0004: the terminal close reads the class-8 observation
+
+The fourth real campaign (RC=0, registry reconciled 2 == 2, the receipt and the record persisted)
+still carried one recorded evaluation failure, and it is the same family: both candidates held
+`binance_usdm:YFIIUSDT` when its tape ended and the walk refused with *"held on 2022-04-13 and the
+venue's tape carries no observation at all … the terminal position has no last close to be realized
+at"*. Read-only measurement of the campaign's own panel and the same code path:
+
+* YFIIUSDT's last daily row is **2022-04-12 with 10 of 24 hours and a published non-zero close**
+  (the panel carries no row after it, no hourly bar after 2022-04-12T01:00, and the membership
+  ledger's last row is the 2022-04-01 decision);
+* so `tape_has_ended` was true (class 10) and the terminal read was
+  `newest_bar_before` — the **strict, signal-grade** read, which refuses an unusable bar. That is
+  the defect: the class-10 close must go through the books' own reader for the last observation,
+  `crypto/baselines/trend.py::_prior_mark`, which accepts any row with a positive close and at
+  least one traded hour — **class 8's fresh, real observation** — and refuses only when there is no
+  traded close at all (`pb5_design.md` §12/§14: closed at its last observed close, provenance
+  `terminated(<last usable day>)`). `WorldTables.last_observation` now implements exactly that, and
+  `_carry_marks`'s class-10 branch reads it.
+
+The shape is not exotic: any candidate holding an instrument whose archive ends mid-month ends on
+such a row, and a refusal there strands the candidate rather than closing it.
+
+**The precedent, from the books' own record.** The PB5 `trend` book's `missing_data_decisions`
+carries YFIIUSDT **598 times** — all `no_trade` (494) or `min_notional_after_rounding` (104), from
+2020-12-03 to 2022-05-01, including **every day from 2022-04-13** (the day this walk refused on)
+**through 2022-04-30 and the 2022-05-01 period boundary**. On this same tape the books therefore
+recorded the gap as a run of no-trade days and closed the position at the **same last observed
+close** (the incomplete 2022-04-12 row, read through `_prior_mark`), dating the class-10 closure at
+the first day of the month after the last archived period. This walk's closure fires one day after
+the tape's last row (2022-04-13): the M2 tables carry no archive-period cell, so "the venue's rows
+stop" is the computable form of the same fact. Both readings mark and realize at the identical
+close and charge nothing, so the equity path is the same and only the receipt dates differ.
+
+**The YFIIUSDT tape end is the same stale-manifest artifact, one step worse.** The manifest's
+`um_klines` coverage for YFIIUSDT stops at a **short 2022-04 snapshot** (226 rows,
+`2022-04-03` … `2022-04-12T09:59:59.999Z`) and has **no entries at all** for 2022-05 or later,
+while `data/raw/binance/` carries a complete `2022-04` (721 rows, the whole month) plus `2022-05`
+(744), `2022-06` (721) and `2022-07` (272 rows: the venue's YFIIUSDT tape really ends
+2022-07-12T06:00) under snapshot ids the manifest never names. So the panel's tape ends three
+months early, on an incomplete day. The code now handles that shape by the declared rule; the
+months themselves are the data channel's (the D135 class-13 refresh).

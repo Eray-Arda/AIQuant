@@ -301,7 +301,6 @@ def _walk(
             world,
             index=index,
             day_iso=day_iso,
-            decision_iso=decision_iso,
             holds=holds,
             fill_prices=fill_prices,
             marks=marks,
@@ -476,7 +475,6 @@ def _carry_marks(
     *,
     index: int,
     day_iso: str,
-    decision_iso: str,
     holds: Mapping[str, Fraction],
     fill_prices: Mapping[str, Fraction],
     marks: dict[str, str],
@@ -529,19 +527,20 @@ def _carry_marks(
         if name in fill_prices:
             continue
         if world.tape_has_ended(name, day_iso):
-            bar = world.newest_bar_before(name, decision_iso)
-            if isinstance(bar, Missing):
+            last = world.last_observation(name)
+            if isinstance(last, Missing):
                 raise MissingObservationError(
-                    f"{name}: held on {day_iso} and the venue's tape carries no observation at "
-                    f"all (reason {bar.reason.value}); the terminal position has no last close to "
-                    "be realized at (never an invented price)",
-                    reason=MissingReason(bar.reason.value),
+                    f"{name}: held on {day_iso} and the venue's tape ends with no real observation "
+                    f"(reason {last.reason.value}); the terminal position has no last close to be "
+                    "realized at (never an invented price)",
+                    reason=MissingReason(last.reason.value),
                 )
+            close, last_observed_day = last
             exit_ = TerminalExit(
                 instrument_id=name,
                 quantity=holds[name],
-                last_observed_day=bar.date_iso,
-                price=bar.close,
+                last_observed_day=last_observed_day,
+                price=close,
             )
             exits.append(exit_)
             marks[name] = exit_.provenance

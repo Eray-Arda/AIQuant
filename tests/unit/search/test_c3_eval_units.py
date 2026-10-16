@@ -447,6 +447,31 @@ def _held_mark_world() -> Any:
             )
             continue
         daily.append(bar("binance_usdm:BBBUSDT", day, date_iso, close=Fraction(50 + day)))
+    # CCCUSDT's tape ENDS on an incomplete day (the real panel's YFIIUSDT shape), and EEEUSDT's
+    # single row carries no traded close at all (the contract's schema_error cell)
+    daily.append(bar("binance_usdm:CCCUSDT", 0, grid[0], close=Fraction(60)))
+    daily.append(
+        bar(
+            "binance_usdm:CCCUSDT",
+            2,
+            grid[2],
+            close=Fraction(61),
+            hours=10,
+            usable=False,
+            reason=MissingReason.OUTAGE,
+        )
+    )
+    daily.append(
+        bar(
+            "binance_usdm:EEEUSDT",
+            0,
+            grid[0],
+            close=Fraction(0),
+            hours=0,
+            usable=False,
+            reason=MissingReason.SCHEMA_ERROR,
+        )
+    )
     return WorldTables(
         context=context,
         data_version="held-mark-unit-world",
@@ -491,3 +516,31 @@ def test_the_held_mark_reads_the_books_own_three_cases() -> None:
     assert world.held_mark_at_day(aaa, 3) == (Fraction(101), "daily_close")
     # close_at_day keeps the strict reading (a signal never reads an unusable or absent bar)
     assert isinstance(world.close_at_day(bbb, 2), Missing)
+
+
+def test_the_terminal_read_takes_the_tape_s_last_real_observation() -> None:
+    """Class 10 goes through the same reader the books use (``trend.py::_prior_mark``).
+
+    The last observation is the newest row whose published close is real: a usable bar, or an
+    **incomplete day that traded at least one hour** (class 8 — the shape the real panel's YFIIUSDT
+    ends on: 2022-04-12, 10 of 24 hours). A row with no traded close at all (the contract's
+    ``schema_error`` cell for a non-positive close) is nothing to close at and keeps its reason.
+    """
+    world = _held_mark_world()
+    bbb, ccc, eee = (
+        "binance_usdm:BBBUSDT",
+        "binance_usdm:CCCUSDT",
+        "binance_usdm:EEEUSDT",
+    )
+    # CCCUSDT's tape ends ON the incomplete 2026-02-15 (10 hours, close 61): a real observation
+    assert world.last_observation(ccc) == (Fraction(61), "2026-02-15")
+    # the same row is refused to a signal-grade read (PD23 keeps its complete-day rule there)
+    assert isinstance(world.close_at_day(ccc, 2), Missing)
+    # BBBUSDT's tape ends on a usable day: the plain close
+    assert world.last_observation(bbb) == (Fraction(53), "2026-03-02")
+    # EEEUSDT's only row has no traded close: nothing to close at, with the row's own reason
+    no_close = world.last_observation(eee)
+    assert isinstance(no_close, Missing)
+    assert no_close.reason is MissingReason.SCHEMA_ERROR
+    with pytest.raises(EvaluationInputError):
+        world.last_observation("binance_usdm:NOPEUSDT")
