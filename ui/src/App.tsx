@@ -6,7 +6,9 @@
  *
  *  1. **Activity** and **Trials** come first — "what is the programme doing now, and what has it
  *     tried" is the console's purpose, and those are the two panels that answer it;
- *  2. **Findings** and **Campaigns** follow — "what has it found, and what did it cost";
+ *  2. **Findings**, **Campaigns** and **P2 chain** follow — "what has it found, and what did it
+ *     cost": the C6 records and the Phase-1 real chain are both records of finished runs, so they
+ *     sit together and apart from the two live-polled panels;
  *  3. the v1 artifact panels (Programme, Gates A/B/C, WP12, Equity, Universe, Baselines) keep their
  *     digest badges and move behind their own heading.
  *
@@ -20,6 +22,7 @@ import { artifactIndex } from "./artifacts/index";
 import { CONSOLE_BASE } from "./console/config";
 import { ActivityPanel } from "./panels/ActivityPanel";
 import { CampaignsPanel } from "./panels/CampaignsPanel";
+import { P2ChainPanel } from "./panels/P2ChainPanel";
 import { FindingsPanel } from "./panels/FindingsPanel";
 import { TrialsPanel } from "./panels/TrialsPanel";
 import { ProgrammePanel } from "./panels/ProgrammePanel";
@@ -44,6 +47,10 @@ const PANELS: PanelDefinition[] = [
   { id: "trials", label: "Trials", group: "Now", render: () => <TrialsPanel /> },
   { id: "findings", label: "Findings", group: "Outcomes", render: () => <FindingsPanel /> },
   { id: "campaigns", label: "Campaigns", group: "Outcomes", render: () => <CampaignsPanel /> },
+  // The Phase-1 discovery chain sits under **Outcomes**, not **Now**: a chain record is written when
+  // a campaign ENDS and the panel reads once, whereas **Now** is the two live-polled panels. It is
+  // the same kind of artifact as the C6 records beside it — what the search ran, stated by the run.
+  { id: "p2chain", label: "P2 chain", group: "Outcomes", render: () => <P2ChainPanel /> },
   { id: "programme", label: "Programme", group: "Artifacts", render: () => <ProgrammePanel /> },
   { id: "gate_a", label: "Gate A", group: "Artifacts", render: () => <GateAPanel /> },
   { id: "wp12", label: "WP12 reconciliation", group: "Artifacts", render: () => <Wp12Panel /> },

@@ -77,7 +77,7 @@ describe("the method guard", () => {
     const repo = scratch();
     try {
       const { base } = await startService({ repoRoot: repo.root });
-      for (const path of ["/console/about", "/console/overview", "/console/activity", "/console/trials", "/console/findings", "/console/campaigns"]) {
+      for (const path of ["/console/about", "/console/overview", "/console/activity", "/console/trials", "/console/findings", "/console/campaigns", "/console/p2chain"]) {
         expect((await fetch(`${base}${path}`)).status).toBe(200);
         const head = await fetch(`${base}${path}`, { method: "HEAD" });
         expect(head.status).toBe(200);
@@ -180,6 +180,7 @@ describe("/console/about", () => {
         "/console/trials",
         "/console/findings",
         "/console/campaigns",
+        "/console/p2chain",
         "/artifacts/*",
         "/*",
       ]);
@@ -611,6 +612,7 @@ describe("the campaign records over HTTP", () => {
     }
   });
 
+
   it("reads the Gate C record when it exists and reports which properties are present", async () => {
     const repo = scratch();
     try {
@@ -655,6 +657,120 @@ describe("the campaign records over HTTP", () => {
   });
 });
 
+describe("the Phase-1 chain over HTTP", () => {
+  /** Write one campaign's record under a scratch repo and return the chain root. */
+  function writeChainRecord(root, campaignId, record) {
+    const directory = join(root, "data", "reports", "phase1", campaignId);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, "record.json"), JSON.stringify(record));
+    return join(root, "data", "reports", "phase1");
+  }
+
+  it("reads the chain in campaign-id order, with each record's digest and blocks", async () => {
+    const repo = scratch();
+    try {
+      const chainRoot = writeChainRecord(repo.root, "P1-REAL-0007", {
+        campaign_id: "P1-REAL-0007",
+        code_commit: "2".repeat(40),
+        design: "real_panel",
+        design_role: "real_discovery",
+        world: "W-RD",
+        world_root: "/repo/data/reports/phase1/P1-REAL-0007/world",
+        generator_parameters: { tables_hash: "8".repeat(64), values: { tables_world_hash: "8".repeat(64), world_kind: "real_panel" } },
+        stages: [
+          {
+            name: "evaluation",
+            evaluations_attempted: 2,
+            evaluations_completed: 1,
+            evaluations_failed: 1,
+            failure_reason: "unexpected:ValueError",
+            failure_reason_reason: null,
+          },
+        ],
+        pipeline_exits: { "evaluation_failed:ValueError": 1, "feasibility_screen:unresolved_terminal_positions": 1 },
+        evaluation_failures: [
+          { attempt_id: "P1-REAL-0007-A0003", family: "trend", canonical_hash: "sha256:" + "c".repeat(64), code: "ValueError", detail: "panel cannot provide the parameter 'cap'" },
+        ],
+        budget: { hypothesis_proposals: 2, hypothesis_proposals_max: 20, unique_evaluations_used: 2 },
+        promotion: { I_b: 0, R_b: 0, final_decision: null, final_decision_reason: "final_decision_is_phase_1_only" },
+        critic: { reviewed: 6, accepted: 5, refused: 1, refused_per_check: { already_represented: 1 }, role: "propose_stage_filter", overrides_promotion: false, board: [] },
+        runtime_cost: null,
+        workers: { workers: 4, mode: "fork_pool", reason: null, cap: 8 },
+      });
+      // A campaign that has started and written no record yet: listed, not a row of zeros.
+      mkdirSync(join(chainRoot, "P1-REAL-0008"), { recursive: true });
+
+      const { base } = await startService({ repoRoot: repo.root, tempDir: join(repo.root, "temp") });
+      const payload = await (await fetch(`${base}/console/p2chain`)).json();
+
+      expect(payload.available).toBe(true);
+      expect(payload.root.path).toBe(chainRoot);
+      expect(payload.summary.campaigns_listed).toBe(2);
+      expect(payload.summary.records_parsed).toBe(1);
+      expect(payload.summary.records_absent).toBe(1);
+      expect(payload.campaigns.map((campaign) => campaign.campaign_id)).toEqual(["P1-REAL-0007", "P1-REAL-0008"]);
+
+      const record = payload.campaigns[0];
+      expect(record.record_state).toBe("present");
+      expect(record.record_sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(record.code_commit).toBe("2".repeat(40));
+      expect(record.exits.by_stage).toEqual({ evaluation_failed: 1, feasibility_screen: 1 });
+      expect(record.evaluations.failed).toBe(1);
+      expect(record.critic.overrides_promotion).toBe(false);
+      // The certified paths write `runtime_cost: null`; the null and the key's presence both survive.
+      expect(record.runtime_cost).toBeNull();
+      expect(record.keys.runtime_cost).toBe(true);
+      expect(record.rounds).toBeNull();
+      expect(record.keys.rounds).toBe(false);
+
+      const pending = payload.campaigns[1];
+      expect(pending.record_state).toBe("absent");
+      expect(pending.rounds).toBeNull();
+      expect(pending.budget).toBeNull();
+      // The union of evaluated hashes is the registry's, and this payload says so rather than
+      // carrying one.
+      expect(payload.summary.evaluated_canonical_hashes.carried_by_the_records).toBe(false);
+      expect(payload.summary.evaluated_canonical_hashes.authority).toContain("the C1 registry");
+    } finally {
+      repo.dispose();
+    }
+  });
+
+  it("says the chain root is absent rather than showing a chain with zero campaigns", async () => {
+    const repo = scratch();
+    try {
+      const { base } = await startService({ repoRoot: repo.root, tempDir: join(repo.root, "temp") });
+      const payload = await (await fetch(`${base}/console/p2chain`)).json();
+      expect(payload.available).toBe(false);
+      expect(payload.reason).toBe("absent");
+      expect(payload.campaigns).toBeUndefined();
+      expect(payload.path).toContain("phase1");
+    } finally {
+      repo.dispose();
+    }
+  });
+
+  it("serves the chain from an explicitly overridden root", async () => {
+    const repo = scratch();
+    try {
+      const chainRoot = writeChainRecord(repo.root, "P1-REAL-0001", { campaign_id: "P1-REAL-0001", runtime_cost: null });
+      const { base } = await startService({ repoRoot: repo.root, chainRoot, tempDir: join(repo.root, "temp") });
+      const payload = await (await fetch(`${base}/console/p2chain`)).json();
+      expect(payload.root.path).toBe(chainRoot);
+      expect(payload.summary.campaigns_listed).toBe(1);
+      // The overview carries the same reading, so the first-load summary cannot drift from the panel.
+      const overview = await (await fetch(`${base}/console/overview`)).json();
+      expect(overview.p2_chain.available).toBe(true);
+      expect(overview.p2_chain.campaigns_listed).toBe(1);
+      expect(overview.p2_chain.records_parsed).toBe(1);
+      const about = await (await fetch(`${base}/console/about`)).json();
+      expect(about.roots.p2_chain_root).toBe(chainRoot);
+    } finally {
+      repo.dispose();
+    }
+  });
+});
+
 describe("the repository is never written", () => {
   it("creates no file in the repository while answering every endpoint", async () => {
     const repo = scratch();
@@ -685,6 +801,7 @@ describe("the repository is never written", () => {
         "/console/trials",
         "/console/findings",
         "/console/campaigns",
+        "/console/p2chain",
         "/artifacts/reports/gate_a/gate_a.json",
       ]) {
         const response = await fetch(`${base}${path}`);

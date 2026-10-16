@@ -64,12 +64,21 @@ describe("GateBPanel", () => {
   });
 
   it("never presents an unindexed artifact as verified", async () => {
-    // No Gate B record has been produced, so the index holds no digest for it. Bytes arriving
-    // anyway must be reported as unchecked, not as verified.
-    registry[PATHS.gateBRecord] = { body: gateBRecord, forceDigest: "1".repeat(64) };
-    render(<GateBPanel />);
-    expect(await screen.findByText("not indexed")).toBeInTheDocument();
-    expect(screen.queryByText("digest verified")).toBeNull();
+    // The state under test is "bytes arrived for an artifact the index holds no digest for". It is
+    // CONSTRUCTED here — this one entry's digest withheld for the duration — rather than borrowed
+    // from the committed index, which now records a digest for every artifact a panel renders. The
+    // premise therefore cannot go stale on the next `npm run index`, and it is restored below.
+    const entry = artifactIndex.artifacts.gate_b_record;
+    if (entry === undefined) throw new Error("gate_b_record must be in the index");
+    artifactIndex.artifacts.gate_b_record = { ...entry, sha256: null };
+    try {
+      registry[PATHS.gateBRecord] = { body: gateBRecord, forceDigest: "1".repeat(64) };
+      render(<GateBPanel />);
+      expect(await screen.findByText("not indexed")).toBeInTheDocument();
+      expect(screen.queryByText("digest verified")).toBeNull();
+    } finally {
+      artifactIndex.artifacts.gate_b_record = entry;
+    }
   });
 
   it("surfaces a digest mismatch for an artifact that IS indexed", async () => {
@@ -77,9 +86,10 @@ describe("GateBPanel", () => {
     // a mismatch is detectable, and it must be loud.
     const { gate_a_record } = artifactIndex.artifacts;
     expect(gate_a_record?.sha256).toBeTruthy();
-    // The Gate A panel is the one that renders an indexed artifact; Gate B has none yet.
-    // This assertion documents the boundary rather than pretending Gate B can be checked.
-    expect(artifactIndex.artifacts.gate_b_record?.sha256).toBeNull();
+    // The boundary this assertion documents: an artifact the index HAS a digest for is checkable,
+    // and a declared artifact it has none for is not. As of the current index every gate record is
+    // checkable, so the still-uncheckable artifact is WP12's evidence file — not a gate record.
+    expect(artifactIndex.artifacts.wp12_evidence_by_instrument?.sha256).toBeNull();
   });
 });
 

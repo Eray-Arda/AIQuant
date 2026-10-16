@@ -341,6 +341,168 @@ export interface CampaignsPayload {
   gate_c: GateCPayload;
 }
 
+/* ------------------------------------ /console/p2chain -------------------------------------- */
+
+/** The five states a chain campaign's record can be in. Only `absent` is "not produced yet". */
+export type ChainRecordState = "present" | "unparseable" | "refused" | "absent" | "not_a_file";
+
+export interface ChainExits {
+  /** The record's `pipeline_exits` rows, one per `stage:code` it states. */
+  rows: { key: string; stage: string; code: string | null; count: number }[];
+  /** The same rows counted by their own stage prefix — the record's own numbers, grouped. */
+  by_stage: Record<string, number>;
+}
+
+export interface ChainRound {
+  index: number | null;
+  proposed: number | null;
+  drawn: number | null;
+  admitted: number | null;
+  refused_by_ceiling: number | null;
+  reviewed: number | null;
+  accepted: number | null;
+  refused: number | null;
+  rejected_per_check: Record<string, number> | null;
+  evaluated: number | null;
+  failed: number | null;
+  screened: number | null;
+  kept: number | null;
+  repeated_specifications: number | null;
+  stopped_families: number | null;
+}
+
+export interface ChainRounds {
+  count: number | null;
+  stop_reason: string | null;
+  drawn: number | null;
+  admitted: number | null;
+  refused_by_ceiling: number | null;
+  per_round: ChainRound[] | null;
+}
+
+export interface ChainCampaign {
+  campaign_id: string;
+  record_state: ChainRecordState;
+  record_path: string;
+  record_sha256: string | null;
+  record_bytes: number | null;
+  record_mtime_utc: string | null;
+  /** Why the record could not be read, in the reader's own words; null when it was parsed. */
+  record_error: string | null;
+  stated_campaign_id: string | null;
+  /** False when the record names a campaign other than its own directory. Null when not stated. */
+  campaign_id_matches_directory: boolean | null;
+  /** Which blocks the record carries. Null when there is no record to read. */
+  keys: Record<string, boolean> | null;
+  code_commit: string | null;
+  design: string | null;
+  design_role: string | null;
+  scale: string | null;
+  spec: { path: string | null; sha256: string | null; status_required: string | null };
+  world: {
+    world_id: string | null;
+    world_root: string | null;
+    tables_world_hash: string | null;
+    world_kind: string | null;
+    generator_tables_hash: string | null;
+    tables_hash_matches_world_hash: boolean | null;
+  };
+  rounds: ChainRounds | null;
+  budget: { block: Record<string, unknown>; ceiling: ChainCeiling } | null;
+  exits: ChainExits | null;
+  evaluations: {
+    attempted: number | null;
+    completed: number | null;
+    failed: number | null;
+    failure_reason: string | null;
+    failure_reason_reason: string | null;
+  } | null;
+  evaluation_failures:
+    | { attempt_id: string | null; family: string | null; canonical_hash: string | null; code: string | null; detail: string | null }[]
+    | null;
+  promotion: { R_b: number | null; I_b: number | null; final_decision: unknown; final_decision_reason: string | null } | null;
+  critic: {
+    reviewed: number | null;
+    reviewed_reason: string | null;
+    accepted: number | null;
+    refused: number | null;
+    refused_per_check: Record<string, number> | null;
+    role: string | null;
+    overrides_promotion: boolean | null;
+    board:
+      | {
+          attempt_id: string | null;
+          family: string | null;
+          variant: string | null;
+          accepted: boolean;
+          failed_checks: string[] | null;
+          detail: string | null;
+        }[]
+      | null;
+  } | null;
+  critic_version: string | null;
+  reuse: {
+    declared: boolean;
+    evaluations_reused: number | null;
+    reason: string | null;
+    reused:
+      | {
+          attempt_id: string | null;
+          canonical_hash: string | null;
+          trial_id: string | null;
+          prior_attempt_id: string | null;
+          prior_campaign_id: string | null;
+        }[]
+      | null;
+    /** The resolver's own counts (§16.5): resolutions = reused + the three miss reasons. */
+    misses: Record<string, number> | null;
+  } | null;
+  /** The measured block the Phase-1 real path writes, or null for a certified-runner record. */
+  runtime_cost: Record<string, unknown> | null;
+  workers: Record<string, unknown> | null;
+  cache: Record<string, unknown> | null;
+}
+
+/** The declared-hypothesis ceiling's three keys (§16.1): written exactly when a refusal fired. */
+export interface ChainCeiling {
+  stated: boolean;
+  drawn: number | null;
+  admitted: number | null;
+  refused_by_ceiling: number | null;
+}
+
+export type P2ChainPayload =
+  | {
+      as_of_utc: string;
+      available: false;
+      reason: string;
+      error: string | null;
+      path: string;
+      prefix: string;
+      record_filename: string;
+    }
+  | {
+      as_of_utc: string;
+      available: true;
+      root: { path: string; campaigns: number; prefix: string; record_filename: string };
+      campaigns: ChainCampaign[];
+      /** A prefixed name that is not a campaign directory. Never silently dropped. */
+      invalid: string[];
+      summary: {
+        campaigns_listed: number;
+        records_parsed: number;
+        records_absent: number;
+        records_unparseable: number;
+        records_not_readable: number;
+        by_campaign: { campaign_id: string; record_state: ChainRecordState; exits_by_stage: Record<string, number> | null }[];
+        /**
+         * The union of evaluated canonical hashes is the registry's to publish, and this panel says
+         * so rather than computing one the records do not carry.
+         */
+        evaluated_canonical_hashes: { carried_by_the_records: false; authority: string; note: string };
+      };
+    };
+
 /* ------------------------------------ /console/findings ------------------------------------- */
 
 export interface PromotedCandidate {
