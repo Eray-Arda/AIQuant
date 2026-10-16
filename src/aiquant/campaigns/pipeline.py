@@ -14,6 +14,13 @@ Every draw takes an explicit seed (the bootstrap plan's), a duplicate reuses its
 and consumes no new unique evaluation ([G p.26]), a candidate that failed before a return vector
 carries none while still counting as an attempt ([G p.26]), and C1's budget authority refuses beyond
 the ceiling ([G p.28]).
+
+**Prior-evaluation reuse** (§15, ``specs/p2_design.md``): when the caller hands the request a
+:class:`PriorEvaluations` memory, a compiled specification the **registry** already holds an
+evaluation of — at this campaign's own inputs — is recorded as a ``duplicate`` reusing that
+evaluation, exactly like a within-campaign duplicate: no walk, no budget, ``proposed -> duplicate``,
+no survivor. The parent resolves the hash before any authorization or dispatch; the workers still
+never touch a registry or a ledger.
 """
 
 from __future__ import annotations
@@ -62,6 +69,8 @@ __all__ = [
     "CampaignRequest",
     "CandidateOutcome",
     "NeighborhoodTrial",
+    "PriorEvaluation",
+    "PriorEvaluations",
     "execute_campaign",
 ]
 
@@ -88,6 +97,40 @@ class BudgetAuthority(Protocol):
 
     def authorize(self, canonical_hash: str, *, code_commit: str) -> None:
         """Authorize one evaluation, or refuse by raising (a duplicate adds nothing)."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class PriorEvaluation:
+    """One prior registry evaluation a re-drawn specification may reuse ([G p.26]).
+
+    ``trial_id`` is the prior attempt's own trial id — the cell a reuse row records in
+    ``reuses_evaluation_of`` — and ``attempt_id``/``campaign_id`` name the row that ran the walk, so
+    the campaign record can publish *where* the reused evidence lives.
+    """
+
+    trial_id: str
+    attempt_id: str
+    campaign_id: str
+
+
+class PriorEvaluations(Protocol):
+    """The memory of prior evaluations the **parent** consults before dispatch ([G p.26]).
+
+    [G p.26]: "Exact duplicates can reuse a cached evaluation, but every attempt remains in the
+    log." The resolver answers one question per compiled specification: has this exact
+    specification already been evaluated, under **this campaign's own inputs**, by a recorded
+    attempt? It is the caller's object (the registry-backed one lives in
+    ``aiquant.phase1.campaign``), so the pipeline imports no registry and a worker never sees one:
+    every resolution happens in the parent, before a batch is dispatched.
+
+    A resolver returns a prior evaluation **only** when the prior attempt's recorded inputs are
+    identical to the current campaign's; anything it cannot prove is a ``None`` (a fresh walk,
+    never a guess).
+    """
+
+    def resolve(self, canonical_hash: str) -> PriorEvaluation | None:
+        """The prior evaluation of this specification at these inputs, or ``None``."""
         ...
 
 
@@ -127,6 +170,12 @@ class CampaignRequest:
     #: built once by the caller for this world and handed to every evaluation, in the parent and
     #: through the fork. ``None`` builds it inside each evaluation, as the certified path did.
     panel: Any | None = None
+    #: The memory of prior evaluations this campaign may reuse ([G p.26]; ``specs/p2_design.md``
+    #: §15): when it is given, a compiled specification whose hash it resolves to a prior
+    #: evaluation at **this campaign's own inputs** is recorded as a ``duplicate`` reusing that
+    #: evaluation, consumes no evaluation budget and is never walked. ``None`` is the certified
+    #: path: every specification is evaluated as it always was.
+    prior_evaluations: PriorEvaluations | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +200,13 @@ class CandidateOutcome:
     #: The raised evaluation's own message when the candidate did not complete (its instrument and
     #: day for a missing observation): the exit evidence an operator needs without a traceback.
     refused_detail: str | None = None
+    #: The **prior registry evaluation** this candidate reused, when it did (§15): set only for a
+    #: cross-campaign reuse (a specification a prior campaign's attempt already evaluated at these
+    #: inputs). It is ``None`` for an in-campaign duplicate — whose target is the campaign's own
+    #: first attempt of the same hash — and for every candidate that ran. The contract is
+    #: ``duplicate_of is not None`` for both kinds, so the exits, the survivors filter and the
+    #: counts treat them identically.
+    reused_prior: PriorEvaluation | None = None
 
     def with_values(self, **changes: Any) -> CandidateOutcome:
         """A copy of this outcome with the named fields replaced (the dataclass is frozen)."""
@@ -171,6 +227,7 @@ class CandidateOutcome:
             "duplicate_of": self.duplicate_of,
             "family": self.family,
             "refused_detail": self.refused_detail,
+            "reused_prior": self.reused_prior,
         }
         values.update(changes)
         return CandidateOutcome(**values)
@@ -391,6 +448,10 @@ class _Ledger:
     #: :func:`_declaration_conflict`): the reuse decision reads it, so a duplicate can never be
     #: served another declaration's value.
     declarations: dict[str, tuple[tuple[str, Fraction], ...]]
+    #: The prior evaluations this campaign has already resolved, by canonical hash (§15): a
+    #: repeated specification answers from here, so one resolution and one target serve every
+    #: occurrence of it in the campaign (and the resolver is consulted once per hash).
+    reused: dict[str, PriorEvaluation] = field(default_factory=dict)
     duplicates: int = 0
     failed_proposals: int = 0
     failed_neighborhood: int = 0
@@ -559,6 +620,28 @@ def _walk(ledger: _Ledger, digest: str, multiplier: int) -> _Walk:
     return (ledger.programs[digest], multiplier, ledger.declarations[digest])
 
 
+def _prior_evaluation(
+    request: CampaignRequest, ledger: _Ledger, digest: str
+) -> PriorEvaluation | None:
+    """The registry's prior evaluation of one specification, when this campaign may reuse it (§15).
+
+    The **parent** asks its resolver here, before anything is authorized or dispatched — a worker
+    never touches the memory (``parallel.py``'s rule 1) — and the resolver is what holds the
+    input-identity guard: it returns a prior attempt only when that attempt ran on this campaign's
+    own inputs. A hash this campaign already resolved is answered from the campaign's own memory, so
+    a specification that repeats inside the campaign keeps one target and buys nothing twice.
+    """
+    if request.prior_evaluations is None:
+        return None
+    known = ledger.reused.get(digest)
+    if known is not None:
+        return known
+    resolved = request.prior_evaluations.resolve(digest)
+    if resolved is not None:
+        ledger.reused[digest] = resolved
+    return resolved
+
+
 def _candidate_hash(candidate: CandidateOutcome | None) -> str:
     """One candidate's canonical hash, refused when it cannot be addressed (never a blank key)."""
     if candidate is None or candidate.canonical_hash is None:  # pragma: no cover - built above
@@ -660,6 +743,36 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
                     frozen_for_validation=False,
                     duplicate_of=digest,
                     family=proposal.family,
+                )
+                continue
+            # the campaign's own memory is empty for this hash, so ask the registry's: a prior
+            # evaluation at THIS campaign's own inputs makes the candidate a duplicate too —
+            # recorded, never walked, and charged to no budget ([G p.26] "Exact duplicates can
+            # reuse a cached evaluation, but every attempt remains in the log"; §15). The
+            # resolution happens here, in the parent, before the authorization and the dispatch
+            # below, in the serial path and the fork path alike.
+            prior = _prior_evaluation(request, ledger, digest)
+            if prior is not None:
+                ledger.duplicates += 1
+                outcomes[index] = CandidateOutcome(
+                    attempt_id=proposal.attempt_id,
+                    canonical_hash=digest,
+                    compiled=True,
+                    refused_code=None,
+                    # the evaluation itself lives in the prior campaign's stored arrays: this
+                    # process holds no outcome for it, and the row claims no run
+                    evaluation=None,
+                    net_mean_1x=None,
+                    net_mean_2x=None,
+                    net_mean_3x=None,
+                    feasibility=None,
+                    cost=None,
+                    neighborhood=None,
+                    adjusted_p=None,
+                    frozen_for_validation=False,
+                    duplicate_of=digest,
+                    family=proposal.family,
+                    reused_prior=prior,
                 )
                 continue
             if digest in queued:

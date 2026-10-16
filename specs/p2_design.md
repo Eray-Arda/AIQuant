@@ -1194,3 +1194,131 @@ default and the one-round path is the existing code path, so every certified cal
 calibration/certification/power runs, `run_power`, every fixture C6 test) is byte-identical; the
 phase-1 entry passes `rounds` explicitly. A test pins the default and the certified suites +
 oracles prove the bytes.
+
+## 15. Cross-campaign evaluation reuse: the registry's prior evaluations, and the input-identity guard
+
+**The defect (measured on the real chain).** The Phase-1 campaign chain re-walked an identical
+specification. In `data/registry.sqlite`, `trial_attempt` rows `P1-REAL-0006-A0001` and
+`P1-REAL-0007-A0001` share the canonical hash `73dd25ad654d…`, both carry `return_vector = 1`, and
+both recorded `evaluation_reused = 0`; the two campaigns' receipts carry **identical** snapshot
+ids, release ids, `spec_sha256`, `world_id` and `world_hash`. The same compiled specification was
+evaluated twice, in two campaigns, at the same inputs, producing (deterministically) the same
+outcome — zero new evidence, and one specification counted twice toward attempted-N.
+
+**The diagnosis.** `campaigns/pipeline.py` builds its `_Ledger(evaluated={}, …)` **per campaign**,
+and the duplicate branch consults only that dict, so the registry's already-recorded evaluations
+are invisible to a new campaign. The C1 schema already carries the cells (`evaluation_reused`,
+`reuses_evaluation_of`, `inputs_changed`, `predecessor_canonical_hash` on `trial_attempt`) and the
+downstream handling is already in place (`_state_sequence` → `("proposed", "duplicate")`,
+`pipeline_exits` → `duplicate:reused_an_evaluated_specification`, exclusion from the survivors via
+`duplicate_of is None`). Only the **seeding** was missing.
+
+**The authority.** [G p.26]: *"Exact duplicates can reuse a cached evaluation, but every attempt
+remains in the log"* and *"Failed compilation contributes to attempted-search accounting but has no
+return vector; report attempt, unique evaluation and statistically analyzable trial counts
+separately."* [G p.28]'s stopping rules: *"Reopening the family is a new campaign with inherited
+selection history, not a fresh clean slate"* (the frozen leaf `proposer.stopping_rules`,
+`specs/search_spec.yaml:521-523`). PD36's like-for-like accounting: the headline N is **unique
+evaluated specifications** — so re-walking a known specification buys nothing and inflates the
+attempted count a reader would take for evidence.
+
+**The controller's ruling (recorded as given).** *Family-level selection history stays per-campaign
+(a reopened family may propose new variants), while specification-level reuse carries across
+campaigns at identical inputs — that is the "carrying its selection history" mechanism at the
+resolution that matters (no evidence is re-bought).*
+
+**The option (opt-in, explicit, recorded).** `run_campaign(..., reuse_prior_evaluations: bool =
+False)` and, behind it, the phase-1 entry (`run_p2_campaign(..., reuse_prior_evaluations=False)`)
+and the CLI (`--reuse-prior-evaluations`, off by default; `--mode campaign` only — the dry run opens
+no registry and refuses the flag rather than ignoring it). The option and its memory are passed
+**together**: a declaration with no memory refuses (`REUSE_PRIOR_EVALUATIONS_MISSING`) and a memory
+with no declaration refuses — the option is never honoured silently and never dropped silently
+(the `rounds`/`declared_baseline` pattern: the caller declares the campaign's shape).
+
+**The semantics (one specification, one evaluation).** When the option is on and a compiled
+proposal's canonical hash resolves to a prior evaluation:
+
+* the candidate is recorded as a **duplicate** — outcome `duplicate`, `evaluation_reused = 1`,
+  `reuses_evaluation_of = <prior trial id>`, `return_vector = 0`, state sequence
+  `("proposed", "duplicate")` (`_state_sequence`/`_attempt_record`, `phase1/campaign.py`);
+* **no walk runs and no evaluation budget is consumed** — the resolution happens in the **parent,
+  before authorization and before any batch is dispatched** (workers still never touch the registry,
+  `parallel.py`'s rule 1), so C1's ledger records no reservation for it and the ceiling is
+  untouched;
+* the candidate is **excluded from the survivors** (`duplicate_of is not None`) and therefore from
+  the cost/neighborhood stages, the primary test and the promotion counts;
+* the campaign's `duplicate_attempts` counts it and `distinct_specifications` does not — the
+  registry's own `unique_evaluated_specifications` and the runner's `unique_evaluations_used` both
+  stay zero for it, and PD36's reconciliation (registry == runner) is unchanged;
+* the **within-campaign duplicate path is untouched** (same branch order, same counts, same
+  `deferred` handling): cross-campaign seeding changes nothing inside a campaign.
+
+**Where the resolution sits (and one named corner).** The reuse branch runs where the in-campaign
+duplicate branch runs — first, before the C6-R10 field check and before authorization. For an
+in-campaign duplicate that position is immaterial (a digest in the campaign's own ledger passed the
+check to get there). For a cross-campaign reuse it means the reuse claim wins over a field check the
+current code would refuse; this can only differ if `READABLE_FIELDS` is narrowed by a later code
+change (a C6-R10 recertification matter), and the resolution still requires the prior attempt to
+have run on this campaign's own tape — so the record says "this specification was evaluated at
+these inputs", which is true and names where the evidence lives, rather than "this pipeline cannot
+execute it". Keeping the resolution ahead of the field check also keeps the two duplicate paths
+adjacent: one question, one place.
+
+**Only successful evaluations seed.** A prior row must have `return_vector = 1` **and**
+`evaluation_reused = 0`: a `failed` or `invalid` attempt stays re-tryable (P1-REAL-0005's class-7
+failures were fixable exactly because a failure is not evidence — the second campaign re-draws and
+walks them), and a prior `duplicate` is not a root (its own evaluation lives in the evaluated
+attempt it points at, which carries the same canonical hash in this recording, so resolving by hash
+resolves the chain's root). The **newest** matching attempt wins (`created_at_utc`, then
+`attempt_id`): deterministic for a fixed registry, and the recorded target is the specification's
+trial id (`_trial_id_of`), which every attempt of the hash shares.
+
+**The input-identity guard.** Reuse is valid only when the prior attempt ran on **this campaign's
+own inputs**. `RegistryPriorEvaluations` (the parent's resolver) compares the prior attempt's
+`campaign_receipt` — `snapshot_ids_json`, `release_ids_json`, `spec_sha256`, and the decision
+table's `world_id`/`world_hash` — against the campaign's own identity, computed as
+`campaign_identity(site, spec, spec_path)`: the pinned sources, the five tables' release digests,
+the spec's canonical hash, the world id and the world hash. The receipt is built **from** that
+identity, so the recorded cells and the compared cells cannot drift. A prior receipt that is absent
+or carries no readable world identity proves nothing and is a miss. The receipt's other cells (the
+uv lock, the calendar version, the code commit) are not part of the identity: they name the software
+and the recording, not the experiment — and the real 0006/0007 pair ran on different code commits
+with the same inputs and the same specification. An identity mismatch means **evaluate fresh** (the
+prior evaluation is not evidence for this tape); it is not a refusal.
+
+**The record.** The campaign record gains a `reuse` block **only when the option is declared** (the
+`rounds` block's precedent — a certified record's key set is unchanged, byte for byte):
+`{"declared": true, "evaluations_reused": n, "reused": [{attempt_id, canonical_hash, trial_id,
+prior_attempt_id, prior_campaign_id}, …], "reason": null}` — and on a run that reused nothing the
+`reason` is `"no_proposal_matched_a_prior_evaluation_at_identical_inputs"` (one string, declared in
+`campaigns/runner.py`; zero reuse carries its reason, never a bare 0), while the block names the
+prior attempt and campaign that ran the walk, so a reader follows a reuse to its evidence without a
+query.
+The CLI prints the block (and only it) when the flag was declared; a declared flag whose record
+carries no block refuses.
+
+**Scope — what the option does not do.** It applies to the campaign's **proposals** (its draws).
+PD52's neighborhood slots are the survivors' own study: the neighborhood screen needs each slot's
+own mean in-process, so a slot is always evaluated unless this campaign already evaluated that
+specification, and it is recorded as a neighborhood trial — never as a duplicate. A slot whose
+digest a prior campaign evaluated may therefore be walked again inside a reuse-enabled campaign's
+neighborhood stage (its candidate-side row, if that specification was also a proposal, still records
+the reuse). Reading the registry's stored arrays back to serve the neighborhood instead is a
+deliberate future change (the C1 pointer/checksum reader exists), not this package.
+
+**Escalation (carried, not invented).** On an identity mismatch the new attempt's `inputs_changed`
+and `predecessor_canonical_hash` stay **NULL**. The frozen C1 semantics cannot express the case:
+`AttemptRecord` refuses `inputs_changed` without a retry predecessor (`trials.py`
+`__post_init__`), `validate_retry` requires the predecessor to be in the `failed` state, and even
+against a genuinely failed predecessor the declaration must equal `canonical_hash(retry) !=
+canonical_hash(predecessor)` — while this case is *the same specification* re-drawn at different
+inputs, so the hash comparison says "unchanged". The controller ruled: leave the columns NULL and
+escalate the point rather than invent a semantics.
+
+**Scope — the safety property.** `reuse_prior_evaluations` defaults to `False` and the certified
+callers never pass it, so the C6 fixture campaign record (`41beacce…`) and the certification phase
+records (`ebdfb193…`) stay byte-identical (the pins in `tests/unit/campaigns/test_c6_rounds.py`
+re-verify them); `tests/unit/phase1/test_p2_reuse.py` proves the measured behaviours — the two-campaign
+reuse with a counting evaluator (zero calls), the same-specification/different-tape refusal, the
+failed-prior redraw, the budget authority's untouched counters, the serial == pool byte-identity
+with the option on, the flag-only-when-on record, and the refusals.
