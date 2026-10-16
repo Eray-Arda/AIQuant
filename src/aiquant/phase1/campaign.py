@@ -61,6 +61,7 @@ from aiquant.campaigns.pipeline import (
     CampaignExecution,
     CandidateOutcome,
     NeighborhoodTrial,
+    PriorEvaluation,
 )
 from aiquant.campaigns.record import PASS_RATE_GATES
 from aiquant.campaigns.runner import (
@@ -82,6 +83,7 @@ from aiquant.registry.trials import (
     Counts,
     ResultArrayStore,
     canonical_mapping_sha256,
+    get_campaign_receipt,
     record_attempt,
     record_campaign,
     record_campaign_receipt,
@@ -121,12 +123,15 @@ __all__ = [
     "TERMINATED_READING",
     "TERMINATED_REASON_CODE",
     "WORLD_ROOT_NAME",
+    "CampaignIdentity",
     "P2CampaignConfig",
     "P2CampaignResult",
     "P2SiteLike",
+    "RegistryPriorEvaluations",
     "TrialRecording",
     "campaign_cost_plan",
     "campaign_directory",
+    "campaign_identity",
     "campaign_limits",
     "campaign_receipt",
     "discovery_summary",
@@ -594,6 +599,7 @@ def run_p2_campaign(
     workers: int = 1,
     cache_dir: Path | None = None,
     campaign_rounds: int = 1,
+    reuse_prior_evaluations: bool = False,
 ) -> P2CampaignResult:
     """Run the one bounded campaign through the frozen runner, with the Phase-1 roles.
 
@@ -634,10 +640,21 @@ def run_p2_campaign(
             ``rounds`` block names the rounds that ran and the rule that stopped the campaign. The
             default is ``1``: the one-round path is the certified one, and the caller declares the
             campaign's shape rather than inheriting a bigger number.
+        reuse_prior_evaluations: whether a re-drawn specification whose canonical hash the registry
+            already holds an evaluation of — at this campaign's own inputs — is recorded as a
+            ``duplicate`` reusing that evaluation instead of being walked again (§15; [G p.26]
+            "Exact duplicates can reuse a cached evaluation"; [G p.28]'s inherited selection
+            history; PD36's like-for-like counting). Default off: the certified path never reuses,
+            and the record gains its ``reuse`` block only when the caller declares the option. It
+            needs the registry (the memory it consults) and the site's own accounting (the
+            campaign's input identity: :func:`campaign_identity`), and it refuses rather than doing
+            nothing when either is absent.
 
     Raises:
-        CampaignError: any runner refusal, or ``CAMPAIGN_COUNT_MISMATCH`` when the registry's counts
-            disagree with the runner's (PD36: the headline N is read from the registry).
+        CampaignError: any runner refusal, ``CAMPAIGN_COUNT_MISMATCH`` when the registry's counts
+            disagree with the runner's (PD36: the headline N is read from the registry), or
+            ``REUSE_PRIOR_EVALUATIONS_MISSING`` when the reuse option is declared without the
+            registry and the identity it must resolve against (§15).
     """
     settings.require_frozen()
     limits = ProposalLimits.from_spec(settings.spec)
@@ -668,6 +685,32 @@ def run_p2_campaign(
         if registry_budget is None
         else registry_budget
     )
+    # §15: the prior-evaluation memory. It is built here — before the campaign — because the
+    # identity it compares against is the campaign's own (the same cells the receipt will carry) and
+    # because every resolution must happen in the parent, before a batch is dispatched. Declaring
+    # the option without a registry, or on a site that carries no panel accounting, refuses: an
+    # option that cannot do what it declares is never silently dropped.
+    prior_evaluations: RegistryPriorEvaluations | None = None
+    if reuse_prior_evaluations:
+        if registry is None:
+            raise CampaignError(
+                "reuse_prior_evaluations needs the registry: the prior evaluations it reuses are "
+                "C1's attempt ledger and its campaign receipts, so without one there is no memory "
+                "to resolve against (specs/p2_design.md section 15; [G p.26])",
+                CampaignRefusal.REUSE_PRIOR_EVALUATIONS_MISSING,
+            )
+        if not isinstance(site, P2Site):
+            raise CampaignError(
+                "reuse_prior_evaluations needs the site's own panel accounting: the input "
+                "identity the guard compares (the pinned sources, the five release digests, the "
+                "world id and hash) is read from it, so a fixture-scale site that carries none "
+                "cannot prove a like-for-like prior evaluation (specs/p2_design.md section 15)",
+                CampaignRefusal.REUSE_PRIOR_EVALUATIONS_MISSING,
+            )
+        prior_evaluations = RegistryPriorEvaluations(
+            registry,
+            campaign_identity(site=site, spec=settings.spec, spec_path=settings.spec_path),
+        )
 
     def round_plan(round_index: int) -> str:
         """One round's printed plan ([G p.29]: the licence to spend is priced before it is spent).
@@ -724,6 +767,8 @@ def run_p2_campaign(
         workers=workers,
         panel=panel,
         rounds=campaign_rounds,
+        reuse_prior_evaluations=reuse_prior_evaluations,
+        prior_evaluations=prior_evaluations,
     )
     _record_grid_and_limits(
         outcome.record,
@@ -876,6 +921,12 @@ def evaluation_failures(
     (its instrument and day) or which rule refused it — the P1-REAL-0003 lesson, where the record
     could say only that two candidates died of a missing observation, not of what. Rows are sorted
     by attempt id, and a candidate that completed carries no row (its evidence is its result).
+
+    Only an attempt that **ran and did not complete** carries failure evidence: a candidate that
+    failed to compile is ``compile_refused`` in the exits (its code is the compiler's, not an
+    evaluation's), and a duplicate — an in-campaign one reusing its first instance's evaluation, or
+    a specification whose prior evaluation a reuse-enabled campaign took (§15) — ran nothing at all,
+    so it must not be published as a failed evaluation with no code and no detail.
     """
     rows = [
         {
@@ -886,8 +937,10 @@ def evaluation_failures(
             "detail": candidate.refused_detail,
         }
         for candidate in execution.candidates
-        if candidate.evaluation is None
-        and (candidate.feasibility is None or candidate.feasibility.passed)
+        if candidate.compiled
+        and candidate.duplicate_of is None
+        and candidate.evaluation is None
+        and _reached_the_evaluator(candidate)
     ]
     return tuple(sorted(rows, key=lambda row: str(row["attempt_id"])))
 
@@ -1353,6 +1406,9 @@ def _attempt_record(candidate: CandidateOutcome, *, campaign_id: str) -> Attempt
         )
     trial_id = _trial_id_of(digest)
     if candidate.duplicate_of is not None:
+        # the reuse target: the prior attempt's own trial id for a cross-campaign reuse (§15: read
+        # from the registry row that ran the walk), the specification's own trial id for an
+        # in-campaign duplicate (its target is this campaign's first attempt of the same hash)
         return AttemptRecord(
             attempt_id=candidate.attempt_id,
             hypothesis_id=f"HYP-{candidate.family}",
@@ -1362,7 +1418,11 @@ def _attempt_record(candidate: CandidateOutcome, *, campaign_id: str) -> Attempt
             trial_id=trial_id,
             return_vector=False,
             evaluation_reused=True,
-            reuses_evaluation_of=_trial_id_of(registry_digest(candidate.duplicate_of) or ""),
+            reuses_evaluation_of=(
+                candidate.reused_prior.trial_id
+                if candidate.reused_prior is not None
+                else _trial_id_of(registry_digest(candidate.duplicate_of) or "")
+            ),
         )
     if evaluation is None and not _reached_the_evaluator(candidate):
         # the feasibility screen refused the program before any evaluation: no run is claimed
@@ -1449,6 +1509,78 @@ def _reached_the_evaluator(candidate: CandidateOutcome) -> bool:
     return candidate.feasibility is None or candidate.feasibility.passed
 
 
+@dataclass(frozen=True, slots=True)
+class CampaignIdentity:
+    """The **input identity** of one campaign: the cells a like-for-like comparison needs (§15).
+
+    It is the [G p.26] receipt's own dependency cells, projected to what makes two evaluations the
+    same experiment rather than two runs of it: the digest-pinned source files and the five tables'
+    release digests (the data), the spec's canonical hash (the parameter set, the filter, the cost
+    model and the portfolio construction — pinned by the frozen spec file the ``spec_sha256``
+    names), and the decision table's world id and world hash (the constructed world). Two campaigns
+    with the same identity and the same canonical specification evaluate the **same experiment**,
+    which is exactly when a prior evaluation may stand in for a new walk; anything else is a fresh
+    evaluation. The receipt's other cells (the uv lock, the calendar version, the code commit) are
+    not part of it: they identify the software and the recording, not the experiment.
+    """
+
+    snapshot_ids: tuple[str, ...]
+    release_ids: tuple[str, ...]
+    spec_sha256: str
+    world_id: str
+    world_hash: str
+
+    @classmethod
+    def read(cls, receipt: CampaignReceipt | None) -> CampaignIdentity | None:
+        """The identity a recorded receipt states, or ``None`` when it states none.
+
+        ``None`` (no receipt, or a decision table without a readable world id/hash) is "this prior
+        attempt proves no identity", never a match: the guard fails closed into a fresh evaluation.
+        """
+        if receipt is None:
+            return None
+        world_id = receipt.decision_table.get("world_id")
+        world_hash = receipt.decision_table.get("world_hash")
+        if not isinstance(world_id, str) or not isinstance(world_hash, str):
+            return None
+        return cls(
+            snapshot_ids=receipt.snapshot_ids,
+            release_ids=receipt.release_ids,
+            spec_sha256=receipt.spec_sha256,
+            world_id=world_id,
+            world_hash=world_hash,
+        )
+
+    def matches(self, other: CampaignIdentity) -> bool:
+        """Whether another identity names the same inputs (cell for cell, none skipped)."""
+        return (
+            self.snapshot_ids == other.snapshot_ids
+            and self.release_ids == other.release_ids
+            and self.spec_sha256 == other.spec_sha256
+            and self.world_id == other.world_id
+            and self.world_hash == other.world_hash
+        )
+
+
+def campaign_identity(*, site: P2Site, spec: SearchSpec, spec_path: str) -> CampaignIdentity:
+    """One campaign's own input identity, from the site's accounting and the spec's hash (§15).
+
+    Exactly the cells :func:`campaign_receipt` writes, computed the same way — the receipt is built
+    from this object, so the recorded identity and the compared identity cannot drift.
+    """
+    accounting = site.panel.accounting
+    return CampaignIdentity(
+        snapshot_ids=(
+            *(f"{digest}:{name}" for name, digest in accounting.source_digests),
+            f"{accounting.spec_sha256}:{Path(spec_path).name}",
+        ),
+        release_ids=tuple(f"{name}:{digest}" for name, digest in accounting.table_sha256),
+        spec_sha256=spec.sha256,
+        world_id=site.world_id,
+        world_hash=accounting.world_hash,
+    )
+
+
 def campaign_receipt(
     *,
     campaign_id: str,
@@ -1465,36 +1597,95 @@ def campaign_receipt(
     three manifests) rather than the ~25,000 individual archive snapshots they list and pin: the
     manifest's digest identifies every archive id and byte hash below it, so the receipt stays a
     dependency record instead of a data dump. ``release_ids`` carry the five tables' own digests,
-    so the world the campaign read is pinned cell-for-cell by its hashes.
+    so the world the campaign read is pinned cell-for-cell by its hashes. The identity cells are
+    read through :func:`campaign_identity`, so the receipt and the reuse guard state the same
+    identity.
     """
+    identity = campaign_identity(site=site, spec=spec, spec_path=spec_path)
     accounting = site.panel.accounting
     return CampaignReceipt(
         campaign_id=campaign_id,
-        snapshot_ids=(
-            *(f"{digest}:{name}" for name, digest in accounting.source_digests),
-            f"{accounting.spec_sha256}:{Path(spec_path).name}",
-        ),
-        release_ids=tuple(f"{name}:{digest}" for name, digest in accounting.table_sha256),
+        snapshot_ids=identity.snapshot_ids,
+        release_ids=identity.release_ids,
         uv_lock_sha256=uv_lock_sha256(uv_lock_path),
         calendar_version=calendar_version,
         schema_mappings_sha256=canonical_mapping_sha256(
             {name: list(header) for name, header in M2_HEADERS.items()}
         ),
-        spec_sha256=spec.sha256,
+        spec_sha256=identity.spec_sha256,
         code_commit=code_commit,
         decision_table={
             "region": "discovery",
-            "world_id": site.world_id,
+            "world_id": identity.world_id,
             "span": [accounting.span_first, accounting.span_last],
             "decision_first": accounting.decision_first,
             "decision_last": accounting.decision_last,
             "decisions": accounting.decisions,
             "instruments_ranked": accounting.instruments_ranked,
             "instruments_eligible": accounting.instruments_eligible,
-            "world_hash": accounting.world_hash,
+            "world_hash": identity.world_hash,
             "table_rows": dict(accounting.table_rows),
         },
     )
+
+
+class RegistryPriorEvaluations:
+    """The registry's memory of prior evaluations, resolved by the parent before dispatch (§15).
+
+    [G p.26]: "Exact duplicates can reuse a cached evaluation, but every attempt remains in the
+    log." The memory answers one question per compiled specification: does C1's attempt ledger hold
+    an attempt of this canonical hash that **actually ran** (``return_vector = 1``) and whose
+    campaign receipt states this campaign's own input identity (:class:`CampaignIdentity`: the
+    pinned sources, the five release digests, the spec's canonical hash, the world id and the world
+    hash)? A prior attempt must prove all of that; anything short of it is a miss — a fresh walk —
+    never a guess.
+
+    * Only **successful** rows seed a reuse: ``return_vector = 1`` excludes ``failed`` and
+      ``invalid`` rows (an infrastructure failure stays re-tryable, P1-REAL-0005's class-7 lesson),
+      and ``evaluation_reused = 0`` excludes a prior ``duplicate``, whose own evaluation lives in
+      the evaluated attempt it points at — which, in this codebase's recording, always carries the
+      same canonical hash (a duplicate reuses a specification it is identical to), so resolving by
+      hash resolves the chain's root too.
+    * The newest matching attempt wins (``created_at_utc`` then ``attempt_id``): deterministic for
+      a fixed registry, and the recorded target is the specification's *trial id*
+      (``_trial_id_of``), which every attempt of the hash shares.
+    * The resolver reads the registry and writes nothing; it is the **parent's** object, consulted
+      before a batch is authorized or dispatched, and it is never handed to a worker.
+    """
+
+    def __init__(self, registry: Registry, identity: CampaignIdentity) -> None:
+        self._registry = registry
+        self._identity = identity
+
+    def resolve(self, canonical_hash: str) -> PriorEvaluation | None:
+        """The prior evaluation of this specification at this campaign's inputs, or ``None``.
+
+        Raises:
+            CampaignError: the canonical hash is not a 64-hex digest (C1's frozen column).
+        """
+        digest = registry_digest(canonical_hash)
+        if digest is None:  # pragma: no cover - a compiled program always carries its digest
+            raise CampaignError(
+                f"{canonical_hash!r}: a compiled specification carries a canonical hash",
+                CampaignRefusal.CANDIDATE_NOT_COMPILED,
+            )
+        rows = self._registry._conn.execute(
+            "SELECT attempt_id, trial_id, campaign_id FROM trial_attempt "
+            "WHERE canonical_hash = ? AND return_vector = 1 AND evaluation_reused = 0 "
+            "AND trial_id IS NOT NULL "
+            "ORDER BY created_at_utc DESC, attempt_id DESC",
+            (digest,),
+        ).fetchall()
+        for row in rows:
+            receipt = get_campaign_receipt(self._registry, str(row["campaign_id"]))
+            prior = CampaignIdentity.read(receipt)
+            if prior is not None and prior.matches(self._identity):
+                return PriorEvaluation(
+                    trial_id=str(row["trial_id"]),
+                    attempt_id=str(row["attempt_id"]),
+                    campaign_id=str(row["campaign_id"]),
+                )
+        return None
 
 
 def write_campaign_receipt(

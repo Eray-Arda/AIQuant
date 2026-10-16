@@ -41,6 +41,7 @@ from aiquant.campaigns.pipeline import (
     BudgetAuthority,
     CampaignExecution,
     CampaignRequest,
+    PriorEvaluations,
     execute_campaign,
 )
 from aiquant.campaigns.record import (
@@ -69,6 +70,7 @@ from aiquant.search.stats.spec import C4Parameters
 
 __all__ = [
     "DECLARED_SEED_BLOCKS",
+    "NO_PRIOR_EVALUATION_MATCHED",
     "PHASE1",
     "CampaignOutcome",
     "CampaignSettings",
@@ -78,9 +80,14 @@ __all__ = [
     "require_campaign_design",
     "require_fitted_generator",
     "require_locked_partition",
+    "reuse_block",
     "review_proposals",
     "run_campaign",
 ]
+
+#: Why a reuse-enabled campaign's record carries zero reused evaluations: no compiled specification
+#: matched a prior evaluation at this campaign's own inputs (missing is never a silent zero).
+NO_PRIOR_EVALUATION_MATCHED: Final = "no_proposal_matched_a_prior_evaluation_at_identical_inputs"
 
 #: Phase 1's own declared seed block (the E-P2-2 ruling): a real campaign is neither the
 #: calibration nor the certification block (PD39's seed-manifest identity belongs to the 0C
@@ -461,6 +468,37 @@ def _round_review(critic: Critic | None, proposed: Sequence[Proposal]) -> Critic
     return review_proposals(critic, proposed)
 
 
+def reuse_block(execution: CampaignExecution) -> Mapping[str, object]:
+    """The record's ``reuse`` block: what a reuse-enabled campaign reused, and from where (§15).
+
+    Written **only** when the option was declared (the ``rounds`` block's precedent: a certified
+    record's key set is unchanged), and it names every reuse row — the attempt, the specification's
+    hash, the prior trial id the row records in ``reuses_evaluation_of`` and the prior attempt and
+    campaign that ran the walk — so a reader can follow the reuse back to its evidence without a
+    query. Zero reuse carries its reason (:data:`NO_PRIOR_EVALUATION_MATCHED`), never a bare 0.
+    """
+    rows: list[dict[str, object]] = []
+    for candidate in execution.candidates:
+        prior = candidate.reused_prior
+        if prior is None:
+            continue
+        rows.append(
+            {
+                "attempt_id": candidate.attempt_id,
+                "canonical_hash": candidate.canonical_hash,
+                "trial_id": prior.trial_id,
+                "prior_attempt_id": prior.attempt_id,
+                "prior_campaign_id": prior.campaign_id,
+            }
+        )
+    return {
+        "declared": True,
+        "evaluations_reused": len(rows),
+        "reused": rows,
+        "reason": None if rows else NO_PRIOR_EVALUATION_MATCHED,
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class CampaignOutcome:
     """One campaign's record, the pipeline execution behind it, and the critic after the campaign.
@@ -504,6 +542,8 @@ def run_campaign(
     workers: int = 1,
     panel: object | None = None,
     rounds: int = 1,
+    reuse_prior_evaluations: bool = False,
+    prior_evaluations: PriorEvaluations | None = None,
 ) -> CampaignOutcome:
     """Run one campaign end to end and return its record.
 
@@ -560,16 +600,47 @@ def run_campaign(
             (the ratified K = 2 default), or by raising on an infrastructure/data defect; the round
             it stopped at and the rule that stopped it are recorded in ``record["rounds"]``. The
             default is ``1``: the one-round path is the certified code path, byte for byte.
+        reuse_prior_evaluations: whether the campaign may **reuse a prior registry evaluation**
+            instead of buying the same evidence again (§15; [G p.26] "Exact duplicates can reuse a
+            cached evaluation", [G p.28] "Reopening the family is a new campaign with inherited
+            selection history"). When it is on, a compiled specification whose canonical hash a
+            prior **evaluated** attempt already holds — under this campaign's own inputs, which the
+            resolver proves — is recorded as a ``duplicate`` reusing that evaluation: no walk, no
+            authorization, no budget, no survivor, exactly like a within-campaign duplicate (whose
+            behaviour and counts this option leaves untouched). The record gains its ``reuse`` block
+            **only when the option is declared** (the ``rounds`` precedent: a certified record's key
+            set is unchanged), and the option is a declaration: it never turns itself on.
+        prior_evaluations: the memory the option consults (the parent's resolver, e.g.
+            ``aiquant.phase1.campaign.RegistryPriorEvaluations`` over C1's registry). It is passed
+            exactly when the option is declared — a declared option with no memory refuses
+            (``REUSE_PRIOR_EVALUATIONS_MISSING``) rather than silently evaluating everything, and a
+            memory without the declaration refuses too (the option is never used implicitly).
 
     Raises:
-        CampaignError: any boundary refusal of ``specs/c6_design.md`` §6, or
-            ``CAMPAIGN_ROUNDS_INVALID`` for a round count below one.
+        CampaignError: any boundary refusal of ``specs/c6_design.md`` §6,
+            ``CAMPAIGN_ROUNDS_INVALID`` for a round count below one, or
+            ``REUSE_PRIOR_EVALUATIONS_MISSING`` for the reuse declaration/memory mismatch.
     """
     if isinstance(rounds, bool) or not isinstance(rounds, int) or rounds < 1:
         raise CampaignError(
             f"rounds={rounds!r}: a campaign proposes at least once (round 1 is the certified path, "
             "specs/p2_design.md section 14), so the declared round count is a positive integer",
             CampaignRefusal.CAMPAIGN_ROUNDS_INVALID,
+        )
+    if reuse_prior_evaluations and prior_evaluations is None:
+        raise CampaignError(
+            "reuse_prior_evaluations is declared but no prior-evaluation memory was passed "
+            "(prior_evaluations=...): the option is opt-in and explicit, so a declared reuse that "
+            "has nothing to resolve against refuses rather than silently evaluating everything "
+            "(specs/p2_design.md section 15; [G p.26])",
+            CampaignRefusal.REUSE_PRIOR_EVALUATIONS_MISSING,
+        )
+    if prior_evaluations is not None and not reuse_prior_evaluations:
+        raise CampaignError(
+            "a prior-evaluation memory was passed but reuse_prior_evaluations is not declared: the "
+            "option is never used implicitly, so the declaration and the memory are passed "
+            "together (specs/p2_design.md section 15)",
+            CampaignRefusal.REUSE_PRIOR_EVALUATIONS_MISSING,
         )
     settings.require_frozen()
     require_locked_partition(settings.spec)
@@ -664,6 +735,7 @@ def run_campaign(
                 cache=cache,
                 workers=workers,
                 panel=panel,
+                prior_evaluations=prior_evaluations,
             ),
             budget=budget,
         )
@@ -740,6 +812,11 @@ def run_campaign(
             "stop_reason": stop_reason,
             "per_round": [round_.to_mapping() for round_ in executed],
         }
+    # the reuse declaration's own evidence (§15): what the campaign reused and where the reused
+    # evidence lives. Written exactly when the option is declared — the certified record's key set
+    # (rounds == 1, no reuse) is untouched, byte for byte.
+    if reuse_prior_evaluations:
+        record["reuse"] = dict(reuse_block(aggregate))
     record["world_root"] = str(world_root)
     # the seed's block and its provenance: a declared label, or the frozen manifest that proved it.
     # A Phase-1 campaign declares `phase1` and carries no manifest identity, because none exists

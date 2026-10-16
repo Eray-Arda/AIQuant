@@ -34,7 +34,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
-from aiquant.campaigns.errors import CampaignError
+from aiquant.campaigns.errors import CampaignError, CampaignRefusal
 from aiquant.campaigns.parallel import MAX_WORKERS
 from aiquant.campaigns.phases import drawn_site
 from aiquant.campaigns.pipeline import CampaignExecution
@@ -268,6 +268,22 @@ def build_parser() -> argparse.ArgumentParser:
             "operator declares it"
         ),
     )
+    parser.add_argument(
+        "--reuse-prior-evaluations",
+        action="store_true",
+        help=(
+            "record a re-drawn specification whose canonical hash the registry already holds an "
+            "evaluation of -- at this campaign's own inputs -- as a `duplicate` reusing that "
+            "evaluation instead of walking it again ([G p.26] 'Exact duplicates can reuse a "
+            "cached evaluation'; [G p.28]'s inherited selection history; PD36: re-walking a known "
+            "specification buys no evidence and inflates attempted-N). Reuse consumes no "
+            "evaluation budget, is excluded from the survivors and appears in the record's `reuse` "
+            "block; only prior EVALUATED attempts seed it (a failed or invalid attempt stays "
+            "re-tryable) and a prior attempt whose inputs differ is evaluated fresh. Off by "
+            "default: the certified path never reuses, and only --mode campaign (which opens the "
+            "registry) can honour it"
+        ),
+    )
     return parser
 
 
@@ -394,6 +410,30 @@ def _rounds_line(record: Mapping[str, Any], *, declared: int) -> str:
     )
 
 
+def _reuse_line(record: Mapping[str, Any], *, declared: bool) -> str | None:
+    """The prior-evaluation reuse line (§15): written exactly when the option was declared.
+
+    ``None`` when the option was off, so a certified campaign's printed surface is unchanged; when
+    it was on, the record's own ``reuse`` block is printed (every reuse row, its prior trial id and
+    the prior attempt/campaign that ran the walk, or the block's reason when nothing matched).
+
+    Raises:
+        CampaignError: the option was declared but the record carries no ``reuse`` block — the
+            declaration did not reach the runner, and a run that reads as if nothing was requested
+            is never reported as a success.
+    """
+    if not declared:
+        return None
+    block = record.get("reuse")
+    if not isinstance(block, Mapping):
+        raise CampaignError(
+            "--reuse-prior-evaluations was declared but the campaign record carries no reuse "
+            "block: the declaration did not reach the runner (specs/p2_design.md section 15)",
+            CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+        )
+    return "reuse (prior evaluations): " + json.dumps(dict(block), sort_keys=True)
+
+
 def _workers_line(execution: CampaignExecution) -> str:
     """How the campaign's evaluations ran ([G p.32]: the cap, the mode, the reason).
 
@@ -512,6 +552,15 @@ def _benchmark_line(args: argparse.Namespace, spec: SearchSpec) -> str:
 
 def run_dry_run(args: argparse.Namespace, *, out: Any) -> int:
     """Build a synthetic real-shaped panel (temporary dir), then one fixture campaign."""
+    if args.reuse_prior_evaluations:
+        _write(
+            out,
+            "REFUSED: --reuse-prior-evaluations needs the registry (C1's attempt ledger and its "
+            "campaign receipts are the memory a prior evaluation is resolved from) and the dry run "
+            "opens none -- it writes no registry and reads no data/; the flag is refused here "
+            "rather than silently ignored (specs/p2_design.md section 15)",
+        )
+        return EXIT_REFUSED
     settings = _settings(args, scale="fixture")
     provider = build_provider(args.provider, allow_live_call=bool(args.allow_live_call))
     spec = settings.spec
@@ -738,6 +787,7 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
             declared=declared,
             workers=args.workers,
             campaign_rounds=args.rounds,
+            reuse_prior_evaluations=bool(args.reuse_prior_evaluations),
             cache_dir=(
                 Path(args.cache_dir) if args.cache_dir else Path(args.out_dir) / CACHE_DIR_NAME
             ),
@@ -760,6 +810,9 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
     # (the same lines the dry run prints: one shape for both surfaces)
     _write(out, _counts_line(result.outcome.execution.counts, record))
     _write(out, _rounds_line(record, declared=args.rounds))
+    reuse_line = _reuse_line(record, declared=bool(args.reuse_prior_evaluations))
+    if reuse_line is not None:
+        _write(out, reuse_line)
     _write(out, _critic_line(record))
     _write(out, _exits_line(result.exits))
     _write(out, _failures_line(result.failures))

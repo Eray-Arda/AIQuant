@@ -92,6 +92,7 @@ def synthetic_site(
     spec_path: Path,
     campaign_id: str = "P2-TEST-SYNTH-0001",
     symbols: tuple[str, ...] = FIXTURE_SYMBOLS,
+    fixture: SyntheticFixture | None = None,
 ) -> tuple[P2Site, PanelTables, SyntheticFixture, Path]:
     """A declared fixture site over the synthetic real-shaped panel (the entry's own object).
 
@@ -99,9 +100,15 @@ def synthetic_site(
     through the real builder, the manifest from a declared index row, the discovery context — with
     the generated input set standing in for the frozen releases. Returns ``(site, panel, fixture,
     root)`` with the panel already written under ``root``.
+
+    ``fixture`` builds the panel over an **already generated** input set instead of generating one:
+    the archives are written as zip files, whose entries carry a write timestamp, so two generations
+    of the same span are not byte-identical — a test that needs two sites over one tape (two
+    campaigns of the same world, §15's reuse guard) generates it once and builds both panels from
+    it. The default regenerates, exactly as before.
     """
     panel, fixture, root = synthetic_panel(
-        tmp_path, spec=spec, spec_path=spec_path, symbols=symbols
+        tmp_path, spec=spec, spec_path=spec_path, symbols=symbols, fixture=fixture
     )
     manifest: WorldManifest = make_manifest(
         FIXTURE_WORLD_ID,
@@ -133,18 +140,20 @@ def synthetic_panel(
     spec: SearchSpec,
     spec_path: Path,
     symbols: tuple[str, ...] = FIXTURE_SYMBOLS,
+    fixture: SyntheticFixture | None = None,
 ) -> tuple[PanelTables, SyntheticFixture, Path]:
-    """Generate the fixture's input set and build the panel through the real builder.
+    """Generate the fixture's input set (unless one is given) and build the panel.
 
     Returns:
         ``(panel, fixture, panel_root)`` with the panel already written under ``panel_root``.
     """
-    fixture = synthetic_sources(
-        tmp_path / "inputs",
-        first_day=date_from(spec, "partition.first_discovery_date"),
-        last_day=date_from(spec, "partition.discovery_end"),
-        symbols=symbols,
-    )
+    if fixture is None:
+        fixture = synthetic_sources(
+            tmp_path / "inputs",
+            first_day=date_from(spec, "partition.first_discovery_date"),
+            last_day=date_from(spec, "partition.discovery_end"),
+            symbols=symbols,
+        )
     panel = build_panel_tables(
         spec=spec,
         spec_path=spec_path,
