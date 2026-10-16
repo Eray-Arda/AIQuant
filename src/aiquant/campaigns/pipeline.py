@@ -219,6 +219,13 @@ class CampaignExecution:
     #: was kept when it was (``None`` means the fork pool ran). One shape with the C6 phases.
     workers: int = 1
     workers_reason: str | None = "worker_cap_is_one"
+    #: The canonical hashes an evaluation actually ran for, in declared order — the ledger's own
+    #: attempted set (completed, failed and neighborhood evaluations alike, [G p.26]/C6-R3). A
+    #: driver that runs this pipeline once per **round** (``specs/p2_design.md`` §14) takes the
+    #: campaign's distinct count over this field, because a per-round split can evaluate one
+    #: specification in two rounds (the budget authority charges the duplicate nothing, and PD36's
+    #: registry comparison counts distinct hashes too).
+    evaluated_hashes: tuple[str, ...] = field(default_factory=tuple)
 
     @property
     def unique_evaluations_used(self) -> int:
@@ -946,6 +953,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         workers=workers_used,
         workers_reason=workers_reason,
         neighborhood_trials=tuple(neighborhood_trials),
+        evaluated_hashes=tuple(ledger.unique_hashes),
     )
 
 

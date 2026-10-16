@@ -1,13 +1,18 @@
 """The whole-campaign runner: propose (swappable) then the shared pipeline ([G p.24, 25, 28]).
 
-Design: ``specs/c6_design.md`` sections 5 and 6. The runner:
+Design: ``specs/c6_design.md`` sections 5 and 6, and ``specs/p2_design.md`` §14 for the loop's
+``rounds`` option (E-P2-9: one round is the certified one-round path; two or more run the same
+propose -> review -> execute cycle once per round inside one campaign). The runner:
 
 1. refuses to start without a **FROZEN** spec (``aiquant.search.spec.require_frozen``), a **locked
    partition** (the three ``C0B-MEASURED`` leaves resolved) and a **campaign manifest seeded from
    the frozen seed block** (the seed must be a member of the block the caller claims);
-2. asks the proposer for the campaign's proposals (the only swappable component);
-3. hands them to :func:`aiquant.campaigns.pipeline.execute_campaign` with C1's budget authority;
-4. builds the campaign record from the pipeline's counts.
+2. asks the proposer for the campaign's proposals (the only swappable component), once per round,
+   with the same request every round (no mid-campaign feedback, [G p.28]);
+3. reviews them with the round-start critic (C6-R15) and hands the accepted ones that no stopped
+   family refuses to :func:`aiquant.campaigns.pipeline.execute_campaign` with C1's budget authority;
+4. builds the campaign record from the pipeline's counts, aggregated over the rounds
+   (:mod:`aiquant.campaigns.rounds`).
 
 No clock, no network, no hidden global: every input is a declared argument, and the campaign's
 manifest carries the spec hash, the code commit, the seed, the world manifest and the spec status.
@@ -42,6 +47,17 @@ from aiquant.campaigns.record import (
     CRITIC_VERSION_REASON_NO_EVIDENCE,
     PROMPT_HASH_REASON_NO_LLM,
     campaign_record,
+)
+from aiquant.campaigns.rounds import (
+    FIXED_BUDGET_REACHED,
+    ROUNDS_EXHAUSTED,
+    CampaignRound,
+    budget_reached,
+    campaign_critic_block,
+    campaign_execution,
+    round_numbering,
+    stop_after,
+    stopped_families,
 )
 from aiquant.campaigns.seeds import CALIBRATION, CERTIFICATION, unused_seed_probe
 from aiquant.nulls.manifest import DesignRole, WorldIndexRow, WorldManifest, design_index
@@ -433,6 +449,18 @@ def review_proposals(critic: Critic, proposals: Sequence[Proposal]) -> CriticRev
     )
 
 
+def _round_review(critic: Critic | None, proposed: Sequence[Proposal]) -> CriticReview | None:
+    """One round's [G p.28] propose-stage filter (``None``: this campaign runs no critic).
+
+    The loop's own call site for :func:`review_proposals`: the instance it passes is the successor
+    the previous round produced (C6-R15's cross-round state), and the review it returns is that
+    round's recorded evidence and the state the next round starts from.
+    """
+    if critic is None:
+        return None
+    return review_proposals(critic, proposed)
+
+
 @dataclass(frozen=True, slots=True)
 class CampaignOutcome:
     """One campaign's record, the pipeline execution behind it, and the critic after the campaign.
@@ -475,6 +503,7 @@ def run_campaign(
     critic_evidence: CriticEvidence | None = None,
     workers: int = 1,
     panel: object | None = None,
+    rounds: int = 1,
 ) -> CampaignOutcome:
     """Run one campaign end to end and return its record.
 
@@ -521,10 +550,27 @@ def run_campaign(
             the recorded ``critic_version`` is derived from it (and a ``critic_version`` that
             disagrees is refused), so the field names a critic whose evidence exists in the same
             artefact rather than a string assembled separately from the review it claims.
+        rounds: how many **rounds** the campaign may propose (``specs/p2_design.md`` §14; E-P2-9).
+            One round is one proposer call: the same request every round (no mid-campaign feedback,
+            [G p.28]), the critic reviewing all of the round's proposals against the round-start
+            state and advancing at the round's close (C6-R15), the accepted proposals entering the
+            frozen pipeline once per round. The loop stops at the campaign's fixed budget ([G p.28]:
+            it never authorizes a round it cannot pay for), at a family whose fixed variants all
+            failed the screens, at two consecutive rounds with zero accepted-and-evaluable proposals
+            (the ratified K = 2 default), or by raising on an infrastructure/data defect; the round
+            it stopped at and the rule that stopped it are recorded in ``record["rounds"]``. The
+            default is ``1``: the one-round path is the certified code path, byte for byte.
 
     Raises:
-        CampaignError: any boundary refusal of ``specs/c6_design.md`` §6.
+        CampaignError: any boundary refusal of ``specs/c6_design.md`` §6, or
+            ``CAMPAIGN_ROUNDS_INVALID`` for a round count below one.
     """
+    if isinstance(rounds, bool) or not isinstance(rounds, int) or rounds < 1:
+        raise CampaignError(
+            f"rounds={rounds!r}: a campaign proposes at least once (round 1 is the certified path, "
+            "specs/p2_design.md section 14), so the declared round count is a positive integer",
+            CampaignRefusal.CAMPAIGN_ROUNDS_INVALID,
+        )
     settings.require_frozen()
     require_locked_partition(settings.spec)
     require_fitted_generator(settings.spec)
@@ -561,42 +607,88 @@ def run_campaign(
     )
     if provenance is not None:
         provenance.start_campaign(campaign_id)
-    proposed = proposer.propose(request)
-    review: CriticReview | None = None if critic is None else review_proposals(critic, proposed)
-    proposals = proposed if review is None else review.accepted
+    # the declared venue baseline is resolved once, before the first round: a series that does not
+    # align refuses here, before any call is made (the same refusal, one spend earlier)
     baseline_returns, baseline_note = venue_series(
         world, decisions=decisions, return_days=return_days, declared=declared_baseline
     )
     if declared_baseline_note:
         baseline_note = f"{baseline_note}; {declared_baseline_note}"
-    execution = execute_campaign(
-        CampaignRequest(
-            campaign_id=campaign_id,
-            code_commit=settings.code_commit,
-            seed=seed,
-            proposals=proposals,
-            world=world,
-            decision_days=decisions,
-            return_days=return_days,
-            baseline_returns=baseline_returns,
-            context=world.context,
-            limits=settings.limits,
-            portfolio=settings.portfolio,
-            parameters=settings.parameters,
-            bootstrap_seed=seed,
-            bootstrap_repetitions=settings.bootstrap_repetitions,
-            block_length_days=settings.block_length_days,
+    # ---- the loop (E-P2-9; one round is the certified code path) ------------------------------
+    # propose (the same request every round) -> review all of the round's proposals against the
+    # round-start state -> execute the accepted ones -> the critic advances at the round boundary.
+    executed: list[CampaignRound] = []
+    stop_reason = ROUNDS_EXHAUSTED
+    reviewer = critic
+    emitted = 0
+    for index in range(1, rounds + 1):
+        if executed and budget_reached(
+            executed,
+            max_hypotheses=settings.max_hypotheses,
             unique_evaluations_max=settings.unique_evaluations_max,
-            neighborhood_max_slots=settings.neighborhood_max_slots,
-            neighborhood_max_evaluations=settings.neighborhood_max_evaluations,
-            shortlist_cap=settings.shortlist_cap,
-            baseline_note=baseline_note,
-            cache=cache,
-            workers=workers,
-            panel=panel,
-        ),
-        budget=budget,
-    )
+        ):
+            # [G p.28]: "The scheduler refuses further evaluations when the budget is exhausted" -
+            # the driver never authorizes a round the campaign can no longer pay for
+            stop_reason = FIXED_BUDGET_REACHED
+            break
+        proposed = round_numbering(
+            proposer.propose(request), campaign_id=campaign_id, emitted_before=emitted
+        )
+        emitted += len(proposed)
+        review = _round_review(reviewer, proposed)
+        accepted = proposed if review is None else review.accepted
+        stopped = stopped_families([round_.execution for round_ in executed])
+        entering = tuple(proposal for proposal in accepted if proposal.family not in stopped)
+        execution = execute_campaign(
+            CampaignRequest(
+                campaign_id=campaign_id,
+                code_commit=settings.code_commit,
+                seed=seed,
+                proposals=entering,
+                world=world,
+                decision_days=decisions,
+                return_days=return_days,
+                baseline_returns=baseline_returns,
+                context=world.context,
+                limits=settings.limits,
+                portfolio=settings.portfolio,
+                parameters=settings.parameters,
+                bootstrap_seed=seed,
+                bootstrap_repetitions=settings.bootstrap_repetitions,
+                block_length_days=settings.block_length_days,
+                unique_evaluations_max=settings.unique_evaluations_max,
+                neighborhood_max_slots=settings.neighborhood_max_slots,
+                neighborhood_max_evaluations=settings.neighborhood_max_evaluations,
+                shortlist_cap=settings.shortlist_cap,
+                baseline_note=baseline_note,
+                cache=cache,
+                workers=workers,
+                panel=panel,
+            ),
+            budget=budget,
+        )
+        executed.append(
+            CampaignRound(
+                index=index,
+                proposed=proposed,
+                entering=entering,
+                critic=review,
+                stopped_families=len(accepted) - len(entering),
+                execution=execution,
+            )
+        )
+        # C6-R15: the instance threaded into the next round is exactly the successor this round's
+        # review produced (nothing is cloned silently), so the campaign's selection history
+        # accumulates across rounds
+        reviewer = None if review is None else review.critic
+        reason = stop_after(executed)
+        if reason is not None:
+            stop_reason = reason
+            break
+    aggregate = campaign_execution(executed, campaign_id=campaign_id)
+    # the proposals the campaign actually worked on (the accepted ones the family stop did not
+    # refuse - what the pipeline saw, one round at a time): the record's family structure
+    proposals = tuple(proposal for round_ in executed for proposal in round_.entering)
     reviewed_by, critic_reason = _recorded_critic(campaign_id, critic_version, critic_evidence)
     record = campaign_record(
         campaign_id=campaign_id,
@@ -605,7 +697,7 @@ def run_campaign(
         design=design,
         seed=seed,
         proposals=proposals,
-        counts=execution.counts,
+        counts=aggregate.counts,
         spec_path=settings.spec_path,
         spec_status_required=FROZEN_STATUS,
         spec_sha256=settings.spec.sha256,
@@ -619,7 +711,7 @@ def run_campaign(
             critic.version if critic is not None else reviewed_by
         ),
         critic_version_reason=critic_reason,
-        critic=None if review is None else review.to_mapping(),
+        critic=None if critic is None else campaign_critic_block(executed),
         feedback=declared_feedback(settings.spec),
         runtime_cost=None,
         scale=settings.scale,
@@ -629,14 +721,25 @@ def run_campaign(
         ),
     )
     record["budget"] = {
-        "hypothesis_proposals": execution.counts.proposals,
+        "hypothesis_proposals": aggregate.counts.proposals,
         "hypothesis_proposals_max": settings.max_hypotheses,
-        "unique_evaluations_used": execution.counts.unique_evaluations_used,
+        "unique_evaluations_used": aggregate.counts.unique_evaluations_used,
         "unique_evaluations_max": settings.unique_evaluations_max,
         "scheduler_ceiling_respected": (
-            execution.counts.unique_evaluations_used <= settings.unique_evaluations_max
+            aggregate.counts.unique_evaluations_used <= settings.unique_evaluations_max
         ),
     }
+    # the loop's own evidence (§14): the rounds it ran, the rule that ended it, and one row per
+    # round. Written when the campaign **declares** a multi-round shape - the loop's evidence exists
+    # exactly when the loop is a loop; a `rounds=1` campaign's record is the certified one, byte for
+    # byte (§14's scope guarantee: "every certified caller ... is byte-identical"), and its round
+    # count is the caller's declaration, which the phase-1 CLI prints beside the record.
+    if rounds > 1:
+        record["rounds"] = {
+            "count": len(executed),
+            "stop_reason": stop_reason,
+            "per_round": [round_.to_mapping() for round_ in executed],
+        }
     record["world_root"] = str(world_root)
     # the seed's block and its provenance: a declared label, or the frozen manifest that proved it.
     # A Phase-1 campaign declares `phase1` and carries no manifest identity, because none exists
@@ -660,8 +763,6 @@ def run_campaign(
         "decision_scenario": str(settings.spec.value("costs.decision_scenario")),
         "scenarios_reported": list(settings.spec.value("costs.all_scenarios_reported")),
     }
-    record["held_families"] = list(execution.held_families)
-    record["frozen_families"] = list(execution.frozen_families)
-    return CampaignOutcome(
-        record=record, execution=execution, critic=None if review is None else review.critic
-    )
+    record["held_families"] = list(aggregate.held_families)
+    record["frozen_families"] = list(aggregate.frozen_families)
+    return CampaignOutcome(record=record, execution=aggregate, critic=reviewer)

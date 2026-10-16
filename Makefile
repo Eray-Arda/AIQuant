@@ -370,7 +370,11 @@ phase1-dry-run:
 # design/manifest pair) and E-P2-3 (the frozen runner has no declared-baseline parameter, and
 # D148 binds Phase 1 to the frozen PB5 benchmark artefact). A live provider is opt-in and manual:
 #   uv run python -m aiquant.phase1.cli --mode campaign --provider deepseek --allow-live-call \
-#     --seed <int> --expected-block <block> --world-id <id> --design <name>
+#     --seed <int> --expected-block <block> --world-id <id> --design <name> --rounds <n>
+# `--rounds` (default 1) is how many proposal rounds the campaign may run (E-P2-9, specs/p2_design.md
+# section 14): the campaign's shape is a declaration like --seed, the loop stops on its own rules
+# (the fixed budget, a family whose variants all failed the screens, two consecutive empty rounds),
+# and the record's `rounds` block names the rounds that ran and the rule that stopped the campaign.
 p2:
 	uv run python -m aiquant.phase1.cli $(P2_ARGS)
 # WP12 (Gate A3): the equity reconciliation packet. Reads the COMMITTED runner reports

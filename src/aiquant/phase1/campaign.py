@@ -27,10 +27,13 @@ propose-stage critic filter are the runner's. What this module adds:
   (E-P2-4 terminated instruments, E-P2-6 no measured slice, E-P2-7 the evaluator's declared sizing
   terms), each stated with its reason and read from the run's own objects.
 
-No live call is made here unless a caller passes a live provider. The only ``aiquant.campaigns``
-code the controller's rulings changed for this package is the runner's declared-baseline parameter
-and the record's ``baseline.declared`` block (``specs/p2_design.md`` §13.2); the decision function,
-the budget ceiling and every other refusal boundary are the runner's own, unchanged.
+No live call is made here unless a caller passes a live provider. The ``aiquant.campaigns`` code the
+controller's rulings changed for this package is the runner's declared-baseline parameter, the
+record's ``baseline.declared`` block (``specs/p2_design.md`` §13.2) and the runner's ``rounds``
+option with the record's ``rounds`` block (§14, E-P2-9: this entry passes the declared
+``campaign_rounds`` and prints a round's priced plan before each of its proposer calls); the
+decision function, the budget ceiling and every other refusal boundary are the runner's own,
+unchanged.
 """
 
 from __future__ import annotations
@@ -49,6 +52,7 @@ from aiquant.campaigns.interfaces import (
     CritiqueOutcome,
     FeedbackPayload,
     Proposal,
+    Proposer,
     ProposerRequest,
 )
 from aiquant.campaigns.parallel import MAX_WORKERS
@@ -589,6 +593,7 @@ def run_p2_campaign(
     declared: DeclaredVenueBaseline | None = None,
     workers: int = 1,
     cache_dir: Path | None = None,
+    campaign_rounds: int = 1,
 ) -> P2CampaignResult:
     """Run the one bounded campaign through the frozen runner, with the Phase-1 roles.
 
@@ -622,6 +627,13 @@ def run_p2_campaign(
             in-world construction and the day the artefact does not cover is dropped and recorded
             rather than trimmed inside the runner. ``None`` is the fixture-scale path, where C6-R8's
             in-world series covers the site's own grid.
+        campaign_rounds: how many proposal rounds the campaign may run (E-P2-9; §14). One round is
+            one proposer call — the same request every round, no mid-campaign feedback — and the
+            loop stops on its own rules (the fixed budget, a family whose variants all failed the
+            screens, two consecutive empty rounds) before the declared count is spent; the record's
+            ``rounds`` block names the rounds that ran and the rule that stopped the campaign. The
+            default is ``1``: the one-round path is the certified one, and the caller declares the
+            campaign's shape rather than inheriting a bigger number.
 
     Raises:
         CampaignError: any runner refusal, or ``CAMPAIGN_COUNT_MISMATCH`` when the registry's counts
@@ -646,18 +658,6 @@ def run_p2_campaign(
         max_output_tokens=PROPOSER_MAX_OUTPUT_TOKENS,
     )
     critic = LlmCritic(provider, checks=limits.critic_checks, seed=config.seed)
-    if cost_log is not None:
-        cost_log(
-            campaign_cost_plan(
-                provider=provider,
-                proposer_prompt=prompt,
-                proposer_completion_tokens=PROPOSER_MAX_OUTPUT_TOKENS,
-                # the ceiling a campaign can spend on reviews: the hypothesis ceiling times the
-                # critic's re-ask cap ([G p.28]'s ceiling is the reviews; every attempt is a call)
-                critic_calls=settings.max_hypotheses * CRITIC_ATTEMPTS,
-                critic_completion_tokens=critic.max_output_tokens,
-            ).text()
-        )
     registry_budget: RegistryBudget | None = (
         None
         if registry is None
@@ -667,6 +667,30 @@ def run_p2_campaign(
         InMemoryBudget(ceiling=settings.unique_evaluations_max)
         if registry_budget is None
         else registry_budget
+    )
+
+    def round_plan(round_index: int) -> str:
+        """One round's printed plan ([G p.29]: the licence to spend is priced before it is spent).
+
+        Printed before **that round's** proposer call (§14), so an operator watching a multi-round
+        campaign sees what each round may cost before it is asked for. The proposer line is exact
+        (its prompt exists), the critic line carries the reviews a round can make — the hypothesis
+        ceiling times the critic's re-ask cap, its prompt bytes unknown until the proposals exist —
+        and the last line names the round and what the budget authority reports before it.
+        """
+        plan = campaign_cost_plan(
+            provider=provider,
+            proposer_prompt=prompt,
+            proposer_completion_tokens=PROPOSER_MAX_OUTPUT_TOKENS,
+            # the ceiling a campaign round can spend on reviews: the hypothesis ceiling times the
+            # critic's re-ask cap ([G p.28]'s ceiling is the reviews; every attempt is a call)
+            critic_calls=settings.max_hypotheses * CRITIC_ATTEMPTS,
+            critic_completion_tokens=critic.max_output_tokens,
+        )
+        return f"{plan.text()}\n  round {round_index} of {campaign_rounds}: {_budget_line(budget)}"
+
+    logged_proposer: Proposer = (
+        proposer if cost_log is None else _LoggedProposer(proposer, log=cost_log, plan=round_plan)
     )
     logged: Critic = (
         critic if cost_log is None else _LoggedCritic(critic, log=cost_log, provider=provider)
@@ -690,7 +714,7 @@ def run_p2_campaign(
         world_root=site.root,
         decisions=grid,
         return_days=grid,
-        proposer=proposer,
+        proposer=logged_proposer,
         budget=budget,
         seed_manifest=seed_manifest,
         declared_baseline=None if declared is None else declared.baseline,
@@ -699,6 +723,7 @@ def run_p2_campaign(
         critic_evidence=_CriticEvidence(critic, config.campaign_id),
         workers=workers,
         panel=panel,
+        rounds=campaign_rounds,
     )
     _record_grid_and_limits(
         outcome.record,
@@ -1056,6 +1081,80 @@ class _LoggedCritic:
     def accept(self, proposal: Proposal) -> _LoggedCritic:
         """The advanced copy (the selection history accumulates in the delegate, as it must)."""
         return _LoggedCritic(self._inner.accept(proposal), log=self._log, provider=self._provider)
+
+
+def _budget_line(budget: BudgetAuthority) -> str:
+    """What the spend authority reports before a round's call (never a guessed count).
+
+    Both authorities the campaign path builds expose their own count — C1's ledger its authorized
+    distinct hashes, the pure counter its used set — so the line is read, not computed. A foreign
+    authority that exposes neither is reported as such rather than as a zero (missing is never
+    zero).
+    """
+    tail = "unique evaluations authorized before this round's call"
+    if isinstance(budget, RegistryBudget):
+        return f"authorized={budget.authorized}/{budget.ceiling} {tail}"
+    if isinstance(budget, InMemoryBudget):
+        return f"authorized={len(budget.used)}/{budget.ceiling} {tail}"
+    return f"the budget authority reports no count ({tail})"
+
+
+class _LoggedProposer:
+    """The proposer with the priced plan of each round printed **before** that round's call.
+
+    ``specs/p2_design.md`` §14: "The per-round cost plan is printed before each round's proposer
+    call (the pattern the campaign plan already uses: [G p.29]'s licence to spend is priced before
+    it is spent)". The runner's loop calls ``propose`` once per round, so wrapping the proposer puts
+    the plan exactly where the design puts it — before every call, the first one included — without
+    the frozen runner knowing anything about prices or prompts.
+
+    The wrapper is transparent otherwise: ``policy_version``, the recorded seed and the [G p.25]
+    provenance are the wrapped proposer's own, so the record and the runner's provenance read the
+    same values with or without the log.
+    """
+
+    def __init__(
+        self, inner: LlmProposer, *, log: Callable[[str], None], plan: Callable[[int], str]
+    ) -> None:
+        self._inner = inner
+        self._log = log
+        self._plan = plan
+        self._calls = 0
+
+    @property
+    def policy_version(self) -> str:
+        """The wrapped proposer's policy version (PD53: the record names the policy)."""
+        return self._inner.policy_version
+
+    @property
+    def proposer_seed(self) -> int | None:
+        """The wrapped proposer's recorded model seed ([G p.25])."""
+        return self._inner.proposer_seed
+
+    @property
+    def proposer_seed_reason(self) -> str | None:
+        """Why the wrapped proposer records no seed, or ``None`` when it records one."""
+        return self._inner.proposer_seed_reason
+
+    def start_campaign(self, campaign_id: str) -> None:
+        """Open the recording scope on the wrapped proposer ([G p.25]: one campaign's own calls)."""
+        self._inner.start_campaign(campaign_id)
+
+    @property
+    def prompt_hash(self) -> str | None:
+        """The wrapped proposer's recorded prompt hash (over its calls, rounds included)."""
+        return self._inner.prompt_hash
+
+    @property
+    def prompt_hash_reason(self) -> str | None:
+        """Why the wrapped proposer records no prompt hash, or ``None`` when it records one."""
+        return self._inner.prompt_hash_reason
+
+    def propose(self, request: ProposerRequest) -> tuple[Proposal, ...]:
+        """Print this round's priced plan, then delegate the call."""
+        self._calls += 1
+        self._log(self._plan(self._calls))
+        return self._inner.propose(request)
 
 
 @dataclass(frozen=True, slots=True)
