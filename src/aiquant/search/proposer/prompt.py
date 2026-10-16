@@ -25,7 +25,11 @@ The request block (schema v2) also publishes the **input vocabularies** the mode
 know: the evaluator's readable fields and the compiler's frozen window grid
 (:attr:`ProposalLimits.readable_fields` / :attr:`ProposalLimits.window_grid_days`), so a declared
 source can be executable under the pipeline's pre-evaluation availability check
-(``docs/phase1_llm_proposer.md`` section 9; P1-REAL-0001 ran zero evaluations without them).
+(``docs/phase1_llm_proposer.md`` section 9; P1-REAL-0001 ran zero evaluations without them). The
+same block is what the fixed text's budget paragraph points at: the draw ceilings are named as the
+request's ``limits`` keys, and their values and the start list reach the model only through
+``limits`` - no ceiling, and no family name, is baked into the policy text
+(``docs/phase1_llm_proposer.md`` section 10; ``specs/lpr_design.md`` section 9).
 
 The response contract is the [G p.28] hypothesis card. Every one of the seven card fields must be
 **present** in a proposal; a field may be null only with a non-empty reason (the 0C record's
@@ -127,12 +131,30 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: because the model could not know the readable-field vocabulary or the window grid, and the
 #: example itself read `past_funding_sum`, which the pipeline's panel does not carry
 #: (docs/phase1_llm_proposer.md section 9).
+#:
+#: **The budget paragraph is the third same-day fix (policy v4).** The seven real campaigns drew 3
+#: proposals per round in a single family against `search.hypotheses_max = 20`, and P1-REAL-0007
+#: ended on `stopped_family_all_variants_failed` with 2 unique evaluations of 1,000: "Propose at
+#: most the declared number of hypotheses" read as a licence to draw small. The paragraph now names
+#: the **request's own** `limits` keys - never a literal, so no ceiling is baked into fixed text and
+#: no stale 20 can contradict the block beside it - says the budget is there to be used, qualifies
+#: family diversity by what the published `available_inputs` vocabulary can express (the funding
+#: family is not expressible in the current panel), and carries [G p.28]'s own quality bar: "not a
+#: target to fill with duplicates" (docs/phase1_llm_proposer.md section 10; specs/lpr_design.md
+#: section 9).
 SYSTEM_PROMPT: Final = (
     "You are the hypothesis proposer of a preregistered quantitative research protocol "
     "([G p.28]). You see only the discovery-region summary and the recorded feedback payload in "
     "the request, and you must not assume any other information exists.\n"
-    "Propose at most the declared number of hypotheses. Each hypothesis names one family from the "
-    "declared start list, declares its variants, and carries the seven-field hypothesis card:\n"
+    "The request's `limits` declare this request's budget: up to `max_hypotheses` distinct "
+    "hypotheses, each with up to `max_variants_per_hypothesis` declared variants (the [G p.28] "
+    "pilot ceilings). Use that budget: proposing several distinct, independently reasoned "
+    "hypotheses is preferred to one, and diversity across the declared start-list families is "
+    "encouraged wherever the published `available_inputs` vocabulary can express them. Those "
+    "ceilings are a suggested pilot ceiling, not a target to fill with duplicates ([G p.28]): "
+    "every hypothesis still carries its own reasoning.\n"
+    "Each hypothesis names one family from the declared start list, declares its variants, and "
+    "carries the seven-field hypothesis card:\n"
     "  what_is_predicted, over_what_horizon, why_the_effect_might_exist, why_it_survives_costs, "
     "which_population, what_would_refute_it, which_known_factor_could_explain_it.\n"
     "Every card field must be present in your response. A field you cannot state is null WITH a "

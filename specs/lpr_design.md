@@ -390,3 +390,144 @@ program reading a field outside `campaigns.pipeline.READABLE_FIELDS` =
 6. **No decision-log entry.** `docs/decision_log.md` is outside this package's declared touch set;
    the delta in `docs/phase1_llm_proposer.md` carries the decision text for the controller to
    record or ratify.
+
+## 9. The proposal-width nudge (prompt policy v4, 2026-10-16)
+
+Status: **design, 2026-10-16** (the second same-day delta of this document). Authority: the
+controller's package brief for the proposal-width nudge (2026-10-16), the seven real Phase-1
+campaigns' own records (`data/reports/phase1/P1-REAL-0001..0007`, read-only) and the controller's
+journal of them (`docs/status.md` section 7, the P2 attempt entries). [G] =
+`docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf`; [G p.28] is the page that
+owns the numbers this delta is anchored on. This delta adds **no threshold and no number of its
+own**: every ceiling it names is a frozen spec leaf or a [G p.28] sentence.
+
+**Scope.** The system prompt's *text* only: `SYSTEM_PROMPT`
+(`src/aiquant/search/proposer/prompt.py`) and the version constant with its reason
+(`LLM_PROPOSER_POLICY_VERSION`, `src/aiquant/search/proposer/llm.py`). **The request's wire shape
+stays schema v2**, the [G p.28] card contract is untouched, `parse_response` is untouched, the
+frozen ceilings, the start list, the critic checks and the pipeline are untouched, and no record
+field is added, renamed or re-typed. `specs/search_spec.yaml` is not touched.
+`src/aiquant/search/dsl/**` and `src/aiquant/search/eval/**` are another agent's package (the
+declared-parameter binding) and are not touched.
+
+### 9.1 The evidence: the search is starved by the draw size, not by the budget
+
+The frozen ceilings are `search.hypotheses_max = 20`, `proposer.variants_per_hypothesis_max = 5`
+and `search.unique_evaluations_max = 1000` ([G p.28]: "Use 20 hypothesis proposals, at most five
+declared variants each, plus a fixed neighborhood study, with a hard total ceiling of 1,000 unique
+evaluations"). Measured from the records (every campaign that left one ran the live proposer under
+`proposer_policy_version = llm-p1-proposer-v3` at request schema v2; the live model is the record
+provider's `gpt-4.1-mini-2025-04-14` per `docs/decision_log.md` D150 and the package brief - a
+record carries the policy version, not a model id):
+
+| campaign | model's draw (critic-reviewed proposals) | distinct families | entered the pipeline | unique evaluations used | ceiling reached |
+|---|---|---|---|---|---|
+| P1-REAL-0003 | 3 | 1 (`trend`) | 2 | 2 | no |
+| P1-REAL-0004 | 3 | 1 (`trend`) | 2 | 2 | no |
+| P1-REAL-0005 | 3 | 1 (`trend`) | 3 | 3 | no |
+| P1-REAL-0006 | 3 | 1 (`trend`) | 1 | 1 | no |
+| P1-REAL-0007 (`rounds=3`) | 9 (3 per round) | 1 (`trend`) | 2 | 2 | no |
+
+* **`budget.hypothesis_proposals`** in a record counts the proposals that entered the pipeline
+  (`StageCounts.proposals`, `src/aiquant/campaigns/runner.py`), and `hypothesis_families.count`
+  counts the distinct families among them (`campaigns/pipeline.py`): one, `trend`, in every
+  campaign. The critic's own board holds the fuller draw (`critic.board`, 3 rows in 0003-0006, 9 in
+  0007; the controller's journal states "round 1: 3 proposed" and "the model's draws converge on
+  the trend family").
+* **P1-REAL-0007 stops on the family rule, not on the budget**: `rounds.per_round[*].proposed` =
+  3 / 3 / 3, `stop_reason = stopped_family_all_variants_failed`, `stopped_families` 0 / 2 / 3, with
+  2 unique evaluations of 1,000 and 2 proposals entering of 20. The re-proposed families were
+  already stopped, so the draws could not open new ground.
+* **P1-REAL-0001** (the zero-evaluation campaign, doc §9) and **0002** (an infrastructure crash,
+  journal section 7) left no `record.json`; the tally above is the five records that exist.
+
+**The reading.** The model treats "Propose at most the declared number of hypotheses" as a licence
+to draw one to three, all inside the single family it reasons about first; the search never gets
+near 20 hypotheses, 5 variants per hypothesis or 1,000 evaluations, and the multi-round driver
+ends the campaign by its family stop. The starvation is on the model's side of a contract the
+budget already permits - which is what this delta addresses, with words rather than a wire change.
+
+### 9.2 The nudge (exact text, doc §10)
+
+The sentence "Propose at most the declared number of hypotheses." is replaced by a paragraph that
+(a) anchors the draw on the request's own **declared limits** - the keys `max_hypotheses` and
+`max_variants_per_hypothesis`, never a literal - (b) says the budget is there to be used, preferring
+several distinct independently reasoned hypotheses to one and encouraging diversity across the
+declared start-list families *wherever the published `available_inputs` vocabulary can express
+them*, and (c) keeps the [G p.28] quality bar verbatim: the ceilings are "not a target to fill with
+duplicates". The full new text is in `docs/phase1_llm_proposer.md` §10.2 and the code constant.
+
+Three properties are part of the design, not the prose:
+
+* **Anchored, not hardcoded.** The fixed system text names the limits *keys*; the numbers and the
+  start list reach the model only through the canonical request block, which
+  `PromptEnvelope.as_mapping` already publishes. A prompt that baked `20` in would go stale the day
+  the spec moves, and would contradict the block it is sent beside.
+* **Truthful about the panel.** The funding family is **not expressible** under the published
+  vocabulary (the panel carries `close`, `eligible`, `quote_volume`; doc §9.4 and §8 item 5 are the
+  standing flag). The nudge therefore does not demand a family spread as such - it asks for it
+  "wherever the published `available_inputs` vocabulary can express them", which is the only claim
+  the pipeline can honour. The start-list tension remains the controller's ruling to make; this
+  delta must not manufacture an unexpressible proposal.
+* **No filler.** The nudge carries [G p.28]'s own qualifier and keeps the card/parse contract as the
+  bar; the ceilings are a ceiling. A model that draws one very good hypothesis remains compliant.
+
+### 9.3 Versions (the two axes, PD53)
+
+* `LLM_PROPOSER_POLICY_VERSION` **v3 → `llm-p1-proposer-v4`**: the system prompt *text* changed
+  (PD53: "a prompt change is a new `proposer_policy_version`, never a silent edit"). The reason is
+  recorded in the constant's own comment and in doc §10.3.
+* `PROMPT_SCHEMA_VERSION` **stays `p1-proposal-request-v2`**: the request block's wire shape did not
+  change, so naming a new schema would be its own silent inaccuracy. The two versions move
+  independently: the schema names the block's shape, the policy names the prompt that interprets
+  it.
+* `LLM_CRITIC_VERSION` **stays `llm-p1-critic-v1`**: no critic text, check or input changed.
+
+### 9.4 Invariants
+
+* **INV-12 anchored text**: `SYSTEM_PROMPT` names `max_hypotheses`, `max_variants_per_hypothesis`
+  and the declared start list as *keys/references*, and carries neither the ceiling's value nor any
+  start-list family name; the values reach the model only through the request block. Rendering the
+  same envelope with different declared ceilings yields a byte-identical system message and
+  different `limits` values in the user message.
+* **INV-13 the contract is unchanged**: the card fields, the parse refusals, the ceilings and the
+  schema are exactly what they were under v3; an over-draw is still refused
+  (`PROPOSAL_LIMIT_EXCEEDED`), never truncated, and is still not re-asked.
+* **INV-1..INV-11** (sections 2-4) hold unchanged: determinism, no overwrite, billed-means-recorded,
+  bounded attempts, the vocabularies, the critic's record discipline.
+
+### 9.5 Failure modes
+
+| Situation | Record | Outcome |
+|---|---|---|
+| the model uses the budget (several distinct hypotheses) | `proposed` counts rise; each is reviewed and screened as before | the pipeline's existing rules decide, unchanged |
+| the model over-draws (> `max_hypotheses`) | one call row with `PROPOSAL_LIMIT_EXCEEDED` | refusal raised on the first occurrence; no truncation, no re-ask (unchanged) |
+| the model declares a family the panel cannot express (e.g. `past_funding_interaction`) with a source reading a non-panel field | one row, then the pipeline's screen records `reliance_on_an_unavailable_input` | refused at the pre-evaluation screen as before; the nudge's "wherever the published `available_inputs` vocabulary can express them" is the prompt-side guard (§9.2) |
+| the model pads with near-copies | the critic's `already_represented` and the pipeline's dedup record them; the prompt states [G p.28]'s "not a target to fill with duplicates" | unchanged rules; the failure is visible in the counts |
+
+### 9.6 Acceptance-test mapping
+
+| Brief's acceptance test | Test |
+|---|---|
+| the prompt-text assertions updated to v4 | `tests/unit/search/test_p1_resilience.py::test_the_recording_names_the_reask_policy_version`, `::test_the_campaign_record_carries_the_bumped_policy_version`, `::test_the_dry_run_session_evidence_names_the_policy_and_the_attempts` (the three v3 pins moved to v4) |
+| the version axes: the text moved, the schema did not | `tests/unit/search/test_p1_proposal_width.py::test_the_policy_version_moved_to_v4_and_the_request_schema_did_not` (policy v4, schema v2, critic v1) |
+| the conformance leg: the prompt example through parse → compile (→ evaluation when the binding lands) | `tests/unit/search/test_p1_request_vocabularies.py::test_the_example_passes_the_parser_the_compiler_and_the_availability_check` - **compile-only in this base**: the declared-parameter binding (`dsl`/`eval`) has not landed here, so the evaluation leg is the other package's to add; this delta changes no example, no card and no ceiling |
+| the nudge is stated and never asks for filler | `test_the_prompt_uses_the_budget_and_keeps_the_quality_bar` (the declared keys, the "preferred" clause, [G p.28]'s "not a target to fill with duplicates", the availability-qualified diversity clause) |
+| the nudge is anchored to the declared numbers, not a hardcoded 20 | `test_the_declared_ceiling_is_rendered_into_the_request_not_the_fixed_text` (parametrized over 1/6/20) and `test_one_fixed_text_and_three_different_declared_ceilings` (three declared ceilings ⇒ three different `limits` values in the user block, one byte-identical system message; the spec's `20` absent from the fixed text) |
+| the declared ceiling and the start list reach the model through the request | `test_the_declared_ceiling_and_the_start_list_reach_the_model_in_the_request` (the canonical `limits` fragment with the declared value; the frozen list's canonical fragment; no family name in the fixed text) |
+| the deterministic dry run still works (the fake provider ignores prompts) | `tests/unit/search/test_p1_dry_run_cli.py`, `tests/unit/search/test_p1_card_and_recording.py`, `tests/unit/phase1/*` - all unchanged and green: `FakeProvider` reads the request block only (`providers.py::_proposals`) |
+
+### 9.7 Escalations
+
+7. **The `past_funding_interaction` tension becomes load-bearing under this nudge** (doc §9.4, §8
+   item 5): a model encouraged to diversify families may try to declare the funding family, and the
+   published vocabulary cannot express it. The prompt's qualifier is the guard this package can
+   honestly ship; whether the frozen start list should keep a family the panel cannot express is the
+   controller's ruling.
+8. **The draw size is not a recorded field.** A campaign record carries the proposal counts, not the
+   number of hypotheses the model drew per round (a hypothesis is variant-level represented by its
+   proposals), so this delta's evidence is reconstructed from `critic.board` and
+   `rounds.per_round[*].proposed`. If the controller wants the draw size per round as first-class
+   evidence, that is a record-shape change for the P2 package, not this one.
+9. **No decision-log entry** (`docs/decision_log.md` is outside this package's touch set): the delta
+   text in `docs/phase1_llm_proposer.md` §10 is for the controller to record or ratify.

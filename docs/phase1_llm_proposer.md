@@ -445,3 +445,91 @@ expressible from the model's side either; whether the scripted proposer's fundin
 deliberate pre-rejection or a residual inconsistency is a design ruling for the controller
 (evidence: `campaigns/proposer.py` `_FAMILY_EXPRESSIONS["past_funding_interaction"]`,
 `campaigns/critic.py` `AVAILABLE_TOKENS`, `campaigns/pipeline.py` `READABLE_FIELDS`).
+
+## 10. The proposal-width nudge (design delta, 2026-10-16; prompt policy v4)
+
+**Why, in one paragraph.** The seven real Phase-1 campaigns (P1-REAL-0001..0007,
+`data/reports/phase1/`, read-only) ran the live proposer under policy v3 and drew **tiny, narrow
+proposals**: the critic reviewed 3 proposals in each of 0003-0006 and 3 per round in 0007, and every
+proposal in every campaign belonged to the single family `trend` — against the certified
+`search.hypotheses_max = 20`, `proposer.variants_per_hypothesis_max = 5` and
+`search.unique_evaluations_max = 1000` ([G p.28]: "Use 20 hypothesis proposals, at most five
+declared variants each, plus a fixed neighborhood study, with a hard total ceiling of 1,000 unique
+evaluations"). P1-REAL-0007 is the sharpest case: three rounds of 3 proposals, `stop_reason =
+stopped_family_all_variants_failed`, 2 unique evaluations of 1,000. The search was starved on the
+model's side of a contract the budget already permits. The full design is `specs/lpr_design.md`
+section 9.
+
+### 10.1 What changed, and what did not
+
+The system prompt's text changed; **nothing else did**. The request block stays **schema v2** (its
+wire shape is identical - the numbers were already published in `limits`), the seven-field card
+contract is untouched, `parse_response` and its refusals are untouched, the frozen ceilings, the
+start list, the critic checks, the pipeline and the runner are untouched, and no campaign-record
+field is added, renamed or re-typed. The two version axes move independently, as in section 9.3:
+the *schema* names the request block's shape, the *policy* names the prompt that interprets it.
+
+### 10.2 The exact change
+
+Replaced (one sentence):
+
+> Propose at most the declared number of hypotheses.
+
+with (one paragraph; the worked-example and card paragraphs below it are unchanged):
+
+> The request's `limits` declare this request's budget: up to `max_hypotheses` distinct hypotheses,
+> each with up to `max_variants_per_hypothesis` declared variants (the [G p.28] pilot ceilings). Use
+> that budget: proposing several distinct, independently reasoned hypotheses is preferred to one,
+> and diversity across the declared start-list families is encouraged wherever the published
+> `available_inputs` vocabulary can express them. Those ceilings are a suggested pilot ceiling, not
+> a target to fill with duplicates ([G p.28]): every hypothesis still carries its own reasoning.
+
+The pre-existing sentence that follows it is unchanged: "Each hypothesis names one family from the
+declared start list, declares its variants, and carries the seven-field hypothesis card:".
+
+Three properties are design, not prose:
+
+* **Anchored, not hardcoded.** The fixed text names the `limits` *keys*; the numbers and the start
+  list reach the model only through the canonical request block the same call already carries. A
+  prompt that baked `20` in would go stale with the spec and could contradict the block beside it;
+  a test renders the same envelope at three declared ceilings and pins one unchanged system message
+  with three different `limits` values.
+* **Truthful about the panel.** Family diversity is asked for **only where the published
+  `available_inputs` vocabulary can express it** - the funding family is not expressible in the
+  current panel (section 9.4), and this delta must not manufacture an unexpressible proposal.
+  Whether the frozen [G p.28] start list should keep such a family is the controller's ruling; it
+  is now more load-bearing because the model is explicitly encouraged to diversify.
+* **No filler.** [G p.28]'s own qualifier travels with the nudge ("not a target to fill with
+  duplicates") and the card/parse contract remains the bar: one well-reasoned hypothesis is still a
+  compliant answer, and an over-draw is still refused (`PROPOSAL_LIMIT_EXCEEDED`), never truncated.
+
+### 10.3 The policy-version bump (PD53)
+
+PD53: "a prompt change is a new `proposer_policy_version`, never a silent edit." The prompt text
+changed, so `LLM_PROPOSER_POLICY_VERSION` is **`llm-p1-proposer-v4`** (from `llm-p1-proposer-v3`),
+with the change list in the constant's comment. It reaches every campaign record through the
+existing `proposer.policy_version` → `proposer_policy_version` field of the C6 record - no record
+field is added or renamed. `PROMPT_SCHEMA_VERSION` **stays `p1-proposal-request-v2`**: the request
+block's wire shape did not change (unlike section 9, where the new `available_inputs` section moved
+the schema to v2 and the text followed in the same change). `LLM_CRITIC_VERSION` stays
+`llm-p1-critic-v1` (no critic text, check or input changed).
+
+### 10.4 What to expect, and what is flagged
+
+* **The dry run and the offline suite are unaffected**: the in-process `FakeProvider` reads the
+  request block only (`providers.py::_proposals`), so its deterministic responses, the printed
+  hashes and the cost lines do not move. What does move - by design - is the *prompt hash* of every
+  real call, which is why the policy version is recorded beside it.
+* **The next real campaign should draw wider**, which raises the review and evaluation counts per
+  round toward the certified ceilings; the cost per cycle scales with the draw, and [G p.25]'s
+  matched-budget obligation (PD56) is computed at the realized operating point, not at this
+  package's.
+* **Flagged to the controller (not this package's to change): the start-list tension** of section
+  9.4 is now more likely to be exercised - a diversifying model may declare
+  `past_funding_interaction`, which the panel cannot express; the prompt's qualifier is the guard
+  this package can ship.
+* **Flagged: the draw size is not a recorded field.** A record carries proposal counts, not the
+  number of hypotheses per round (a hypothesis is represented by its variant-level proposals), so
+  this delta's evidence is reconstructed from `critic.board` and `rounds.per_round[*].proposed`. If
+  the controller wants the per-round draw as first-class evidence, that is a P2 record-shape change,
+  not this package's.
