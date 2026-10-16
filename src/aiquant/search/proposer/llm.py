@@ -85,12 +85,14 @@ __all__ = [
 ]
 
 #: The proposer's policy version, recorded in every campaign record ([G p.25], PD53). PD53: "a
-#: prompt change is a new ``proposer_policy_version``, never a silent edit". **v2 (2026-10-16)**
-#: changes: the `declared_parameters` / `declared_windows_days` prompt clarification with the
-#: worked variant example (``prompt.SYSTEM_PROMPT``), and the bounded re-ask policy
+#: prompt change is a new ``proposer_policy_version``, never a silent edit". **v3 (2026-10-16)**
+#: change: the system prompt states the availability rule and points at the request's published
+#: input vocabularies (`prompt.SYSTEM_PROMPT`; P1-REAL-0001 ran zero evaluations without them) -
+#: `prompt.PROMPT_SCHEMA_VERSION` moved to v2 in the same change, because the request block's wire
+#: shape changed too. **v2** changes: the `declared_parameters` / `declared_windows_days` prompt
+#: clarification with the worked variant example, and the bounded re-ask policy
 #: (:data:`MAX_PROPOSER_ATTEMPTS`, :data:`REASK_REFUSALS`). v1 was the initial P1 build.
-#: ``prompt.PROMPT_SCHEMA_VERSION`` stays v1: the request block's schema did not change.
-LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v2"
+LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v3"
 
 #: The bounded re-ask policy's cap: **one first attempt plus two re-asks** per
 #: :meth:`LlmProposer.propose` request. The controller specified the number (package brief

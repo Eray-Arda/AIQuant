@@ -364,3 +364,84 @@ per-review critic cost bound printed before a review
 (`aiquant.phase1.campaign._LoggedCritic`) declares `critic_calls=1`; under this policy a review
 can consume up to `MAX_CRITIC_ATTEMPTS` calls when the response is malformed, so that printed
 bound is exact only for well-formed reviews.
+
+## 9. The input vocabularies in the request (2026-10-16; prompt schema v2)
+
+**Why, in one paragraph.** The first real campaign (P1-REAL-0001) proposed 3 hypotheses; the critic
+reviewed them; **zero evaluations ran**. The pipeline refuses every compiled program that reads a
+field outside its evaluator's decision panel (`campaigns.pipeline.READABLE_FIELDS` =
+`{close, eligible, quote_volume}`, the C3 panel's own columns) with
+`reliance_on_an_unavailable_input` at the pre-evaluation feasibility screen ([G p.29]: "Reject
+candidates with … reliance on an unavailable input"), and the model could know neither the readable
+vocabulary nor the window grid: the request published neither. This delta publishes both, as a
+**new request-block schema** (`PROMPT_SCHEMA_VERSION` v1 → v2) and a **new system prompt**
+(`LLM_PROPOSER_POLICY_VERSION` v2 → v3, PD53).
+
+### 9.1 The request block v2
+
+A new top-level `available_inputs` section joins the canonical request block (canonical JSON sorts
+it first):
+
+```json
+{"available_inputs": {"readable_fields": ["close", "eligible", "quote_volume"],
+                      "window_grid_days": [1, 2, 3, 5, 7, 10, 14, 21, 30, 60, 90, 180, 365]},
+ "campaign": {...}, "discovery_summary": {...}, "feedback": {...}, "limits": {...},
+ "schema_version": "p1-proposal-request-v2"}
+```
+
+* **`readable_fields`** is C3's decision-panel vocabulary,
+  `aiquant.search.eval.features.PANEL_FIELDS` - the evaluator's own declared columns
+  (`build_decision_panel`) - **not** a copy of the campaigns literal: the proposer layer imports
+  the search-layer tuple, and the test suite pins `set(PANEL_FIELDS) ==
+  campaigns.pipeline.READABLE_FIELDS` (the gate that refused P1-REAL-0001),
+  `tuple(PANEL_FIELDS) == ProposalLimits.from_spec(spec).readable_fields`, and
+  `set(PANEL_FIELDS) < {spec.field_id for spec in dsl.FIELDS}`. The DSL grammar declares eight
+  fields (`ret_1d`, `volatility`, `dollar_volume`, `funding_rate`, `past_funding_sum` among them);
+  the panel carries three, so publishing the wider grammar vocabulary would teach the model fields
+  the pipeline refuses.
+* **`window_grid_days`** is the frozen PD43 grid - the spec leaf `dsl_limits.window_grid_days`,
+  read by `ProposalLimits.from_spec` exactly as the C2 compiler reads it (`load_limits`); a test
+  pins the proposer's grid equal to the compiler's.
+* Both live on `ProposalLimits` (the frozen-limits object the envelope renders), are **required
+  fields** - a limits object that does not declare its vocabularies cannot silently render a
+  prompt - and are validated at construction: non-empty, unique, and every readable field a
+  declared DSL field.
+
+### 9.2 The prompt
+
+The system prompt gains the availability rule and points at the section:
+
+> The request's `available_inputs` declares the readable fields and the frozen window grid: a
+> `source` may read only those fields, and every window it declares must be a grid day count -
+> anything else is refused before evaluation ([G p.27, 29]).
+
+and the `declared_windows_days` sentence now says "whole day counts drawn from the request's window
+grid". The variant example's mask now reads `quote_volume` instead of `past_funding_sum`: the
+example added in section 8.2 would **itself** have been refused at the pipeline's screen (measured:
+its dependency graph reads `close`, `eligible`, `past_funding_sum`, and only the first two are
+readable), so the example is corrected to be executable under the published vocabulary
+(`mask: eligible AND quote_volume < cap`, reading exactly the panel's three fields).
+
+### 9.3 Versions
+
+* `PROMPT_SCHEMA_VERSION` v1 → **`p1-proposal-request-v2`**: the request block's wire shape changed
+  (the new section) - unlike the re-ask package, which changed no request shape and deliberately
+  kept the schema at v1.
+* `LLM_PROPOSER_POLICY_VERSION` v2 → **`llm-p1-proposer-v3`**: the system prompt *text* changed
+  (PD53: "a prompt change is a new `proposer_policy_version`, never a silent edit"). The two
+  versions move independently and name different things: the schema names the request block's
+  shape, the policy names the prompt that interprets it.
+* `LLM_CRITIC_VERSION` stays `llm-p1-critic-v1` (no critic prompt change).
+
+### 9.4 Untouched, and flagged
+
+The card fields, the critic checks, the start list, the pipeline, the runner and the P2 package are
+untouched. **Flagged to the controller (not this package's to change): the [G p.28] start-list
+tension.** The frozen start list names `past_funding_interaction`, whose scripted variants read
+`past_funding_sum`; the scripted critic's `AVAILABLE_TOKENS` holds the full DSL field table (so the
+critic *accepts* that family), while the pipeline's panel vocabulary refuses it at the feasibility
+screen. The LLM proposer now sees only the readable three, so a funding-based mechanism is not
+expressible from the model's side either; whether the scripted proposer's funding family is a
+deliberate pre-rejection or a residual inconsistency is a design ruling for the controller
+(evidence: `campaigns/proposer.py` `_FAMILY_EXPRESSIONS["past_funding_interaction"]`,
+`campaigns/critic.py` `AVAILABLE_TOKENS`, `campaigns/pipeline.py` `READABLE_FIELDS`).

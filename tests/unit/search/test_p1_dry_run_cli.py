@@ -20,6 +20,8 @@ from pathlib import Path
 from c0b_support import draft_spec_text
 from proposer_support import REPO, frozen_spec_file
 
+from aiquant.search.dsl import load_limits
+from aiquant.search.eval.features import PANEL_FIELDS
 from aiquant.search.proposer.cli import EXIT_OK, EXIT_REFUSED, main
 
 RECORD_LINE = re.compile(
@@ -64,6 +66,13 @@ def test_the_dry_run_prints_the_request_the_response_the_records_and_the_cost(
     assert block["campaign"]["campaign_id"] == "P1-DRY-RUN-0001"
     assert block["limits"]["max_hypotheses"] == 20
     assert block["feedback"]["validation_feedback_to_proposer"] == "forbidden"
+    # prompt schema v2: the request publishes the input vocabularies (the field set the pipeline's
+    # availability check accepts and the window grid the compiler enforces).
+    assert block["schema_version"] == "p1-proposal-request-v2"
+    assert block["available_inputs"]["readable_fields"] == list(PANEL_FIELDS)
+    assert block["available_inputs"]["window_grid_days"] == list(
+        load_limits(REPO / "specs" / "search_spec.yaml").window_grid_days
+    )
     assert "response (the provider's own text):" in out
     assert '"hypotheses"' in out, "the provider's own text is printed"
     assert "proposals: 12 from 4 families" in out
