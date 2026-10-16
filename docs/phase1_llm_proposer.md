@@ -533,3 +533,102 @@ the schema to v2 and the text followed in the same change). `LLM_CRITIC_VERSION`
   this delta's evidence is reconstructed from `critic.board` and `rounds.per_round[*].proposed`. If
   the controller wants the per-round draw as first-class evidence, that is a P2 record-shape change,
   not this package's.
+
+## 11. The scale-aware worked example (design delta, 2026-10-16; prompt policy v5)
+
+**Why, in one paragraph.** The worked example's mask was `eligible AND quote_volume < cap` with
+`declared_parameters: [["cap", 0.01]]` - and the prompt never stated what scale `quote_volume` is
+on. A live model copies the example's shape (P1-REAL-0007's A0003 declared exactly this `cap` and
+its evaluation refused at the then-unbound symbol; `docs/status.md` section 7), so the prompt was
+teaching a **degenerate cross-section**: the C3 fixture's eligible volumes run 12,000,000 to
+28,800,000 (the mask admits **nothing** there, and every rebalance is `per_leg = 0`), and the real
+W-RD panel's eligible volumes run from 1.06e7 (p1) to 8.61e8 (p90) (the mask admits at most one
+zero-volume cell on any of the panel's 1,461 days). With the binding machinery now merged, the
+example's *values* are load-bearing: a faithful copy must be executable **and** buy a tradeable
+draw. The full design is `specs/lpr_design.md` section 10.
+
+### 11.1 What changed, and what did not
+
+The system prompt's text changed; **nothing else did**. The request block stays **schema v2** (its
+wire shape is identical), the seven-field card contract is untouched, `parse_response` and its
+refusals are untouched, the frozen ceilings, the start list, the critic checks, the pipeline and the
+runner are untouched, and no campaign-record field is added, renamed or re-typed. `quote_volume`'s
+measure and scale are stated as a **unit declaration about a readable field**, not as a protocol
+value: no request-block ceiling, no start-list family and no [G p.28] limit value moves into the
+fixed text (the v4 nudge's anchoring property is unchanged). The two version axes move
+independently, as in section 10.3: the *schema* names the request block's shape, the *policy* names
+the prompt that interprets it.
+
+### 11.2 The exact change
+
+**One new sentence**, appended to the `available_inputs` paragraph (the v3 availability rule below
+it is unchanged):
+
+> `quote_volume` is a per-day USD-notional measure (order 10^6 to 10^9 on this panel): a mask
+> threshold over it is chosen on that scale, and a threshold like 0.01 is off-scale - it admits
+> nothing that trades.
+
+**The example variant**, in the same place, with every other element byte-for-byte unchanged (the
+seven block keys and their declared values, the strategy name, the score line's `days=2d` window,
+`declared_windows_days: [2]`, the JSON shape):
+
+```diff
+-{"name": "trend_cap", "source": "strategy: trend_v1\nscore: rank(momentum(close, days=2d))\n
+- mask: eligible AND quote_volume < cap\nportfolio: top_bottom_quintile\n gross_limit: 0.98\n
+- decision: daily_00_UTC\nexecution: next_hour_with_delay_costs\n",
+- "declared_windows_days": [2], "declared_parameters": [["cap", 0.01]]}
++{"name": "trend_floor", "source": "strategy: trend_v1\nscore: rank(momentum(close, days=2d))\n
++ mask: eligible AND quote_volume > floor\nportfolio: top_bottom_quintile\n gross_limit: 0.98\n
++ decision: daily_00_UTC\nexecution: next_hour_with_delay_costs\n",
++ "declared_windows_days": [2], "declared_parameters": [["floor", 1000000]]}
+```
+
+(The single logical lines above are wrapped for this document only; the example JSON inside the
+prompt string carries `\n` escapes for the source block, exactly as a JSON response would. The
+variant name follows its mask: `trend_cap` -> `trend_floor`.)
+
+Three properties are design, not prose:
+
+* **The example can be copied.** The declared `floor = 1,000,000` is at the bottom of the band the
+  sentence states; on the C3 fixture panel the mask admits the **full** eligible cross-section
+  (five names on every decision day) and the walk's legs are available, and on the real panel it
+  admits 60,383 of 60,401 eligible cells. Both directions are pinned by test: the v4 shape
+  (`quote_volume < 1/100`) admits none on the same fixture panel.
+* **A floor, not a re-scaled cap.** The panel's liquidity screen is a floor ([G p.14]'s "above $10
+  million" carried by the PB2 eligibility leaf), a copied floor variant trades, and a re-scaled cap
+  would teach the inverse screen (exclude the most liquid names). Nothing pinned the cap direction:
+  the `cap`-by-name pins in the suite belong to *other fixtures* - the critic-conformance proposal
+  `proposer_support.declared_parameter_proposal` and `test_critic.py`'s own `[G p.27]` block, both
+  `past_funding_sum` sources - not to the prompt's example; `specs/lpr_design.md` section 10.2 is
+  the check.
+* **Stated, not hidden.** The failure mode this delta fixes was an *unstated unit*; the sentence
+  now states it once, and the example shows a value on that scale. The claim is measured on this
+  repository's two panels, not asserted: on both, a 0.01 threshold selects nothing that trades.
+
+### 11.3 The policy-version bump (PD53)
+
+PD53: "a prompt change is a new `proposer_policy_version`, never a silent edit." The prompt text
+changed, so `LLM_PROPOSER_POLICY_VERSION` is **`llm-p1-proposer-v5`** (from `llm-p1-proposer-v4`),
+with the change list in the constant's comment. It reaches every campaign record through the
+existing `proposer.policy_version` -> `proposer_policy_version` field of the C6 record - no record
+field is added or renamed. `PROMPT_SCHEMA_VERSION` **stays `p1-proposal-request-v2`** (no
+wire-shape change), and `LLM_CRITIC_VERSION` stays **`llm-p1-critic-v1`** (no critic text, check or
+input changed) - both pinned by test.
+
+### 11.4 What to expect, and what is flagged
+
+* **The dry run still runs**; the fake provider reads the request block only, so its responses and
+  the cost lines are unchanged. The dry run's printed **prompt hash moves by design** (the system
+  message is part of the hash) - that is what the policy version is recorded beside.
+* **The next real campaign's copied variants should trade.** A faithful copy of the example now
+  admits the eligible cross-section instead of an empty one; the evaluation, screen and promotion
+  rules are untouched, and nothing about this delta promises a *good* candidate - only a draw that
+  can enter the pipeline.
+* **Flagged to the controller: the example floor's value (10^6) is a package-declared illustration
+  value** (no [G] page states a mask floor over `quote_volume`); it is recorded in
+  `specs/lpr_design.md` section 10.7 for ratification, with the PB2 leaf's $10^7 ([G p.14]) named as
+  the one-line alternative.
+* **Flagged: the 18 zero-volume eligible cells** on the real panel (LENDUSDT 2020-10,
+  ICPUSDT 2022-06, COCOSUSDT 2023-05/06) - the eligibility *window's* reading, recorded as 0 and
+  never as a missing code. Not this package's to change; named because the v4 example's mask turned
+  on exactly such cells.

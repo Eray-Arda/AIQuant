@@ -15,7 +15,12 @@ authorities:
   enforces;
 * the prompt's worked example passes the parser, the compiler **and** the pipeline's own
   `feasibility_screen` with its own vocabulary - with the section-8.2 example as the negative
-  control (it read `past_funding_sum` and would have been refused exactly as P1-REAL-0001 was).
+  control (it read `past_funding_sum` and would have been refused exactly as P1-REAL-0001 was);
+* since policy v5 the example is also **scale-plausible**: `quote_volume` is a per-day USD-notional
+  measure (order 10^6 to 10^9 on this panel), the example's mask is a liquidity floor
+  (`> floor`, `floor = 1,000,000`), and its full path - parse, compile, **evaluate** with the
+  declared value bound - selects a non-empty cross-section at fixture scale, where the v4 shape
+  (`quote_volume < cap`, `cap = 0.01`) selected none (`specs/lpr_design.md` section 10).
 
 No test here makes a live call, reads `data/` or runs a campaign.
 """
@@ -196,18 +201,17 @@ def test_the_example_passes_the_parser_the_compiler_and_the_availability_check()
 
 
 def test_the_example_passes_the_parser_the_compiler_and_the_evaluation() -> None:
-    """The example's full path: parse → ``compile_source`` → **evaluate**, with its ``cap`` bound.
+    """The example's full path: parse → ``compile_source`` → **evaluate**, with its ``floor`` bound.
 
     The compile-stage leg above is not enough, and P1-REAL-0007 proved it: the example declares a
-    tunable (``declared_parameters: [["cap", 0.01]]``) whose symbol its mask reads, and the walk
-    died with ``ValueError: panel cannot provide the parameter 'cap'`` because no path bound the
-    proposal's declared value ([G p.27]: "The funding cap has to be declared before evaluation").
-
-    The mask is asserted against the fixture panel's own columns and the prompt's own declared value
-    — ``eligible AND quote_volume < 1/100`` — and the same program without its declaration must
-    still refuse, so the check is not vacuous. On this panel every eligible volume exceeds the
-    prompt's ``0.01``, so the example's mask admits nothing: recorded here rather than hidden (the
-    example is illustrative, and its point is the *binding*, not the selection).
+    tunable (``declared_parameters: [["floor", 1000000]]``) whose symbol its mask reads, and the
+    walk once died with ``ValueError: panel cannot provide the parameter 'cap'`` because no path
+    bound the proposal's declared value ([G p.27]: "The funding cap has to be declared before
+    evaluation"). The mechanism is merged, so the example's *selection* is load-bearing too: its
+    mask is asserted cell by cell against the fixture panel's own columns, and every decision's legs
+    must be **available** and carry names - the v4 example's cross-section was empty and every
+    rebalance was ``leg_rule_yields_zero_names_per_leg``. The same program without its declaration
+    must still refuse, so the check is not vacuous.
     """
     from eval_support import DAYS, fixture_build, fixture_world, walk
 
@@ -216,9 +220,9 @@ def test_the_example_passes_the_parser_the_compiler_and_the_evaluation() -> None
 
     variant = variant_from_mapping(_example_variant(), family="trend", where="the prompt example")
     declared = dict(variant.declared_parameters)
-    assert declared == {"cap": Fraction(1, 100)}, "the example's declaration moved"
+    assert declared == {"floor": Fraction(1_000_000)}, "the example's declaration moved"
     program = compile_source(variant.source, limits=limits_for(frozen_fixture_spec()))
-    assert [name for name, _ in program.parameters] == ["cap"]
+    assert [name for name, _ in program.parameters] == ["floor"]
 
     world = fixture_world()
     build = fixture_build(world)
@@ -226,7 +230,7 @@ def test_the_example_passes_the_parser_the_compiler_and_the_evaluation() -> None
         program.expression("score"),
         build,
         mask=program.expression("mask"),
-        parameters={"cap": Fraction(1, 100)},
+        parameters=declared,
     )
     assert rows.mask is not None
     for day_index, row in enumerate(rows.mask):
@@ -236,16 +240,84 @@ def test_the_example_passes_the_parser_the_compiler_and_the_evaluation() -> None
             expected = (
                 bool(eligible[index])
                 and isinstance(volume[index], Fraction)
-                and volume[index] < declared["cap"]
+                and volume[index] > declared["floor"]
             )
             assert cell is expected, (day_index, index)
 
     outcome = walk(program, world, declared=variant.declared_parameters)
     assert len(outcome.legs) == len(DAYS)  # one leg record per decision day of the walk
+    assert all(leg.available for leg in outcome.legs), (
+        "the example's mask must leave a tradeable cross-section on every decision day; the v4 "
+        "example left every rebalance unavailable"
+    )
+    assert all(leg.long_leg and leg.short_leg for leg in outcome.legs)
     # the undeclared twin: without the declaration the symbol has no value and the walk refuses
     with pytest.raises(EvaluationInputError) as excinfo:
         walk(program, world)
-    assert "cap" in str(excinfo.value)
+    assert "floor" in str(excinfo.value)
+
+
+def test_the_examples_floor_selects_a_non_empty_cross_section_at_fixture_scale() -> None:
+    """Policy v5's example value admits names at fixture scale; policy v4's admitted none.
+
+    The check is panel-derived: the admitted set is read off the fixture's own ``eligible`` and
+    ``quote_volume`` columns and through the real evaluator, never from the prompt's prose, and the
+    v4 direction is measured on the same columns as a negative control. The fixture's five eligible
+    instruments carry 12,000,000..28,800,000 USD of daily notional, so ``> 1,000,000`` admits all
+    five on every decision day while ``< 1/100`` admits none - the two directions cannot both hold
+    by accident, so a future example edit cannot pass this test by being degenerate.
+    """
+    from eval_support import DAYS, fixture_build, fixture_world
+
+    from aiquant.search.eval.scores import score_rows
+
+    variant = variant_from_mapping(_example_variant(), family="trend", where="the prompt example")
+    program = compile_source(variant.source, limits=limits_for(frozen_fixture_spec()))
+    build = fixture_build(fixture_world())
+    rows = score_rows(
+        program.expression("score"),
+        build,
+        mask=program.expression("mask"),
+        parameters=dict(variant.declared_parameters),
+    )
+    assert rows.mask is not None
+    decision_indexes = [list(build.days).index(day) for day in DAYS]
+    admitted = [sum(1 for cell in rows.mask[index] if cell) for index in decision_indexes]
+    assert min(admitted) > 0, (
+        "the example must select a non-empty cross-section on every fixture decision day, got "
+        f"{admitted}"
+    )
+    v4_direction = [
+        sum(
+            1
+            for index, volume in enumerate(build.panel.column("quote_volume", day_index))
+            if bool(build.panel.column("eligible", day_index)[index])
+            and isinstance(volume, Fraction)
+            and volume < Fraction(1, 100)
+        )
+        for day_index in decision_indexes
+    ]
+    assert max(v4_direction) == 0, (
+        "the v4 example's direction (quote_volume < 1/100) is the degenerate one this delta fixes"
+    )
+
+
+def test_the_prompt_states_the_measure_and_the_scale_of_quote_volume() -> None:
+    """The policy-v5 sentence: the unit, its order of magnitude, and 0.01 named as off-scale.
+
+    The defect was an *unstated unit*: the model had no way to know ``quote_volume`` is USD notional
+    per day - orders of magnitude above the v4 example's ``0.01``. The sentence is a unit
+    declaration about a readable field, not a result: it carries no discovery value and nothing from
+    the validation or holdout regions (PD55). The v4 mask itself must be gone, so the fix cannot be
+    additive.
+    """
+    assert (
+        "`quote_volume` is a per-day USD-notional measure (order 10^6 to 10^9 on this panel): a "
+        "mask threshold over it is chosen on that scale, and a threshold like 0.01 is off-scale - "
+        "it admits nothing that trades."
+    ) in SYSTEM_PROMPT
+    assert "quote_volume < cap" not in SYSTEM_PROMPT, "the v4 mask must be gone, not kept beside"
+    assert '[["cap", 0.01]]' not in SYSTEM_PROMPT
 
 
 def test_a_non_panel_field_is_refused_by_the_pipelines_availability_check() -> None:
@@ -256,7 +328,7 @@ def test_a_non_panel_field_is_refused_by_the_pipelines_availability_check() -> N
     """
     variant = variant_from_mapping(_example_variant(), family="trend", where="the prompt example")
     old_source = variant.source.replace(
-        "mask: eligible AND quote_volume < cap",
+        "mask: eligible AND quote_volume > floor",
         "mask: eligible AND past_funding_sum(days=7d) < cap",
     )
     assert old_source != variant.source, "the example's mask moved: update this control"

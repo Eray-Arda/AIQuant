@@ -142,6 +142,21 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: family is not expressible in the current panel), and carries [G p.28]'s own quality bar: "not a
 #: target to fill with duplicates" (docs/phase1_llm_proposer.md section 10; specs/lpr_design.md
 #: section 9).
+#:
+#: **The scale-aware example is the fourth same-day fix (policy v5).** The example's mask read
+#: `quote_volume < cap` with `declared_parameters: [["cap", 0.01]]`, and the prompt never stated
+#: `quote_volume`'s scale: the C3 fixture's eligible volumes run 12,000,000..28,800,000 (so the
+#: example admits **nothing** there and every rebalance is `per_leg = 0`), the real panel's run from
+#: ~1.06e7 (p1) to ~8.61e8 (p90), and a live model copied the shape (P1-REAL-0007's A0003 declared
+#: exactly this `cap` and refused at the then-unbound symbol). With the binding machinery merged the
+#: example's *values* are load-bearing, so the example is now a liquidity **floor**
+#: (`mask: eligible AND quote_volume > floor`, `declared_parameters: [["floor", 1000000]]`, named
+#: `trend_floor`) and the availability paragraph states the measure: "`quote_volume` is a per-day
+#: USD-notional measure (order 10^6 to 10^9 on this panel): a mask threshold over it is chosen on
+#: that scale, and a threshold like 0.01 is off-scale - it admits nothing that trades." Everything
+#: else of the example is byte-for-byte unchanged; the floor's value is a package-declared
+#: illustration value, recorded for ratification (docs/phase1_llm_proposer.md section 11;
+#: specs/lpr_design.md section 10).
 SYSTEM_PROMPT: Final = (
     "You are the hypothesis proposer of a preregistered quantitative research protocol "
     "([G p.28]). You see only the discovery-region summary and the recorded feedback payload in "
@@ -166,7 +181,9 @@ SYSTEM_PROMPT: Final = (
     "invents a result ([G p.28]).\n"
     "The request's `available_inputs` declares the readable fields and the frozen window grid: a "
     "`source` may read only those fields, and every window it declares must be a grid day count - "
-    "anything else is refused before evaluation ([G p.27, 29]).\n"
+    "anything else is refused before evaluation ([G p.27, 29]). `quote_volume` is a per-day "
+    "USD-notional measure (order 10^6 to 10^9 on this panel): a mask threshold over it is chosen "
+    "on that scale, and a threshold like 0.01 is off-scale - it admits nothing that trades.\n"
     "`declared_windows_days` is a list of whole day counts drawn from the request's window grid, "
     'e.g. [2, 7]: never a unit-suffixed string like "2d" and never a word. `declared_parameters` '
     "carries the variant's tunable symbols and nothing else, each as [symbol, value] with an exact "
@@ -177,12 +194,12 @@ SYSTEM_PROMPT: Final = (
     "`source`, where the protocol declares them ([G p.27]'s example declares "
     "`portfolio: top_bottom_quintile` in the source and the cap as the tunable symbol `cap`). "
     "Example variant:\n"
-    '{"name": "trend_cap", "source": "strategy: trend_v1\\n'
+    '{"name": "trend_floor", "source": "strategy: trend_v1\\n'
     "score: rank(momentum(close, days=2d))\\n"
-    "mask: eligible AND quote_volume < cap\\n"
+    "mask: eligible AND quote_volume > floor\\n"
     "portfolio: top_bottom_quintile\\ngross_limit: 0.98\\ndecision: daily_00_UTC\\n"
     'execution: next_hour_with_delay_costs\\n", "declared_windows_days": [2], '
-    '"declared_parameters": [["cap", 0.01]]}\n'
+    '"declared_parameters": [["floor", 1000000]]}\n'
     "Answer with one JSON object and nothing else:\n"
     '{"hypotheses": [{"family": str, "card": {<card field>: {"value": str|null, '
     '"null_reason": str|null}, ...}, "variants": [{"name": str, "source": str, '
