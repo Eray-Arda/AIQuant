@@ -342,12 +342,9 @@ def _label_pairs(
 
 
 def _day_index(world: WorldTables, day_iso: str) -> int:
-    """The world's day index of an ISO date.
+    """The world's day index of an ISO date (the world's own read: no per-call day-dict copy).
 
     Raises:
         EvaluationInputError: the date is not a day of the world.
     """
-    for index, date_iso in world.day_dates.items():
-        if date_iso == day_iso:
-            return index
-    raise EvaluationInputError(f"{day_iso}: not a day of this world")
+    return world.day_index_of(day_iso)

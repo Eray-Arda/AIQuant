@@ -1905,3 +1905,206 @@ keys absent — the byte-identity rule),
 `tests/unit/campaigns/test_c6_rounds.py::test_the_certified_fixture_compiles_every_proposal_and_carries_no_refusal_key`
 (no certified proposal fails to compile; the frozen runner's record carries neither key, which is why
 the pinned digests `41beacce…`/`ebdfb193…` re-verify above them).
+
+## 19. The complete tape's read path and moments: the day-indexed readers, the uncentred moments, and the batch progress line
+
+### 19.1 The measured finding (P1-REAL-0009, the campaign's own world tables, read-only)
+
+P1-REAL-0009 — the first campaign on the complete tape (D160's union) — was stopped by the
+controller **three hours in with round 1 incomplete**. The evidence it left: one evaluation ran
+22 minutes in a worker; the parent then spent ~105 minutes at 99 % CPU on one serial walk (a
+one-item batch runs in the parent by design: `worker_cap_is_one`), and `sample` on that parent put
+**2,271 of 2,298 samples (98.8 %) in `_PyLong_GCD`** — `fractions.Fraction`'s normalisation taking
+the gcd of two enormous integers.
+
+Reproduced here, on the campaign's own world (`data/reports/phase1/P1-REAL-0009/world/`, read-only)
+with the broadest book the tape admits (`mask: eligible`, `score: rank(close)`, 1,371 decision days,
+50 eligible names on 1,082 of them, 20 walked positions a day), measured stage by stage:
+
+* **the walk is not where the gcds are** — it is where the *scans* are. A `cProfile` of 500 days
+  (322.6 s) puts **73 % of the time in four full-table scans** that every day of every walk pays for
+  (`world.py:391/396/386`, the `hourly_day`/`funding_day`/`daily_day` generators): 1,374,023,000
+  `str.startswith` calls (71.1 s of pure `str.startswith`), `funding_day` 145.4 s cumulative over
+  674,320 calls, `hourly_day` 51.8 s, `daily_day` 31.1 s, `marks_day` likewise. `math.gcd` is 5.6 s
+  (1.7 %) of the same profile. A 120-second `faulthandler` sample of the pre-fix walk names the same
+  line: `world.py:386 <genexpr>` in `daily_day`, called from `account.py:275` in `_walk`.
+* **the gcds are in the moments, and they are superlinear.** The walk's own per-day quantities stay
+  bounded (equity 22-26 digits, held quantities 8-9, the first price denominators saturate), but the
+  **summary**'s centred sums do not: on the same 1,371-day book the net returns' mean carries
+  **28,105 digits** (its denominator is the LCM of the series' own prime-rich close ratios), each
+  centred square `(x - m)²` therefore carries **56,209 digits**, and adding 1,371 such terms costs a
+  gcd between two enormous, increasingly coprime integers. Measured: `Σx` 0.09 s,
+  `Σ(x - m)²` **31.58 s**, `Σ(x_t - m)(x_{t-1} - m)` **46.33 s** (both ~56,21x digits), `summarise`
+  **110.26 s**. The cost grows with the *square* of the accumulated digit count and the digits grow
+  with the book's distinct denominators-per-day — which is why the tape fix (D160), by letting broad
+  books past the feasibility screen, turned a 186 s/evaluation machinery into a multi-hour wall. An
+  independent sample of the pre-fix evaluation reproduces the controller's exact signature: 1,271 of
+  1,511 samples inside `builtin_sum → slot_nb_add → math_gcd → _PyLong_GCD`.
+
+**The attribution, corrected.** The reading "the account walk's rational denominators" is half right:
+the giant-integer gcd chain is real, and it is in `summarise`'s centred moments (and in the day-total
+sums, which accumulate the same denominators); the *walk itself* is dominated by O(rows-of-the-world)
+table scans per day, not by gcds. Both are fixed here, and both fixes are provably value-preserving.
+
+### 19.2 What changed
+
+**(a) The world's day readers are day-indexed** (`search/eval/world.py`). `_validate` — which already
+builds the per-instrument day lists — now also builds per-day slices for the four day readers
+(`daily_day`, `hourly_day`, `funding_day`, `marks_day`) and for the membership ledger's own
+per-decision read (`membership_at`, which the panel builder and the declared baseline resolver call
+once per decision), the date-to-index map (`day_index_of`, which `tape_has_ended` and the IC label
+reads call once per row and which used to copy the whole `day_dates` dict per call), and the declared
+instrument set (`instrument_ids`). Each reader still gates the day through `require_in_region`
+**first**; the rows it returns are the same objects in the same declared order, so every caller's
+tuple is unchanged.
+
+**(b) The centred moments are computed from uncentred sums** (`search/eval/packet.py`). The two
+centred statistics are the exact identities
+
+* `Σ(x - m)² = Σx² - (Σx)²/n`, and
+* `Σ_{t≥1}(x_t - m)(x_{t-1} - m) = Σ x_t x_{t-1} - m(Σ_{t≥1} x_t + Σ_{t≥1} x_{t-1}) + (n - 1)m²`
+  with `m = (Σx)/n`,
+
+so every summand is a product or a partial sum of the series' **own** terms and no term carries the
+mean's denominator. `_uncentred_sums`, `_centred_sum_of_squares` and `_centred_lag_sum` implement
+them; `_daily_statistics` and `_lag1_autocorrelation_or_none` read them. The final combination's
+reductions are a constant number of large-integer operations, not one per term.
+
+**(c) The per-day work is hoisted where it was a pure function of the world**
+(`search/eval/account.py`, `search/eval/ic.py`): the declared contract-terms mapping is built once
+per walk instead of once per day (`{name: world.terms(name) for name in world.instrument_ids()}` was
+a set union over every daily and membership row plus a sort, 1,371 times per walk), and the IC label
+reads use the world's own day index instead of scanning a fresh copy of the grid.
+
+### 19.3 The equivalence argument (why nothing evaluated changes)
+
+* **The moments are the same rationals, exactly.** Both identities hold in the rationals with no
+  rounding anywhere: the series, the sums and the mean are exact `Fraction`s, so the computed
+  variance, standard deviation, Sharpe and lag-1 autocorrelation are the *identical* rationals the
+  centred formulation produced. The published renderings (`sqrt_decimal_text`, `significant_decimal`,
+  `exact_text`/`fraction_sha256`) are functions of those rationals and therefore byte-identical.
+* **The reads are the same rows.** The day slices are built from the same sequences in the same
+  order, and the region gate still runs before a row is served, so a reader returns the identical
+  tuple (pinned by `test_c3_world_day_reads.py`); the hoisted terms map and the day index are pure
+  functions of the immutable world.
+* **The certified paths are untouched**: the day readers' *values*, the moments' *values* and the
+  order of every declared read are unchanged, so the pinned digests (`41beacce…`, `ebdfb193…`) and
+  every certified record re-verify bit-for-bit.
+
+### 19.4 The batch progress line (evidence, never an artefact)
+
+The three-hour stall was invisible in the log: nothing was printed between the round's reviews and
+its summary. `CampaignRequest.progress` (a `Callable[[str], None] | None`, threaded from
+`run_campaign(progress=...)` and wired by `phase1.campaign.run_p2_campaign` to the same `cost_log`
+sink the CLI already passes) now emits **one line per evaluation batch**:
+
+```
+progress: stage=evaluation batch=3 mode=serial workers=1 seconds=412.318 reason=worker_cap_is_one
+progress: stage=cost_scenario batch=2 mode=fork_pool workers=2 seconds=95.204
+progress: stage=neighborhood_slot batch=1 mode=serial workers=1 seconds=38.771
+```
+
+`stage` is `evaluation` (the 1x walks), `cost_scenario` (PD42's 2x/3x walks) or
+`neighborhood_slot` (PD52's slots); the mode and worker count are the ones the batch **actually** ran
+with (never the requested parallelism); `seconds` is the batch's measured wall time through the
+campaign's declared clock, or `unmeasured` when no clock is declared (missing is never zero); an
+empty batch prints nothing (a stage that evaluated nothing did no work). The line is operator
+evidence only: it is not written into the record, not part of any result and never an input to a
+decision — pinned by running the same campaign with and without a sink and comparing the record's own
+SHA-256.
+
+### 19.5 The measured before/after (the campaign's own world tables, read-only)
+
+### 19.5 The measured before/after (the campaign's own world tables, read-only)
+
+The broad book above, on **1,371 decision days of P1-REAL-0009's own world** (world digest
+`75e2ac1f…`), one complete evaluation each time — the walk, the summary, the packet materialized at
+`screened` and the IC series — run sequentially on an otherwise idle machine, same script, same
+loaded panel:
+
+| | before | after |
+|---|---|---|
+| **one full evaluation (1,371 days)** | **636.462 s** (10 m 36 s) | **28.905 s** |
+| `result_hash` | `sha256:eefebc13…` | `sha256:eefebc13…` (**identical**) |
+| `packet_hash` | `sha256:a872914d…` | `sha256:a872914d…` (**identical**) |
+
+**22.0× faster, and not one compared byte moved.** The comparison covers the result hash (which
+carries the three return series, both equity paths, the summary, the IC observations and every day
+record's full text), the packet hash, the five series value by value (1,371 values each, compared as
+digests of their exact numerators and denominators — never as floats), all eleven packet quantities
+(cumulative equity and return, maximum drawdown depth and duration, worst day, worst week, the
+long-only and short-only totals, costs, funding, turnover), the summary moments and the day-record
+text. The wide book (`mask: close >= 0`, 209 instruments in the cross-section — the heaviest shape the
+DSL admits) moves the same way: the 1,371-day walk **424.8 s → 24.9 s**, `result_hash` unchanged
+(`sha256:667f02a8…`).
+
+Stage by stage on the same world's full-book plateau (500 days from decision 250, the window where
+all 50 eligible names are held and traded):
+
+| stage | before | after |
+|---|---|---|
+| world + panel (once per campaign, cached) | 18.90 s | 18.76 s |
+| scores + legs (the DSL's cross-section and the caps pipeline) | 10.63 s | 10.76 s |
+| `run_account` (both walks) | 105.50 s | **3.78 s** |
+| `summarise` | 6.75 s | **0.33 s** |
+| `ic_series` | 7.64 s | **0.22 s** |
+| `materialize_packet` (screened) | 13.54 s | **0.78 s** |
+
+and the same run under `cProfile`, which is what the gcd share is read from:
+
+| profile of the 1,371-day run | before | after |
+|---|---|---|
+| `summarise` wall | 110.00 s | **2.22 s** |
+| — of it `math.gcd` | 92.68 s (**84 %**) | 0.86 s (39 %) |
+| `materialize_packet` wall | 221.38 s | **6.16 s** |
+| — of it `math.gcd` | 185.01 s (**84 %**) | 1.61 s (26 %) |
+| the walk, 500 days | 322.6 s | 64.9 s |
+| — of it the four table scans | ≈236 s (73 %) | not in the top twelve |
+| — of it `math.gcd` | 5.6 s (1.7 %) | — |
+
+The pre-fix formulation is still visible as the control in the same profile: the centred
+`Σ(x - m)²` costs 31.54 s and `Σ(x_t - m)(x_{t-1} - m)` 46.43 s on this series (28,105-digit mean,
+56,209-digit terms), i.e. the whole of the 110 s `summarise` before the fix.
+
+**What remains the bottleneck.** The cross-sectional **scoring and portfolio stage**: the compiled
+`score`/`mask` expressions evaluated over the whole panel (13.9 M `Fraction.__eq__`, 12.8 M
+comparisons, 8.4 M column reads in the 500-day profile) plus the caps pipeline per decision. It is
+now the largest single component of an evaluation (10.8 s of the 15.9 s the 500-day window takes) and
+it is exact-rational by design — a separate, well-defined optimisation, not a defect.
+
+### 19.6 Scope
+
+In scope: `search/eval/world.py` (the day slices, the day index, the instrument set),
+`search/eval/account.py` (the hoisted terms map), `search/eval/packet.py` (the moment identities),
+`search/eval/ic.py` (the day index), `campaigns/pipeline.py` (the progress sink and its three emit
+sites), `campaigns/runner.py` and `phase1/campaign.py` (the parameter's wiring). Out of scope: every
+evaluated value, every record byte, the region gate, the feasibility screen, the registry rows, the
+budget and every certified path. The same centred-sum pattern exists in `search/stats/numeric.py`
+(`lag1_autocorrelation`, `_squared_deviations`, `skewness_g3`, `kurtosis_g4`) on the survivor's
+statistics path, where it costs tens of seconds **once per campaign** rather than per candidate; it is
+recorded here as a measured follow-up, deliberately not bundled with this change.
+
+### 19.7 Named tests
+
+`test_c3_moment_cost.py::test_the_published_moments_are_the_naive_centred_values` (a C3 fixture walk's
+published mean, standard-deviation text and autocorrelation equal the centred formulation computed
+directly on the walk's own returns),
+`::test_the_moment_sums_are_exactly_the_centred_forms_on_an_adversarial_series` (a 60-term series of
+distinct prime denominators whose mean carries > 300 digits: the uncentred route is the same rational,
+bit for bit, through both the helpers and the public `autocorrelation_lag1`),
+`::test_a_summarised_run_keeps_the_moments_and_the_variance_identity` (the same equality through
+`summarise` on a run built from its own equity path),
+`::test_the_moments_do_not_run_a_chain_of_enormous_gcds` (the timing-independent cost assertion: the
+count of gcds whose **two** operands exceed 100 digits is constant in the series length on the
+uncentred route — measured 14 at 20 terms and 14 at 60 — while the centred control grows with it —
+112 and 352 — and the reverted formulation fed through the same entry points fails the equality),
+`test_c3_world_day_reads.py` (every reader - the membership ledger's per-decision read included -
+equals the scan it replaced, day by day and row by row; the empty day; the region gate still refusing
+first; the day index and the instrument set),
+`test_p2_progress.py::test_every_stage_reports_one_progress_line_per_batch` (a fixture-scale campaign
+that reaches all three stages: one line each, with the real mode, the declared clock's seconds and the
+batch sizes the work implies),
+`::test_the_progress_sink_does_not_move_a_single_record_byte` (the same campaign with and without the
+sink: identical `record_sha256`, identical counts and identical `evaluation_seconds`) and
+`::test_a_campaign_with_no_clock_says_unmeasured_and_never_a_zero` (the honest missing value, the empty
+batch and the absent reason).

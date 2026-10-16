@@ -33,12 +33,12 @@ from __future__ import annotations
 import bisect
 import csv
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
-from typing import Final
+from typing import Final, TypeVar
 
 from aiquant.holdout.seal import AccessContext, Store, require_in_region
 from aiquant.search.dsl import Missing, MissingReason, Refusal, refuse_non_strict
@@ -244,6 +244,23 @@ class InstrumentTerms:
 
 
 # ------------------------------------------------------------------------------------------ world
+T = TypeVar("T")
+
+
+def _by_day(rows: Sequence[T], *, key: Callable[[T], str]) -> Mapping[str, tuple[T, ...]]:
+    """One table's rows grouped by day, in the table's own declared order.
+
+    The four day readers (:meth:`WorldTables.daily_day` and friends) are then O(rows of that day)
+    instead of a full-table scan per call; the rows are the same objects in the same order, so a
+    reader's tuple is unchanged (``specs/p2_design.md`` §19). A day with no row is simply absent
+    from the mapping, and the readers return the empty tuple for it exactly as the scans did.
+    """
+    grouped: dict[str, list[T]] = {}
+    for row in rows:
+        grouped.setdefault(key(row), []).append(row)
+    return {day: tuple(items) for day, items in grouped.items()}
+
+
 class WorldTables:
     """The gated world tables plus the region-named accessors the pipeline reads through.
 
@@ -324,6 +341,28 @@ class WorldTables:
             months.setdefault(bar.instrument_id, set()).add(bar.date_iso[:7])
         self._bar_days = {name: tuple(sorted(days)) for name, days in by_instrument.items()}
         self._months = {name: frozenset(covered) for name, covered in months.items()}
+        # per-day slices of the four day readers (specs/p2_design.md §19): each reader used to
+        # re-scan its whole table per call, and a full-span walk calls them once or twice per day
+        # per walk — 1.37 billion row tests on the complete tape (measured). The slices hold the
+        # same rows in the same declared order, so every returned tuple is unchanged.
+        self._daily_by_date = _by_day(self.daily, key=lambda bar: bar.date_iso)
+        self._hourly_by_day = _by_day(self.hourly, key=lambda bar: bar.open_time_iso[:10])
+        self._funding_by_day = _by_day(self.funding, key=lambda row: row.calc_time_iso[:10])
+        self._marks_by_day = _by_day(self.marks, key=lambda mark: mark.open_time_iso[:10])
+        # the membership ledger's rows by decision instant: the panel builder and the declared
+        # baseline resolver ask for one decision at a time, and the ledger is the largest table of
+        # the complete tape (the same per-day read, the same scan)
+        self._membership_by_decision = _by_day(
+            self.membership, key=lambda row: row.decision_time_iso
+        )
+        # the day index by date, built once (``day_dates`` hands out a copy, and the held-mark and
+        # IC reads asked for a day index per row: a copy per call is the same quadratic trap)
+        self._index_by_date = {date_iso: index for index, date_iso in day_dates.items()}
+        # the declared instrument set (a set union over every daily and membership row, otherwise
+        # rebuilt on every read of a walk's own day)
+        names = {bar.instrument_id for bar in self.daily}
+        names.update(row.instrument_id for row in self.membership)
+        self._instrument_ids = tuple(sorted(names))
         # an hourly key carries its declared kind: the fixture's own day-3 derivation rows and its
         # signal-price row share an open_time, and collapsing them would merge two declared facts
         self._hourly_index = {
@@ -359,10 +398,24 @@ class WorldTables:
         return sha256_prefixed(f"{self.data_version}|variant={variant}")
 
     def instrument_ids(self) -> tuple[str, ...]:
-        """Every instrument the world declares (daily bars + membership), sorted."""
-        names = {bar.instrument_id for bar in self.daily}
-        names.update(row.instrument_id for row in self.membership)
-        return tuple(sorted(names))
+        """Every instrument the world declares (daily bars + membership), sorted.
+
+        Built once in :meth:`_validate` (the rows never change afterwards): the walk asks for the
+        declared set once per day, and rebuilding it per call is a set union over every daily and
+        membership row.
+        """
+        return self._instrument_ids
+
+    def day_index_of(self, day_iso: str) -> int:
+        """The day index of a quoted date.
+
+        Raises:
+            EvaluationInputError: the date is not a day of this world.
+        """
+        try:
+            return self._index_by_date[day_iso]
+        except KeyError as exc:
+            raise EvaluationInputError(f"{day_iso}: not a day of this world") from exc
 
     def terms(self, instrument_id: str) -> InstrumentTerms:
         """The declared terms of one instrument.
@@ -383,28 +436,28 @@ class WorldTables:
     def daily_day(self, day_iso: str) -> tuple[DailyBar, ...]:
         """Every derived daily bar dated ``day_iso``, region-gated (`derived_daily_bars`)."""
         self._gate(Store.DERIVED_DAILY_BARS, day_iso)
-        return tuple(bar for bar in self.daily if bar.date_iso == day_iso)
+        return self._daily_by_date.get(day_iso, ())
 
     def hourly_day(self, day_iso: str) -> tuple[HourlyBar, ...]:
         """Every hourly bar opening on ``day_iso``, region-gated (`normalized_bars`)."""
         self._gate(Store.NORMALIZED_BARS, day_iso)
-        return tuple(bar for bar in self.hourly if bar.open_time_iso.startswith(day_iso))
+        return self._hourly_by_day.get(day_iso, ())
 
     def funding_day(self, day_iso: str) -> tuple[FundingRow, ...]:
         """Every realized settlement at an instant on ``day_iso``, region-gated."""
         self._gate(Store.NORMALIZED_BARS, day_iso)
-        return tuple(row for row in self.funding if row.calc_time_iso.startswith(day_iso))
+        return self._funding_by_day.get(day_iso, ())
 
     def marks_day(self, day_iso: str) -> tuple[MarkBar, ...]:
         """Every mark bar opening on ``day_iso``, region-gated (`normalized_bars`)."""
         self._gate(Store.NORMALIZED_BARS, day_iso)
-        return tuple(row for row in self.marks if row.open_time_iso.startswith(day_iso))
+        return self._marks_by_day.get(day_iso, ())
 
     def membership_at(self, decision_iso: str) -> tuple[MemberRow, ...]:
         """The membership rows keyed at ``decision_iso``, region-gated (`normalized_bars`)."""
         day_iso = decision_iso[:10]
         self._gate(Store.NORMALIZED_BARS, day_iso)
-        return tuple(row for row in self.membership if row.decision_time_iso == decision_iso)
+        return self._membership_by_decision.get(decision_iso, ())
 
     def tape_has_ended(self, instrument_id: str, day_iso: str) -> bool:
         """Whether the instrument's published tape ends **before** ``day_iso`` (the venue ended it).
@@ -433,15 +486,8 @@ class WorldTables:
         return days[-1] < index
 
     def _day_index_of(self, day_iso: str) -> int:
-        """The day index of a quoted date.
-
-        Raises:
-            EvaluationInputError: the date is not a day of this world.
-        """
-        for index, date_iso in self.day_dates.items():
-            if date_iso == day_iso:
-                return index
-        raise EvaluationInputError(f"{day_iso}: not a day of this world")
+        """The day index of a quoted date (see :meth:`day_index_of`)."""
+        return self.day_index_of(day_iso)
 
     # -- availability-gated value reads ------------------------------------------------------
     def daily_bar(self, instrument_id: str, day: int) -> DailyBar | None:

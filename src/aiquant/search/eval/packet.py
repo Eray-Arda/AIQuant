@@ -150,6 +150,63 @@ def sqrt365_decimal(per_period: Decimal) -> Decimal:
         return per_period * Decimal(365).sqrt()
 
 
+def _uncentred_sums(values: Sequence[Fraction]) -> tuple[Fraction, Fraction]:
+    """``(Σx, Σx²)`` — the two uncentred sums a centred moment is built from.
+
+    The centred forms ``Σ(x - m)²`` and ``Σ(x_t - m)(x_{t-1} - m)`` carry the **mean's own
+    denominator** into every term, and on the real tape that denominator is the LCM of the series'
+    daily-return denominators — tens of thousands of digits, because every day's close ratio brings
+    its own prime factors. Each term is then a fraction whose denominator contains the mean's
+    squared, and adding such terms costs a gcd between two enormous, increasingly coprime integers:
+    the cost of the sum grows with the square of the accumulated digit count (measured on the
+    complete tape: 28,105 digits for the mean of 1,371 daily returns, 56,209 digits per centred
+    square, 31.6 s for the variance sum alone). These two are the cheap, **exactly equal** route:
+    ``Σ(x - m)² = Σx² - (Σx)²/n`` holds identically in the rationals (``specs/p2_design.md`` §19).
+
+    Nothing about the values changes: the summands here are the series' own squares, whose
+    denominators are small and independent of the mean, so each addition is a gcd against a short
+    denominator (bounded by the term's own), and the identity is applied once at the end.
+    """
+    return (
+        sum(values, Fraction(0)),
+        sum((value * value for value in values), Fraction(0)),
+    )
+
+
+def _centred_sum_of_squares(total: Fraction, squares: Fraction, count: int) -> Fraction:
+    """``Σ(x - m)²`` from the uncentred sums, exactly: ``Σx² - (Σx)²/n`` with ``m = (Σx)/n``.
+
+    Raises:
+        EvaluationInputError: ``count`` is zero (an empty series has no mean; the callers refuse it
+            before this point).
+    """
+    if count == 0:  # pragma: no cover - the callers refuse an empty series first
+        raise EvaluationInputError("a centred moment needs at least one observation")
+    return squares - total * total / count
+
+
+def _centred_lag_sum(values: Sequence[Fraction], *, total: Fraction, count: int) -> Fraction:
+    """``Σ_{t≥1} (x_t - m)(x_{t-1} - m)`` exactly, with the mean kept out of every term.
+
+    Expanding the product gives the identical rational
+    ``Σ x_t x_{t-1} - m·(Σ_{t≥1} x_t + Σ_{t≥1} x_{t-1}) + (n - 1)·m²`` with ``m = (Σx)/n``; every
+    summand on the right is a product or a partial sum of the series' own terms, so no term carries
+    the mean's denominator (see :func:`_uncentred_sums`).
+
+    Raises:
+        EvaluationInputError: fewer than two observations (there is no lagged pair to sum).
+    """
+    if count < 2:  # pragma: no cover - the caller refuses fewer than two observations first
+        raise EvaluationInputError("a lagged sum needs at least two observations")
+    lagged = sum(
+        (values[index] * values[index - 1] for index in range(1, len(values))), Fraction(0)
+    )
+    lead = sum(values[1:], Fraction(0))
+    trail = sum(values[:-1], Fraction(0))
+    mean = total / count
+    return lagged - mean * (lead + trail) + (count - 1) * mean * mean
+
+
 def _lag1_autocorrelation_or_none(returns: Sequence[Fraction]) -> Fraction | None:
     """The lag-1 autocorrelation, or ``None`` when its denominator does not exist.
 
@@ -157,20 +214,20 @@ def _lag1_autocorrelation_or_none(returns: Sequence[Fraction]) -> Fraction | Non
     autocorrelation is undefined rather than zero (the callers that must publish a value refuse;
     the ones that publish a field carry :data:`ZERO_VARIANCE_SAMPLE_REASON`).
 
+    Both sums are formed through :func:`_uncentred_sums`/:func:`_centred_lag_sum`, which is exactly
+    equal to the centred form and does not carry the mean's denominator into every term.
+
     Raises:
         EvaluationInputError: fewer than two observations (a lag-1 autocorrelation is not defined
             there either, and the caller's own refusal names it).
     """
     if len(returns) < 2:
         raise EvaluationInputError("a lag-1 autocorrelation needs at least two observations")
-    mean = sum(returns, Fraction(0)) / len(returns)
-    squared = sum(((value - mean) ** 2 for value in returns), Fraction(0))
+    total, squares = _uncentred_sums(returns)
+    squared = _centred_sum_of_squares(total, squares, len(returns))
     if squared == 0:
         return None
-    numerator = sum(
-        ((returns[index] - mean) * (returns[index - 1] - mean) for index in range(1, len(returns))),
-        Fraction(0),
-    )
+    numerator = _centred_lag_sum(returns, total=total, count=len(returns))
     return numerator / squared
 
 
@@ -371,13 +428,18 @@ def _daily_statistics(run: AccountRun) -> tuple[Fraction, Fraction, str, str | N
     returns = run.net_returns
     if not returns:
         raise EvaluationInputError("a packet needs at least one return day")
-    mean = sum(returns, Fraction(0)) / len(returns)
+    total, squares = _uncentred_sums(returns)
+    mean = total / len(returns)
     if len(returns) < 2:
         raise EvaluationInputError(
             "a sample standard deviation needs at least two observations; a single day has no "
             "defined dispersion and is refused rather than filled with a number"
         )
-    variance = sum(((value - mean) ** 2 for value in returns), Fraction(0)) / (len(returns) - 1)
+    # Σ(x - m)² through the exactly equal uncentred route: the centred summands would each carry
+    # mean's own (tens-of-thousands-of-digits) denominator, and the sum's cost would grow with the
+    # square of the accumulated digit count (specs/p2_design.md §19)
+    centred_squares = _centred_sum_of_squares(total, squares, len(returns))
+    variance = centred_squares / (len(returns) - 1)
     sd_text = sqrt_decimal_text(variance)
     if variance == 0:
         # Every return equals the mean, so the dispersion the ratio divides by is exactly zero:
