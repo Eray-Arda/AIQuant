@@ -30,6 +30,19 @@ def frozen_short_span(tmp_path_factory: pytest.TempPathFactory) -> tuple[SearchS
 
 
 @pytest.fixture(scope="module")
+def frozen_short_span_with_room(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[SearchSpec, Path]:
+    """The same FROZEN spec with a declared hypothesis ceiling that can pay for three rounds.
+
+    §16.1: the declared ceiling is hard, so a scenario that asks a campaign for three rounds of
+    twelve proposals must **declare** room for 36 admissions (the override goes through the real
+    loader; the ceiling is a spec value, never a runtime argument).
+    """
+    return short_span_spec(tmp_path_factory.mktemp("p2-spec-room"), max_hypotheses=60)
+
+
+@pytest.fixture(scope="module")
 def synthetic(
     tmp_path_factory: pytest.TempPathFactory, frozen_short_span: tuple[SearchSpec, Path]
 ) -> tuple[PanelTables, SyntheticFixture, Path]:

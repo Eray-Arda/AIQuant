@@ -1322,3 +1322,228 @@ re-verify them); `tests/unit/phase1/test_p2_reuse.py` proves the measured behavi
 reuse with a counting evaluator (zero calls), the same-specification/different-tape refusal, the
 failed-prior redraw, the budget authority's untouched counters, the serial == pool byte-identity
 with the option on, the flag-only-when-on record, and the refusals.
+
+## 16. The campaign-accounting package: the hard hypothesis ceiling, the declaration twin, the per-round counts, the runtime/cost actuals and the reuse misses
+
+**What this section is.** The controller's package brief of 2026-10-16 (the E4 ruling, the D155 §(2)
+commission, the D154 §(3) bundle, and the runtime/cost-actuals and reuse-miss obligations) closes the
+campaign-accounting area in five parts. This section is the design of record for all five: it cites
+[G pp.25, 28, 32], the E4 escalation it supersedes (`specs/p2_rounds_design.md` §3.1 and §10 E4),
+D153 (the reuse ruling and the total-budget reading) and D155 (the declared-tunable binding and
+§(2)'s "the neighborhood-slot twin is **NOT** acceptable as-is"). Every scope claim below is proved
+by a named test; the certified byte-pins (`tests/unit/campaigns/test_c6_rounds.py`) re-verify.
+
+### 16.1 The declared hypothesis ceiling is hard (E4's ruling; supersedes `p2_rounds_design.md` §3.1 and §10 E4)
+
+**The finding.** `run_campaign`'s pre-round guard stopped only when a ceiling was *already* reached
+(`specs/p2_rounds_design.md` §3.1), so a round's draw could push the campaign past
+`search.hypotheses_max = 20` — `tests/unit/campaigns/test_c6_rounds.py` pinned 24 proposals against a
+maximum of 20. Acceptable while draws were thin (2-3 proposals: the real chain, D152), it is a large
+overshoot now that the proposer policy asks for fuller draws (D154 §(1)): [G p.25]'s "A
+1,000-evaluation null campaign cannot certify a 100,000-evaluation real search. Match candidate
+budgets, adaptive feedback and number of hypothesis families" forbids certifying at one budget and
+searching at another, and [G p.28]'s "Use 20 hypothesis proposals … with a hard total ceiling" is a
+declared ceiling, not a target.
+
+**The ruling (the controller's; implemented as given).** *A campaign must never exceed the declared
+hypothesis ceiling.* When a round's draw would exceed the remaining ceiling, the round **admits only
+the first `remaining` proposals in the model's declared order**; the rest are **refused, recorded,
+never evaluated**, with their own refusal code `hypothesis_ceiling_reached`, reconciling exactly
+(`drawn = admitted + refused_by_ceiling`). The same rule applies to a `rounds=1` campaign.
+
+**The reading of "refused, never truncated" ([G p.28], the parser's rule).** The *response* is still
+parsed in full: the draw is the model's own and its size is what the record publishes. What the
+campaign refuses is the **admission** of the tail — a typed refusal with a code, counted and
+recorded, never a silent drop of a proposal (the distinction `p2_rounds_design.md` §3.1 named when
+it invited this ruling).
+
+**Where it sits.** In `rounds.admit_to_the_ceiling` (pure: the draw, the campaign's already-admitted
+total, the ceiling), called by the driver on the re-identified draw **before the critic**: the critic
+reviews exactly the admitted proposals, so `reviewed = admitted` and no review is spent on a proposal
+the campaign cannot hold. A refusal is a *round* refusal, like the family stop: it carries no attempt
+row and no registry state (the proposal never became the campaign's attempt) — its evidence is the
+round row, the exits map and the campaign's own counts.
+
+**The guard.** `rounds.budget_reached` now reads the **admitted** totals (the ceiling's own unit) and
+keeps its position (before a round is authorized): the driver never makes a proposer call whose
+admission capacity is already spent. The **evaluation** ceiling is not duplicated here: it stays hard
+in the budget authority ([G p.28] "The scheduler refuses further evaluations when the budget is
+exhausted"; `campaigns/budget.py`: C1's ledger reservation rule and the pure counter both refuse with
+`BUDGET_CEILING_REACHED`, and C6-R3's like-for-like accounting makes the two counts agree). This
+package adds no second evaluation-ceiling check; it proves the existing one with a test.
+
+**The record (`campaigns/rounds.py`, `campaigns/runner.py`).** The per-round row gains `drawn`,
+`admitted` and `refused_by_ceiling` (§16.3), its `rejected_per_check` carries the round's refusals
+**by code** (the critic's checks plus the ceiling refusal when one fired), and the campaign's
+`budget` block gains `hypothesis_proposals_drawn`, `hypothesis_proposals_admitted` and
+`hypothesis_proposals_refused_by_ceiling` — **written exactly when a refusal fired**. The
+unconditional form is not available: the certified fixture record's bytes are a pinned artifact
+(`41beacce…`) and a new key would move them, while a record in which nothing was refused is exactly a
+record in which `drawn == admitted` (the reconciliation is trivially satisfied and the campaign is
+below its ceiling). `budget.hypothesis_proposals` keeps its documented meaning — the proposals that
+**entered the pipeline** (`StageCounts.proposals`, `specs/lpr_design.md` §"the real chain",
+`specs/p2_rounds_design.md` §6.4): the ceiling's own number is the admitted one, and a campaign that
+reaches the ceiling says so with the three new keys rather than by redefining an existing one (the
+real chain's readings — 0007's "2 proposals entering of 20" — stay true).
+
+**The exits.** The refused proposals are classified once, in the campaign's own exit map
+(`phase1.campaign.pipeline_exits`), under the stage `hypothesis_ceiling_refused` with the code
+`hypothesis_ceiling_reached` — the map the operator reads to see *why* a proposal left, so a
+truncated draw is visible without parsing the per-round rows. `CampaignExecution.ceiling_refused`
+carries their attempt ids (the driver's own declaration), so the exit map and the round rows are
+computed from one source.
+
+### 16.2 The neighborhood slot's declaration twin fails closed (D155 §(2))
+
+**The finding (verified three ways).** `_declaration_conflict` (`campaigns/pipeline.py`) guards the
+**candidate** reuse paths (the direct and the deferred one), but the PD52 neighborhood path reuses a
+walk's mean from `_Ledger.evaluated` with no declaration check — the code comment named it the
+"unguarded twin". The three cases the brief names behave today as: (a) candidate/candidate — guarded;
+(b) candidate/slot and (c) slot/slot — the mean is served from a differently-declared walk, silently,
+and measurably: measured on the fixture planted world, a candidate's study was completed with the
+**other** candidate's mean in its median (refusing a candidate on evidence that was not its own) and a
+slot-slot collision **froze a candidate for validation** on evidence that included a walk produced
+under a declaration it never stated. The ledger's `declarations` map is written for **proposal** walks
+only, so the slot path had no declaration to compare against at all — `_Ledger.declarations` was
+silently partial, and the candidate path's own lookup would have raised `KeyError` had a
+slot-originated walk ever been reachable there (it is not, today: the candidate walks all happen in
+the 1x stage and the rounds' pipelines each carry their own ledger, so a slot's walk is visible only
+to the reuse gate — kept fail-closed anyway, because a reuse site must never serve an unproved value
+if a future flow makes it reachable).
+
+**The rule.** Wherever a mean or an outcome could be served from a differently-declared walk, the
+pipeline **fails closed, exactly as `_declaration_conflict` does**: the reuse is refused visibly, the
+refusal is recorded, and no value is ever served from a declaration the requester did not state.
+
+**The fix.** One helper (`_reuse_conflict`) answers "may this digest's recorded walk be reused under
+this declared table?" for every reuse site: the candidate's direct path, the candidate's deferred
+path, and the slot path. A walk whose declaration was not recorded is **not** a match (the reuse
+cannot be proved to be the requester's own, so it is refused, never guessed). Slot walks register
+their declaration like proposal walks do (`_Ledger.declarations` covers every walked digest, under
+the owner's table — the same table the slot's own walk would run under, per `_walk`), so the map is
+total; the missing-declaration branch stays as a fail-closed guard (refused, never raised), because
+a reuse site must never serve an unproved value if a future flow makes that state reachable.
+
+**The refusal's shape (neighborhood).** A slot that collides with a differently-declared walk refuses
+the **candidate's neighborhood study**: the study cannot be completed at the candidate's own
+declaration, and dropping the slot silently would weaken the study ([G p.25]'s "Match candidate
+budgets" cuts both ways: a screen is not silently reduced). The candidate carries a
+`NeighborhoodOutcome` with `passed=False`, `code="declared_parameters_conflict"` and
+`median_net_mean=None` (a refused study has no median — missing is never zero), it is counted in
+`neighborhood_rejected`, and it lands in the exits as
+`neighborhood_screen:declared_parameters_conflict` — the same code the candidate gate uses, one code
+for one condition. **Nothing is authorized or walked for a refused study**: the guard runs in the
+slot-preparation pass, before any `_authorize`, so a refusal leaves no dangling budget reservation
+(C1's ledger counts authorizations, not intentions, and `pending` would hold the slot forever) and no
+partial batch is walked.
+
+### 16.3 The per-round hypothesis counts (D154 §(3), bundled)
+
+The per-round row gains `drawn` (the draw the proposer returned for that round), `admitted` (what the
+ceiling let in) and `refused_by_ceiling`; the round block (`record["rounds"]`) gains the campaign's
+own totals of the three. The row is self-reconciling: `drawn == admitted + refused_by_ceiling`,
+`proposed == drawn`, `reviewed == admitted`. The `rounds` block exists exactly when the campaign
+declared more than one round (§14's E7 and `p2_rounds_design.md` §10 E7), so no certified record
+moves; a `rounds=1` campaign's ceiling accounting is the `budget` block's (§16.1) and the exits'.
+
+### 16.4 The runtime/cost actuals ([G p.25] "publish runtime and cost beside the error/power estimates"; [G p.32] "Measure evaluation seconds, memory peak, failed-job rate and model cost per campaign")
+
+**The finding.** `record["runtime_cost"]` was always `null`: no caller passed it
+(`campaigns/record.py`, `campaigns/runner.py`), and the per-round cost plan (calls, prompt bytes,
+completion tokens, USD upper bounds) was only printed to stdout. [G p.25]'s *beside* is not satisfied
+by a printed line: the artifact the decision cites carried no measurement.
+
+**The design: measured terms, real path only, nothing invented.** `phase1.campaign.run_p2_campaign`
+— the only path a real campaign takes — populates the block with values read from the run's own
+objects:
+
+| term | where it is measured |
+|---|---|
+| `campaign_seconds`, `per_round_seconds` | the **declared clock** (below): one read at each round's proposer call and one at the campaign's end; a round's seconds are the interval between its own call and the next round's (the last round ends at the campaign's end) |
+| `panel_seconds` | around `PanelCache.load_or_build`: the [G p.32] candidate-independent primitive, built once per world (a cold build is minutes; a hit is ~0) |
+| `model_calls.proposer` / `.critic` | the roles' own recordings: `call_count`, `prompt_bytes` (the exact prompts the roles built), `prompt_tokens`/`completion_tokens` (the providers' reported usage; the role's own reason when a provider reported none), `reattempts`, `refused_calls` |
+| `usd_upper_bounds` | the printed plans' own numbers: each round's proposer bound (the plan's exact line) plus each review's critic bound, summed; the plan's own reason when a price is not declared |
+| `model_cost_per_campaign` | the measured total (`_combined_cost`: the providers' reported usage priced by the declared table), the role's own reason when one is unknown |
+| `evaluation_seconds` | a **timer on the evaluation batches** (`CampaignRequest.timer`, default `None`): read in the parent around each batch, so the fork pool's work is timed and a worker never reads a clock (the walk's determinism is untouched — the timer observes, it does not enter any computation) |
+| `seconds_per_evaluation` | `evaluation_seconds / unique_evaluations_used` (exact `Decimal`), `null` + reason when either is missing |
+| `failed_job_rate` | the counts' own ratio `evaluations_failed / evaluations_attempted` ([G p.32]; C6-R3's denominator), rendered as the house `"a/b"` string |
+| `workers` | the run's own `workers_block` (count, mode, reason): how the measured time was produced — a wall time without the parallelism it ran under is uninterpretable ([G p.32] "cap concurrent workers"). It is read in the same call as the record's own `workers` block, so the two cannot drift |
+| the panel cache | **not** duplicated into the block: the record's own `cache` block is the one source of the version, the world digest and the hits/misses ([G p.32]'s "cache shared primitives by versioned keys") — one measurement, one place |
+| `memory_peak_mib`, `host_cost` | **not measured** by this path: `null` with an explicit reason (never a zero standing for unknown) |
+
+**The clock.** `run_p2_campaign(..., clock: Callable[[], float] = time.monotonic)`: the wall-clock
+measure is a **declared input**, not a hidden global (the repo's own pattern, `adapters/http.py`).
+Two consequences, both intended: a measured record is reproducible *given its declared clock*, and
+the certified/fixture paths (which pass no measurements: `runtime_cost` stays `None`) keep their byte
+identity, which is what §14's scope guarantee and `p2_rounds_design.md` §6.8's determinism invariant
+("same inputs … byte-identical records") state — that invariant is amended here to name the clock
+among the inputs, and it holds literally again.
+
+**Scope.** The block is written by the phase-1 entry only: `run_campaign`'s own `runtime_cost=None`
+parameter (and every certified caller of it) is unchanged, so the C6 pins (`41beacce…`, `ebdfb193…`)
+re-verify byte for byte; the key already existed as `null` in the record schema, so a Phase-1
+record's key set is unchanged and only values appear. `docs/ui.md`'s "`runtime_cost: null` is a
+missing measurement, not a zero" reading stays true for every record that carries none.
+
+### 16.5 The reuse block's miss breakdown (D153 §(2); the reuse package's escalation)
+
+**The finding.** With `--reuse-prior-evaluations` on and nothing reused, the record said zero with
+the single reason `NO_PRIOR_EVALUATION_MATCHED`. That cannot distinguish *no prior attempt of this
+specification exists* from *a prior attempt exists but ran at different inputs* — the two facts an
+operator needs to tell "this is new ground" from "the tape moved" (D155 §(5): the refresh re-opens
+every specification, which is exactly the second fact).
+
+**The design.** `RegistryPriorEvaluations` keeps its `resolve(canonical_hash) -> PriorEvaluation |
+None` protocol unchanged (the runner's `PriorEvaluations` protocol is not touched) and gains a
+`misses()` accessor: the resolver already reads every attempt row of a hash to check the
+input-identity guard, so it tallies the three reasons on the way —
+
+* `no_prior_attempt_of_this_specification` — the registry's attempt ledger holds no row of this
+  canonical hash;
+* `prior_attempt_at_other_inputs` — rows exist, none whose campaign receipt matches this campaign's
+  own identity (a different tape, spec hash or world): a **miss, not a refusal** (§15: a fresh
+  evaluation is correct there);
+* `prior_attempt_not_successfully_evaluated` — a row at these inputs exists but is not a seed
+  (`return_vector = 0`, or a prior `duplicate` whose evaluation lives elsewhere): re-tryable, never
+  re-bought.
+
+**The record.** The phase-1 entry reads the accessor after the run into `record["reuse"]["misses"]`:
+`{"resolutions", "reused", "no_prior_attempt_of_this_specification", "prior_attempt_at_other_inputs",
+"prior_attempt_not_successfully_evaluated"}` with `resolutions == reused + the three miss counts`
+(the reconciliation). `resolutions` counts **calls**, one per compiled specification the parent
+asked about: a multi-round campaign asks once per round (each round's pipeline carries its own
+ledger, `p2_rounds_design.md` §10 E1), while a repeat inside one round is answered from that round's
+own ledger and never reaches the resolver. The block's existing `reason` stays for the zero-reuse
+case; the breakdown explains it. The runner's own `reuse_block` is unchanged in shape, so a
+`run_campaign` record (no phase-1 entry) keeps the block it always wrote.
+
+**Not invented.** `inputs_changed` / `predecessor_canonical_hash` stay **NULL**: the frozen C1
+semantics cannot express "the same specification re-drawn at different inputs" (§15's recorded
+escalation, D153). The miss breakdown reports the fact in the campaign artifact; it does not force a
+retry semantics into the registry.
+
+### 16.6 Scope — the certified bytes and the tests this package moves
+
+The certified pins (`tests/unit/campaigns/test_c6_rounds.py`: `CERTIFIED_FIXTURE_RECORD_SHA256`,
+`CERTIFIED_PHASE_RECORDS_SHA256`, and the fixture's own `unique_evaluations_used`/`R_b` readings) are
+re-verified unchanged: the fixture draws 12 < 20, so no ceiling refusal fires, and `run_campaign`'s
+record path gains no key and no value there.
+
+Tests moved on purpose, with their subject restated (never weakened):
+
+* the 24-vs-20 reading in `test_the_family_stop_refuses_a_dead_family_and_never_reevaluates_it`
+  becomes the ruling's own arithmetic — 20 admitted, 4 refused and recorded, the campaign ending with
+  `fixed_budget_reached` after the round that filled the ceiling;
+* the multi-round scenarios that want three rounds of twelve proposals **declare** a ceiling that can
+  pay for them (the tests' subject is the loop, not the ceiling): the ceiling is a spec value, so the
+  override goes through the real loader, exactly as the fixture-span overrides do;
+* the phase-1 byte-identity runs (serial vs pool, cache cold/warm/tampered, the default-vs-explicit
+  `rounds=1` pair) pass a **declared stub clock**, so their property — same inputs, byte-identical
+  records — holds literally with measured terms in the record, and the block itself is asserted
+  separately against the stub's arithmetic.
+
+Every other part's scope claim is a named test: the ceiling (fixture and phase-1, `rounds=1` and
+multi-round, the reconciliation, the exits), the declaration twin (candidate/candidate,
+candidate/slot, slot/slot, the missing-declaration refusal and the still-reused same-declaration
+duplicate), the per-round counts, the runtime/cost block against a stub clock and the printed plans,
+and the three miss reasons end to end (a new specification, a moved tape, a failed prior attempt).

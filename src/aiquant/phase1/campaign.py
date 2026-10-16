@@ -39,6 +39,7 @@ unchanged.
 from __future__ import annotations
 
 import hashlib
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, Decimal
@@ -52,7 +53,6 @@ from aiquant.campaigns.interfaces import (
     CritiqueOutcome,
     FeedbackPayload,
     Proposal,
-    Proposer,
     ProposerRequest,
 )
 from aiquant.campaigns.parallel import MAX_WORKERS
@@ -64,6 +64,7 @@ from aiquant.campaigns.pipeline import (
     PriorEvaluation,
 )
 from aiquant.campaigns.record import PASS_RATE_GATES
+from aiquant.campaigns.rounds import HYPOTHESIS_CEILING_REACHED
 from aiquant.campaigns.runner import (
     CampaignOutcome,
     CampaignSettings,
@@ -117,9 +118,17 @@ __all__ = [
     "EXECUTION_TERMS_SOURCE",
     "EXIT_STAGES",
     "MEASURED_SLICE_REASON",
+    "MISS_REASONS",
+    "NOT_MEASURED_BY_THIS_PATH",
+    "NO_EVALUATION_MEASURED",
+    "NO_PRIOR_ATTEMPT",
+    "NO_ROUND_WAS_PRICED",
+    "PRIOR_ATTEMPT_AT_OTHER_INPUTS",
+    "PRIOR_ATTEMPT_NOT_SUCCESSFULLY_EVALUATED",
     "PROPOSER_ATTEMPTS",
     "PROPOSER_MAX_OUTPUT_TOKENS",
     "RECORD_FILE",
+    "SECONDS_DECIMAL_PLACES",
     "TERMINATED_READING",
     "TERMINATED_REASON_CODE",
     "WORLD_ROOT_NAME",
@@ -143,6 +152,7 @@ __all__ = [
     "register_campaign",
     "require_registry_counts",
     "run_p2_campaign",
+    "runtime_cost_block",
     "upper_bound_usd",
     "workers_block",
     "write_campaign_receipt",
@@ -173,6 +183,26 @@ COST_ASSUMPTION: Final = (
 ACCOUNTING_MISMATCH_REASON: Final = (
     "the runner's unique-evaluation count and the registry's own count disagree: the campaign's "
     "headline N (PD36) is read from the registry, so the two must be the same number"
+)
+
+# ------------------------------------------------------- the reuse misses' three reasons (§16.5)
+#: The registry's attempt ledger holds no row of this canonical hash at all: the specification is
+#: new ground, and a fresh walk is the only possible answer.
+NO_PRIOR_ATTEMPT: Final = "no_prior_attempt_of_this_specification"
+#: Rows of the hash exist, but none ran at this campaign's own inputs (a different tape, spec hash
+#: or world): the [G p.26] reuse is not valid there, and a fresh evaluation is correct — a miss,
+#: never a refusal (§15's input-identity guard).
+PRIOR_ATTEMPT_AT_OTHER_INPUTS: Final = "prior_attempt_at_other_inputs"
+#: A prior attempt ran at these inputs but is not a seed: ``return_vector = 0`` (a failed or
+#: invalid attempt, re-tryable — P1-REAL-0005's lesson) or a prior ``duplicate`` whose evaluation
+#: lives in the attempt it points at.
+PRIOR_ATTEMPT_NOT_SUCCESSFULLY_EVALUATED: Final = "prior_attempt_not_successfully_evaluated"
+#: The three miss reasons, in the order the record publishes them (the resolver's whole vocabulary
+#: of ``None`` answers).
+MISS_REASONS: Final[tuple[str, ...]] = (
+    NO_PRIOR_ATTEMPT,
+    PRIOR_ATTEMPT_AT_OTHER_INPUTS,
+    PRIOR_ATTEMPT_NOT_SUCCESSFULLY_EVALUATED,
 )
 
 
@@ -600,6 +630,7 @@ def run_p2_campaign(
     cache_dir: Path | None = None,
     campaign_rounds: int = 1,
     reuse_prior_evaluations: bool = False,
+    clock: Callable[[], float] = time.monotonic,
 ) -> P2CampaignResult:
     """Run the one bounded campaign through the frozen runner, with the Phase-1 roles.
 
@@ -649,6 +680,13 @@ def run_p2_campaign(
             needs the registry (the memory it consults) and the site's own accounting (the
             campaign's input identity: :func:`campaign_identity`), and it refuses rather than doing
             nothing when either is absent.
+        clock: the **declared** wall-clock the runtime/cost actuals are measured with (§16.4;
+            [G p.25] "Publish runtime and cost alongside error/power estimates"). Defaults to
+            ``time.monotonic``; the repo's own injection pattern (``adapters/http.py``), so a
+            measured record is reproducible given its declared clock and a test can assert the
+            arithmetic exactly. It is read in the parent only: the proposer/critic wrapper calls,
+            the panel build, the campaign's own bounds, and the evaluation batches (passed to the
+            runner as its declared timer), never inside a forked worker.
 
     Raises:
         CampaignError: any runner refusal, ``CAMPAIGN_COUNT_MISMATCH`` when the registry's counts
@@ -721,16 +759,16 @@ def run_p2_campaign(
             campaign_identity(site=site, spec=settings.spec, spec_path=settings.spec_path),
         )
 
-    def round_plan(round_index: int) -> str:
-        """One round's printed plan ([G p.29]: the licence to spend is priced before it is spent).
+    def round_plan(round_index: int) -> CostPlan:
+        """One round's priced plan ([G p.29]: the licence to spend is priced before it is spent).
 
-        Printed before **that round's** proposer call (§14), so an operator watching a multi-round
+        Built before **that round's** proposer call (§14), so an operator watching a multi-round
         campaign sees what each round may cost before it is asked for. The proposer line is exact
-        (its prompt exists), the critic line carries the reviews a round can make — the hypothesis
-        ceiling times the critic's re-ask cap, its prompt bytes unknown until the proposals exist —
-        and the last line names the round and what the budget authority reports before it.
+        (its prompt exists) and the critic line carries the reviews a round can make — the
+        hypothesis ceiling times the critic's re-ask cap, its prompt bytes unknown until the
+        proposals exist.
         """
-        plan = campaign_cost_plan(
+        return campaign_cost_plan(
             provider=provider,
             proposer_prompt=prompt,
             proposer_completion_tokens=PROPOSER_MAX_OUTPUT_TOKENS,
@@ -739,14 +777,23 @@ def run_p2_campaign(
             critic_calls=settings.max_hypotheses * CRITIC_ATTEMPTS,
             critic_completion_tokens=critic.max_output_tokens,
         )
-        return f"{plan.text()}\n  round {round_index} of {campaign_rounds}: {_budget_line(budget)}"
 
-    logged_proposer: Proposer = (
-        proposer if cost_log is None else _LoggedProposer(proposer, log=cost_log, plan=round_plan)
+    def round_note(round_index: int) -> str:
+        """The printed round marker: which round this plan is, and what the budget reports now."""
+        return f"round {round_index} of {campaign_rounds}: {_budget_line(budget)}"
+
+    logged_critic = _LoggedCritic(critic, log=cost_log, provider=provider)
+    logged_proposer = _LoggedProposer(
+        proposer,
+        log=cost_log,
+        plan=round_plan,
+        note=round_note,
+        clock=clock,
+        # how many reviews have completed when a round's call happens: the review bounds are priced
+        # as the reviews occur, in round order, and this is what attributes them to their round
+        reviews=lambda: len(logged_critic.upper_bounds),
     )
-    logged: Critic = (
-        critic if cost_log is None else _LoggedCritic(critic, log=cost_log, provider=provider)
-    )
+    logged: Critic = logged_critic
     # the campaign's grid: the site's own decisions, or the declared baseline's covered days
     grid = site.decisions if declared is None else declared.decisions
     world = site.world()
@@ -754,7 +801,10 @@ def run_p2_campaign(
     # inherits it, later campaigns on the same world reuse it from disk, and the record publishes
     # what was reused (never a stale hit: a version/world/payload mismatch rebuilds)
     panel_cache = PanelCache(cache_dir=cache_dir)
+    panel_started = clock()
     panel = panel_cache.load_or_build(world)
+    panel_seconds = clock() - panel_started
+    campaign_started = clock()
     outcome = run_campaign(
         settings=settings,
         campaign_id=config.campaign_id,
@@ -778,7 +828,10 @@ def run_p2_campaign(
         rounds=campaign_rounds,
         reuse_prior_evaluations=reuse_prior_evaluations,
         prior_evaluations=prior_evaluations,
+        timer=clock,
     )
+    campaign_finished = clock()
+    campaign_seconds = campaign_finished - campaign_started
     _record_grid_and_limits(
         outcome.record,
         world=world,
@@ -796,8 +849,37 @@ def run_p2_campaign(
     ]
     # how the evaluations ran ([G p.32]): the workers actually used, the mode and the reason —
     # never a requested parallelism dressed up as an exercised one
-    outcome.record["workers"] = dict(workers_block(outcome.execution))
+    workers_evidence = dict(workers_block(outcome.execution))
+    outcome.record["workers"] = dict(workers_evidence)
     outcome.record["cache"] = dict(panel_cache_block(panel_cache, world))
+    # the measured runtime and cost, beside the error/power estimates (§16.4; [G p.25] "Publish
+    # runtime and cost alongside error/power estimates"; [G p.32]'s measurement list). Only values
+    # change: the record's key set is what the runner wrote (`runtime_cost` was null there).
+    model_cost, cost_reason = _combined_cost(proposer, critic)
+    outcome.record["runtime_cost"] = runtime_cost_block(
+        execution=outcome.execution,
+        campaign_seconds=campaign_seconds,
+        per_round_seconds=_round_seconds(logged_proposer, campaign_finished),
+        panel_seconds=panel_seconds,
+        proposer_prompt_bytes=len(prompt.system) + len(prompt.user),
+        proposer_recording=proposer.last_recording,
+        critic=critic,
+        critic_prompt_bytes=logged_critic.prompt_bytes,
+        critic_upper_bounds=logged_critic.upper_bounds,
+        critic_reasons=logged_critic.reasons,
+        plans=logged_proposer.plans,
+        reviews_before=logged_proposer.reviews_before,
+        model_cost=model_cost,
+        cost_reason=cost_reason,
+        workers=workers_evidence,
+    )
+    # the reuse declaration's own evidence (§15): the runner wrote the block (what was reused and
+    # where the evidence lives); the phase-1 entry adds the resolver's own **miss breakdown** after
+    # the run (§16.5) — the three reasons zero reuse could not tell apart before.
+    if reuse_prior_evaluations and prior_evaluations is not None:
+        reuse_evidence = outcome.record.get("reuse")
+        if isinstance(reuse_evidence, dict):
+            reuse_evidence["misses"] = dict(prior_evaluations.misses())
     record_path, record_sha256 = write_campaign_record(
         outcome.record, directory=campaign_directory(site.root)
     )
@@ -843,7 +925,11 @@ RECORD_FILE: Final = "record.json"
 #: The real site's world root's name: the record lands in its parent (the campaign's directory).
 WORLD_ROOT_NAME: Final = "world"
 #: The stage labels of :func:`pipeline_exits` (the pipeline's exits, in the order it reaches them).
+#: ``hypothesis_ceiling_refused`` is the driver's own first refusal (§16.1; [G p.28]'s hard total
+#: ceiling): the round's draw admitted only its remaining room and refused the tail before the
+#: critic, so the tail is classified here rather than silently missing from the map.
 EXIT_STAGES: Final[tuple[str, ...]] = (
+    "hypothesis_ceiling_refused",
     "compile_refused",
     "duplicate",
     "pre_evaluation_refused",
@@ -860,10 +946,14 @@ def pipeline_exits(execution: CampaignExecution) -> Mapping[str, int]:
 
     The [G p.28] stopping rules and the [G p.26] counts say *how many* candidates left; this says
     **why**, one classification per proposal, from the pipeline's own outcomes — so an operator
-    staring at a campaign with zero evaluations sees which gate refused the candidates (a compile
-    refusal, the propose-stage critic, the C6-R10 pre-evaluation check, a raised evaluation, or a
-    screen's reason code). Every proposal is classified exactly once, so the counts sum to the
-    campaign's proposal count; a code the pipeline did not record is named
+    staring at a campaign with zero evaluations sees which gate refused the candidates (the declared
+    hypothesis ceiling before anything else, a compile refusal, the propose-stage critic, the C6-R10
+    pre-evaluation check, a raised evaluation, or a screen's reason code). Every proposal that
+    reached the pipeline is classified exactly once, and the proposals the **declared hypothesis
+    ceiling** refused are classified beside them under ``hypothesis_ceiling_refused`` (§16.1) — so
+    the map's total is the pipeline's own proposal count plus the ceiling's refusals, and the critic
+    stage's and the family stop's refusals (which never reach the pipeline) are counted in the
+    record's ``critic`` block and the round rows. A code the pipeline did not record is named
     ``code_not_recorded`` rather than silently folded into a zero.
     """
     counts: dict[str, int] = {}
@@ -872,6 +962,8 @@ def pipeline_exits(execution: CampaignExecution) -> Mapping[str, int]:
         key = f"{stage}:{code or 'code_not_recorded'}"
         counts[key] = counts.get(key, 0) + 1
 
+    for _attempt_id in execution.ceiling_refused:
+        bump("hypothesis_ceiling_refused", HYPOTHESIS_CEILING_REACHED)
     for candidate in execution.candidates:
         if not candidate.compiled:
             bump("compile_refused", candidate.refused_code)
@@ -1101,20 +1193,287 @@ def _feedback(spec: SearchSpec) -> FeedbackPayload:
     )
 
 
+# ------------------------------------------------------------------- the runtime/cost actuals
+#: Why a [G p.32] term has no value in the runtime/cost block: this campaign path does not measure
+#: it (a term that cannot be measured is omitted with its reason, never filled with a zero, §16.4).
+NOT_MEASURED_BY_THIS_PATH: Final = "this_campaign_path_does_not_measure_this_term"
+#: Why ``seconds_per_evaluation`` has no value: the campaign evaluated nothing, so the denominator
+#: the [G p.32] second is defined per does not exist (an empty denominator is never zero).
+NO_EVALUATION_MEASURED: Final = "no_evaluation_ran_so_there_is_no_per_evaluation_second"
+#: Why the USD upper bound has no total: no round was priced at all (a campaign always makes at
+#: least one proposer call before a record is built, so this is a guard rather than a case; a null
+#: total never stands without its reason).
+NO_ROUND_WAS_PRICED: Final = "no_round_was_priced"
+#: How wall seconds are rendered: a decimal string at six places (a measurement, not a float repr).
+SECONDS_DECIMAL_PLACES: Final = 6
+
+
+def _seconds(value: float) -> str:
+    """One measured wall time as the block's own rendering (six decimal places, never a repr)."""
+    return f"{value:.{SECONDS_DECIMAL_PLACES}f}"
+
+
+def _round_seconds(logged: _LoggedProposer, campaign_finished: float) -> tuple[float, ...]:
+    """The per-round wall intervals of one campaign (§16.4).
+
+    A round's interval runs from its own proposer call to the next round's call; the last round's
+    ends at the campaign's end. All the boundaries are **readings of the same declared clock**
+    (``called_at`` are absolute readings, and ``campaign_finished`` is the closing one), so every
+    interval is a difference of two readings. The intervals therefore start after the pre-loop work
+    (the declared baseline's resolution, the panel) and do not sum to the campaign's elapsed seconds
+    — both numbers are published and neither is presented as the other.
+    """
+    if not logged.called_at:
+        return ()
+    boundaries = [*logged.called_at, campaign_finished]
+    return tuple(
+        boundaries[index + 1] - boundaries[index] for index in range(len(logged.called_at))
+    )
+
+
+def _role_block(
+    *,
+    calls: int,
+    prompt_bytes: int | None,
+    prompt_tokens: int | None,
+    completion_tokens: int | None,
+    tokens_reason: str | None,
+    reattempts: int,
+    refused_calls: int | None,
+    usd: Decimal | None,
+    usd_reason: str | None,
+) -> dict[str, object]:
+    """One role's measured call block (counts, exact prompt bytes, reported usage and its cost).
+
+    Every nullable term travels with its own reason (the record's ``prompt_hash``/
+    ``prompt_hash_reason`` pattern): a provider that reported no usage, or a model with no declared
+    price, is recorded as such and never as a zero.
+    """
+    return {
+        "calls": calls,
+        "prompt_bytes": prompt_bytes,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "tokens_reason": tokens_reason,
+        "reattempts": reattempts,
+        "refused_calls": refused_calls,
+        "usd_measured": None if usd is None else str(usd),
+        "usd_reason": usd_reason,
+    }
+
+
+def runtime_cost_block(
+    *,
+    execution: CampaignExecution,
+    campaign_seconds: float,
+    per_round_seconds: Sequence[float],
+    panel_seconds: float,
+    proposer_prompt_bytes: int,
+    proposer_recording: Any | None,
+    critic: LlmCritic,
+    critic_prompt_bytes: Sequence[int | None],
+    critic_upper_bounds: Sequence[Decimal | None],
+    critic_reasons: Sequence[str | None],
+    plans: Sequence[CostPlan],
+    reviews_before: Sequence[int],
+    model_cost: Decimal | None,
+    cost_reason: str | None,
+    workers: Mapping[str, object],
+) -> dict[str, object]:
+    """The record's ``runtime_cost`` block: the measured terms, and only measured terms (§16.4).
+
+    [G p.25]: "Publish runtime and cost alongside error/power estimates"; [G p.32]: "Measure
+    evaluation seconds, memory peak, failed-job rate and model cost per campaign". Every value here
+    is read from the run's own objects — the declared clock's readings, the roles' recorded calls
+    and reported usage, the printed plans' own upper bounds, the execution's counts and its measured
+    evaluation seconds — so a term this path does not measure is ``null`` with its reason and never
+    a zero. The evaluation ceiling and the budget authority are *not* duplicated here; the
+    campaign's own `budget` block is their record.
+
+    The USD upper bound is the sum of the **plans' own numbers**: each round's proposer line bound
+    (the plan's exact line, priced over the role's declared re-ask cap) plus each review's critic
+    bound, attributed to its round by the review count at that round's call. A round whose bound is
+    not computable (no declared price) is ``null`` with the plan's own reason, and the total is
+    ``null`` with that reason too — a partial total is never published as a total.
+
+    Args:
+        execution: the campaign's aggregate execution (the counts and the measured seconds).
+        campaign_seconds: the campaign's elapsed seconds, ``run_campaign``'s closing reading minus
+            its opening one.
+        per_round_seconds: the rounds' intervals (see :func:`_round_seconds`), differences of the
+            same clock's absolute readings.
+        panel_seconds: the panel build/load's own measured seconds.
+        proposer_prompt_bytes: the exact bytes of the prompt every round sent (one prompt, PD55).
+        proposer_recording: the proposer's campaign-scoped recording, or ``None`` when it made no
+            call at all (the campaign refused before the first proposal).
+        critic: the critic whose ledger carries the reviews' billed calls.
+        critic_prompt_bytes: each review's exact prompt bytes, in review order.
+        critic_upper_bounds: each review's priced upper bound, in review order.
+        critic_reasons: each review plan's own reason (``None`` where a bound was computed).
+        plans: each round's :class:`CostPlan`, in call order.
+        reviews_before: how many reviews had completed before each round's call.
+        model_cost: the measured total (both roles priced), or ``None`` with ``cost_reason``.
+        cost_reason: why the measured model cost is unknown.
+        workers: the run's own workers block (count, mode, reason): how the measured time was
+            produced. The panel cache's own hits/misses are **not** duplicated here — the record's
+            `cache` block is their one source (read in the same call).
+    """
+    recording = proposer_recording
+    proposer_block = _role_block(
+        calls=0 if recording is None else len(recording.calls),
+        prompt_bytes=proposer_prompt_bytes,
+        prompt_tokens=None if recording is None else recording.prompt_tokens,
+        completion_tokens=None if recording is None else recording.completion_tokens,
+        tokens_reason=None if recording is None else recording.tokens_reason,
+        reattempts=0 if recording is None else recording.reattempts,
+        # no recording means no call completed, so no call was refused: a known zero, not an
+        # unknown (a call that never returned records nothing either, and is not a refused call)
+        refused_calls=0 if recording is None else recording.refused_calls,
+        usd=None if recording is None else recording.cost_estimate,
+        usd_reason=None if recording is None else recording.cost_reason,
+    )
+    ledger = critic.ledger
+    critic_block = _role_block(
+        calls=len(ledger.calls),
+        prompt_bytes=(
+            None
+            if not critic_prompt_bytes or any(byte is None for byte in critic_prompt_bytes)
+            else sum(byte for byte in critic_prompt_bytes if byte is not None)
+        ),
+        prompt_tokens=(
+            None
+            if not ledger.calls or any(call.prompt_tokens is None for call in ledger.calls)
+            else sum(call.prompt_tokens for call in ledger.calls if call.prompt_tokens is not None)
+        ),
+        completion_tokens=(
+            None
+            if not ledger.calls or any(call.completion_tokens is None for call in ledger.calls)
+            else sum(
+                call.completion_tokens
+                for call in ledger.calls
+                if call.completion_tokens is not None
+            )
+        ),
+        tokens_reason=next(
+            (call.tokens_reason for call in ledger.calls if call.tokens_reason is not None), None
+        ),
+        reattempts=ledger.reattempts,
+        refused_calls=sum(1 for call in ledger.calls if call.refusal_code is not None),
+        usd=ledger.cost_estimate,
+        usd_reason=ledger.cost_reason,
+    )
+    # the USD upper bounds: the plans' own lines, the reviews attributed to their round
+    snapshots = list(reviews_before)
+    per_round_bounds: list[str | None] = []
+    reasons: list[str] = []
+    for index, plan in enumerate(plans):
+        proposer_bound = plan.lines[0].upper_bound_usd
+        start = snapshots[index] if index < len(snapshots) else len(critic_upper_bounds)
+        end = snapshots[index + 1] if index + 1 < len(snapshots) else len(critic_upper_bounds)
+        review_bounds = [bound for bound in critic_upper_bounds[start:end] if bound is not None]
+        reviews_complete = len(review_bounds) == len(critic_upper_bounds[start:end])
+        if proposer_bound is None:
+            per_round_bounds.append(None)
+            reasons.append(plan.lines[0].reason or COST_REASON_NO_PRICE)
+        elif not reviews_complete:
+            per_round_bounds.append(None)
+            recorded = [reason for reason in critic_reasons[start:end] if reason is not None]
+            reasons.append(
+                recorded[0] if recorded else (plan.lines[1].reason or COST_REASON_NO_PRICE)
+            )
+        else:
+            per_round_bounds.append(str(proposer_bound + sum(review_bounds, Decimal(0))))
+    counts = execution.counts
+    evaluation_seconds = execution.evaluation_seconds
+    per_evaluation: str | None = None
+    per_evaluation_reason: str | None = None
+    if evaluation_seconds is None:
+        per_evaluation_reason = NOT_MEASURED_BY_THIS_PATH
+    elif counts.unique_evaluations_used <= 0:
+        per_evaluation_reason = NO_EVALUATION_MEASURED
+    else:
+        per_evaluation = str(
+            (Decimal(str(evaluation_seconds)) / Decimal(counts.unique_evaluations_used)).quantize(
+                Decimal(1).scaleb(-SECONDS_DECIMAL_PLACES)
+            )
+        )
+    if counts.evaluations_attempted <= 0:
+        failed_job_rate: str | None = None
+        failed_job_reason: str | None = NO_EVALUATION_MEASURED
+    else:
+        failed_job_rate = f"{counts.evaluations_failed}/{counts.evaluations_attempted}"
+        failed_job_reason = None
+    return {
+        "measured": True,
+        "clock": "the declared clock argument (wall seconds, rendered at six decimal places)",
+        "campaign_seconds": _seconds(campaign_seconds),
+        "per_round_seconds": [_seconds(value) for value in per_round_seconds],
+        "panel_seconds": _seconds(panel_seconds),
+        "evaluation_seconds": (
+            None if evaluation_seconds is None else _seconds(evaluation_seconds)
+        ),
+        "evaluation_seconds_reason": (
+            None if evaluation_seconds is not None else NOT_MEASURED_BY_THIS_PATH
+        ),
+        "seconds_per_evaluation": per_evaluation,
+        "seconds_per_evaluation_reason": per_evaluation_reason,
+        "failed_job_rate": failed_job_rate,
+        "failed_job_rate_reason": failed_job_reason,
+        "model_calls": {"proposer": proposer_block, "critic": critic_block},
+        "usd_upper_bounds": {
+            "per_round": per_round_bounds,
+            "total": (
+                None
+                if any(bound is None for bound in per_round_bounds) or not per_round_bounds
+                else str(sum((Decimal(bound) for bound in per_round_bounds if bound), Decimal(0)))
+            ),
+            "reason": (
+                reasons[0] if reasons else (None if per_round_bounds else NO_ROUND_WAS_PRICED)
+            ),
+            "assumption": COST_ASSUMPTION,
+        },
+        "model_cost_per_campaign": None if model_cost is None else str(model_cost),
+        "model_cost_reason": cost_reason,
+        # how the measured time was produced (a wall time without the parallelism it ran under is
+        # uninterpretable, [G p.32] "cap concurrent workers"), read from the same object the
+        # record's own `workers` block is built from so the two cannot drift
+        "workers": dict(workers),
+        "memory_peak_mib": None,
+        "memory_peak_mib_reason": NOT_MEASURED_BY_THIS_PATH,
+        "host_cost": None,
+        "host_cost_reason": NOT_MEASURED_BY_THIS_PATH,
+    }
+
+
 class _LoggedCritic:
-    """The critic with a per-review cost bound printed **before** the review.
+    """The critic with a per-review cost bound printed **before** the review, and recorded.
 
     Every review is at least one billed call ([G p.32]'s ``model_cost_per_campaign``) and up to the
     critic's declared re-ask cap, so the printed line prices ``CRITIC_ATTEMPTS`` calls: the bound is
     exact rather than assumed, because once the proposals exist the critic prompt is a pure function
     of the proposal and the declared selection history (``LlmCritic.build_prompt``) — and a bounded
     re-ask cannot spend past the cap the line names.
+
+    The wrapper also records each review's exact prompt bytes and its priced bound (§16.4): the
+    campaign's USD upper bound is the sum of the *plans' own* numbers, so it can never drift from
+    what the operator saw printed.
     """
 
-    def __init__(self, inner: Critic, *, log: Callable[[str], None], provider: Provider) -> None:
+    def __init__(
+        self,
+        inner: Critic,
+        *,
+        log: Callable[[str], None] | None,
+        provider: Provider,
+    ) -> None:
         self._inner = inner
         self._log = log
         self._provider = provider
+        #: Each review's exact prompt bytes (``None`` when the delegate cannot build its prompt).
+        self.prompt_bytes: list[int | None] = []
+        #: Each review's priced upper bound (``None`` with the plan's own reason).
+        self.upper_bounds: list[Decimal | None] = []
+        self.reasons: list[str | None] = []
 
     @property
     def version(self) -> str:
@@ -1122,27 +1481,36 @@ class _LoggedCritic:
         return self._inner.version
 
     def review(self, proposal: Proposal) -> CritiqueOutcome:
-        """Print this review's bound, then delegate."""
+        """Print this review's bound, record it, then delegate."""
         builder = getattr(self._inner, "build_prompt", None)
         prompt_bytes = len(str(builder(proposal))) if callable(builder) else None
         completion = int(getattr(self._inner, "max_output_tokens", 0))
-        self._log(
-            campaign_cost_plan(
-                provider=self._provider,
-                proposer_prompt=Prompt(system="", user=""),
-                proposer_completion_tokens=0,
-                critic_calls=CRITIC_ATTEMPTS,
-                critic_prompt_bytes=prompt_bytes,
-                critic_completion_tokens=completion,
-            )
-            .lines[1]
-            .text()
+        plan = campaign_cost_plan(
+            provider=self._provider,
+            proposer_prompt=Prompt(system="", user=""),
+            proposer_completion_tokens=0,
+            critic_calls=CRITIC_ATTEMPTS,
+            critic_prompt_bytes=prompt_bytes,
+            critic_completion_tokens=completion,
         )
+        self.prompt_bytes.append(prompt_bytes)
+        self.upper_bounds.append(plan.lines[1].upper_bound_usd)
+        self.reasons.append(plan.lines[1].reason)
+        if self._log is not None:
+            self._log(plan.lines[1].text())
         return self._inner.review(proposal)
 
     def accept(self, proposal: Proposal) -> _LoggedCritic:
         """The advanced copy (the selection history accumulates in the delegate, as it must)."""
-        return _LoggedCritic(self._inner.accept(proposal), log=self._log, provider=self._provider)
+        successor = _LoggedCritic(
+            self._inner.accept(proposal), log=self._log, provider=self._provider
+        )
+        # the accumulated evidence travels with the successor: a later round's reviews are the same
+        # critic's, and this package prices and counts them as one campaign's
+        successor.prompt_bytes = self.prompt_bytes
+        successor.upper_bounds = self.upper_bounds
+        successor.reasons = self.reasons
+        return successor
 
 
 def _budget_line(budget: BudgetAuthority) -> str:
@@ -1173,15 +1541,37 @@ class _LoggedProposer:
     The wrapper is transparent otherwise: ``policy_version``, the recorded seed and the [G p.25]
     provenance are the wrapped proposer's own, so the record and the runner's provenance read the
     same values with or without the log.
+
+    It is also the campaign's run recorder (§16.4): each round's :class:`CostPlan` and the declared
+    clock's reading at that round's call, plus — at that same moment — how many reviews have already
+    happened, which is what attributes a round's review bounds to it. ``log`` is ``None`` when the
+    caller asked for no printed plan; the recording happens either way, so the record's measured
+    terms never depend on whether an operator watched the run.
     """
 
     def __init__(
-        self, inner: LlmProposer, *, log: Callable[[str], None], plan: Callable[[int], str]
+        self,
+        inner: LlmProposer,
+        *,
+        log: Callable[[str], None] | None,
+        plan: Callable[[int], CostPlan],
+        note: Callable[[int], str],
+        clock: Callable[[], float],
+        reviews: Callable[[], int] | None = None,
     ) -> None:
         self._inner = inner
         self._log = log
         self._plan = plan
+        self._note = note
+        self._clock = clock
+        self._reviews = reviews
         self._calls = 0
+        #: Each round's priced plan, in call order (the [G p.32] USD upper bounds' own source).
+        self.plans: list[CostPlan] = []
+        #: The declared clock at each round's proposer call (the per-round wall intervals).
+        self.called_at: list[float] = []
+        #: How many reviews had completed before each round's call (their bound attribution).
+        self.reviews_before: list[int] = []
 
     @property
     def policy_version(self) -> str:
@@ -1213,9 +1603,14 @@ class _LoggedProposer:
         return self._inner.prompt_hash_reason
 
     def propose(self, request: ProposerRequest) -> tuple[Proposal, ...]:
-        """Print this round's priced plan, then delegate the call."""
+        """Print this round's priced plan, record it with the clock, then delegate the call."""
         self._calls += 1
-        self._log(self._plan(self._calls))
+        plan = self._plan(self._calls)
+        self.plans.append(plan)
+        self.called_at.append(self._clock())
+        self.reviews_before.append(0 if self._reviews is None else self._reviews())
+        if self._log is not None:
+            self._log(f"{plan.text()}\n  {self._note(self._calls)}")
         return self._inner.propose(request)
 
 
@@ -1660,11 +2055,19 @@ class RegistryPriorEvaluations:
       (``_trial_id_of``), which every attempt of the hash shares.
     * The resolver reads the registry and writes nothing; it is the **parent's** object, consulted
       before a batch is authorized or dispatched, and it is never handed to a worker.
+    * Every ``resolve`` that answers ``None`` is tallied **by reason** (:meth:`misses`, §16.5): zero
+      reuse says whether the specification is new ground, whether its prior attempt ran at other
+      inputs, or whether it exists but never succeeded — the three facts the record's single
+      ``NO_PRIOR_EVALUATION_MATCHED`` string could not tell apart. The protocol the runner sees
+      (``resolve``) is unchanged.
     """
 
     def __init__(self, registry: Registry, identity: CampaignIdentity) -> None:
         self._registry = registry
         self._identity = identity
+        self._resolved = 0
+        self._reused = 0
+        self._misses: dict[str, int] = dict.fromkeys(MISS_REASONS, 0)
 
     def resolve(self, canonical_hash: str) -> PriorEvaluation | None:
         """The prior evaluation of this specification at this campaign's inputs, or ``None``.
@@ -1679,22 +2082,69 @@ class RegistryPriorEvaluations:
                 CampaignRefusal.CANDIDATE_NOT_COMPILED,
             )
         rows = self._registry._conn.execute(
-            "SELECT attempt_id, trial_id, campaign_id FROM trial_attempt "
-            "WHERE canonical_hash = ? AND return_vector = 1 AND evaluation_reused = 0 "
-            "AND trial_id IS NOT NULL "
+            "SELECT attempt_id, trial_id, campaign_id, return_vector, evaluation_reused "
+            "FROM trial_attempt "
+            "WHERE canonical_hash = ? "
             "ORDER BY created_at_utc DESC, attempt_id DESC",
             (digest,),
         ).fetchall()
+        self._resolved += 1
+        at_these_inputs = False
         for row in rows:
             receipt = get_campaign_receipt(self._registry, str(row["campaign_id"]))
             prior = CampaignIdentity.read(receipt)
-            if prior is not None and prior.matches(self._identity):
+            if prior is None or not prior.matches(self._identity):
+                continue
+            at_these_inputs = True
+            if (
+                int(row["return_vector"]) == 1
+                and int(row["evaluation_reused"]) == 0
+                and row["trial_id"] is not None
+            ):
+                self._reused += 1
                 return PriorEvaluation(
                     trial_id=str(row["trial_id"]),
                     attempt_id=str(row["attempt_id"]),
                     campaign_id=str(row["campaign_id"]),
                 )
+        reason = _miss_reason(rows, at_these_inputs=at_these_inputs)
+        self._misses[reason] += 1
         return None
+
+    def misses(self) -> Mapping[str, int]:
+        """The resolver's own counts: every resolution it was asked for, and why the misses missed.
+
+        ``resolutions == reused + the three miss counts`` holds exactly: every ``resolve`` call is
+        either a reuse or one of the three miss reasons. ``resolutions`` counts **calls**, one per
+        compiled specification the parent asked about — a multi-round campaign asks once per round,
+        because each round's pipeline carries its own ledger (``specs/p2_rounds_design.md`` §10 E1),
+        while a repeat inside one round is answered from that round's own ledger and never reaches
+        the resolver. The block is a plain count map, so a reader reconciles it directly.
+        """
+        block: dict[str, int] = {
+            "resolutions": self._resolved,
+            "reused": self._reused,
+        }
+        block.update(self._misses)
+        return block
+
+
+def _miss_reason(rows: Sequence[Any], *, at_these_inputs: bool) -> str:
+    """The one reason a resolved miss missed (§16.5): a new specification, other inputs, or a
+    prior attempt that never succeeded.
+
+    * no row of the hash at all -> :data:`NO_PRIOR_ATTEMPT`;
+    * rows exist but none matches this campaign's identity -> :data:`PRIOR_ATTEMPT_AT_OTHER_INPUTS`
+      (a **miss, not a refusal**: a fresh walk is the correct answer, §15);
+    * a row at these inputs exists but is not a seed (``return_vector = 0`` — a failed or
+      invalid attempt, re-tryable — or a prior ``duplicate`` whose evaluation lives elsewhere) ->
+      :data:`PRIOR_ATTEMPT_NOT_SUCCESSFULLY_EVALUATED`.
+    """
+    if not rows:
+        return NO_PRIOR_ATTEMPT
+    if not at_these_inputs:
+        return PRIOR_ATTEMPT_AT_OTHER_INPUTS
+    return PRIOR_ATTEMPT_NOT_SUCCESSFULLY_EVALUATED
 
 
 def write_campaign_receipt(

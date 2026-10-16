@@ -92,20 +92,24 @@ The driver implements them as four stop reasons, each a constant in
 ### 3.1 The budget stop (pre-round guard)
 
 Checked **before** authorizing a round, on the campaign's realized totals: round 1 is always
-authorized (a fresh campaign has spent nothing), and the loop stops only when a ceiling is already
-reached — `proposals >= search.hypotheses_max` or `unique_evaluations_used >=
+authorized (a fresh campaign has spent nothing), and the loop stops when a ceiling is already
+reached — the **admitted** proposals `>= search.hypotheses_max` or `unique_evaluations_used >=
 search.unique_evaluations_max`. The budget authority remains the hard backstop: an evaluation the
 ledger cannot pay for still refuses with `BUDGET_CEILING_REACHED` inside the round.
 
-**Recorded reading (escalated, §10 E4).** A round's response is the model's own draw and can emit up
-to `max_hypotheses` proposals, so the guard stops *before* starting a round, never mid-round: with
-`proposals = 12` and a ceiling of 20 the 13th proposal of the next round can push the campaign's
-proposal count past 20. The driver does not truncate a response ([G p.28]: a response is "refused,
-never truncated", the parser's own rule) and does not drop its tail silently; the record publishes
-the campaign's totals beside both ceilings (`budget.hypothesis_proposals` /
-`budget.unique_evaluations_max`), so an overrun is visible rather than silent. The controller may
-rule a stricter reading (e.g. truncation-to-the-remaining-ceiling with a recorded refusal) — the
-record shape is the same.
+**The ceiling is hard — SUPERSEDED by `specs/p2_design.md` §16.1 (the controller's E4 ruling,
+2026-10-16).** This section first recorded the escalated reading (E4 below): the guard stopped only
+when a ceiling was already reached, so a round's draw could push the campaign's proposal count past
+`search.hypotheses_max` — 24 proposals against a maximum of 20 in the C6 fixture suite. The
+controller ruled the stricter reading this section invited: a campaign never exceeds the declared
+ceiling, a round admits only the first `remaining` proposals of the model's declared order, and the
+refused tail is recorded (`refused_by_ceiling`, the `hypothesis_ceiling_reached` code in the round's
+`rejected_per_check`, the campaign's exits) and never evaluated. What stands unchanged: the response
+is still **parsed in full** ([G p.28]'s "refused, never truncated" is the parser's rule; the
+campaign's refusal is the driver's, typed and counted), the guard is still pre-round, and the
+evaluation ceiling is still the budget authority's own — §16.1 adds no second check for it. The
+per-round block's new keys and the budget block's conditional ones are §16.1's and §16.3's; the
+certified records are byte-identical (the fixture draws 12 < 20).
 
 ### 3.2 The family stop (a family's fixed variants all failed the screens)
 
@@ -270,7 +274,9 @@ _LoggedProposer                                       # prints the priced plan b
    `1..count`.
 3. `record["rounds"]["count"] <= rounds` — the loop stops early only at a stop rule.
 4. `sum(per_round[i]["proposed"]) >= sum(per_round[i]["accepted"]) >= sum(per_round[i]["evaluated"])`
-   and `sum(per_round[i]["proposed"]) >= record["budget"]["hypothesis_proposals"]`.
+   and `sum(per_round[i]["proposed"]) >= record["budget"]["hypothesis_proposals"]`; each round's
+   `drawn == admitted + refused_by_ceiling`, and the campaign's admitted total never exceeds
+   `search.hypotheses_max` (`specs/p2_design.md` §16.1/§16.3).
 5. The campaign's `unique_evaluations_used` never exceeds `search.unique_evaluations_max` (the
    authority refuses past it) and equals the registry's `unique_evaluated_specifications` on a
    recorded campaign (PD36's like-for-like check, now over several rounds).
@@ -280,6 +286,10 @@ _LoggedProposer                                       # prints the priced plan b
    round k+1 is exactly the successor round k's review returned (nothing cloned silently).
 8. Determinism: same inputs and the same scripted draws → byte-identical records, serial and pooled
    alike (`record_sha256`, `PhaseResult.digest()`); no clock, no RNG outside the declared seeds.
+   *(Amended by `specs/p2_design.md` §16.4: the phase-1 entry measures the runtime/cost actuals with
+   a **declared clock** — an explicit argument of `run_p2_campaign`, not a hidden global — so "the
+   same inputs" now includes that clock; the certified runner still takes no clock and writes
+   `runtime_cost: null`, and the pins re-verify byte for byte.)*
 
 ## 7. Failure modes
 
@@ -360,7 +370,8 @@ screen at all, so all four of its families are stopped after round 1.
 * **E4 — the pre-round budget guard cannot prevent a mid-round overshoot of `hypotheses_max`**
   (§3.1): a round's response is the model's own draw and is never truncated. The record publishes
   the totals beside the ceilings. A stricter ruling (truncate-to-the-remaining-ceiling, with a
-  recorded refusal count) would need a new per-round key.
+  recorded refusal count) would need a new per-round key. **RESOLVED (the controller's ruling,
+  2026-10-16): the stricter reading was ruled — see `specs/p2_design.md` §16.1.**
 * **E5 — the CLI's `--rounds` default is 1.** The round count is the campaign's shape, and the
   campaign branch requires its other declarations (`--seed`, `--expected-block`, `--world-id`,
   `--design`) rather than inventing them; a larger default would multiply the printed bound of a

@@ -20,7 +20,7 @@ manifest carries the spec hash, the code commit, the seed, the world manifest an
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -53,9 +53,11 @@ from aiquant.campaigns.rounds import (
     FIXED_BUDGET_REACHED,
     ROUNDS_EXHAUSTED,
     CampaignRound,
+    admit_to_the_ceiling,
     budget_reached,
     campaign_critic_block,
     campaign_execution,
+    hypothesis_accounting,
     round_numbering,
     stop_after,
     stopped_families,
@@ -544,6 +546,7 @@ def run_campaign(
     rounds: int = 1,
     reuse_prior_evaluations: bool = False,
     prior_evaluations: PriorEvaluations | None = None,
+    timer: Callable[[], float] | None = None,
 ) -> CampaignOutcome:
     """Run one campaign end to end and return its record.
 
@@ -615,6 +618,11 @@ def run_campaign(
             exactly when the option is declared — a declared option with no memory refuses
             (``REUSE_PRIOR_EVALUATIONS_MISSING``) rather than silently evaluating everything, and a
             memory without the declaration refuses too (the option is never used implicitly).
+        timer: the **declared clock** the evaluation timer reads (§16.4; [G p.32] "Measure
+            evaluation seconds"): passed to every round's request, read in the parent around each
+            evaluation batch, so the walks are timed and the workers stay pure. ``None`` (the
+            certified callers) measures nothing: the campaign reports ``evaluation_seconds = None``,
+            never a zero.
 
     Raises:
         CampaignError: any boundary refusal of ``specs/c6_design.md`` §6,
@@ -692,6 +700,7 @@ def run_campaign(
     stop_reason = ROUNDS_EXHAUSTED
     reviewer = critic
     emitted = 0
+    admitted_so_far = 0
     for index in range(1, rounds + 1):
         if executed and budget_reached(
             executed,
@@ -699,15 +708,22 @@ def run_campaign(
             unique_evaluations_max=settings.unique_evaluations_max,
         ):
             # [G p.28]: "The scheduler refuses further evaluations when the budget is exhausted" -
-            # the driver never authorizes a round the campaign can no longer pay for
+            # the driver never authorizes a round the campaign can no longer pay for (neither its
+            # admissions nor its evaluations)
             stop_reason = FIXED_BUDGET_REACHED
             break
         proposed = round_numbering(
             proposer.propose(request), campaign_id=campaign_id, emitted_before=emitted
         )
         emitted += len(proposed)
-        review = _round_review(reviewer, proposed)
-        accepted = proposed if review is None else review.accepted
+        # the declared hypothesis ceiling is hard (§16.1): the round admits only the first
+        # `remaining` proposals in the model's declared order and refuses the tail, recorded below
+        admitted, refused_by_ceiling = admit_to_the_ceiling(
+            proposed, already_admitted=admitted_so_far, max_hypotheses=settings.max_hypotheses
+        )
+        admitted_so_far += len(admitted)
+        review = _round_review(reviewer, admitted)
+        accepted = admitted if review is None else review.accepted
         stopped = stopped_families([round_.execution for round_ in executed])
         entering = tuple(proposal for proposal in accepted if proposal.family not in stopped)
         execution = execute_campaign(
@@ -736,6 +752,7 @@ def run_campaign(
                 workers=workers,
                 panel=panel,
                 prior_evaluations=prior_evaluations,
+                timer=timer,
             ),
             budget=budget,
         )
@@ -747,6 +764,7 @@ def run_campaign(
                 critic=review,
                 stopped_families=len(accepted) - len(entering),
                 execution=execution,
+                refused_by_ceiling=refused_by_ceiling,
             )
         )
         # C6-R15: the instance threaded into the next round is exactly the successor this round's
@@ -792,7 +810,20 @@ def run_campaign(
             PROMPT_HASH_REASON_NO_LLM if provenance is None else provenance.prompt_hash_reason
         ),
     )
+    accounting = hypothesis_accounting(executed, max_hypotheses=settings.max_hypotheses)
+    if not accounting.reconciles:  # pragma: no cover - the driver's own arithmetic
+        raise CampaignError(
+            "the campaign's hypothesis accounting does not reconcile: drawn "
+            f"{accounting.drawn} != admitted {accounting.admitted} + refused "
+            f"{accounting.refused_by_ceiling} (specs/p2_design.md section 16.1)",
+            CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+        )
     record["budget"] = {
+        # the proposals that entered the pipeline — the documented meaning of this key
+        # (specs/lpr_design.md; specs/p2_rounds_design.md section 6.4). The ceiling's own number is
+        # the admitted count (§16.1), written below exactly when a refusal fired: a record in which
+        # nothing was refused is exactly a record in which drawn == admitted, and the certified
+        # fixture record's key set stays byte-identical.
         "hypothesis_proposals": aggregate.counts.proposals,
         "hypothesis_proposals_max": settings.max_hypotheses,
         "unique_evaluations_used": aggregate.counts.unique_evaluations_used,
@@ -801,6 +832,8 @@ def run_campaign(
             aggregate.counts.unique_evaluations_used <= settings.unique_evaluations_max
         ),
     }
+    if accounting.refused_by_ceiling:
+        record["budget"].update(accounting.to_mapping())
     # the loop's own evidence (§14): the rounds it ran, the rule that ended it, and one row per
     # round. Written when the campaign **declares** a multi-round shape - the loop's evidence exists
     # exactly when the loop is a loop; a `rounds=1` campaign's record is the certified one, byte for
@@ -810,6 +843,11 @@ def run_campaign(
         record["rounds"] = {
             "count": len(executed),
             "stop_reason": stop_reason,
+            # the campaign's own hypothesis accounting (§16.3): the rounds' draws, admissions and
+            # ceiling refusals, reconciling exactly (drawn = admitted + refused_by_ceiling)
+            "drawn": accounting.drawn,
+            "admitted": accounting.admitted,
+            "refused_by_ceiling": accounting.refused_by_ceiling,
             "per_round": [round_.to_mapping() for round_ in executed],
         }
     # the reuse declaration's own evidence (§15): what the campaign reused and where the reused

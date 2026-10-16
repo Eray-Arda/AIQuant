@@ -12,6 +12,7 @@ evaluator, not only by the loader.
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -1093,7 +1094,7 @@ def test_the_evaluation_pool_is_byte_identical_to_serial(tmp_path: Path) -> None
     counts, and the return arrays themselves. The campaign is the fixture-scale panel — the stage
     where candidates really evaluate and form neighborhoods, so the pool has walks to take.
     """
-    from p2_support import short_span_spec, synthetic_site
+    from p2_support import short_span_spec, stub_clock, synthetic_site
 
     spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
     settings = _settings(spec_path, spec)
@@ -1123,6 +1124,9 @@ def test_the_evaluation_pool_is_byte_identical_to_serial(tmp_path: Path) -> None
                 registry=registry,
                 arrays_root=tmp_path / f"arrays-{label}",
                 workers=workers,
+                # the measured runtime/cost actuals are read with this declared clock, so two runs
+                # of one campaign shape agree byte for byte (§16.4)
+                clock=stub_clock(),
             )
             rows[label] = _registry_rows(registry, "P2-TEST-WORKERS")
             # the record lands in the campaign's own directory, and both runs share the site and
@@ -1151,6 +1155,13 @@ def test_the_evaluation_pool_is_byte_identical_to_serial(tmp_path: Path) -> None
     pool_doc = json.loads(records["pool"][0])
     workers_serial = serial_doc.pop("workers")
     workers_pool = pool_doc.pop("workers")
+    # the runtime/cost actuals carry the same workers sub-block, so they are compared with exactly
+    # that sub-block projected out (the block's other measured terms must agree field for field)
+    runtime_serial = dict(serial_doc.pop("runtime_cost"))
+    runtime_pool = dict(pool_doc.pop("runtime_cost"))
+    assert runtime_serial.pop("workers") == workers_serial
+    assert runtime_pool.pop("workers") == workers_pool
+    assert canonical_json(runtime_serial) == canonical_json(runtime_pool)
     assert canonical_json(serial_doc) == canonical_json(pool_doc)  # every other field is identical
     assert workers_pool == {
         "workers": 4,
@@ -1191,7 +1202,7 @@ def test_the_evaluation_pool_is_byte_identical_to_serial(tmp_path: Path) -> None
 
 def test_the_evaluation_pool_is_deterministic_at_four_workers(tmp_path: Path) -> None:
     """The pool carries no shared mutable state: two runs at the same width are identical."""
-    from p2_support import short_span_spec, synthetic_site
+    from p2_support import short_span_spec, stub_clock, synthetic_site
 
     spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
     settings = _settings(spec_path, spec)
@@ -1219,6 +1230,7 @@ def test_the_evaluation_pool_is_deterministic_at_four_workers(tmp_path: Path) ->
                 registry=registry,
                 arrays_root=tmp_path / f"arrays-run-{run_index}",
                 workers=4,
+                clock=stub_clock(),
             )
             digests.append(result.record_sha256)
         finally:
@@ -1309,7 +1321,7 @@ def test_the_panel_cache_is_byte_identical_cold_and_warm(tmp_path: Path) -> None
     every field except the declared cache provenance, the registry's rows, the counts and the
     return arrays are identical across all three.
     """
-    from p2_support import short_span_spec, synthetic_site
+    from p2_support import short_span_spec, stub_clock, synthetic_site
 
     spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
     settings = _settings(spec_path, spec)
@@ -1344,6 +1356,7 @@ def test_the_panel_cache_is_byte_identical_cold_and_warm(tmp_path: Path) -> None
                 registry=registry,
                 arrays_root=tmp_path / f"arrays-{label}",
                 cache_dir=cache_dir,
+                clock=stub_clock(),
             )
             record = dict(result.outcome.record)
             cache_block = record.pop("cache")
@@ -1750,3 +1763,188 @@ def test_the_access_context_is_the_evaluators_discovery_context(
     assert context.declared_region is Region.DISCOVERY
     assert isinstance(context, AccessContext)
     assert evaluation_cost_model() is not None
+
+
+# ------------------------------------------------- the measured runtime and cost actuals (§16.4)
+def test_the_runtime_cost_block_publishes_measured_values_only(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """§16.4: the record's ``runtime_cost`` carries measurements, each from the run's own objects.
+
+    [G p.25] "Publish runtime and cost alongside error/power estimates" and [G p.32]'s list. The
+    campaign runs under a **declared stub clock** (one whole second per read), so every measured
+    wall term is exactly the number of reads the run makes and can be asserted arithmetically; the
+    call/token/byteness terms are the fake provider's own reported usage, and the USD upper bound is
+    the printed plan's own number. The two [G p.32] terms this path does not measure (memory peak
+    and host cost) are null **with their reason**, never a zero.
+    """
+    from p2_support import short_span_spec, stub_clock
+
+    spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
+    lines: list[str] = []
+    result = run_p2_campaign(
+        settings=_settings(spec_path, spec),
+        site=_fixture_site(spec, tmp_path / "site-runtime"),
+        config=P2CampaignConfig(
+            campaign_id="P2-TEST-RUNTIME",
+            seed=SEED,
+            expected_block="phase1",
+            calendar_version="fixture-scale",
+        ),
+        provider=FakeProvider(),
+        summary=fixture_scale_summary(
+            _fixture_site(spec, tmp_path / "site-runtime-summary"),
+            spec,
+            ProposalLimits.from_spec(spec),
+        ),
+        cost_log=lines.append,
+        clock=stub_clock(),
+    )
+    record = result.outcome.record
+    block = record["runtime_cost"]
+    assert block["measured"] is True
+    assert set(block) == {
+        "measured",
+        "clock",
+        "campaign_seconds",
+        "per_round_seconds",
+        "panel_seconds",
+        "evaluation_seconds",
+        "evaluation_seconds_reason",
+        "seconds_per_evaluation",
+        "seconds_per_evaluation_reason",
+        "failed_job_rate",
+        "failed_job_rate_reason",
+        "model_calls",
+        "usd_upper_bounds",
+        "model_cost_per_campaign",
+        "model_cost_reason",
+        "workers",
+        "memory_peak_mib",
+        "memory_peak_mib_reason",
+        "host_cost",
+        "host_cost_reason",
+    }, "the block's key set is declared, so a reader can tell a missing term from an absent one"
+    # the wall terms are the declared clock's own readings (six decimal places, never a float repr)
+    for key in ("campaign_seconds", "panel_seconds", "evaluation_seconds"):
+        value = block[key]
+        assert isinstance(value, str), value
+        assert value.endswith("000000"), value
+    # the read sites, and therefore the pinned values (each read is one stub second):
+    # * the panel's build/load: two reads -> 1.0
+    # * the campaign: one read at its start, one at the round's proposer call, the evaluation
+    #   batches' own pairs, and one closing read -> 6.0 elapsed for this fixture campaign's shape
+    # * the round's interval is two **readings** of the same clock: its proposer call to the
+    #   campaign's closing read -> 5.0, so the campaign's total carries exactly one read the round's
+    #   interval does not (the pre-loop start)
+    assert block["campaign_seconds"] == "6.000000"
+    assert block["panel_seconds"] == "1.000000"
+    assert block["per_round_seconds"] == ["5.000000"], "one declared round: one interval"
+    assert Decimal(block["campaign_seconds"]) - Decimal(block["per_round_seconds"][0]) == 1
+    assert block["evaluation_seconds"] == "2.000000", (
+        "the evaluation timer's reads are the parent's, around the batches"
+    )
+    assert block["evaluation_seconds_reason"] is None
+    assert float(block["campaign_seconds"]) > float(block["per_round_seconds"][0]), (
+        "the per-round interval starts at that round's call: the campaign also carries the "
+        "pre-loop work (the panel, the start read)"
+    )
+    counts = result.outcome.execution.counts
+    assert counts.unique_evaluations_used == 9, "the fixture campaign's own unique count"
+    assert block["seconds_per_evaluation"] == "0.222222", (
+        "the [G p.32] per-evaluation second: the measured evaluation seconds over the campaign's "
+        "own unique-evaluation count (2 / 9, rendered at six places)"
+    )
+    assert block["seconds_per_evaluation_reason"] is None
+    # the counts' own terms: the fake provider's reported usage and the plan's own numbers
+    proposer_block = block["model_calls"]["proposer"]
+    critic_block = block["model_calls"]["critic"]
+    assert proposer_block["calls"] == 1, "one round is one proposer call"
+    assert proposer_block["prompt_bytes"] > 0
+    assert proposer_block["prompt_tokens"] == 0 or proposer_block["prompt_tokens"] is not None
+    assert proposer_block["prompt_tokens"] is None or proposer_block["prompt_tokens"] >= 0
+    assert proposer_block["usd_reason"] is None, "the fake model has a declared price"
+    assert float(proposer_block["usd_measured"]) > 0
+    assert critic_block["calls"] == 12, "one review per drawn proposal"
+    assert critic_block["prompt_bytes"] > 0
+    assert critic_block["reattempts"] == 0
+    assert proposer_block["reattempts"] == 0
+    assert critic_block["refused_calls"] == 0
+    # the USD upper bound is the printed plan's own number (one bound per round: proposer + reviews)
+    bounds = block["usd_upper_bounds"]
+    assert bounds["reason"] is None
+    assert len(bounds["per_round"]) == 1
+    assert bounds["total"] == bounds["per_round"][0]
+    printed = [line for line in lines if line.startswith("cost plan")]
+    assert len(printed) == 1
+
+    def bound_of(line: str) -> Decimal:
+        """The ``upper_bound=<decimal>`` a printed plan line carries (the plan's own number)."""
+        token = next(part for part in line.split() if part.startswith("upper_bound="))
+        return Decimal(token.removeprefix("upper_bound="))
+
+    proposer_printed = next(line for line in lines if "proposer:" in line)
+    review_printed = [line for line in lines if line.strip().startswith("critic:")]
+    assert len(review_printed) == 12, "one printed bound per review"
+    assert Decimal(bounds["total"]) == bound_of(proposer_printed) + sum(
+        bound_of(line) for line in review_printed
+    ), (
+        "the record's per-round bound is the printed plan's own numbers summed: the round's "
+        "proposer line plus its reviews' lines (the round plan's own total is null — the critic "
+        "prompt bytes do not exist until the proposals do, and that null is not a zero)"
+    )
+    assert (
+        "total upper bound: null reason=critic_prompt_unknown_until_the_proposals_exist"
+        in (printed[0])
+    )
+    # the execution's own terms
+    assert block["failed_job_rate"] == f"{counts.evaluations_failed}/{counts.evaluations_attempted}"
+    assert block["workers"] == record["workers"], "one source, read in the same call"
+    assert block["model_cost_per_campaign"] == str(result.model_cost_per_campaign)
+    assert block["model_cost_reason"] is None
+    # the two [G p.32] terms this path does not measure: null with their reason, never a zero
+    from aiquant.phase1.campaign import NOT_MEASURED_BY_THIS_PATH
+
+    assert block["memory_peak_mib"] is None
+    assert block["memory_peak_mib_reason"] == NOT_MEASURED_BY_THIS_PATH
+    assert block["host_cost"] is None
+    assert block["host_cost_reason"] == NOT_MEASURED_BY_THIS_PATH
+    # and the block is part of the written artifact, byte for byte
+    assert result.record_path is not None
+    assert json.loads(result.record_path.read_text(encoding="ascii"))["runtime_cost"] == block
+
+
+def test_the_certified_runner_writes_no_measured_runtime_block(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """§16.4's scope: the frozen runner measures nothing, so its record keeps ``runtime_cost=None``.
+
+    The certified caller (the C6 phases, every fixture campaign) never passes a clock or a timer,
+    so the key stays exactly what the record schema always carried — ``null``, a missing measurement
+    and not a zero — and the pinned certified records stay byte-identical (the C6 pins re-verify
+    them). Only the phase-1 entry, the real campaign's own path, fills it.
+    """
+    from p2_support import short_span_spec
+
+    from aiquant.campaigns.proposer import ScriptedProposer
+    from aiquant.campaigns.runner import run_campaign
+
+    spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
+    site = _fixture_site(spec, tmp_path / "site-certified")
+    outcome = run_campaign(
+        settings=_settings(spec_path, spec),
+        campaign_id="P2-TEST-CERTIFIED",
+        seed=SEED,
+        expected_block="phase1",
+        design=DRY_RUN_DESIGN,
+        world=site.world(),
+        manifest=site.manifest,
+        world_root=site.root,
+        decisions=site.decisions,
+        return_days=site.return_days,
+        proposer=ScriptedProposer(),
+        budget=InMemoryBudget(ceiling=int(spec.value("search.unique_evaluations_max"))),
+    )
+    assert "runtime_cost" in outcome.record
+    assert outcome.record["runtime_cost"] is None
+    assert outcome.execution.evaluation_seconds is None, "no timer was declared"

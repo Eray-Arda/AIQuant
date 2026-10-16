@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from p2_support import stub_clock
 
 from aiquant.campaigns import pipeline as pipeline_module
 from aiquant.campaigns.budget import RegistryBudget
@@ -127,6 +128,7 @@ def _campaign(
     reuse: bool,
     workers: int = 1,
     rounds: int = 1,
+    clock: Any = None,
 ) -> P2CampaignResult:
     """One recorded fixture campaign through the phase-1 entry, **with its receipt**.
 
@@ -152,6 +154,7 @@ def _campaign(
         workers=workers,
         campaign_rounds=rounds,
         reuse_prior_evaluations=reuse,
+        **({} if clock is None else {"clock": clock}),
     )
     receipt = campaign_receipt(
         campaign_id=campaign_id,
@@ -445,8 +448,10 @@ def test_the_option_with_nothing_prior_changes_nothing_in_a_multi_round_campaign
 
     Two registries (one per declaration), the same tape, the same campaign id and the same declared
     two rounds: the records differ in exactly one key — the declared ``reuse`` block, which reports
-    zero reuses with its reason — and the counts, the per-round rows and the registry's own ledger
-    are identical. Cross-campaign seeding must not touch the within-campaign path.
+    zero reuses with its reason and the resolver's own miss breakdown (§16.5) — and the counts, the
+    per-round rows and the registry's own ledger are identical. Cross-campaign seeding must not
+    touch the within-campaign path. Both runs pass a declared stub clock, so the measured
+    runtime/cost block is identical too (§16.4).
     """
     spec, spec_path, tape = _fixture(tmp_path)
     site_off, panel_off = _site_on(tape, tmp_path / "off", spec, spec_path, campaign_id="P2-MR")
@@ -470,6 +475,7 @@ def test_the_option_with_nothing_prior_changes_nothing_in_a_multi_round_campaign
                 campaign_id="P2-MR",
                 reuse=reuse,
                 rounds=2,
+                clock=stub_clock(),
             )
             views[label] = _registry_view(registry, "P2-MR")
         finally:
@@ -487,6 +493,17 @@ def test_the_option_with_nothing_prior_changes_nothing_in_a_multi_round_campaign
         "evaluations_reused": 0,
         "reused": [],
         "reason": NO_PRIOR_EVALUATION_MATCHED,
+        # §16.5: every resolution missed for the same reason — a new specification. Twelve
+        # resolutions, not twenty-four: round 2's proposals were refused by the family stop before
+        # the pipeline, so they never reached the resolver (the count is per resolution, and the
+        # pipeline's own ledger answers a within-round repeat without consulting the memory)
+        "misses": {
+            "resolutions": 12,
+            "reused": 0,
+            "no_prior_attempt_of_this_specification": 12,
+            "prior_attempt_at_other_inputs": 0,
+            "prior_attempt_not_successfully_evaluated": 0,
+        },
     }
     assert views["off"] == views["on"]
     assert outcomes["off"].outcome.execution.counts.unique_evaluations_used > 0
@@ -585,6 +602,17 @@ def test_a_changed_input_identity_evaluates_fresh_and_leaves_the_retry_columns_n
     # and the reuse block reports the miss with its reason, not a zero without one
     assert result.outcome.record["reuse"]["evaluations_reused"] == 0
     assert result.outcome.record["reuse"]["reason"] == NO_PRIOR_EVALUATION_MATCHED
+    # §16.5: the breakdown names the fact the single reason could not — every drawn specification
+    # HAS a prior attempt, and every one of them ran at other inputs (the renamed instrument)
+    assert result.outcome.record["reuse"]["misses"] == {
+        # twelve resolutions, not nine: every drawn specification is asked about before the
+        # pre-evaluation field check, so the panel's three inexecutable ones are asked too
+        "resolutions": FIXTURE_PROPOSALS,
+        "reused": 0,
+        "no_prior_attempt_of_this_specification": 0,
+        "prior_attempt_at_other_inputs": FIXTURE_PROPOSALS,
+        "prior_attempt_not_successfully_evaluated": 0,
+    }
     # the budget was charged in full: every walked specification consumed its authorization
     assert result.budget_authorized == result.unique_evaluations_used > 0
 
@@ -675,6 +703,19 @@ def test_a_prior_failed_attempt_does_not_block_the_redraw(
         assert row["return_vector"] == 1
         assert "running" in states_b[str(row["attempt_id"])]
     assert second.outcome.record["reuse"]["evaluations_reused"] == len(declared - bare_failing)
+    # §16.5: the seven reusable specifications are the reuses; the two that failed are the
+    # re-tryable misses — and so are the three the panel cannot execute at all (the prior campaign
+    # recorded them as `invalid` rows at these inputs, and the resolution runs before the
+    # pre-evaluation field check, so they are rows that never became evidence)
+    misses = second.outcome.record["reuse"]["misses"]
+    assert misses["reused"] == len(declared - bare_failing) == 7
+    assert misses["prior_attempt_not_successfully_evaluated"] == 5
+    assert misses["no_prior_attempt_of_this_specification"] == 0
+    assert misses["prior_attempt_at_other_inputs"] == 0
+    assert (
+        misses["resolutions"]
+        == misses["reused"] + misses["prior_attempt_not_successfully_evaluated"]
+    ), "the resolver's own reconciliation"
     # the second campaign's own accounting: the re-drawn walks consumed budget and the reused ones
     # did not (authorizations and runs agree, and both include the redrawn walks)
     assert len(bare_failing) <= second.unique_evaluations_used
@@ -771,6 +812,9 @@ def test_the_fork_pool_and_the_serial_path_agree_with_reuse_on(
                 campaign_id="P2-POOL-B",
                 reuse=True,
                 workers=workers,
+                # the declared clock makes the measured runtime/cost block comparable: same inputs,
+                # same bytes (§16.4)
+                clock=stub_clock(),
             )
             views[label] = _registry_view(registry, "P2-POOL-B")
             blocks[label] = result.outcome.record["reuse"]
@@ -796,6 +840,13 @@ def test_the_fork_pool_and_the_serial_path_agree_with_reuse_on(
     pool_doc = json.loads(record_bytes["pool"])
     workers_serial = serial_doc.pop("workers")
     workers_pool = pool_doc.pop("workers")
+    # the runtime/cost actuals carry the same workers sub-block; with exactly that projected out
+    # (the block must report how each path actually ran), the two documents are byte-identical
+    runtime_serial = dict(serial_doc.pop("runtime_cost"))
+    runtime_pool = dict(pool_doc.pop("runtime_cost"))
+    assert runtime_serial.pop("workers") == workers_serial
+    assert runtime_pool.pop("workers") == workers_pool
+    assert json.dumps(runtime_serial, sort_keys=True) == json.dumps(runtime_pool, sort_keys=True)
     assert json.dumps(serial_doc, sort_keys=True) == json.dumps(pool_doc, sort_keys=True)
     assert workers_serial["mode"] == "serial"
     assert workers_pool["mode"] == "fork_pool"

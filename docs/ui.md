@@ -426,10 +426,15 @@ evaluated, and whose verdicts **cannot promote** — the frozen decision functio
 thing that does (PD54). A record produced before the filter was wired carries **no `critic` key at
 all**, and the panel says *"the record states no critic block"* rather than showing zeros.
 
-**Runtime/cost** is rendered from `record.runtime_cost`. The runner currently hardcodes it to
-`null`, so the panel says *"the record states no runtime measurement"* and adds that this is a
-measurement which does not exist — **not** a measurement of zero. The Gate C record's own
-`runtime_and_cost` block is where the extrapolated figure lives, and it is shown there.
+**Runtime/cost** is rendered from `record.runtime_cost`. The Phase-1 campaign entry fills it with
+**measured** values (`specs/p2_design.md` §16.4: the declared clock's wall seconds, the roles'
+recorded calls and reported usage, the printed plans' own USD upper bounds, the counts' failure
+rate, the workers actually used, and `null` + an explicit reason for the two [G p.32] terms this
+path does not measure — memory peak and host cost). A record built by the certified runner (the C6
+phases and the fixture campaigns) carries `null`, and the panel says *"the record states no runtime
+measurement"* and adds that this is a measurement which does not exist — **not** a measurement of
+zero. The Gate C record's own `runtime_and_cost` block is where the extrapolated figure lives, and
+it is shown there.
 
 **The Gate C record** is read from `reports/gate_c/gate_c.json`. It does not exist yet — the real
 command refuses with `SPEC_NOT_FROZEN` while the spec is `DRAFT_v1`, and `reports/gate_c/README.md`
