@@ -102,12 +102,15 @@ __all__ = [
     "parse_funding_csv",
     "parse_kline_csv",
     "parse_s3_listing",
+    "read_work_list",
     "reconcile_hourly_overlap",
     "retry_on_lock",
     "settlement_mark_price",
     "settlement_mark_price_venue",
     "targets_from_listing",
+    "targets_from_work_list",
     "to_ms",
+    "union_targets",
     "verify_checksum",
 ]
 
@@ -623,6 +626,127 @@ def targets_from_listing(
                 )
             )
     return tuple(sorted(targets, key=lambda t: t.period))
+
+
+# ---------------------------------------------------------------------------------------------
+# Backfill work lists (the census's measured targets)
+# ---------------------------------------------------------------------------------------------
+
+#: The work-list document the census writes and :func:`targets_from_work_list` reads.
+WORK_LIST_SCHEMA: Final = "pb1_backfill_targets_v1"
+
+
+def _work_list_period(kind: PeriodKind, period: object, label: str, index: int) -> str:
+    """One work-list period, checked against the shape the feed's own file names carry."""
+    pattern = _MONTH_RE if kind is PeriodKind.MONTHLY else _DAY_RE
+    shape = "YYYY-MM" if kind is PeriodKind.MONTHLY else "YYYY-MM-DD"
+    if not isinstance(period, str) or not pattern.match(period):
+        raise ParseError(
+            f"{label} row {index}: period {period!r} is not a {kind.value} period ({shape})"
+        )
+    return period
+
+
+def _work_list_target(row: Mapping[str, object], label: str, index: int) -> ArchiveTarget:
+    """One work-list row as an :class:`ArchiveTarget`; nothing is inferred from a missing field."""
+    feed_value = row.get("feed")
+    try:
+        feed = Feed(feed_value) if isinstance(feed_value, str) else None
+    except ValueError:
+        feed = None
+    if feed is None:
+        raise ParseError(
+            f"{label} row {index}: feed {feed_value!r} is not one of "
+            f"{sorted(item.value for item in Feed)}"
+        )
+    kind_value = row.get("kind")
+    try:
+        kind = PeriodKind(kind_value) if isinstance(kind_value, str) else None
+    except ValueError:
+        kind = None
+    if kind is None:
+        raise ParseError(
+            f"{label} row {index}: kind {kind_value!r} is not one of "
+            f"{sorted(item.value for item in PeriodKind)}"
+        )
+    symbol = row.get("symbol")
+    if not isinstance(symbol, str) or not symbol:
+        raise ParseError(f"{label} row {index}: symbol {symbol!r} is not a non-empty string")
+    period = _work_list_period(kind, row.get("period"), label, index)
+    try:
+        return make_target(feed, symbol, period=period, kind=kind)
+    except ValueError as exc:
+        # _check_symbol and the daily-unsupported check both refuse here; the row is named either
+        # way, so a work list can never name a path or a tree the feed does not have.
+        raise ParseError(f"{label} row {index}: {exc}") from None
+
+
+def targets_from_work_list(
+    payload: Mapping[str, object], *, label: str = "work list"
+) -> tuple[ArchiveTarget, ...]:
+    """The explicit targets of a measured backfill work list (never a guessed calendar).
+
+    The census writes one row per ``(feed, symbol, kind, period)`` the acquisition does not hold;
+    this reads them back. Every field is validated: the feed and kind are enum members (no
+    free-form strings), the period must match the shape the feed's own file names carry, and the
+    symbol must pass :func:`_check_symbol`. The URL is built from :data:`ARCHIVE_BASE_URL` and the
+    feed's tree by :func:`make_target`, so a work list cannot point at a foreign host (the D25
+    allow-list screens every request either way). A repeated key is refused rather than silently
+    deduplicated: a work list that names the same file twice is a defect in the census.
+
+    Raises:
+        ParseError: the document is not a work list, carries no targets, or a row is malformed.
+    """
+    schema = payload.get("schema")
+    if schema != WORK_LIST_SCHEMA:
+        raise ParseError(f"{label}: schema {schema!r} is not {WORK_LIST_SCHEMA!r}")
+    rows = payload.get("targets")
+    if not isinstance(rows, list) or not rows:
+        raise ParseError(f"{label}: no targets list (a backfill never guesses its own targets)")
+    targets: list[ArchiveTarget] = []
+    seen: set[tuple[Feed, str, PeriodKind, str]] = set()
+    for index, row in enumerate(rows):
+        if not isinstance(row, Mapping):
+            raise ParseError(f"{label} row {index}: not a mapping")
+        target = _work_list_target(row, label, index)
+        key = (target.feed, target.symbol, target.kind, target.period)
+        if key in seen:
+            raise ParseError(f"{label} row {index}: {target.label} appears twice")
+        seen.add(key)
+        targets.append(target)
+    return tuple(sorted(targets, key=lambda t: (t.feed.value, t.symbol, t.kind.value, t.period)))
+
+
+def union_targets(
+    selection: Sequence[ArchiveTarget], work_list: Sequence[ArchiveTarget]
+) -> tuple[ArchiveTarget, ...]:
+    """The run's targets: the declared selection, then the work list, deduplicated by URL.
+
+    A work-list target the selection already carries is dropped, so the same file is never
+    acquired twice in one run; the order is the selection's own (itself deterministic), then the
+    work list's, so the resulting run is reproducible.
+    """
+    seen = {target.url for target in selection}
+    return tuple(selection) + tuple(target for target in work_list if target.url not in seen)
+
+
+def read_work_list(path: Path) -> tuple[ArchiveTarget, ...]:
+    """Read a work list from disk.
+
+    Raises:
+        ParseError: the file is missing or unreadable, is not JSON, or is not a valid work list.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ParseError(f"{path}: work list cannot be read ({exc})") from None
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ParseError(f"{path}: work list is not JSON ({exc})") from None
+    if not isinstance(payload, Mapping):
+        raise ParseError(f"{path}: the work list must be a JSON object")
+    return targets_from_work_list(payload, label=str(path))
 
 
 @dataclass(frozen=True, slots=True)
@@ -2303,6 +2427,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--user-agent", default=None)
     parser.add_argument("--refresh", action="store_true", help="re-download verified snapshots")
     parser.add_argument(
+        "--targets",
+        type=Path,
+        default=None,
+        help=(
+            "backfill work list (pb1_backfill_targets_v1 JSON, the census's own output): its "
+            "targets are unioned with the declared --month/--day selection. With --targets and no "
+            "declared month or day the selection contributes nothing, so a backfill never falls "
+            "back to re-targeting every monthly file"
+        ),
+    )
+    parser.add_argument(
         "--allow-dirty",
         action="store_true",
         help="record '<sha>-dirty' when adapter/storage/registry code is uncommitted",
@@ -2342,6 +2477,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write("error: --user-agent (or AIQUANT_USER_AGENT) is required\n")
         return 2
     feeds = _parse_feeds(args.feed)
+    target_list: tuple[ArchiveTarget, ...] = ()
+    if args.targets is not None:
+        try:
+            target_list = read_work_list(args.targets)
+        except ParseError as exc:
+            sys.stderr.write(f"error: {exc}\n")
+            return 2
     out = sys.stdout.write
     generated_at = utc_now()
     failed = False
@@ -2357,24 +2499,38 @@ def main(argv: Sequence[str] | None = None) -> int:
                     out(f"enumerate {feed.value}: {count} symbol directories\n")
             measurement: MeasurementReport | None = None
             result: AcquisitionResult | None = None
+            if args.targets is not None:
+                out(f"backfill work list {args.targets}: {len(target_list)} target(s)\n")
             if "measure" in selected or "download" in selected:
-                symbols = _resolve_symbols(clients[0], feeds, args.symbol)
-                measurement = measure_targets(
-                    clients[0], feeds, symbols, months=args.month, days=args.day
-                )
-                if measurement.missing_periods:
+                declared_window = args.month is not None or args.day is not None
+                if target_list and not declared_window:
+                    out("no --month/--day declared; the selection contributes nothing\n")
+                else:
+                    symbols = _resolve_symbols(clients[0], feeds, args.symbol)
+                    measurement = measure_targets(
+                        clients[0], feeds, symbols, months=args.month, days=args.day
+                    )
+                if measurement is not None and measurement.missing_periods:
                     out(f"missing from the archive listing: {list(measurement.missing_periods)}\n")
-                if measurement.daily_unsupported:
+                if measurement is not None and measurement.daily_unsupported:
                     names = [feed.value for feed in measurement.daily_unsupported]
                     out(f"no daily archive for {names}; monthly files only for those feeds\n")
-                if "measure" in selected:
+                if measurement is not None and "measure" in selected:
                     out(
                         f"measure: {len(measurement.targets)} files, "
                         f"{measurement.data_bytes} data bytes, "
                         f"{measurement.checksum_bytes} checksum bytes\n"
                     )
                 if "download" in selected:
-                    targets = measurement.targets
+                    selected_targets = () if measurement is None else measurement.targets
+                    targets = union_targets(selected_targets, target_list)
+                    if target_list:
+                        out(
+                            f"targets: {len(selected_targets)} from the selection, "
+                            f"{len(targets) - len(selected_targets)} from the work list "
+                            f"({len(target_list) - (len(targets) - len(selected_targets))} already "
+                            f"in the selection)\n"
+                        )
                     if args.limit is not None:
                         targets = targets[: args.limit]
                     out(
@@ -2413,7 +2569,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                         f"{result.other_errors} other errors)\n"
                     )
             if result is not None:
-                sizes = {} if measurement is None else measurement.size_by_key
+                sizes = {} if measurement is None else dict(measurement.size_by_key)
+                # A work-list target is not in the listing's measured sizes; its own snapshot size
+                # is the measured value, so a backfilled row is never reported as 0 bytes.
+                for item in result.items:
+                    sizes.setdefault(item.target.key, item.snapshot.byte_size)
                 rows = build_matrix(result.items, sizes)
                 manifest = build_manifest(
                     result,

@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import io
+import json
 import re
 import sqlite3
 import subprocess
@@ -1299,6 +1300,252 @@ def test_cli_reports_feeds_without_a_daily_archive(
     # The library still refuses to build a daily funding URL: only the CLI skips the feed.
     with pytest.raises(ValueError, match="no daily archive"):
         ba.symbol_prefix(ba.Feed.UM_FUNDING_RATE, "BTCUSDT", kind=ba.PeriodKind.DAILY)
+
+
+# --------------------------------------------------------------------------------------------
+# Backfill work lists (the census's measured targets)
+# --------------------------------------------------------------------------------------------
+
+
+def _s3_page(prefix: str, objects: list[tuple[str, int]]) -> str:
+    """One delimited-free ``ListBucketResult`` page: enough for the CLI's own listing parser."""
+    contents = "".join(
+        f"<Contents><Key>{key}</Key><Size>{size}</Size></Contents>" for key, size in objects
+    )
+    return (
+        '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+        f"<Prefix>{prefix}</Prefix><IsTruncated>false</IsTruncated>{contents}</ListBucketResult>"
+    )
+
+
+def _work_list(rows: list[dict[str, object]]) -> dict[str, object]:
+    return {"schema": ba.WORK_LIST_SCHEMA, "targets": rows}
+
+
+def _dry_row(
+    feed: str = "um_klines",
+    symbol: str = "BTCUSDT",
+    kind: str = "daily",
+    period: str = "2024-01-02",
+) -> dict[str, object]:
+    return {"feed": feed, "symbol": symbol, "kind": kind, "period": period}
+
+
+def test_work_list_builds_the_modules_own_targets() -> None:
+    """Every row becomes a target built from the adapter's own URL and file-name rules."""
+    targets = ba.targets_from_work_list(
+        _work_list(
+            [
+                {"feed": "um_klines", "symbol": "BTCUSDT", "kind": "daily", "period": "2024-01-02"},
+                {
+                    "feed": "um_funding_rate",
+                    "symbol": "ETHUSDT",
+                    "kind": "monthly",
+                    "period": "2022-02",
+                },
+            ]
+        )
+    )
+    assert [t.url for t in targets] == [
+        "https://data.binance.vision/data/futures/um/monthly/fundingRate/ETHUSDT/"
+        "ETHUSDT-fundingRate-2022-02.zip",
+        "https://data.binance.vision/data/futures/um/daily/klines/BTCUSDT/1h/"
+        "BTCUSDT-1h-2024-01-02.zip",
+    ]
+    assert [t.member_name for t in targets] == [
+        "ETHUSDT-fundingRate-2022-02.csv",
+        "BTCUSDT-1h-2024-01-02.csv",
+    ]
+    assert [t.label for t in targets] == [
+        "um_funding_rate/ETHUSDT/2022-02",
+        "um_klines/BTCUSDT/2024-01-02",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("payload", "match"),
+    [
+        ({"schema": "other", "targets": [_dry_row()]}, "is not 'pb1_backfill_targets_v1'"),
+        ({"schema": ba.WORK_LIST_SCHEMA, "targets": []}, "no targets list"),
+        ({"schema": ba.WORK_LIST_SCHEMA}, "no targets list"),
+        (_work_list([_dry_row(feed="um_spot")]), "feed 'um_spot' is not one of"),
+        (_work_list([_dry_row(kind="week")]), "kind 'week' is not one of"),
+        (_work_list([_dry_row(period="2024-01")]), "not a daily period"),
+        (_work_list([_dry_row(kind="monthly", period="2024-01-02")]), "not a monthly period"),
+        (_work_list([_dry_row(symbol="../etc")]), "invalid symbol directory name"),
+        (_work_list([_dry_row(symbol="")]), "not a non-empty string"),
+        (_work_list([_dry_row(), _dry_row()]), "appears twice"),
+        (_work_list(["not a mapping"]), "not a mapping"),
+        (
+            _work_list([_dry_row(feed="um_funding_rate")]),
+            "has no daily archive",
+        ),
+    ],
+)
+def test_work_list_refusals_name_the_row(payload: dict[str, object], match: str) -> None:
+    """A malformed work list refuses; nothing is inferred from a missing or wrong field."""
+    with pytest.raises(ParseError, match=match) as excinfo:
+        ba.targets_from_work_list(payload)
+    # Every refusal names the work list, and a row-level one names the row index.
+    assert "work list" in str(excinfo.value)
+    if "targets list" not in match and "is not 'pb1_backfill_targets_v1'" not in match:
+        assert "row " in str(excinfo.value)
+
+
+def test_read_work_list_reads_json_and_refuses_a_missing_file(tmp_path: Path) -> None:
+    path = tmp_path / "targets.json"
+    path.write_text(json.dumps(_work_list([_dry_row(period="2022-02-26")])), encoding="utf-8")
+    assert [t.label for t in ba.read_work_list(path)] == ["um_klines/BTCUSDT/2022-02-26"]
+    with pytest.raises(ParseError, match="cannot be read"):
+        ba.read_work_list(tmp_path / "absent.json")
+    path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ParseError, match="not JSON"):
+        ba.read_work_list(path)
+    path.write_text("[]", encoding="utf-8")
+    with pytest.raises(ParseError, match="must be a JSON object"):
+        ba.read_work_list(path)
+
+
+def test_union_targets_keeps_the_selection_order_and_drops_repeats() -> None:
+    """The same URL is never acquired twice in one run, and the order stays deterministic."""
+    selection = (_target(period="2024-01"),)
+    work_list = (_target(period="2024-01"), _target(period="2024-02"))
+    union = ba.union_targets(selection, work_list)
+    assert [t.period for t in union] == ["2024-01", "2024-02"]
+
+
+def test_cli_backfill_unions_the_work_list_with_the_day_selection(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _repo(tmp_path / "r")
+    objects_prefix = "data/futures/um/daily/klines/BTCUSDT/1h/"
+    selected = ba.make_target(
+        ba.Feed.UM_KLINES, "BTCUSDT", period="2024-01-02", kind=ba.PeriodKind.DAILY
+    )
+    backfilled = ba.make_target(
+        ba.Feed.UM_KLINES, "BTCUSDT", period="2024-01-03", kind=ba.PeriodKind.DAILY
+    )
+    bodies = {
+        selected.url: _kline_zip(selected, [_row(DAY0_MS + 24 * HOUR)]),
+        backfilled.url: _kline_zip(backfilled, [_row(DAY0_MS + 48 * HOUR)]),
+    }
+    work_list_path = tmp_path / "targets.json"
+    work_list_path.write_text(
+        json.dumps(_work_list([_dry_row(period="2024-01-03"), _dry_row(period="2024-01-02")])),
+        encoding="utf-8",
+    )
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        requested.append(url)
+        if url == f"{STORE_URL}?prefix=data%2Ffutures%2Fum%2Fdaily%2Fklines%2FBTCUSDT%2F1h%2F":
+            return httpx.Response(
+                200,
+                content=_s3_page(
+                    objects_prefix,
+                    [(selected.key, len(bodies[selected.url]))],
+                ).encode(),
+            )
+        if url in bodies:
+            return httpx.Response(200, content=bodies[url])
+        for target, body in bodies.items():
+            if url == f"{target}.CHECKSUM":
+                return httpx.Response(200, content=_checksum(body, target.rsplit("/", 1)[-1]))
+        raise AssertionError(f"unexpected URL {url}")
+
+    _patch_client(monkeypatch, handler)
+    status = ba.main(
+        _cli_args(
+            tmp_path,
+            repo,
+            "--download",
+            "--feed",
+            "um_klines",
+            "--symbol",
+            "BTCUSDT",
+            "--day",
+            "2024-01-02",
+            "--targets",
+            str(work_list_path),
+        )
+    )
+    out = capsys.readouterr().out
+    assert status == 0
+    assert f"backfill work list {work_list_path}: 2 target(s)" in out
+    assert "targets: 1 from the selection, 1 from the work list (1 already in the selection)" in out
+    assert "download: 2 files" in out
+    manifest = json.loads((tmp_path / "reports" / "archive_manifest.json").read_text())
+    assert sorted(entry["period"] for entry in manifest["entries"]) == ["2024-01-02", "2024-01-03"]
+    assert all(entry["row_count"] == 1 for entry in manifest["entries"])
+
+
+def test_cli_backfill_without_a_window_selects_nothing_else(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``--targets`` with no declared window must never fall back to 'every monthly file'."""
+    repo = _repo(tmp_path / "r")
+    target = ba.make_target(
+        ba.Feed.UM_KLINES, "BTCUSDT", period="2022-02-26", kind=ba.PeriodKind.DAILY
+    )
+    body = _kline_zip(target, [_row(DAY0_MS)])
+    work_list_path = tmp_path / "targets.json"
+    work_list_path.write_text(
+        json.dumps(
+            _work_list(
+                [
+                    {
+                        "feed": "um_klines",
+                        "symbol": "BTCUSDT",
+                        "kind": "daily",
+                        "period": "2022-02-26",
+                    }
+                ]
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == target.url:
+            return httpx.Response(200, content=body)
+        if url == f"{target.url}.CHECKSUM":
+            return httpx.Response(200, content=_checksum(body, target.file_name))
+        raise AssertionError(f"unexpected URL {url}")
+
+    _patch_client(monkeypatch, handler)
+    status = ba.main(
+        _cli_args(
+            tmp_path,
+            repo,
+            "--download",
+            "--targets",
+            str(work_list_path),
+        )
+    )
+    out = capsys.readouterr().out
+    assert status == 0
+    assert "no --month/--day declared; the selection contributes nothing" in out
+    assert "targets: 0 from the selection, 1 from the work list" in out
+    manifest = json.loads((tmp_path / "reports" / "archive_manifest.json").read_text())
+    assert [entry["period"] for entry in manifest["entries"]] == ["2022-02-26"]
+    assert manifest["measurement"]["measured_files"] is None
+
+
+def test_cli_refuses_a_malformed_work_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path / "r")
+    path = tmp_path / "targets.json"
+    path.write_text(json.dumps(_work_list([_dry_row(kind="week")])), encoding="utf-8")
+    monkeypatch.setattr(ba, "HttpClient", lambda config: pytest.fail("no request may be made"))
+    assert ba.main(_cli_args(tmp_path, repo, "--download", "--targets", str(path))) == 2
+    assert "kind 'week' is not one of" in capsys.readouterr().err
 
 
 def test_adapter_errors_share_one_base() -> None:

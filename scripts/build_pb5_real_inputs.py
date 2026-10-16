@@ -5,22 +5,36 @@ committed aggregates, gitignored detail). Design: ``specs/pb5_design.md`` sectio
 
 PB1 acquired the archive in five passes, each writing its own ``archive_manifest.json`` under
 ``data/reports/pb1/<pass>/`` (klines monthly, daily files for the incomplete month, fundingRate,
-markPriceKlines, spot klines for the BTC/ETH carry legs). The PB5 real run reads **one** klines
-manifest carrying both the ``um_klines`` entries (monthly + daily) and the ``spot_klines`` entries
+markPriceKlines, spot klines for the BTC/ETH carry legs). The 2026-10-16 refresh
+(``specs/pb1_refresh_design.md``) added a separate pass, ``backfill``: the venue-advertised daily
+klines files for every instrument-day the monthly archive does not reach. The PB5 real run reads
+**one** klines manifest carrying both the ``um_klines`` entries (monthly + daily) and the
+``spot_klines`` entries
 -- the [G p.16] carry's spot tape and the carry arms' lots are refused without them -- while
 funding and marks already have one manifest per pass.
 
-This script merges the klines/daily/spot passes into
+The ``backfill`` pass is **staged, not live** (the controller's ruling of 2026-10-16, D155): it is
+merged only under ``--include-backfill``, and the default run reproduces the merged manifest the
+Phase-1 chain and the frozen benchmark artefact already pin (``4bc5cee3…``). The reason is that
+this file's digest *is* the evaluation's identity: the panel folds it into the world digest (a cold
+panel rebuild), the reuse guard re-opens prior specifications from it, and
+``reports/pb5/baseline_freeze.json`` / ``reports/gate_c/c5_fit/fit_report.json`` pin it — so moving
+it must travel with a benchmark re-derivation (C6-R8/D148: P2 takes the frozen artefact as-is) and a
+klines-reader change that makes daily entries visible to the panel, never with a silent merge.
+
+This script merges the klines/daily/spot passes (plus ``backfill`` when asked) into
 ``data/reports/pb5/inputs/klines_manifest.json``:
 
     uv run python scripts/build_pb5_real_inputs.py
+    uv run python scripts/build_pb5_real_inputs.py --include-backfill
 
 The merged document keeps the ``pb1_archive_manifest_v1`` shape the readers expect (``provider``
 plus ``entries``, each entry keeping its ``feed``/``symbol``/``period``/``snapshot_id``/``sha256``)
 and adds a ``sources`` block pinning each input manifest's path, sha256 and own generation header,
 so the run's identity block traces back to the PB1 acquisition evidence. The output is a pure
 function of the inputs (no timestamp; entries sorted by feed, symbol and period, which for one
-symbol is chronological): re-running it over the same evidence is byte-identical. ``data/`` is
+symbol is chronological): re-running it over the same evidence is byte-identical, and a pass named
+on the command line but absent on disk refuses rather than merging a subset. ``data/`` is
 gitignored, so this script is the reproduction command; nothing it writes is committed.
 
     uv run python scripts/build_pb5_real_inputs.py --pb1-dir <dir> --out <file>
@@ -38,6 +52,10 @@ from typing import Any
 
 #: The PB1 passes whose entries the klines manifest must carry, in a fixed order.
 PASSES: tuple[str, ...] = ("klines", "daily", "spot")
+
+#: The staged pass (D155): merged only under ``--include-backfill``, so the default run reproduces
+#: the identity the chain and the frozen benchmark artefact pin.
+STAGED_PASSES: tuple[str, ...] = ("backfill",)
 
 #: The feed names the PB5 readers filter on; an unexpected feed would silently vanish from the run.
 KLINES_FEEDS: frozenset[str] = frozenset({"um_klines", "spot_klines"})
@@ -153,12 +171,17 @@ def merge_manifests(
     }
 
 
-def build(pb1_dir: Path, out: Path) -> dict[str, Any]:
-    """Merge the klines/daily/spot passes under ``pb1_dir`` and write ``out`` (deterministic)."""
-    payloads = [_load_pass(pb1_dir, name) for name in PASSES]
+def build(pb1_dir: Path, out: Path, *, include_backfill: bool = False) -> dict[str, Any]:
+    """Merge the klines/daily/spot passes under ``pb1_dir`` and write ``out`` (deterministic).
+
+    ``include_backfill`` adds the staged pass (D155). Either way every pass named for the merge is
+    refused-absent, so neither mode can silently merge a subset of the evidence it declares.
+    """
+    passes = PASSES + STAGED_PASSES if include_backfill else PASSES
+    payloads = [_load_pass(pb1_dir, name) for name in passes]
     quadruples = [
         (name, f"{name}/archive_manifest.json", _sha256_file(path), document)
-        for name, (path, document) in zip(PASSES, payloads, strict=True)
+        for name, (path, document) in zip(passes, payloads, strict=True)
     ]
     merged = merge_manifests(quadruples)
     feeds: dict[str, int] = {}
@@ -179,16 +202,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pb1-dir", type=Path, default=DEFAULT_PB1_DIR)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument(
+        "--include-backfill",
+        action="store_true",
+        help=(
+            "add the staged backfill pass (D155). OFF by default: the default run reproduces the "
+            "identity the Phase-1 chain and the frozen benchmark artefact pin"
+        ),
+    )
     args = parser.parse_args(argv)
     try:
-        merged = build(args.pb1_dir, args.out)
+        merged = build(args.pb1_dir, args.out, include_backfill=args.include_backfill)
     except MergeError as error:
         sys.stderr.write(f"FAILED: {error}\n")
         return 1
     sys.stdout.write(
         f"wrote {args.out}\nsha256={_sha256_file(args.out)}\n"
         f"entries={merged['_counts']['entries']} feeds={merged['_counts']['feeds']} "
-        f"failures={len(merged['failures'])} sources={len(merged['sources'])}\n"
+        f"failures={len(merged['failures'])} sources={len(merged['sources'])} "
+        f"passes={[source['pass'] for source in merged['sources']]}\n"
     )
     return 0
 

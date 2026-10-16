@@ -84,10 +84,14 @@ def _standard_passes() -> dict[str, dict]:
             [_entry("BTCUSDT", "2018-03", "binance-btc-spot-2018-03", "spot_klines")],
             failures=[{"label": "spot_klines/BTCUSDT/2017-08", "error_type": "ParseError"}],
         ),
+        "backfill": _pass_document(
+            [_entry("ETHUSDT", "2022-02-26", "binance-eth-2022-02-26", "um_klines")]
+        ),
     }
 
 
-def test_merge_keeps_the_evidence_and_is_deterministic(tmp_path: Path) -> None:
+def test_the_default_run_leaves_the_staged_backfill_pass_out(tmp_path: Path) -> None:
+    """D155: the default merge reproduces the identity the chain and the freeze pin."""
     root = tmp_path / "pb1"
     _write_passes(root, _standard_passes())
     out = tmp_path / "inputs" / "klines_manifest.json"
@@ -105,12 +109,46 @@ def test_merge_keeps_the_evidence_and_is_deterministic(tmp_path: Path) -> None:
         {"label": "spot_klines/BTCUSDT/2017-08", "error_type": "ParseError"}
     ]
     assert [source["pass"] for source in merged["sources"]] == ["klines", "daily", "spot"]
+    assert "backfill" not in {entry["snapshot_id"] for entry in merged["entries"]}
     for source in merged["sources"]:
         assert source["entries"] >= 1
         assert len(str(source["sha256"])) == 64
     first = out.read_bytes()
     SCRIPT_MODULE.build(root, out)
     assert out.read_bytes() == first, "the merged manifest is a pure function of its inputs"
+
+
+def test_include_backfill_adds_the_staged_pass(tmp_path: Path) -> None:
+    """The staged pass is merged only when named, and then it is evidence like any other."""
+    root = tmp_path / "pb1"
+    _write_passes(root, _standard_passes())
+    out = tmp_path / "inputs" / "klines_manifest.json"
+    default = SCRIPT_MODULE.build(root, out).copy()
+    merged = SCRIPT_MODULE.build(root, out, include_backfill=True)
+    assert [source["pass"] for source in merged["sources"]] == [
+        "klines",
+        "daily",
+        "spot",
+        "backfill",
+    ]
+    assert merged["_counts"]["feeds"] == {"um_klines": 4, "spot_klines": 1}
+    assert "binance-eth-2022-02-26" in {entry["snapshot_id"] for entry in merged["entries"]}
+    assert default["_counts"]["entries"] == merged["_counts"]["entries"] - 1
+    with_backfill = out.read_bytes()
+    SCRIPT_MODULE.build(root, out, include_backfill=True)
+    assert out.read_bytes() == with_backfill, "the staged merge is deterministic too"
+
+
+def test_a_named_pass_that_is_absent_refuses_in_both_modes(tmp_path: Path) -> None:
+    """Neither mode may silently merge a subset of the evidence it declares."""
+    root = tmp_path / "pb1"
+    passes = _standard_passes()
+    del passes["backfill"]
+    _write_passes(root, passes)
+    with pytest.raises(SCRIPT_MODULE.MergeError, match="backfill pass manifest is missing"):
+        SCRIPT_MODULE.build(root, tmp_path / "out.json", include_backfill=True)
+    # the default mode does not name the staged pass at all, so it merges the other three
+    assert SCRIPT_MODULE.build(root, tmp_path / "out.json")["_counts"]["entries"] == 4
 
 
 def test_merge_refuses_a_feed_the_klines_reader_would_skip(tmp_path: Path) -> None:
@@ -165,6 +203,14 @@ def test_main_prints_the_merged_identity(
     printed = capsys.readouterr().out
     assert "entries=4" in printed
     assert "spot_klines" in printed
+    assert "passes=['klines', 'daily', 'spot']" in printed
     assert f"sha256={SCRIPT_MODULE._sha256_file(out)}" in printed
+    default_digest = SCRIPT_MODULE._sha256_file(out)
+    staged = ["--pb1-dir", str(root), "--out", str(out), "--include-backfill"]
+    assert SCRIPT_MODULE.main(staged) == 0
+    printed = capsys.readouterr().out
+    assert "entries=5" in printed
+    assert "passes=['klines', 'daily', 'spot', 'backfill']" in printed
+    assert SCRIPT_MODULE._sha256_file(out) != default_digest
     assert SCRIPT_MODULE.main(["--pb1-dir", str(tmp_path / "nope"), "--out", str(out)]) == 1
     assert "FAILED" in capsys.readouterr().err
