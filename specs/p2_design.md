@@ -1132,3 +1132,65 @@ The honesty rules are what the tests pin
 
 **Measured cold vs warm** (same harness, the production `PanelCache`): the cold build of the world's panel took **1,438.0 s** and wrote one document; the warm read took **1.5 s** (a ~950× saving on the primitive) with identical frames; the on-disk document is `<key>.panel.json` under the cache directory. Projected onto a real campaign (3 evaluations observed at ~2 h in P1-REAL-0005): the panel was rebuilt inside **every** evaluation — ~24 min each — and is now built once per campaign and read by every later campaign on the same world; with the pool the walks ride on top at ~690 s each ÷ 4. The projected wall for a 2-candidate campaign (8 walk-units) is ~45-50 min cold and ~25 min warm, against ~4.7 h rebuilt-per-evaluation today.
 
+
+## 14. The campaign's proposal rounds (E-P2-9): the driver loop, its stops and its record
+
+**The finding.** C6-R15's ratified reading (`specs/c6_design.md:306`) is *"a round is one proposer
+call"* and *"a driver that runs another round passes this instance and the campaign's selection
+history accumulates"*; [G p.28]'s feedback fires only *"after the campaign budget is exhausted"*,
+i.e. a campaign proposes until its budget or its stopping rules end it. `run_campaign` executes
+exactly one round: the critic's cross-round state (`accepted_variants`, `represented_families`) and
+the selection-history plumbing exist, but **the driver loop does not**, so every real campaign so
+far proposed once (1-3 hypotheses) against a certified budget of 20 hypotheses / 1,000 unique
+evaluations.
+
+**The loop (the design delta).** One round is: **propose** (one proposer call, the *same* request
+every round — no mid-campaign feedback, PD55/[G p.28]; the round-to-round variation is the model's
+own sampling, D150, and each call's response hash is recorded, [G p.25]'s "model randomness
+recorded") → the **critic reviews all of the round's proposals** against the round-start state →
+the accepted proposals enter the existing pipeline (evaluate/screen, with the parent/worker
+machinery of §13.15 unchanged) → the round closes → the critic instance advances through its own
+`accept` (the campaign's selection history accumulates) → the next round. One campaign stays **one
+campaign**: one registry campaign row, one receipt, one budget authority, one set of counters; the
+rounds are internal and recorded (below).
+
+**The stopping rules.** The frozen leaves are `proposer.stopping_rules`
+(`specs/search_spec.yaml:521-523`, [G p.28]'s own wording): stop at the fixed budget or on an
+infrastructure/data defect; stop a family when all its fixed variants fail the cost or feasibility
+screen; reopening a family is a new campaign carrying its selection history. The driver implements
+them as:
+
+* **the budget stop** — the campaign stops before a round that would push its proposals past
+  `search.hypotheses_max` (20) or its unique evaluations past `search.unique_evaluations_max`
+  (1,000, the budget authority's own ceiling: the driver never authorizes a round it cannot pay
+  for);
+* **the family stop** — a family whose *fixed variants have all failed* the cost or feasibility
+  screen (or the critic's checks) is **stopped**: the driver refuses any later proposal of that
+  family with the recorded code `stopped_family_all_variants_failed` instead of evaluating it
+  (re-proposal is the model's choice, and it cannot be asked not to; refusal is the driver's
+  action), and the family is never re-evaluated in this campaign;
+* **the no-progress stop (PROPOSED DEFAULT, this document; the frozen spec carries no such leaf)** —
+  **K = 2 consecutive rounds with zero accepted-and-evaluable proposals** end the campaign with the
+  recorded reason `no_progress_two_empty_rounds`. Rationale: the request is *identical* every
+  round, so a second empty round is the model's own draw failing the same gates again; with the
+  critic's `already_represented` check and the family stop both active, K = 2 bounds a genuinely
+  stuck loop at two extra calls while never cutting a round that still makes progress. The value is
+  a driver default (not a frozen leaf), carried by the entry's parameter and recorded per campaign;
+  the controller may rule it differently and the record will show which rule stopped the campaign;
+* an **infrastructure/data defect** (a refused world/manifest/registry state) stops the loop by
+  raising, exactly as today.
+
+**The record.** `record["rounds"]` carries the loop's own evidence —
+`{"count": n, "stop_reason": …, "per_round": [{index, proposed, reviewed, accepted, refused,
+rejected_per_check, evaluated, failed, screened, kept, repeated_specifications,
+stopped_families}, …]}` — beside the existing counts, which become the **campaign totals** over
+the rounds (the per-round `StageCounts` summed, the derived rates recomputed once), and the
+existing `critic`/`exits`/`evaluation_failures` blocks read the campaign as a whole. The per-round
+cost plan is printed before each round's proposer call (the pattern the campaign plan already uses:
+[G p.29]'s licence to spend is priced before it is spent).
+
+**Scope — the safety property.** The loop is a **new option**: `run_campaign(rounds=1)` is the
+default and the one-round path is the existing code path, so every certified caller (the phases'
+calibration/certification/power runs, `run_power`, every fixture C6 test) is byte-identical; the
+phase-1 entry passes `rounds` explicitly. A test pins the default and the certified suites +
+oracles prove the bytes.
