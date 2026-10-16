@@ -792,6 +792,126 @@ def test_the_record_and_its_exit_breakdown_are_persisted(
     )
     assert result.as_mapping()["record_sha256"] == result.record_sha256
     assert result.as_mapping()["pipeline_exits"] == exits
+    # the refusal-evidence keys obey their own presence rule (§18.1): every refused proposal carries
+    # a row, and a key **absent** means the corresponding refusal never fired. The fixture world's
+    # cross-section forms no leg, so its candidates reach the screen and are refused there; nothing
+    # fails to compile, so the compile list is absent.
+    from aiquant.phase1.campaign import feasibility_refusals
+
+    assert "compile_refusals" not in result.outcome.record
+    assert "compile_refusals" not in result.as_mapping()
+    rows = result.outcome.record["feasibility_refusals"]
+    assert rows == [dict(row) for row in feasibility_refusals(result.outcome.execution)]
+    assert rows
+    assert {row["code"] for row in rows} == {
+        "impossible_orders",
+        "reliance_on_an_unavailable_input",
+    }
+    assert result.as_mapping()["feasibility_refusals"] == rows
+
+
+def _refusal_campaign(
+    frozen_short_span: FrozenSpec,
+    tmp_path: Path,
+    *,
+    source: str,
+    campaign_id: str,
+) -> Any:
+    """One fixture-scale campaign whose single proposal declares ``source`` (one call script)."""
+    from json import dumps
+
+    from tests.unit.search.proposer_support import StubProvider, proposal_response
+
+    from aiquant.search.proposer import CRITIC_CHECKS_DECLARED
+    from aiquant.search.proposer.llm import FAKE_MODEL_ID
+
+    spec, spec_path = frozen_short_span
+    settings = _settings(spec_path, spec)
+    site = _fixture_site(spec, tmp_path / "site")
+    limits = ProposalLimits.from_spec(spec)
+    summary = fixture_scale_summary(site, spec, limits)  # type: ignore[arg-type]
+    document = json.loads(proposal_response())
+    document["hypotheses"][0]["variants"][0]["source"] = source
+    checks = {name: {"passed": True, "reason": f"{name} holds"} for name in CRITIC_CHECKS_DECLARED}
+    provider = StubProvider(
+        [dumps(document, sort_keys=True), dumps({"checks": checks}, sort_keys=True)],
+        model_id=FAKE_MODEL_ID,
+    )
+    return run_p2_campaign(
+        settings=settings,
+        site=site,  # type: ignore[arg-type]
+        config=P2CampaignConfig(campaign_id=campaign_id, seed=SEED, expected_block="phase1"),
+        provider=provider,
+        summary=summary,
+    )
+
+
+def test_a_compile_refusal_names_the_dsl_code_and_the_detail(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """P1-REAL-0008: ``compile_refused:DslRefusalError: 4`` carried no code and no reason.
+
+    Four of eight proposals failed to compile in the first substantive campaign, and the record
+    could say only that four died: neither the grammar's own refusal code nor the message reached
+    it, so an operator could not tell what the model proposed or why the compiler refused it. The
+    exit map is **unchanged** (its code stays the exception's own class name,
+    ``compile_refused:DslRefusalError``); the record gains a per-proposal ``compile_refusals`` list
+    with the DSL's own typed refusal code and the refusal's own detail (§18.1).
+    """
+    from aiquant.campaigns.proposer import declared_variants
+
+    # the block with one line the grammar has no production for: the §16.7 refusal shape
+    source = declared_variants("trend")[0].source + "\n# parameter cap = 1\n"
+    result = _refusal_campaign(
+        frozen_short_span, tmp_path, source=source, campaign_id="P2-TEST-COMPILE-REFUSAL"
+    )
+    record = result.outcome.record
+    assert record["pipeline_exits"] == {"compile_refused:DslRefusalError": 1}
+    rows = record["compile_refusals"]
+    assert len(rows) == 1
+    assert rows[0]["attempt_id"].startswith("P2-TEST-COMPILE-REFUSAL-A")
+    assert rows[0]["family"] == "trend"
+    assert rows[0]["code"] == "UNRESTRICTED_CODE_EXECUTION"
+    assert "unknown block key" in rows[0]["detail"]
+    # the candidate never ran: no evaluation, and the other evidence list stays absent
+    assert result.outcome.execution.counts.unique_evaluations_used == 0
+    assert "feasibility_refusals" not in record
+    assert result.as_mapping()["compile_refusals"] == [dict(row) for row in rows]
+
+
+def test_a_feasibility_refusal_names_the_screens_code_and_detail(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """The [G p.29] screen's own reason reaches the record (the 0008 evidence gap, part 2).
+
+    The record could say ``feasibility_screen:unresolved_terminal_positions: 4`` and nothing else,
+    so diagnosing why every candidate of the chain was refused meant loading the campaign's world
+    by hand and reconstructing the coverage. Here the program **compiles** and reads an input the
+    evaluator's panel does not carry, so the screen's first pass refuses it before any walk: the
+    exit map names the stage and the check, and ``feasibility_refusals`` carries the screen's own
+    code and detail — the same shape ``evaluation_failures`` has had since P1-REAL-0003.
+    """
+    from aiquant.campaigns.proposer import declared_variants
+
+    source = declared_variants("trend")[0].source.replace(
+        "score: rank(momentum(close, days=1d))", "score: rank(past_funding_sum(days=1d))"
+    )
+    result = _refusal_campaign(
+        frozen_short_span, tmp_path, source=source, campaign_id="P2-TEST-SCREEN-REFUSAL"
+    )
+    record = result.outcome.record
+    assert record["pipeline_exits"] == {
+        "pre_evaluation_refused:reliance_on_an_unavailable_input": 1
+    }
+    rows = record["feasibility_refusals"]
+    assert len(rows) == 1
+    assert rows[0]["attempt_id"].startswith("P2-TEST-SCREEN-REFUSAL-A")
+    assert rows[0]["family"] == "trend"
+    assert rows[0]["code"] == "reliance_on_an_unavailable_input"
+    assert "past_funding_sum" in rows[0]["detail"]
+    assert "compile_refusals" not in record
+    assert result.as_mapping()["feasibility_refusals"] == [dict(row) for row in rows]
+    assert result.feasibility_refusals == tuple(rows)
 
 
 def test_a_campaign_the_critic_stops_before_the_pipeline_names_the_gate(
@@ -848,6 +968,12 @@ def test_a_campaign_the_critic_stops_before_the_pipeline_names_the_gate(
     assert record["pipeline_exits"] == {}
     assert len(provider.calls) == 2  # one propose call and one review: no evaluation, no re-ask
     assert record["reached_primary_test"] is False
+    # nothing was refused (the pipeline saw nothing at all): both refusal-evidence keys are absent,
+    # so a campaign that refused nothing writes exactly the record it wrote before this package
+    assert "compile_refusals" not in record
+    assert "feasibility_refusals" not in record
+    assert "compile_refusals" not in result.as_mapping()
+    assert "feasibility_refusals" not in result.as_mapping()
 
 
 def test_the_pd36_reconciliation_refuses_a_specification_that_ran_unrecorded(

@@ -13,6 +13,10 @@ PB2 gate's published ledger, the PB5 klines manifest with its raw ``um_klines`` 
 funding and mark manifests with their archives — over the **locked discovery region** only, and it
 records what it read:
 
+* the bars read the venue's **monthly archives and the daily entries that cover days the monthly
+  archives omit** (`specs/p2_design.md` §17): the two kinds' hourly rows are merged per instrument
+  by the row's own ``open_time``, the monthly archive winning every hour it carries and a daily
+  entry filling only what it lacks;
 * every archive's bytes are re-hashed against its manifest ``sha256`` before it is parsed (the C5
   fit's rule; a mismatch is a typed refusal, never a best-effort parse);
 * every value is exact: vendor decimal literals become ``Fraction`` once
@@ -534,12 +538,22 @@ def build_bar_tables(
     span_last: date,
     decisions: Sequence[str],
 ) -> BarTables:
-    """Build ``bars_daily`` and ``bars_hourly`` from the ``um_klines`` monthly archives.
+    """Build ``bars_daily`` and ``bars_hourly`` from the ``um_klines`` archives (monthly + daily).
 
     One archive at a time, per instrument: the daily bars come from the project's own PD2/PD23
     derivation (``aiquant.crypto.universe_audit.daily_bars_for_rows``), and the hourly table
     carries the two declared bar kinds per decision day (the 23:00 signal-price bar of the
     preceding day and the 01:00 PD20/D83 fill bar).
+
+    The entries may carry **both kinds** the venue publishes (``specs/p2_design.md`` §17.2): the
+    monthly archives and the daily ones. Their hourly rows are merged per instrument **by the
+    row's own ``open_time``**, with the monthly archive winning every hour it carries and a daily
+    entry filling only the hours the monthly coverage lacks — the venue's own daily file for a day
+    its monthly file omits. The merge is deterministic and independent of the manifest's file
+    order: the entries are sorted (monthly first, then by period and snapshot id) and merged with
+    ``setdefault``, so the same entries in any order produce the same rows, the same bars and the
+    same tables. Nothing is fabricated: a day no entry covers keeps producing no bar (the
+    span-day refusal of §8 is unchanged).
 
     Args:
         entries: the selected ``KlinesEntry`` rows (``aiquant.nulls.real_fit``'s projection).
@@ -569,23 +583,38 @@ def build_bar_tables(
         if not selected:
             raise P2Error(
                 P2Refusal.SOURCE_MISSING,
-                f"{instrument_id}: no um_klines monthly entry in the manifest",
+                f"{instrument_id}: no um_klines entry (monthly or daily) in the manifest",
             )
-        bars: dict[date, CryptoBar] = {}
-        by_hour: dict[tuple[str, int], KlineRow] = {}
-        for entry in selected:
+        # the union's declared order (§17.2): the monthly entries first, then the daily ones, each
+        # group by period and snapshot id, so the merge below never depends on the file order
+        ordered = sorted(
+            selected,
+            key=lambda entry: (
+                0 if getattr(entry, "period_kind", "month") == "month" else 1,
+                str(entry.period),
+                str(entry.snapshot_id),
+            ),
+        )
+        merged: dict[int, KlineRow] = {}
+        for entry in ordered:
             text = reader.text(_to_archive_entry(entry))
             parsed = parse_kline_csv(Feed.UM_KLINES, text, entry.snapshot_id)
             files_read += 1
             hourly_read += len(parsed.rows)
-            for bar in daily_bars_for_rows(parsed.rows):
-                if span_first <= bar.day <= span_last:
-                    bars[bar.day] = bar
+            # the monthly archive wins every hour it carries; a daily entry fills exactly the
+            # instrument-hours the monthly coverage lacks (never overwrites one of its rows)
             for row in parsed.rows:
-                opened = datetime.fromtimestamp(row.open_time_ms / 1000, tz=UTC)
-                day_iso = opened.date().isoformat()
-                if day_iso in wanted_days and opened.hour in (FILL_HOUR, SIGNAL_HOUR):
-                    by_hour[(day_iso, opened.hour)] = row
+                merged.setdefault(row.open_time_ms, row)
+        by_hour: dict[tuple[str, int], KlineRow] = {}
+        for row in merged.values():
+            opened = datetime.fromtimestamp(row.open_time_ms / 1000, tz=UTC)
+            day_iso = opened.date().isoformat()
+            if day_iso in wanted_days and opened.hour in (FILL_HOUR, SIGNAL_HOUR):
+                by_hour[(day_iso, opened.hour)] = row
+        bars: dict[date, CryptoBar] = {}
+        for bar in daily_bars_for_rows(tuple(merged.values())):
+            if span_first <= bar.day <= span_last:
+                bars[bar.day] = bar
         for day in sorted(bars):
             bar = bars[day]
             if bar.hours == 24 and bar.close > 0:
@@ -949,13 +978,19 @@ def build_panel_tables(
     reader = ArchiveReader(
         raw_root=sources.raw_root, provider=sources.provider, verify_digests=sources.verify_digests
     )
-    klines = read_klines_manifest(sources.klines_manifest)
+    # the merged manifest's own projection (§17.2): the monthly archives **and** the daily entries
+    # that cover days the monthly archives omit (the venue's own truth; the PB1 backfill's
+    # hole-filling days). The monthly archive wins every hour it carries; the daily entries fill the
+    # rest. The membership log is a separate source and is not rebuilt here: the eligibility sets
+    # are the PB2 gate's own.
+    klines = read_klines_manifest(sources.klines_manifest, include_daily=True)
     symbols = {instrument.split(":", 1)[1] for instrument in ledger_read.ranked_instruments}
     selected = tuple(entry for entry in klines if entry.symbol in symbols)
     if not selected:
         raise P2Error(
             P2Refusal.SOURCE_MISSING,
-            f"{sources.klines_manifest}: no um_klines monthly entry for the panel's instruments",
+            f"{sources.klines_manifest}: no um_klines entry (monthly or daily) for the panel's "
+            "instruments",
         )
     bars = build_bar_tables(
         entries=selected,
