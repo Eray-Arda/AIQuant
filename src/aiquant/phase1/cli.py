@@ -35,7 +35,9 @@ from pathlib import Path
 from typing import Any, Final
 
 from aiquant.campaigns.errors import CampaignError
+from aiquant.campaigns.parallel import MAX_WORKERS
 from aiquant.campaigns.phases import drawn_site
+from aiquant.campaigns.pipeline import CampaignExecution
 from aiquant.campaigns.record import StageCounts
 from aiquant.campaigns.runner import PHASE1, CampaignSettings, require_fitted_generator
 from aiquant.holdout.seal import AccessContext, SealedAccessError
@@ -83,8 +85,10 @@ from aiquant.search.spec import (
 from aiquant.search.stats.spec import load_c4_parameters
 
 __all__ = [
+    "CACHE_DIR_NAME",
     "DEFAULT_CAMPAIGN_ID",
     "DEFAULT_REGISTRY",
+    "DEFAULT_WORKERS",
     "DRY_RUN_CAMPAIGN_ID",
     "DRY_RUN_DESIGN",
     "DRY_RUN_SEED",
@@ -125,6 +129,10 @@ DEFAULT_UV_LOCK: Final = REPO / "uv.lock"
 DEFAULT_BENCHMARK_REPORT: Final = REPO / "reports" / "pb5" / "baselines.json"
 DEFAULT_BENCHMARK_FREEZE: Final = REPO / "reports" / "pb5" / "baseline_freeze.json"
 
+#: The declared evaluation-worker default (E-P2-8): four walks in flight, inside the host cap.
+DEFAULT_WORKERS: Final = 4
+#: The on-disk panel cache's directory name under the campaign out-dir ([G p.32]).
+CACHE_DIR_NAME: Final = "cache"
 #: The one bounded campaign's identity (declared; a new identity is a new campaign, [G p.28]).
 DEFAULT_CAMPAIGN_ID: Final = "P2-DISCOVERY-0001"
 #: The dry run's declared seed (recorded; the fake provider is deterministic in it).
@@ -221,6 +229,27 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="record '<commit>-dirty' for uncommitted code (a real record prefers a clean tree)",
     )
+    parser.add_argument(
+        "--cache-dir",
+        default=None,
+        help=(
+            "the versioned decision-panel cache ([G p.32]; default: <out-dir>/cache). The panel is "
+            "a pure function of the world, so a later campaign on the same world reuses it; a "
+            "version/world/payload mismatch rebuilds and records why, never serving a stale hit. "
+            "The dry run stays in-process (no directory)"
+        ),
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=DEFAULT_WORKERS,
+        help=(
+            "evaluation workers for --mode campaign ([G p.32]: CPU-bound independent walks go "
+            "through the fork pool, capped by parallel.MAX_WORKERS); 1 runs the serial reference "
+            "path. Every ledger, budget and registry write stays in the parent either way, and the "
+            "record publishes the workers actually used and why"
+        ),
+    )
     return parser
 
 
@@ -307,6 +336,31 @@ def _exits_line(exits: Mapping[str, int]) -> str:
         + json.dumps(dict(exits), sort_keys=True)
         + f" total={sum(exits.values())}"
     )
+
+
+def _cache_line(record: Mapping[str, Any]) -> str:
+    """What the run reused, under which version and world digest ([G p.32], §13.16)."""
+    block = record.get("cache")
+    if not isinstance(block, Mapping):
+        return "cache: none"
+    reasons = block.get("reasons") or []
+    tail = "" if not reasons else f" reasons={json.dumps(list(reasons))}"
+    return (
+        f"cache: version={block.get('version')} world_digest={block.get('world_digest')} "
+        f"hits={block.get('hits')} misses={block.get('misses')} "
+        f"disk={block.get('disk')}{tail}"
+    )
+
+
+def _workers_line(execution: CampaignExecution) -> str:
+    """How the campaign's evaluations ran ([G p.32]: the cap, the mode, the reason).
+
+    The mode is the one the run actually used — ``fork_pool`` only when the pool ran — and the
+    reason names why the serial path was kept, so a reader never mistakes a requested parallelism
+    for an exercised one.
+    """
+    reason = "" if execution.workers_reason is None else f", reason={execution.workers_reason}"
+    return f"workers: {execution.workers} mode={execution.workers_mode} cap={MAX_WORKERS}{reason}"
 
 
 def _failures_line(failures: Sequence[Mapping[str, object]]) -> str:
@@ -481,6 +535,7 @@ def run_dry_run(args: argparse.Namespace, *, out: Any) -> int:
             provider=provider,
             summary=summary,
             cost_log=lambda line: _write(out, line),
+            workers=args.workers,
         )
         record = result.outcome.record
         counts = result.outcome.execution.counts
@@ -488,6 +543,8 @@ def run_dry_run(args: argparse.Namespace, *, out: Any) -> int:
         _write(out, _critic_line(record))
         _write(out, _exits_line(result.exits))
         _write(out, _failures_line(result.failures))
+        _write(out, _workers_line(result.outcome.execution))
+        _write(out, _cache_line(record))
         _write(
             out,
             "record: "
@@ -634,6 +691,10 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
             arrays_root=Path(args.out_dir) / args.campaign_id / "arrays",
             cost_log=lambda line: _write(out, line),
             declared=declared,
+            workers=args.workers,
+            cache_dir=(
+                Path(args.cache_dir) if args.cache_dir else Path(args.out_dir) / CACHE_DIR_NAME
+            ),
         )
         receipt = campaign_receipt(
             campaign_id=args.campaign_id,
@@ -655,6 +716,7 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
     _write(out, _critic_line(record))
     _write(out, _exits_line(result.exits))
     _write(out, _failures_line(result.failures))
+    _write(out, _workers_line(result.outcome.execution))
     _write(
         out,
         "seed block (E-P2-2): " + json.dumps(dict(record["seed_block"]), sort_keys=True),

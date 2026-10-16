@@ -638,6 +638,65 @@ def test_the_committed_fixture_world_terminates_nothing() -> None:
     _assert_the_declared_invariants(run)
 
 
+def test_an_evaluation_whose_equity_exceeds_the_int_str_guard_completes() -> None:
+    """D136's class-7 rule on the evaluator's own path (§13.17): encode, never print.
+
+    The fixture world with one day's closes injected by ``10**5000`` (the declared injection
+    machinery): the walk's exact Fractions are untouched, and every exact quantity whose text
+    cannot be produced is published in the declared encoded form. Before the fix this path raised
+    ``ValueError: Exceeds the limit (4300 digits) for integer string conversion`` — the failure
+    that ended every P1-REAL-0005 evaluation after its walk had completed.
+    """
+    from aiquant.runs.numbers import exact_fraction_chars, fraction_bytes_sha256
+    from aiquant.search.dsl import compile_source, load_limits
+    from aiquant.search.eval import (
+        EvaluationRequest,
+        evaluate_trial,
+        frozen_portfolio_specification,
+    )
+
+    world = load_world_tables(C3, context=_context())
+    injected = world.injected_closes(days=(4, 5, 6, 7, 8), factor=Fraction(10) ** 5000)
+    program = compile_source(
+        "strategy: c3_xs_delta3_v1\n"
+        "score: rank(delta(close, days=3d), universe=eligible)\n"
+        "mask: eligible\n"
+        "portfolio: top_bottom_quintile\n"
+        "gross_limit: 0.98\n"
+        "decision: daily_00_UTC\n"
+        "execution: next_hour_with_delay_costs\n",
+        limits=load_limits(),
+    )
+    outcome = evaluate_trial(
+        EvaluationRequest(
+            program=program,
+            portfolio=frozen_portfolio_specification(),
+            world=injected,
+            decision_days=DAYS,
+            return_days=DAYS,
+            cost_model=COST_MODEL,
+            cost_multiplier=1,
+            cache=None,
+            materialize_packet_at="screened",
+        )
+    )
+    content = outcome.result.content_mapping()
+    summary = content["summary"]
+    huge = summary["cumulative_equity"]
+    # above the threshold: the declared digest form (``exact_text``'s class-7 encoding)
+    assert isinstance(huge, dict)
+    assert set(huge) == {"fraction_sha256"}
+    equity = outcome.result.series.equity_path[-1]
+    assert exact_fraction_chars(equity) > 4300  # the value the guard would have refused to print
+    assert huge["fraction_sha256"] == fraction_bytes_sha256(equity)  # the reader re-derives it
+    # ... and every small value beside it keeps the plain exact text (the certified rendering)
+    assert isinstance(summary["days"], int)
+    assert isinstance(content["starting_equity"], str)
+    assert content["starting_equity"] == "100000"
+    # the packet materialised too (the site that raised first), so the whole path completed
+    assert outcome.result.packet is not None
+
+
 # ------------------------------------------------- the campaign's recorded evaluation exit
 def _settings(spec_path: Path, spec: SearchSpec) -> CampaignSettings:
     """The frozen settings of the short-span fixture spec (the pipeline tests' own construction)."""

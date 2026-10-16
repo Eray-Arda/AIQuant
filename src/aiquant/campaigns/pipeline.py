@@ -25,6 +25,7 @@ from typing import Any, Final, Protocol
 
 from aiquant.campaigns.errors import CampaignError, CampaignRefusal
 from aiquant.campaigns.interfaces import Proposal
+from aiquant.campaigns.parallel import map_declared, worker_cap
 from aiquant.campaigns.record import StageCounts
 from aiquant.campaigns.screen import (
     CostOutcome,
@@ -118,6 +119,13 @@ class CampaignRequest:
     shortlist_cap: int
     baseline_note: str = ""
     cache: FeatureCache | None = None
+    #: The requested evaluation workers ([G p.32]: capped by ``parallel.MAX_WORKERS``). The
+    #: pipeline reports the workers it actually used and why, never the requested count alone.
+    workers: int = 1
+    #: The campaign's prebuilt decision panel (a candidate-independent derived primitive, §13.16):
+    #: built once by the caller for this world and handed to every evaluation, in the parent and
+    #: through the fork. ``None`` builds it inside each evaluation, as the certified path did.
+    panel: Any | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,11 +215,20 @@ class CampaignExecution:
     held_families: tuple[str, ...]
     notes: tuple[str, ...] = field(default_factory=tuple)
     neighborhood_trials: tuple[NeighborhoodTrial, ...] = field(default_factory=tuple)
+    #: The evaluations workers actually used (the largest batch that ran), and why the serial path
+    #: was kept when it was (``None`` means the fork pool ran). One shape with the C6 phases.
+    workers: int = 1
+    workers_reason: str | None = "worker_cap_is_one"
 
     @property
     def unique_evaluations_used(self) -> int:
         """The campaign's distinct evaluated specifications, neighborhood included (R4)."""
         return self.counts.unique_evaluations_used
+
+    @property
+    def workers_mode(self) -> str:
+        """The mode actually used: the pool only when it ran and no reason was recorded."""
+        return "fork_pool" if self.workers_reason is None and self.workers > 1 else "serial"
 
 
 def _check_alignment(request: CampaignRequest) -> None:
@@ -256,6 +273,7 @@ def _evaluate(
             cost_multiplier=multiplier,
             cache=request.cache,
             materialize_packet_at="screened",
+            panel=request.panel,
         )
     )
 
@@ -279,6 +297,134 @@ class _Ledger:
     neighborhood_rejected: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class _FailedEvaluation:
+    """One evaluation that raised, as **data** — so one bad walk never loses its batch.
+
+    ``typed`` keeps the serial distinction intact: a typed evaluator refusal records the
+    exception's own name as the reason code, an unexpected crash records ``unexpected:<Name>``
+    (§13.12), and the cost stage treats both as unexpected, exactly as the serial path did.
+    """
+
+    code: str
+    detail: str
+    typed: bool
+
+
+#: The request the forked workers evaluate against. The parent sets it before the fork and clears
+#: it after, so the pool inherits the world **once** (copy-on-write) instead of pickling it per
+#: item; that sharing is exactly why the pool must be a fork pool (``parallel.py``).
+_WORKER_EVALUATION: CampaignRequest | None = None
+#: The campaign's declared cost model, inherited by the workers with the request.
+_WORKER_COST_MODEL: Any | None = None
+
+
+def _evaluation_worker(item: tuple[CompiledProgram, int]) -> EvaluationOutcome | _FailedEvaluation:
+    """One evaluation inside a worker process: ``(program, multiplier)`` -> outcome or failure.
+
+    Module-level (the fork pool pickles the callable by name) and **pure**: it reads the inherited
+    request (world, days, portfolio) and the compiled program, returns the outcome — or the failure
+    as data — and touches no ledger, budget, registry or file. A crash in a worker is therefore the
+    parent's recorded ``evaluation_failed`` for that candidate ([G p.26]) and never a lost batch.
+    """
+    program, multiplier = item
+    request = _WORKER_EVALUATION
+    cost_model = _WORKER_COST_MODEL
+    if request is None or cost_model is None:  # pragma: no cover - the parent always sets them
+        raise CampaignError(
+            "the evaluation pool ran without its request (the parent sets it before the fork)",
+            CampaignRefusal.CANDIDATE_NOT_COMPILED,
+        )
+    return _evaluate_one(request, program, multiplier=multiplier, cost_model=cost_model)
+
+
+def _evaluate_one(
+    request: CampaignRequest, program: CompiledProgram, *, multiplier: int, cost_model: Any
+) -> EvaluationOutcome | _FailedEvaluation:
+    """The serial reference of one evaluation, with a raised exception captured as data."""
+    try:
+        return _evaluate(request, program, multiplier=multiplier, cost_model=cost_model)
+    except Exception as exc:  # a crash is a candidate-level outcome, never a death
+        return _FailedEvaluation(
+            code=type(exc).__name__, detail=str(exc), typed=isinstance(exc, EvaluationError)
+        )
+
+
+def _evaluate_batch(
+    request: CampaignRequest,
+    items: Sequence[tuple[CompiledProgram, int]],
+    *,
+    cost_model: Any,
+    workers: int,
+) -> tuple[tuple[EvaluationOutcome | _FailedEvaluation, ...], int, str | None]:
+    """Run one batch of evaluations in declared order: the serial reference, or the fork pool.
+
+    The parent performs every ledger write (authorize before the batch, screen and record after it)
+    in declared order; the workers only walk, so no worker ever touches the registry, the budget or
+    a file (``parallel.py``'s rule 1). The pool is created by :func:`~aiquant.campaigns.parallel.
+    map_declared` for this batch alone and inherits the loaded world copy-on-write: the world is
+    built **once per campaign** in the parent, never per candidate.
+
+    Returns:
+        ``(results, workers_used, reason)`` — the results in declared order, the **actual** worker
+        count, and the reason the serial path was kept (``None`` when the pool ran), so a campaign
+        never reports a parallelism it did not use.
+    """
+    global _WORKER_EVALUATION, _WORKER_COST_MODEL  # noqa: PLW0603 - the fork inherits them
+    cap = worker_cap(workers)
+    if cap <= 1:
+        reason = "worker_cap_is_one"
+    elif len(items) <= 1:
+        reason = "a_single_evaluation_has_no_pool"
+    elif request.cache is not None:
+        reason = "a_feature_cache_is_parent_state"
+    else:
+        reason = None
+    if reason is not None:
+        return (
+            tuple(
+                _evaluate_one(request, program, multiplier=multiplier, cost_model=cost_model)
+                for program, multiplier in items
+            ),
+            1,
+            reason,
+        )
+    _WORKER_EVALUATION = request
+    _WORKER_COST_MODEL = cost_model
+    try:
+        run = map_declared(_evaluation_worker, tuple(items), workers=cap)
+    finally:
+        _WORKER_EVALUATION = None
+        _WORKER_COST_MODEL = None
+    return (tuple(run.results), run.workers, None)
+
+
+def _merge_workers(
+    workers_used: int, reason: str | None, batch_workers: int, batch_reason: str | None
+) -> tuple[int, str | None]:
+    """Fold one batch's actual workers and fallback reason into the campaign's own report.
+
+    The campaign reports the largest parallelism it actually used; a reason is recorded only when
+    **every** batch stayed serial, so a run that pooled some of its walks never reports the serial
+    mode (and a run that pooled none never claims the pool).
+    """
+    if batch_reason is None:
+        return max(workers_used, batch_workers), None
+    if reason is not None:
+        return workers_used, reason
+    return workers_used, None
+
+
+def _candidate_hash(candidate: CandidateOutcome | None) -> str:
+    """One candidate's canonical hash, refused when it cannot be addressed (never a blank key)."""
+    if candidate is None or candidate.canonical_hash is None:  # pragma: no cover - built above
+        raise CampaignError(
+            "a cost-scenario batch item has no canonical hash",
+            CampaignRefusal.CANDIDATE_NOT_COMPILED,
+        )
+    return candidate.canonical_hash
+
+
 def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> CampaignExecution:
     """Run one campaign's stages 0-7 over the declared proposals.
 
@@ -298,15 +444,29 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
     )
     feasibility_rejected = 0
     cost_rejected = 0
-    outcomes: list[CandidateOutcome] = []
+    # one slot per proposal, filled by index: the serial pass appended in this same order, so the
+    # candidates, the exit map, the pass rates and the registry rows keep the declared order
+    outcomes: list[CandidateOutcome | None] = [None] * len(request.proposals)
     history = _history_days(request.world, request.decision_days)
+    workers_used = 1
+    workers_reason: str | None = "worker_cap_is_one"
 
-    for proposal in request.proposals:
-        try:
-            program = compile_source(proposal.variant.source, limits=request.limits)
-        except DslError as exc:
-            outcomes.append(
-                CandidateOutcome(
+    # ---- the 1x stage ------------------------------------------------------------------------
+    # The parent decides and **authorizes** in declared order (compile, dedup, the C6-R10 field
+    # check, then ``_authorize``), then one batch walks (serially or through the fork pool), then
+    # the parent consumes the results in declared order. A repeat of a specification this round
+    # already queued is decided by that evaluation's outcome: a duplicate when it succeeded, its
+    # own attempt when it failed — which is exactly what the serial loop did, one round at a time.
+    remaining: list[tuple[int, Proposal]] = list(enumerate(request.proposals))
+    while remaining:
+        batch: list[tuple[int, Proposal, CompiledProgram, str]] = []
+        deferred: list[tuple[int, Proposal, str]] = []
+        queued: set[str] = set()
+        for index, proposal in remaining:
+            try:
+                program = compile_source(proposal.variant.source, limits=request.limits)
+            except DslError as exc:
+                outcomes[index] = CandidateOutcome(
                     attempt_id=proposal.attempt_id,
                     canonical_hash=None,
                     compiled=False,
@@ -322,16 +482,14 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
                     frozen_for_validation=False,
                     family=proposal.family,
                 )
-            )
-            continue
-        digest = program.canonical_hash
-        ledger.programs[digest] = program
-        ledger.proposals[digest] = proposal
-        if digest in ledger.evaluated:
-            ledger.duplicates += 1
-            reused = ledger.evaluated[digest]
-            outcomes.append(
-                CandidateOutcome(
+                continue
+            digest = program.canonical_hash
+            ledger.programs[digest] = program
+            ledger.proposals[digest] = proposal
+            if digest in ledger.evaluated:
+                ledger.duplicates += 1
+                reused = ledger.evaluated[digest]
+                outcomes[index] = CandidateOutcome(
                     attempt_id=proposal.attempt_id,
                     canonical_hash=digest,
                     compiled=True,
@@ -348,14 +506,16 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
                     duplicate_of=digest,
                     family=proposal.family,
                 )
-            )
-            continue
-        ledger.proposal_distinct.append(digest)
-        unavailable = sorted(set(program.dependency_graph.field_ids) - READABLE_FIELDS)
-        if unavailable:
-            ledger.pre_rejected += 1
-            outcomes.append(
-                CandidateOutcome(
+                continue
+            if digest in queued:
+                # a repeat of a specification this round already queued: decided after the batch
+                deferred.append((index, proposal, digest))
+                continue
+            ledger.proposal_distinct.append(digest)
+            unavailable = sorted(set(program.dependency_graph.field_ids) - READABLE_FIELDS)
+            if unavailable:
+                ledger.pre_rejected += 1
+                outcomes[index] = CandidateOutcome(
                     attempt_id=proposal.attempt_id,
                     canonical_hash=digest,
                     compiled=True,
@@ -379,102 +539,182 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
                     frozen_for_validation=False,
                     family=proposal.family,
                 )
-            )
-            continue
-        _authorize(budget, digest, request)
-        try:
-            outcome = _evaluate(request, program, multiplier=1, cost_model=cost_model)
-        except EvaluationError as exc:
-            ledger.failed_proposals += 1
-            ledger.failure_reasons.append(type(exc).__name__)
-            # the evaluation ran (it was authorized and consumed a slot): it counts as a unique
-            # evaluation used, and it carries no return vector ([G p.26])
-            ledger.unique_hashes.append(digest)
-            outcomes.append(
-                _failed_candidate(proposal, digest, code=type(exc).__name__, detail=str(exc))
-            )
-            continue
-        except Exception as exc:  # an unexpected crash is a *recorded* exit, never a death
-            # [G p.26]/[G p.28]: a crash inside an evaluation is a candidate-level outcome, never a
-            # process death. The candidate is dropped with the exception's own name as its reason
-            # code, the ledger counts the run it consumed, and the campaign carries on to the next
-            # candidate; the record's exit map and failure reasons publish it (`unexpected:<Name>`).
-            ledger.failed_proposals += 1
-            ledger.failure_reasons.append(f"unexpected:{type(exc).__name__}")
-            ledger.unique_hashes.append(digest)
-            outcomes.append(
-                _failed_candidate(proposal, digest, code=type(exc).__name__, detail=str(exc))
-            )
-            continue
-        ledger.evaluated[digest] = outcome
-        ledger.unique_hashes.append(digest)
-        feasible = feasibility_screen(
-            candidate=digest,
-            program=program,
-            legs=outcome.legs,
-            summary=outcome.summary,
-            day_records=outcome.result.day_records,
-            world=request.world,
-            portfolio=request.portfolio,
-            history_days_available=history,
-            available_fields=READABLE_FIELDS,
+                continue
+            _authorize(budget, digest, request)
+            queued.add(digest)
+            batch.append((index, proposal, program, digest))
+        results, batch_workers, batch_reason = _evaluate_batch(
+            request,
+            tuple((program, 1) for _index, _proposal, program, _digest in batch),
+            cost_model=cost_model,
+            workers=request.workers,
         )
-        cost: CostOutcome | None = None
-        if feasible.passed:
-            try:
-                two = _evaluate(request, program, multiplier=2, cost_model=cost_model)
-                three = _evaluate(request, program, multiplier=3, cost_model=cost_model)
-            except Exception as exc:  # the scenario run crashed: recorded, typed
-                # the same rule as the 1x path: an unexpected crash is a candidate-level outcome.
-                # The candidate cannot be scored under PD42's scenarios, so the cost screen refuses
-                # it with the exception's own name as its code (the ledger marks it unexpected).
-                ledger.failure_reasons.append(f"unexpected:{type(exc).__name__}")
-                cost_rejected += 1
-                cost = CostOutcome(
-                    candidate=digest,
-                    net_mean_1x=outcome.summary.daily_mean,
-                    net_mean_2x=None,
-                    net_mean_3x=None,
-                    passed=False,
-                    code=type(exc).__name__,
-                    detail=(
-                        f"the cost-scenario evaluation raised {type(exc).__name__}; the candidate "
-                        "has no 2x/3x net mean to be screened on"
-                    ),
+        workers_used, workers_reason = _merge_workers(
+            workers_used, workers_reason, batch_workers, batch_reason
+        )
+        for (index, proposal, _program, digest), result in zip(batch, results, strict=True):
+            if isinstance(result, _FailedEvaluation):
+                # the evaluation ran (it was authorized and consumed a slot): it counts as a unique
+                # evaluation used and carries no return vector ([G p.26]); a typed refusal keeps
+                # its own code, an unexpected crash is recorded as such (§13.12)
+                ledger.failed_proposals += 1
+                ledger.failure_reasons.append(
+                    result.code if result.typed else f"unexpected:{result.code}"
                 )
-            else:
-                cost = cost_screen(
-                    candidate=digest,
-                    net_mean_1x=outcome.summary.daily_mean,
-                    net_mean_2x=two.summary.daily_mean,
-                    net_mean_3x=three.summary.daily_mean,
+                ledger.unique_hashes.append(digest)
+                outcomes[index] = _failed_candidate(
+                    proposal, digest, code=result.code, detail=result.detail
                 )
-                if not cost.passed:
-                    cost_rejected += 1
-        else:
-            feasibility_rejected += 1
-        outcomes.append(
-            CandidateOutcome(
+                continue
+            ledger.evaluated[digest] = result
+            ledger.unique_hashes.append(digest)
+            feasible = feasibility_screen(
+                candidate=digest,
+                program=ledger.programs[digest],
+                legs=result.legs,
+                summary=result.summary,
+                day_records=result.result.day_records,
+                world=request.world,
+                portfolio=request.portfolio,
+                history_days_available=history,
+                available_fields=READABLE_FIELDS,
+            )
+            outcomes[index] = CandidateOutcome(
                 attempt_id=proposal.attempt_id,
                 canonical_hash=digest,
                 compiled=True,
                 refused_code=None,
-                evaluation=outcome,
-                net_mean_1x=outcome.summary.daily_mean,
-                net_mean_2x=cost.net_mean_2x if cost else None,
-                net_mean_3x=cost.net_mean_3x if cost else None,
+                evaluation=result,
+                net_mean_1x=result.summary.daily_mean,
+                net_mean_2x=None,
+                net_mean_3x=None,
                 feasibility=feasible,
-                cost=cost,
+                cost=None,
                 neighborhood=None,
                 adjusted_p=None,
                 frozen_for_validation=False,
                 family=proposal.family,
             )
+        # the repeats: a duplicate of an evaluation that succeeded, or their own attempt
+        next_round: list[tuple[int, Proposal]] = []
+        for index, proposal, digest in deferred:
+            reused_outcome = ledger.evaluated.get(digest)
+            if reused_outcome is None:
+                next_round.append((index, proposal))
+                continue
+            ledger.duplicates += 1
+            outcomes[index] = CandidateOutcome(
+                attempt_id=proposal.attempt_id,
+                canonical_hash=digest,
+                compiled=True,
+                refused_code=None,
+                evaluation=reused_outcome,
+                net_mean_1x=reused_outcome.summary.daily_mean,
+                net_mean_2x=None,
+                net_mean_3x=None,
+                feasibility=None,
+                cost=None,
+                neighborhood=None,
+                adjusted_p=None,
+                frozen_for_validation=False,
+                duplicate_of=digest,
+                family=proposal.family,
+            )
+        remaining = next_round
+
+    # ---- the PD42 cost stage -----------------------------------------------------------------
+    # One batch over every feasibility-passing candidate's 2x and 3x walks (PD42: computed and
+    # reported, never switched), consumed in declared order. A crash in either scenario refuses
+    # that candidate with the exception's own name and never touches another candidate.
+    cost_batch: list[tuple[int, int]] = []
+    for index, candidate in enumerate(outcomes):
+        if candidate is None or candidate.evaluation is None or candidate.feasibility is None:
+            continue
+        if not candidate.feasibility.passed:
+            feasibility_rejected += 1
+            continue
+        cost_batch.append((index, 2))
+        cost_batch.append((index, 3))
+    cost_results, batch_workers, batch_reason = _evaluate_batch(
+        request,
+        tuple(
+            (
+                ledger.programs[_candidate_hash(outcomes[index])],
+                multiplier,
+            )
+            for index, multiplier in cost_batch
+        ),
+        cost_model=cost_model,
+        workers=request.workers,
+    )
+    workers_used, workers_reason = _merge_workers(
+        workers_used, workers_reason, batch_workers, batch_reason
+    )
+    scenarios: dict[int, dict[int, EvaluationOutcome | _FailedEvaluation]] = {}
+    for (index, multiplier), result in zip(cost_batch, cost_results, strict=True):
+        scenarios.setdefault(index, {})[multiplier] = result
+    for index in sorted(scenarios):
+        candidate = outcomes[index]
+        if candidate is None or candidate.evaluation is None:  # pragma: no cover - built above
+            raise CampaignError(
+                "a cost-scenario batch item has no completed 1x evaluation",
+                CampaignRefusal.CANDIDATE_NOT_COMPILED,
+            )
+        digest = candidate.canonical_hash or ""
+        two, three = scenarios[index][2], scenarios[index][3]
+        cost: CostOutcome
+        failure: _FailedEvaluation | None = None
+        if isinstance(two, _FailedEvaluation):
+            failure = two
+        elif isinstance(three, _FailedEvaluation):
+            failure = three
+        if failure is not None:
+            ledger.failure_reasons.append(f"unexpected:{failure.code}")
+            cost_rejected += 1
+            cost = CostOutcome(
+                candidate=digest,
+                net_mean_1x=candidate.evaluation.summary.daily_mean,
+                net_mean_2x=None,
+                net_mean_3x=None,
+                passed=False,
+                code=failure.code,
+                detail=(
+                    f"the cost-scenario evaluation raised {failure.code}; the candidate has no "
+                    "2x/3x net mean to be screened on"
+                ),
+            )
+        elif isinstance(two, EvaluationOutcome) and isinstance(three, EvaluationOutcome):
+            cost = cost_screen(
+                candidate=digest,
+                net_mean_1x=candidate.evaluation.summary.daily_mean,
+                net_mean_2x=two.summary.daily_mean,
+                net_mean_3x=three.summary.daily_mean,
+            )
+            if not cost.passed:
+                cost_rejected += 1
+        else:  # pragma: no cover - the union has exactly three members
+            raise CampaignError(
+                "a cost-scenario batch item is neither an outcome nor a failure",
+                CampaignRefusal.CANDIDATE_NOT_COMPILED,
+            )
+        outcomes[index] = candidate.with_values(
+            net_mean_2x=cost.net_mean_2x,
+            net_mean_3x=cost.net_mean_3x,
+            cost=cost,
+        )
+    outcomes_all: list[CandidateOutcome] = [
+        candidate for candidate in outcomes if candidate is not None
+    ]
+    if len(outcomes_all) != len(request.proposals):  # pragma: no cover - one outcome per proposal
+        raise CampaignError(
+            f"the campaign produced {len(outcomes_all)} outcomes for "
+            f"{len(request.proposals)} proposals",
+            CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
         )
 
     survivors = [
         candidate
-        for candidate in outcomes
+        for candidate in outcomes_all
         if candidate.compiled
         and candidate.duplicate_of is None
         and candidate.cost is not None
@@ -482,7 +722,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         and candidate.canonical_hash is not None
     ]
     updated: dict[str, CandidateOutcome] = {
-        candidate.attempt_id: candidate for candidate in outcomes
+        candidate.attempt_id: candidate for candidate in outcomes_all
     }
     primary_family: dict[str, tuple[Fraction, ...]] = {}
     neighborhood_evaluations = 0
@@ -516,6 +756,10 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         means: dict[str, Fraction] = {
             candidate_digest: ledger.evaluated[candidate_digest].summary.daily_mean
         }
+        # the slots: prepared and authorized in declared order, then one batch (the parent's own
+        # ledger and trial receipts stay ordered; the walks are what the pool takes)
+        slot_batch: list[tuple[int, str, str, CompiledProgram]] = []
+        slot_queued: set[str] = set()
         for slot_index, slot in enumerate(slot_sources):
             try:
                 slot_program = compile_source(slot, limits=request.limits)
@@ -524,78 +768,62 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
                 continue
             slot_digest = slot_program.canonical_hash
             hashed.append(slot_digest)
-            if slot_digest in means:
+            if slot_digest in means or slot_digest in slot_queued:
                 continue
             if slot_digest in ledger.evaluated:
                 means[slot_digest] = ledger.evaluated[slot_digest].summary.daily_mean
                 continue
-            if neighborhood_evaluations >= request.neighborhood_max_evaluations:
+            if neighborhood_evaluations + len(slot_batch) >= request.neighborhood_max_evaluations:
                 raise CampaignError(
                     f"the neighborhood exceeds PD52's {request.neighborhood_max_evaluations} "
                     "evaluations per campaign",
                     CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
                 )
             _authorize(budget, slot_digest, request)
-            try:
-                slot_outcome = _evaluate(request, slot_program, multiplier=1, cost_model=cost_model)
-            except EvaluationError as exc:
-                ledger.failed_neighborhood += 1
-                ledger.failure_reasons.append(f"neighborhood:{type(exc).__name__}")
-                # the evaluation ran: it was authorized and consumed a ledger slot, so it counts
-                # as a unique evaluation used (one accounting: the runner's count and C1's
-                # authorizations always agree, including neighborhood failures)
-                ledger.unique_hashes.append(slot_digest)
-                neighborhood_evaluations += 1
-                neighborhood_trials.append(
-                    NeighborhoodTrial(
-                        owner_attempt_id=survivor.attempt_id,
-                        owner_canonical_hash=candidate_digest,
-                        owner_family=ledger.proposals[candidate_digest].family,
-                        slot_index=slot_index,
-                        source=slot,
-                        canonical_hash=slot_digest,
-                        evaluation=None,
-                        refused_code=type(exc).__name__,
-                    )
-                )
-                continue
-            except Exception as exc:  # an unexpected crash is a recorded exit
-                # a slot's crash is the same candidate-level outcome as a proposal's (see the 1x
-                # path): the variant is recorded as failed with the exception's own name and the
-                # neighborhood study carries on with its remaining slots.
-                ledger.failed_neighborhood += 1
-                ledger.failure_reasons.append(f"unexpected:neighborhood:{type(exc).__name__}")
-                ledger.unique_hashes.append(slot_digest)
-                neighborhood_evaluations += 1
-                neighborhood_trials.append(
-                    NeighborhoodTrial(
-                        owner_attempt_id=survivor.attempt_id,
-                        owner_canonical_hash=candidate_digest,
-                        owner_family=ledger.proposals[candidate_digest].family,
-                        slot_index=slot_index,
-                        source=slot,
-                        canonical_hash=slot_digest,
-                        evaluation=None,
-                        refused_code=type(exc).__name__,
-                    )
-                )
-                continue
-            ledger.evaluated[slot_digest] = slot_outcome
-            ledger.unique_hashes.append(slot_digest)
-            means[slot_digest] = slot_outcome.summary.daily_mean
-            neighborhood_evaluations += 1
-            neighborhood_trials.append(
-                NeighborhoodTrial(
-                    owner_attempt_id=survivor.attempt_id,
-                    owner_canonical_hash=candidate_digest,
-                    owner_family=ledger.proposals[candidate_digest].family,
-                    slot_index=slot_index,
-                    source=slot,
-                    canonical_hash=slot_digest,
-                    evaluation=slot_outcome,
-                    refused_code=None,
-                )
+            slot_queued.add(slot_digest)
+            slot_batch.append((slot_index, slot, slot_digest, slot_program))
+        slot_results, batch_workers, batch_reason = _evaluate_batch(
+            request,
+            tuple((slot_program, 1) for _index, _slot, _digest, slot_program in slot_batch),
+            cost_model=cost_model,
+            workers=request.workers,
+        )
+        workers_used, workers_reason = _merge_workers(
+            workers_used, workers_reason, batch_workers, batch_reason
+        )
+        for (slot_index, slot, slot_digest, _slot_program), result in zip(
+            slot_batch, slot_results, strict=True
+        ):
+            run_report = NeighborhoodTrial(
+                owner_attempt_id=survivor.attempt_id,
+                owner_canonical_hash=candidate_digest,
+                owner_family=ledger.proposals[candidate_digest].family,
+                slot_index=slot_index,
+                source=slot,
+                canonical_hash=slot_digest,
+                evaluation=None if isinstance(result, _FailedEvaluation) else result,
+                refused_code=result.code if isinstance(result, _FailedEvaluation) else None,
             )
+            if isinstance(result, _FailedEvaluation):
+                # a slot's failed evaluation is the same candidate-level outcome as a proposal's:
+                # the variant is recorded as failed with the exception's own name, it counts as a
+                # unique evaluation used (one accounting: the runner's count and C1's
+                # authorizations agree, failures included) and the study carries on
+                ledger.failed_neighborhood += 1
+                ledger.failure_reasons.append(
+                    f"neighborhood:{result.code}"
+                    if result.typed
+                    else f"unexpected:neighborhood:{result.code}"
+                )
+                ledger.unique_hashes.append(slot_digest)
+                neighborhood_evaluations += 1
+                neighborhood_trials.append(run_report)
+                continue
+            ledger.evaluated[slot_digest] = result
+            ledger.unique_hashes.append(slot_digest)
+            means[slot_digest] = result.summary.daily_mean
+            neighborhood_evaluations += 1
+            neighborhood_trials.append(run_report)
         neighborhood = neighborhood_screen(
             candidate=candidate_digest,
             slots=slot_sources,
@@ -715,6 +943,8 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         ),
         held_families=held_families,
         notes=notes,
+        workers=workers_used,
+        workers_reason=workers_reason,
         neighborhood_trials=tuple(neighborhood_trials),
     )
 

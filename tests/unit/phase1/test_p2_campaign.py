@@ -963,6 +963,421 @@ def test_a_failed_evaluation_records_its_run_and_reconciles(
         registry.close()
 
 
+def _registry_rows(registry: Registry, campaign_id: str) -> dict[str, Any]:
+    """The registry's own content for one campaign, with the wall-clock columns projected out.
+
+    The attempt rows, their lifecycle events (in insertion order, which is the declared order the
+    parent wrote them in), the specification rows and the counts: everything a reader would compare
+    between two runs of the same campaign, with ``created_at_utc``/``row_id`` left out because two
+    runs happen at different times.
+    """
+    connection = registry._conn
+    attempts = [
+        tuple(row)
+        for row in connection.execute(
+            "SELECT attempt_id, trial_id, hypothesis_id, campaign_id, canonical_hash, "
+            "canonical_hash_reason_code, outcome, return_vector, evaluation_reused, "
+            "reuses_evaluation_of, code_commit FROM trial_attempt WHERE campaign_id = ? "
+            "ORDER BY attempt_id",
+            (campaign_id,),
+        )
+    ]
+    events = [
+        tuple(row)
+        for row in connection.execute(
+            "SELECT entity_type, entity_id, from_state, to_state, payload_json FROM event "
+            "WHERE entity_id IN (SELECT attempt_id FROM trial_attempt WHERE campaign_id = ?) "
+            "OR (entity_type = 'campaign' AND entity_id = ?) ORDER BY event_id",
+            (campaign_id, campaign_id),
+        )
+    ]
+    specs = [
+        tuple(row)
+        for row in connection.execute(
+            "SELECT attempt_id, trial_id, campaign_id, canonical_hash, row_json, "
+            "null_reasons_json FROM trial_specification WHERE campaign_id = ? ORDER BY attempt_id",
+            (campaign_id,),
+        )
+    ]
+    arrays = [
+        # the pointer rows carry a wall-clock column and an absolute path: compare the identity,
+        # the column, the digest and the counts, not where the bytes happened to land
+        (row[0], row[1], row[2], row[3], row[4])
+        for row in connection.execute(
+            "SELECT attempt_id, trial_id, column_name, sha256, row_count FROM result_array "
+            "WHERE trial_id IN (SELECT trial_id FROM trial_attempt WHERE campaign_id = ?) "
+            "ORDER BY attempt_id, column_name",
+            (campaign_id,),
+        )
+    ]
+    return {
+        "attempts": attempts,
+        "events": events,
+        "specifications": specs,
+        "arrays": arrays,
+        "counts": registry_counts(registry, campaign_id).published_separately,
+        "runs": registry_counts(registry, campaign_id).evaluation_runs,
+    }
+
+
+def _pool_campaign(
+    site: Any,
+    panel: Any,
+    settings: CampaignSettings,
+    summary: Any,
+    tmp_path: Path,
+    *,
+    workers: int,
+    campaign_id: str = "P2-TEST-POOL",
+) -> Any:
+    """Run the fixture-scale campaign unrecorded and return its execution (the pool tests' own)."""
+    result = run_p2_campaign(
+        settings=settings,
+        site=site,
+        config=P2CampaignConfig(
+            campaign_id=campaign_id,
+            seed=SEED,
+            expected_block="phase1",
+            calendar_version="fixture-scale",
+        ),
+        provider=FakeProvider(),
+        summary=summary,
+        workers=workers,
+    )
+    return result.outcome.execution
+
+
+def test_the_evaluation_pool_is_byte_identical_to_serial(tmp_path: Path) -> None:
+    """[G p.32]/parallel.py: the fork pool's campaign equals the serial one, byte for byte.
+
+    The same site, the same campaign identity, two registries and two array roots: the record's
+    canonical bytes (its printed SHA-256), the registry's rows (attempts, their lifecycle events in
+    the order the parent wrote them, the specification rows, the result-array pointers), the
+    counts, and the return arrays themselves. The campaign is the fixture-scale panel — the stage
+    where candidates really evaluate and form neighborhoods, so the pool has walks to take.
+    """
+    from p2_support import short_span_spec, synthetic_site
+
+    spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
+    settings = _settings(spec_path, spec)
+    site, panel, _fixture, _root = synthetic_site(tmp_path, spec=spec, spec_path=spec_path)
+    limits = ProposalLimits.from_spec(spec)
+    summary = discovery_summary(
+        spec=spec, accounting=panel.accounting, world_id=site.world_id, limits=limits
+    )
+    results: dict[str, Any] = {}
+    rows: dict[str, Any] = {}
+    records: dict[str, tuple[str, str | None]] = {}
+    for label, workers in (("serial", 1), ("pool", 4)):
+        registry = Registry(tmp_path / f"{label}.sqlite")
+        try:
+            register_campaign(registry, campaign_id="P2-TEST-WORKERS", code_commit=CODE_COMMIT)
+            results[label] = run_p2_campaign(
+                settings=settings,
+                site=site,
+                config=P2CampaignConfig(
+                    campaign_id="P2-TEST-WORKERS",
+                    seed=SEED,
+                    expected_block="phase1",
+                    calendar_version="fixture-scale",
+                ),
+                provider=FakeProvider(),
+                summary=summary,
+                registry=registry,
+                arrays_root=tmp_path / f"arrays-{label}",
+                workers=workers,
+            )
+            rows[label] = _registry_rows(registry, "P2-TEST-WORKERS")
+            # the record lands in the campaign's own directory, and both runs share the site and
+            # the campaign id: snapshot the bytes before the next run writes its own
+            records[label] = (
+                results[label].record_path.read_text(),  # type: ignore[union-attr]
+                results[label].record_sha256,
+            )
+        finally:
+            registry.close()
+    serial, pool = results["serial"], results["pool"]
+    execution = pool.outcome.execution
+    # the run reports the parallelism it actually used, and the serial one does not claim any
+    assert execution.workers == 4
+    assert execution.workers_mode == "fork_pool"
+    assert execution.workers_reason is None
+    assert serial.outcome.execution.workers == 1
+    assert serial.outcome.execution.workers_mode == "serial"
+    assert serial.outcome.execution.workers_reason == "worker_cap_is_one"
+    # ... the record is the same artifact in every field **except** its declared workers block:
+    # the run must publish how the parallelism actually ran, so that block is required to differ
+    # (a record claiming workers it did not use would be worse than one that differs)
+    from aiquant.campaigns.parallel import MAX_WORKERS
+
+    serial_doc = json.loads(records["serial"][0])
+    pool_doc = json.loads(records["pool"][0])
+    workers_serial = serial_doc.pop("workers")
+    workers_pool = pool_doc.pop("workers")
+    assert canonical_json(serial_doc) == canonical_json(pool_doc)  # every other field is identical
+    assert workers_pool == {
+        "workers": 4,
+        "mode": "fork_pool",
+        "reason": None,
+        "cap": MAX_WORKERS,
+    }
+    assert workers_serial == {
+        "workers": 1,
+        "mode": "serial",
+        "reason": "worker_cap_is_one",
+        "cap": MAX_WORKERS,
+    }
+    # the declared parallelism is part of the artifact's identity: the shas differ by exactly it
+    assert records["pool"][1] != records["serial"][1]
+    # ... the ledger and the registry agree identically
+    assert rows["pool"] == rows["serial"]
+    assert pool.unique_evaluations_used == serial.unique_evaluations_used
+    assert pool.budget_authorized == serial.budget_authorized
+    assert pool.outcome.execution.counts == serial.outcome.execution.counts
+    assert rows["pool"]["counts"] == rows["serial"]["counts"]
+    # ... and every return array is the same bytes under the same attempt/trial identity
+    from hashlib import sha256
+
+    serial_files = sorted(
+        (path.name, sha256(path.read_bytes()).hexdigest())
+        for path in (tmp_path / "arrays-serial").rglob("*")
+        if path.is_file()
+    )
+    pool_files = sorted(
+        (path.name, sha256(path.read_bytes()).hexdigest())
+        for path in (tmp_path / "arrays-pool").rglob("*")
+        if path.is_file()
+    )
+    assert pool_files == serial_files
+    assert pool_files, "no return array was written: the campaign evaluated nothing"
+
+
+def test_the_evaluation_pool_is_deterministic_at_four_workers(tmp_path: Path) -> None:
+    """The pool carries no shared mutable state: two runs at the same width are identical."""
+    from p2_support import short_span_spec, synthetic_site
+
+    spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
+    settings = _settings(spec_path, spec)
+    site, panel, _fixture, _root = synthetic_site(tmp_path, spec=spec, spec_path=spec_path)
+    limits = ProposalLimits.from_spec(spec)
+    summary = discovery_summary(
+        spec=spec, accounting=panel.accounting, world_id=site.world_id, limits=limits
+    )
+    digests = []
+    for run_index in (1, 2):
+        registry = Registry(tmp_path / f"determinism-{run_index}.sqlite")
+        try:
+            register_campaign(registry, campaign_id="P2-TEST-DETERMINISM", code_commit=CODE_COMMIT)
+            result = run_p2_campaign(
+                settings=settings,
+                site=site,
+                config=P2CampaignConfig(
+                    campaign_id="P2-TEST-DETERMINISM",
+                    seed=SEED,
+                    expected_block="phase1",
+                    calendar_version="fixture-scale",
+                ),
+                provider=FakeProvider(),
+                summary=summary,
+                registry=registry,
+                arrays_root=tmp_path / f"arrays-run-{run_index}",
+                workers=4,
+            )
+            digests.append(result.record_sha256)
+        finally:
+            registry.close()
+    assert digests[0] == digests[1]
+
+
+def test_a_worker_crash_is_that_candidates_recorded_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crash inside a pooled walk is the candidate's ``evaluation_failed``, never a lost batch.
+
+    The isolation §13.12 pins on the serial path holds through the pool: the failing walk is
+    recorded with its own code, its batch-mates still deliver their outcomes, and the campaign's
+    counters keep their identity.
+    """
+    from p2_support import short_span_spec, synthetic_site
+
+    from aiquant.campaigns import pipeline as pipeline_module
+    from aiquant.phase1.campaign import pipeline_exits
+
+    spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
+    settings = _settings(spec_path, spec)
+    site, panel, _fixture, _root = synthetic_site(tmp_path, spec=spec, spec_path=spec_path)
+    limits = ProposalLimits.from_spec(spec)
+    summary = discovery_summary(
+        spec=spec, accounting=panel.accounting, world_id=site.world_id, limits=limits
+    )
+    # the proposals are deterministic, so the first candidate's digest is the same in both runs;
+    # the crash is pinned to THAT specification (a per-process call counter would fire in every
+    # worker, which is a different scenario)
+    baseline_execution = _pool_campaign(
+        site, panel, settings, summary, tmp_path, workers=1, campaign_id="P2-TEST-WORKER-CRASH-BASE"
+    )
+    target = baseline_execution.candidates[0].canonical_hash
+    assert target is not None
+    real_evaluate = pipeline_module._evaluate
+
+    def failing_evaluate(request: object, program: object, *, multiplier: int, cost_model: object):
+        if multiplier == 1 and getattr(program, "canonical_hash", None) == target:
+            raise KeyError("binance_usdm:DASHUSDT")
+        return real_evaluate(request, program, multiplier=multiplier, cost_model=cost_model)
+
+    monkeypatch.setattr(pipeline_module, "_evaluate", failing_evaluate)
+    result = run_p2_campaign(
+        settings=settings,
+        site=site,
+        config=P2CampaignConfig(
+            campaign_id="P2-TEST-WORKER-CRASH",
+            seed=SEED,
+            expected_block="phase1",
+            calendar_version="fixture-scale",
+        ),
+        provider=FakeProvider(),
+        summary=summary,
+        workers=4,
+    )
+    execution = result.outcome.execution
+    counts = execution.counts
+    assert execution.workers_mode == "fork_pool"
+    exits = pipeline_exits(execution)
+    assert exits["evaluation_failed:KeyError"] == 1
+    assert "unexpected:KeyError" in counts.failure_reasons
+    assert counts.evaluations_completed >= 1  # the batch-mates still delivered
+    assert counts.evaluations_attempted == counts.evaluations_completed + counts.evaluations_failed
+    assert sum(1 for candidate in execution.candidates if candidate.evaluation is not None) >= 1
+
+
+def test_the_panel_cache_is_byte_identical_cold_and_warm(tmp_path: Path) -> None:
+    """[G p.32]: a cache hit is byte-identical to a cold build — and a tampered entry rebuilds.
+
+    Three runs of the same fixture-scale campaign against one cache directory: cold (a miss that
+    builds and stores the world's decision panel), warm (a hit), and after tampering with the
+    stored bytes (a mismatch is a MISS with its reason recorded, never a stale hit). The record's
+    every field except the declared cache provenance, the registry's rows, the counts and the
+    return arrays are identical across all three.
+    """
+    from p2_support import short_span_spec, synthetic_site
+
+    spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
+    settings = _settings(spec_path, spec)
+    site, panel, _fixture, _root = synthetic_site(tmp_path, spec=spec, spec_path=spec_path)
+    limits = ProposalLimits.from_spec(spec)
+    summary = discovery_summary(
+        spec=spec, accounting=panel.accounting, world_id=site.world_id, limits=limits
+    )
+    cache_dir = tmp_path / "panel-cache"
+    runs: list[tuple[str, str | None, dict[str, Any], dict[str, Any]]] = []
+    for label in ("cold", "warm", "tampered"):
+        if label == "tampered":
+            stored = sorted(cache_dir.glob("*.panel.json"))
+            assert stored, "the warm run stored nothing"
+            document = json.loads(stored[0].read_text(encoding="ascii"))
+            document["payload"]["decisions"][0] = "1999-01-01"
+            stored[0].write_text(json.dumps(document, sort_keys=True), encoding="ascii")
+        registry = Registry(tmp_path / f"cache-{label}.sqlite")
+        try:
+            register_campaign(registry, campaign_id="P2-TEST-CACHE", code_commit=CODE_COMMIT)
+            result = run_p2_campaign(
+                settings=settings,
+                site=site,
+                config=P2CampaignConfig(
+                    campaign_id="P2-TEST-CACHE",
+                    seed=SEED,
+                    expected_block="phase1",
+                    calendar_version="fixture-scale",
+                ),
+                provider=FakeProvider(),
+                summary=summary,
+                registry=registry,
+                arrays_root=tmp_path / f"arrays-{label}",
+                cache_dir=cache_dir,
+            )
+            record = dict(result.outcome.record)
+            cache_block = record.pop("cache")
+            runs.append((label, result.record_sha256, cache_block, record))
+            rows = _registry_rows(registry, "P2-TEST-CACHE")
+            assert rows["counts"] == registry_counts(registry, "P2-TEST-CACHE").published_separately
+            assert rows["attempts"], "the campaign recorded no attempt"
+        finally:
+            registry.close()
+    cold, warm, tampered = runs
+    # the provenance says what happened, and is the ONLY thing that differs
+    assert cold[2]["misses"] == 1
+    assert cold[2]["hits"] == 0
+    assert warm[2]["hits"] == 1
+    assert warm[2]["misses"] == 0
+    assert warm[2]["world_digest"] == cold[2]["world_digest"] == tampered[2]["world_digest"]
+    assert warm[2]["version"] == "p2panel:v1"
+    assert tampered[2]["misses"] == 1
+    assert tampered[2]["reasons"] == ["panel_cache_payload_digest_mismatch"]
+    assert canonical_json(cold[3]) == canonical_json(warm[3]) == canonical_json(tampered[3])
+    # the cache left the artifact's own identity to its declared block, exactly like the workers
+    assert warm[1] != cold[1]  # the block moved
+    # the arrays are the same bytes in all three runs
+    digests = []
+    for label in ("cold", "warm", "tampered"):
+        from hashlib import sha256
+
+        digests.append(
+            sorted(
+                (path.name, sha256(path.read_bytes()).hexdigest())
+                for path in (tmp_path / f"arrays-{label}").rglob("*")
+                if path.is_file()
+            )
+        )
+    assert digests[0] == digests[1] == digests[2]
+    assert digests[0], "no return array was written: the campaign evaluated nothing"
+
+
+def test_the_panel_cache_refuses_a_version_or_world_mismatch(tmp_path: Path) -> None:
+    """The key's own rule ([G p.32]): a version or world-digest mismatch is a miss, never a hit.
+
+    The unit shape of the same honesty rule the campaign test exercises end to end, on a real
+    world: a stored entry under another version, or another world's digest, is not this world's
+    panel. Both rebuild, and both record why.
+    """
+    from p2_support import short_span_spec, synthetic_site
+
+    from aiquant.search.eval.panelcache import PANEL_CACHE_VERSION, PanelCache, panel_key
+
+    spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
+    site, _panel, _fixture, root = synthetic_site(tmp_path, spec=spec, spec_path=spec_path)
+    world = site.world()
+    cache = PanelCache(cache_dir=tmp_path / "unit-cache")
+    first = cache.load_or_build(world)
+    assert cache.misses == 1
+    assert cache.hits == 0
+    second = cache.load_or_build(world)
+    assert cache.hits == 1  # the in-process layer serves it
+    assert second.panel.decisions == first.panel.decisions
+    assert second.panel.assets == first.panel.assets
+    stored = sorted((tmp_path / "unit-cache").glob("*.panel.json"))
+    assert len(stored) == 1
+    assert stored[0].name == f"{panel_key(world)}.panel.json"
+    # a different version is not this panel
+    document = json.loads(stored[0].read_text(encoding="ascii"))
+    document["version"] = "p2panel:v0"
+    stored[0].write_text(json.dumps(document, sort_keys=True), encoding="ascii")
+    fresh = PanelCache(cache_dir=tmp_path / "unit-cache")
+    rebuilt = fresh.load_or_build(world)
+    assert fresh.misses == 1
+    assert fresh.hits == 0
+    assert fresh.reasons == ["panel_cache_version_mismatch"]
+    assert rebuilt.panel.decisions == first.panel.decisions  # rebuilt identically
+    # ... and the world digest is the other half of the key
+    document = json.loads(stored[0].read_text(encoding="ascii"))
+    document["version"] = PANEL_CACHE_VERSION
+    document["world_digest"] = "sha256:not-this-world"
+    stored[0].write_text(json.dumps(document, sort_keys=True), encoding="ascii")
+    other = PanelCache(cache_dir=tmp_path / "unit-cache")
+    other.load_or_build(world)
+    assert other.reasons == ["panel_cache_world_digest_mismatch"]
+    assert root is not None
+
+
 def test_the_registry_records_the_neighborhoods_own_evaluations(tmp_path: Path) -> None:
     """PD52's variants are specifications the campaign **ran**: the registry counts them, and their
     return arrays are stored.

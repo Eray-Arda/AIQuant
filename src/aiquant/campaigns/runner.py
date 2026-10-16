@@ -473,6 +473,8 @@ def run_campaign(
     critic_version: str | None = None,
     critic: Critic | None = None,
     critic_evidence: CriticEvidence | None = None,
+    workers: int = 1,
+    panel: object | None = None,
 ) -> CampaignOutcome:
     """Run one campaign end to end and return its record.
 
@@ -590,6 +592,8 @@ def run_campaign(
             shortlist_cap=settings.shortlist_cap,
             baseline_note=baseline_note,
             cache=cache,
+            workers=workers,
+            panel=panel,
         ),
         budget=budget,
     )

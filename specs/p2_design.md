@@ -418,6 +418,10 @@ dropped ledger rows by primary reason, and the settlement holes (the class-13 de
 | an order with no fill bar is unfilled (`no_trade`), never a refusal (§13.13) | `test_p2_real_data_edges.py::test_an_order_without_a_fill_bar_is_unfilled_and_the_record_says_so`, `::test_an_unfillable_entry_never_invents_a_position` |
 | a held position marks on an incomplete day, a row-less covered day and never across a hole (§13.13) | `test_p2_real_data_edges.py::test_a_held_position_on_an_incomplete_day_marks_at_that_days_own_close`, `::test_a_row_less_day_inside_a_covered_month_is_a_venue_no_trade_day`, `tests/unit/search/test_c3_eval_units.py::test_the_held_mark_reads_the_books_own_three_cases` |
 | a terminal closes at the tape's last real observation, class 8 included (§13.14) | `test_p2_real_data_edges.py::test_a_terminal_whose_tape_ends_on_an_incomplete_day_closes_at_that_close`, `::test_a_terminal_whose_last_row_has_no_traded_close_refuses`, `tests/unit/search/test_c3_eval_units.py::test_the_terminal_read_takes_the_tape_s_last_real_observation` |
+| the evaluation pool is byte-identical to serial, deterministic and crash-isolated (§13.15) | `test_p2_campaign.py::test_the_evaluation_pool_is_byte_identical_to_serial`, `::test_the_evaluation_pool_is_deterministic_at_four_workers`, `::test_a_worker_crash_is_that_candidates_recorded_failure` |
+| the run publishes the workers it actually used (§13.15) | `test_p2_campaign.py::test_the_evaluation_pool_is_byte_identical_to_serial` (the declared block), `test_c6_runner.py::test_a_phase_with_a_registry_reports_the_serial_mode_it_actually_used` (the phase reason, unchanged) |
+| a huge fraction is counted and digested, never rendered (§13.17) | `tests/unit/search/test_c3_eval_units.py::test_a_huge_fraction_is_counted_and_digested_never_rendered` |
+| the panel cache is byte-identical cold and warm, and never serves a stale hit (§13.16) | `test_p2_campaign.py::test_the_panel_cache_is_byte_identical_cold_and_warm`, `::test_the_panel_cache_refuses_a_version_or_world_mismatch` |
 | the exit evidence names the missing instrument and day (§13.13) | `test_p2_real_data_edges.py::test_a_failed_evaluation_publishes_the_missing_instrument_and_day` |
 | the D148 block is printed before any data read | `test_p2_cli.py::test_the_plan_prints_the_d148_benchmark_block` |
 | the [G p.26] attempt mapping is the registry's own (`attempts`, `unique_evaluated_specifications`, the arrays) | `test_p2_campaign.py::test_the_registry_counts_equal_the_runner_counts` |
@@ -964,3 +968,167 @@ while `data/raw/binance/` carries a complete `2022-04` (721 rows, the whole mont
 2022-07-12T06:00) under snapshot ids the manifest never names. So the panel's tape ends three
 months early, on an incomplete day. The code now handles that shape by the declared rule; the
 months themselves are the data channel's (the D135 class-13 refresh).
+
+### 13.15 The evaluation pool: the walks go wide, the ledger stays ordered (E-P2-8)
+
+**The serial-forcing condition, found and quoted.** The C6 build's phase driver parallelizes whole
+campaigns through a fork pool, and it forces the serial path whenever a registry is open
+(`src/aiquant/campaigns/phases.py:445-455`):
+
+```python
+    if registry is None and cap > 1 and len(tasks) > 1:
+        return (tuple(map_declared(_worker, tuple(tasks), workers=workers).results), cap, None)
+    reason = (
+        "registry_open_no_worker_touches_the_registry"
+        if registry is not None
+        else ("worker_cap_is_one" if cap <= 1 else "a_single_task_has_no_pool")
+    )
+```
+
+with `parallel.py`'s rule 1 behind it: *"A worker never writes to the registry: registry writes stay
+in the parent, in deterministic order."* That reason is **fundamental at the campaign
+granularity** — a whole `run_campaign` in a worker would authorize, record and write arrays from a
+forked child — and it stays exactly where it is (`test_c6_runner.py:604` still pins it). It is
+**not** fundamental at the *evaluation* granularity, and that is where the P2 wall lives: a real
+campaign is a handful of ~25-minute pure walks (the 1,370-day exact-Fraction account walk) and one
+process runs them one after another.
+
+**The design: authorize in the parent, fork the walk, record in the parent.** `execute_campaign`
+now runs each stage as *prepare → batch → consume*:
+
+* the **preparation** walks the proposals (or slots) in declared order and does every ledger-side
+  decision there — compile, the digest dedup, the C6-R10 field check, then `_authorize` — so the
+  budget's authorizations and the attempt ledger's order are exactly the serial ones;
+* the **batch** (`_evaluate_batch`) hands the prepared `(program, multiplier)` items to
+  `parallel.map_declared`, whose fork pool inherits the loaded world **once per campaign**
+  (copy-on-write: the world is never pickled per item and never reloaded per candidate) and returns
+  the results in declared order. The worker function (`_evaluation_worker`) is module-level, pure,
+  and touches no ledger, budget, registry or file; a raised evaluation travels back as data
+  (`_FailedEvaluation`, carrying the class's name, its message and whether it is a typed
+  `EvaluationError`), so one bad walk never loses its batch and §13.12's recorded-exit semantics
+  survive verbatim — typed refusals keep their own code, unexpected crashes keep
+  `unexpected:<Name>`, the cost stage treats both as unexpected, and the counters keep
+  `attempted − failed == completed`;
+* the **consume** pass applies the screens, the counters and the outcome construction in declared
+  order, with the candidate list addressed by the proposal's own index, so the candidates, the exit
+  map, the pass rates and the registry rows keep the declared order even when a later round
+  evaluates a repeat of a failed specification.
+
+The same shape covers the PD42 2x/3x scenarios (one batch over the feasibility-passing candidates)
+and PD52's variant slots (one batch per survivor, deduped by canonical hash). A campaign that
+carries a `FeatureCache` stays serial (`a_feature_cache_is_parent_state`): a forked child would
+copy the cache, not share it, so its hits would stop being hits. The run reports the parallelism it
+**actually used** — `CampaignExecution.workers/workers_reason` (+ the derived `workers_mode`, one
+shape with the C6 phases) — and the record publishes it (`record["workers"]`: workers, mode, reason
+and the `MAX_WORKERS` cap), so a run never claims workers it did not use. The CLI carries
+`--workers` for both campaign modes with the declared default **4** (`DEFAULT_WORKERS`, E-P2-8:
+four walks in flight inside the host-local cap of 8).
+
+**The proof.** `test_p2_campaign.py::test_the_evaluation_pool_is_byte_identical_to_serial` runs the
+same fixture-scale campaign (the panel-backed site, where candidates really evaluate and form
+neighborhoods) at `workers=1` and `workers=4` with a registry and array roots and asserts: the
+record is identical in every field **except** its declared `workers` block (which must differ — a
+record claiming workers it did not use would be worse); the registry's rows are identical (attempt
+rows, their lifecycle events **in the order the parent wrote them**, the specification rows, the
+result-array pointers and the counts); the counts and the budget authorizations are identical; and
+every return array is the same bytes under the same attempt/trial identity.
+`::test_the_evaluation_pool_is_deterministic_at_four_workers` runs the same width twice and gets
+one record digest; `::test_a_worker_crash_is_that_candidates_recorded_failure` pins the isolation
+through the pool (the failing specification is pinned by the digest a serial baseline discovers, so
+the crash is one candidate's, not every worker's).
+
+**The measurement.** **Measured on the campaign's own panel** (read-only, /tmp harness; the machine also ran P1-REAL-0005 and a parallel profile, so these are conservative): the four walks of a 90-day slice took **181.4 s serially and 48.1 s on four workers — a 3.77× speedup** — with identical results; the per-walk rate is 45.3 s at 90 days, i.e. **~690 s for a full 1,370-day walk**. A real campaign is 6-8 such walks; serial that is ~70-90 min of walks **per campaign**, on top of the shared setup below, and the pool takes it to ~1/4 of that (the tail is one walk: 9 walks / 4 workers = 3 rounds ≈ 35 min).
+
+### 13.17 The packet's exact-text rule counts the length, never rendering it first
+
+Profiling one real-panel evaluation (§13.16) surfaced a **hard failure**, not a slow path:
+`evaluate_trial` on a completed 1,370-day walk raised
+
+```
+ValueError: Exceeds the limit (4300 digits) for integer string conversion
+  src/aiquant/runs/numbers.py:82 in fraction_text -> f"{value.numerator}/{value.denominator}"
+  src/aiquant/search/eval/packet.py:191 in _fraction_fields -> text = fraction_text(value)
+```
+
+The packet's >200-character rule (D136/D137's rule: exact text while it fits, a digest form above)
+was implemented as *render the whole text, then measure it* — and the render is exactly what cannot
+happen once a value's numerator or denominator passes CPython's int-to-str guard. A real campaign's
+completed walk produces such values (compounded exact-Fraction equity), so every candidate that
+would have finished died in the packet step; the pipeline's §13.12 catch records it as
+`unexpected:ValueError` rather than crashing the campaign, which is how it would have appeared in
+P1-REAL-0005.
+
+The fix uses the project's own declared technique (`runs/numbers.py`, the D137 threshold's rule:
+*"tested by bit-length bounds, never by text conversion"*): `_fraction_fields` now counts the length
+with `exact_fraction_chars` (bit-length bounds, exact when they straddle the limit) and digests the
+value with `fraction_sha256` — the **text digest** while the text is producible (byte-identical to
+every value this function ever wrote, and to every certified fixture value) and the **documented
+byte digest** (`fraction_bytes_sha256`) when it is not. No arithmetic changes and no certified byte
+moves: the certified C3/C5 suites and the oracles pass unchanged, and the revert probe reproduces
+the exact `ValueError` above. **The sweep** (the directive's step 2) found four sibling sites, all on the same evaluation →
+array → registry-write path, all now routed through the class-7 conventions (`runs/numbers.py`,
+reused, never re-implemented): the packet's ``_fraction_fields`` (the first failure), the
+``TrialResult.content_mapping`` renderings (both the scalar `str(value)` calls and the five
+per-series list comprehensions — `exact_text(..., max_fraction_chars=MAX_FRACTION_CHARS)`, the
+class-7 threshold declared beside them), the packet's `day_record_text` (the day-by-day digest
+text), and `WorldTables.injected_closes`'s `price_variant` label (`_factor_label`: the exact factor
+while its text fits, the declared digest when it does not — a cache-key component must be
+producible). The array columns (`stored_decimals`) were already safe: they render 15-significant
+digit decimals.
+
+**Tests with teeth.** `tests/unit/search/test_c3_eval_units.py::
+test_a_huge_fraction_is_counted_and_digested_never_rendered` (the renderer: counted, digested,
+never rendered; the revert probe reproduces the exact `ValueError`) and
+`tests/unit/phase1/test_p2_real_data_edges.py::
+test_an_evaluation_whose_equity_exceeds_the_int_str_guard_completes` — the **full path** on the
+committed C3 fixture world with one day's closes injected by `10**5000` (the declared injection
+machinery), where the equity reaches 5,023 characters: the evaluation completes, the huge fields
+carry `{"fraction_sha256": …}` (re-derived by the test from the value's own documented byte
+encoding), and the small fields keep the plain exact text (`starting_equity == "100000"`). Below
+the threshold nothing moved: the certified C3/C5 suites, the registry suite and `make oracles` are
+green, and the cold/warm cache and serial==parallel proofs of §13.15/§13.16 hold with the new
+encoding.
+
+### 13.16 The versioned panel cache: one world's panel, built once (E-P2-8)
+
+The directive's binding order was *profile first*: the profile below is what decided what to cache,
+and what **not** to claim. cProfile over a 300-day slice of the real panel (the campaign's own tables, a trend candidate of the run's shape) attributed **73% of the wall to `world.newest_bar_before`** (2,452.7 s of 3,369.7 s, 305,349 calls, each re-parsing bar timestamps through `parse_instant_text` — 252 million calls) — i.e. to the **decision panel's** per-(decision, asset) availability scan, not to the account walk; the walk's own functions (`run_account`/`_walk`, the DSL library) sat below it. That single measurement decided this section: the panel is the candidate-independent hot spot, and it is what is cached. (The same profile also caught the class-7 `ValueError` of §13.17 on the way out.)
+
+What is cacheable is exactly the **candidate-independent** primitive: the decision panel
+(`PanelBuild`) is a pure function of the loaded world — its rows, its day grid and its membership
+link — and of the builder's conventions. Every candidate of a campaign, and every later campaign
+**on the same world** (`world_hash=8071f31b…` across P1-REAL-0002/0003/0004), may reuse one build.
+The walk itself is each candidate's own book and is not cacheable; nothing here claims otherwise.
+
+`search/eval/panelcache.py` (new) implements the two layers under one versioned key:
+
+* the **in-process** layer is a dictionary keyed by the key, so the parent builds the panel once per
+  campaign and the fork pool inherits it copy-on-write — the same reason the workers inherit the
+  world (§13.15);
+* the **on-disk** layer is one JSON document per key under a declared cache directory
+  (`--cache-dir`, default `<out-dir>/cache`), so a later campaign on the same world starts warm.
+
+The key is [G p.32]'s: the cache **version** (`PANEL_CACHE_VERSION = "p2panel:v1"`, bumped whenever
+the builder's conventions change) plus the **world's own digest**
+(`WorldTables.cache_data_version()` = the release tables' R18 digest, with the explicit price
+variant when the world is an injection), and the stored document carries its payload's SHA-256 over
+the exact bytes. The values are written as **exact text** (`Fraction` strings, `bool`s, `Missing`
+reason codes), never floats, so the class-7 exact-encoding discipline carries through.
+
+The honesty rules are what the tests pin
+(`test_p2_campaign.py::test_the_panel_cache_is_byte_identical_cold_and_warm`,
+`::test_the_panel_cache_refuses_a_version_or_world_mismatch`):
+
+* **a hit is byte-identical to a cold build** — three runs of the same fixture-scale campaign
+  against one cache directory (cold, warm, and after tampering with the stored payload) produce
+  records whose every field except the declared cache block is identical, identical registry rows,
+  identical counts and identical return arrays;
+* **a mismatch is a MISS that rebuilds**, with its reason recorded — a version, world-digest or
+  payload-digest mismatch is never served stale (the tampered run records
+  `panel_cache_payload_digest_mismatch` and rebuilds the same panel the cold run built);
+* **the run publishes the provenance**: `record["cache"]` (version, world digest, keys, hits,
+  misses, reasons, the directory, and the rule) and the CLI prints it, so a reader sees exactly
+  what was reused — and the undeclared alternative (a silent reuse) does not exist.
+
+**Measured cold vs warm** (same harness, the production `PanelCache`): the cold build of the world's panel took **1,438.0 s** and wrote one document; the warm read took **1.5 s** (a ~950× saving on the primitive) with identical frames; the on-disk document is `<key>.panel.json` under the cache directory. Projected onto a real campaign (3 evaluations observed at ~2 h in P1-REAL-0005): the panel was rebuilt inside **every** evaluation — ~24 min each — and is now built once per campaign and read by every later campaign on the same world; with the pool the walks ride on top at ~690 s each ÷ 4. The projected wall for a 2-candidate campaign (8 walk-units) is ~45-50 min cold and ~25 min warm, against ~4.7 h rebuilt-per-evaluation today.
+
