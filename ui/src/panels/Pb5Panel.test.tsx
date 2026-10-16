@@ -8,6 +8,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import { artifactIndex } from "../artifacts/index";
 import { PATHS, pb5Baselines, pb5BaselinesWithFundingHoles, pb5Freeze } from "../test/fixtures";
 import { registry, serve } from "../test/registry";
 import { Pb5Panel } from "./Pb5Panel";
@@ -99,13 +100,26 @@ describe("Pb5Panel", () => {
   });
 
   it("never presents an unindexed artifact as verified", async () => {
-    // The PB5 report is not in the index yet (the pair is still running), so bytes arriving
-    // for it cannot be checked. The panel must say so rather than showing "digest verified".
-    registry[PATHS.pb5Baselines] = { body: pb5Baselines, forceDigest: "d".repeat(64) };
-    render(<Pb5Panel />);
-    expect((await screen.findAllByText("not indexed")).length).toBeGreaterThan(0);
-    expect(screen.queryByText("digest verified")).toBeNull();
-    // And it still renders what arrived, so the viewer can see it.
-    expect(screen.getAllByText("pb5_crypto_baselines").length).toBeGreaterThan(0);
+    // The state under test is "bytes arrived for an artifact the index holds no digest for", for
+    // BOTH artifacts this panel renders — one "digest verified" badge would be enough to fail the
+    // claim. It is CONSTRUCTED here (those two digests withheld for the duration) rather than
+    // borrowed from the committed index, which now records a digest for both, so the premise cannot
+    // go stale on the next `npm run index`. Both entries are restored below.
+    const baselines = artifactIndex.artifacts.pb5_baselines;
+    const freeze = artifactIndex.artifacts.pb5_baseline_freeze;
+    if (baselines === undefined || freeze === undefined) throw new Error("both PB5 entries must be in the index");
+    artifactIndex.artifacts.pb5_baselines = { ...baselines, sha256: null };
+    artifactIndex.artifacts.pb5_baseline_freeze = { ...freeze, sha256: null };
+    try {
+      registry[PATHS.pb5Baselines] = { body: pb5Baselines, forceDigest: "d".repeat(64) };
+      render(<Pb5Panel />);
+      expect((await screen.findAllByText("not indexed")).length).toBeGreaterThan(0);
+      expect(screen.queryByText("digest verified")).toBeNull();
+      // And it still renders what arrived, so the viewer can see it.
+      expect(screen.getAllByText("pb5_crypto_baselines").length).toBeGreaterThan(0);
+    } finally {
+      artifactIndex.artifacts.pb5_baselines = baselines;
+      artifactIndex.artifacts.pb5_baseline_freeze = freeze;
+    }
   });
 });
