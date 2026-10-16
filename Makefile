@@ -365,16 +365,22 @@ phase1-dry-run:
 # builds a SYNTHETIC real-shaped panel under a temporary directory and runs one fixture-scale
 # campaign with the in-process fake provider: no data/ read, no registry write, no live call.
 # `--mode campaign` is the ONE real campaign: it needs its declarations (--seed, --expected-block,
-# --world-id, --design) and refuses today at two named boundaries recorded in the design doc's
-# escalations - E-P2-1 (no declared real-world index row exists, so the frozen runner has no legal
-# design/manifest pair) and E-P2-3 (the frozen runner has no declared-baseline parameter, and
-# D148 binds Phase 1 to the frozen PB5 benchmark artefact). A live provider is opt-in and manual:
-#   uv run python -m aiquant.phase1.cli --mode campaign --provider deepseek --allow-live-call \
-#     --seed <int> --expected-block <block> --world-id <id> --design <name> --rounds <n>
+# --world-id, --design). The two boundaries this comment used to name are CLOSED: E-P2-1 (the real
+# world row W-RD / design real_panel now exists in nulls/manifest.py, runnable and never pooled)
+# and E-P2-3 (the frozen runner takes the declared-baseline parameter; D148/C6-R8 binds Phase 1 to
+# the frozen PB5 benchmark artefact). A live provider is opt-in and manual:
+#   uv run python -m aiquant.phase1.cli --mode campaign --provider openai --allow-live-call \
+#     --campaign-id P1-REAL-<n> --seed 20261016 --expected-block phase1 --world-id W-RD \
+#     --design real_panel --rounds 6 --reuse-prior-evaluations
+# `--reuse-prior-evaluations` (default off) declares the registry's prior evaluations as this
+# campaign's memory: a compiled specification a prior campaign evaluated at identical inputs is
+# recorded as a duplicate reusing that trial, never re-walked (specs/p2_design.md section 15).
 # `--rounds` (default 1) is how many proposal rounds the campaign may run (E-P2-9, specs/p2_design.md
 # section 14): the campaign's shape is a declaration like --seed, the loop stops on its own rules
 # (the fixed budget, a family whose variants all failed the screens, two consecutive empty rounds),
 # and the record's `rounds` block names the rounds that ran and the rule that stopped the campaign.
+# The hypothesis ceiling is hard (section 16.1): a round admits at most the remaining
+# `search.hypotheses_max` proposals and the refused tail is recorded.
 p2:
 	uv run python -m aiquant.phase1.cli $(P2_ARGS)
 # WP12 (Gate A3): the equity reconciliation packet. Reads the COMMITTED runner reports
