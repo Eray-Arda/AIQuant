@@ -94,26 +94,24 @@ def _proposals(site: object, spec: SearchSpec) -> tuple[Proposal, ...]:
     return ScriptedProposer().propose(request)
 
 
-def test_the_pipeline_runs_on_the_synthetic_real_shaped_panel(
-    synthetic: tuple[PanelTables, object, Path],
-    frozen_short_span: FrozenSpec,
-) -> None:
-    """The site's own tables feed the frozen pipeline: propose → evaluate → screen, in-process."""
-    _panel, _fixture, root = synthetic
-    spec, spec_path = frozen_short_span
+def _panel_execution(spec: SearchSpec, spec_path: Path, root: Path, *, campaign_id: str) -> Any:
+    """Run the frozen pipeline over the synthetic real-shaped panel (the pipeline's own request).
+
+    The panel's tables are loaded through the evaluator's own loader and its decisions drive the
+    campaign, so the proposals really reach the screens (unlike the fixture-scale site, whose
+    scripted legs are unavailable and stop at feasibility).
+    """
     from aiquant.phase1.site import discovery_context, region_calendar
     from aiquant.search.eval.world import load_world_tables
 
     world = load_world_tables(root, context=discovery_context(region_calendar(spec)))
     decisions = tuple(sorted({row.decision_time_iso[:10] for row in world.membership}))
-    baseline, _note = venue_series(world, decisions=decisions, return_days=decisions)
+    baseline, note = venue_series(world, decisions=decisions, return_days=decisions)
     limits = load_limits(spec_path)
-    proposals = _proposals(
-        _StubSite(world.world_id if hasattr(world, "world_id") else "", spec), spec
-    )
-    execution = execute_campaign(
+    proposals = _proposals(_StubSite(getattr(world, "world_id", ""), spec), spec)
+    return execute_campaign(
         CampaignRequest(
-            campaign_id="P2-TEST-PIPELINE",
+            campaign_id=campaign_id,
             code_commit=CODE_COMMIT,
             seed=SEED,
             proposals=proposals,
@@ -134,18 +132,83 @@ def test_the_pipeline_runs_on_the_synthetic_real_shaped_panel(
                 spec.value("neighborhood.evaluations_per_campaign_max")
             ),
             shortlist_cap=int(spec.value("promotion.shortlist_cap_families")),
-            baseline_note=_note,
+            baseline_note=note,
         ),
         budget=InMemoryBudget(ceiling=int(spec.value("search.unique_evaluations_max"))),
     )
+
+
+def test_the_pipeline_runs_on_the_synthetic_real_shaped_panel(
+    synthetic: tuple[PanelTables, object, Path],
+    frozen_short_span: FrozenSpec,
+) -> None:
+    """The site's own tables feed the frozen pipeline: propose → evaluate → screen, in-process."""
+    _panel, _fixture, root = synthetic
+    spec, spec_path = frozen_short_span
+    execution = _panel_execution(spec, spec_path, root, campaign_id="P2-TEST-PIPELINE")
     counts = execution.counts
-    assert counts.proposals == len(proposals) == 12
+    assert counts.proposals == 12
     assert counts.evaluations_attempted == counts.evaluations_completed + counts.evaluations_failed
-    assert counts.attempts_logged == len(proposals)
+    assert counts.attempts_logged == counts.proposals
     assert counts.unique_evaluations_used >= counts.distinct_specifications
     assert counts.unique_evaluations_used <= int(spec.value("search.unique_evaluations_max"))
     assert any(candidate.evaluation is not None for candidate in execution.candidates)
-    assert len(execution.candidates) == len(proposals)
+    assert len(execution.candidates) == counts.proposals
+
+
+def test_a_crash_in_a_cost_scenario_is_a_recorded_refusal(
+    synthetic: tuple[PanelTables, object, Path],
+    frozen_short_span: FrozenSpec,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A PD42 scenario run that raises refuses its candidate, typed, and the campaign carries on.
+
+    PD42 computes 2x and 3x for every candidate that passes feasibility and never switches scenario,
+    so a crash there must not silently drop the scenario (nor kill the run): the candidate is
+    refused by the cost screen with the exception's own name as its code, no mean is invented for
+    the scenarios that did not complete, and the 1x decision stands.
+    """
+    from aiquant.campaigns import pipeline as pipeline_module
+
+    _panel, _fixture, root = synthetic
+    spec, spec_path = frozen_short_span
+    real_evaluate = pipeline_module._evaluate
+    seen: list[int] = []
+
+    def crashing_evaluate(
+        request: object, program: object, *, multiplier: int, cost_model: object
+    ) -> object:
+        seen.append(multiplier)
+        if multiplier == 2:
+            raise KeyError("binance_usdm:DASHUSDT")
+        return real_evaluate(request, program, multiplier=multiplier, cost_model=cost_model)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(pipeline_module, "_evaluate", crashing_evaluate)
+    execution = _panel_execution(spec, spec_path, root, campaign_id="P2-TEST-COST-CRASH")
+    counts = execution.counts
+    assert 2 in seen, "the scenario run was never attempted"
+    # every candidate that reached the cost stage is refused with the crash's own name ...
+    refused = [
+        candidate
+        for candidate in execution.candidates
+        if candidate.cost is not None and candidate.cost.code == "KeyError"
+    ]
+    assert refused, "no candidate reached the cost stage: the crash was never exercised"
+    for candidate in refused:
+        cost = candidate.cost
+        assert cost is not None
+        assert not cost.passed
+        # no mean is invented for a run that did not complete
+        assert cost.net_mean_2x is None
+        assert cost.net_mean_3x is None
+        # the 1x decision stands: it is the candidate's own evaluation
+        assert candidate.evaluation is not None
+        assert cost.net_mean_1x == candidate.evaluation.summary.daily_mean
+    # ... the crash is recorded, and the campaign's own accounting stays consistent
+    assert "unexpected:KeyError" in counts.failure_reasons
+    assert counts.cost_rejected >= len(refused)
+    assert counts.evaluations_completed >= 1  # the other candidates' 1x trials completed
+    assert counts.evaluations_attempted == counts.evaluations_completed + counts.evaluations_failed
 
 
 class _StubSite:

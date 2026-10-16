@@ -453,7 +453,9 @@ def test_a_crash_inside_an_evaluation_is_a_recorded_exit_not_a_death(
     process, so a campaign that had spent money produced no record and no visible reason. [G p.26]:
     a failed contribution is counted to the attempted-search accounting and carries no return
     vector; the candidate is dropped and the campaign carries on — and the record's exit map names
-    the crash, so an operator reading ``pipeline_exits`` sees it without a traceback.
+    the crash, so an operator reading ``pipeline_exits`` sees it without a traceback. (The PD42
+    scenario runs' own catch is pinned where the synthetic panel reaches the cost stage:
+    ``test_p2_campaign.py::test_a_crash_in_a_cost_scenario_is_a_recorded_refusal``.)
     """
     from aiquant.campaigns import pipeline as pipeline_module
 
