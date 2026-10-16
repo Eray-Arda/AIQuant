@@ -531,3 +531,153 @@ Three properties are part of the design, not the prose:
    evidence, that is a record-shape change for the P2 package, not this one.
 9. **No decision-log entry** (`docs/decision_log.md` is outside this package's touch set): the delta
    text in `docs/phase1_llm_proposer.md` §10 is for the controller to record or ratify.
+
+## 10. The scale-aware worked example (prompt policy v5, 2026-10-16)
+
+Status: **design, 2026-10-16** (the third same-day delta of this document: §2-§7 are the re-ask and
+the vocabulary package, §9 the width nudge). Authority: the controller's ruling D155 item (4) - the
+E4 defect, commissioned as "a **policy-v5** prompt package (a scale-plausible declared value + one
+sentence stating `quote_volume` is a per-day USD-notional measure so mask thresholds are chosen on
+that scale; no schema change)" - and the panels measured below. [G] =
+`docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf`. This delta adds **no threshold
+of the protocol's own**: the one number it introduces is the worked example's declared value, an
+illustration at the panel's measured scale, recorded as a package-declared example default (§10.7).
+
+**Scope.** The system prompt's *text* only: `SYSTEM_PROMPT`
+(`src/aiquant/search/proposer/prompt.py`) and the version constant with its reason
+(`LLM_PROPOSER_POLICY_VERSION`, `src/aiquant/search/proposer/llm.py`), plus the tests this delta
+adapts and adds. **The request's wire shape stays schema v2**, the [G p.28] card contract is
+untouched, `parse_response` and its refusals are untouched, the frozen ceilings, the start list, the
+critic checks, the pipeline, the runner, `specs/search_spec.yaml` and every record field are
+untouched, and the deterministic machinery reads no prompt text (the fake provider reads the request
+block only). `src/aiquant/search/dsl/**` and `src/aiquant/search/eval/**` are the binding package's
+(landed; this delta consumes it) and are not touched; `src/aiquant/phase1/**` is another agent's and
+is not touched.
+
+### 10.1 The evidence: the example teaches a cross-section that cannot trade
+
+The v4 example (and its v3/v2 ancestor) is:
+
+```
+mask: eligible AND quote_volume < cap
+"declared_parameters": [["cap", 0.01]]
+```
+
+`quote_volume` is a per-day USD-notional measure - the Binance daily quote volume the C3 panel
+carries (`tests/fixtures/hand/c3/bars_daily.csv`'s column of the same name). Both real-scale panels
+put its values many orders of magnitude above 0.01:
+
+| panel | eligible `quote_volume` (measured 2026-10-16) | `< 0.01` admits | `> 10^6` admits |
+|---|---|---|---|
+| C3 hand fixture (`tests/fixtures/hand/c3`; 5 eligible instruments x 5 decision days) | 12,000,000 (CCC/DDD), 19,200,000 (AAA), 24,000,000 (BBB), 28,800,000 (EEE); the ineligible FFF carries no volume at all | **0 cells on every day** (walk: `per_leg = floor(0/5) = 0`; every rebalance unavailable) | 5 cells on every decision day |
+| the real W-RD discovery panel (`data/reports/phase1/cache/3e4677fc…panel.json`, read-only; 1,461 days x 209 instruments, 60,401 eligible cells) | min 0 (18 cells), p1 1.06e7, median 1.30e8, p90 8.61e8 | **at most 1 cell on any day** (18 zero-volume cells in total: LENDUSDT 2020-10, ICPUSDT 2022-06, COCOSUSDT 2023-05/06); `per_leg = 0` on every one of the 1,461 days | 60,383 cells; at least 5 on every campaign decision day from 2020-04-08 |
+
+The fixture row is measured through the real machinery (`compile_source` + `score_rows` over
+`build_decision_panel`; the C2 compiler and the C3 evaluator); the real-panel row is read from the
+campaign path's panel-cache artefact under `data/reports/phase1/cache/` (read-only; no campaign, no
+evaluation). D155 records the panel's central figure as
+≈4.7e7; the order-of-magnitude **band the prompt states (10^6-10^9) is the measured p1-p90 range**
+of the eligible cells.
+
+**The live copy.** P1-REAL-0007's third attempt declared the example's shape and its symbol failed to
+bind (`evaluation_failed:ValueError: panel cannot provide the parameter 'cap'` - `docs/status.md`
+section 7; the critic board names A0003's variant `trend_shorter_term_cap`, and the journal records
+"the model declared the prompt example's tunable `cap`"). The binding package then fixed the
+*mechanism* (a declared value now binds; `specs/c3_design.md` §16), which is exactly why the
+example's **values** are load-bearing now: a copied example must be executable *and* select a set
+that can trade. With the whole real chain standing at one unique evaluation (§9.1's picture), a
+wasted draw is the expensive kind of defect. *Honest limit of this evidence:* a campaign record does
+not carry proposal sources, so A0003's literal source text is not re-readable from an artifact; the
+journal's refused-value error and the variant's own name are the evidence, and the prompt's example
+is the only `cap`-declaring template the model saw.
+
+### 10.2 The fix
+
+1. **The mask becomes a liquidity floor**: `mask: eligible AND quote_volume > floor` with
+   `"declared_parameters": [["floor", 1000000]]`, and the variant name follows its mask
+   (`trend_cap` -> `trend_floor`). Every other element of the example is byte-for-byte what it was:
+   the seven block keys and their declared values, the strategy name, the score line and its
+   `days=2d` window (a frozen-grid day), `declared_windows_days: [2]`, the JSON shape. This is a
+   value/name/structure fix of the mask, not a rewrite.
+2. **The scale is stated** (one sentence, in the availability paragraph; exact text in doc §11.2):
+
+   > `quote_volume` is a per-day USD-notional measure (order 10^6 to 10^9 on this panel): a mask
+   > threshold over it is chosen on that scale, and a threshold like 0.01 is off-scale - it admits
+   > nothing that trades.
+
+**Why a floor rather than a re-scaled cap.** The instruction was to prefer a floor unless an
+existing test pins the cap by name; checked, and nothing does: the prompt example's symbol is pinned
+only by the tests this delta updates (`test_p1_request_vocabularies.py`, `test_p1_resilience.py`),
+and the `cap`-by-name pins elsewhere (`test_p1_conformance.py`, `test_c3_declared_parameters.py`,
+`tests/unit/campaigns/test_critic.py`) belong to **other fixtures** - the critic-conformance
+proposal `proposer_support.declared_parameter_proposal` and `test_critic.py`'s own `[G p.27]` block,
+both `past_funding_sum(days=7d) < cap` sources - which this delta does not touch. A floor is the direction the panel's data supports: the repo's own
+liquidity screen is a floor (`eligibility.median_daily_quote_volume_min`, PB2; [G p.14]'s "above $10
+million"), a copied floor variant trades, and a re-scaled *cap* would teach the inverse screen
+(exclude the most liquid names) while still inviting an off-scale unit error. The one value the
+floor names is recorded in §10.7.
+
+### 10.3 Versions (the two axes, PD53)
+
+* `LLM_PROPOSER_POLICY_VERSION` **v4 -> `llm-p1-proposer-v5`**: the system prompt *text* changed
+  (PD53: "a prompt change is a new `proposer_policy_version`, never a silent edit"). The reason is
+  recorded in the constant's own comment and in doc §11.
+* `PROMPT_SCHEMA_VERSION` **stays `p1-proposal-request-v2`**: the request block's wire shape did not
+  change (no new field, no renamed key, no re-typed value), so naming a new schema would be its own
+  silent inaccuracy.
+* `LLM_CRITIC_VERSION` **stays `llm-p1-critic-v1`**: no critic text, check or input changed.
+
+### 10.4 Invariants
+
+* **INV-14 the example is executable, bound and non-degenerate**: the worked example, extracted
+  verbatim from `SYSTEM_PROMPT`, passes `variant_from_mapping` -> `compile_source` -> **`evaluate`**
+  with its declared value (the binding package's full path), and on the C3 fixture panel its mask
+  admits a non-empty cross-section on every decision day (measured: the five eligible instruments,
+  every day) with every leg available. The v4 shape (`quote_volume < 1/100`) admits none on the same
+  panel, and both directions are asserted in one place, so a future example edit cannot pass this
+  delta's tests by being degenerate.
+* **INV-15 the scale sentence carries no protocol value**: it states a unit and an order of
+  magnitude about a *readable field*; it names no request-block ceiling, no start-list family and no
+  [G p.28] limit value (INV-12 holds unchanged), and it reports nothing from the validation or
+  holdout regions - the panel it describes is the discovery panel (PD55).
+* **INV-1..INV-13** hold unchanged: determinism, no overwrite, billed-means-recorded, bounded
+  attempts, the published vocabularies, the critic's record discipline, and **the v4 width-nudge
+  paragraph byte-for-byte unchanged**.
+
+### 10.5 Failure modes
+
+| Situation | Record | Outcome |
+|---|---|---|
+| the model copies the example faithfully | the declared `floor` binds (the merged machinery); the mask admits the eligible cross-section | a tradeable candidate enters the pipeline (before: an empty cross-section, every rebalance `leg_rule_yields_zero_names_per_leg`) |
+| the model uses a threshold at 0.01 anyway | the sentence names the mistake; the evaluation path records whatever the screens make of an effectively empty cross-section | unchanged machinery; this sentence is the prompt-side guard |
+| the model uses a small-but-scaled floor (e.g. 1) | the mask degenerates to `eligible` | non-degenerate and tradeable; a proposal, not a defect |
+| the example's declared symbol stops binding (a machinery regression) | the full-path test fails at parse/compile/evaluate | caught offline by this delta's test, never by a live call |
+
+### 10.6 Acceptance-test mapping
+
+| Brief's acceptance test | Test |
+|---|---|
+| the example block, verbatim from the prompt, through parse -> compile -> evaluate with its declared value | `tests/unit/search/test_p1_request_vocabularies.py::test_the_example_passes_the_parser_the_compiler_and_the_evaluation` (extended: the declared `floor = 1e6` binds; the mask is derived cell-by-cell from the panel's own columns; the walk's legs are available and carry names; the undeclared twin still refuses, typed) |
+| the example's threshold is not degenerate at fixture scale | `tests/unit/search/test_p1_request_vocabularies.py::test_the_examples_floor_selects_a_non_empty_cross_section_at_fixture_scale` (non-empty on every fixture decision day; the v4 direction `< 1/100` admits none - both measured from the panel, never from prose) |
+| the scale sentence is stated | `tests/unit/search/test_p1_request_vocabularies.py::test_the_prompt_states_the_measure_and_the_scale_of_quote_volume` (the measure, the 10^6-10^9 band, the "0.01 is off-scale" clause) |
+| the v4 pins move to v5 without weakening | `tests/unit/search/test_p1_proposal_width.py::test_the_policy_version_moved_to_v5_and_the_request_schema_did_not`; `tests/unit/search/test_p1_resilience.py::test_the_recording_names_the_reask_policy_version`, `::test_the_campaign_record_carries_the_bumped_policy_version`, `::test_the_dry_run_session_evidence_names_the_policy_and_the_attempts`; the nudge-text assertions unchanged **and the v4 nudge paragraph now pinned byte-for-byte** (`test_p1_proposal_width.py::test_the_v4_width_nudge_is_carried_byte_for_byte_into_v5`) |
+| the example's own content pins are updated, never dropped | `tests/unit/search/test_p1_resilience.py::test_the_prompt_states_the_declared_parameter_semantics_and_a_well_formed_example` (`(("floor", Fraction(1_000_000)),)`); the availability test's negative control (updated replace string) |
+| the deterministic machinery is untouched | `tests/unit/search/test_p1_dry_run_cli.py`, `test_p1_card_and_recording.py`, `test_p1_prompt_isolation.py`, `tests/unit/phase1/*` - unchanged and green (the fake reads the request block only); the dry run's printed prompt hash moves by design and is reported |
+
+### 10.7 Escalations
+
+10. **The example's declared value (10^6) is a package-declared illustration value.** No [G] page
+    states a mask floor for `quote_volume` ([G p.27]'s own example declares a funding `cap`), so the
+    value cannot be cited to a page. It is chosen as the round power of ten at the bottom of the
+    band the same sentence states, and recorded here for the controller to ratify (the pattern the
+    re-ask cap's declared default used). Its two anchors are measured: it admits the full eligible
+    cross-section at fixture scale and 60,383 of 60,401 eligible real-panel cells. If the controller
+    prefers the PB2 leaf's $10^7 ([G p.14]), it is a one-line change plus its pins.
+11. **A data-channel observation** (not this package's to change): the real panel carries 18
+    eligible cells whose own daily `quote_volume` is exactly 0 (LENDUSDT 2020-10-22..24, ICPUSDT
+    2022-06-12..14, COCOSUSDT 2023-05-27..06-07). They are the eligibility *window's* reading (a
+    trailing median that still passed after the instrument's tape thinned), and the panel records 0,
+    never a missing code. Nothing in this delta depends on them; recorded because the v4 example's
+    mask turned on exactly such cells.
+12. **No decision-log entry** (`docs/decision_log.md` is outside this package's touch set): the
+    delta text in `docs/phase1_llm_proposer.md` §11 is for the controller to record or ratify.
