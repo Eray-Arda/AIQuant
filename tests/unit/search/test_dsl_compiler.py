@@ -4,6 +4,11 @@ The compiled object is what the C3 evaluator accepts ([G p.27] "the evaluator ac
 compiled object and the frozen portfolio specification"): canonical expression and hash, dependency
 graph, typed nodes with units / history windows / availability rules, feature cache keys, maximum
 lookback, parameter count and the validation report.
+
+The last group of tests covers the **operand-position rule of the type walk** (D155): every typed
+operand position of a frozen operator is visited and counted - ``clip``'s two bounds included, which
+the walk used to skip - while the declaration positions (windows, block keys) stay outside it, and
+the canonical bytes never move for it.
 """
 
 from __future__ import annotations
@@ -12,6 +17,7 @@ import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -26,6 +32,7 @@ from aiquant.search.dsl import (
     accept_for_evaluation,
     compile_source,
     load_limits,
+    parameter_symbols,
     parse_expression,
     try_compile_source,
 )
@@ -111,6 +118,183 @@ def test_parameter_boundary(limits: DslLimits) -> None:
         )
     assert caught.value.refusal.code is RefusalCode.TOO_MANY_TUNABLE_PARAMETERS
     assert "entry_threshold" in caught.value.refusal.detail
+
+
+# ------------------------------------------- every operand position of every operator (D155)
+#: The canonical texts and digests of the clip sources below, captured on the pre-fix tree (commit
+#: ``1b1bccf``: the type walk visited ``clip``'s first argument only). CR9 hashes the canonical
+#: *text*, which the parse stage builds, and the type walk adds no byte to it: the fix changed the
+#: parameter table and the bound node's type, never these. The digest is re-derived from the text
+#: in the test (CR9: the SHA-256 of the UTF-8 text), so a moved byte or a moved expectation fails.
+CLIP_CANONICAL_PINS: Final[tuple[tuple[str, str, str], ...]] = (
+    (
+        "score: clip(close, 0, cap)",
+        "score: clip(close, 0, cap)",
+        "sha256:653a08197427460ce5ab43c0476a825486bd7c6308fe71dba52fd3d7f8233e89",
+    ),
+    (
+        "score: clip(ret_1d, low, high)",
+        "score: clip(ret_1d, low, high)",
+        "sha256:109512a1267b569adb1dbef6ca8969cdf22adf1a922edb2b2ecb3feb72dadea7",
+    ),
+    (
+        "score: clip(close, -3, 3)",
+        "score: clip(close, -3, 3)",
+        "sha256:4456b5b3d26735f320a7b43884a2e722ebcd494b1fc6f68c9d10653683ed3feb",
+    ),
+)
+
+#: One accepted unit per frozen operator, with the tunable written in **each** operand position the
+#: operator has. The class-sweep of ``check_node``'s branches: no operand position may be invisible
+#: to the type walk, which is exactly what ``clip``'s two bounds were (a symbol there left the
+#: declared-parameter table while the parse stage still read it).
+OPERAND_POSITION_SOURCES: Final[tuple[str, ...]] = (
+    "score: lag(cap, 2)",  # lag, the series (the shift is a declaration: parse refuses a symbol)
+    "score: delta(cap, days=2)",
+    "score: trailing_mean(cap, days=2)",
+    "score: trailing_sd(cap, days=2)",
+    "score: clip(cap, 0, 1)",  # clip, the clamped series
+    "score: clip(close, cap, 1)",  # clip, the lower bound
+    "score: clip(close, 0, cap)",  # clip, the upper bound
+    "score: sign(cap)",
+    "score: rank(cap, universe=eligible)",
+    "score: zscore(cap, universe=eligible)",
+    "score: cap + ret_1d",
+    "score: ret_1d + cap",
+    "score: cap - ret_1d",
+    "score: ret_1d - cap",
+    "score: cap * 2",
+    "score: 2 * cap",
+    "score: cap / ret_1d",
+    "score: ret_1d / cap",
+    "score: cap < close",
+    "score: close < cap",
+    "score: cap >= close",
+    "mask: AND(cap > 0, eligible)",
+    "mask: AND(eligible, cap > 0)",
+    "mask: OR(eligible, cap > 0)",
+    "mask: NOT(cap > 0)",
+)
+
+#: The budget probe: two top-level tunables (``cap``, ``floor``) and the third written inside
+#: ``clip``'s upper bound. The bound is what varies between the two spellings below, so the pair
+#: isolates it: the symbol spelling must refuse on the budget, the literal spelling must compile.
+BUDGET_BLOCK = (
+    "strategy: clip_bound_budget_v1\n"
+    "score: clip(close, 0, {high}) > floor\n"
+    "mask: eligible AND quote_volume < cap\n"
+    "portfolio: top_bottom_quintile\n"
+    "gross_limit: 0.98\n"
+    "decision: daily_00_UTC\n"
+    "execution: next_hour_with_delay_costs\n"
+)
+
+
+def test_a_symbol_in_a_clips_bounds_is_typed_anchored_and_counted(limits: DslLimits) -> None:
+    """``clip``'s bounds are operands (T6's clamp; fixture 01: the literals adopt the operand type).
+
+    The type walk visits them, so a symbol written in a bound is typed and counted by the same rules
+    as a top-level operand of the same series: it anchors to the clamped series' type (R20, "a
+    symbol keeps the type of its first anchoring use") and appears in the declared table, the
+    [G p.27] parameter-count summary. The pre-fix walk checked ``args[0]`` only and reported
+    ``parameter_count: 0`` for the two sources below while the parse stage read the symbol.
+    """
+    capped = compile_source("score: clip(close, 0, cap)", limits=limits)
+    assert [(name, str(node_type)) for name, node_type in capped.parameters] == [("cap", "price")]
+    assert capped.parameter_count == 1
+    assert capped.validation_report.parameter_count.declared == (("cap", "price"),)
+
+    # exactly as it would be at top level: the same symbol paired with the same series types the
+    # same way (``close < cap`` anchors cap to price; ``ret_1d > low`` to return)
+    top_level = compile_source("score: close < cap", limits=limits)
+    assert dict(top_level.parameters) == dict(capped.parameters)
+
+    two = compile_source("score: clip(ret_1d, low, high)", limits=limits)
+    assert [(name, str(node_type)) for name, node_type in two.parameters] == [
+        ("high", "return"),
+        ("low", "return"),
+    ]
+    assert two.parameter_count == len(two.parameters) == limits.tunable_parameters_max
+    top_two = dict(compile_source("score: ret_1d > low", limits=limits).parameters)
+    assert dict(two.parameters)["low"] is top_two["low"]
+
+    # the bound is a node of the graph like any other operand: it carries its symbol as a parameter
+    # id and the anchored type (a literal bound stays the unit-polymorphic literal of T7, which the
+    # graph reports as a dimensionless score, exactly as before the fix)
+    bound_node = capped.node("cap")
+    assert bound_node is not None
+    assert bound_node.parameter_id == "cap"
+    assert bound_node.field_id is None
+    assert str(bound_node.node_type) == "price"
+
+
+def test_a_clips_bounds_do_not_move_the_canonical_bytes(limits: DslLimits) -> None:
+    """CR9: the digest is over the canonical text, so the bound walk changes no hash (D155).
+
+    ``clip(close, 0, cap)`` compiles to one canonical text and one digest whether the walk counts
+    ``cap`` or not - byte-identity is what the fix had to preserve (it moved the parameter table
+    only). The literal-bound control is the same statement for a program the walk never extended.
+    """
+    for source, text, digest in CLIP_CANONICAL_PINS:
+        program = compile_source(source, limits=limits)
+        assert program.canonical_text == text, source
+        assert program.canonical_hash == digest, source
+        assert digest == "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest(), source
+        assert compile_source(source, limits=limits).canonical_hash == digest, source
+
+    literal = compile_source("score: clip(close, -3, 3)", limits=limits)
+    assert literal.parameter_count == 0
+    assert literal.parameters == ()
+    assert [str(node.node_type) for node in literal.nodes] == [
+        "price",
+        "dimensionless_score",
+        "dimensionless_score",
+        "price",
+    ]
+
+
+def test_two_tunables_plus_one_in_a_clips_bound_refuse_on_the_budget(limits: DslLimits) -> None:
+    """[G p.27, 35]: "at most two tunable economic parameters in the pilot", wherever they are read.
+
+    The limit is enforced from the parse stage's symbol walk (``parameter_symbols``), which reads
+    **every** argument - so a bound of ``clip`` never hid a tunable from the budget, and the fix
+    keeps that: the same probe still refuses, with the bound symbol named. The literal spelling of
+    the identical block compiles with the certified two.
+    """
+    refusal = try_compile_source(BUDGET_BLOCK.format(high="capped_high"), limits=limits)
+    assert isinstance(refusal, Refusal)
+    assert refusal.code is RefusalCode.TOO_MANY_TUNABLE_PARAMETERS
+    assert refusal.refused_at.value == "limit_check"
+    assert "capped_high" in refusal.detail
+    assert "> 2" in refusal.detail
+
+    fixed = compile_source(BUDGET_BLOCK.format(high="3"), limits=limits)
+    assert [(name, str(node_type)) for name, node_type in fixed.parameters] == [
+        ("cap", "volume"),
+        ("floor", "price"),
+    ]
+    assert fixed.parameter_count == len(fixed.parameters) == limits.tunable_parameters_max
+
+
+def test_every_operand_position_of_every_operator_reaches_the_parameter_table(
+    limits: DslLimits,
+) -> None:
+    """The compiler's declared table names exactly what the parse stage reads (R20; D155).
+
+    ``parameter_symbols`` is the parse-stage reading of what a unit references; the declared table
+    is the type walk's. They agree on every accepted unit - the property ``clip``'s bounds broke
+    (the parse stage read a name the walk never visited) - so a future branch that skips an operand
+    position fails here, whatever the operator.
+    """
+    for source in OPERAND_POSITION_SOURCES:
+        program = compile_source(source, limits=limits)
+        from_parse = sorted(
+            {name for _, expr in program.expressions for name in parameter_symbols(expr)}
+        )
+        # non-vacuous: each source carries the tunable in the position under test
+        assert from_parse == ["cap"], source
+        assert [name for name, _ in program.parameters] == from_parse, source
+        assert program.parameter_count == len(from_parse), source
 
 
 def test_the_compiled_object_carries_the_g007_compilation_output(limits: DslLimits) -> None:

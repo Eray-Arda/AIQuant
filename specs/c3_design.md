@@ -481,13 +481,28 @@ searching several caps creates several trials"; [G p.26]: "A parameter change �
   identity should carry the declared values (so that [G p.27]'s "several caps" really are several
   trials) is a C1/C6 identity question with a record-shape consequence — options in the escalation.
 
-**A reported compiler gap (not fixed here).** `clip`'s second and third arguments are not visited by
-the type walk (`types.check_node`'s `clip` branch checks `args[0]` only), so `clip(close, x, 3)`
-compiles with `parameter_count: 0` while `unit_inputs`/`parameter_symbols` see `x`: a tunable
+**A reported compiler gap (reported here; fixed by the C2 bound-walk fix D155 commissioned).**
+`clip`'s second and third arguments are not visited by the type walk (`types.check_node`'s `clip`
+branch checks `args[0]` only), so `clip(close, x, 3)` compiles with `parameter_count: 0` while
+`unit_inputs`/`parameter_symbols` see `x`: a tunable
 written in a bound escapes `tunable_parameters_max` ([G p.35]) and its type inference. The
 evaluation side is fail-closed against it (the symbol must still be declared, and then binds); the
 compiler-side count is a C2 finding for the fixture channel (are clip's bounds literals-only, or
 typed operands?).
+
+*Resolved (the C2 bound-walk fix D155 commissioned; `specs/c2_design.md` §3.2 FR-6).* The fixture channel's
+question is answered **typed operands**: the type walk now visits both bounds and anchors an untyped
+one to the clamped series' type by the same rule (R20), so `clip(close, x, 3)` reports
+`parameter_count: 1` and `x: price`. Two corrections to this paragraph, measured on the pre-fix tree
+(commit `1b1bccf`) and pinned as tests: the count escape was the **parameter table** and the bound
+node's type (the [G p.27] parameter-count summary, the [G p.26] trial identity), **not**
+`tunable_parameters_max` — `compiler._check_parameter_count` reads the parse-stage symbol walk
+`parameter_symbols`, which reads every argument, so a third tunable in a bound always refused
+`TOO_MANY_TUNABLE_PARAMETERS` (pinned in
+`tests/unit/search/test_dsl_compiler.py::test_two_tunables_plus_one_in_a_clips_bound_refuse_on_the_budget`);
+and no canonical byte moves, because CR9 hashes the text the parse stage built
+(`test_a_clips_bounds_do_not_move_the_canonical_bytes`). The fail-closed evaluation reading above is
+unchanged and stays the belt to this fix's braces.
 
 **Tests with teeth.** `tests/unit/search/test_c3_declared_parameters.py` (the declared value is the
 one the mask uses — cells derived from the panel's own `eligible`/`quote_volume`/`close` columns; a

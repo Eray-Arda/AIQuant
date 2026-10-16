@@ -753,6 +753,15 @@ def check_node(expr: Expr, context: TypeContext, state: TypeState) -> TypeCode:
     ``state`` anchors a declared parameter symbol at the first binary operator that pairs it with a
     typed operand; a symbol never paired with a typed operand stays a dimensionless score (T7's
     literal rule by analogy) and is anchored by :func:`declared_parameters` after the walk.
+
+    **Every typed operand position of a frozen operator is visited** - the two operands of the
+    arithmetic/comparison operators, every ``AND``/``OR``/``NOT`` operand, ``sign``/``rank``/
+    ``zscore``'s operand, the series operand of ``lag``/``delta``/``trailing_mean``/``trailing_sd``/
+    ``clip`` **and ``clip``'s two bounds**. The positions that are *not* visited are declarations,
+    never operands: a window argument (``days=``/``n=``, an integer literal the parse stage
+    validates - ``lag``'s positional shift included, which the parse stage refuses unless it is one)
+    and a block key. A name in an unvisited *operand* position would escape both this walk and the
+    declared-parameter table it fills, so no branch may leave one.
     """
     if expr.kind is ExprKind.LITERAL:
         return _LITERAL
@@ -813,7 +822,8 @@ def check_node(expr: Expr, context: TypeContext, state: TypeState) -> TypeCode:
         check_node(expr.args[0], context, state)
         return NodeType.DIMENSIONLESS_SCORE
     if name in ("lag", "delta", "trailing_mean", "trailing_sd", "clip"):
-        operand = check_node(expr.args[0], context, state)
+        operand_expr = expr.args[0]
+        operand = check_node(operand_expr, context, state)
         if operand is NodeType.BOOLEAN_MASK and name in ARITHMETIC_SERIES_OPERATORS:
             raise _refusal_for(
                 RefusalCode.TYPE_INCOMPATIBLE_ADDITIVE,
@@ -821,6 +831,18 @@ def check_node(expr: Expr, context: TypeContext, state: TypeState) -> TypeCode:
                 "mask and clip clamps it, an arithmetic transform has no type in the closed set",
                 expr.text,
             )
+        if name == "clip":
+            # clip's two bounds are typed operands, not declarations: the fixture's own reading of
+            # the clamp (01_reference_library: "the literals adopt the operand type") puts a bound
+            # in the operand's unit, exactly the sibling relation T7 resolves for a binary operator.
+            # The walk therefore visits each bound and anchors it to the operand with the same
+            # helper (R20: a symbol keeps the type of its first anchoring use), so a symbol written
+            # in a bound is typed, counted and anchored - and never silently outside the declared
+            # parameter table (the undercount this branch was reported for). A literal bound stays
+            # the unit-polymorphic literal of T7 and changes nothing.
+            for bound_expr in expr.args[1:]:
+                bound = check_node(bound_expr, context, state)
+                operand, _ = _anchor(operand_expr, operand, bound_expr, bound, state)
         return operand
     raise _refusal_for(
         RefusalCode.UNRESTRICTED_CODE_EXECUTION,
