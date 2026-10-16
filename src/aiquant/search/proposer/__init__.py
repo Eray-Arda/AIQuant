@@ -37,6 +37,7 @@ from __future__ import annotations
 from aiquant.search.proposer.critic import (
     CRITIC_REASK_REFUSALS,
     CRITIC_SYSTEM_PROMPT,
+    CRITIQUE_SCHEMA_VERSION,
     LLM_CRITIC_VERSION,
     MAX_CRITIC_ATTEMPTS,
     CriticLedger,
@@ -91,6 +92,7 @@ __all__ = [
     "CRITIC_CHECKS_DECLARED",
     "CRITIC_REASK_REFUSALS",
     "CRITIC_SYSTEM_PROMPT",
+    "CRITIQUE_SCHEMA_VERSION",
     "DEEPSEEK_ENDPOINT",
     "DEEPSEEK_MODEL_ID",
     "FAKE_MODEL_ID",

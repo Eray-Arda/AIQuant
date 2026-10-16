@@ -121,7 +121,7 @@ def test_the_dry_run_runs_the_synthetic_panel_and_a_campaign(
     assert plan_at < campaign_at
     assert "upper_bound=" in captured
     assert "prompt_hash=" in captured
-    assert "critic_version=llm-p1-critic-v1" in captured
+    assert "critic_version=llm-p1-critic-v2" in captured
     # the dry run is a P2 campaign path: it declares Phase 1's own block (E-P2-2), not a 0C one
     assert '"block": "phase1"' in captured
     assert '"provenance": "declared"' in captured

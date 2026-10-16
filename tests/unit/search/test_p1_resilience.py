@@ -59,6 +59,7 @@ from aiquant.search.proposer import (
     CARD_FIELDS,
     CRITIC_CHECKS_DECLARED,
     CRITIC_REASK_REFUSALS,
+    CRITIC_SYSTEM_PROMPT,
     FAKE_MODEL_ID,
     LLM_CRITIC_VERSION,
     LLM_PROPOSER_POLICY_VERSION,
@@ -562,14 +563,17 @@ def test_an_unknown_requested_check_is_not_reasked_and_records_nothing() -> None
     assert critic.ledger.verdicts == []
 
 
-def test_the_critic_policy_identity_stays_v1_and_the_two_caps_agree() -> None:
-    """PD53's version rule is prompt-driven: the critic's prompt is unchanged, so v1 stands.
+def test_the_critic_policy_identity_moved_to_v2_and_the_two_caps_agree() -> None:
+    """PD53's version rule is prompt-driven: the critic's prompt changed, so v2 stands.
 
-    The re-ask is behavior around an unchanged question; the evidence carries the attempt indices
-    under the same version, and the paired caps are pinned equal so neither role's policy can
-    drift from the other's silently.
+    Section 12's polarity fix changed the reviewer's fixed text and its request block (the four
+    checks are PASS conditions under one `passed` convention; the block publishes the
+    available-input vocabulary), so `LLM_CRITIC_VERSION` moved v1 -> v2 - the same rule that left
+    the version at v1 under the re-ask, which changed no prompt, check or input. The paired caps
+    are pinned equal so neither role's policy can drift from the other's silently, and the re-ask
+    structure rides under v2 exactly as it did under v1.
     """
-    assert LLM_CRITIC_VERSION == "llm-p1-critic-v1"
+    assert LLM_CRITIC_VERSION == "llm-p1-critic-v2"
     assert MAX_CRITIC_ATTEMPTS == MAX_PROPOSER_ATTEMPTS == 3
     assert (
         frozenset({ProposerRefusal.RESPONSE_MALFORMED, ProposerRefusal.CRITIC_CHECK_MISSING})
@@ -581,3 +585,88 @@ def test_the_critic_policy_identity_stays_v1_and_the_two_caps_agree() -> None:
         "the verdict row names the version that produced it"
     )
     assert critic.ledger.calls[0].attempt_index == 1
+
+
+def test_the_critic_text_states_every_check_as_a_pass_condition() -> None:
+    """The section-12 fix, pinned on the fixed text itself: PASS conditions, one convention.
+
+    The live smoke's defect: v1 posed the checks as questions ("is the family already represented
+    in the declared selection history?") while the schema demands `{"passed": bool, ...}`, and a
+    reviewer answering literally recorded the scripted critic's polarity inverted. The fixed text
+    now states one convention and one PASS condition per check, so a literal reader cannot mistake
+    "the family is NOT represented" for a failure of `already_represented`.
+    """
+    assert "`passed` is true exactly when the check's PASS condition holds" in CRITIC_SYSTEM_PROMPT
+    # each of the four frozen checks is declared with its name and its PASS condition, in order
+    check_lines = [line for line in CRITIC_SYSTEM_PROMPT.splitlines() if line.startswith("  ")]
+    assert len(check_lines) == len(CRITIC_CHECKS_DECLARED)
+    for line, name in zip(check_lines, CRITIC_CHECKS_DECLARED, strict=True):
+        assert line.startswith(f"  {name} - PASS when "), line
+    # the polarity that was live-broken: a new family passes the duplication check
+    assert (
+        "already_represented - PASS when the family is NOT already represented in the declared "
+        "selection history (this check exists to stop duplicates; a new family passes)."
+        in CRITIC_SYSTEM_PROMPT
+    )
+    # the closed-set rule for the unavailable-input check, and the never-invent rule
+    assert "a field or operator outside it fails `dependent_on_unavailable_inputs`" in (
+        CRITIC_SYSTEM_PROMPT
+    )
+    assert "never invent one" in CRITIC_SYSTEM_PROMPT
+    # the question forms that produced the inversion are gone, and no check is posed as a question
+    assert "?" not in CRITIC_SYSTEM_PROMPT
+    # the [G p.28] citation and the recorded-evidence sentences are the v1 text's, verbatim
+    assert "([G p.28])" in CRITIC_SYSTEM_PROMPT
+    assert (
+        "Your verdict is RECORDED EVIDENCE: it can neither promote nor demote a candidate. The "
+        "frozen decision function alone promotes." in CRITIC_SYSTEM_PROMPT
+    )
+    # the JSON shape is unchanged
+    assert (
+        '{"checks": {"<check name>": {"passed": bool, "reason": str}, ...}}' in CRITIC_SYSTEM_PROMPT
+    )
+
+
+def test_the_literal_not_represented_answer_is_the_acceptance_it_states() -> None:
+    """The polarity, end to end: what the model writes is what is recorded, both ways.
+
+    A reviewer that answers "the family is not yet represented" with `passed: true` is recorded as
+    an **acceptance** - the scripted critic's own polarity for the same proposal - and the same
+    sentence with `passed: false` is recorded as a rejection. The recording is literal (PD54: a
+    verdict is the reviewer's declared evidence); the fix is that the fixed text no longer invites
+    the second reading of the first answer.
+    """
+    from aiquant.campaigns.critic import ScriptedCritic
+
+    accepted_reason = (
+        "the declared selection history shows no represented families, so the family is not yet "
+        "represented"
+    )
+    rows = {name: {"passed": True, "reason": f"{name} holds"} for name in CRITIC_CHECKS_DECLARED}
+    rows["already_represented"] = {"passed": True, "reason": accepted_reason}
+    accepting = LlmCritic(StubProvider([json.dumps({"checks": rows}, sort_keys=True)]), seed=SEED)
+    outcome = accepting.review(bare_variant_proposal())
+    assert outcome.accepted is True
+    assert outcome.code is None
+    assert dict(outcome.checks)["already_represented"] is True
+    assert accepting.ledger.verdicts[0]["accepted"] is True
+    recorded_checks = accepting.ledger.verdicts[0]["checks"]
+    assert isinstance(recorded_checks, dict)
+    assert recorded_checks["already_represented"] is True
+    assert accepting.evidence[0]["detail"] == "every check passed", (
+        "an accepted review carries the scripted critic's own acceptance sentence"
+    )
+    # the reference semantics agree: the same proposal, same (empty) history
+    assert ScriptedCritic().review(bare_variant_proposal()).accepted is True
+    # the inverted literal answer records a rejection - the recording mirrors it, it does not fix it
+    rows["already_represented"] = {"passed": False, "reason": accepted_reason}
+    inverted = LlmCritic(StubProvider([json.dumps({"checks": rows}, sort_keys=True)]), seed=SEED)
+    refused = inverted.review(bare_variant_proposal())
+    assert refused.accepted is False
+    assert refused.failed_checks == ("already_represented",)
+    assert inverted.evidence[0]["detail"] == accepted_reason, (
+        "a rejected review's recorded detail is the reviewer's own sentence, verbatim"
+    )
+    assert ScriptedCritic().review(bare_variant_proposal()).accepted is not refused.accepted, (
+        "the inverted answer is exactly the smoke's disagreement with the reference critic"
+    )

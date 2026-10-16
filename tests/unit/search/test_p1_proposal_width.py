@@ -16,7 +16,9 @@ What these tests pin:
 * the values and the list reach the model only through the canonical request block, which every
   rendered prompt (and every prompt a provider actually receives) carries;
 * the version axes move independently: the prompt *text* moved to policy v5 while the request
-  block's *wire shape* stayed schema v2 and the critic stayed v1 (PD53).
+  block's *wire shape* stayed schema v2, and the critic's own version follows *its* prompt change
+  (the section-12 polarity fix moved `llm-p1-critic-v1` -> `llm-p1-critic-v2`) - never this file's
+  proposer delta (PD53).
 
 No test here makes a live call, reads ``data/`` or runs a campaign; the fake provider reads the
 request block only, which is why the dry run is unaffected by a prompt-text change.
@@ -186,12 +188,13 @@ def test_the_policy_version_moved_to_v5_and_the_request_schema_did_not() -> None
 
     The same rule the section-9 delta followed in the other direction: there the request block's
     shape changed (schema v1 -> v2) and the text followed in the same change; here only the text
-    changed (twice: v4's nudge, then v5's scale-aware example), so the schema stays v2 and the
-    critic - which was not touched - stays v1.
+    changed (twice: v4's nudge, then v5's scale-aware example), so the schema stays v2. The
+    critic's version is its own axis: section 12's polarity fix changed *the critic's* prompt, so
+    ``LLM_CRITIC_VERSION`` moved to v2 there - not here, and not because of v5.
     """
     assert LLM_PROPOSER_POLICY_VERSION == POLICY_V5
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
-    assert LLM_CRITIC_VERSION == "llm-p1-critic-v1"
+    assert LLM_CRITIC_VERSION == "llm-p1-critic-v2"
 
 
 def test_the_rendered_block_still_declares_schema_v2() -> None:

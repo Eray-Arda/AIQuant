@@ -681,3 +681,202 @@ floor names is recorded in §10.7.
     mask turned on exactly such cells.
 12. **No decision-log entry** (`docs/decision_log.md` is outside this package's touch set): the
     delta text in `docs/phase1_llm_proposer.md` §11 is for the controller to record or ratify.
+
+## 11. The critic's check polarity and declared vocabulary (critic v2, 2026-10-16)
+
+Status: **design, 2026-10-16** (the fourth same-day delta of this document: §2-§7 are the re-ask
+and the vocabulary package, §9 the width nudge, §10 the scale-aware example). Authority: the
+controller's report of the live proposer -> critic smoke of 2026-10-16 (policy v5,
+`gpt-4.1-mini`; 8 proposals across all four families, the live critic rejecting 7 of 8 on
+`already_represented` with reasons saying the family is **not yet represented**, and accepting a
+proposal scoring `past_funding_sum`), [G p.28] ("The critic checks whether the mechanism is
+coherent, already represented or dependent on unavailable information"; a proposal "writes a
+falsifiable hypothesis") and PD53-PD54 of `docs/plan_phase1.md`. [G] =
+`docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf`. This delta adds **no
+threshold of the protocol's own**: it states one boolean convention, states the four [G p.28]
+checks as their pass conditions, and publishes to the reviewer the vocabulary the pipeline already
+reads (§9).
+
+**Scope.** `src/aiquant/search/proposer/critic.py` (the fixed text, the request builder, two
+optional declared-vocabulary fields with their validation, `LLM_CRITIC_VERSION`, the new
+`CRITIQUE_SCHEMA_VERSION`), the package re-export, **two construction sites**
+(`src/aiquant/phase1/campaign.py` - the campaign path, another agent's live file, flagged in
+§11.7 - and `src/aiquant/search/proposer/cli.py` - the dry run / section-5 smoke path), plus the
+tests this delta adapts and adds. **The proposer is untouched** (`SYSTEM_PROMPT`,
+`PROMPT_SCHEMA_VERSION`, `LLM_PROPOSER_POLICY_VERSION`, `parse_response`, the card contract); the
+response schema `{"checks": {"<name>": {"passed": bool, "reason": str}}}` is untouched; `_verdicts`
+and its refusals, the re-ask policy and its caps, the pipeline, the runner, the record and
+`specs/search_spec.yaml` are untouched. `data/**` is not read (no campaign, no live call).
+
+### 11.1 The evidence: the recorded polarity is the scripted critic's inverse
+
+The smoke's shape (the controller's report; the campaign artefacts under `data/reports/phase1/`
+are read-only and not read here):
+
+| what the model wrote | what was recorded |
+|---|---|
+| "The declared selection history shows no accepted variants or represented families, so the 'trend' family is **not yet represented** ..." | `already_represented: {"passed": false}`, the proposal refused (`CRITIC_REJECTED`) |
+| (the one accepted row) a reason reading the family as represented-in-history | `passed: true` |
+
+The fixed text that produced it read:
+
+```
+You review ONE proposal and answer the four frozen checks, in order:
+  mechanism_coherence - is the stated mechanism coherent, and is a prediction stated for a declared family?
+  already_represented - is the family already represented in the declared selection history?
+  dependent_on_unavailable_inputs - does the proposal name any field or operator outside the declared available set?
+  falsifiability - does the card state what would refute the hypothesis?
+```
+
+Every one of those is a **question**, and the response schema never defines the boolean side of a
+yes/no question. The frozen reference does define it: `ScriptedCritic.already_represented` (PD40;
+the certified 0C path's critic, and the runner's default) returns True exactly when the family is
+**absent** from the history. A reviewer answering the question literally therefore records the
+opposite of the reference semantics - a refusal of exactly the families the protocol wants first.
+
+**The mirror-image row.** `dependent_on_unavailable_inputs` passed a proposal scoring
+`past_funding_sum` - a field outside the pipeline's readable vocabulary
+(`campaigns.pipeline.READABLE_FIELDS` = `{close, eligible, quote_volume}`; §9) - because the review
+request published **no vocabulary at all**: the check asked for a judgment against a "declared
+available set" that was never declared to the reviewer. Both halves share one cause: the reviewer's
+inputs asked for judgments the request did not define. (The check itself is right, and it stayed
+right: the v4 ruling that a funding-family draw is refused pre-evaluation by the *pipeline* is
+untouched.)
+
+**Honest limit of the evidence.** A campaign record carries verdicts, not prompts and not the
+reviewer's request; the smoke's raw rows are the controller's report, and this package re-reads no
+artefact. The defect is nonetheless reproducible **offline, from the fixed text alone**: a stub
+provider answering the v1 question literally records `accepted=False` where the scripted critic
+accepts the identical proposal (pinned by test, §11.6), and the v1 request block's missing
+`available_inputs` key is readable from `build_prompt` directly. That offline reproduction is the
+evidence this delta ships; the live confirmation is the controller's re-smoke.
+
+### 11.2 The fix
+
+Three changes, all prompt- or input-side, no machinery:
+
+1. **One convention, four PASS conditions** (exact text: doc §12.2; pinned here §11.6):
+   `passed` is true exactly when the check's PASS condition holds, and
+   * `mechanism_coherence` - PASS when a coherent mechanism is stated and a prediction is given
+     for a declared family;
+   * `already_represented` - PASS when the family is **NOT** already represented in the declared
+     selection history (the check exists to stop duplicates; a new family passes);
+   * `dependent_on_unavailable_inputs` - PASS when the proposal names no field or operator outside
+     the **declared** available set;
+   * `falsifiability` - PASS when the card states what would refute the hypothesis.
+   The [G p.28] citation, the RECORDED EVIDENCE sentences and the JSON shape stay byte-for-byte.
+2. **The declared vocabulary in the request** (critique request schema v2): an `available_inputs`
+   block carrying `limits.readable_fields` and `limits.window_grid_days` - the same values the
+   proposer's request already publishes (§9): on `specs/search_spec.yaml`, `["close", "eligible",
+   "quote_volume"]` and `[1, 2, 3, 5, 7, 10, 14, 21, 30, 60, 90, 180, 365]` - threaded at the two
+   construction sites; the fixed text says the set is closed and that anything outside it fails
+   the check.
+3. **Not declared, never invented**: with no declared vocabulary, both entries render `null` and
+   the user message says so in words; a half-declared request names the missing half. The empty
+   tuple is never rendered as an empty list (which reads as "nothing is available") - the
+   missing-is-never-zero discipline, applied to a vocabulary.
+
+**Why PASS conditions rather than a polarity note.** The scripted critic is the reference and is
+untouched; the response schema cannot change (0C records, the in-process fake and every stored
+verdict row use `{"passed": bool}`); a question has no defined boolean, so the sentence that fixes
+the polarity has to be the check's own statement.
+
+**Why the critique request gets its own schema constant.** Its wire shape changed (a new top-level
+key), which is exactly what a schema version names; `CRITIQUE_SCHEMA_VERSION` is declared beside
+the builder rather than reusing `PROMPT_SCHEMA_VERSION`, whose axis is the proposer's request (and
+which stayed v2 here). The two moved independently, which is the property §9.3/§10.3 keep stating.
+
+**Validation, in the limits' own style.** `LlmCritic.__post_init__` refuses a non-empty
+`readable_fields` that is blank, duplicated, or outside the frozen DSL grammar (`field_spec`), and
+a non-empty `window_grid_days` that is not positive whole day counts, strictly ascending - each
+`SPEC_MISMATCH`, the code `ProposalLimits` uses for the same mistakes. The empty tuple is the one
+legitimate exception: it *is* the "not declared" state.
+
+### 11.3 Versions (the axes, PD53)
+
+* `LLM_CRITIC_VERSION` **v1 -> `llm-p1-critic-v2`**: the reviewer's fixed text *and* request block
+  changed (PD53's prompt-driven rule). The re-ask rode under v1 because it changed no prompt,
+  check or input (§2.5); it rides under v2 unchanged.
+* `CRITIQUE_SCHEMA_VERSION` **new constant**: `p1-critique-request-v1` ->
+  **`p1-critique-request-v2`** (the block gained `available_inputs`).
+* `LLM_PROPOSER_POLICY_VERSION` **stays `llm-p1-proposer-v5`**; `PROMPT_SCHEMA_VERSION` **stays
+  `p1-proposal-request-v2`**: the proposer's text and request shape did not move.
+* Every v1 pin is carried, never weakened: `test_p1_proposal_width.py`,
+  `test_p1_resilience.py`, `test_p1_dry_run_cli.py`, `tests/unit/phase1/test_p2_campaign.py`,
+  `tests/unit/phase1/test_p2_cli.py`; `tests/unit/phase1/test_p2_rounds.py`'s critique-call filter
+  reads `CRITIQUE_SCHEMA_VERSION`; `tests/unit/search/test_p1_critic_nonoverride.py` reads the
+  constant and needed no edit.
+
+### 11.4 Invariants
+
+* **INV-16 the checks are PASS conditions.** The fixed text contains the convention sentence and
+  exactly four check lines, each `"  <name> - PASS when ..."` in the frozen order, with the
+  `already_represented` line stating the NOT direction and the duplication rationale; the text
+  contains no `?`.
+  (`test_p1_resilience.py::test_the_critic_text_states_every_check_as_a_pass_condition`.)
+* **INV-17 the reviewer judges against a declared set, or is told there is none.** A request built
+  with a declared vocabulary carries both lists in `available_inputs`, a sentence saying they are
+  declared, and no value baked into the fixed text; a request without one carries `null`s and the
+  "not declared ... never invent one" sentence; a half-declared request names the missing half; the
+  recorded prompt hash covers the declaration (two critics differing only in the declared
+  vocabulary hash differently).
+  (`test_p1_request_vocabularies.py`, the four new tests.)
+* **INV-18 the reference polarity is untouched and the record stays literal.** The scripted
+  critic's `already_represented` still passes when the family is absent; the conformance suite still
+  asserts the fake-mirror equality; and the new end-to-end test pins that `passed: true` with a
+  "not yet represented" reason is recorded as an acceptance while the inverted pair is recorded as
+  a rejection - the polarity lives in the prompt, the record mirrors the reviewer.
+  (`test_p1_resilience.py::test_the_literal_not_represented_answer_is_the_acceptance_it_states`.)
+* **INV-19 the recording machinery has no diff.** The verdict/ledger/re-ask paths are untouched:
+  `test_p1_card_and_recording.py`, `test_p1_critic_nonoverride.py` and
+  `test_p1_conformance.py` pass unchanged.
+* **INV-1..INV-15** hold unchanged: determinism, no overwrite, billed-means-recorded, bounded
+  attempts, the proposer-side vocabularies, the critic's record discipline, and the v4/v5 text
+  pins.
+
+### 11.5 Failure modes
+
+| Situation | Record | Outcome |
+|---|---|---|
+| a reviewer answers the question literally under v2 | `passed: false` with a "not represented" reason | still recorded as a rejection (the record is literal, INV-18) - but the row now contradicts the PASS condition printed beside it, so the defect is self-evident in the evidence rather than hidden in the prompt |
+| a reviewer judges a name against an invented vocabulary | a rejection naming a field outside the declared list | the declared list travels in the same request; the row is checkable against it |
+| a caller constructs `LlmCritic` with no vocabulary (tests, hand-built reviews) | `available_inputs` nulls + "not declared" | honest: the reviewer is told the set is unknown, never handed an empty one |
+| a caller declares a malformed vocabulary | `SPEC_MISMATCH` at construction, before any call | refused offline, as `ProposalLimits` refuses the same mistakes |
+| the campaign path stops threading the vocabularies (a regression) | the request says "not declared" | the new tests pin the threaded values, so the regression fails offline |
+
+### 11.6 Acceptance-test mapping
+
+| Brief's acceptance test | Test |
+|---|---|
+| each check's PASS-condition phrasing and the `passed` convention sentence | `tests/unit/search/test_p1_resilience.py::test_the_critic_text_states_every_check_as_a_pass_condition` (the four lines in order, the convention, the polarity clause, no `?`, the v1 citation/evidence sentences verbatim, the JSON shape) |
+| the rendered prompt carries the declared fields and grid, and says "not declared" when not | `tests/unit/search/test_p1_request_vocabularies.py::test_the_critique_request_declares_the_vocabulary_it_judges_against`, `::test_a_critique_without_a_declared_vocabulary_says_not_declared`, `::test_a_half_declared_vocabulary_names_the_half_that_is_not_declared`, `::test_the_critique_prompt_hash_covers_the_declared_vocabulary` |
+| the declared vocabulary is validated like the limits | `tests/unit/search/test_p1_request_vocabularies.py::test_the_critic_refuses_a_malformed_declared_vocabulary` (six refusals, `SPEC_MISMATCH`) |
+| the literal-answer polarity, end to end | `tests/unit/search/test_p1_resilience.py::test_the_literal_not_represented_answer_is_the_acceptance_it_states` |
+| the scripted-critic semantics stay green | `tests/unit/search/test_p1_conformance.py` (two-critic agreement over four proposals x four histories; the declared-parameter case), `test_p1_card_and_recording.py`, `test_p1_critic_nonoverride.py` - unchanged and green |
+| the v1 pins move to v2 without weakening | `test_p1_proposal_width.py::test_the_policy_version_moved_to_v5_and_the_request_schema_did_not`; `test_p1_resilience.py::test_the_critic_policy_identity_moved_to_v2_and_the_two_caps_agree`; `test_p1_dry_run_cli.py` (the printed record line); `tests/unit/phase1/test_p2_campaign.py`, `test_p2_cli.py` |
+| the campaign path declares the vocabulary | `tests/unit/phase1/test_p2_campaign.py::test_propose_evaluate_screen_end_to_end` (extended: every critique request the campaign sends carries `limits.readable_fields` / `limits.window_grid_days` in `available_inputs`, and the record's `critic_version` is v2 with a null reason) |
+| the smoke path declares the vocabulary too | `tests/unit/search/test_p1_dry_run_cli.py::test_the_dry_runs_reviews_carry_the_vocabularies_the_request_declares` (the dry run's critique requests, captured from a recording fake, carry both declared lists) |
+
+### 11.7 Escalations
+
+13. **The vocabulary is threaded at two construction sites, and one is another agent's live
+    file.** The brief named one (`src/aiquant/phase1/campaign.py`); grep found two
+    (`src/aiquant/search/proposer/cli.py`, the dry run and the section-5 smoke path). Both pass
+    the same `limits.readable_fields` / `limits.window_grid_days`. The `campaign.py` edit is
+    reported for the controller's merge resolution; the `cli.py` edit is this package's. Leaving
+    the CLI unthreaded was not an option: the section-5 smoke would then send "the vocabulary is
+    not declared" to a reviewer whose campaign *does* declare it - a false statement in the prompt
+    and a re-smoke that could not exercise the fix.
+14. **The `passed` convention and the "never invent one" rule are package-authored prompt text.**
+    [G p.28] states the checks' subjects and the card's falsifiability; the boolean side of each
+    check is fixed by the scripted critic's implementation (the frozen reference, PD40) and by the
+    response schema's `{"passed": bool}` shape - not by a [G] sentence, and no [G] page states
+    prompt-honesty prose. This delta introduces no threshold and no new semantics; the sentences
+    are recorded here for ratification, and the four PASS lines are the single place to change if
+    the controller reads [G p.28] as fixing a different polarity.
+15. **The smoke's evidence is the controller's report, with its limit recorded.** The raw live rows
+    are not re-readable by this package (verdicts are, prompts and requests are not, and
+    `data/reports/phase1/` is read-only); the reproduction shipped here is offline (a stub
+    provider's literal answer + the fixed-text diff). No decision-log entry: `docs/decision_log.md`
+    is outside this package's touch set, as in §10.7 item 12.
+

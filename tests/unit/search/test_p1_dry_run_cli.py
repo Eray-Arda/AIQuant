@@ -13,6 +13,7 @@ exactly like a campaign does; and no run writes a file into the repository.
 
 from __future__ import annotations
 
+import io
 import json
 import re
 from pathlib import Path
@@ -22,7 +23,7 @@ from proposer_support import REPO, frozen_spec_file
 
 from aiquant.search.dsl import load_limits
 from aiquant.search.eval.features import PANEL_FIELDS
-from aiquant.search.proposer.cli import EXIT_OK, EXIT_REFUSED, main
+from aiquant.search.proposer.cli import EXIT_OK, EXIT_REFUSED, build_parser, main, run_dry_run
 
 RECORD_LINE = re.compile(
     r"^record \(the C6 campaign record's live fields\): prompt_hash=(?P<hash>\S+) "
@@ -82,7 +83,7 @@ def test_the_dry_run_prints_the_request_the_response_the_records_and_the_cost(
     assert record is not None, "the record line is printed"
     assert len(record.group("hash")) == 64
     assert record.group("reason") == "None"
-    assert record.group("version") == "llm-p1-critic-v1"
+    assert record.group("version") == "llm-p1-critic-v2"
     assert "cost line: model_cost_per_campaign=" in out
     assert "USD (proposer=" in out
     assert "runtime row: field=model_cost_per_campaign value=" in out
@@ -171,3 +172,36 @@ def test_the_cli_refuses_without_the_dry_run_flag_and_on_a_draft_spec(
     captured = capsys.readouterr()  # type: ignore[attr-defined]
     assert "status=FROZEN_v4" in captured.out
     assert not (tmp_path / "world" / "search_spec.yaml").exists()
+
+
+def test_the_dry_runs_reviews_carry_the_vocabularies_the_request_declares(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    """The section-5 smoke path sends the declared set to the reviewer, exactly as a campaign does.
+
+    The smoke procedure runs this CLI with a live provider, so the v2 fix must be live here too:
+    each critique request has to carry the same `available_inputs` the proposer's request publishes
+    - otherwise the smoke's `dependent_on_unavailable_inputs` verdicts would be judged against
+    nothing, which is the half of the shipped defect this path was blind to.
+    """
+    from aiquant.search.proposer import cli as cli_module
+    from aiquant.search.proposer.critic import CRITIQUE_SCHEMA_VERSION
+    from aiquant.search.proposer.prompt import REQUEST_CLOSE, REQUEST_OPEN
+    from aiquant.search.proposer.providers import FakeProvider
+
+    provider = FakeProvider()
+    monkeypatch.setattr(cli_module, "build_provider", lambda *args, **kwargs: provider)  # type: ignore[attr-defined]
+    spec = frozen_spec_file(tmp_path)
+    args = build_parser().parse_args(dry_run_args(spec, tmp_path / "world"))
+    assert run_dry_run(args, out=io.StringIO()) == EXIT_OK
+    critiques = [call for call in provider.calls if CRITIQUE_SCHEMA_VERSION in call.user]
+    assert critiques, "the dry run reviews the proposals it drew"
+    limits = load_limits(spec)
+    for call in critiques:
+        start = call.user.index(REQUEST_OPEN) + len(REQUEST_OPEN)
+        block = json.loads(call.user[start : call.user.index(REQUEST_CLOSE)])
+        assert block["available_inputs"] == {
+            "readable_fields": list(PANEL_FIELDS),
+            "window_grid_days": list(limits.window_grid_days),
+        }
+        assert "The request declares its available-input vocabulary" in call.user

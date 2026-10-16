@@ -103,7 +103,7 @@ implements `aiquant.campaigns.interfaces.ProposerProvenance` (a read-only `promp
 `prompt_hash_reason: None`; with the scripted proposer it keeps the 0C pair (`None` +
 `no_llm_in_0c`). The record builder refuses a hash without provenance or a null without a reason, so
 the field cannot be half-live. `run_campaign` additionally accepts `critic_version`, so a record
-names the critic that actually reviewed the campaign (`llm-p1-critic-v1`) instead of the scripted
+names the critic that actually reviewed the campaign (`llm-p1-critic-v2`) instead of the scripted
 default.
 
 **Cost where the C6 runtime expects it** ([G p.32]: "Measure … model cost per campaign"):
@@ -632,3 +632,159 @@ input changed) - both pinned by test.
   ICPUSDT 2022-06, COCOSUSDT 2023-05/06) - the eligibility *window's* reading, recorded as 0 and
   never as a missing code. Not this package's to change; named because the v4 example's mask turned
   on exactly such cells.
+
+## 12. The critic's check polarity and declared vocabulary (design delta, 2026-10-16; critic v2)
+
+**Why, in one paragraph.** The live proposer -> critic smoke of 2026-10-16 (policy v5,
+`gpt-4.1-mini`, run by the controller) returned **8 proposals across all four families**, and the
+live critic **rejected 7 of 8 on `already_represented`** with reasons that say the opposite of a
+failure - "The declared selection history shows no accepted variants or represented families, so
+the 'trend' family is **not yet represented**" - recorded `passed: false`. The one accepted row was
+the only one the model judged represented-in-history: the recorded polarity is the **inverse** of
+the scripted critic's (`ScriptedCritic.already_represented` returns True exactly when the family is
+*not* in history). The cause is in the fixed text: `CRITIC_SYSTEM_PROMPT` stated the four checks as
+**questions** ("`already_represented` - is the family already represented in the declared selection
+history?") while the response schema demands `{"passed": bool, "reason": str}`; a reviewer
+answering the question literally writes `passed: false` for a family that should pass, refusing
+exactly the proposals the protocol wanted accepted. The same ambiguity cut the other way for
+`dependent_on_unavailable_inputs`: the smoke accepted a proposal scoring `past_funding_sum`, a
+field the real panel cannot provide, because the review request published no available-input
+vocabulary to judge against. The failure starves the search, and it is the throttle the "thin draw"
+finding (sections 10-11) was partially mis-attributed to: much of the draw that *was* made was
+thrown away at the review stage. The fix is prompt- and input-side only: the checks are stated as
+**PASS conditions** under one stated `passed` convention, and the review request publishes the same
+declared vocabularies the proposer's request already publishes. The full design is
+`specs/lpr_design.md` section 11.
+
+### 12.1 What changed, and what did not
+
+Two things changed, both in the reviewer's own inputs:
+
+1. the fixed system text (`CRITIC_SYSTEM_PROMPT`): every check is one explicit PASS condition,
+   under one convention sentence;
+2. the built review request (`LlmCritic.build_prompt`): it gains an `available_inputs` block
+   (critique request schema v2) and one sentence stating what the request declares - or that a
+   vocabulary is **not declared**.
+
+Nothing else did. The response JSON shape (`{"checks": {"<check name>": {"passed": bool,
+"reason": str}, ...}}`), the seven-field [G p.28] card contract, `_verdicts` and its refusals, the
+bounded re-ask policy and its caps, the frozen decision function, the runner and every
+campaign-record field are untouched. The *proposer* is untouched too: `SYSTEM_PROMPT`,
+`LLM_PROPOSER_POLICY_VERSION` (v5) and `PROMPT_SCHEMA_VERSION` (`p1-proposal-request-v2`) do not
+move - this is the critic's own axis. The vocabulary reaches the reviewer at the two construction
+sites, from the same `limits.readable_fields` / `limits.window_grid_days` the proposer's request
+publishes: the campaign path (`aiquant.phase1.campaign`) and the dry run / section-5 smoke path
+(`aiquant.search.proposer.cli`).
+
+### 12.2 The exact change
+
+**The fixed text** (the changed lines verbatim; the [G p.28] citation, the RECORDED EVIDENCE
+sentences and the JSON shape are the v1 text's, byte for byte):
+
+```diff
+-You review ONE proposal and answer the four frozen checks, in order:
+-  mechanism_coherence - is the stated mechanism coherent, and is a prediction stated for a
+-  declared family?
+-  already_represented - is the family already represented in the declared selection history?
+-  dependent_on_unavailable_inputs - does the proposal name any field or operator outside the
+-  declared available set?
+-  falsifiability - does the card state what would refute the hypothesis?
+-You see the proposal and the campaign's declared selection history only. No performance
+-number exists in your input, and a reviewer must not invent one.
++You review ONE proposal and answer the four frozen checks, in order. `passed` is true exactly
++when the check's PASS condition holds:
++  mechanism_coherence - PASS when a coherent mechanism is stated and a prediction is given for
++  a declared family.
++  already_represented - PASS when the family is NOT already represented in the declared
++  selection history (this check exists to stop duplicates; a new family passes).
++  dependent_on_unavailable_inputs - PASS when the proposal names no field or operator outside
++  the declared available set.
++  falsifiability - PASS when the card states what would refute the hypothesis.
++You see the proposal, the campaign's declared selection history and the request's declared
++available-input vocabulary only. No performance number exists in your input, and a reviewer
++must not invent one. The request's `available_inputs` block declares the closed set this
++campaign can read - the readable fields and the frozen window grid - and the set is closed:
++a field or operator outside it fails `dependent_on_unavailable_inputs`. A vocabulary the
++request does not declare is not declared: never invent one.
+```
+
+(The diff's lines are wrapped for this document only; the constant's own text carries one check
+per line, exactly as v1 did. The check-line and convention wording is pinned in
+`tests/unit/search/test_p1_resilience.py::test_the_critic_text_states_every_check_as_a_pass_condition`,
+and the text carries no `?` at all.)
+
+**The request block** gains one section, carrying what the proposer's `available_inputs` already
+carries (the C3 decision-panel fields and the PD43 grid the C2 compiler enforces):
+
+```json
+"available_inputs": {"readable_fields": ["close", "eligible", "quote_volume"],
+                     "window_grid_days": [1, 2, 3, 5, 7, 10, 14, 21, 30, 60, 90, 180, 365]}
+```
+
+(The values shown are the frozen `specs/search_spec.yaml` leaves the campaign path reads - C3's
+`PANEL_FIELDS` and the PD43 grid; a different spec renders its own declared leaves, and *never* a
+substituted default.)
+
+A review with **no** declared vocabulary renders both entries `null` and the user message says, in
+words, "The available-input vocabulary is not declared: the request declares no readable fields and
+no window grid, and a reviewer must never invent one."; a half-declared request names the missing
+half. An undeclared set is never rendered as an empty list, which a reviewer would read as "nothing
+is available" - the same missing-is-never-zero discipline the record's null-with-reason fields
+follow. The declared vocabulary is validated like `ProposalLimits`' own: a non-empty
+`readable_fields` must be non-blank, duplicate-free and declared by the frozen DSL grammar; a
+non-empty `window_grid_days` must be positive whole day counts, strictly ascending; a malformed one
+is `SPEC_MISMATCH` at construction, before any call.
+
+**The reproduction, offline.** With the v1 text and a stub provider that answers the question
+literally ("... the family is not yet represented", `passed: false`), `LlmCritic.review` records
+`accepted=False` where `ScriptedCritic.review` accepts the identical proposal - the recorded
+polarity inverted, in one test, with no live call. The v1 request block's missing
+`available_inputs` key is readable from `build_prompt` directly. Both are pinned by the new tests
+(doc section 12.4).
+
+### 12.3 The version bump (PD53)
+
+PD53: "a prompt change is a new ... version, never a silent edit." This delta changes the
+reviewer's prompt (text *and* request block), so `LLM_CRITIC_VERSION` is **`llm-p1-critic-v2`**
+(from `llm-p1-critic-v1`), with the change list in the constant's comment. The bounded re-ask
+policy rode under v1 because it changed no prompt, check or input (section 8.5); it rides under v2
+unchanged, and every call row still carries its `attempt_index` and refusal code. The critique
+request block's own `schema_version` moves `p1-critique-request-v1` -> **`p1-critique-request-v2`**
+(its wire shape gained a key), named by the new `CRITIQUE_SCHEMA_VERSION` constant - the critique
+request's axis is its own, not `PROMPT_SCHEMA_VERSION`'s. `LLM_PROPOSER_POLICY_VERSION` **stays
+`llm-p1-proposer-v5`** and `PROMPT_SCHEMA_VERSION` **stays `p1-proposal-request-v2`**. Every pin
+that asserted v1 is carried to v2, never weakened (`test_p1_proposal_width.py`,
+`test_p1_resilience.py`, `test_p1_dry_run_cli.py`, `tests/unit/phase1/test_p2_campaign.py`,
+`tests/unit/phase1/test_p2_cli.py`; `test_p2_rounds.py`'s critique-call filter now reads the
+constant).
+
+### 12.4 What to expect, and what is flagged
+
+* **The scripted critic is untouched and remains the polarity reference.** The conformance suite
+  keeps asserting the LLM critic (over the in-process fake, which mirrors the scripted checks)
+  agrees with `ScriptedCritic` check-for-check; the new tests add the literal-answer case end to
+  end: the reviewer's own "not yet represented" with `passed: true` is recorded as an
+  **acceptance**, and the same sentence with `passed: false` as a rejection. The recording is
+  literal (PD54: a verdict is the reviewer's declared evidence) - which is exactly why the *prompt*
+  had to change.
+* **The smoke's raw rows are the controller's record, not this package's artefact.** The evidence
+  used here is the controller's report (8 proposals, 4 families, 7 rejections on
+  `already_represented` with "not yet represented" reasons); `data/reports/phase1/` is read-only
+  and this package reads none of it. Honest limit, as in section 10.1: a campaign record carries
+  verdicts, not prompts or the reviewer's request, so the defect is reproduced offline from the
+  fixed text itself and the live confirmation is the controller's re-smoke (section 5).
+* **What the re-smoke should show is a checkable row, not a good candidate.** A rejection's reason
+  now has to name a failure of a stated PASS condition; a rejection whose reason says the family is
+  *not* represented would contradict the text the reviewer was given - the contradiction is visible
+  in the row itself.
+* **Flagged: the dry run's critic prompt hash moves by design** (the system message and the request
+  block are part of it). The dry run's printed lines and the *proposer's* hash are unchanged; the
+  printed `critic_version` moves to v2, which is the one pinned line this delta moves there. The
+  dry run's critique requests are pinned to carry the declared vocabularies by
+  `test_p1_dry_run_cli.py::test_the_dry_runs_reviews_carry_the_vocabularies_the_request_declares`,
+  and the campaign path's by the extended end-to-end test in `tests/unit/phase1/test_p2_campaign.py`.
+* **Flagged: the `phase1/campaign.py` threading is a two-line edit in another agent's live file**
+  (the campaign-accounting package); it is reported to the controller for merge resolution. The
+  `search/proposer/cli.py` threading is this package's own, and is flagged because the brief named
+  one construction site and there are two.
+

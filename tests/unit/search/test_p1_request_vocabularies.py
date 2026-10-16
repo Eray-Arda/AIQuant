@@ -20,7 +20,10 @@ authorities:
   measure (order 10^6 to 10^9 on this panel), the example's mask is a liquidity floor
   (`> floor`, `floor = 1,000,000`), and its full path - parse, compile, **evaluate** with the
   declared value bound - selects a non-empty cross-section at fixture scale, where the v4 shape
-  (`quote_volume < cap`, `cap = 0.01`) selected none (`specs/lpr_design.md` section 10).
+  (`quote_volume < cap`, `cap = 0.01`) selected none (`specs/lpr_design.md` section 10);
+* the **critic's** review request publishes the same vocabularies (critique request schema v2,
+  section 11): the closed set `dependent_on_unavailable_inputs` is judged against - and a review
+  that declares none says so in words, because an absent list must never read as an empty one.
 
 No test here makes a live call, reads `data/` or runs a campaign.
 """
@@ -36,6 +39,8 @@ from proposer_support import (
     REPO,
     SEED,
     WINDOW_GRID_DAYS,
+    StubProvider,
+    bare_variant_proposal,
     discovery_summary,
     frozen_fixture_spec,
     limits_for,
@@ -49,7 +54,15 @@ from aiquant.campaigns.pipeline import READABLE_FIELDS as PIPELINE_READABLE_FIEL
 from aiquant.campaigns.screen import feasibility_screen
 from aiquant.search.dsl import FIELDS, compile_source, field_spec, load_limits
 from aiquant.search.eval.features import PANEL_FIELDS
-from aiquant.search.proposer import FakeProvider, LlmProposer, ProposalLimits
+from aiquant.search.proposer import (
+    CRITIC_CHECKS_DECLARED,
+    CRITIC_SYSTEM_PROMPT,
+    CRITIQUE_SCHEMA_VERSION,
+    FakeProvider,
+    LlmCritic,
+    LlmProposer,
+    ProposalLimits,
+)
 from aiquant.search.proposer.errors import ProposerError, ProposerRefusal
 from aiquant.search.proposer.prompt import (
     PROMPT_SCHEMA_VERSION,
@@ -336,6 +349,125 @@ def test_a_non_panel_field_is_refused_by_the_pipelines_availability_check() -> N
     outcome = _screen_outcome(program)
     assert outcome.code == "reliance_on_an_unavailable_input"
     assert "past_funding_sum" in outcome.detail
+
+
+# ---------------------------------------- the critic judges against a declared vocabulary
+def _critique_body() -> str:
+    """A well-formed review: the four frozen checks, each with a boolean and a reason."""
+    return json.dumps(
+        {
+            "checks": {
+                name: {"passed": True, "reason": f"{name} holds"} for name in CRITIC_CHECKS_DECLARED
+            }
+        },
+        sort_keys=True,
+    )
+
+
+def _critique_user(*, readable: tuple[str, ...] = (), grid: tuple[int, ...] = ()) -> str:
+    """The user message one review actually sends, with the critic's declared vocabularies."""
+    provider = StubProvider([_critique_body()])
+    critic = LlmCritic(provider, readable_fields=readable, window_grid_days=grid)
+    assert critic.review(bare_variant_proposal()).accepted is True
+    return provider.calls[0].user
+
+
+def test_the_critique_request_declares_the_vocabulary_it_judges_against() -> None:
+    """The review request (schema v2) publishes the declared set, and only a declared one."""
+    sent = _critique_user(readable=PANEL_FIELDS, grid=WINDOW_GRID_DAYS)
+    block = _block(sent)
+    assert CRITIQUE_SCHEMA_VERSION == "p1-critique-request-v2"
+    assert block["schema_version"] == "p1-critique-request-v2"
+    assert block["available_inputs"] == {
+        "readable_fields": list(PANEL_FIELDS),
+        "window_grid_days": list(WINDOW_GRID_DAYS),
+    }
+    assert f'"readable_fields":{json.dumps(list(PANEL_FIELDS), separators=(",", ":"))}' in sent
+    assert f'"window_grid_days":{json.dumps(list(WINDOW_GRID_DAYS), separators=(",", ":"))}' in sent
+    assert "The request declares its available-input vocabulary" in sent
+    assert "not declared" not in sent
+    # the fixed text carries the closed-set rule and none of the values (as JSON would spell them)
+    assert "a field or operator outside it fails `dependent_on_unavailable_inputs`" in (
+        CRITIC_SYSTEM_PROMPT
+    )
+    for name in PANEL_FIELDS:
+        assert f'"{name}"' not in CRITIC_SYSTEM_PROMPT
+    assert json.dumps(list(PANEL_FIELDS), separators=(",", ":")) not in CRITIC_SYSTEM_PROMPT
+    assert json.dumps(list(WINDOW_GRID_DAYS), separators=(",", ":")) not in CRITIC_SYSTEM_PROMPT
+
+
+def test_a_critique_without_a_declared_vocabulary_says_not_declared() -> None:
+    """An undeclared vocabulary reads as *not declared* - never as an empty or invented set."""
+    sent = _critique_user()
+    block = _block(sent)
+    assert block["available_inputs"] == {"readable_fields": None, "window_grid_days": None}
+    assert "The available-input vocabulary is not declared" in sent
+    assert "a reviewer must never invent one" in sent
+
+
+def test_a_half_declared_vocabulary_names_the_half_that_is_not_declared() -> None:
+    """Declaring one set never silently promotes the other: the message names the missing one."""
+    sent = _critique_user(readable=PANEL_FIELDS)
+    assert _block(sent)["available_inputs"] == {
+        "readable_fields": list(PANEL_FIELDS),
+        "window_grid_days": None,
+    }
+    assert "The window grid is not declared in this request" in sent
+    sent = _critique_user(grid=WINDOW_GRID_DAYS)
+    assert _block(sent)["available_inputs"] == {
+        "readable_fields": None,
+        "window_grid_days": list(WINDOW_GRID_DAYS),
+    }
+    assert "The readable-field vocabulary is not declared in this request" in sent
+
+
+def test_the_critique_prompt_hash_covers_the_declared_vocabulary() -> None:
+    """Non-vacuity: the recorded prompt hash moves when the declared vocabulary moves."""
+    proposal = bare_variant_proposal()
+    bare = LlmCritic(StubProvider([_critique_body()]))
+    bare.review(proposal)
+    declared = LlmCritic(
+        StubProvider([_critique_body()]),
+        readable_fields=PANEL_FIELDS,
+        window_grid_days=WINDOW_GRID_DAYS,
+    )
+    declared.review(proposal)
+    assert bare.ledger.prompt_hash is not None
+    assert declared.ledger.prompt_hash is not None
+    assert bare.ledger.prompt_hash != declared.ledger.prompt_hash
+
+
+@pytest.mark.parametrize(
+    ("readable", "grid", "marker"),
+    [
+        (("close", "close"), WINDOW_GRID_DAYS, "names a field twice"),
+        (("close", "not_a_field"), WINDOW_GRID_DAYS, "not declared by the frozen DSL grammar"),
+        (("close", ""), WINDOW_GRID_DAYS, "blank name"),
+        (PANEL_FIELDS, (0,), "positive whole day counts"),
+        (PANEL_FIELDS, (2, 1), "strictly ascending"),
+        (PANEL_FIELDS, (2, 2), "strictly ascending"),
+    ],
+    ids=[
+        "duplicate_field",
+        "undeclared_field",
+        "blank_field",
+        "non_positive_grid_day",
+        "unsorted_grid",
+        "duplicate_grid_day",
+    ],
+)
+def test_the_critic_refuses_a_malformed_declared_vocabulary(
+    readable: tuple[str, ...], grid: tuple[int, ...], marker: str
+) -> None:
+    """A non-empty vocabulary is canonical or refused, exactly as ``ProposalLimits`` refuses one."""
+    with pytest.raises(ProposerError) as excinfo:
+        LlmCritic(
+            StubProvider([_critique_body()]),
+            readable_fields=readable,
+            window_grid_days=grid,
+        )
+    assert excinfo.value.code is ProposerRefusal.SPEC_MISMATCH
+    assert marker in str(excinfo.value)
 
 
 # ----------------------------------------------------------------- the limits contract
