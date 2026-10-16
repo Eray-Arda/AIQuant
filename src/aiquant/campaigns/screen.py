@@ -9,9 +9,10 @@ Every check is exact and inspectable; a rejection is a **reason code**, never a 
 
 * feasibility - the [G p.29] list: insufficient valid history, impossible orders (the frozen book
   cannot be formed), unidentified return sources (the account identity does not reconcile),
-  unresolved terminal positions (a terminal holding with no recovery scenario), excessive
-  concentration (a held weight above the frozen instrument cap) and reliance on an unavailable input
-  (the compiled program names a field the evaluator cannot read);
+  unresolved terminal positions (a holding the world does not price and no rule resolves - a
+  position the walk closed at its last observed close is RESOLVED and therefore inert, D130),
+  excessive concentration (a held weight above the frozen instrument cap) and reliance on an
+  unavailable input (the compiled program names a field the evaluator cannot read);
 * cost - the candidate's mean daily **net** return at the decision scenario (1x) must be positive
   (the neighborhood screen's own "positive net mean", [G p.29]); 2x and 3x are computed and
   reported for every evaluated candidate and never decide (PD42);
@@ -188,8 +189,11 @@ def feasibility_screen(
         {
             instrument
             for record in day_records
-            for instrument in record.pretrade_weights
-            if world.daily_bar(instrument, _day_index(world, record.day_iso)) is None
+            for instrument in record.held_before
+            # a position the walk RESOLVED this day is inert, never "unresolved" (D130): the
+            # class-10 termination closed it at its last observed close, so the day record names it
+            if instrument not in {exit_.instrument_id for exit_ in record.terminations}
+            and world.daily_bar(instrument, _day_index(world, record.day_iso)) is None
         }
     )
     if terminal:

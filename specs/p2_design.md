@@ -412,6 +412,7 @@ dropped ledger rows by primary reason, and the settlement holes (the class-13 de
 | a delisted instrument is closed at its last observed close (§13.11) | `test_p2_real_data_edges.py::test_a_delisted_instrument_is_closed_at_its_last_observed_close`, `::test_a_termination_reads_the_last_day_the_venue_published` |
 | a live instrument the cross-section drops is marked at the day's own close (§13.11) | `test_p2_real_data_edges.py::test_a_live_instrument_dropped_by_the_cross_section_is_marked_at_the_days_close` |
 | an acquisition hole refuses, and the certified path is untouched (§13.11) | `test_p2_real_data_edges.py::test_a_hole_inside_the_tape_refuses_and_is_never_marked_from_a_stale_price`, `::test_the_committed_fixture_world_terminates_nothing` (plus the whole `tests/integration/test_c3_fixtures.py` oracle) |
+| the screen does not call a resolved terminal unresolved (§13.11) | `test_p2_real_data_edges.py::test_a_resolved_termination_is_not_an_unresolved_terminal_to_the_screen`, `::test_the_screen_still_refuses_a_held_name_the_world_does_not_price` |
 | a crash inside an evaluation is a recorded exit (§13.12) | `test_p2_real_data_edges.py::test_a_crash_inside_an_evaluation_is_a_recorded_exit_not_a_death` |
 | the D148 block is printed before any data read | `test_p2_cli.py::test_the_plan_prints_the_d148_benchmark_block` |
 | the [G p.26] attempt mapping is the registry's own (`attempts`, `unique_evaluated_specifications`, the arrays) | `test_p2_campaign.py::test_the_registry_counts_equal_the_runner_counts` |
@@ -801,6 +802,22 @@ too). Tests: `test_p2_real_data_edges.py::test_a_delisted_instrument_is_closed_a
 `::test_a_hole_inside_the_tape_refuses_and_is_never_marked_from_a_stale_price` and
 `::test_the_committed_fixture_world_terminates_nothing` — each driven over a copy of the committed C3
 fixture world under `tmp_path`, with one instrument's tape cut exactly as a venue's record stops.
+
+**The feasibility screen had to follow.** The crash had masked a second face of the same edge, found
+and measured while pinning the fix: the screen's `unresolved_terminal_positions` check read
+`DayRecord.pretrade_weights` — the previous day's targets, drifted — as a proxy for the book held.
+On the day after a name that was *targeted while still covered* loses its tape, that name is still in
+the drifted targets and the world no longer prices it, so the screen refused the whole candidate with
+the [G p.29] reject **even though the walk had just resolved it** (class 10, recorded as
+`terminated(<last day>)`), i.e. it called a resolved terminal "a terminal holding with no recovery
+scenario" — the one thing D130 says is inert. The check now reads the day's own book
+(`DayRecord.held_before`) and skips the day's recorded `terminations`; the reject then means exactly
+what [G p.29] says. The change is provably inert on every certified path (a name in the drifted
+targets that is unpriced today is either resolved — and now skipped — or the walk refuses before the
+screen runs), and the full suite plus `make oracles` keep the fixtures byte-identical. Tests:
+`test_p2_real_data_edges.py::test_a_resolved_termination_is_not_an_unresolved_terminal_to_the_screen`
+(the measured shape, asserted) and `::test_the_screen_still_refuses_a_held_name_the_world_does_not_price`
+(the reject keeps its teeth on a record that really carries the unresolved state).
 
 ### 13.12 An unexpected crash inside an evaluation is a recorded exit, never a process death
 

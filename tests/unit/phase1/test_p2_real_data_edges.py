@@ -28,6 +28,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -151,23 +152,23 @@ def _legs(*, day: str, names: tuple[str, ...], held_target: Fraction | None) -> 
     )
 
 
-def _run(root: Path, *, target_days: tuple[str, ...] = HELD_TARGET_DAYS) -> AccountRun:
-    """Walk the fixture book over its five decisions, holding the name on ``target_days``.
-
-    On the first target day the name is bought at its PD20/D83 fill; on every later day it carries
-    no target, so no fill is simulated for it and the book must mark it (or realize it) from the
-    tables alone. That is the exact shape the real run died on.
-    """
+def _walk(
+    root: Path,
+    *,
+    target_days: tuple[str, ...] = HELD_TARGET_DAYS,
+    weight: Fraction = Fraction(1, 4),
+) -> tuple[Any, tuple[Legs, ...], AccountRun]:
+    """The world, the day's legs and the walk's outcome (the feasibility screen's own inputs)."""
     world = load_world_tables(root, context=_context())
     legs = tuple(
         _legs(
             day=day,
             names=world.instrument_ids(),
-            held_target=Fraction(1, 4) if day in target_days else None,
+            held_target=weight if day in target_days else None,
         )
         for day in DAYS
     )
-    return run_account(
+    run = run_account(
         world,
         legs_by_decision=legs,
         return_days=DAYS,
@@ -175,6 +176,126 @@ def _run(root: Path, *, target_days: tuple[str, ...] = HELD_TARGET_DAYS) -> Acco
         cost_model=COST_MODEL,
         min_notional=MIN_NOTIONAL,
     )
+    return world, legs, run
+
+
+def _run(
+    root: Path,
+    *,
+    target_days: tuple[str, ...] = HELD_TARGET_DAYS,
+    weight: Fraction = Fraction(1, 4),
+) -> AccountRun:
+    """Walk the fixture book over its five decisions, holding the name on ``target_days``.
+
+    On the first target day the name is bought at its PD20/D83 fill; on every later day it carries
+    no target, so no fill is simulated for it and the book must mark it (or realize it) from the
+    tables alone. That is the exact shape the real run died on.
+    """
+    return _walk(root, target_days=target_days, weight=weight)[2]
+
+
+def _summary(run: AccountRun) -> Any:
+    """The screen's summary input: the walk's own moments (only the identity residual is read)."""
+    from aiquant.search.eval import SummaryMoments
+
+    returns = run.net_returns
+    return SummaryMoments(
+        days=len(returns),
+        cumulative_equity=run.equity_path[-1],
+        cumulative_return=run.cumulative_return,
+        daily_mean=sum(returns, Fraction(0)) / len(returns),
+        daily_sd_decimal="0",
+        sharpe_decimal=None,
+        sample_length_days=len(returns),
+        autocorrelation_lag1_decimal=None,
+        turnover_total=sum((day.turnover for day in run.days), Fraction(0)),
+        costs_total=sum((day.costs.total for day in run.days), Fraction(0)),
+        funding_total=sum((day.funding_charged for day in run.days), Fraction(0)),
+        max_identity_residual=max(run.identity_residuals()),
+    )
+
+
+def _screen(*, world: Any, legs: tuple[Legs, ...], run: AccountRun, day_records: Any = None) -> Any:
+    """The frozen feasibility screen over the walk's own records (the pipeline's own inputs).
+
+    The program is the C3 fixture's own declared source text (read from the fixture, never
+    restated here), compiled through the real entry point; its fields are the panel's readable
+    ones, so the screen reaches the checks that matter for a held position.
+    """
+    import yaml
+
+    from aiquant.campaigns.pipeline import READABLE_FIELDS
+    from aiquant.campaigns.screen import feasibility_screen
+    from aiquant.search.dsl import compile_source, load_limits
+    from aiquant.search.eval import frozen_portfolio_specification
+
+    declared = yaml.safe_load((C3 / "00_inputs.yaml").read_text(encoding="utf-8"))
+    text = declared["compiled_program"]["source_text"]["values"]["text"]
+    program = compile_source(text, limits=load_limits())
+    return feasibility_screen(
+        candidate="the_walks_own_candidate",
+        program=program,
+        legs=legs,
+        summary=_summary(run),
+        day_records=run.days if day_records is None else day_records,
+        world=world,
+        portfolio=frozen_portfolio_specification(),
+        history_days_available=sum(1 for day in world.day_dates.values() if day < DAYS[0]),
+        available_fields=READABLE_FIELDS,
+    )
+
+
+def test_a_resolved_termination_is_not_an_unresolved_terminal_to_the_screen(
+    tmp_path: Path,
+) -> None:
+    """A position the walk closed at its last observed close passes the feasibility screen.
+
+    The false-positive shape is real and was measured: on the day after a name that was targeted
+    while still covered loses its tape, the name is still in the previous day's drifted targets, so
+    a screen reading *those* would refuse the whole candidate as "unresolved terminal positions" -
+    the [G p.29] reject - even though the walk resolved it (class 10) and the day record names the
+    exit. The screen reads the day's own book and its recorded resolutions instead (D130: resolved
+    terminals are inert).
+    """
+    last_observed_day = "2026-03-07"
+    root = _fixture_copy(tmp_path, ended_from=_next_day(last_observed_day))
+    world, legs, run = _walk(
+        root, target_days=(*HELD_TARGET_DAYS, last_observed_day), weight=Fraction(1, 10)
+    )
+    by_day = {record.day_iso: record for record in run.days}
+    exit_day = by_day[_next_day(last_observed_day)]
+    # the measured shape: the name is in the drifted targets AND resolved by a recorded exit
+    assert DELISTED in exit_day.pretrade_weights
+    assert [exit_.instrument_id for exit_ in exit_day.terminations] == [DELISTED]
+    assert DELISTED not in exit_day.held_after
+    outcome = _screen(world=world, legs=legs, run=run)
+    assert outcome.code != "unresolved_terminal_positions", outcome.detail
+    assert outcome.passed
+    _assert_the_declared_invariants(run)
+
+
+def test_the_screen_still_refuses_a_held_name_the_world_does_not_price(tmp_path: Path) -> None:
+    """The [G p.29] reject keeps its teeth: a held, unpriced, unresolved name is still refused.
+
+    The screen is a pure function of the day records and the world, so this direction is pinned on a
+    record that carries the unresolved state itself (a held name with no row today and no recorded
+    resolution) rather than through a walk that would refuse before the screen ever ran.
+    """
+    from types import SimpleNamespace
+
+    root = _fixture_copy(tmp_path, ended_from=_next_day("2026-03-07"))
+    world, legs, run = _walk(root, weight=Fraction(1, 10))
+    held = SimpleNamespace(
+        day_iso="2026-03-08",
+        held_before={DELISTED: Fraction(1)},
+        target_weights={},
+        pretrade_weights={},
+        terminations=(),
+    )
+    outcome = _screen(world=world, legs=legs, run=run, day_records=(held,))
+    assert not outcome.passed
+    assert outcome.code == "unresolved_terminal_positions"
+    assert DELISTED in outcome.detail
 
 
 def _assert_the_declared_invariants(run: AccountRun) -> None:
