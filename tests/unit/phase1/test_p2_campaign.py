@@ -823,6 +823,146 @@ def test_a_campaign_the_critic_stops_before_the_pipeline_names_the_gate(
     assert record["reached_primary_test"] is False
 
 
+def test_the_pd36_reconciliation_refuses_a_specification_that_ran_unrecorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reconciliation keeps its teeth: a run the registry lost is a refusal, not a number.
+
+    PD36 makes the registry's own count the campaign's headline N, so the two ledgers must agree —
+    and the check is what caught §13.10's neighborhood defect (variants authorized and evaluated,
+    in no attempt row). This drives the same campaign with the registry's count reported one short
+    of the runner's, which is exactly that defect's arithmetic.
+    """
+    from dataclasses import replace
+
+    from p2_support import short_span_spec, synthetic_site
+
+    from aiquant.campaigns.errors import CampaignError, CampaignRefusal
+    from aiquant.phase1 import campaign as campaign_module
+    from aiquant.phase1.campaign import ACCOUNTING_MISMATCH_REASON
+
+    spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
+    settings = _settings(spec_path, spec)
+    site, panel, _fixture, _root = synthetic_site(tmp_path, spec=spec, spec_path=spec_path)
+    limits = ProposalLimits.from_spec(spec)
+    summary = discovery_summary(
+        spec=spec, accounting=panel.accounting, world_id=site.world_id, limits=limits
+    )
+    real_counts = campaign_module.registry_counts
+
+    def short_counts(registry: Registry, campaign_id: str) -> Any:
+        counts = real_counts(registry, campaign_id)
+        return replace(
+            counts, unique_evaluated_specifications=counts.unique_evaluated_specifications - 1
+        )
+
+    monkeypatch.setattr(campaign_module, "registry_counts", short_counts)
+    registry = Registry(tmp_path / "registry.sqlite")
+    try:
+        register_campaign(registry, campaign_id="P2-TEST-TEETH", code_commit=CODE_COMMIT)
+        with pytest.raises(CampaignError) as refused:
+            run_p2_campaign(
+                settings=settings,
+                site=site,
+                config=P2CampaignConfig(
+                    campaign_id="P2-TEST-TEETH",
+                    seed=SEED,
+                    expected_block="phase1",
+                    calendar_version="fixture-scale",
+                ),
+                provider=FakeProvider(),
+                summary=summary,
+                registry=registry,
+                arrays_root=tmp_path / "arrays",
+            )
+    finally:
+        registry.close()
+    assert refused.value.code is CampaignRefusal.CAMPAIGN_COUNT_MISMATCH
+    assert ACCOUNTING_MISMATCH_REASON in str(refused.value)
+    assert "are" in str(refused.value)  # the message names both sides
+
+
+def test_a_failed_evaluation_records_its_run_and_reconciles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed evaluation is ``failed`` in the registry, and the counts reconcile (P1-REAL-0003).
+
+    The 0003 attempts were written ``proposed -> invalid`` because a candidate with no evaluation
+    was classified as the pre-evaluation refusal — so the registry's unique-evaluation count (the
+    specifications that recorded a ``running`` transition) read 0 against the runner's 2 and the
+    campaign refused its own reconciliation. A run that raised now claims its run.
+    """
+    from collections import Counter
+
+    from p2_support import short_span_spec, synthetic_site
+
+    from aiquant.campaigns import pipeline as pipeline_module
+
+    spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
+    settings = _settings(spec_path, spec)
+    site, panel, _fixture, _root = synthetic_site(tmp_path, spec=spec, spec_path=spec_path)
+    limits = ProposalLimits.from_spec(spec)
+    summary = discovery_summary(
+        spec=spec, accounting=panel.accounting, world_id=site.world_id, limits=limits
+    )
+    real_evaluate = pipeline_module._evaluate
+    calls: list[int] = []
+
+    def failing_evaluate(
+        request: object, program: object, *, multiplier: int, cost_model: object
+    ) -> object:
+        calls.append(multiplier)
+        if len(calls) == 1:
+            raise KeyError("binance_usdm:DASHUSDT")
+        return real_evaluate(request, program, multiplier=multiplier, cost_model=cost_model)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(pipeline_module, "_evaluate", failing_evaluate)
+    registry = Registry(tmp_path / "registry.sqlite")
+    try:
+        register_campaign(registry, campaign_id="P2-TEST-FAILED", code_commit=CODE_COMMIT)
+        result = run_p2_campaign(
+            settings=settings,
+            site=site,
+            config=P2CampaignConfig(
+                campaign_id="P2-TEST-FAILED",
+                seed=SEED,
+                expected_block="phase1",
+                calendar_version="fixture-scale",
+            ),
+            provider=FakeProvider(),
+            summary=summary,
+            registry=registry,
+            arrays_root=tmp_path / "arrays",
+        )
+        counts = result.outcome.execution.counts
+        # the campaign completed (no PD36 refusal) and the two ledgers agree on what ran
+        assert counts.evaluations_failed == 1
+        assert result.unique_evaluations_used == counts.unique_evaluations_used
+        recording = result.registry
+        assert recording is not None
+        assert recording.counts.unique_evaluated_specifications == counts.unique_evaluations_used
+        # and the attempt ledger says FAILED, with the run's own transition recorded
+        outcomes = Counter(
+            row[0]
+            for row in registry._conn.execute(
+                "SELECT outcome FROM trial_attempt WHERE campaign_id = ?", ("P2-TEST-FAILED",)
+            )
+        )
+        assert outcomes["failed"] == 1
+        states = Counter(
+            row[0]
+            for row in registry._conn.execute(
+                "SELECT to_state FROM event WHERE entity_id IN (SELECT attempt_id FROM "
+                "trial_attempt WHERE campaign_id = ? AND outcome = 'failed')",
+                ("P2-TEST-FAILED",),
+            )
+        )
+        assert states["running"] == 1
+        assert states["failed"] == 1
+    finally:
+        registry.close()
+
+
 def test_the_registry_records_the_neighborhoods_own_evaluations(tmp_path: Path) -> None:
     """PD52's variants are specifications the campaign **ran**: the registry counts them, and their
     return arrays are stored.

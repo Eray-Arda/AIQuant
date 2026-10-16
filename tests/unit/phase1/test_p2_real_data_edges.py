@@ -118,6 +118,63 @@ def _fixture_copy(
     return root
 
 
+def _make_incomplete(root: Path, *, day: str, hours: int) -> str:
+    """Make the delisted instrument's ``day`` daily bar an INCOMPLETE day (the class-8 shape).
+
+    The venue traded only ``hours`` of the day: the row keeps its published close and gains
+    ``usable=false`` with reason ``outage`` — the panel's own declared cell for an incomplete day
+    (``P1-REAL-0003``'s world carries 218 of them, 3..23 hours, every one with a positive close).
+    Returns the day's published close as the fixture declares it.
+    """
+    path = root / "bars_daily.csv"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    out: list[str] = [lines[0]]
+    close = ""
+    for row in lines[1:]:
+        cells = row.split(",")
+        if cells[0] == DELISTED and cells[3] == day:
+            close = cells[4]
+            cells[6] = str(hours)
+            cells[8] = "false"
+            cells[9] = "outage"
+            out.append(",".join(cells))
+            continue
+        out.append(row)
+    assert close, f"{DELISTED} has no daily row on {day}"
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    return close
+
+
+def _drop_fill_bar(root: Path, *, day: str) -> None:
+    """Remove the delisted instrument's PD20/D83 fill bar of one decision day.
+
+    The venue published no 01:00 bar that day (the site's own builder skips the row when the
+    archive carries none), so any target on the name cannot be filled that day.
+    """
+    path = root / "bars_hourly.csv"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    kept = [
+        row
+        for row in lines[1:]
+        if not (
+            row.split(",")[0] == DELISTED
+            and row.split(",")[2][:10] == day
+            and row.split(",")[10] == "fill_bar"
+        )
+    ]
+    assert len(kept) == len(lines) - 2, "the fixture carries no such fill bar row"
+    path.write_text("\n".join([lines[0], *kept]) + "\n", encoding="utf-8")
+
+
+def _published_close(root: Path, *, day: str) -> Fraction:
+    """The delisted instrument's close as the (possibly edited) copy publishes it."""
+    for row in (root / "bars_daily.csv").read_text(encoding="utf-8").splitlines()[1:]:
+        cells = row.split(",")
+        if cells[0] == DELISTED and cells[3] == day:
+            return Fraction(cells[4])
+    raise AssertionError(f"{DELISTED} has no daily row on {day}")
+
+
 def _legs(*, day: str, names: tuple[str, ...], held_target: Fraction | None) -> Legs:
     """One decision's legs: the held name carries a target, or none at all (D128: it holds).
 
@@ -328,7 +385,7 @@ def test_a_delisted_instrument_is_closed_at_its_last_observed_close(tmp_path: Pa
     assert DELISTED in by_day[last_observed_day].held_after
     # the live-but-dropped reading on the tape's last day: marked at that day's own close, held
     assert by_day[last_observed_day].terminations == ()
-    assert dict(by_day[last_observed_day].carry_mark_provenance) == {DELISTED: "daily_close"}
+    assert dict(by_day[last_observed_day].marks) == {DELISTED: "daily_close"}
     # the day the venue's record is gone: the one held position is closed at its last close
     exit_day = by_day[_next_day(last_observed_day)]
     assert len(exit_day.terminations) == 1
@@ -337,7 +394,7 @@ def test_a_delisted_instrument_is_closed_at_its_last_observed_close(tmp_path: Pa
     assert exit_.instrument_id == DELISTED
     assert exit_.last_observed_day == last_observed_day
     assert exit_.provenance == f"terminated({last_observed_day})"
-    assert dict(exit_day.carry_mark_provenance) == {DELISTED: f"terminated({last_observed_day})"}
+    assert dict(exit_day.marks) == {DELISTED: f"terminated({last_observed_day})"}
     # the exit price is the last close the venue actually published (read from the world again)
     published = {
         bar.instrument_id: bar.close
@@ -356,9 +413,79 @@ def test_a_delisted_instrument_is_closed_at_its_last_observed_close(tmp_path: Pa
     _assert_the_declared_invariants(run)
 
 
-def test_a_live_instrument_dropped_by_the_cross_section_is_marked_at_the_days_close(
+def test_a_held_position_on_an_incomplete_day_marks_at_that_days_own_close(
     tmp_path: Path,
 ) -> None:
+    """Class 8 (the PB5 books' ``held_mark``): an incomplete day is a fresh, real observation.
+
+    The venue traded only part of 2026-03-08, so the panel publishes an unusable bar with a
+    positive close — the shape 218 times over in the real panel. PD23's complete-day rule governs
+    signals, fills and eligibility, never the mark of a position already held: the position is
+    marked at that day's own published close with the books' own provenance string, and the day's
+    P&L is the close-to-close move over that real observation (never an old mark carried forward,
+    D68; never a refusal, which is what the walk did before the class-8 reading landed).
+    """
+    root = _fixture_copy(tmp_path)
+    hours = 8
+    close = _make_incomplete(root, day="2026-03-08", hours=hours)
+    run = _run(root)
+    by_day = {record.day_iso: record for record in run.days}
+    incomplete = by_day["2026-03-08"]
+    provenance = f"incomplete_day_last_close(hours={hours},reason=outage)"
+    assert dict(incomplete.marks) == {DELISTED: provenance}
+    assert DELISTED in incomplete.held_after
+    # the day's P&L is the move between the two published closes the venue actually wrote
+    previous = _published_close(root, day="2026-03-07")
+    quantity = incomplete.held_before[DELISTED]
+    assert incomplete.carry_leg == quantity * (Fraction(close) - previous)
+    # and the next day reads the SAME mark as its opening basis (one continuous held series): the
+    # incomplete label is that day's own receipt and does not persist
+    following = by_day["2026-03-09"]
+    assert dict(following.marks) == {DELISTED: "daily_close"}
+    assert following.held_before[DELISTED] == quantity
+    _assert_the_declared_invariants(run)
+
+
+def test_an_order_without_a_fill_bar_is_unfilled_and_the_record_says_so(tmp_path: Path) -> None:
+    """No PD20/D83 fill bar: the order is unfilled (``no_trade``), recorded, and the run continues.
+
+    The PB5 books' rule for this same panel — "an order with no PD20 fill bar is unfilled, reason
+    ``no_trade``" — applied to the walk: a held position stands where it was (it is never re-priced
+    or dropped), a new position is never invented, nothing is charged (there is no fill), and the
+    day's record names the unfilled order. A whole-evaluation refusal here is what killed both real
+    candidates at the first targeted name whose 01:00 bar the venue never published.
+    """
+    root = _fixture_copy(tmp_path)
+    _drop_fill_bar(root, day="2026-03-06")
+    # the name is held from 03-05 and asked to trade again on 03-06, which cannot be filled
+    run = _run(root)
+    by_day = {record.day_iso: record for record in run.days}
+    blocked = by_day["2026-03-06"]
+    assert blocked.unfilled == ((DELISTED, "no_trade"),)
+    assert blocked.orders == ()
+    assert blocked.held_after[DELISTED] == blocked.held_before[DELISTED]  # the position stands
+    assert blocked.costs.total == 0
+    assert blocked.traded_notional == 0
+    assert by_day["2026-03-07"].held_after[DELISTED] == blocked.held_after[DELISTED]
+    _assert_the_declared_invariants(run)
+
+
+def test_an_unfillable_entry_never_invents_a_position(tmp_path: Path) -> None:
+    """An entry with no fill bar opens nothing: no position is invented for an unfilled order."""
+    root = _fixture_copy(tmp_path)
+    _drop_fill_bar(root, day="2026-03-05")
+    run = _run(root)
+    by_day = {record.day_iso: record for record in run.days}
+    first = by_day["2026-03-05"]
+    assert first.unfilled == ((DELISTED, "no_trade"),)
+    assert first.orders == ()
+    assert DELISTED not in first.held_after
+    assert first.held_before == {}
+    # the next day's own order does fill (its bar exists): the unfilled entry is a one-day gap
+    assert all(record.unfilled == () for record in run.days[1:])
+    assert DELISTED in by_day["2026-03-06"].held_after
+    _assert_the_declared_invariants(run)
+
     """A live instrument the cross-section drops is marked at a fresh close and stays in the book.
 
     The same walk on an untruncated copy: the name carries no target from 2026-03-07 on, but its
@@ -373,7 +500,7 @@ def test_a_live_instrument_dropped_by_the_cross_section_is_marked_at_the_days_cl
     for day in ("2026-03-07", "2026-03-08", "2026-03-09"):
         record = by_day[day]
         assert record.terminations == ()
-        assert dict(record.carry_mark_provenance) == {DELISTED: "daily_close"}
+        assert dict(record.marks) == {DELISTED: "daily_close"}
         assert DELISTED in record.held_after
         # nothing traded, so the position stands and its mark is the day's own published close
         assert record.held_after[DELISTED] == record.held_before[DELISTED]
@@ -407,27 +534,39 @@ def test_a_termination_reads_the_last_day_the_venue_published(
     _assert_the_declared_invariants(run)
 
 
-def test_a_hole_inside_the_tape_refuses_and_is_never_marked_from_a_stale_price(
-    tmp_path: Path,
-) -> None:
-    """No row today but a later row: a data gap refuses with the world's own reason, never a mark.
+def test_a_row_less_day_inside_a_covered_month_is_a_venue_no_trade_day(tmp_path: Path) -> None:
+    """Class 9 (``pb2_design.md`` §8, ``pb5_design.md`` §13): a row-less day of a carried month
+    leaves the mark UNCHANGED, contributes exactly zero, and is recorded.
 
-    The held name's 2026-03-06 row is gone while 2026-03-07 still exists, so the instrument is not
-    terminated — it has an acquisition hole. The walk refuses (``outage``): a held position is never
-    valued from an unobserved day, and a stale mark is never carried into one.
+    The held name's 2026-03-06 row is gone while its other March rows stand: the venue omitted the
+    hours without trades. The held position is marked at its prior observation with the books' own
+    ``venue_no_trade_day(prior_mark=<day>)`` provenance — nothing is refused, nothing is invented,
+    and no value moves. (An **acquisition hole** — a month the instrument's own archive does not
+    carry at all — still refuses: ``test_c3_eval_units.py`` pins that split on the world's read.)
     """
     root = _fixture_copy(tmp_path, hole_days=("2026-03-06",))
-    with pytest.raises(MissingObservationError) as refused:
-        _run(root, target_days=("2026-03-05",))
-    assert refused.value.reason is MissingReason.OUTAGE
-    assert DELISTED in str(refused.value)
+    run = _run(root, target_days=("2026-03-05",))
+    by_day = {record.day_iso: record for record in run.days}
+    gap = by_day["2026-03-06"]
+    assert dict(gap.marks) == {DELISTED: "venue_no_trade_day(prior_mark=2026-03-05)"}
+    assert DELISTED in gap.held_after
+    # the mark is the prior observation, so the whole day is exactly zero for this position
+    assert gap.carry_leg == 0
+    assert gap.post_fill_leg == 0
+    assert gap.gross_pnl == 0
+    assert gap.held_after[DELISTED] == gap.held_before[DELISTED]
+    assert gap.unfilled == ()
+    # the next day resumes from a real observation (the 03-07 close), never from the stale mark
+    following = by_day["2026-03-07"]
+    assert DELISTED in following.held_after
+    _assert_the_declared_invariants(run)
 
 
 def test_the_committed_fixture_world_terminates_nothing() -> None:
     """The certified path is untouched: with every name traded no record shows an exit at all."""
     run = _run(C3, target_days=DAYS)
     assert all(record.terminations == () for record in run.days)
-    assert all(record.carry_mark_provenance == () for record in run.days)
+    assert all(record.marks == () for record in run.days)
     _assert_the_declared_invariants(run)
 
 
@@ -444,6 +583,46 @@ def _settings(spec_path: Path, spec: SearchSpec) -> CampaignSettings:
     )
 
 
+def _campaign_with_a_failing_evaluation(
+    frozen_short_span: tuple[SearchSpec, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    error: Exception,
+    campaign_id: str,
+) -> Any:
+    """A fixture-scale campaign whose FIRST evaluation raises ``error``, everything else real."""
+    from aiquant.campaigns import pipeline as pipeline_module
+
+    spec, spec_path = frozen_short_span
+    settings = _settings(spec_path, spec)
+    site = drawn_site(DRY_RUN_DESIGN, seed=SEED, out_dir=tmp_path / "site", root_name="world")
+    site.write()
+    summary = fixture_scale_summary(site, spec, ProposalLimits.from_spec(spec))  # type: ignore[arg-type]
+    real_evaluate = pipeline_module._evaluate
+    calls: list[int] = []
+
+    def failing_evaluate(
+        request: object, program: object, *, multiplier: int, cost_model: object
+    ) -> object:
+        calls.append(multiplier)
+        if len(calls) == 1:
+            raise error
+        return real_evaluate(request, program, multiplier=multiplier, cost_model=cost_model)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(pipeline_module, "_evaluate", failing_evaluate)
+    result = run_p2_campaign(
+        settings=settings,
+        site=site,  # type: ignore[arg-type]
+        config=P2CampaignConfig(campaign_id=campaign_id, seed=SEED, expected_block="phase1"),
+        provider=FakeProvider(),
+        summary=summary,
+        cost_log=lambda _line: None,
+    )
+    assert len(calls) > 1, "the campaign stopped at the failing evaluation"
+    return result
+
+
 def test_a_crash_inside_an_evaluation_is_a_recorded_exit_not_a_death(
     frozen_short_span: tuple[SearchSpec, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -457,32 +636,12 @@ def test_a_crash_inside_an_evaluation_is_a_recorded_exit_not_a_death(
     scenario runs' own catch is pinned where the synthetic panel reaches the cost stage:
     ``test_p2_campaign.py::test_a_crash_in_a_cost_scenario_is_a_recorded_refusal``.)
     """
-    from aiquant.campaigns import pipeline as pipeline_module
-
-    spec, spec_path = frozen_short_span
-    settings = _settings(spec_path, spec)
-    site = drawn_site(DRY_RUN_DESIGN, seed=SEED, out_dir=tmp_path / "site", root_name="world")
-    site.write()
-    summary = fixture_scale_summary(site, spec, ProposalLimits.from_spec(spec))  # type: ignore[arg-type]
-    real_evaluate = pipeline_module._evaluate
-    calls: list[int] = []
-
-    def crashing_evaluate(
-        request: object, program: object, *, multiplier: int, cost_model: object
-    ) -> object:
-        calls.append(multiplier)
-        if len(calls) == 1:
-            raise KeyError("binance_usdm:DASHUSDT")
-        return real_evaluate(request, program, multiplier=multiplier, cost_model=cost_model)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(pipeline_module, "_evaluate", crashing_evaluate)
-    result = run_p2_campaign(
-        settings=settings,
-        site=site,  # type: ignore[arg-type]
-        config=P2CampaignConfig(campaign_id="P2-TEST-CRASH", seed=SEED, expected_block="phase1"),
-        provider=FakeProvider(),
-        summary=summary,
-        cost_log=lambda _line: None,
+    result = _campaign_with_a_failing_evaluation(
+        frozen_short_span,
+        tmp_path,
+        monkeypatch,
+        error=KeyError("binance_usdm:DASHUSDT"),
+        campaign_id="P2-TEST-CRASH",
     )
     counts = result.outcome.execution.counts
     # the crash is a candidate-level outcome, recorded with its own name, not a process death
@@ -493,7 +652,46 @@ def test_a_crash_inside_an_evaluation_is_a_recorded_exit_not_a_death(
     # attempted/failed/completed identity holds
     assert counts.evaluations_completed >= 1
     assert counts.evaluations_attempted == counts.evaluations_completed + counts.evaluations_failed
-    assert len(calls) > 1
     # the record was still written, with the sha256 the CLI prints
     assert result.record_path is not None
     assert result.record_sha256 is not None
+
+
+def test_a_failed_evaluation_publishes_the_missing_instrument_and_day(
+    frozen_short_span: tuple[SearchSpec, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record says **what** was missing, not only the exception's class (P1-REAL-0003).
+
+    The 0003 record could say only ``evaluation_failed:MissingObservationError: 2``: the class, not
+    the instrument or the day, so the run's story had to be re-derived by loading the panel and
+    walking it again. A failed evaluation now publishes its own message (the exit evidence beside
+    the exit map, and the CLI's failures line prints it), exactly as the PB5 books' skip receipts
+    name the skipped instrument.
+    """
+    missing = (
+        "binance_usdm:DASHUSDT: held on 2022-02-26, not traded today and the world does not price "
+        "it (reason outage); a held position is never marked from an unobserved day"
+    )
+    result = _campaign_with_a_failing_evaluation(
+        frozen_short_span,
+        tmp_path,
+        monkeypatch,
+        error=MissingObservationError(missing, reason=MissingReason.OUTAGE),
+        campaign_id="P2-TEST-EVIDENCE",
+    )
+    record = result.outcome.record
+    assert record["pipeline_exits"]["evaluation_failed:MissingObservationError"] == 1
+    rows = record["evaluation_failures"]
+    assert len(rows) == 1
+    assert rows[0]["code"] == "MissingObservationError"
+    assert rows[0]["detail"] == missing
+    assert "binance_usdm:DASHUSDT" in rows[0]["detail"]
+    assert "2022-02-26" in rows[0]["detail"]
+    assert rows[0]["attempt_id"].startswith("P2-TEST-EVIDENCE-A")
+    # the operator's surface prints the same evidence, and the accounting block carries it
+    from aiquant.phase1.cli import _failures_line
+
+    line = _failures_line(result.failures)
+    assert "binance_usdm:DASHUSDT" in line
+    assert "2022-02-26" in line
+    assert result.as_mapping()["evaluation_failures"] == [dict(row) for row in rows]

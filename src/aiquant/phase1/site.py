@@ -609,7 +609,7 @@ def build_bar_tables(
             if day_iso in decision_set:
                 fill = by_hour.get((day_iso, FILL_HOUR))
                 if fill is None:
-                    continue  # the venue published no 01:00 bar: the fill refuses at evaluation
+                    continue  # no 01:00 bar: the order is UNFILLED (no_trade), never a refusal
                 hourly_rows.append(
                     _hourly_row(
                         instrument_id=instrument_id, symbol=symbol, row=fill, kind="fill_bar"

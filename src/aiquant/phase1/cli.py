@@ -309,6 +309,19 @@ def _exits_line(exits: Mapping[str, int]) -> str:
     )
 
 
+def _failures_line(failures: Sequence[Mapping[str, object]]) -> str:
+    """What every failed evaluation said — the evidence behind ``evaluation_failed:<class>``.
+
+    The exits line names the class; this names the message, which carries the missing instrument
+    and day (P1-REAL-0003: two candidates died of ``MissingObservationError`` and the record could
+    not say of what). One line per failed evaluation, sorted by attempt id.
+    """
+    if not failures:
+        return "evaluation failures: none"
+    rows = "; ".join(f"{row['attempt_id']} {row['code']}: {row['detail']}" for row in failures)
+    return f"evaluation failures ({len(failures)}): {rows}"
+
+
 def _sources(args: argparse.Namespace) -> PanelSources:
     """The declared real-data roots (the CLI's flags, never a working-directory search)."""
     return PanelSources(
@@ -474,6 +487,7 @@ def run_dry_run(args: argparse.Namespace, *, out: Any) -> int:
         _write(out, _counts_line(counts, record))
         _write(out, _critic_line(record))
         _write(out, _exits_line(result.exits))
+        _write(out, _failures_line(result.failures))
         _write(
             out,
             "record: "
@@ -640,6 +654,7 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
     _write(out, _counts_line(result.outcome.execution.counts, record))
     _write(out, _critic_line(record))
     _write(out, _exits_line(result.exits))
+    _write(out, _failures_line(result.failures))
     _write(
         out,
         "seed block (E-P2-2): " + json.dumps(dict(record["seed_block"]), sort_keys=True),

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 from decimal import Decimal, localcontext
 from fractions import Fraction
+from typing import Any
 
 import pytest
 
@@ -382,3 +383,111 @@ def test_digest_helper_matches_hashlib() -> None:
     """The digest helper is the plain SHA-256 of the UTF-8 bytes."""
     assert sha256_prefixed("abc") == "sha256:" + hashlib.sha256(b"abc").hexdigest()
     assert sha256_prefixed(b"abc") == sha256_prefixed("abc")
+
+
+# ------------------------------------------------------- the held mark on a day without a fresh bar
+def _held_mark_world() -> Any:
+    """A minimal world spanning three months: ``AAAUSDT``'s archive covers January and March.
+
+    ``BBBUSDT`` carries every day (so the world's own day grid spans the gap), ``AAAUSDT`` has rows
+    on 2026-01-30 and 2026-03-02 only, so its 2026-02-15 is a day its archive never covers; and
+    ``BBBUSDT``'s 2026-02-15 is published as an INCOMPLETE day (8 of 24 hours, positive close). The
+    held-mark cases then separate cleanly on one world.
+    """
+    from aiquant.search.eval.world import DailyBar, WorldTables
+
+    def bar(
+        instrument: str,
+        day: int,
+        date_iso: str,
+        *,
+        close: Fraction,
+        hours: int = 24,
+        usable: bool = True,
+        reason: MissingReason | None = None,
+    ) -> Any:
+        return DailyBar(
+            instrument_id=instrument,
+            symbol=instrument.split(":")[-1],
+            day=day,
+            date_iso=date_iso,
+            close=close,
+            quote_volume=Fraction(1_000_000),
+            hours=hours,
+            close_time_iso=f"{date_iso}T23:59:59.999Z",
+            usable=usable,
+            reason=reason,
+        )
+
+    calendar = RegionCalendar(
+        discovery_end="2026-12-31",
+        validation_start="2027-01-01",
+        validation_end="2027-03-31",
+        holdout_start="2027-04-01",
+        holdout_end="2028-09-30",
+    )
+    context = AccessContext.for_evaluator(calendar, declared_region=Region.DISCOVERY)
+    grid = {0: "2026-01-30", 1: "2026-01-31", 2: "2026-02-15", 3: "2026-03-02"}
+    daily = [
+        bar("binance_usdm:AAAUSDT", 0, grid[0], close=Fraction(100)),
+        bar("binance_usdm:AAAUSDT", 3, grid[3], close=Fraction(101)),
+    ]
+    for day, date_iso in grid.items():
+        if day == 2:
+            daily.append(
+                bar(
+                    "binance_usdm:BBBUSDT",
+                    day,
+                    date_iso,
+                    close=Fraction(52),
+                    hours=8,
+                    usable=False,
+                    reason=MissingReason.OUTAGE,
+                )
+            )
+            continue
+        daily.append(bar("binance_usdm:BBBUSDT", day, date_iso, close=Fraction(50 + day)))
+    return WorldTables(
+        context=context,
+        data_version="held-mark-unit-world",
+        release_tables=(),
+        membership_bytes=b"",
+        instruments={},
+        daily=tuple(daily),
+        hourly=(),
+        funding=(),
+        marks=(),
+        membership=(),
+    )
+
+
+def test_the_held_mark_reads_the_books_own_three_cases() -> None:
+    """Class 8 (incomplete), class 9 (row-less inside the archive) and the acquisition hole.
+
+    The declared split (``specs/pb5_design.md`` §12/§13, ``specs/pb2_design.md`` §8): an incomplete
+    day marks at its own last traded close; a row-less day of a month the instrument's own archive
+    carries leaves the mark UNCHANGED with ``venue_no_trade_day(prior_mark=<day>)``; a month the
+    archive never carries is an acquisition hole, and a held position is never marked from it.
+    """
+    world = _held_mark_world()
+    aaa, bbb = "binance_usdm:AAAUSDT", "binance_usdm:BBBUSDT"
+    # a usable bar: the plain close
+    assert world.held_mark_at_day(aaa, 0) == (Fraction(100), "daily_close")
+    # class 9: row-less inside a month the instrument's own archive covers (January)
+    assert world.held_mark_at_day(aaa, 1) == (
+        Fraction(100),
+        "venue_no_trade_day(prior_mark=2026-01-30)",
+    )
+    # the acquisition hole: 2026-02 carries no AAAUSDT row at all -> the world's own reason
+    hole = world.held_mark_at_day(aaa, 2)
+    assert isinstance(hole, Missing)
+    assert hole.reason is MissingReason.OUTAGE
+    # class 8 on the incomplete day: its own published close, with the books' provenance
+    assert world.held_mark_at_day(bbb, 2) == (
+        Fraction(52),
+        "incomplete_day_last_close(hours=8,reason=outage)",
+    )
+    # and a later usable bar reads normally again
+    assert world.held_mark_at_day(aaa, 3) == (Fraction(101), "daily_close")
+    # close_at_day keeps the strict reading (a signal never reads an unusable or absent bar)
+    assert isinstance(world.close_at_day(bbb, 2), Missing)

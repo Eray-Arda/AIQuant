@@ -29,7 +29,7 @@ venue's mark series where a mark bar opens at the same instant.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -148,6 +148,7 @@ def size_orders(
     fill_price_of: Mapping[str, Fraction],
     terms: Mapping[str, InstrumentTerms],
     min_notional: Fraction,
+    unfilled: Collection[str] = (),
 ) -> tuple[SizedOrder, ...]:
     """Size one decision's orders (PD9/R5).
 
@@ -158,17 +159,24 @@ def size_orders(
         fill_price_of: the PD20/D83 fill price per instrument (present for every name that trades).
         terms: the declared contract terms (lot step, minimum notional).
         min_notional: the minimum notional (the fixture's declared metadata value).
+        unfilled: the names whose fill bar the venue published none of. No order is created for
+            them: an unfilled order leaves the held position where it was and opens nothing new
+            (the PB5 books' ``no_trade`` rule, ``crypto/baselines/daily.py`` design section 6/PD24),
+            and the day's record publishes the receipt. Empty on every certified path.
 
     Returns:
-        One :class:`SizedOrder` per name with a target, in the given order.
+        One :class:`SizedOrder` per name with a target the world can fill, in the given order.
 
     Raises:
-        EvaluationInputError: a name that must trade has no fill price.
+        EvaluationInputError: a name that must trade has no fill price and is not declared unfilled
+            (the two inputs contradict each other: a genuine internal inconsistency, never data).
     """
     orders: list[SizedOrder] = []
     for order in target_orders:
         if order.target_weight is None:
             continue  # no target: the realised position stands (D128)
+        if order.instrument_id in unfilled:
+            continue  # no fill bar: the order is not filled today, the position stands (no_trade)
         held = holdings.get(order.instrument_id, Fraction(0))
         weight = order.target_weight
         needs_price = weight != 0 or held != 0
@@ -176,7 +184,7 @@ def size_orders(
         if needs_price and fill_price is None:
             raise EvaluationInputError(
                 f"{order.instrument_id}: a filled order needs its PD20/D83 fill price; the world "
-                "declares none at this decision"
+                "declares none at this decision and the name is not in the unfilled set"
             )
         instrument_terms = terms.get(order.instrument_id)
         if instrument_terms is None:
