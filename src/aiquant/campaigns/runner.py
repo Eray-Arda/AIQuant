@@ -547,6 +547,7 @@ def run_campaign(
     reuse_prior_evaluations: bool = False,
     prior_evaluations: PriorEvaluations | None = None,
     timer: Callable[[], float] | None = None,
+    progress: Callable[[str], None] | None = None,
 ) -> CampaignOutcome:
     """Run one campaign end to end and return its record.
 
@@ -623,6 +624,11 @@ def run_campaign(
             evaluation batch, so the walks are timed and the workers stay pure. ``None`` (the
             certified callers) measures nothing: the campaign reports ``evaluation_seconds = None``,
             never a zero.
+        progress: the sink for **one progress line per evaluation batch** (§19.4): the stage, the
+            batch size, the mode and workers actually used and the batch's measured seconds, written
+            through the caller's own log sink. It is operator evidence only — never a record field
+            and never a decision input — so ``None`` (the certified callers) leaves every byte of
+            every record where it was.
 
     Raises:
         CampaignError: any boundary refusal of ``specs/c6_design.md`` §6,
@@ -753,6 +759,7 @@ def run_campaign(
                 panel=panel,
                 prior_evaluations=prior_evaluations,
                 timer=timer,
+                progress=progress,
             ),
             budget=budget,
         )

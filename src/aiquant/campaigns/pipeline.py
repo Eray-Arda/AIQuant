@@ -184,6 +184,12 @@ class CampaignRequest:
     #: clock and the walk's own determinism is untouched. ``None`` (the certified paths) measures
     #: nothing: the campaign's ``evaluation_seconds`` is then ``None``, never a zero.
     timer: Callable[[], float] | None = None
+    #: A sink for **one progress line per evaluation batch** (§19.4): the stage, the batch size,
+    #: the mode and worker count actually used, and the batch's measured wall seconds. It is
+    #: evidence for an operator watching a long campaign — never a record field, never a result,
+    #: never a decision input — so a caller that passes ``None`` (every certified path) runs
+    #: byte-identically and a caller that passes its log sink sees each batch as it finishes.
+    progress: Callable[[str], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -664,6 +670,37 @@ def _merge_workers(
     return workers_used, None
 
 
+def _report_batch(
+    sink: Callable[[str], None] | None,
+    *,
+    stage: str,
+    size: int,
+    workers: int,
+    reason: str | None,
+    seconds: float | None,
+) -> None:
+    """One progress line for one finished evaluation batch (§19.4), or nothing when no sink is set.
+
+    The line names the stage the batch belongs to (``evaluation`` for the 1x walks,
+    ``cost_scenario`` for the PD42 2x/3x walks, ``neighborhood_slot`` for the PD52 slots), its
+    size, the mode and worker count the batch **actually** ran with, and its measured seconds.
+    A batch with no declared clock says ``unmeasured`` rather than a zero ([G p.7]: missing is never
+    zero), and an **empty** batch writes nothing at all: a stage that evaluates nothing did no work,
+    and a line for it would read as progress. This is operator evidence through the caller's own log
+    sink: it is not written into the record, not part of any result, and never an input to a
+    decision, so a campaign with no sink behaves exactly as before.
+    """
+    if sink is None or size == 0:
+        return
+    mode = "serial" if reason is not None else "fork_pool"
+    measured = "unmeasured" if seconds is None else f"{seconds:.3f}"
+    detail = "" if reason is None else f" reason={reason}"
+    sink(
+        f"progress: stage={stage} batch={size} mode={mode} workers={workers} "
+        f"seconds={measured}{detail}"
+    )
+
+
 def _walk(ledger: _Ledger, digest: str, multiplier: int) -> _Walk:
     """One walk of an already-evaluated specification: its program, multiplier and declaration.
 
@@ -886,6 +923,14 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             cost_model=cost_model,
             workers=request.workers,
         )
+        _report_batch(
+            request.progress,
+            stage="evaluation",
+            size=len(batch),
+            workers=batch_workers,
+            reason=batch_reason,
+            seconds=batch_seconds,
+        )
         if batch_seconds is not None and evaluation_seconds is not None:
             evaluation_seconds += batch_seconds
         workers_used, workers_reason = _merge_workers(
@@ -991,6 +1036,14 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         ),
         cost_model=cost_model,
         workers=request.workers,
+    )
+    _report_batch(
+        request.progress,
+        stage="cost_scenario",
+        size=len(cost_batch),
+        workers=batch_workers,
+        reason=batch_reason,
+        seconds=batch_seconds,
     )
     if batch_seconds is not None and evaluation_seconds is not None:
         evaluation_seconds += batch_seconds
@@ -1195,6 +1248,14 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             ),
             cost_model=cost_model,
             workers=request.workers,
+        )
+        _report_batch(
+            request.progress,
+            stage="neighborhood_slot",
+            size=len(slot_batch),
+            workers=batch_workers,
+            reason=batch_reason,
+            seconds=_batch_seconds,
         )
         if _batch_seconds is not None and evaluation_seconds is not None:
             evaluation_seconds += _batch_seconds

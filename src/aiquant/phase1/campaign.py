@@ -665,7 +665,10 @@ def run_p2_campaign(
             campaign unrecorded with a pure counter (fixture-scale runs and tests).
         arrays_root: where the per-attempt return arrays are written (required with ``registry``).
         seed_manifest: the frozen 0C manifest, when the seed is claimed to belong to its block.
-        cost_log: a sink for the printed cost plan (the CLI passes its stdout; ``None`` is silent).
+        cost_log: a sink for the printed cost plan **and** for the one-line-per-evaluation-batch
+            progress report (§19.4: the stage, the batch size, the mode and workers actually used
+            and the batch's measured seconds — operator evidence, never a record field). The CLI
+            passes its stdout; ``None`` is silent.
         cache_dir: the versioned on-disk cache of the world's decision panel ([G p.32]): ``None``
             keeps the cache in-process (the parent builds it once and the fork inherits it), a
             directory persists it for later campaigns on the same world. A hit is byte-identical to
@@ -847,6 +850,9 @@ def run_p2_campaign(
         reuse_prior_evaluations=reuse_prior_evaluations,
         prior_evaluations=prior_evaluations,
         timer=clock,
+        # the operator's batch progress lines go through the same sink as the cost plan (§19.4):
+        # evidence only, never a record field, so the record's bytes do not depend on this sink
+        progress=cost_log,
     )
     campaign_finished = clock()
     campaign_seconds = campaign_finished - campaign_started

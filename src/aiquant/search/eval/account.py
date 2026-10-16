@@ -31,7 +31,12 @@ from aiquant.search.eval.execution import cost_breakdown as _cost_breakdown
 from aiquant.search.eval.execution import day_funding_charges as _day_funding_charges
 from aiquant.search.eval.execution import size_orders as _size_orders
 from aiquant.search.eval.portfolio import Legs
-from aiquant.search.eval.world import WorldTables, decision_instant_text, fill_instant_text
+from aiquant.search.eval.world import (
+    InstrumentTerms,
+    WorldTables,
+    decision_instant_text,
+    fill_instant_text,
+)
 
 __all__ = ["AccountRun", "DayRecord", "TerminalExit", "run_account"]
 
@@ -182,6 +187,10 @@ def run_account(
         )
     closes = previous_closes or {}
     day_index = {date_iso: index for index, date_iso in world.day_dates.items()}
+    # the declared contract terms, hoisted out of both walks' day loops: the mapping is a pure
+    # function of the world (the declared instrument set and its metadata), and rebuilding it per
+    # day is a set union over every daily and membership row plus a sort (specs/p2_design.md §19)
+    terms = {name: world.terms(name) for name in world.instrument_ids()}
     # the no-cost walk runs independently (R10): its own equity path and therefore its own sizing
     no_cost_records = _walk(
         world,
@@ -195,6 +204,7 @@ def run_account(
         with_funding=False,
         day_index=day_index,
         closes=closes,
+        terms=terms,
     )
     net_records = _walk(
         world,
@@ -208,6 +218,7 @@ def run_account(
         with_funding=with_funding,
         day_index=day_index,
         closes=closes,
+        terms=terms,
     )
     net_equities = tuple(record.equity_end for record in net_records)
     no_cost_equities = tuple(record.equity_end for record in no_cost_records)
@@ -256,6 +267,7 @@ def _walk(
     with_funding: bool,
     day_index: Mapping[str, int],
     closes: Mapping[int, Mapping[str, Fraction]],
+    terms: Mapping[str, InstrumentTerms],
 ) -> list[DayRecord]:
     """One end-to-end walk (the net path or the no-cost path)."""
     records: list[DayRecord] = []
@@ -330,7 +342,7 @@ def _walk(
             holdings=holds,
             equity_pretrade=pretrade_equity,
             fill_price_of=fill_prices,
-            terms={name: world.terms(name) for name in world.instrument_ids()},
+            terms=terms,
             min_notional=min_notional,
             unfilled=unfilled,
         )
