@@ -26,7 +26,7 @@ never touch a registry or a ledger.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from typing import Any, Final, Protocol, TypeAlias
 
@@ -39,6 +39,8 @@ from aiquant.campaigns.screen import (
     FeasibilityOutcome,
     NeighborhoodOutcome,
     cost_screen,
+    dsl_refusal_code,
+    dsl_refusal_detail,
     feasibility_screen,
     neighborhood_screen,
     neighborhood_slots,
@@ -1071,19 +1073,21 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         candidate_digest: str = survivor_hash
         program = ledger.programs[candidate_digest]
         declared = ledger.proposals[candidate_digest].variant.declared_windows_days
-        slot_sources = neighborhood_slots(
-            source=program.canonical_text,
-            declared_windows_days=declared,
-            declared_parameters=ledger.proposals[candidate_digest].variant.declared_parameters,
-            limits=request.limits,
+        declared_slots = list(
+            neighborhood_slots(
+                source=program.canonical_text,
+                declared_windows_days=declared,
+                declared_parameters=ledger.proposals[candidate_digest].variant.declared_parameters,
+                limits=request.limits,
+            )
         )
-        if len(slot_sources) > request.neighborhood_max_slots:
+        if len(declared_slots) > request.neighborhood_max_slots:
             raise CampaignError(
-                f"the neighborhood declares {len(slot_sources)} slots, above PD52's cap "
+                f"the neighborhood declares {len(declared_slots)} slots, above PD52's cap "
                 f"{request.neighborhood_max_slots}",
                 CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
             )
-        ledger.neighborhood_slots += len(slot_sources)
+        ledger.neighborhood_slots += len(declared_slots)
         hashed: list[str | None] = []
         means: dict[str, Fraction] = {
             candidate_digest: ledger.evaluated[candidate_digest].summary.daily_mean
@@ -1105,10 +1109,23 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         slot_batch: list[tuple[int, str, str, CompiledProgram]] = []
         slot_queued: set[str] = set()
         slot_conflict: str | None = None
-        for slot_index, slot in enumerate(slot_sources):
+        for slot_index, slot in enumerate(declared_slots):
+            slot_text = slot.source
+            if slot_text is None:
+                # the declared step has no program at all: its own refusal reason travels with the
+                # slot into the study's record (§16.7), never a bare gap
+                hashed.append(None)
+                continue
             try:
-                slot_program = compile_source(slot, limits=request.limits)
-            except DslError:
+                slot_program = compile_source(slot_text, limits=request.limits)
+            except DslError as error:
+                # the step was built but the grammar refuses it: the DSL's own closed-list code and
+                # detail are written onto the declared slot, so the study records **why**
+                declared_slots[slot_index] = replace(
+                    slot,
+                    refused_code=dsl_refusal_code(error),
+                    refused_detail=dsl_refusal_detail(error),
+                )
                 hashed.append(None)
                 continue
             slot_digest = slot_program.canonical_hash
@@ -1133,7 +1150,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
                 means[slot_digest] = ledger.evaluated[slot_digest].summary.daily_mean
                 continue
             slot_queued.add(slot_digest)
-            slot_batch.append((slot_index, slot, slot_digest, slot_program))
+            slot_batch.append((slot_index, slot_text, slot_digest, slot_program))
         if slot_conflict is not None:
             # the study is refused before anything is authorized or walked: the candidate carries a
             # refused neighborhood (no median — missing is never zero), counted as a
@@ -1142,7 +1159,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             updated[survivor.attempt_id] = survivor.with_values(
                 neighborhood=refused_neighborhood(
                     candidate=candidate_digest,
-                    slots=slot_sources,
+                    slots=declared_slots,
                     canonical_hashes=hashed,
                     selected_net_mean=means[candidate_digest],
                     code=DECLARATION_CONFLICT,
@@ -1171,7 +1188,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         workers_used, workers_reason = _merge_workers(
             workers_used, workers_reason, batch_workers, batch_reason
         )
-        for (slot_index, slot, slot_digest, _slot_program), result in zip(
+        for (slot_index, slot_source, slot_digest, _slot_program), result in zip(
             slot_batch, slot_results, strict=True
         ):
             run_report = NeighborhoodTrial(
@@ -1179,7 +1196,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
                 owner_canonical_hash=candidate_digest,
                 owner_family=ledger.proposals[candidate_digest].family,
                 slot_index=slot_index,
-                source=slot,
+                source=slot_source,
                 canonical_hash=slot_digest,
                 evaluation=None if isinstance(result, _FailedEvaluation) else result,
                 refused_code=result.code if isinstance(result, _FailedEvaluation) else None,
@@ -1209,7 +1226,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             neighborhood_trials.append(run_report)
         neighborhood = neighborhood_screen(
             candidate=candidate_digest,
-            slots=slot_sources,
+            slots=declared_slots,
             canonical_hashes=hashed,
             selected_net_mean=means[candidate_digest],
             slot_net_means=means,

@@ -38,7 +38,7 @@ from aiquant.campaigns.phases import planted_site
 from aiquant.campaigns.pipeline import DECLARATION_CONFLICT
 from aiquant.campaigns.proposer import hypothesis_card
 from aiquant.campaigns.runner import CampaignSettings, run_campaign
-from aiquant.campaigns.screen import neighborhood_slots
+from aiquant.campaigns.screen import UNIVERSE_VARIANT, DeclaredSlot, neighborhood_slots
 from aiquant.campaigns.seeds import ManifestShape, draw_manifest
 from aiquant.search.dsl import DslError, compile_source, load_limits
 from aiquant.search.stats.spec import C4Parameters
@@ -96,11 +96,13 @@ def _variant(*, name: str, source: str, window: int, cap: int) -> Variant:
     )
 
 
-def _universe_variant_text(source: str, *, window: int, cap: int) -> str:
+def _universe_variant_text(source: str, *, window: int, cap: int) -> str | None:
     """The PD52 universe variant of one declared source, from the pipeline's own generator.
 
     The neighborhood's slot sources are built from the **canonical text** (CR9), so the test builds
-    them through the same call the pipeline makes — no convention is re-implemented here.
+    them through the same call the pipeline makes — no convention is re-implemented here. The
+    universe variant is the last declared slot and always has a source (it is a text substitution,
+    not a parameter step).
     """
     limits = load_limits(Path("specs/search_spec.yaml"))
     program = compile_source(source, limits=limits)
@@ -110,23 +112,27 @@ def _universe_variant_text(source: str, *, window: int, cap: int) -> str:
         declared_parameters=(("cap", Fraction(cap)),),
         limits=limits,
     )
-    return slots[-1]
+    variant = slots[-1]
+    assert variant.slot_kind == UNIVERSE_VARIANT
+    return variant.source
 
 
-def _compiled_hashes(slots: tuple[str, ...]) -> set[str]:
+def _compiled_hashes(slots: tuple[DeclaredSlot, ...]) -> set[str]:
     """The canonical hashes of the slots that compile (the pipeline's own rule, DslError -> None).
 
-    PD52 declares a parameter step per declared parameter, which the generator appends as a source
-    comment; the frozen grammar refuses a comment line in a block text, so those slots do not
-    compile and the pipeline records them as uncompiled (``canonical_hash = ""``). That is a
-    recorded reading of this package (reported, not fixed here: it is the step's own binding
-    question, D155 §(2)), and the collision tests must compare the slots that really have hashes.
+    PD52 declares a parameter step per declared parameter and the step is an exact-literal
+    substitution (``specs/p2_design.md`` §16.7), so it compiles like any other slot; a slot whose
+    step could not be built at all carries no source and a published refusal code, which the
+    pipeline records on the study instead of a hash (``screen.DeclaredSlot``). The collision tests
+    below compare the slots that really have hashes, exactly as the pipeline's own dedup does.
     """
     limits = load_limits(Path("specs/search_spec.yaml"))
     hashes: set[str] = set()
     for slot in slots:
+        if slot.source is None:
+            continue
         try:
-            hashes.add(compile_source(slot, limits=limits).canonical_hash)
+            hashes.add(compile_source(slot.source, limits=limits).canonical_hash)
         except DslError:
             continue
     return hashes

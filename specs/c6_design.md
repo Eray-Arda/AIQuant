@@ -398,9 +398,10 @@ controller's to rule at `reports/gate_c/`. No code path floors, omits or special
   narrowest reading, and the one that lets two caps share one trial budget slot). **The neighborhood
   slot path is the unguarded twin**: a PD52 slot whose canonical text collides with an
   already-evaluated walk reuses that walk's mean under the owner's declaration (the slot's own
-  declared value is PD52's parameter step, which the neighborhood study currently declares as a
-  source comment only — the step's *binding* is a separate question, part of (a)/(c) above and not
-  invented here).
+  declared value is PD52's parameter step, whose *construction* is settled in ``specs/p2_design.md``
+  §16.7: an exact-literal substitution the grammar accepts, so a declared step is a real, walkable
+  specification (the comment-line spelling this paragraph recorded was refused by the grammar). The
+  step's *binding* remains a separate question, part of (a)/(c) above and not invented here).
 
 ## 8. Campaign-level parallelism (designed in from day one)
 

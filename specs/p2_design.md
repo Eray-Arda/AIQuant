@@ -1547,3 +1547,98 @@ multi-round, the reconciliation, the exits), the declaration twin (candidate/can
 candidate/slot, slot/slot, the missing-declaration refusal and the still-reused same-declaration
 duplicate), the per-round counts, the runtime/cost block against a stub clock and the printed plans,
 and the three miss reasons end to end (a new specification, a moved tape, a failed prior attempt).
+
+### 16.7 The parameter step is an exact-literal perturbation (PD52's declared grid; PD57's one construction)
+
+**The finding (reproduced, on the real slot path).** `screen._with_parameter` built a declared
+parameter step by appending `# parameter <name> = <value>` to the owner's **canonical text**. The
+frozen grammar has no production for a comment line: `parse_unit` reads it as a block line with the
+empty key and refuses the whole unit —
+
+    UNRESTRICTED_CODE_EXECUTION at parse: unknown block key ''; the closed key set is
+    ['strategy', 'score', 'mask', 'portfolio', 'gross_limit', 'decision', 'execution']
+
+Measured on the fixture planted world with one declared parameter: the study declared **5** slots
+(2 window steps, 2 parameter steps, 1 universe variant), recorded **3** evaluations, and both
+parameter steps carried `canonical_hash = ""` with **no reason**. So for **any** candidate that
+declares a parameter — the v5 prompt teaches one (`floor`) — the study's median was computed without
+its parameter steps while `neighborhood_variant_slots` counted them, and the gap
+(`neighborhood_variant_slots > neighborhood_evaluations`) had no published explanation. PD52's grid
+is part of the frozen decision function (PD57: identically constructed in null campaigns,
+calibration, certification and Phase 1), so this was a silent reduction of the declared study
+exactly for the candidates that use a tunable, and [G p.29]'s "Choose neighborhoods before
+evaluating them … Evaluate all members and keep their trials" was not satisfied by a slot that was
+neither evaluated nor refused.
+
+**The rule (the controller's).** Every declared slot of PD52's grid must be a **genuine, compilable
+perturbation**, and a declared slot that has no walk must carry a **published refusal reason** in
+the study's record: *declared slots = distinct walks + duplicates + refusals*, with nothing dropped
+silently and nothing approximated.
+
+**The construction: exact-literal substitution.** The step's source is the owner's own text with
+every reference the program reads as the declared symbol replaced by the stepped value rendered as a
+**literal the grammar accepts** (`dsl.grammar.literal_text`, the compiler's own renderer, so the
+literal's canonical rendering is byte for byte the text the compiler would have written). The
+declaration lines are kept unchanged and the replacement is a leaf-for-leaf rewrite of the owner's
+own expression trees, so:
+
+* the **evaluated program is the owner's program at that value**: the reference engine resolves a
+  declared symbol to the declared exact rational and a literal to its own value "exactly where a
+  numeric literal would" sit (T7's unit-polymorphic rule; `dsl.library.evaluate`), and
+  `tests/unit/search/test_c3_declared_parameters.py::test_a_bound_symbol_and_its_literal_evaluate_identically`
+  already pins the symbol/literal pair's evaluated equality;
+* the **unit** is the position's own: T7 makes the literal adopt the sibling operand's unit, exactly
+  as R20 anchored the symbol it replaces. Nothing is converted or guessed — the value is written
+  where the symbol was and nothing else moves — and a value that cannot be written there is a
+  refusal (below), never a conversion;
+* the slot's **canonical text differs from the owner's** (a literal stands where a symbol stood), so
+  a step never collides with its own owner's text: the accounting package's `_reuse_conflict` /
+  `_declaration_conflict` gates and the C6-R17 interim identity question stay exactly where D155
+  §(2) left them (§16.2).
+
+The step is `screen.PARAMETER_VALUE_STEP = Fraction(1)` — PD52's "±1 step on each declared
+parameter", the value the construction always carried (`step = Fraction(1)`, unchanged).
+
+**Refusals — a code and a detail, never a guess.** Two cases are recorded refusals on the slot:
+
+* **the value has no exact literal**: the declared value is not an exact rational (a float, a
+  string). `literal_text` of the float's binary expansion is not the declared decimal, and the
+  evaluator's own rule refuses a non-rational declaration rather than approximating it
+  (`eval.evaluate._declared_parameters_of`), so no *exact* step exists → `parameter_value_not_exact`.
+  (This branch is defensive today: `proposer.prompt.variant_from_mapping` already converts every
+  declared value with `Fraction(str(value))`.)
+* **the literal step is not a legal program**: the owner's text does not parse, or the substituted
+  program is refused by the grammar / limits (a symbol in a position only an identifier may occupy,
+  a type refusal) → the DSL's **own closed-list refusal code** and detail (e.g.
+  `CROSS_SECTIONAL_UNIVERSE_NOT_ELIGIBLE`), never a silent drop and never a different program.
+
+A symbol the program does not read is **not** a refusal: a name the declared field table carries
+(R20: a field is never shadowed by a declared symbol) or a name no expression references is an inert
+declaration, so the slot's text is the owner's own and the study records it as the duplicate it is
+(C6-R4: the slots are counted over declared slots while the evaluations actually run are deduplicated
+by canonical hash).
+
+**The record.** `NeighborhoodSlot` gains `refused_code` and `refused_detail`; `NeighborhoodOutcome`
+publishes the reconciliation — `variant_slots == evaluations_run + deduplicated_slots +
+refused_slots`, where `deduplicated_slots` are the slots whose hash repeats an earlier slot of the
+same study (C6-R4's counting) and `refused_slots` are the slots carrying a reason code — so every
+declared slot carries **either its walk (its own, a `duplicate_of` link to one, or a
+differently-written walk of the same canonical text reused under the requester's own declaration,
+§16.2) or an explicit refusal reason**, and `neighborhood_variant_slots >
+neighborhood_evaluations` is explained by the study's own record. A study **refused before it ran**
+(§16.2) keeps its contract: `median_net_mean` is `None` exactly there, and the study-level code
+names the refusal. The campaign record's `neighborhood_study` block is unchanged in shape
+(`neighborhood_variant_slots`, `neighborhood_evaluations`, `rejected`): no new record key is
+invented, so the certified bytes stay where they are.
+
+**Scope.** Every certified path declares no parameter (`campaigns/proposer.py`'s scripted families:
+`declared_parameters=()`), so no certified campaign contains a parameter step: the certified pins
+(`41beacce…`, `ebdfb193…`) and the hand fixture's own declared readings (7 declared slots → 6
+distinct evaluations, checked by its oracle) re-verify byte for byte. PD52's slot **order** and
+**count** are unchanged (window steps, then one below/above pair per declared parameter, then the
+universe variant), so a parameterized candidate's `variant_slots` is the same number it always was —
+its slots now walk. Named tests: the parameterized study's slots compile, walk and enter the median
+(`test_c6_parameter_step.py`), the stepped literal is the declared value ± the step exactly (an
+integer and a decimal case, against the compiler's own rendering of the hand-written literal), the
+refusal shapes with their codes and the still-running study, the reconciliation, the no-parameter
+regression and the certified-digest re-verification.
