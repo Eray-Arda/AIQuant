@@ -1665,8 +1665,8 @@ supersedes for the real path, and only for it**.
 | live manifest the site read (`data/reports/pb5/inputs/klines_manifest.json`) | sha256 `4bc5cee3136b917129a328802715c7739376eb0a08c1d907cb63486c9b78464c`, 32,813 entries (24,411 monthly `um_klines` + 8,216 daily + 186 `spot_klines`) |
 | merged manifest the PB1 backfill produced (`data/reports/pb1/census/staged/pb5_inputs_klines_manifest_with_backfill.json`) | sha256 `b466046c4a660414c818aae4830e08e6517025d83c0241578f64b76fd6972a5d`, 38,641 entries (24,411 monthly + **14,044 daily** + 186 `spot_klines`) |
 | backfill pass manifest (`data/reports/pb1/backfill/archive_manifest.json`) | sha256 `3ab4ac64f4e444d8befa9813e18b0797f3c50efa99b5a319c7dc948ee53871ec`, 5,828 daily entries over **87 distinct days** (5,505 downloaded + 323 already present, its own `measurement`), every entry checksum-verified |
-| 2022-02 monthly coverage | every monthly `2022-02` entry ends `2022-02-25T23:59:59.999Z`; the venue's daily `2022-02-26` files (49 symbols) are in the merged manifest and absent from the live one |
-| 2022-04 monthly coverage | every monthly `2022-04` entry starts `2022-04-03T00:00:00.000Z`; the daily `2022-04-01` files (50 symbols) are in the merged manifest and absent from the live one |
+| 2022-02 monthly coverage | **50 of the 153** monthly `2022-02` entries end `2022-02-25T23:59:59.999Z` (101 end 02-28; 2 end earlier still); the venue's daily `2022-02-26` files (49 symbols) are in the merged manifest and absent from the live one |
+| 2022-04 monthly coverage | **51 of the 160** monthly `2022-04` entries start `2022-04-03T00:00:00.000Z` (103 start 04-01; 2 start 04-01T03:00); the daily `2022-04-01` files (50 symbols) are in the merged manifest and absent from the live one |
 | eligible-but-unpriced instrument-days in the 0008 world (its own `world/bars_daily.csv` against the PB2 log's eligible sets, restricted to the panel's 1,371 decision days) | **38**, on exactly two decision days: 2022-02-26 (18 names) and 2022-04-01 (20 names) |
 | every one of those names | has a checksum-verified daily archive in the merged manifest and its bytes under `data/raw/binance/<snapshot_id>/` |
 
