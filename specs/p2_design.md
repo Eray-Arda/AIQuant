@@ -409,6 +409,10 @@ dropped ledger rows by primary reason, and the settlement holes (the class-13 de
 | the campaign's own record is an artifact (§13.9) | `test_p2_campaign.py::test_the_real_site_layout_puts_the_record_beside_the_world`, `::test_the_record_and_its_exit_breakdown_are_persisted`, `test_p2_cli.py::test_the_campaign_branch_prints_the_counts_and_persists_the_record` |
 | a zero-evaluation campaign names the gate that stopped it (§13.9) | `test_p2_campaign.py::test_a_campaign_the_critic_stops_before_the_pipeline_names_the_gate`, `::test_the_record_and_its_exit_breakdown_are_persisted` |
 | the neighborhood's evaluations reach the registry (§13.10) | `test_p2_campaign.py::test_the_registry_records_the_neighborhoods_own_evaluations` |
+| a delisted instrument is closed at its last observed close (§13.11) | `test_p2_real_data_edges.py::test_a_delisted_instrument_is_closed_at_its_last_observed_close`, `::test_a_termination_reads_the_last_day_the_venue_published` |
+| a live instrument the cross-section drops is marked at the day's own close (§13.11) | `test_p2_real_data_edges.py::test_a_live_instrument_dropped_by_the_cross_section_is_marked_at_the_days_close` |
+| an acquisition hole refuses, and the certified path is untouched (§13.11) | `test_p2_real_data_edges.py::test_a_hole_inside_the_tape_refuses_and_is_never_marked_from_a_stale_price`, `::test_the_committed_fixture_world_terminates_nothing` (plus the whole `tests/integration/test_c3_fixtures.py` oracle) |
+| a crash inside an evaluation is a recorded exit (§13.12) | `test_p2_real_data_edges.py::test_a_crash_inside_an_evaluation_is_a_recorded_exit_not_a_death` |
 | the D148 block is printed before any data read | `test_p2_cli.py::test_the_plan_prints_the_d148_benchmark_block` |
 | the [G p.26] attempt mapping is the registry's own (`attempts`, `unique_evaluated_specifications`, the arrays) | `test_p2_campaign.py::test_the_registry_counts_equal_the_runner_counts` |
 | no test reads `data/` | `test_p2_cli.py::test_no_phase1_test_names_a_data_path` (a static scan of the test package) |
@@ -748,3 +752,70 @@ and `statistically_analyzable_trials` covers the variants' returns. Tests:
 `test_p2_campaign.py::test_the_registry_records_the_neighborhoods_own_evaluations` (the counts'
 identity, the row arithmetic and the arrays) and the CLI branch test above (its printed
 `accounting.registry` block).
+
+### 13.11 A held instrument the world stops pricing: the walk's class-8/9/10 readings
+
+The first real evaluation of P1-REAL-0002 (2026-10-16) died **inside the account walk**:
+`search/eval/account.py` built the day's carry leg as `Σ q · (fill_prices[name] − close_before)`
+over every held name, and the name the book held that day was `binance_usdm:DASHUSDT`, a **delisted**
+contract: its ranked rows stop mid-region, so its cell leaves the cross-section (no target, hence no
+PD20/D83 fill price) while the position is still on the books — `KeyError`. Gate C never saw the
+edge: every fixture instrument has a full tape, and a held name always carried a target there.
+
+The reading is **already declared**, in the PB5 crypto books, and is reused verbatim rather than
+invented (`_carry_marks`; `MissingReason.TERMINATED` exists for exactly this fact,
+`search/dsl/errors.py:173-183`):
+
+* **class 10 — the venue ENDED the instrument.** No row on the day and no row later: a delisted
+  contract's record simply stops (the M2 daily contract carries no termination cell, §12 E-P2-4).
+  The held position is **closed at its last observed close** — D52/D55's last-valid-close convention,
+  as the PB5 books do it (`crypto/baselines/daily.py:82-84,135-140`: "the held positions CLOSED this
+  day because the venue terminated their instrument … realized at that day's close … with no cost
+  … and gone from the book afterwards"; `crypto/baselines/trend.py::held_mark:1054-1096` returns
+  `terminated(<last day>)` when the day's month is strictly after the symbol's last archived period)
+  — **realized with no cost** (a venue that stopped publishing produces no fill to charge: [G p.18]'s
+  traded notional is zero), **gone from the book afterwards**, and **still attributed to the side it
+  was held on** ([G p.20]'s "market direction cannot hide a failing leg", so the C3 oracle's
+  `long_only_total + short_only_total = Σ gross_pnl` identity keeps holding).
+* **class 8/9 — the instrument is live but today's row is not in the cross-section** (the mask or
+  the score excluded it): a held position is marked at a **fresh, real observation**, never an old
+  mark carried forward (D68), so the mark is today's own close — which is also the day's
+  `closes_after` value, leaving the post-fill leg zero and the position held.
+* **an acquisition hole — no row today and the tape continues**: there is nothing real to observe,
+  so the walk refuses with the world's own reason code (`outage`); a data gap is never masked by a
+  stale price. (The *unresolved* terminal — a holding the world does not price and that no rule
+  resolves — is what `screen.py:187-201`'s `unresolved_terminal_positions` rejects; D130.)
+
+The implementation keeps the walk's shape: `world.tape_has_ended` (the class-10 fact, read from the
+daily table alone) plus **one** opening-price mapping per day — the fill price where a fill exists,
+the class-8/9 close or the class-10 exit price otherwise — which the carry leg, the realized leg and
+the side attribution all read, together with the day's **opening** book. Nothing else is
+special-cased, and the day's own record publishes what happened
+(`DayRecord.terminations`, `DayRecord.carry_mark_provenance`, read by the paper trail only; the
+certified paths' bytes are unchanged — `tests/integration/test_c3_fixtures.py` and `make oracles`
+are green, and the C3 oracle's side-attribution identity
+(`long_only_total + short_only_total = Σ gross_pnl`, `test_c3_fixtures.py:720`) holds on the new edge
+too). Tests: `test_p2_real_data_edges.py::test_a_delisted_instrument_is_closed_at_its_last_observed_close`,
+`::test_a_live_instrument_dropped_by_the_cross_section_is_marked_at_the_days_close`,
+`::test_a_termination_reads_the_last_day_the_venue_published` (both cut points),
+`::test_a_hole_inside_the_tape_refuses_and_is_never_marked_from_a_stale_price` and
+`::test_the_committed_fixture_world_terminates_nothing` — each driven over a copy of the committed C3
+fixture world under `tmp_path`, with one instrument's tape cut exactly as a venue's record stops.
+
+### 13.12 An unexpected crash inside an evaluation is a recorded exit, never a process death
+
+P1-REAL-0002's second failure mode: the `KeyError` above escaped `execute_campaign`, so the whole
+campaign — the money already spent included — produced **no record and no reason**. [G p.26] is
+explicit that a failed contribution is counted to the attempted-search accounting and **carries no
+return vector**; the candidate is dropped and the campaign carries on. `campaigns/pipeline.py` now
+catches `Exception` (after the typed `EvaluationError` branch, which keeps its own code) on all
+three evaluation paths — the 1x trial, the PD42 2x/3x scenarios (where the crash turns into a
+non-passing `CostOutcome` with the exception's name as its code, since a candidate with no 2x/3x
+mean cannot be screened) and PD52's variant slots — records `unexpected:<ExceptionName>` in
+`failure_reasons`, consumes the run's slot in `unique_hashes`, and appends the candidate with the
+exception's name as its **reason code**. §13.9's machinery then surfaces it without a traceback: the
+record's `pipeline_exits` names `evaluation_failed:KeyError` (or `evaluation_failed:<code>`), the
+CLI's exits line prints it, and the next candidate is evaluated normally. The counters keep the
+declared identity `attempted − failed == completed`. Test:
+`test_p2_real_data_edges.py::test_a_crash_inside_an_evaluation_is_a_recorded_exit_not_a_death` (a
+fixture-scale campaign whose first `_evaluate` raises, with the other candidates still evaluated).

@@ -396,6 +396,43 @@ class WorldTables:
         self._gate(Store.NORMALIZED_BARS, day_iso)
         return tuple(row for row in self.membership if row.decision_time_iso == decision_iso)
 
+    def tape_has_ended(self, instrument_id: str, day_iso: str) -> bool:
+        """Whether the instrument's published tape ends **before** ``day_iso`` (the venue ended it).
+
+        The world's daily rows are the venue's own record for the panel, and a delisted contract's
+        ranked rows simply stop (the M2 daily contract carries no termination cell; ``specs/
+        p2_design.md`` §12 E-P2-4): an instrument with no row on ``day_iso`` or later has been
+        ENDED by the venue. That is the class-10 fact the PB5 books read from the archive's periods
+        ("the day's month is strictly after the symbol's last archived period, the venue ENDED the
+        instrument", ``crypto/baselines/trend.py``: the held position is closed at its last
+        observed close there). A hole **inside** the tape — no row today, but a later one exists —
+        is a data gap, not a termination, and a held position is never marked from an unobserved
+        day.
+
+        Raises:
+            EvaluationInputError: the day is not a day of this world, or the instrument is not
+                declared by it at all (an undeclared instrument has no tape to reason about).
+        """
+        index = self._day_index_of(day_iso)
+        bars = [bar for bar in self.daily if bar.instrument_id == instrument_id]
+        if not bars:
+            raise EvaluationInputError(
+                f"{instrument_id}: the world declares no daily bar for it, so its tape has no end "
+                "to read (an undeclared instrument is not a terminated one)"
+            )
+        return all(bar.day < index for bar in bars)
+
+    def _day_index_of(self, day_iso: str) -> int:
+        """The day index of a quoted date.
+
+        Raises:
+            EvaluationInputError: the date is not a day of this world.
+        """
+        for index, date_iso in self.day_dates.items():
+            if date_iso == day_iso:
+                return index
+        raise EvaluationInputError(f"{day_iso}: not a day of this world")
+
     # -- availability-gated value reads ------------------------------------------------------
     def daily_bar(self, instrument_id: str, day: int) -> DailyBar | None:
         """The daily bar of one instrument on one day index, or ``None`` (no region gate here).

@@ -24,6 +24,7 @@ from datetime import date, timedelta
 from fractions import Fraction
 
 from aiquant.crypto.ledger.costs import CostModel
+from aiquant.search.dsl import Missing, MissingReason
 from aiquant.search.eval.errors import EvaluationInputError, MissingObservationError
 from aiquant.search.eval.execution import CostBreakdown, FundingCharge, SizedOrder
 from aiquant.search.eval.execution import cost_breakdown as _cost_breakdown
@@ -32,7 +33,29 @@ from aiquant.search.eval.execution import size_orders as _size_orders
 from aiquant.search.eval.portfolio import Legs
 from aiquant.search.eval.world import WorldTables, decision_instant_text, fill_instant_text
 
-__all__ = ["AccountRun", "DayRecord", "run_account"]
+__all__ = ["AccountRun", "DayRecord", "TerminalExit", "run_account"]
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalExit:
+    """One held position the venue's tape ended under: closed at its last observed close.
+
+    The class-10 decision of the PB5 books (``crypto/baselines/daily.py``: "The position is
+    realized at that day's close - the D52/D55 last-valid-close convention - with no cost (the
+    venue no longer trades; the cost model prices executed orders) and is gone from the book
+    afterwards"), read from the M2 tables alone because the daily contract carries no termination
+    cell (``specs/p2_design.md`` §12 E-P2-4).
+    """
+
+    instrument_id: str
+    quantity: Fraction
+    last_observed_day: str
+    price: Fraction
+
+    @property
+    def provenance(self) -> str:
+        """The PB5 books' own label for this resolution (class 10)."""
+        return f"terminated({self.last_observed_day})"
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +87,15 @@ class DayRecord:
     long_contribution: Fraction
     short_contribution: Fraction
     identity_residual: Fraction
+    #: The held positions CLOSED this day because the venue ended their instrument (class-10
+    #: decision), sorted by instrument: realized at the last observed close, no cost, gone from the
+    #: book afterwards. Empty on every synthetic/certified path (their worlds terminate nothing).
+    terminations: tuple[TerminalExit, ...] = ()
+    #: The mark provenance of the held names that had **no** PD20/D83 fill price today: the
+    #: class-8/9/10 readings the carry leg used for them (``daily_close`` for a live instrument the
+    #: cross-section dropped, ``terminated(<last day>)`` for one the venue ended). Sorted; empty
+    #: on every synthetic/certified path.
+    carry_mark_provenance: tuple[tuple[str, str], ...] = ()
 
     @property
     def traded_notional(self) -> Fraction:
@@ -252,10 +284,33 @@ def _walk(
             instrument_ids=sorted(holds),
             closes=closes,
         )
+        # A held name the cross-section no longer carries (its cell is excluded, so it has no
+        # target and no PD20/D83 fill price) is marked — and, when the venue has ENDED its
+        # instrument, realized — by the declared class-8/9/10 readings (see _carry_marks).
+        carry_marks, terminal_exits = _carry_marks(
+            world,
+            index=index,
+            day_iso=day_iso,
+            decision_iso=decision_iso,
+            holds=holds,
+            fill_prices=fill_prices,
+        )
+
+        # The day's opening price of every name the book touches: the PD20/D83 fill price when one
+        # was read (every traded name), else the held name's own mark -- the class-8/9 close, or the
+        # class-10 exit price. One uniform carry leg follows over the day's **opening** book:
+        # Σ q_open (P_open - close_before).
+        held_before = dict(holds)
+        opening_marks: dict[str, Fraction] = {**carry_marks, **fill_prices}
+        for exit_ in terminal_exits:
+            opening_marks[exit_.instrument_id] = exit_.price
+        # the realized names leave the book before the day's orders are sized (nothing to trade)
+        for exit_ in terminal_exits:
+            del holds[exit_.instrument_id]
         carry_leg = sum(
             (
-                quantity * (fill_prices[name] - closes_before[name])
-                for name, quantity in holds.items()
+                quantity * (opening_marks[name] - closes_before[name])
+                for name, quantity in held_before.items()
             ),
             Fraction(0),
         )
@@ -303,17 +358,21 @@ def _walk(
         )
         post_fill_leg = sum(
             (
-                quantity * (closes_after[name] - fill_prices[name])
+                quantity * (closes_after[name] - opening_marks[name])
                 for name, quantity in new_holdings.items()
             ),
             Fraction(0),
         )
         gross_pnl = carry_leg + post_fill_leg
         unrealized = post_fill_leg
+        # realized = Σ q_open (P_open - P_previous_open) over the day's opening book: the rolling
+        # convention the fixture pins for traded names (P_previous_open = their previous fill), read
+        # uniformly here so that a target-less held name's own move is realized at the mark it is
+        # carried to, and a terminated name's whole move to its last observed close is realized.
         realized = sum(
             (
-                quantity * (fill_prices[name] - previous_fill.get(name, fill_prices[name]))
-                for name, quantity in holds.items()
+                quantity * (opening_marks[name] - previous_fill.get(name, opening_marks[name]))
+                for name, quantity in held_before.items()
             ),
             Fraction(0),
         )
@@ -331,18 +390,23 @@ def _walk(
         # the drift the turnover uses is PB5's: the book revalued over the day before the decision
         pretrade_weights = _pretrade_weights(world, targets, index=index - 1, closes=closes)
         turnover = _turnover(pretrade_weights, legs.target_weights)
+        # The side attribution reads the day's OPENING book with the day's opening prices, so a name
+        # carried to a mark (or realized at its last close) keeps its whole day's P&L on the side it
+        # was held on. The declared invariant ([G p.20]: "market direction cannot hide a failing
+        # leg"; pinned by the C3 oracle as long_only_total + short_only_total = Σ gross_pnl) then
+        # holds on a termination day too.
         long_contribution, short_contribution = _side_contributions(
-            holds=holds,
+            holds=held_before,
             new_holdings=new_holdings,
             closes_before=closes_before,
             closes_after=closes_after,
-            fill_prices=fill_prices,
+            fill_prices=opening_marks,
         )
         records.append(
             DayRecord(
                 day_iso=day_iso,
                 decision_iso=decision_iso,
-                held_before=holds,
+                held_before=held_before,
                 held_after=new_holdings,
                 orders=orders,
                 pretrade_equity=pretrade_equity,
@@ -365,11 +429,19 @@ def _walk(
                 long_contribution=long_contribution,
                 short_contribution=short_contribution,
                 identity_residual=residual,
+                terminations=tuple(sorted(terminal_exits, key=lambda exit_: exit_.instrument_id)),
+                carry_mark_provenance=tuple(
+                    sorted(
+                        [(name, "daily_close") for name in carry_marks]
+                        + [(exit_.instrument_id, exit_.provenance) for exit_ in terminal_exits]
+                    )
+                ),
             )
         )
         holdings = new_holdings
+        previous_fill = {}
         for name in new_holdings:
-            previous_fill[name] = fill_prices[name]
+            previous_fill[name] = opening_marks[name]
         targets = dict(legs.target_weights)
         equity = equity_end
     return records
@@ -388,6 +460,85 @@ def _previous_day_iso(world: WorldTables, index: int) -> str:
             f"day {index} has no declared previous day; a carried book cannot be valued"
         )
     return dates[index - 1]
+
+
+def _carry_marks(
+    world: WorldTables,
+    *,
+    index: int,
+    day_iso: str,
+    decision_iso: str,
+    holds: Mapping[str, Fraction],
+    fill_prices: Mapping[str, Fraction],
+) -> tuple[Mapping[str, Fraction], tuple[TerminalExit, ...]]:
+    """The day's opening mark of every held name that has no PD20/D83 fill price, and the exits.
+
+    A held name the cross-section no longer carries has no target, so no fill is simulated for it
+    and no fill bar is read — but the book still holds it, and the carry leg must mark it. The
+    declared readings are the PB5 books' class-8/9/10 decisions (``crypto/baselines/trend.py``
+    :func:`held_mark` and ``crypto/baselines/daily.py``), applied to the M2 tables:
+
+    * **class 10 — the venue ENDED the instrument** (no daily row on ``day_iso`` or later: a
+      delisted contract's ranked rows simply stop; the M2 contract carries no termination cell,
+      E-P2-4): the position is **closed at its last observed close** — the D52/D55 last-valid-close
+      convention — realized with **no cost** (the venue no longer trades, so there is no fill,
+      spread or participation to charge; [G p.18]'s traded notional is zero by construction) and
+      **gone from the book afterwards**. Recorded as a :class:`TerminalExit` with the books' own
+      ``terminated(<last day>)`` provenance.
+    * **class 8/9 — the instrument is live but today's row is not in the cross-section** (the mask
+      or the score excluded it): a held position is marked at a **fresh, real observation**, never
+      an old mark carried forward (D68), so the mark is today's own close — the same value the
+      day's ``closes_after`` read returns, which leaves the day's post-fill leg zero and the
+      position held.
+    * **an acquisition hole — no row today and the tape continues**: there is no observation to
+      mark at, so the walk **refuses** (``outage``: a data gap is never masked by a stale price).
+
+    The marks feed the walk's **one** opening-price mapping (a fill price wins where a fill exists),
+    so the class-8/9 names are carried at a fresh close and the class-10 names are carried to their
+    exit price; the day's carry leg, realized leg and side attribution all read that same mapping
+    and the day's opening book, and nothing else is special-cased.
+
+    Returns:
+        ``(marks, exits)`` — one mark per held name without a fill price, and the class-10 exits.
+
+    Raises:
+        MissingObservationError: a held name has no fill bar and no usable close today, and its
+            instrument is not terminated (an acquisition hole / a day the world does not price).
+        EvaluationInputError: the world does not declare a held instrument at all.
+    """
+    marks: dict[str, Fraction] = {}
+    exits: list[TerminalExit] = []
+    for name in sorted(holds):
+        if name in fill_prices:
+            continue
+        if world.tape_has_ended(name, day_iso):
+            bar = world.newest_bar_before(name, decision_iso)
+            if isinstance(bar, Missing):
+                raise MissingObservationError(
+                    f"{name}: held on {day_iso} and the venue's tape carries no observation at "
+                    f"all (reason {bar.reason.value}); the terminal position has no last close to "
+                    "be realized at (never an invented price)",
+                    reason=MissingReason(bar.reason.value),
+                )
+            exits.append(
+                TerminalExit(
+                    instrument_id=name,
+                    quantity=holds[name],
+                    last_observed_day=bar.date_iso,
+                    price=bar.close,
+                )
+            )
+            continue
+        close = world.close_at_day(name, index)
+        if isinstance(close, Missing):
+            raise MissingObservationError(
+                f"{name}: held on {day_iso}, not traded today and the world does not price it "
+                f"(reason {close.reason.value}); a held position is never marked from an "
+                "unobserved day",
+                reason=MissingReason(close.reason.value),
+            )
+        marks[name] = close
+    return marks, tuple(exits)
 
 
 def _fill_prices(

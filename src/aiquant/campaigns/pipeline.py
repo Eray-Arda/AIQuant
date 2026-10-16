@@ -386,24 +386,17 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             # the evaluation ran (it was authorized and consumed a slot): it counts as a unique
             # evaluation used, and it carries no return vector ([G p.26])
             ledger.unique_hashes.append(digest)
-            outcomes.append(
-                CandidateOutcome(
-                    attempt_id=proposal.attempt_id,
-                    canonical_hash=digest,
-                    compiled=True,
-                    refused_code=type(exc).__name__,
-                    evaluation=None,
-                    net_mean_1x=None,
-                    net_mean_2x=None,
-                    net_mean_3x=None,
-                    feasibility=None,
-                    cost=None,
-                    neighborhood=None,
-                    adjusted_p=None,
-                    frozen_for_validation=False,
-                    family=proposal.family,
-                )
-            )
+            outcomes.append(_failed_candidate(proposal, digest, code=type(exc).__name__))
+            continue
+        except Exception as exc:  # an unexpected crash is a *recorded* exit, never a death
+            # [G p.26]/[G p.28]: a crash inside an evaluation is a candidate-level outcome, never a
+            # process death. The candidate is dropped with the exception's own name as its reason
+            # code, the ledger counts the run it consumed, and the campaign carries on to the next
+            # candidate; the record's exit map and failure reasons publish it (`unexpected:<Name>`).
+            ledger.failed_proposals += 1
+            ledger.failure_reasons.append(f"unexpected:{type(exc).__name__}")
+            ledger.unique_hashes.append(digest)
+            outcomes.append(_failed_candidate(proposal, digest, code=type(exc).__name__))
             continue
         ledger.evaluated[digest] = outcome
         ledger.unique_hashes.append(digest)
@@ -420,16 +413,36 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         )
         cost: CostOutcome | None = None
         if feasible.passed:
-            two = _evaluate(request, program, multiplier=2, cost_model=cost_model)
-            three = _evaluate(request, program, multiplier=3, cost_model=cost_model)
-            cost = cost_screen(
-                candidate=digest,
-                net_mean_1x=outcome.summary.daily_mean,
-                net_mean_2x=two.summary.daily_mean,
-                net_mean_3x=three.summary.daily_mean,
-            )
-            if not cost.passed:
+            try:
+                two = _evaluate(request, program, multiplier=2, cost_model=cost_model)
+                three = _evaluate(request, program, multiplier=3, cost_model=cost_model)
+            except Exception as exc:  # the scenario run crashed: recorded, typed
+                # the same rule as the 1x path: an unexpected crash is a candidate-level outcome.
+                # The candidate cannot be scored under PD42's scenarios, so the cost screen refuses
+                # it with the exception's own name as its code (the ledger marks it unexpected).
+                ledger.failure_reasons.append(f"unexpected:{type(exc).__name__}")
                 cost_rejected += 1
+                cost = CostOutcome(
+                    candidate=digest,
+                    net_mean_1x=outcome.summary.daily_mean,
+                    net_mean_2x=None,
+                    net_mean_3x=None,
+                    passed=False,
+                    code=type(exc).__name__,
+                    detail=(
+                        f"the cost-scenario evaluation raised {type(exc).__name__}; the candidate "
+                        "has no 2x/3x net mean to be screened on"
+                    ),
+                )
+            else:
+                cost = cost_screen(
+                    candidate=digest,
+                    net_mean_1x=outcome.summary.daily_mean,
+                    net_mean_2x=two.summary.daily_mean,
+                    net_mean_3x=three.summary.daily_mean,
+                )
+                if not cost.passed:
+                    cost_rejected += 1
         else:
             feasibility_rejected += 1
         outcomes.append(
@@ -523,6 +536,27 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
                 # the evaluation ran: it was authorized and consumed a ledger slot, so it counts
                 # as a unique evaluation used (one accounting: the runner's count and C1's
                 # authorizations always agree, including neighborhood failures)
+                ledger.unique_hashes.append(slot_digest)
+                neighborhood_evaluations += 1
+                neighborhood_trials.append(
+                    NeighborhoodTrial(
+                        owner_attempt_id=survivor.attempt_id,
+                        owner_canonical_hash=candidate_digest,
+                        owner_family=ledger.proposals[candidate_digest].family,
+                        slot_index=slot_index,
+                        source=slot,
+                        canonical_hash=slot_digest,
+                        evaluation=None,
+                        refused_code=type(exc).__name__,
+                    )
+                )
+                continue
+            except Exception as exc:  # an unexpected crash is a recorded exit
+                # a slot's crash is the same candidate-level outcome as a proposal's (see the 1x
+                # path): the variant is recorded as failed with the exception's own name and the
+                # neighborhood study carries on with its remaining slots.
+                ledger.failed_neighborhood += 1
+                ledger.failure_reasons.append(f"unexpected:neighborhood:{type(exc).__name__}")
                 ledger.unique_hashes.append(slot_digest)
                 neighborhood_evaluations += 1
                 neighborhood_trials.append(
@@ -683,6 +717,32 @@ def _declared_variants_per_family(request: CampaignRequest) -> int:
     for proposal in request.proposals:
         counts[proposal.family] = counts.get(proposal.family, 0) + 1
     return max(counts.values(), default=1)
+
+
+def _failed_candidate(proposal: Proposal, digest: str, *, code: str) -> CandidateOutcome:
+    """One candidate whose evaluation did not complete: dropped with its reason code.
+
+    ``code`` is the refusal's own name — a typed ``EvaluationError`` subclass, or the exception
+    class an unexpected crash raised ([G p.26]: a failed contribution is counted to
+    attempted-search accounting and carries no return vector; the candidate is dropped and the
+    campaign carries on).
+    """
+    return CandidateOutcome(
+        attempt_id=proposal.attempt_id,
+        canonical_hash=digest,
+        compiled=True,
+        refused_code=code,
+        evaluation=None,
+        net_mean_1x=None,
+        net_mean_2x=None,
+        net_mean_3x=None,
+        feasibility=None,
+        cost=None,
+        neighborhood=None,
+        adjusted_p=None,
+        frozen_for_validation=False,
+        family=proposal.family,
+    )
 
 
 def _authorize(budget: BudgetAuthority, digest: str, request: CampaignRequest) -> None:
