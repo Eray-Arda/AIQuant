@@ -85,14 +85,25 @@ __all__ = [
 ]
 
 #: The proposer's policy version, recorded in every campaign record ([G p.25], PD53). PD53: "a
-#: prompt change is a new ``proposer_policy_version``, never a silent edit". **v3 (2026-10-16)**
-#: change: the system prompt states the availability rule and points at the request's published
-#: input vocabularies (`prompt.SYSTEM_PROMPT`; P1-REAL-0001 ran zero evaluations without them) -
-#: `prompt.PROMPT_SCHEMA_VERSION` moved to v2 in the same change, because the request block's wire
-#: shape changed too. **v2** changes: the `declared_parameters` / `declared_windows_days` prompt
-#: clarification with the worked variant example, and the bounded re-ask policy
-#: (:data:`MAX_PROPOSER_ATTEMPTS`, :data:`REASK_REFUSALS`). v1 was the initial P1 build.
-LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v3"
+#: prompt change is a new ``proposer_policy_version``, never a silent edit". **v4 (2026-10-16)**
+#: change: the system prompt's first paragraph now anchors the draw on the **request's own**
+#: ``limits`` keys and says the budget is there to be used - several distinct, independently
+#: reasoned hypotheses are preferred to one, family diversity is encouraged wherever the published
+#: ``available_inputs`` vocabulary can express it, and [G p.28]'s "not a target to fill with
+#: duplicates" stays the quality bar. Evidence: the seven real campaigns
+#: (``data/reports/phase1/P1-REAL-0001..0007``) drew 3 proposals per round in a single family
+#: against ``search.hypotheses_max = 20``, and P1-REAL-0007 ended on
+#: ``stopped_family_all_variants_failed`` with 2 unique evaluations of 1,000. **Prompt text only**:
+#: ``prompt.PROMPT_SCHEMA_VERSION`` stays v2 (no wire-shape change), the [G p.28] card contract,
+#: the parser and every ceiling are untouched (docs/phase1_llm_proposer.md section 10;
+#: specs/lpr_design.md section 9). **v3** change: the system prompt states the availability rule
+#: and points at the request's published input vocabularies (`prompt.SYSTEM_PROMPT`; P1-REAL-0001
+#: ran zero evaluations without them) - `prompt.PROMPT_SCHEMA_VERSION` moved to v2 in the same
+#: change, because the request block's wire shape changed too. **v2** changes: the
+#: `declared_parameters` / `declared_windows_days` prompt clarification with the worked variant
+#: example, and the bounded re-ask policy (:data:`MAX_PROPOSER_ATTEMPTS`,
+#: :data:`REASK_REFUSALS`). v1 was the initial P1 build.
+LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v4"
 
 #: The bounded re-ask policy's cap: **one first attempt plus two re-asks** per
 #: :meth:`LlmProposer.propose` request. The controller specified the number (package brief
