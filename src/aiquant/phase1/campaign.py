@@ -124,10 +124,12 @@ __all__ = [
     "campaign_limits",
     "campaign_receipt",
     "discovery_summary",
+    "evaluation_failures",
     "open_registry",
     "pipeline_exits",
     "planned_proposer_prompt",
     "register_campaign",
+    "require_registry_counts",
     "run_p2_campaign",
     "upper_bound_usd",
     "write_campaign_receipt",
@@ -159,6 +161,30 @@ ACCOUNTING_MISMATCH_REASON: Final = (
     "the runner's unique-evaluation count and the registry's own count disagree: the campaign's "
     "headline N (PD36) is read from the registry, so the two must be the same number"
 )
+
+
+def require_registry_counts(*, registry_count: int, runner_count: int) -> None:
+    """PD36: the registry's attempted unique-evaluation count must be the runner's own.
+
+    Both numbers count the same thing — the distinct specifications **handed to the evaluator**,
+    the failed ones included ([G p.26]: a failed contribution counts to attempted-search
+    accounting but carries no return vector; C6-R3's one accounting) — so this is a like-for-like
+    comparison of the registry's attempt ledger against the runner's ledger, and it is what catches
+    a specification that ran without being recorded (the neighborhood variants of §13.10 were
+    exactly that: authorized and evaluated, in no attempt row).
+
+    Raises:
+        CampaignError: the two counts differ; the message names both, so a reader can tell which
+            side is short.
+    """
+    if registry_count != runner_count:
+        raise CampaignError(
+            f"{ACCOUNTING_MISMATCH_REASON}: the registry's unique evaluations that ran "
+            f"(attempt ledger) are {registry_count} specifications and the runner attempted "
+            f"{runner_count}",
+            CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+        )
+
 
 # ------------------------------------------------- the accepted deviations (the record's limits)
 #: E-P2-4, accepted by the controller as a bounded, recorded deviation.
@@ -266,6 +292,11 @@ class P2CampaignResult:
         """Why every proposal left the pipeline (``stage:code`` -> count; see pipeline_exits)."""
         return pipeline_exits(self.outcome.execution)
 
+    @property
+    def failures(self) -> tuple[Mapping[str, str | None], ...]:
+        """What every failed evaluation said (see :func:`evaluation_failures`)."""
+        return evaluation_failures(self.outcome.execution)
+
     def as_mapping(self) -> Mapping[str, object]:
         """The accounting block the CLI prints and a record carries."""
         return {
@@ -280,6 +311,7 @@ class P2CampaignResult:
             "record_path": None if self.record_path is None else str(self.record_path),
             "record_sha256": self.record_sha256,
             "pipeline_exits": dict(self.exits),
+            "evaluation_failures": [dict(row) for row in self.failures],
         }
 
 
@@ -650,6 +682,11 @@ def run_p2_campaign(
     # why every proposal left the pipeline, in the record the operator's decision will cite: a
     # campaign whose candidates never reached an evaluation says so with its codes, not with zeros
     outcome.record["pipeline_exits"] = dict(pipeline_exits(outcome.execution))
+    # and what every failed evaluation said (its instrument/day for a missing observation): the
+    # exit map names the class, this names the evidence
+    outcome.record["evaluation_failures"] = [
+        dict(row) for row in evaluation_failures(outcome.execution)
+    ]
     record_path, record_sha256 = write_campaign_record(
         outcome.record, directory=campaign_directory(site.root)
     )
@@ -669,16 +706,15 @@ def run_p2_campaign(
             arrays_root=arrays_root,
             calendar_version=config.calendar_version,
         )
-        if (
-            recording.counts.unique_evaluated_specifications
-            != outcome.execution.counts.unique_evaluations_used
-        ):
-            raise CampaignError(
-                f"{ACCOUNTING_MISMATCH_REASON}: the registry counts "
-                f"{recording.counts.unique_evaluated_specifications} evaluated specifications and "
-                f"the runner {outcome.execution.counts.unique_evaluations_used}",
-                CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
-            )
+        # like with like: the runner's count is the distinct specifications it handed to the
+        # evaluator -- failed ones included ([G p.26]/C6-R3) -- and the registry's own
+        # `unique_evaluated_specifications` is the same thing read back from the attempt ledger
+        # (distinct canonical hashes that recorded a `running` transition). The comparison is what
+        # catches a specification that ran but was never recorded (§13.10's neighborhood defect).
+        require_registry_counts(
+            registry_count=recording.counts.unique_evaluated_specifications,
+            runner_count=outcome.execution.counts.unique_evaluations_used,
+        )
     cost, cost_reason = _combined_cost(proposer, critic)
     return P2CampaignResult(
         outcome=outcome,
@@ -749,6 +785,32 @@ def pipeline_exits(execution: CampaignExecution) -> Mapping[str, int]:
                 else ("reached_the_primary_test" if candidate.adjusted_p is not None else None),
             )
     return counts
+
+
+def evaluation_failures(
+    execution: CampaignExecution,
+) -> tuple[Mapping[str, str | None], ...]:
+    """What every failed evaluation said, one row per candidate that did not complete.
+
+    ``pipeline_exits`` names the exit's **class** (``evaluation_failed:MissingObservationError``);
+    this names the **evidence**: the raised evaluation's own message, which says what was missing
+    (its instrument and day) or which rule refused it — the P1-REAL-0003 lesson, where the record
+    could say only that two candidates died of a missing observation, not of what. Rows are sorted
+    by attempt id, and a candidate that completed carries no row (its evidence is its result).
+    """
+    rows = [
+        {
+            "attempt_id": candidate.attempt_id,
+            "family": candidate.family,
+            "canonical_hash": candidate.canonical_hash,
+            "code": candidate.refused_code,
+            "detail": candidate.refused_detail,
+        }
+        for candidate in execution.candidates
+        if candidate.evaluation is None
+        and (candidate.feasibility is None or candidate.feasibility.passed)
+    ]
+    return tuple(sorted(rows, key=lambda row: str(row["attempt_id"])))
 
 
 def write_campaign_record(record: Mapping[str, Any], *, directory: Path) -> tuple[Path, str]:
@@ -998,9 +1060,11 @@ def record_campaign_trials(
     duplicate is ``duplicate`` reusing its cached evaluation; a candidate the feasibility screen
     refuses **before any evaluation** is ``invalid`` with its hash (the specification is not
     executable by this pipeline, and no ``running`` transition is claimed for it); an evaluation
-    that raised is ``failed``; a completed evaluation that was screened is ``screened``, and
-    one the frozen decision function held or refused is ``rejected`` (``completed -> rejected``)
-    or ``frozen_for_validation``.
+    that raised is ``failed`` — ``proposed -> queued -> running -> failed``, because it *did* run
+    and consumed the ledger's authorization, so the registry's own unique-evaluation count is the
+    runner's attempted count ([G p.26]/C6-R3; P1-REAL-0003 exposed the omission); a completed
+    evaluation that was screened is ``screened``, and one the frozen decision function held or
+    refused is ``rejected`` (``completed -> rejected``) or ``frozen_for_validation``.
 
     PD52's neighborhood variants are distinct executable specifications the campaign **ran**
     (``execution.neighborhood_trials``): each gets its own attempt row and, when it completed, its
@@ -1147,7 +1211,7 @@ def _attempt_record(candidate: CandidateOutcome, *, campaign_id: str) -> Attempt
             evaluation_reused=True,
             reuses_evaluation_of=_trial_id_of(registry_digest(candidate.duplicate_of) or ""),
         )
-    if evaluation is None:
+    if evaluation is None and not _reached_the_evaluator(candidate):
         # the feasibility screen refused the program before any evaluation: no run is claimed
         return AttemptRecord(
             attempt_id=candidate.attempt_id,
@@ -1158,7 +1222,10 @@ def _attempt_record(candidate: CandidateOutcome, *, campaign_id: str) -> Attempt
             trial_id=trial_id,
             return_vector=False,
         )
-    if candidate.refused_code is not None:
+    if evaluation is None or candidate.refused_code is not None:
+        # the evaluation ran and did not complete (a raised evaluation -- typed or unexpected): the
+        # attempt is `failed` and carries no return vector ([G p.26]); it is the run the ledger
+        # authorized, so the registry's own unique-evaluation count sees it
         return AttemptRecord(
             attempt_id=candidate.attempt_id,
             hypothesis_id=f"HYP-{candidate.family}",
@@ -1195,7 +1262,14 @@ def _state_sequence(candidate: CandidateOutcome) -> tuple[str, ...]:
     if candidate.duplicate_of is not None:
         return ("proposed", "duplicate")
     if candidate.evaluation is None:
-        return ("proposed", "invalid")
+        # an evaluation that did not complete: one that RAN and raised claims its run
+        # (proposed -> queued -> running -> failed, [G p.26]); a candidate the feasibility screen
+        # refused before any evaluation claims no run at all
+        return (
+            ("proposed", "queued", "running", "failed")
+            if _reached_the_evaluator(candidate)
+            else ("proposed", "invalid")
+        )
     if candidate.refused_code is not None:
         return ("proposed", "queued", "running", "failed")
     if candidate.frozen_for_validation:
@@ -1205,6 +1279,21 @@ def _state_sequence(candidate: CandidateOutcome) -> tuple[str, ...]:
         if _screened(candidate)
         else ("proposed", "queued", "running", "completed", "rejected")
     )
+
+
+def _reached_the_evaluator(candidate: CandidateOutcome) -> bool:
+    """Whether the candidate was handed to the evaluator (its run consumed an authorization).
+
+    Two ways a candidate can end with no evaluation, and only one of them ran: the
+    **pre-evaluation refusal** is the pipeline's own check before ``_authorize`` — the C6-R10 field
+    availability check and the [G p.29] screen's own first pass — and it builds a
+    ``CandidateOutcome`` carrying a failed ``feasibility`` outcome; a **raised evaluation** leaves
+    the candidate without any feasibility outcome (the screen needs a completed evaluation's
+    summary), its ``refused_code`` holding the exception's own name. The second one consumed the
+    ledger's authorization and must count in the registry's unique-evaluation count ([G p.26]: a
+    failed contribution counts to attempted-search accounting but carries no return vector, C6-R3).
+    """
+    return candidate.feasibility is None or candidate.feasibility.passed
 
 
 def campaign_receipt(

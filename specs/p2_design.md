@@ -414,6 +414,10 @@ dropped ledger rows by primary reason, and the settlement holes (the class-13 de
 | an acquisition hole refuses, and the certified path is untouched (§13.11) | `test_p2_real_data_edges.py::test_a_hole_inside_the_tape_refuses_and_is_never_marked_from_a_stale_price`, `::test_the_committed_fixture_world_terminates_nothing` (plus the whole `tests/integration/test_c3_fixtures.py` oracle) |
 | the screen does not call a resolved terminal unresolved (§13.11) | `test_p2_real_data_edges.py::test_a_resolved_termination_is_not_an_unresolved_terminal_to_the_screen`, `::test_the_screen_still_refuses_a_held_name_the_world_does_not_price` |
 | a crash inside an evaluation is a recorded exit (§13.12) | `test_p2_real_data_edges.py::test_a_crash_inside_an_evaluation_is_a_recorded_exit_not_a_death`, `test_p2_campaign.py::test_a_crash_in_a_cost_scenario_is_a_recorded_refusal`, `tests/unit/campaigns/test_c6_runner.py::test_a_failed_neighborhood_evaluation_is_counted_by_the_ledger_and_the_runner` (both shapes) |
+| a failed evaluation's attempt records its run, and the registry's count is the runner's (§13.13) | `test_p2_real_data_edges.py::test_a_failed_evaluation_publishes_the_missing_instrument_and_day`, `::test_a_crash_inside_an_evaluation_is_a_recorded_exit_not_a_death` (both with a registry, on the campaign path), `test_p2_campaign.py::test_the_registry_records_the_neighborhoods_own_evaluations` |
+| an order with no fill bar is unfilled (`no_trade`), never a refusal (§13.13) | `test_p2_real_data_edges.py::test_an_order_without_a_fill_bar_is_unfilled_and_the_record_says_so`, `::test_an_unfillable_entry_never_invents_a_position` |
+| a held position marks on an incomplete day, a row-less covered day and never across a hole (§13.13) | `test_p2_real_data_edges.py::test_a_held_position_on_an_incomplete_day_marks_at_that_days_own_close`, `::test_a_row_less_day_inside_a_covered_month_is_a_venue_no_trade_day`, `tests/unit/search/test_c3_eval_units.py::test_the_held_mark_reads_the_books_own_three_cases` |
+| the exit evidence names the missing instrument and day (§13.13) | `test_p2_real_data_edges.py::test_a_failed_evaluation_publishes_the_missing_instrument_and_day` |
 | the D148 block is printed before any data read | `test_p2_cli.py::test_the_plan_prints_the_d148_benchmark_block` |
 | the [G p.26] attempt mapping is the registry's own (`attempts`, `unique_evaluated_specifications`, the arrays) | `test_p2_campaign.py::test_the_registry_counts_equal_the_runner_counts` |
 | no test reads `data/` | `test_p2_cli.py::test_no_phase1_test_names_a_data_path` (a static scan of the test package) |
@@ -844,3 +848,75 @@ existing ledger/runner accounting test, which now runs both shapes
 (`tests/unit/campaigns/test_c6_runner.py::test_a_failed_neighborhood_evaluation_is_counted_by_the_ledger_and_the_runner[a_typed_refusal]`,
 `[an_unexpected_crash]`): a failed variant is attempted-and-failed, consumes its slot, and keeps
 the runner's unique-evaluation count equal to the ledger's authorizations either way.
+
+### 13.13 P1-REAL-0003: what a failed evaluation is called, and what the walk does without a bar
+
+The third real campaign reached the evaluator for the first time (2 proposals admitted, deduped,
+authorized and attempted; the critics accepted 2 of 3) and ended in **two recorded evaluation
+failures** — the machinery of §13.9/§13.12 working — followed by a PD36 refusal at the campaign's
+own reconciliation. Two findings, one per side:
+
+**The registry's count of a failed run.** Both attempts were written `proposed → invalid` and the
+registry's `unique_evaluated_specifications` — *"distinct canonical hashes among the attempts that
+were handed to the evaluator (they recorded a `running` transition)"* — read 0 against the runner's
+2. `_state_sequence`/`_attempt_record` classified **any** candidate without an evaluation as the
+pre-evaluation refusal, so an evaluation that *ran and raised* claimed no run at all: the attempt
+ledger lost the fact that the specification consumed a ledger authorization, and the campaign's
+headline N (PD36, read from the registry) could not be reconciled. The fix separates the two ways a
+candidate ends with no evaluation — `_reached_the_evaluator` is true exactly when the pipeline did
+not refuse it before `_authorize` (no feasibility outcome, or a passed one) — and such a candidate
+now records `proposed → queued → running → failed` with `outcome="failed"`, exactly as the
+neighborhood path already did and as §13.12's mapping declares. The reconciliation itself is
+unchanged in kind but explicit: `require_registry_counts` compares the registry's attempt ledger
+against the runner's attempted count (like for like — both count the failed runs), and it is the
+check that catches a specification that ran unrecorded (§13.10's, now pinned by its own unit test).
+
+**The walk without a fill bar.** Both candidates died of `MissingObservationError`; loading the
+campaign's own panel and walking it through `evaluate_trial` with a trend candidate of the run's own
+shape pinned the cell: `binance_usdm:LTCUSDT: no hourly bar opens at **2022-02-26**T01:00:00.000Z …
+a fill cannot occur at the signal price` (reason `no_trade`, after ~23 min — the same wall the real
+evaluations took). The measurement over the panel: **38 eligible (instrument, decision) cells carry
+no fill bar, on exactly two days** — 2022-02-26 (18 names) and 2022-04-01 (20 names). The declared
+rule for exactly this is the PB5 books': *"an order with no PD20 fill bar is unfilled, reason
+`no_trade`"* (`crypto/baselines/daily.py` design section 6; PD24; `test_pb5_daily.py::
+test_trend_carried_position_without_a_fill_bar_does_not_refuse` — *"the superseded `carry_into_fill`
+raised and refused the whole run; the position now stands"*). The walk now follows it: a targeted
+name with no fill bar produces **no order**, the position stands (a new position is never invented),
+nothing is charged, and the day's record publishes `DayRecord.unfilled = ((name, "no_trade"), …)`.
+The day's other names still trade — the campaign runs through the gap instead of dying on it.
+
+Two further readings of the same family, both already declared in the books that ran this panel and
+both now applied to the walk's **held** marks (`WorldTables.held_mark_at_day`, the M2-table twin of
+`trend.py::held_mark`, routed through `_carry_marks`, `_closed_values` and `_pretrade_weights`):
+
+* **class 8 — an incomplete day** (fewer than 24 hourly slots, a positive close): the held position
+  marks at that day's **own** published close — the last hour that traded is a fresh, real
+  observation, and PD23's complete-day rule governs signals, fills and eligibility, never this mark
+  (`pb5_design.md` §12) — with the books' provenance `incomplete_day_last_close(hours=…,reason=…)`.
+  Measured exposure in this panel: **218 such cells**, 197 inside the campaign's span, 206
+  instruments (163 ever eligible).
+* **class 9 — a row-less day of a month the instrument's own archive carries** (the venue omits
+  hours without trades; `pb2_design.md` §8, `pb5_design.md` §13): the mark is **unchanged** — the
+  prior observation — the day's contribution is exactly zero, and the provenance is
+  `venue_no_trade_day(prior_mark=<day>)`. A row-less day of a month the archive does **not** carry
+  stays an **acquisition hole** and refuses (never a stale mark), and a tape with no later row is
+  class 10 as before. All three cases are pinned on one small world in
+  `tests/unit/search/test_c3_eval_units.py::test_the_held_mark_reads_the_books_own_three_cases`.
+
+**The exit evidence.** `pipeline_exits` names the class; the record (and the CLI's new
+`evaluation failures` line, and `P2CampaignResult.as_mapping`) now carries `evaluation_failures`:
+one row per failed evaluation with its `code` and the exception's own **message**, which for a
+missing observation names the instrument and the day. The 0003 record could say only
+`evaluation_failed:MissingObservationError: 2`, and the site had to be reloaded and re-walked to
+learn what was missing — the PB5 books' skip receipts are the precedent for naming it in the
+artifact.
+
+**A data finding (for the data channel, not this codebase).** The 2022-02-26 cell is not a venue
+hole: the PB1 klines manifest's single `LTCUSDT`-`2022-02` entry declares a **stale snapshot** —
+600 rows, `last_close_time_utc = 2022-02-25T23:59:59.999Z` — while a complete `2022-02` archive
+(673 rows, every hour of 2022-02-26 present) sits in `data/raw/binance/` under a snapshot the
+manifest does not name. Measured over the manifest's 24,597 monthly entries: **184 `um_klines`
+snapshots are short of their own month's end** (52 of them in 2022-02 alone), which is what makes
+both the missing fill bars and the row-less tails of those months. The walk's new readings make the
+campaign runnable through them and record exactly what happened; a refreshed/backfilled PB1
+manifest (the D135 class-13 "backfill FIRST" precedent) would remove the cells themselves.

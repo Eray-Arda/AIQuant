@@ -30,6 +30,7 @@ the panel with no row at all is a gap carrying ``outage``. The reason travels wi
 
 from __future__ import annotations
 
+import bisect
 import csv
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -314,6 +315,15 @@ class WorldTables:
             if settlement.interval_hours <= 0:
                 raise EvaluationInputError(f"{settlement_key}: a funding interval must be positive")
         self._daily_index = {(bar.instrument_id, bar.day): bar for bar in self.daily}
+        # per-instrument day lists and month coverage: the held-mark and termination reads are
+        # otherwise O(rows) each, and a full-span walk asks them once per held name per day
+        by_instrument: dict[str, list[int]] = {}
+        months: dict[str, set[str]] = {}
+        for bar in self.daily:
+            by_instrument.setdefault(bar.instrument_id, []).append(bar.day)
+            months.setdefault(bar.instrument_id, set()).add(bar.date_iso[:7])
+        self._bar_days = {name: tuple(sorted(days)) for name, days in by_instrument.items()}
+        self._months = {name: frozenset(covered) for name, covered in months.items()}
         # an hourly key carries its declared kind: the fixture's own day-3 derivation rows and its
         # signal-price row share an open_time, and collapsing them would merge two declared facts
         self._hourly_index = {
@@ -414,13 +424,13 @@ class WorldTables:
                 declared by it at all (an undeclared instrument has no tape to reason about).
         """
         index = self._day_index_of(day_iso)
-        bars = [bar for bar in self.daily if bar.instrument_id == instrument_id]
-        if not bars:
+        days = self._bar_days.get(instrument_id)
+        if not days:
             raise EvaluationInputError(
                 f"{instrument_id}: the world declares no daily bar for it, so its tape has no end "
                 "to read (an undeclared instrument is not a terminated one)"
             )
-        return all(bar.day < index for bar in bars)
+        return days[-1] < index
 
     def _day_index_of(self, day_iso: str) -> int:
         """The day index of a quoted date.
@@ -507,12 +517,101 @@ class WorldTables:
             )
         return bar
 
+    def fill_bar_if_any(self, instrument_id: str, decision_iso: str) -> HourlyBar | None:
+        """The PD20/D83 fill bar, or ``None`` when the venue published none at that instant.
+
+        The non-raising read the walk uses for a name that carries a target: an order with no fill
+        bar is **unfilled** (the PB5 books' ``no_trade`` rule, design section 6/PD24 — the position
+        stands and the gap is recorded), never an invented price and never a whole-run refusal.
+        """
+        decision = parse_instant_text(decision_iso)
+        target = render_instant_text(decision + timedelta(hours=1))
+        return self._hourly_index.get((instrument_id, target, "fill_bar"))
+
     def signal_price(self, instrument_id: str, decision_iso: str) -> Fraction | None:
         """The forbidden fill price: the newest close at the decision (published, never used)."""
         bar = self.newest_bar_before(instrument_id, decision_iso)
         if isinstance(bar, Missing):
             return None
         return bar.close
+
+    def held_mark_at_day(self, instrument_id: str, day: int) -> tuple[Fraction, str] | Missing:
+        """The close used to MARK an already-held position on one day, with its provenance.
+
+        The declared readings of the PB5 books (``crypto/baselines/trend.py::held_mark``, whose own
+        docstring is the ruling) and of the panel's own gap classification
+        (``specs/pb2_design.md`` §8, ``specs/pb5_design.md`` §12/§13):
+
+        * a **usable** bar marks at its close (the walk's ``daily_close``: the same value
+          ``close_at_day`` returns);
+        * an **incomplete day** — fewer than 24 hourly slots — still holds a *fresh, real venue
+          observation*, the last hour that traded, and that is what a held position is marked at
+          (D68's prohibition targets carrying an OLD day's mark forward without a fresh quote, and
+          PD23's complete-day rule governs usability for signals, fills, eligibility and the
+          benchmark composition, never this mark). The published provenance is the books' own
+          string, ``incomplete_day_last_close(hours=<n>,reason=<code>)``;
+        * a **row-less day of a month the instrument's own archive carries** is a venue **no-trade
+          day** (the venue omits hours without trades, ``pb2_design.md`` §8): the mark is
+          **unchanged** — the prior observation — the day's contribution is exactly zero, and the
+          provenance is ``venue_no_trade_day(prior_mark=<day>)``;
+        * a row-less day of a month the instrument's archive does **not** carry is an **acquisition
+          hole** and refuses (a data problem is never masked by a stale price): the :class:`Missing`
+          carries the day's own reason.
+
+        Returns:
+            ``(value, provenance)`` for a markable day, or a :class:`Missing` carrying the day's
+            own reason (never a zero, and never an invented price).
+
+        Raises:
+            EvaluationInputError: the instrument is not declared by the world, or a row-less day
+                inside a covered month has no earlier observation at all (nothing to carry).
+        """
+        bar = self._daily_index.get((instrument_id, day))
+        if bar is None:
+            return self._mark_without_a_bar(instrument_id, day)
+        if bar.usable:
+            return bar.close, "daily_close"
+        if bar.close > 0 and bar.hours >= 1:
+            reason = bar.reason.value if bar.reason is not None else "unknown"
+            return (
+                bar.close,
+                f"incomplete_day_last_close(hours={bar.hours},reason={reason})",
+            )
+        return Missing(_missing_reason(bar))
+
+    def _mark_without_a_bar(self, instrument_id: str, day: int) -> tuple[Fraction, str] | Missing:
+        """The held mark of a day the instrument carries no bar for (the class-9/hole split)."""
+        if instrument_id not in self._bar_days:
+            raise EvaluationInputError(
+                f"{instrument_id}: the world declares no daily bar for it, so a held position has "
+                "no mark to read (an undeclared instrument is not an empty one)"
+            )
+        day_iso = self._days.get(day)
+        if day_iso is not None and day_iso[:7] in self._months_of(instrument_id):
+            prior = self._newest_bar_before_day(instrument_id, day)
+            if prior is None:
+                raise EvaluationInputError(
+                    f"{instrument_id} day {day}: a row-less day inside the archive's own coverage "
+                    "with no earlier observation at all; a held position cannot be carried from "
+                    "nothing"
+                )
+            return prior.close, f"venue_no_trade_day(prior_mark={prior.date_iso})"
+        first = min(self._days) if self._days else None
+        if day_iso is None and first is not None and day < first:
+            return Missing(MissingReason.PRE_LISTING)
+        return Missing(MissingReason.OUTAGE)
+
+    def _months_of(self, instrument_id: str) -> frozenset[str]:
+        """The ``YYYY-MM`` keys the instrument's own daily rows cover (its archive's coverage)."""
+        return self._months.get(instrument_id, frozenset())
+
+    def _newest_bar_before_day(self, instrument_id: str, day: int) -> DailyBar | None:
+        """The instrument's newest bar strictly before one day index (its last observation)."""
+        days = self._bar_days[instrument_id]
+        position = bisect.bisect_left(days, day) - 1
+        if position < 0:
+            return None
+        return self._daily_index[(instrument_id, days[position])]
 
     def close_at_day(self, instrument_id: str, day: int) -> Fraction | Missing:
         """The close of one day index, or a ``Missing`` carrying the bar's reason.

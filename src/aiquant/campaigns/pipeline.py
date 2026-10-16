@@ -139,6 +139,9 @@ class CandidateOutcome:
     frozen_for_validation: bool
     duplicate_of: str | None = None
     family: str = ""
+    #: The raised evaluation's own message when the candidate did not complete (its instrument and
+    #: day for a missing observation): the exit evidence an operator needs without a traceback.
+    refused_detail: str | None = None
 
     def with_values(self, **changes: Any) -> CandidateOutcome:
         """A copy of this outcome with the named fields replaced (the dataclass is frozen)."""
@@ -158,6 +161,7 @@ class CandidateOutcome:
             "frozen_for_validation": self.frozen_for_validation,
             "duplicate_of": self.duplicate_of,
             "family": self.family,
+            "refused_detail": self.refused_detail,
         }
         values.update(changes)
         return CandidateOutcome(**values)
@@ -386,7 +390,9 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             # the evaluation ran (it was authorized and consumed a slot): it counts as a unique
             # evaluation used, and it carries no return vector ([G p.26])
             ledger.unique_hashes.append(digest)
-            outcomes.append(_failed_candidate(proposal, digest, code=type(exc).__name__))
+            outcomes.append(
+                _failed_candidate(proposal, digest, code=type(exc).__name__, detail=str(exc))
+            )
             continue
         except Exception as exc:  # an unexpected crash is a *recorded* exit, never a death
             # [G p.26]/[G p.28]: a crash inside an evaluation is a candidate-level outcome, never a
@@ -396,7 +402,9 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             ledger.failed_proposals += 1
             ledger.failure_reasons.append(f"unexpected:{type(exc).__name__}")
             ledger.unique_hashes.append(digest)
-            outcomes.append(_failed_candidate(proposal, digest, code=type(exc).__name__))
+            outcomes.append(
+                _failed_candidate(proposal, digest, code=type(exc).__name__, detail=str(exc))
+            )
             continue
         ledger.evaluated[digest] = outcome
         ledger.unique_hashes.append(digest)
@@ -719,19 +727,24 @@ def _declared_variants_per_family(request: CampaignRequest) -> int:
     return max(counts.values(), default=1)
 
 
-def _failed_candidate(proposal: Proposal, digest: str, *, code: str) -> CandidateOutcome:
-    """One candidate whose evaluation did not complete: dropped with its reason code.
+def _failed_candidate(
+    proposal: Proposal, digest: str, *, code: str, detail: str | None = None
+) -> CandidateOutcome:
+    """One candidate whose evaluation did not complete: dropped with its reason code and message.
 
     ``code`` is the refusal's own name — a typed ``EvaluationError`` subclass, or the exception
     class an unexpected crash raised ([G p.26]: a failed contribution is counted to
     attempted-search accounting and carries no return vector; the candidate is dropped and the
-    campaign carries on).
+    campaign carries on). ``detail`` is the exception's own message, which names what was missing
+    (its instrument and day for a missing observation): the record publishes it so a reader never
+    has to reproduce the run to learn *why* a candidate left the pipeline.
     """
     return CandidateOutcome(
         attempt_id=proposal.attempt_id,
         canonical_hash=digest,
         compiled=True,
         refused_code=code,
+        refused_detail=detail,
         evaluation=None,
         net_mean_1x=None,
         net_mean_2x=None,

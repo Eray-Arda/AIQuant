@@ -91,11 +91,19 @@ class DayRecord:
     #: decision), sorted by instrument: realized at the last observed close, no cost, gone from the
     #: book afterwards. Empty on every synthetic/certified path (their worlds terminate nothing).
     terminations: tuple[TerminalExit, ...] = ()
-    #: The mark provenance of the held names that had **no** PD20/D83 fill price today: the
-    #: class-8/9/10 readings the carry leg used for them (``daily_close`` for a live instrument the
-    #: cross-section dropped, ``terminated(<last day>)`` for one the venue ended). Sorted; empty
-    #: on every synthetic/certified path.
-    carry_mark_provenance: tuple[tuple[str, str], ...] = ()
+    #: The provenance of every held mark that is **not** an ordinary usable close, sorted by
+    #: instrument: ``daily_close`` for a held name carried with no PD20/D83 fill price today (the
+    #: class-8/9 reading when the instrument is live),
+    #: ``incomplete_day_last_close(hours=…,reason=…)`` for a held position marked on a day whose
+    #: bar is incomplete (the PB5 books' class-8 string, ``trend.py::held_mark``: a fresh, real
+    #: observation, never an old one carried forward), and ``terminated(<last day>)`` for a
+    #: class-10 close. Empty on every synthetic/certified path.
+    marks: tuple[tuple[str, str], ...] = ()
+    #: The day's orders that were not filled because the venue published no PD20/D83 bar at the
+    #: fill instant: ``(instrument, "no_trade")`` per name, sorted. An unfilled order leaves the
+    #: position where it was (the PB5 books' rule: the gap is recorded, never an invented price and
+    #: never a whole-evaluation refusal). Empty on every synthetic/certified path.
+    unfilled: tuple[tuple[str, str], ...] = ()
 
     @property
     def traded_notional(self) -> Fraction:
@@ -274,15 +282,17 @@ def _walk(
             if order.target_weight is not None
             and (order.target_weight != 0 or holds.get(order.instrument_id, Fraction(0)) != 0)
         }
-        fill_prices = _fill_prices(
+        fill_prices, unfilled = _fill_prices(
             world, day_iso=day_iso, decision_iso=decision_iso, names=sorted(traded_names)
         )
+        marks: dict[str, str] = {}
         closes_before = _closed_values(
             world,
             index=index - 1,
             day_iso=previous_day_iso,
             instrument_ids=sorted(holds),
             closes=closes,
+            marks=marks,
         )
         # A held name the cross-section no longer carries (its cell is excluded, so it has no
         # target and no PD20/D83 fill price) is marked — and, when the venue has ENDED its
@@ -294,6 +304,7 @@ def _walk(
             decision_iso=decision_iso,
             holds=holds,
             fill_prices=fill_prices,
+            marks=marks,
         )
 
         # The day's opening price of every name the book touches: the PD20/D83 fill price when one
@@ -322,6 +333,7 @@ def _walk(
             fill_price_of=fill_prices,
             terms={name: world.terms(name) for name in world.instrument_ids()},
             min_notional=min_notional,
+            unfilled=unfilled,
         )
         new_holdings = dict(holds)
         for order in orders:
@@ -355,6 +367,7 @@ def _walk(
             day_iso=day_iso,
             instrument_ids=sorted(new_holdings),
             closes=closes,
+            marks=marks,
         )
         post_fill_leg = sum(
             (
@@ -430,12 +443,8 @@ def _walk(
                 short_contribution=short_contribution,
                 identity_residual=residual,
                 terminations=tuple(sorted(terminal_exits, key=lambda exit_: exit_.instrument_id)),
-                carry_mark_provenance=tuple(
-                    sorted(
-                        [(name, "daily_close") for name in carry_marks]
-                        + [(exit_.instrument_id, exit_.provenance) for exit_ in terminal_exits]
-                    )
-                ),
+                marks=tuple(sorted(marks.items())),
+                unfilled=tuple(sorted((name, "no_trade") for name in unfilled)),
             )
         )
         holdings = new_holdings
@@ -470,6 +479,7 @@ def _carry_marks(
     decision_iso: str,
     holds: Mapping[str, Fraction],
     fill_prices: Mapping[str, Fraction],
+    marks: dict[str, str],
 ) -> tuple[Mapping[str, Fraction], tuple[TerminalExit, ...]]:
     """The day's opening mark of every held name that has no PD20/D83 fill price, and the exits.
 
@@ -487,9 +497,11 @@ def _carry_marks(
       ``terminated(<last day>)`` provenance.
     * **class 8/9 — the instrument is live but today's row is not in the cross-section** (the mask
       or the score excluded it): a held position is marked at a **fresh, real observation**, never
-      an old mark carried forward (D68), so the mark is today's own close — the same value the
-      day's ``closes_after`` read returns, which leaves the day's post-fill leg zero and the
-      position held.
+      an old mark carried forward (D68). The observation is the day's close through
+      :meth:`~aiquant.search.eval.world.WorldTables.held_mark_at_day`, which also marks an
+      **incomplete** day at its own published close with the books' own
+      ``incomplete_day_last_close(hours=…,reason=…)`` provenance (PD23's complete-day rule governs
+      signals, fills and eligibility, never this mark).
     * **an acquisition hole — no row today and the tape continues**: there is no observation to
       mark at, so the walk **refuses** (``outage``: a data gap is never masked by a stale price).
 
@@ -498,15 +510,20 @@ def _carry_marks(
     exit price; the day's carry leg, realized leg and side attribution all read that same mapping
     and the day's opening book, and nothing else is special-cased.
 
+    Args:
+        marks: the day's provenance map, extended in place with every mark this call read (the
+            carried ``daily_close`` marks and the class-10 exits). The caller publishes it in the
+            day record.
+
     Returns:
-        ``(marks, exits)`` — one mark per held name without a fill price, and the class-10 exits.
+        ``(values, exits)`` — one mark per held name without a fill price, and the class-10 exits.
 
     Raises:
         MissingObservationError: a held name has no fill bar and no usable close today, and its
             instrument is not terminated (an acquisition hole / a day the world does not price).
         EvaluationInputError: the world does not declare a held instrument at all.
     """
-    marks: dict[str, Fraction] = {}
+    values: dict[str, Fraction] = {}
     exits: list[TerminalExit] = []
     for name in sorted(holds):
         if name in fill_prices:
@@ -520,46 +537,56 @@ def _carry_marks(
                     "be realized at (never an invented price)",
                     reason=MissingReason(bar.reason.value),
                 )
-            exits.append(
-                TerminalExit(
-                    instrument_id=name,
-                    quantity=holds[name],
-                    last_observed_day=bar.date_iso,
-                    price=bar.close,
-                )
+            exit_ = TerminalExit(
+                instrument_id=name,
+                quantity=holds[name],
+                last_observed_day=bar.date_iso,
+                price=bar.close,
             )
+            exits.append(exit_)
+            marks[name] = exit_.provenance
             continue
-        close = world.close_at_day(name, index)
-        if isinstance(close, Missing):
+        held = world.held_mark_at_day(name, index)
+        if isinstance(held, Missing):
             raise MissingObservationError(
                 f"{name}: held on {day_iso}, not traded today and the world does not price it "
-                f"(reason {close.reason.value}); a held position is never marked from an "
+                f"(reason {held.reason.value}); a held position is never marked from an "
                 "unobserved day",
-                reason=MissingReason(close.reason.value),
+                reason=MissingReason(held.reason.value),
             )
-        marks[name] = close
-    return marks, tuple(exits)
+        value, provenance = held
+        values[name] = value
+        marks[name] = provenance
+    return values, tuple(exits)
 
 
 def _fill_prices(
     world: WorldTables, *, day_iso: str, decision_iso: str, names: Sequence[str]
-) -> Mapping[str, Fraction]:
+) -> tuple[Mapping[str, Fraction], tuple[str, ...]]:
     """The PD20/D83 fill price of every name that trades today (never the signal price).
 
     A name with no order at all needs no fill bar, and the world is not asked for one: the pricing
-    read is the trade's own input, not a decoration.
+    read is the trade's own input, not a decoration. A name that **does** carry a target but whose
+    fill bar the venue never published is returned in the unfilled set instead: the order is not
+    filled that day (the PB5 books' rule — "an order with no PD20 fill bar is unfilled, reason
+    ``no_trade``", ``crypto/baselines/daily.py`` design section 6/PD24 — the position stands and
+    the gap is recorded), never priced at the signal price and never a whole-evaluation refusal.
     """
     prices: dict[str, Fraction] = {}
+    unfilled: list[str] = []
     expected = fill_instant_text(day_iso)
     for name in names:
-        bar = world.fill_bar(name, decision_iso)
+        bar = world.fill_bar_if_any(name, decision_iso)
+        if bar is None:
+            unfilled.append(name)
+            continue
         if bar.open_time_iso != expected:
             raise EvaluationInputError(
                 f"{name}: the fill bar opens at {bar.open_time_iso}, not the PD20 instant "
                 f"{expected}"
             )
         prices[name] = bar.open
-    return prices
+    return prices, tuple(unfilled)
 
 
 def _closed_values(
@@ -569,21 +596,34 @@ def _closed_values(
     day_iso: str,
     instrument_ids: Sequence[str],
     closes: Mapping[int, Mapping[str, Fraction]],
+    marks: dict[str, str],
 ) -> Mapping[str, Fraction]:
-    """The close of every name a valuation needs (never an invented price)."""
+    """The close of every name a valuation needs (never an invented price).
+
+    The names here are the book's held positions, so the read is the **held mark**
+    (:meth:`~aiquant.search.eval.world.WorldTables.held_mark_at_day`): an incomplete day marks at
+    its own published close with the books' own provenance (class 8; PD23's complete-day rule
+    governs signals and fills, never the mark of a position already held). Only the non-ordinary
+    marks are published in ``marks`` — a plain usable close is the certified path's whole story and
+    needs no receipt.
+    """
     values: dict[str, Fraction] = {}
     for name in instrument_ids:
         override = closes.get(index, {}).get(name)
         if override is not None:
             values[name] = override
             continue
-        try:
-            values[name] = world.close_day_value(name, index)
-        except MissingObservationError as exc:
+        held = world.held_mark_at_day(name, index)
+        if isinstance(held, Missing):
             raise MissingObservationError(
-                f"{day_iso}: {exc}",
-                reason=exc.reason,
-            ) from exc
+                f"{day_iso}: {name} day {index}: no usable close (reason "
+                f"{held.reason.value}); a held position is never marked from an unobserved day",
+                reason=MissingReason(held.reason.value),
+            )
+        value, provenance = held
+        values[name] = value
+        if provenance != "daily_close":
+            marks[name] = provenance
     return values
 
 
@@ -594,7 +634,12 @@ def _pretrade_weights(
     index: int,
     closes: Mapping[int, Mapping[str, Fraction]],
 ) -> Mapping[str, Fraction]:
-    """The previous targets drifted by the day's returns and normalised (R12's pretrade weights)."""
+    """The previous targets drifted by the day's returns and normalised (R12's pretrade weights).
+
+    The names are the previous book's targets — positions the walk held — so their closes are the
+    **held marks** (class 8: an incomplete day marks at its own published close); the series is the
+    same one the day's carry leg used.
+    """
     from aiquant.search.eval.portfolio import drifting_weights
 
     if not targets:
@@ -604,11 +649,27 @@ def _pretrade_weights(
         current = closes.get(index, {}).get(name)
         previous = closes.get(index - 1, {}).get(name)
         if current is None:
-            current = world.close_day_value(name, index)
+            current = _held_mark_value(world, name, index)
         if previous is None:
-            previous = world.close_day_value(name, index - 1)
+            previous = _held_mark_value(world, name, index - 1)
         day_returns[name] = current / previous - 1
     return drifting_weights(targets, day_returns)
+
+
+def _held_mark_value(world: WorldTables, name: str, index: int) -> Fraction:
+    """One held position's mark of a day index as a value (the class-8 reading).
+
+    Raises:
+        MissingObservationError: the day carries no observation to mark at (never a stale mark).
+    """
+    held = world.held_mark_at_day(name, index)
+    if isinstance(held, Missing):
+        raise MissingObservationError(
+            f"{name} day {index}: no usable close to mark a held position (reason "
+            f"{held.reason.value})",
+            reason=MissingReason(held.reason.value),
+        )
+    return held[0]
 
 
 def _turnover(
