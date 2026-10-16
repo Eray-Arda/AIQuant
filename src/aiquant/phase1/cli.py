@@ -27,7 +27,6 @@ Exit codes: 0 ok, 1 failed, 2 input missing, 3 refused (the campaign CLI's conve
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 import tempfile
@@ -37,6 +36,7 @@ from typing import Any, Final
 
 from aiquant.campaigns.errors import CampaignError
 from aiquant.campaigns.phases import drawn_site
+from aiquant.campaigns.record import StageCounts
 from aiquant.campaigns.runner import PHASE1, CampaignSettings, require_fitted_generator
 from aiquant.holdout.seal import AccessContext, SealedAccessError
 from aiquant.nulls.tables import M2_HEADERS
@@ -78,7 +78,6 @@ from aiquant.search.proposer.prompt import ProposalLimits
 from aiquant.search.spec import (
     SearchSpec,
     SearchSpecError,
-    canonical_json,
     load_search_spec,
 )
 from aiquant.search.stats.spec import load_c4_parameters
@@ -254,6 +253,62 @@ def _write(stream: Any, line: str) -> None:
     stream.write(f"{line}\n")
 
 
+def _counts_line(counts: StageCounts, record: Mapping[str, Any]) -> str:
+    """The campaign's own counts, printed by **both** branches (one shape, one source).
+
+    An operator reads this line before anything else: how many proposals the campaign made, how
+    many distinct specifications survived dedup, how many evaluations completed or failed, how many
+    candidates the feasibility screen refused, the headline unique-evaluation count and whether
+    anything reached the [G p.23] primary test. When the evaluations are zero the reason is in the
+    two lines that follow it (:func:`_critic_line`, :func:`_exits_line`).
+    """
+    promotion = record.get("promotion")
+    return (
+        "campaign: "
+        f"proposals={counts.proposals} duplicates={counts.duplicate_attempts} "
+        f"distinct_specifications={counts.distinct_specifications} "
+        f"evaluations_completed={counts.evaluations_completed} "
+        f"evaluations_failed={counts.evaluations_failed} "
+        f"feasibility_rejected={counts.feasibility_rejected} "
+        f"unique_evaluations_used={counts.unique_evaluations_used} "
+        f"reached_primary_test={record.get('reached_primary_test')} "
+        f"R_b={promotion.get('R_b') if isinstance(promotion, Mapping) else None}"
+    )
+
+
+def _critic_line(record: Mapping[str, Any]) -> str:
+    """The propose-stage critic's review, by check: the first gate a proposal can die at.
+
+    The [G p.28] filter runs **before** the pipeline, so a campaign whose reviews were all refused
+    shows zero proposals and zero evaluations downstream; this line is what says so (the per-check
+    counts come from the critic's own recorded verdicts, never a recomputed tally).
+    """
+    critic = record.get("critic")
+    if not isinstance(critic, Mapping) or critic.get("reviewed") is None:
+        reason = None if not isinstance(critic, Mapping) else critic.get("reviewed_reason")
+        return f"critic (propose-stage filter): reviewed=null reason={reason}"
+    per_check = json.dumps(dict(critic.get("refused_per_check") or {}), sort_keys=True)
+    return (
+        "critic (propose-stage filter): "
+        f"reviewed={critic.get('reviewed')} accepted={critic.get('accepted')} "
+        f"refused={critic.get('refused')} refused_per_check={per_check}"
+    )
+
+
+def _exits_line(exits: Mapping[str, int]) -> str:
+    """Why every proposal left the frozen pipeline, by ``stage:code`` ([G p.26] evidence).
+
+    The counts line says how many candidates left; this says why, one classification per proposal
+    (an empty map means the pipeline received no proposal at all — the critic line above then names
+    the gate that stopped them).
+    """
+    return (
+        "pipeline exits (stage:code): "
+        + json.dumps(dict(exits), sort_keys=True)
+        + f" total={sum(exits.values())}"
+    )
+
+
 def _sources(args: argparse.Namespace) -> PanelSources:
     """The declared real-data roots (the CLI's flags, never a working-directory search)."""
     return PanelSources(
@@ -416,19 +471,9 @@ def run_dry_run(args: argparse.Namespace, *, out: Any) -> int:
         )
         record = result.outcome.record
         counts = result.outcome.execution.counts
-        promotion = record.get("promotion")
-        _write(
-            out,
-            "campaign: "
-            f"proposals={counts.proposals} duplicates={counts.duplicate_attempts} "
-            f"distinct_specifications={counts.distinct_specifications} "
-            f"evaluations_completed={counts.evaluations_completed} "
-            f"evaluations_failed={counts.evaluations_failed} "
-            f"feasibility_rejected={counts.feasibility_rejected} "
-            f"unique_evaluations_used={counts.unique_evaluations_used} "
-            f"reached_primary_test={record.get('reached_primary_test')} "
-            f"R_b={promotion.get('R_b') if isinstance(promotion, Mapping) else None}",
-        )
+        _write(out, _counts_line(counts, record))
+        _write(out, _critic_line(record))
+        _write(out, _exits_line(result.exits))
         _write(
             out,
             "record: "
@@ -444,11 +489,8 @@ def run_dry_run(args: argparse.Namespace, *, out: Any) -> int:
             f"model_cost_per_campaign={result.model_cost_per_campaign} "
             f"reason={result.cost_reason} currency=USD",
         )
-        _write(
-            out,
-            "record sha256: "
-            + hashlib.sha256(canonical_json(dict(record)).encode("utf-8")).hexdigest(),
-        )
+        _write(out, f"record path: {result.record_path}")
+        _write(out, f"record sha256: {result.record_sha256}")
     return EXIT_OK
 
 
@@ -592,8 +634,12 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
     finally:
         registry.close()
     _write(out, f"registry: {registry_path} receipt_sha256={digest}")
-    _write(out, f"accounting: {json.dumps(dict(result.as_mapping()), sort_keys=True)}")
     record = result.outcome.record
+    # the pipeline's own counts and the reason behind them, in the campaign branch's own words
+    # (the same lines the dry run prints: one shape for both surfaces)
+    _write(out, _counts_line(result.outcome.execution.counts, record))
+    _write(out, _critic_line(record))
+    _write(out, _exits_line(result.exits))
     _write(
         out,
         "seed block (E-P2-2): " + json.dumps(dict(record["seed_block"]), sort_keys=True),
@@ -606,9 +652,10 @@ def run_campaign_mode(args: argparse.Namespace, *, out: Any) -> int:
     _write(out, f"limits: {json.dumps(dict(record['limits']), sort_keys=True)}")
     _write(
         out,
-        "record sha256: "
-        + hashlib.sha256(canonical_json(dict(record)).encode("utf-8")).hexdigest(),
+        "accounting: " + json.dumps(dict(result.as_mapping()), sort_keys=True),
     )
+    _write(out, f"record path: {result.record_path}")
+    _write(out, f"record sha256: {result.record_sha256}")
     return EXIT_OK
 
 

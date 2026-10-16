@@ -406,6 +406,9 @@ dropped ledger rows by primary reason, and the settlement holes (the class-13 de
 | D148/Fix 2: the record carries the artefact's identity | `test_p2_campaign.py::test_the_record_carries_the_declared_artefacts_identity` |
 | E-P2-5: every tradeable instrument has funding and mark coverage | `test_p2_site.py::test_the_funding_and_mark_tables_cover_every_tradeable_instrument` |
 | the campaign record's limits state the accepted deviations | `test_p2_campaign.py::test_the_record_limits_state_the_accepted_deviations` |
+| the campaign's own record is an artifact (§13.9) | `test_p2_campaign.py::test_the_real_site_layout_puts_the_record_beside_the_world`, `::test_the_record_and_its_exit_breakdown_are_persisted`, `test_p2_cli.py::test_the_campaign_branch_prints_the_counts_and_persists_the_record` |
+| a zero-evaluation campaign names the gate that stopped it (§13.9) | `test_p2_campaign.py::test_a_campaign_the_critic_stops_before_the_pipeline_names_the_gate`, `::test_the_record_and_its_exit_breakdown_are_persisted` |
+| the neighborhood's evaluations reach the registry (§13.10) | `test_p2_campaign.py::test_the_registry_records_the_neighborhoods_own_evaluations` |
 | the D148 block is printed before any data read | `test_p2_cli.py::test_the_plan_prints_the_d148_benchmark_block` |
 | the [G p.26] attempt mapping is the registry's own (`attempts`, `unique_evaluated_specifications`, the arrays) | `test_p2_campaign.py::test_the_registry_counts_equal_the_runner_counts` |
 | no test reads `data/` | `test_p2_cli.py::test_no_phase1_test_names_a_data_path` (a static scan of the test package) |
@@ -688,3 +691,60 @@ Tests: `test_p2_campaign.py::test_phase1_is_the_declared_block_and_the_record_sa
 `::test_an_unknown_block_refuses`, `::test_the_two_0c_blocks_without_a_manifest_behave_as_today`,
 `::test_phase1_is_not_a_claim_a_seed_manifest_can_verify` (with the manifest-verified control), and
 `test_p2_cli.py::test_the_cli_admits_the_three_declared_blocks`.
+
+### 13.9 The campaign record is an artifact, and the campaign branch explains itself
+
+The first real campaign (P1-REAL-0001, 2026-10-16) exposed an evidence gap on the operator's surface:
+the dry run printed the pipeline's counts and the campaign branch did not, the record was never
+written anywhere, and "zero evaluations" arrived with **no visible reason**. Three additions close it
+(the acceptances are §11's rows and `test_p2_cli.py::test_the_campaign_branch_prints_the_counts_and_persists_the_record`):
+
+* **the record is persisted** by the entry, through `write_campaign_record(record, directory=…)` and
+  `campaign_directory(site.root)`: the real layout writes
+  `data/reports/phase1/<campaign_id>/record.json` **beside** `world/` (the campaign directory is the
+  world root's parent; a fixture-scale site keeps its tables in its root, so the record sits with
+  them). The bytes are the record's canonical JSON — **exactly** the bytes the printed SHA-256 is
+  taken over — and `P2CampaignResult` carries `record_path`/`record_sha256` so the CLI prints the
+  value it wrote rather than recomputing one. The Phase-1 evidence artifact is therefore the
+  **world + the record + the registry receipt**; the record names its `world_root` and the tables'
+  hash, so the three cross-reference. (The receipt's own `release_ids` stay the five release tables;
+  the record joins them by the world hash and the campaign id.)
+* **the counts line is printed by both branches** (`_counts_line`, one shape): proposals, duplicates,
+  distinct specifications, evaluations completed/failed, feasibility rejections, the unique-evaluation
+  count, `reached_primary_test` and `R_b`.
+* **the reason behind the counts is printed too**: `_critic_line` (the [G p.28] propose-stage filter's
+  `reviewed`/`accepted`/`refused` and its per-check refusal counts — the gate that runs *before* the
+  pipeline, so an all-refused round is why a campaign can show zero evaluations) and `_exits_line`
+  (the record's `pipeline_exits`: every proposal classified **once**, by `stage:code`, from the
+  pipeline's own outcomes — `compile_refused:<DslError>`, `duplicate:…`, `pre_evaluation_refused:…`
+  (the C6-R10 field-availability check), `evaluation_failed:<Exception>`, `feasibility_screen:<code>`,
+  `cost_screen:<code>`, `neighborhood_screen:<code>`, `kept:frozen_for_validation` /
+  `kept:reached_the_primary_test`). The map sums to the proposal count, it is written into the record
+  (so the artifact carries it, not only the console), and an empty map means the pipeline received
+  nothing — which the critic line then explains.
+
+### 13.10 The neighborhood's own evaluations reach the registry
+
+Writing §13.9's end-to-end test surfaced a second, older defect of this package — one the re-run
+would have hit. `record_campaign_trials` walked `execution.candidates` (one per **proposal**), but
+PD52's neighborhood variants are distinct executable specifications the pipeline *also* authorizes
+against the budget and evaluates: they joined the runner's `unique_evaluations_used` (and C1's
+authorizations) without any attempt row or return array. The entry's own PD36 check therefore
+**refused** any campaign that formed a neighborhood — after the campaign had run. The fix, [G p.26]
+("give every distinct executable specification a trial_id and canonical hash"; store the evaluated
+candidates' returns):
+
+* `campaigns.pipeline` publishes what it ran: `CampaignExecution.neighborhood_trials`, one
+  `NeighborhoodTrial` per variant that actually ran (its owner, slot index, source, canonical hash,
+  and either its `EvaluationOutcome` or the refusal code) — captured where the pipeline already
+  authorizes and evaluates the slots, no behaviour change for any existing caller (the field is
+  additive and defaults to empty);
+* `phase1.campaign` records them: one attempt row per ran variant
+  (`<owner attempt>-N<slot index>`, `screened` with a return vector when it completed, `failed`
+  without one when it raised) plus the two result arrays per completed variant.
+
+The registry's `unique_evaluated_specifications` is then the runner's own count — PD36's headline N —
+and `statistically_analyzable_trials` covers the variants' returns. Tests:
+`test_p2_campaign.py::test_the_registry_records_the_neighborhoods_own_evaluations` (the counts'
+identity, the row arithmetic and the arrays) and the CLI branch test above (its printed
+`accounting.registry` block).

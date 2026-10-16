@@ -7,6 +7,8 @@ the D148 block requires it.
 
 from __future__ import annotations
 
+import json
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -124,6 +126,125 @@ def test_the_dry_run_runs_the_synthetic_panel_and_a_campaign(
     assert '"block": "phase1"' in captured
     assert '"provenance": "declared"' in captured
     assert '"manifest_null_reason": "no_seed_manifest_was_passed' in captured
+
+
+def test_the_campaign_branch_prints_the_counts_and_persists_the_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The campaign branch shows the counts, the exits by code, and lands the record artifact.
+
+    Driven end to end at fixture scale: the census input set the site's reader consumes (a gzipped
+    PB2 ledger, PB1-shaped manifests and the raw archives) is generated under ``tmp_path``, the
+    campaign runs with the **fake** provider and no live call, and the branch writes
+    ``<out-dir>/<campaign-id>/record.json`` beside ``world/`` — the Phase-1 evidence artifact — with
+    the byte-identical SHA-256 it prints. The panel's span is inside the frozen artefact's calendar,
+    so the D148 declared baseline aligns (the fixture-scale analogue of the real campaign).
+    """
+    from hashlib import sha256
+
+    from p2_support import (
+        CRYPTO_SPEC,
+        FIXTURE_SYMBOLS,
+        short_span_spec,
+        synthetic_sources,
+    )
+
+    spec, spec_path = short_span_spec(tmp_path, first_day="2020-03-01", last_day="2020-04-20")
+    panel_inputs = synthetic_sources(
+        tmp_path / "inputs",
+        first_day=date.fromisoformat(str(spec.value("partition.first_discovery_date"))),
+        last_day=date.fromisoformat(str(spec.value("partition.discovery_end"))),
+        symbols=FIXTURE_SYMBOLS,
+    )
+    out_dir = tmp_path / "out"
+    campaign_id = "P2-TEST-CLI-CAMPAIGN"
+    argv = [
+        "--mode",
+        "campaign",
+        "--spec",
+        str(spec_path),
+        "--crypto-spec",
+        str(CRYPTO_SPEC),
+        "--campaign-id",
+        campaign_id,
+        "--seed",
+        "20261016",
+        "--expected-block",
+        "phase1",
+        "--world-id",
+        "W-RD",
+        "--design",
+        "real_panel",
+        "--provider",
+        "fake",
+        "--membership-log",
+        str(panel_inputs.sources.membership_log),
+        "--klines-manifest",
+        str(panel_inputs.sources.klines_manifest),
+        "--funding-manifest",
+        str(panel_inputs.sources.funding_manifest),
+        "--mark-manifest",
+        str(panel_inputs.sources.mark_manifest),
+        "--raw-root",
+        str(panel_inputs.sources.raw_root),
+        "--out-dir",
+        str(out_dir),
+        "--registry",
+        str(tmp_path / "registry.sqlite"),
+        "--allow-dirty",
+    ]
+    assert main(argv) == EXIT_OK
+    captured = capsys.readouterr().out
+    # the pipeline's counts and the gate-by-gate reason behind them, in the campaign branch too
+    assert "campaign: proposals=" in captured
+    assert "critic (propose-stage filter): reviewed=" in captured
+    assert "pipeline exits (stage:code): " in captured
+    proposals = int(captured.split("campaign: proposals=")[1].split()[0])
+    assert proposals >= 1
+    exits_line = next(row for row in captured.splitlines() if row.startswith("pipeline exits"))
+    assert f" total={proposals}" in exits_line
+    # the seed block (E-P2-2) and the D148 grid are on the operator's surface
+    assert '"block": "phase1"' in captured
+    assert "grid (D148, the covered intersection):" in captured
+    assert "registry:" in captured
+    assert "receipt_sha256=" in captured
+    # the registry's counts are the campaign's headline numbers (PD36), neighborhood included
+    accounting = json.loads(
+        next(
+            row.split("accounting: ")[1]
+            for row in captured.splitlines()
+            if row.startswith("accounting: ")
+        )
+    )
+    registry_block = accounting["registry"]
+    assert (
+        registry_block["unique_evaluated_specifications"] == accounting["unique_evaluations_used"]
+    )
+    assert registry_block["attempt_rows"] > proposals  # the neighborhood's trials are recorded too
+    # the record artifact lands beside the world, and its bytes are the sha the branch printed
+    printed_path = next(
+        row.split("record path: ")[1]
+        for row in captured.splitlines()
+        if row.startswith("record path:")
+    )
+    printed_sha = next(
+        row.split("record sha256: ")[1]
+        for row in captured.splitlines()
+        if row.startswith("record sha256:")
+    )
+    record_path = Path(printed_path)
+    assert record_path == out_dir / campaign_id / "record.json"
+    assert record_path.parent == (out_dir / campaign_id / "world").parent  # beside world/
+    assert record_path.is_file()
+    text = record_path.read_text(encoding="ascii")
+    assert printed_sha == sha256(text.encode("ascii")).hexdigest()
+    payload = json.loads(text)
+    assert payload["campaign_id"] == campaign_id
+    assert payload["seed_block"]["block"] == "phase1"
+    assert payload["pipeline_exits"] == json.loads(
+        exits_line.split("pipeline exits (stage:code): ")[1].split(" total=")[0]
+    ), "the printed breakdown is the record's own"
+    assert (out_dir / campaign_id / "world").is_dir()  # the world sits beside the record
 
 
 def test_the_cost_bound_is_never_below_the_measured_cost(
