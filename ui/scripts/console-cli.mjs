@@ -33,6 +33,8 @@ Usage: npm run console -- [options]
   --manifest <path>         the jobs manifest (default: <repo-root>/data/runs/jobs.json)
   --records-path <path>     the campaign-records array
                             (default: <repo-root>/data/reports/campaigns/records.json)
+  --chain-root <path>       the Phase-1 real campaign chain
+                            (default: <repo-root>/data/reports/phase1)
   --discovery-record <path> an optional Phase-1 record; when present the Findings panel shows it
   --log-tail-bytes <n>      the bounded log tail, at most 65536 (default: 8192)
   --candidate-limit <n>     how many candidates one response carries, at most 2000 (default: 200)
@@ -72,6 +74,10 @@ function parseArgs(argv) {
         break;
       case "--records-path":
         options.recordsPath = take(index, arg);
+        index += 1;
+        break;
+      case "--chain-root":
+        options.chainRoot = take(index, arg);
         index += 1;
         break;
       case "--discovery-record":
@@ -129,6 +135,7 @@ function main() {
       ...(options.registryPath === undefined ? {} : { registryPath: options.registryPath }),
       ...(options.manifestPath === undefined ? {} : { manifestPath: options.manifestPath }),
       ...(options.recordsPath === undefined ? {} : { recordsPath: options.recordsPath }),
+      ...(options.chainRoot === undefined ? {} : { chainRoot: options.chainRoot }),
       discoveryRecordPath: options.discoveryRecordPath ?? null,
       ...(options.tailBytes === undefined ? {} : { logTailBytes: options.tailBytes }),
       ...(options.candidateLimit === undefined ? {} : { candidateLimit: options.candidateLimit }),
@@ -159,6 +166,7 @@ function main() {
         `  registry    : ${paths.registryPath}`,
         `  jobs        : ${paths.manifestPath}`,
         `  campaigns   : ${paths.recordsPath}`,
+        `  p2 chain    : ${paths.chainRoot}`,
         `  temp        : ${paths.tempDir}`,
         `  methods     : GET, HEAD (everything else is 405)`,
         "",

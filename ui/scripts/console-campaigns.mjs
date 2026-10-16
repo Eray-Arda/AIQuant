@@ -33,8 +33,12 @@
  *    filter was wired has NO `critic` key, and the panel says "the record states no critic block"
  *    rather than showing a zero;
  *  - **promotions** — `record.promotion.R_b` and `I_b`, and `record.reached_primary_test`;
- *  - **runtime/cost** — `record.runtime_cost` when present. Today the runner hardcodes it to `null`,
- *    so the panel renders "the record states no runtime measurement" and names the field.
+ *  - **runtime/cost** — `record.runtime_cost` when present. The Phase-1 real campaign entry
+ *    (`phase1.campaign.run_p2_campaign`) fills it with **measured** terms (`specs/p2_design.md`
+ *    §16.4), while a record built by the certified runner — the C6 phases and the fixture campaigns
+ *    — passes no measurements and so carries `null`. For a record that carries none, the panel
+ *    renders "the record states no runtime measurement" and names the field rather than showing a
+ *    zero: a missing measurement is not a measurement of zero.
  *
  * No arithmetic is performed here beyond reading a value the record states.
  */
@@ -213,8 +217,9 @@ export function summariseCampaign(record) {
     // Families, when the record states them.
     frozen_families: Array.isArray(record.frozen_families) ? record.frozen_families : null,
     held_families: Array.isArray(record.held_families) ? record.held_families : null,
-    // Runtime/cost. `null` here is the runner's current behaviour, so the panel names the field
-    // and says the record states no measurement rather than printing a zero.
+    // Runtime/cost, when the record carries it. The Phase-1 real path fills it with measured terms
+    // (§16.4); the certified paths write `null`, so the panel names the field and says the record
+    // states no measurement rather than printing a zero.
     runtime_cost: isObject(record.runtime_cost) ? record.runtime_cost : null,
     runtime_cost_key_present: "runtime_cost" in record,
     // Provenance of the campaign's own run.

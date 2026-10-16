@@ -29,10 +29,11 @@
  *
  * ## Caching
  *
- * The registry, the campaign records and the Gate C record are re-read only when their source
- * bytes change (a size+mtime signature), and the parsed result is kept otherwise. Liveness
- * observations deliberately persist across requests: "is the log advancing?" needs two samples, and
- * a cache that reset every poll could never answer it.
+ * The registry, the campaign records, the Gate C record and the Phase-1 chain are re-read only when
+ * their source bytes change (a size+mtime signature; the chain's also lists the campaign
+ * directories, because a new record moves no directory's mtime), and the parsed result is kept
+ * otherwise. Liveness observations deliberately persist across requests: "is the log advancing?"
+ * needs two samples, and a cache that reset every poll could never answer it.
  */
 import { createServer } from "node:http";
 import { readFileSync, realpathSync, statSync } from "node:fs";
@@ -51,6 +52,7 @@ import {
 } from "./console-jobs.mjs";
 import { DEFAULT_CANDIDATE_LIMIT, MAX_CANDIDATE_LIMIT, readTrials } from "./console-registry.mjs";
 import { DEFAULT_RECORDS_PATH, GATE_C_PATH, readCampaigns, readGateC, readJsonFile } from "./console-campaigns.mjs";
+import { DEFAULT_CHAIN_ROOT, listChainCampaignIds, readChain } from "./console-p2chain.mjs";
 import { readFindings } from "./console-findings.mjs";
 import {
   DIST_CONTENT_TYPES,
@@ -79,6 +81,7 @@ export const ENDPOINTS = [
   { path: "/console/trials", what: "data/registry.sqlite read-only: every candidate the search has tried, with its DSL source" },
   { path: "/console/findings", what: "promoted candidates, the shortlist, the holdout receipt rows and the declared-but-unbuilt records" },
   { path: "/console/campaigns", what: "the C6 campaign records (stage counts, critic block, promotions, runtime/cost) and the Gate C record" },
+  { path: "/console/p2chain", what: "the Phase-1 REAL campaign chain: data/reports/phase1/P1-REAL-<id>/record.json, read-only" },
   { path: "/artifacts/*", what: "the v1 artifact middleware: reports/ and data/reports/ over a closed allow-list" },
   { path: "/*", what: "the built bundle in ui/dist/ (GET/HEAD only)" },
 ];
@@ -92,6 +95,7 @@ export const ENDPOINTS = [
  * @param {string} [options.registryPath]  the registry database; defaults to `<repoRoot>/data/registry.sqlite`
  * @param {string} [options.manifestPath]  the jobs manifest; defaults to `<repoRoot>/data/runs/jobs.json`
  * @param {string} [options.recordsPath]   the campaign-records array; defaults to `<repoRoot>/data/reports/campaigns/records.json`
+ * @param {string} [options.chainRoot]     the Phase-1 real chain root; defaults to `<repoRoot>/data/reports/phase1`
  * @param {string} [options.discoveryRecordPath]  optional; when set and present, the Findings panel lights up
  * @param {string} [options.tempDir]       this service's private temp directory
  * @param {number} [options.logTailBytes]  the bounded tail size (default 8 KiB, ceiling 64 KiB)
@@ -105,6 +109,7 @@ export function createConsoleService({
   registryPath = join(repoRoot, "data", "registry.sqlite"),
   manifestPath = join(repoRoot, JOBS_MANIFEST_PATH),
   recordsPath = join(repoRoot, DEFAULT_RECORDS_PATH),
+  chainRoot = join(repoRoot, DEFAULT_CHAIN_ROOT),
   discoveryRecordPath = null,
   tempDir = join(tmpdir(), "aiquant-console"),
   logTailBytes = DEFAULT_LOG_TAIL_BYTES,
@@ -132,7 +137,7 @@ export function createConsoleService({
   const artifactMiddleware = createArtifactMiddleware({ repoRoot, onWarn });
 
   // --- memoisation by source signature ---------------------------------------------------------
-  const memo = { trials: null, campaigns: null, gateC: null, manifest: null };
+  const memo = { trials: null, campaigns: null, gateC: null, manifest: null, p2chain: null };
 
   const registrySignature = () => signatureOf([registryPath, `${registryPath}-wal`]);
   const fileSignature = (path) => signatureOf([path]);
@@ -162,6 +167,31 @@ export function createConsoleService({
     return value;
   }
 
+  /**
+   * The Phase-1 chain's signature: the campaign directories it lists, and each record's size+mtime.
+   *
+   * A directory's own mtime moves when a campaign directory appears or disappears, but an fsync
+   * inside one does not move it — so the record files are listed too. A signature that missed
+   * either would serve a chain the disk no longer holds, which is exactly the staleness this console
+   * exists to avoid.
+   */
+  function chainSignature() {
+    const listing = listChainCampaignIds(chainRoot);
+    if (!listing.ok) return `absent:${chainRoot}:${listing.error ?? ""}`;
+    return [
+      `${chainRoot}:${listing.ids.join(",")}`,
+      signatureOf(listing.ids.map((id) => `${chainRoot}/${id}/record.json`)),
+    ].join("|");
+  }
+
+  function cachedChain() {
+    const signature = chainSignature();
+    if (memo.p2chain !== null && memo.p2chain.signature === signature) return memo.p2chain.value;
+    const value = readChain(chainRoot);
+    memo.p2chain = { signature, value };
+    return value;
+  }
+
   // --- the API ---------------------------------------------------------------------------------
 
   function about() {
@@ -184,6 +214,7 @@ export function createConsoleService({
         registry_path: registryPath,
         jobs_manifest_path: manifestPath,
         campaign_records_path: recordsPath,
+        p2_chain_root: chainRoot,
         discovery_record_path: discoveryRecordPath,
         temp_dir: tempDir,
       },
@@ -372,6 +403,7 @@ export function createConsoleService({
     const trials = cachedTrials();
     const campaigns = cachedCampaigns();
     const gateC = cachedGateC();
+    const chain = cachedChain();
 
     // The jobs are probed with a fresh observation, exactly as `/console/activity` does, so the
     // overview's "running" count and the activity panel's verdicts can never disagree.
@@ -414,6 +446,16 @@ export function createConsoleService({
         gate_c_present_properties: gateC.available ? gateC.present_properties.length : 0,
         gate_c_required_properties: gateC.required.length,
       },
+      // The Phase-1 chain: how many discovery campaigns exist and how many have written their
+      // record. A count of the campaigns the root lists, never a count of anything computed.
+      p2_chain: {
+        available: chain.available,
+        reason: chain.available ? null : chain.reason,
+        root: chainRoot,
+        campaigns_listed: chain.available ? chain.summary.campaigns_listed : null,
+        records_parsed: chain.available ? chain.summary.records_parsed : null,
+        records_absent: chain.available ? chain.summary.records_absent : null,
+      },
     };
   }
 
@@ -436,6 +478,10 @@ export function createConsoleService({
       records: { ...records, default_path_note: `the documented convention is \`--records-out ${DEFAULT_RECORDS_PATH}\`` },
       gate_c: cachedGateC(),
     };
+  }
+
+  function p2chain() {
+    return { as_of_utc: new Date(now()).toISOString(), ...cachedChain() };
   }
 
   // --- HTTP ------------------------------------------------------------------------------------
@@ -465,6 +511,9 @@ export function createConsoleService({
           break;
         case "/campaigns":
           payload = campaigns_();
+          break;
+        case "/p2chain":
+          payload = p2chain();
           break;
         default:
           sendJson(req, res, 404, { error: "not_found", path: `${CONSOLE_BASE}${pathname}` });
@@ -561,7 +610,13 @@ export function createConsoleService({
     handleConsole(req, res, pathname.slice(CONSOLE_BASE.length) || "/");
   }
 
-  return { handle, handleApi, about, endpoints: ENDPOINTS, paths: { registryPath, manifestPath, recordsPath, tempDir } };
+  return {
+    handle,
+    handleApi,
+    about,
+    endpoints: ENDPOINTS,
+    paths: { registryPath, manifestPath, recordsPath, chainRoot, tempDir },
+  };
 }
 
 /** Start the service on the loopback interface. Returns the listening server. */

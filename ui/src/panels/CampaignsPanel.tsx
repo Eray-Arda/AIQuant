@@ -449,9 +449,11 @@ function renderStageCell(stage: CampaignStage, column: string) {
 /**
  * Runtime/cost.
  *
- * The runner currently hardcodes `runtime_cost: null` on every campaign record, so this section
- * usually says the record states no measurement. That is the honest reading of the field, and it is
- * different from a measurement of zero.
+ * The Phase-1 real campaign entry fills this block with measured terms (`specs/p2_design.md` §16.4);
+ * a record built by the certified runner — the C6 phases and the fixture campaigns — passes no
+ * measurements and so carries `null`. Where it is null this section says the record states no
+ * measurement: that is the honest reading of the field, and it is different from a measurement of
+ * zero.
  */
 function RuntimeCost({ record }: { record: CampaignSummary }) {
   return (
@@ -461,7 +463,7 @@ function RuntimeCost({ record }: { record: CampaignSummary }) {
         <p className="state state--none">
           The record states no runtime measurement. <code>runtime_cost</code>{" "}
           {record.runtime_cost_key_present ? (
-            <>is present and null — which is what the runner writes today —</>
+            <>is present and null — which is what a certified-runner record carries —</>
           ) : (
             <>is absent from the record —</>
           )}{" "}
