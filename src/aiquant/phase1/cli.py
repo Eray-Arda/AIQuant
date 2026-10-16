@@ -37,7 +37,7 @@ from typing import Any, Final
 
 from aiquant.campaigns.errors import CampaignError
 from aiquant.campaigns.phases import drawn_site
-from aiquant.campaigns.runner import CampaignSettings, require_fitted_generator
+from aiquant.campaigns.runner import PHASE1, CampaignSettings, require_fitted_generator
 from aiquant.holdout.seal import AccessContext, SealedAccessError
 from aiquant.nulls.tables import M2_HEADERS
 from aiquant.phase1.benchmark import (
@@ -404,7 +404,9 @@ def run_dry_run(args: argparse.Namespace, *, out: Any) -> int:
             config=P2CampaignConfig(
                 campaign_id=DRY_RUN_CAMPAIGN_ID,
                 seed=DRY_RUN_SEED,
-                expected_block="calibration",
+                # a P2 campaign path declares Phase 1's own block, never a 0C block it has no
+                # manifest for (E-P2-2; PD39's identity belongs to the frozen 0C manifest)
+                expected_block=PHASE1,
                 declared_baseline_note="fixture-scale dry run: not a campaign result",
                 calendar_version="fixture-scale",
             ),
@@ -433,7 +435,8 @@ def run_dry_run(args: argparse.Namespace, *, out: Any) -> int:
             f"prompt_hash={record.get('prompt_hash')} "
             f"prompt_hash_reason={record.get('prompt_hash_reason')} "
             f"critic_version={record.get('critic_version')} "
-            f"critic_version_reason={record.get('critic_version_reason')}",
+            f"critic_version_reason={record.get('critic_version_reason')} "
+            f"seed_block={json.dumps(dict(record['seed_block']), sort_keys=True)}",
         )
         _write(
             out,

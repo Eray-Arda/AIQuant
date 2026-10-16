@@ -120,6 +120,10 @@ def test_the_dry_run_runs_the_synthetic_panel_and_a_campaign(
     assert "upper_bound=" in captured
     assert "prompt_hash=" in captured
     assert "critic_version=llm-p1-critic-v1" in captured
+    # the dry run is a P2 campaign path: it declares Phase 1's own block (E-P2-2), not a 0C one
+    assert '"block": "phase1"' in captured
+    assert '"provenance": "declared"' in captured
+    assert '"manifest_null_reason": "no_seed_manifest_was_passed' in captured
 
 
 def test_the_cost_bound_is_never_below_the_measured_cost(

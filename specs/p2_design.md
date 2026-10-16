@@ -681,7 +681,8 @@ carries `{block, seed, provenance, manifest_id, manifest_frozen_at, manifest_nul
 freeze instant) and `declared` otherwise, where the manifest fields are `None` with
 `no_seed_manifest_was_passed` — there is no manifest identity for Phase 1, and the record says so
 rather than implying one. The CLI admits the three values (`--expected-block`, argparse choices) and
-prints the block in `--mode campaign`; an unknown value still refuses, naming all three.
+prints the block in `--mode campaign`; the **dry run** declares `phase1` too (it is a P2 campaign
+path and has no 0C manifest to be named by), and an unknown value still refuses, naming all three.
 
 Tests: `test_p2_campaign.py::test_phase1_is_the_declared_block_and_the_record_says_so`,
 `::test_an_unknown_block_refuses`, `::test_the_two_0c_blocks_without_a_manifest_behave_as_today`,
