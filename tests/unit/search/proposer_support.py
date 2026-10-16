@@ -25,6 +25,7 @@ from aiquant.campaigns.interfaces import (
     ProposerRequest,
 )
 from aiquant.holdout.seal import ProposerContext, build_proposer_context
+from aiquant.search.eval.features import PANEL_FIELDS
 from aiquant.search.proposer.prompt import ProposalLimits
 from aiquant.search.proposer.providers import (
     Completion,
@@ -62,16 +63,27 @@ limits_for = c6_support.limits_for
 
 FIXTURE_SPEC_PATH = "specs/search_spec.yaml"
 
+#: The published readable-field vocabulary (prompt schema v2): the evaluator's own decision-panel
+#: columns, which the pipeline's availability check accepts (``campaigns.pipeline.READABLE_FIELDS``
+#: is the same set, pinned by ``test_p1_request_vocabularies.py``).
+READABLE_FIELDS = PANEL_FIELDS
 
-def proposal_limits(**overrides: int) -> ProposalLimits:
+#: The fixture spec's frozen window grid: the same ``dsl_limits.window_grid_days`` leaf the C2
+#: compiler reads through ``limits_for``.
+WINDOW_GRID_DAYS = limits_for(frozen_fixture_spec()).window_grid_days
+
+
+def proposal_limits(**overrides: object) -> ProposalLimits:
     """A declared limits object (the fixture spec's own values unless a test overrides one)."""
-    values: dict[str, int] = {
+    values: dict[str, object] = {
         "max_hypotheses": 20,
         "max_variants_per_hypothesis": 5,
         "unique_evaluations_max": 1000,
+        "readable_fields": READABLE_FIELDS,
+        "window_grid_days": WINDOW_GRID_DAYS,
     }
     values.update(overrides)
-    return ProposalLimits(**values)
+    return ProposalLimits(**values)  # type: ignore[arg-type]
 
 
 def limits_from_spec() -> ProposalLimits:

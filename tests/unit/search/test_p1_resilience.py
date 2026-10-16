@@ -35,7 +35,9 @@ from pathlib import Path
 
 import pytest
 from proposer_support import (
+    READABLE_FIELDS,
     SEED,
+    WINDOW_GRID_DAYS,
     StubProvider,
     bare_variant_proposal,
     discovery_summary,
@@ -75,7 +77,11 @@ from aiquant.search.proposer.prompt import SYSTEM_PROMPT, variant_from_mapping
 from aiquant.search.proposer.providers import CompletionUsage
 
 LIMITS = ProposalLimits(
-    max_hypotheses=20, max_variants_per_hypothesis=5, unique_evaluations_max=1000
+    max_hypotheses=20,
+    max_variants_per_hypothesis=5,
+    unique_evaluations_max=1000,
+    readable_fields=READABLE_FIELDS,
+    window_grid_days=WINDOW_GRID_DAYS,
 )
 
 
@@ -306,15 +312,15 @@ def test_the_recorded_cost_sums_every_attempt_not_just_the_last() -> None:
 
 # --------------------------------------------------------------------- the recorded evidence
 def test_the_recording_names_the_reask_policy_version() -> None:
-    """PD53: the recording names the policy that billed it - the bumped v2, never a silent edit."""
+    """PD53: the recording names the policy that billed it - the current v3, never a silent edit."""
     llm = proposer(StubProvider([proposal_response()]))
     propose_for_campaign(llm, proposer_request(limits=proposal_limits()))
-    assert LLM_PROPOSER_POLICY_VERSION == "llm-p1-proposer-v2"
-    assert llm.policy_version == "llm-p1-proposer-v2"
+    assert LLM_PROPOSER_POLICY_VERSION == "llm-p1-proposer-v3"
+    assert llm.policy_version == "llm-p1-proposer-v3"
     recording = llm.last_recording
     assert recording is not None
-    assert recording.policy_version == "llm-p1-proposer-v2"
-    assert recording.to_mapping()["policy_version"] == "llm-p1-proposer-v2"
+    assert recording.policy_version == "llm-p1-proposer-v3"
+    assert recording.to_mapping()["policy_version"] == "llm-p1-proposer-v3"
 
 
 def test_the_campaign_record_carries_the_bumped_policy_version(tmp_path: Path) -> None:
@@ -322,7 +328,7 @@ def test_the_campaign_record_carries_the_bumped_policy_version(tmp_path: Path) -
     llm = LlmProposer(FakeProvider(), limits_from_spec(), seed=SEED, summary=discovery_summary())
     outcome = run_fixture_campaign(tmp_path, llm, campaign_id="P1-LPR-CAMP")
     record = outcome.record
-    assert record["proposer_policy_version"] == "llm-p1-proposer-v2"
+    assert record["proposer_policy_version"] == "llm-p1-proposer-v3"
     assert record["proposer_policy_version"] == llm.policy_version
     assert record["prompt_hash"] == llm.prompt_hash
     assert record["prompt_hash_reason"] is None
@@ -348,7 +354,7 @@ def test_the_dry_run_session_evidence_names_the_policy_and_the_attempts(
     )
     captured = capsys.readouterr()  # type: ignore[attr-defined]
     assert code == EXIT_OK
-    assert '"policy_version": "llm-p1-proposer-v2"' in captured.out
+    assert '"policy_version": "llm-p1-proposer-v3"' in captured.out
     assert '"reattempts": 0' in captured.out
 
 
@@ -435,7 +441,9 @@ def test_the_prompt_states_the_declared_parameter_semantics_and_a_well_formed_ex
     assert variant.declared_parameters == (("cap", Fraction(1, 100)),), (
         "the example's one declared parameter is the tunable symbol with its exact value"
     )
-    assert variant.declared_windows_days == (2, 7)
+    assert variant.declared_windows_days == (2,), (
+        "the corrected example's only window is the score line's days=2d"
+    )
     compiled = compile_source(variant.source, limits=limits_for(frozen_fixture_spec()))
     assert compiled.canonical_hash
 

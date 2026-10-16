@@ -26,7 +26,9 @@ from typing import Any, get_type_hints
 
 import pytest
 from proposer_support import (
+    READABLE_FIELDS,
     SEED,
+    WINDOW_GRID_DAYS,
     discovery_summary,
     feedback_payload,
     propose_for_campaign,
@@ -55,6 +57,16 @@ from aiquant.search.proposer.prompt import (
     REQUEST_CLOSE,
     REQUEST_OPEN,
     redacted_feedback,
+)
+
+#: The declared limits every test here uses: the P1 request-schema v2 object (the vocabulary
+#: fields are required, so each construction declares them explicitly).
+LIMITS = ProposalLimits(
+    max_hypotheses=20,
+    max_variants_per_hypothesis=5,
+    unique_evaluations_max=1000,
+    readable_fields=READABLE_FIELDS,
+    window_grid_days=WINDOW_GRID_DAYS,
 )
 
 
@@ -129,9 +141,7 @@ def test_an_unredacted_mapping_is_refused_where_a_context_is_required() -> None:
             campaign_id="P1-TEST-0001",
             world_id="W-ZE",
             seed=SEED,
-            limits=ProposalLimits(
-                max_hypotheses=20, max_variants_per_hypothesis=5, unique_evaluations_max=1000
-            ),
+            limits=LIMITS,
             summary={"missingness": {"holdout_performance": 1}},  # type: ignore[arg-type]
         )
     assert excinfo.value.code is ProposerRefusal.PROMPT_CONTEXT_NOT_REDACTED
@@ -139,9 +149,7 @@ def test_an_unredacted_mapping_is_refused_where_a_context_is_required() -> None:
 
 def test_a_non_redacted_summary_source_is_refused_before_any_call() -> None:
     """The proposer refuses a builder that returns something other than a redacted context."""
-    limits = ProposalLimits(
-        max_hypotheses=20, max_variants_per_hypothesis=5, unique_evaluations_max=1000
-    )
+    limits = LIMITS
     provider = FakeProvider()
     proposer = LlmProposer(
         provider,
@@ -158,9 +166,7 @@ def test_a_non_redacted_summary_source_is_refused_before_any_call() -> None:
 
 def test_the_prompt_summary_is_exactly_the_redacted_context() -> None:
     """The rendered discovery block is the redacted summary's projection, and nothing else."""
-    limits = ProposalLimits(
-        max_hypotheses=20, max_variants_per_hypothesis=5, unique_evaluations_max=1000
-    )
+    limits = LIMITS
     summary = discovery_summary(
         missingness={"declared_source": "P1 test", "declared_decision_days": 2},
         rejection_reasons=("insufficient_valid_history",),
@@ -188,9 +194,7 @@ def test_the_prompt_summary_is_exactly_the_redacted_context() -> None:
 
 def test_the_prompt_feedback_block_is_the_recorded_payload() -> None:
     """The feedback the model sees is the campaign's recorded payload, field for field."""
-    limits = ProposalLimits(
-        max_hypotheses=20, max_variants_per_hypothesis=5, unique_evaluations_max=1000
-    )
+    limits = LIMITS
     feedback = feedback_payload()
     request = proposer_request(limits=limits, feedback=feedback)
     block = _block(
@@ -243,9 +247,7 @@ def test_the_prompt_is_deterministic_and_the_hash_regenerates() -> None:
     """The same inputs render the same prompt and the same recorded hash (plan P1's gate)."""
     from aiquant.search.proposer.prompt import canonical_prompt_hash
 
-    limits = ProposalLimits(
-        max_hypotheses=20, max_variants_per_hypothesis=5, unique_evaluations_max=1000
-    )
+    limits = LIMITS
     envelope = PromptEnvelope.for_request(
         proposer_request(limits=limits), limits=limits, summary=discovery_summary()
     )
@@ -277,9 +279,7 @@ def test_a_feedback_payload_that_names_validation_or_holdout_information_is_refu
         content=("holdout_net_sharpe = 1.94",),
         validation_feedback_to_proposer="forbidden",
     )
-    limits = ProposalLimits(
-        max_hypotheses=20, max_variants_per_hypothesis=5, unique_evaluations_max=1000
-    )
+    limits = LIMITS
     with pytest.raises(ProposerError) as excinfo:
         PromptEnvelope.for_request(
             proposer_request(limits=limits, feedback=leaked),
@@ -298,9 +298,7 @@ def test_the_recorded_feedback_payload_passes_the_redaction_and_is_returned_unch
     """Non-vacuity: the campaign path's own payload passes, and the helper returns it as given."""
     payload = feedback_payload()
     assert redacted_feedback(payload) is payload
-    limits = ProposalLimits(
-        max_hypotheses=20, max_variants_per_hypothesis=5, unique_evaluations_max=1000
-    )
+    limits = LIMITS
     envelope = PromptEnvelope.for_request(
         proposer_request(limits=limits, feedback=payload),
         limits=limits,

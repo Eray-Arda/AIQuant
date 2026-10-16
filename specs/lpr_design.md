@@ -167,13 +167,16 @@ added, both with the reason stated here:
 | `ProposerRecording` | `policy_version` | `str` | the proposer policy under which the campaign's calls were billed (PD53); makes the recording self-describing. Defaults to `LLM_PROPOSER_POLICY_VERSION` |
 | `ProposerRecording` (derived) | `reattempts` | `int` | the attempt count in the campaign's evidence: how many of the campaign's calls were attempts after a first one (`attempt_index > 1`), i.e. how many extra billed calls this campaign's requests needed. Published by `to_mapping()`; printed by the dry run |
 | `CriticLedger` (derived) | `reattempts` | `int` | the same derivation over the reviewer's calls (calls with `attempt_index > 1`): the critic-side re-ask count. Published by `to_mapping()`; printed in the dry run's critic row |
+| `ProposalLimits` | `readable_fields` | `tuple[str, ...]`, required, validated (non-empty, unique, each a declared DSL field) | §4.3: the evaluator's decision-panel vocabulary the request publishes; the pipeline refuses anything outside it before evaluation |
+| `ProposalLimits` | `window_grid_days` | `tuple[int, ...]`, required, validated (non-empty, strictly ascending positive day counts) | §4.3: the frozen PD43 grid the request publishes; the compiler refuses off-grid windows |
 
-`CallRecord.to_mapping()` gains `attempt_index`; `ProposerRecording.to_mapping()` gains
-`policy_version` and `reattempts`; `CriticLedger.to_mapping()` gains `reattempts`. Everything else
-is unchanged (`refused_calls`, token/cost totals, the `prompt_hash` recipe). A campaign that
-recovered from a re-ask records a `prompt_hash` that is the digest over the ordered attempt hashes
-(the existing multi-call recipe), which correctly shows that two calls carried the same prompt;
-`reattempts` makes the repetition visible in one number.
+`PromptEnvelope.as_mapping()` publishes the two vocabularies in the new top-level
+`available_inputs` section (prompt schema v2); `CallRecord.to_mapping()` gains `attempt_index`;
+`ProposerRecording.to_mapping()` gains `policy_version` and `reattempts`; `CriticLedger.to_mapping()`
+gains `reattempts`. Everything else is unchanged (`refused_calls`, token/cost totals, the
+`prompt_hash` recipe). A campaign that recovered from a re-ask records a `prompt_hash` that is the
+digest over the ordered attempt hashes (the existing multi-call recipe), which correctly shows that
+two calls carried the same prompt; `reattempts` makes the repetition visible in one number.
 
 ### 3.1 The policy-version bump (PD53)
 
@@ -214,7 +217,7 @@ Wire-shape review of the other instructed fields (the brief's "same improvised-v
 | `family` | a made-up family name parses (the parser checks non-empty string, not membership); the prose already says "one family from the declared start list" | restated in the example's own terms; membership is the campaign path's business, unchanged here |
 | `declared_parameters` | the live failure: key/category confusion | clarified + example (§4.2) |
 | `name`, `source`, card `value`/`null_reason` | all parser-checked as non-empty strings; no improvised-value hazard beyond the stated "text, never a structure" | the example shows all of them as strings |
-| window **grid membership** | an integer window off the PD43 grid parses and is refused later by the C2 compiler (`WINDOW_NOT_ON_GRID`); the prompt cites "the frozen window grid" but the envelope never publishes the grid | **out of scope** (it would change the request-block schema); recorded as an escalation in §8 |
+| window **grid membership** | an integer window off the PD43 grid parses and is refused later by the C2 compiler (`WINDOW_NOT_ON_GRID`); the prompt cites "the frozen window grid" but the envelope never published the grid | **fixed 2026-10-16 (§4.3 / doc §9)**: the grid is now published in the request block (schema v2), together with the readable-field vocabulary - the P1-REAL-0001 evidence showed what the invisibility costs |
 
 The example uses the full [G p.27] seven-line block, because a *bare* expression is refused at
 compile time (`MISSING_CROSS_SECTIONAL_UNIVERSE`: verified offline against the real frozen limits)
@@ -253,6 +256,45 @@ gross_limit: 0.98\ndecision: daily_00_UTC\nexecution: next_hour_with_delay_costs
 (The single logical lines above are wrapped for this document only; the example JSON inside the
 prompt string carries `\n` escapes for the source block, exactly as a JSON response would.)
 
+### 4.3 The input vocabularies (prompt schema v2, 2026-10-16)
+
+**The evidence.** The first real campaign (P1-REAL-0001: 3 proposals, reviewed by the critic,
+**zero evaluations**) died at the pipeline's pre-evaluation feasibility screen: every compiled
+program reading a field outside `campaigns.pipeline.READABLE_FIELDS` =
+`{close, eligible, quote_volume}` is refused with `reliance_on_an_unavailable_input`
+([G p.29]). The model could know neither the readable vocabulary nor the window grid.
+
+**The contract.** A new top-level request section (canonical JSON sorts it first):
+
+```json
+"available_inputs": {"readable_fields": ["close", "eligible", "quote_volume"],
+                     "window_grid_days": [<the spec's dsl_limits.window_grid_days>]}
+```
+
+* `readable_fields` ← C3's own decision-panel vocabulary
+  (`aiquant.search.eval.features.PANEL_FIELDS`, the columns `build_decision_panel` carries) - the
+  search layer's tuple, **never** the campaigns literal (the proposer layer must not import
+  `aiquant.campaigns`); tests pin `set(PANEL_FIELDS) == campaigns.pipeline.READABLE_FIELDS`, so the
+  published vocabulary is exactly the pipeline's acceptance set, and
+  `set(PANEL_FIELDS) < {spec.field_id for spec in dsl.FIELDS}`: the grammar declares eight fields,
+  the panel carries three, and the wider set must not be published (it would teach refusals).
+* `window_grid_days` ← the spec leaf `dsl_limits.window_grid_days` (PD43), read by
+  `ProposalLimits.from_spec` exactly as the C2 compiler reads it; a test pins proposer grid ==
+  compiler grid.
+* Both are **required fields** on `ProposalLimits` (a limits object that does not declare its
+  vocabularies cannot silently render a prompt), validated at construction: non-empty, unique, the
+  grid strictly ascending positive day counts, every readable field a declared DSL field
+  (`field_spec`), else a typed `SPEC_MISMATCH`.
+* The system prompt gains the availability sentence (exact text in doc §9.2) and
+  `declared_windows_days` points at the published grid.
+* **The example is corrected**: the section-4.2 example's mask read `past_funding_sum`, which is
+  outside the panel - the example itself would have been refused at the screen. It now reads
+  `mask: eligible AND quote_volume < cap`, and its dependency graph is exactly the panel's three
+  fields (measured offline before putting it in the prompt).
+* **Versions**: `PROMPT_SCHEMA_VERSION` `p1-proposal-request-v1` → **v2** (the wire shape changed);
+  `LLM_PROPOSER_POLICY_VERSION` `llm-p1-proposer-v2` → **v3** (the system prompt text changed,
+  PD53). The critic's version is untouched.
+
 ## 5. Invariants
 
 * **INV-1 determinism**: the same request, provider and seed produce the same attempt sequence; the
@@ -273,11 +315,16 @@ prompt string carries `\n` escapes for the source block, exactly as a JSON respo
   signatures and the runner's call sites are unchanged; the scripted proposer has no path into the
   new code.
 * **INV-9 provenance names the policy**: the recording and the dry run publish
-  `llm-p1-proposer-v2`, and the campaign record carries it through the existing field;
-  `LLM_CRITIC_VERSION` stays `llm-p1-critic-v1` (the critic's prompt is unchanged; §2.5), and each
-  verdict row names the version that produced it.
+  `llm-p1-proposer-v3` (v2 was the re-ask; v3 is the vocabulary prompt, §4.3), and the campaign
+  record carries it through the existing field; `LLM_CRITIC_VERSION` stays `llm-p1-critic-v1` (the
+  critic's prompt is unchanged; §2.5), and each verdict row names the version that produced it.
 * **INV-10 the critic's judgment is never overwritten**: a well-formed review - accepting or
   rejecting - is recorded once, never re-asked; the policy only ever re-asks a shape refusal.
+* **INV-11 the request publishes the declared vocabularies**: every prompt the proposer builds
+  carries the evaluator's readable fields and the compiler's window grid (§4.3); a limits object
+  cannot be constructed without them, and the published set is pinned to the pipeline's acceptance
+  set and the compiler's grid by tests - so "what the model is told it may read" and "what the
+  evaluator will read" cannot drift apart silently.
 
 ## 6. Failure-mode table
 
@@ -310,7 +357,11 @@ prompt string carries `\n` escapes for the source block, exactly as a JSON respo
 | **critic mirror: cost sums over attempts** | `test_the_ledger_cost_sums_every_critique_attempt` |
 | **critic mirror: behavioral refusals/verdicts never re-asked** | `test_a_rejecting_verdict_is_never_reasked`, `test_an_unknown_requested_check_is_not_reasked_and_records_nothing` |
 | **critic mirror: version decision + paired caps** | `test_the_critic_policy_identity_stays_v1_and_the_two_caps_agree` |
-| existing suites stay green (never weakened) | `test_p1_card_and_recording.py` (one construction extended with the required field; the critic-refusal fixture re-scripted for the cap), `test_p1_conformance.py` (same adaptation), `test_p1_dry_run_cli.py`, `test_p1_prompt_isolation.py`, `test_p1_providers.py`, `test_p1_critic_nonoverride.py` |
+| **vocabularies: the request carries them at schema v2** | `test_p1_request_vocabularies.py`: `test_the_request_block_carries_both_vocabularies_at_schema_v2`, `test_the_prompt_renders_the_published_vocabularies` |
+| **vocabularies: the authorities are pinned together** | `test_p1_request_vocabularies.py`: `test_the_published_fields_are_the_panels_and_the_pipelines_own_vocabulary`, `test_the_published_grid_is_the_compilers_grid`, `test_the_published_fields_are_declared_dsl_fields_and_a_strict_subset_of_the_grammar` |
+| **vocabularies: the example passes parser + compiler + the pipeline's availability check** | `test_p1_request_vocabularies.py`: `test_the_example_passes_the_parser_the_compiler_and_the_availability_check` (real `feasibility_screen` with the pipeline's own `READABLE_FIELDS`, plus the negative control `test_a_non_panel_field_is_refused_by_the_pipelines_availability_check`) |
+| **vocabularies: a limits object cannot omit them** | `test_p1_request_vocabularies.py`: `test_limits_refuse_an_empty_or_undeclared_vocabulary` |
+| existing suites stay green (never weakened) | `test_p1_card_and_recording.py` (one construction extended with the required field; the critic-refusal fixture re-scripted for the cap), `test_p1_conformance.py` (same adaptation), `test_p1_dry_run_cli.py`, `test_p1_prompt_isolation.py` (its inline `ProposalLimits` constructions now declare the vocabularies), `test_p1_providers.py`, `test_p1_critic_nonoverride.py` |
 
 ## 8. Escalations: what was ruled, and what remains
 
@@ -319,9 +370,10 @@ prompt string carries `\n` escapes for the source block, exactly as a JSON respo
 1. **`PROPOSAL_LIMIT_EXCEEDED`/`VARIANT_LIMIT_EXCEEDED` are deliberately not re-asked** (§2.4):
    accepted - a ceiling breach is a behavioral signal, re-asking an over-eager model wastes calls,
    and the refusal is recorded.
-2. **The frozen window grid stays out of the request block for P2**: accepted - an off-grid window
-   is refused later by the C2 compiler (`WINDOW_NOT_ON_GRID`), recorded per proposal; publishing
-   the grid into the request block is a schema change deferred to a future prompt schema version.
+2. **The frozen window grid stays out of the request block for P2**: accepted *when ruled*, then
+   **reversed by the P1-REAL-0001 evidence** (2026-10-16, the same day): the first real campaign
+   ran zero evaluations because the request published neither the readable fields nor the grid. The
+   grid (and the readable-field vocabulary) are now published - §4.3, doc §9.
 3. **The critic's refusals are re-asked** (§2.5): the follow-up was taken in this package.
 
 **Open / flagged:**
@@ -331,6 +383,10 @@ prompt string carries `\n` escapes for the source block, exactly as a JSON respo
    the critic's re-ask a malformed review can consume up to `MAX_CRITIC_ATTEMPTS` calls. The P2
    package is outside this package's touch set - the interaction is recorded in
    `docs/phase1_llm_proposer.md` section 8.5 and reported to the controller.
-5. **No decision-log entry.** `docs/decision_log.md` is outside this package's declared touch set;
+5. **The `past_funding_interaction` start-list tension** (§4.3 text and doc §9.4): the frozen start
+   list names a family whose scripted variants read a field the pipeline's panel does not carry, and
+   the scripted critic's `AVAILABLE_TOKENS` accepts it. Not this package's to change; reported with
+   the three code references.
+6. **No decision-log entry.** `docs/decision_log.md` is outside this package's declared touch set;
    the delta in `docs/phase1_llm_proposer.md` carries the decision text for the controller to
    record or ratify.

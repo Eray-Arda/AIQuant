@@ -20,7 +20,9 @@ from decimal import Decimal
 
 import pytest
 from proposer_support import (
+    READABLE_FIELDS,
     SEED,
+    WINDOW_GRID_DAYS,
     StubProvider,
     discovery_summary,
     proposal_limits,
@@ -54,7 +56,11 @@ from aiquant.search.proposer.llm import (
 from aiquant.search.proposer.providers import CompletionUsage
 
 LIMITS = ProposalLimits(
-    max_hypotheses=20, max_variants_per_hypothesis=5, unique_evaluations_max=1000
+    max_hypotheses=20,
+    max_variants_per_hypothesis=5,
+    unique_evaluations_max=1000,
+    readable_fields=READABLE_FIELDS,
+    window_grid_days=WINDOW_GRID_DAYS,
 )
 
 

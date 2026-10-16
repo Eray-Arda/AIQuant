@@ -21,6 +21,12 @@ section 9. [G p.21]: "It receives no validation ranking or holdout metrics"; PD5
 Nothing else reaches the builder, and the rendered request embeds the summary as canonical JSON, so
 the discovery block of the prompt is exactly the redacted summary and cannot carry a second channel.
 
+The request block (schema v2) also publishes the **input vocabularies** the model cannot otherwise
+know: the evaluator's readable fields and the compiler's frozen window grid
+(:attr:`ProposalLimits.readable_fields` / :attr:`ProposalLimits.window_grid_days`), so a declared
+source can be executable under the pipeline's pre-evaluation availability check
+(``docs/phase1_llm_proposer.md`` section 9; P1-REAL-0001 ran zero evaluations without them).
+
 The response contract is the [G p.28] hypothesis card. Every one of the seven card fields must be
 **present** in a proposal; a field may be null only with a non-empty reason (the 0C record's
 nullable-with-reason discipline, plan ambiguity 9). An omitted field is a typed refusal
@@ -44,6 +50,8 @@ from aiquant.campaigns.interfaces import (
     Variant,
 )
 from aiquant.holdout.seal import ProposerContext, SealedAccessError, build_proposer_context
+from aiquant.search.dsl import field_spec
+from aiquant.search.eval.features import PANEL_FIELDS
 from aiquant.search.proposer.errors import ProposerError, ProposerRefusal
 from aiquant.search.spec import SearchSpec, canonical_json
 
@@ -66,9 +74,12 @@ __all__ = [
     "variant_from_mapping",
 ]
 
-#: The prompt schema version. A prompt change is a new ``proposer_policy_version`` ([G p.25], PD53),
-#: never a silent edit; this string is part of the canonical prompt and therefore of its hash.
-PROMPT_SCHEMA_VERSION: Final = "p1-proposal-request-v1"
+#: The prompt schema version: the wire shape of the request block (and therefore of every prompt
+#: hash). **v2 (2026-10-16)** adds the top-level ``available_inputs`` section (the readable-field
+#: vocabulary and the frozen window grid); v1 was the initial P1 request. A schema change versions
+#: the *shape*; a change to the prompt text is a new ``proposer_policy_version`` ([G p.25], PD53) -
+#: the two move independently.
+PROMPT_SCHEMA_VERSION: Final = "p1-proposal-request-v2"
 
 #: The delimiters of the machine-readable request inside the user message. The in-process fake
 #: provider reads this block; a real provider sees it as part of the prompt.
@@ -111,7 +122,11 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: worked variant example are the 2026-10-16 clarification: a live model declared the block key
 #: `portfolio` with the category value `top_bottom_quintile` where a tunable symbol with an exact
 #: numeric value belongs, so the semantics are now stated and shown (docs/phase1_llm_proposer.md
-#: section 8; specs/lpr_design.md).
+#: section 8; specs/lpr_design.md). The `available_inputs` paragraph and the example's
+#: `quote_volume` mask are the same day's second fix: the first real campaign ran zero evaluations
+#: because the model could not know the readable-field vocabulary or the window grid, and the
+#: example itself read `past_funding_sum`, which the pipeline's panel does not carry
+#: (docs/phase1_llm_proposer.md section 9).
 SYSTEM_PROMPT: Final = (
     "You are the hypothesis proposer of a preregistered quantitative research protocol "
     "([G p.28]). You see only the discovery-region summary and the recorded feedback payload in "
@@ -127,20 +142,24 @@ SYSTEM_PROMPT: Final = (
     "windows (in days, on the frozen window grid) and its parameters BEFORE any evaluation "
     "([G p.27, 29]). Proposal text is a declared input to a deterministic evaluator: no model "
     "invents a result ([G p.28]).\n"
-    "`declared_windows_days` is a list of whole day counts, e.g. [2, 7]: never a unit-suffixed "
-    'string like "2d" and never a word. `declared_parameters` carries the variant\'s tunable '
-    "symbols and nothing else, each as [symbol, value] with an exact numeric value (a JSON number "
-    'like 0.01, or a decimal string like "0.01"); the symbol is one the variant\'s `source` uses. '
-    "The block keys (strategy, score, mask, portfolio, gross_limit, decision, execution) and "
-    "descriptive categories (a portfolio name, a decision time, an execution rule) are never "
-    "declared parameters: those structural choices are written in `source`, where the protocol "
-    "declares them ([G p.27]'s example declares `portfolio: top_bottom_quintile` in the source "
-    "and the cap as the tunable symbol `cap`). Example variant:\n"
+    "The request's `available_inputs` declares the readable fields and the frozen window grid: a "
+    "`source` may read only those fields, and every window it declares must be a grid day count - "
+    "anything else is refused before evaluation ([G p.27, 29]).\n"
+    "`declared_windows_days` is a list of whole day counts drawn from the request's window grid, "
+    'e.g. [2, 7]: never a unit-suffixed string like "2d" and never a word. `declared_parameters` '
+    "carries the variant's tunable symbols and nothing else, each as [symbol, value] with an exact "
+    'numeric value (a JSON number like 0.01, or a decimal string like "0.01"); the symbol is one '
+    "the variant's `source` uses. The block keys (strategy, score, mask, portfolio, gross_limit, "
+    "decision, execution) and descriptive categories (a portfolio name, a decision time, an "
+    "execution rule) are never declared parameters: those structural choices are written in "
+    "`source`, where the protocol declares them ([G p.27]'s example declares "
+    "`portfolio: top_bottom_quintile` in the source and the cap as the tunable symbol `cap`). "
+    "Example variant:\n"
     '{"name": "trend_cap", "source": "strategy: trend_v1\\n'
     "score: rank(momentum(close, days=2d))\\n"
-    "mask: eligible AND past_funding_sum(days=7d) < cap\\n"
+    "mask: eligible AND quote_volume < cap\\n"
     "portfolio: top_bottom_quintile\\ngross_limit: 0.98\\ndecision: daily_00_UTC\\n"
-    'execution: next_hour_with_delay_costs\\n", "declared_windows_days": [2, 7], '
+    'execution: next_hour_with_delay_costs\\n", "declared_windows_days": [2], '
     '"declared_parameters": [["cap", 0.01]]}\n'
     "Answer with one JSON object and nothing else:\n"
     '{"hypotheses": [{"family": str, "card": {<card field>: {"value": str|null, '
@@ -158,11 +177,24 @@ class ProposalLimits:
     ``proposer.hard_ceiling_unique_evaluations``); the card and check lists are the frozen
     ``proposer.*`` leaves. :meth:`from_spec` refuses a spec whose card list disagrees with
     :data:`CARD_FIELDS`, so a spec edit cannot silently change the prompt contract.
+
+    ``readable_fields`` and ``window_grid_days`` are the **input vocabularies the request
+    publishes** (prompt schema v2): the fields a variant's ``source`` may read - C3's own
+    decision-panel vocabulary, :data:`aiquant.search.eval.features.PANEL_FIELDS` - and the frozen
+    PD43 window grid (the spec's ``dsl_limits.window_grid_days``, the leaf the C2 compiler reads).
+    They are required fields with no defaults: a limits object that does not declare its
+    vocabularies cannot silently render a prompt. The P1-REAL-0001 campaign ran zero evaluations
+    because the model knew neither; ``docs/phase1_llm_proposer.md`` section 9 is the record.
     """
 
     max_hypotheses: int
     max_variants_per_hypothesis: int
     unique_evaluations_max: int
+    #: The fields the evaluator's decision panel carries (``PANEL_FIELDS``); the pipeline refuses
+    #: a compiled program reading anything outside this set (``reliance_on_an_unavailable_input``).
+    readable_fields: tuple[str, ...]
+    #: The frozen window grid in days (the spec leaf ``dsl_limits.window_grid_days``, PD43).
+    window_grid_days: tuple[int, ...]
     card_fields: tuple[str, ...] = CARD_FIELDS
     critic_checks: tuple[str, ...] = CRITIC_CHECKS_DECLARED
     start_list_families: tuple[str, ...] = START_LIST_FAMILIES
@@ -185,15 +217,50 @@ class ProposalLimits:
                 f"({CARD_FIELDS!r})",
                 ProposerRefusal.SPEC_MISMATCH,
             )
+        if not self.readable_fields or any(not name.strip() for name in self.readable_fields):
+            raise ProposerError(
+                f"a prompt publishes a non-empty readable-field vocabulary, got "
+                f"{self.readable_fields!r}: a request that declares no readable field teaches "
+                "nothing and is refused",
+                ProposerRefusal.SPEC_MISMATCH,
+            )
+        if len(set(self.readable_fields)) != len(self.readable_fields):
+            raise ProposerError(
+                f"the readable-field vocabulary {self.readable_fields!r} names a field twice",
+                ProposerRefusal.SPEC_MISMATCH,
+            )
+        undeclared = sorted(name for name in self.readable_fields if field_spec(name) is None)
+        if undeclared:
+            raise ProposerError(
+                f"the readable fields {undeclared} are not declared by the frozen DSL grammar; "
+                "publishing them would teach a source the parser refuses",
+                ProposerRefusal.SPEC_MISMATCH,
+            )
+        if not self.window_grid_days or any(
+            isinstance(day, bool) or not isinstance(day, int) or day < 1
+            for day in self.window_grid_days
+        ):
+            raise ProposerError(
+                f"a prompt publishes a non-empty grid of positive whole day counts, got "
+                f"{self.window_grid_days!r}",
+                ProposerRefusal.SPEC_MISMATCH,
+            )
+        if list(self.window_grid_days) != sorted(set(self.window_grid_days)):
+            raise ProposerError(
+                f"the window grid {self.window_grid_days!r} is not strictly ascending: the "
+                "published grid is a canonical block, never a reordered copy",
+                ProposerRefusal.SPEC_MISMATCH,
+            )
 
     @classmethod
     def from_spec(cls, spec: SearchSpec) -> ProposalLimits:
         """Read the frozen limits from a validated spec tree.
 
         Raises:
-            ProposerError: a leaf disagrees with the frozen card list (``SPEC_MISMATCH``), or the
-                spec names a critic check this package cannot answer (``CRITIC_CHECK_UNKNOWN``) -
-                a spec typo is refused at load time, never surfaced as a ``KeyError`` mid-review.
+            ProposerError: a leaf disagrees with the frozen card list (``SPEC_MISMATCH``), the
+                spec names a critic check this package cannot answer (``CRITIC_CHECK_UNKNOWN``), or
+                the window grid is malformed (``SPEC_MISMATCH``) - a spec typo is refused at load
+                time, never surfaced as a ``KeyError`` mid-review.
         """
         card_fields = tuple(
             str(field)
@@ -216,10 +283,22 @@ class ProposalLimits:
                 f"reviewer for; the checks it can answer are {list(CRITIC_CHECKS_DECLARED)}",
                 ProposerRefusal.CRITIC_CHECK_UNKNOWN,
             )
+        grid: list[int] = []
+        for day in cast(Sequence[object], spec.value("dsl_limits.window_grid_days")):
+            if isinstance(day, bool) or not isinstance(day, int):
+                raise ProposerError(
+                    f"the spec's dsl_limits.window_grid_days carries {day!r}, not a whole number "
+                    "of days; the prompt publishes the grid the compiler reads, never a coerced "
+                    "value",
+                    ProposerRefusal.SPEC_MISMATCH,
+                )
+            grid.append(day)
         return cls(
             max_hypotheses=int(spec.value("search.hypotheses_max")),
             max_variants_per_hypothesis=int(spec.value("proposer.variants_per_hypothesis_max")),
             unique_evaluations_max=int(spec.value("proposer.hard_ceiling_unique_evaluations")),
+            readable_fields=PANEL_FIELDS,
+            window_grid_days=tuple(grid),
             card_fields=card_fields,
             critic_checks=critic_checks,
         )
@@ -329,7 +408,13 @@ class PromptEnvelope:
         )
 
     def as_mapping(self) -> dict[str, object]:
-        """The envelope as the canonical JSON object the prompt embeds."""
+        """The envelope as the canonical JSON object the prompt embeds.
+
+        Schema v2 publishes the input vocabularies in ``available_inputs``: the fields a variant's
+        ``source`` may read (the evaluator's decision panel) and the frozen window grid. They are
+        the declared rule the model cannot otherwise know, and the pipeline refuses a program
+        outside them before evaluation ([G p.29]).
+        """
         feedback: dict[str, object] | None = None
         if self.feedback is not None:
             feedback = {
@@ -350,6 +435,10 @@ class PromptEnvelope:
                 "unique_evaluations_max": self.limits.unique_evaluations_max,
                 "card_fields": list(self.limits.card_fields),
                 "start_list_families": list(self.limits.start_list_families),
+            },
+            "available_inputs": {
+                "readable_fields": list(self.limits.readable_fields),
+                "window_grid_days": list(self.limits.window_grid_days),
             },
             "discovery_summary": {
                 "missingness": _json_safe(dict(self.summary.missingness)),
