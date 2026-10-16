@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import decimal
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
 from fractions import Fraction
@@ -204,7 +205,14 @@ def _shift(expr: Expr) -> int:
     return int(value.literal)
 
 
-def evaluate(expr: Expr, panel: Panel, decision_index: int, asset_index: int) -> Value:
+def evaluate(
+    expr: Expr,
+    panel: Panel,
+    decision_index: int,
+    asset_index: int,
+    *,
+    parameters: Mapping[str, Fraction] | None = None,
+) -> Value:
     """Evaluate one parsed expression for one (decision, asset) cell.
 
     Internal-only path (reading FR-4, ``specs/c2_design.md`` section 3.2): this is the reference
@@ -214,9 +222,23 @@ def evaluate(expr: Expr, panel: Panel, decision_index: int, asset_index: int) ->
     :func:`~aiquant.search.dsl.compiler.accept_for_evaluation` first (a raw string or AST is refused
     there with the stable code ``UNCOMPILED_EXPRESSION``).
 
+    ``parameters`` is the **declared parameter table** in force for this evaluation (R20):
+
+    * a reference the field table carries reads the panel, and ``parameters`` is never consulted
+      for it -- a declared symbol can never shadow a field;
+    * a reference the field table does **not** carry is a declared parameter symbol (R20), and its
+      value is the declaration's own **exact rational**, never a panel column, never a default and
+      never invented ([G p.27]: "The funding cap has to be declared before evaluation"). The value
+      sits in the expression exactly where a numeric literal would (T7's unit-polymorphic rule), so
+      ``quote_volume < cap`` means ``quote_volume < <the declared value>`` and nothing else;
+    * a symbol the table does not bind has no value, so the reference refuses: the evaluator
+      pre-validates the declaration against the symbols the unit reads (``evaluate_trial``), and
+      this is the engine's own last-resort guard.
+
     Raises:
-        ValueError: the panel does not declare a referenced field (the compiler guarantees the
-            vocabulary; a panel is a caller-supplied input).
+        ValueError: the panel does not declare a referenced field, or the reference is an unbound
+            declared parameter symbol (the compiler guarantees the vocabulary; the panel and the
+            declaration are caller-supplied inputs).
     """
     kind = expr.kind
     if kind is ExprKind.LITERAL:
@@ -225,11 +247,13 @@ def evaluate(expr: Expr, panel: Panel, decision_index: int, asset_index: int) ->
     if kind is ExprKind.REFERENCE:
         spec = field_spec(expr.name)
         if spec is None:
+            if parameters is not None and expr.name in parameters:
+                return parameters[expr.name]
             raise ValueError(f"panel cannot provide the parameter {expr.name!r}")
         return panel.column(expr.name, decision_index)[asset_index]
     if kind is ExprKind.COMPARISON:
-        left = evaluate(expr.args[0], panel, decision_index, asset_index)
-        right = evaluate(expr.args[1], panel, decision_index, asset_index)
+        left = evaluate(expr.args[0], panel, decision_index, asset_index, parameters=parameters)
+        right = evaluate(expr.args[1], panel, decision_index, asset_index, parameters=parameters)
         if isinstance(left, Missing):
             return left
         if isinstance(right, Missing):
@@ -237,27 +261,35 @@ def evaluate(expr: Expr, panel: Panel, decision_index: int, asset_index: int) ->
         return _compare(expr.op, _fraction(left), _fraction(right))
     name = resolve_alias(expr.name)
     if name in ("+", "-", "*", "/"):
-        left = evaluate(expr.args[0], panel, decision_index, asset_index)
-        right = evaluate(expr.args[1], panel, decision_index, asset_index)
+        left = evaluate(expr.args[0], panel, decision_index, asset_index, parameters=parameters)
+        right = evaluate(expr.args[1], panel, decision_index, asset_index, parameters=parameters)
         return _arithmetic(name, left, right)
     if name in ("AND", "OR", "NOT"):
-        return _boolean(name, expr, panel, decision_index, asset_index)
+        return _boolean(name, expr, panel, decision_index, asset_index, parameters=parameters)
     if name in ("sign", "clip"):
-        return _sign_or_clip(name, expr, panel, decision_index, asset_index)
+        return _sign_or_clip(name, expr, panel, decision_index, asset_index, parameters=parameters)
     if name in ("rank", "zscore"):
-        return _cross_sectional(name, expr, panel, decision_index, asset_index)
+        return _cross_sectional(
+            name, expr, panel, decision_index, asset_index, parameters=parameters
+        )
     if name == "lag":
-        return _lag(expr, panel, decision_index, asset_index)
+        return _lag(expr, panel, decision_index, asset_index, parameters=parameters)
     if name in ROLLING_OPERATORS or expr.name == "past_funding_sum" or expr.name == "volatility":
-        return _rolling(name, expr, panel, decision_index, asset_index)
+        return _rolling(name, expr, panel, decision_index, asset_index, parameters=parameters)
     raise ValueError(f"unsupported operator {expr.name!r}")
 
 
-def evaluate_all(expr: Expr, panel: Panel) -> tuple[tuple[Value, ...], ...]:
-    """Evaluate one expression over every (decision, asset) cell: a ``decisions x assets`` array."""
+def evaluate_all(
+    expr: Expr, panel: Panel, *, parameters: Mapping[str, Fraction] | None = None
+) -> tuple[tuple[Value, ...], ...]:
+    """Evaluate one expression over every (decision, asset) cell: a ``decisions x assets`` array.
+
+    ``parameters`` is the declared parameter table (see :func:`evaluate`); it travels unchanged into
+    every cell's evaluation, so one call binds one table.
+    """
     return tuple(
         tuple(
-            evaluate(expr, panel, decision_index, asset_index)
+            evaluate(expr, panel, decision_index, asset_index, parameters=parameters)
             for asset_index in range(len(panel.assets))
         )
         for decision_index in range(panel.n_decisions)
@@ -307,13 +339,21 @@ def _arithmetic(op: str, left: Value, right: Value) -> Value:
     return a / b
 
 
-def _boolean(name: str, expr: Expr, panel: Panel, decision_index: int, asset_index: int) -> Value:
+def _boolean(
+    name: str,
+    expr: Expr,
+    panel: Panel,
+    decision_index: int,
+    asset_index: int,
+    *,
+    parameters: Mapping[str, Fraction] | None = None,
+) -> Value:
     """AND/OR/NOT under Kleene three-valued logic (R8)."""
     if name == "NOT":
-        operand = evaluate(expr.args[0], panel, decision_index, asset_index)
+        operand = evaluate(expr.args[0], panel, decision_index, asset_index, parameters=parameters)
         return operand if isinstance(operand, Missing) else (not operand)
-    left = evaluate(expr.args[0], panel, decision_index, asset_index)
-    right = evaluate(expr.args[1], panel, decision_index, asset_index)
+    left = evaluate(expr.args[0], panel, decision_index, asset_index, parameters=parameters)
+    right = evaluate(expr.args[1], panel, decision_index, asset_index, parameters=parameters)
     left_missing = left if isinstance(left, Missing) else None
     right_missing = right if isinstance(right, Missing) else None
     left_bool = None if left_missing is not None else bool(left)
@@ -333,16 +373,22 @@ def _boolean(name: str, expr: Expr, panel: Panel, decision_index: int, asset_ind
 
 
 def _sign_or_clip(
-    name: str, expr: Expr, panel: Panel, decision_index: int, asset_index: int
+    name: str,
+    expr: Expr,
+    panel: Panel,
+    decision_index: int,
+    asset_index: int,
+    *,
+    parameters: Mapping[str, Fraction] | None = None,
 ) -> Value:
-    operand = evaluate(expr.args[0], panel, decision_index, asset_index)
+    operand = evaluate(expr.args[0], panel, decision_index, asset_index, parameters=parameters)
     if isinstance(operand, Missing):
         return operand
     if name == "sign":
         value = _fraction(operand)
         return Fraction(1) if value > 0 else (Fraction(-1) if value < 0 else Fraction(0))
-    low_cell = evaluate(expr.args[1], panel, decision_index, asset_index)
-    high_cell = evaluate(expr.args[2], panel, decision_index, asset_index)
+    low_cell = evaluate(expr.args[1], panel, decision_index, asset_index, parameters=parameters)
+    high_cell = evaluate(expr.args[2], panel, decision_index, asset_index, parameters=parameters)
     if isinstance(low_cell, Missing):
         return low_cell
     if isinstance(high_cell, Missing):
@@ -351,14 +397,29 @@ def _sign_or_clip(
     return max(low, min(high, _fraction(operand)))
 
 
-def _lag(expr: Expr, panel: Panel, decision_index: int, asset_index: int) -> Value:
+def _lag(
+    expr: Expr,
+    panel: Panel,
+    decision_index: int,
+    asset_index: int,
+    *,
+    parameters: Mapping[str, Fraction] | None = None,
+) -> Value:
     shift = _shift(expr)
     if decision_index - shift < 0:
         return Missing(MissingReason.PRE_LISTING)
-    return evaluate(expr.args[0], panel, decision_index - shift, asset_index)
+    return evaluate(expr.args[0], panel, decision_index - shift, asset_index, parameters=parameters)
 
 
-def _rolling(name: str, expr: Expr, panel: Panel, decision_index: int, asset_index: int) -> Value:
+def _rolling(
+    name: str,
+    expr: Expr,
+    panel: Panel,
+    decision_index: int,
+    asset_index: int,
+    *,
+    parameters: Mapping[str, Fraction] | None = None,
+) -> Value:
     """delta / trailing_mean / trailing_sd over an operand, and the two windowed fields.
 
     ``past_funding_sum(days=w)`` sums the ``funding_rate`` settlements of the ``w`` completed days
@@ -370,8 +431,10 @@ def _rolling(name: str, expr: Expr, panel: Panel, decision_index: int, asset_ind
     if name == "delta":
         if decision_index - window < 0:
             return Missing(MissingReason.PRE_LISTING)
-        current = evaluate(expr.args[0], panel, decision_index, asset_index)
-        prior = evaluate(expr.args[0], panel, decision_index - window, asset_index)
+        current = evaluate(expr.args[0], panel, decision_index, asset_index, parameters=parameters)
+        prior = evaluate(
+            expr.args[0], panel, decision_index - window, asset_index, parameters=parameters
+        )
         return _arithmetic("-", current, prior)
     if decision_index - window + 1 < 0:
         return Missing(MissingReason.PRE_LISTING)
@@ -387,7 +450,7 @@ def _rolling(name: str, expr: Expr, panel: Panel, decision_index: int, asset_ind
         ]
     elif name in ("trailing_mean", "trailing_sd"):
         cells = [
-            evaluate(expr.args[0], panel, index, asset_index)
+            evaluate(expr.args[0], panel, index, asset_index, parameters=parameters)
             for index in range(decision_index - window + 1, decision_index + 1)
         ]
     else:  # pragma: no cover - the compiler refuses anything else
@@ -408,7 +471,13 @@ def _rolling(name: str, expr: Expr, panel: Panel, decision_index: int, asset_ind
 
 
 def _cross_sectional(
-    name: str, expr: Expr, panel: Panel, decision_index: int, asset_index: int
+    name: str,
+    expr: Expr,
+    panel: Panel,
+    decision_index: int,
+    asset_index: int,
+    *,
+    parameters: Mapping[str, Fraction] | None = None,
 ) -> Value:
     """rank/zscore over the time-specific eligible universe (R9/R10; [G p.27])."""
     eligible = table_of(panel, "eligible")[decision_index]
@@ -422,7 +491,7 @@ def _cross_sectional(
             if index == asset_index:
                 return Missing(MissingMarker.NOT_IN_ELIGIBLE_UNIVERSE)
             continue
-        cell = evaluate(expr.args[0], panel, decision_index, index)
+        cell = evaluate(expr.args[0], panel, decision_index, index, parameters=parameters)
         if isinstance(cell, Missing):
             if index == asset_index:
                 own_reason = cell

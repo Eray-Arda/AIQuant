@@ -409,3 +409,96 @@ and nothing was weakened:
    both the fixture's five-day account series and its four-observation IC series, so both publish
    `null` with `block_bootstrap_block_exceeds_sample` (the fixture's C3-A3 reading). The minimum-length
    rule itself belongs to C4 and is not invented here.
+
+## 16. The declared tunable parameter's value binds at evaluation (P1-REAL-0007)
+
+**The finding.** The first multi-round real campaign (P1-REAL-0007, attempt `A0003`) declared the
+prompt's own tunable — `declared_parameters: [["cap", <number>]]`, the symbol its mask reads — and
+its walk died with
+
+```
+evaluation_failed:ValueError: panel cannot provide the parameter 'cap'
+  src/aiquant/search/dsl/library.py:228 in evaluate (the field lookup's refusal)
+  src/aiquant/search/dsl/library.py:258 in evaluate_all
+  src/aiquant/search/eval/scores.py:163 in score_rows (the mask's array)
+  src/aiquant/search/eval/evaluate.py:186 in evaluate_trial
+```
+
+(the frames are the pre-fix tree's own lines, on the path the mask's `evaluate_all` takes: a mask
+reading `cap` reaches the engine's reference branch with no field to read)
+
+R20 (section 3 above) makes a bare name outside the declared field table a **declared parameter
+symbol**; `compiler.compile_source` typed it (`cap`, type `volume`) and counted it
+(`parameter_count: 1`), the critic's `dependent_on_unavailable_inputs` accepted the proposal because
+`Variant.declared_parameters` carried it (C6-R15), and the prompt's own worked example teaches
+exactly that source. Nothing ever **bound** the declared value: the evaluation's only input for a
+reference was the panel, so the reference engine looked `cap` up as a column and refused. The
+`tunable_parameters_max: 2` budget leaf ([G p.35]) and the DSL's parameter table exist precisely
+because a declared tunable is a first-class input, so this is a missing binding, not a missing
+feature.
+
+**The reading (implemented).** The value a declared tunable takes is **the declaration's own exact
+rational**, bound at evaluation ([G p.27]: "The funding cap has to be declared before evaluation;
+searching several caps creates several trials"; [G p.26]: "A parameter change … must be traceable"):
+
+* `EvaluationRequest.declared_parameters: tuple[tuple[str, Fraction], ...]` is the declared input of
+  a walk, passed straight from the proposal's `Variant.declared_parameters` by the pipeline
+  (`campaigns/pipeline.py`, `_Walk` carries it per evaluation so a cost scenario and a neighborhood
+  slot of one candidate are the *same* declaration's walks).
+* `evaluate_trial` binds it once, through `evaluate._declared_parameters_of`, and passes the
+  result to `score_rows`/`auxiliary_rows` → `library.evaluate`/`evaluate_all`, which resolve a
+  reference the field table does not carry from that table and nothing else. A **field reference
+  never reads the declaration** (the field table is consulted first), so a declared name can never
+  shadow a field.
+* The value behaves exactly like a numeric literal of the same exact value (T7's unit-polymorphic
+  rule): `quote_volume < cap` with `cap = 1/100` is `quote_volume < 1/100`, and the two spellings
+  evaluate to identical arrays while keeping different canonical texts and hashes (CR4 keeps the
+  symbol — the value is a declared input, not a folded constant).
+* The binding is **validated against the parse-stage symbol set** the unit reads
+  (`parameter_symbols` over every compiled expression — the same classification the critic's
+  available-input check reads), not against `CompiledProgram.parameters` alone. The two agree on
+  every operand the type walk visits; they differ on `clip`'s two bound arguments, which the type
+  walk does not visit, so a symbol written there is in no parameter table while the engine still
+  resolves it (reported below). The parse-stage set is the fail-closed choice.
+* A walk **refuses** (`EvaluationInputError`, the evaluator's own typed refusal) when a symbol the
+  unit reads has no declaration, when a name is declared twice ("a declaration is never silently
+  dropped or doubled", the R4/FR-2 rule) or when a value is not an exact rational (the engine never
+  compares a float, C2 invariant 6). A declaration the unit does not read is inert: it binds no
+  reference, so it changes no value, and policing a proposal's declaration hygiene is not the
+  evaluator's job (the critic reads what the source *references*).
+* **Cache rule.** The feature-cache key is built from the node's canonical text, which carries the
+  symbol and never the value (§7). A **score node that reads a declared symbol** is therefore not
+  described by that key and is never served from it (nor stored under it): the walk recomputes the
+  array, exactly as the mask and the ordering operand already are (`auxiliary_rows`). A unit that
+  reads no symbol keys byte-identically to before, so every certified path is unchanged.
+  *Escalated*: whether the key material should instead carry the referenced declared values is a
+  key-construction change (the fixture pins that construction) and is not decided here.
+* **One reading is recorded for ratification, not decided** (`specs/c6_design.md` C6-R17): the
+  pipeline's dedup key is the canonical hash, which cannot separate two declarations of one text, so
+  a candidate that reuses an already-evaluated specification **under a different declaration** is
+  refused visibly (a pre-evaluation refusal with its own code, C6-R10's shape) instead of being
+  handed a walk that ran under another value. Whether the pipeline's dedup, budget and record
+  identity should carry the declared values (so that [G p.27]'s "several caps" really are several
+  trials) is a C1/C6 identity question with a record-shape consequence — options in the escalation.
+
+**A reported compiler gap (not fixed here).** `clip`'s second and third arguments are not visited by
+the type walk (`types.check_node`'s `clip` branch checks `args[0]` only), so `clip(close, x, 3)`
+compiles with `parameter_count: 0` while `unit_inputs`/`parameter_symbols` see `x`: a tunable
+written in a bound escapes `tunable_parameters_max` ([G p.35]) and its type inference. The
+evaluation side is fail-closed against it (the symbol must still be declared, and then binds); the
+compiler-side count is a C2 finding for the fixture channel (are clip's bounds literals-only, or
+typed operands?).
+
+**Tests with teeth.** `tests/unit/search/test_c3_declared_parameters.py` (the declared value is the
+one the mask uses — cells derived from the panel's own `eligible`/`quote_volume`/`close` columns; a
+bound symbol and the literal source evaluate identically; two tunables at the certified ceiling; an
+undeclared symbol and a malformed declaration refuse typed; a declaration never shadows a field and
+an unread one is inert; a declaration-dependent score node is never served by the feature cache)
+and `tests/unit/search/test_p1_request_vocabularies.py::test_the_example_passes_the_parser_the_compiler_and_the_evaluation`
+(the prompt example's full path, with the undeclared twin refusing).
+`tests/unit/campaigns/test_c6_runner.py::test_the_campaign_binds_the_proposals_declared_parameter`
+(three declarations of one source admit five, three and none of the world's eligible names end to
+end) and `::test_a_redeclared_specification_is_refused_never_handed_another_value` (the C6-R17
+reading, with the identical-declaration duplicate asserted beside it). The pre-fix behaviour is
+reproduced by reverting the two engine lines: the same tests fail with exactly the campaign's
+`ValueError: panel cannot provide the parameter 'cap'`.

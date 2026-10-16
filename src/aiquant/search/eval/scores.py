@@ -10,11 +10,18 @@ ascending (PD5) and a missing operand **skips** the instrument carrying the oper
 — a missing value is never promoted into a rank. The mask is the second expression of the strategy
 block: a name the mask excludes is out of the cross-section for that decision (a *scope* condition,
 C2 R17), not a missing observation.
+
+A **declared tunable parameter** (C2 R20: a bare name outside the declared field table) is not a
+panel input: every entry point below takes the evaluation's declared parameter table and the engine
+reads the symbol's declared value from it ([G p.27]: "The funding cap has to be declared before
+evaluation"). The table is validated once, against the symbols the unit reads, in ``evaluate_trial``
+(``evaluate._declared_parameters_of``), so a symbol the program reads without a declaration refuses
+there rather than arriving here unbound.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -108,6 +115,7 @@ def score_decisions(
     *,
     mask: object = None,
     decisions: Sequence[str] | None = None,
+    parameters: Mapping[str, Fraction] | None = None,
 ) -> tuple[DecisionScores, ...]:
     """Evaluate the compiled score (and mask) expression over the panel, per decision.
 
@@ -117,13 +125,16 @@ def score_decisions(
         build: the built panel.
         mask: the compiled program's ``mask`` expression, or ``None`` when the block declares none.
         decisions: the decision days to report (default: every row of the panel).
+        parameters: the **declared parameter table** in force (R20; see
+            :func:`~aiquant.search.eval.evaluate.evaluate_trial`), or ``None`` when the program
+            declares no parameter symbol. A declared symbol reads this table and never the panel.
 
     Raises:
         EvaluationInputError: a referenced field is not a column of this panel (the evaluator
             provides the fields the world declares: ``close``, ``eligible``, ``quote_volume``); a
             field it cannot provide refuses rather than borrowing an invented column.
     """
-    rows = score_rows(program_score, build, mask=mask)
+    rows = score_rows(program_score, build, mask=mask, parameters=parameters)
     return decision_scores_from_rows(
         rows.score,
         operand_rows=rows.operand,
@@ -142,8 +153,18 @@ class ScoreRows:
     operand: tuple[tuple[Value, ...], ...] | None
 
 
-def score_rows(program_score: object, build: PanelBuild, *, mask: object = None) -> ScoreRows:
+def score_rows(
+    program_score: object,
+    build: PanelBuild,
+    *,
+    mask: object = None,
+    parameters: Mapping[str, Fraction] | None = None,
+) -> ScoreRows:
     """Evaluate the compiled score (and mask) over the panel: the cacheable node arrays.
+
+    ``parameters`` is the declared parameter table (R20): a symbol it binds is the exact value the
+    evaluation uses, a field reference never reads it (see
+    :func:`~aiquant.search.dsl.library.evaluate_all`).
 
     Raises:
         EvaluationInputError: a referenced field is not a column of this panel (the evaluator
@@ -159,19 +180,29 @@ def score_rows(program_score: object, build: PanelBuild, *, mask: object = None)
         _check_fields(mask, build)
     operand = ordering_operand(program_score)
     return ScoreRows(
-        score=evaluate_all(program_score, build.panel),
-        mask=evaluate_all(mask, build.panel) if mask is not None else None,
-        operand=evaluate_all(operand, build.panel) if operand is not None else None,
+        score=evaluate_all(program_score, build.panel, parameters=parameters),
+        mask=evaluate_all(mask, build.panel, parameters=parameters) if mask is not None else None,
+        operand=(
+            evaluate_all(operand, build.panel, parameters=parameters)
+            if operand is not None
+            else None
+        ),
     )
 
 
 def auxiliary_rows(
-    program_score: object, build: PanelBuild, *, mask: object = None
+    program_score: object,
+    build: PanelBuild,
+    *,
+    mask: object = None,
+    parameters: Mapping[str, Fraction] | None = None,
 ) -> tuple[tuple[tuple[Value, ...], ...] | None, tuple[tuple[Value, ...], ...] | None]:
     """The mask and ordering-operand arrays of a compiled score (the non-cacheable parts).
 
     A cache hit serves the **score** node's array; the mask and the ordering operand are different
     nodes and are evaluated on every run, so a hit cannot silently apply another revision's mask.
+    A declared parameter symbol in either expression takes its declared value from ``parameters``,
+    exactly as it does on the miss path.
     """
     if not isinstance(program_score, Expr):  # pragma: no cover - the compiler guarantees it
         raise EvaluationInputError("the score must be a compiled expression")
@@ -181,8 +212,10 @@ def auxiliary_rows(
         if not isinstance(mask, Expr):  # pragma: no cover - the compiler guarantees the type
             raise EvaluationInputError("the mask must be a compiled expression")
         _check_fields(mask, build)
-        mask_rows = evaluate_all(mask, build.panel)
-    return mask_rows, (evaluate_all(operand, build.panel) if operand is not None else None)
+        mask_rows = evaluate_all(mask, build.panel, parameters=parameters)
+    return mask_rows, (
+        evaluate_all(operand, build.panel, parameters=parameters) if operand is not None else None
+    )
 
 
 def decision_scores_from_rows(

@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import Any, Final, Protocol
+from typing import Any, Final, Protocol, TypeAlias
 
 from aiquant.campaigns.errors import CampaignError, CampaignRefusal
 from aiquant.campaigns.interfaces import Proposal
@@ -55,6 +55,7 @@ from aiquant.search.stats.spec import C4Parameters
 
 __all__ = [
     "DECISION_REJECTED",
+    "DECLARATION_CONFLICT",
     "SHORTLIST_CAP_HELD",
     "BudgetAuthority",
     "CampaignExecution",
@@ -238,6 +239,89 @@ class CampaignExecution:
         return "fork_pool" if self.workers_reason is None and self.workers > 1 else "serial"
 
 
+#: The pre-evaluation refusal code of a declaration conflict (see :func:`_declaration_conflict`).
+DECLARATION_CONFLICT: Final = "declared_parameters_conflict"
+
+
+def _declaration_conflict(
+    declared: Sequence[tuple[str, Fraction]],
+    evaluated: Sequence[tuple[str, Fraction]],
+) -> str | None:
+    """The refusal detail when a candidate's declaration differs from its reused walk's.
+
+    ``None`` means the two declared tables are identical, so the reuse is an exact duplicate's.
+
+    **The reading (recorded for ratification; ``specs/c6_design.md`` C6-R17).** The pipeline's
+    specification identity is the canonical hash, and CR4 fixes that hash over the canonical
+    **text**, which carries a declared parameter's *symbol* and never its declared *value*. The
+    declared value is therefore part of the specification ([G p.26]'s record group lists
+    "canonical DSL, **parameters**, portfolio rule, …"; [G p.27]: "searching several caps creates
+    several trials") without being part of the hash, and a candidate that reuses an evaluated
+    specification must at least declare the same values: otherwise the evaluation it would be given
+    back is not its own — it would carry another declaration's value, which is exactly what
+    :func:`_evaluate` must never do.
+
+    Two proposals with one canonical text and different declarations are therefore **not exact
+    duplicates** ([G p.26]: "Exact duplicates can use a cached evaluation"): this function refuses
+    the reuse visibly instead of serving a value the candidate did not declare. The wider question —
+    whether the pipeline's dedup, budget and record identity should carry the declared values so
+    that two caps really are two trials — is escalated, not decided here; this function is the one
+    place a ratification flips (it is the whole reuse gate).
+
+    Args:
+        declared: the candidate's own declared parameter table (declared order, exact rationals).
+        evaluated: the table the already-evaluated specification of the same hash ran under.
+
+    Returns:
+        The refusal detail naming both tables, or ``None`` when they are identical (the reuse is
+        then an exact duplicate's, section 5 of ``specs/c6_design.md``).
+    """
+    if tuple(declared) == tuple(evaluated):
+        return None
+    return (
+        f"the specification's canonical text was already evaluated under declared parameters "
+        f"{list(evaluated)}, and this candidate declares {list(declared)}; the declared value is "
+        "part of the specification ([G p.26, p.27]) and a candidate is never evaluated under "
+        "another declaration's value"
+    )
+
+
+def _refused_redeclaration(proposal: Proposal, digest: str, detail: str) -> CandidateOutcome:
+    """One candidate's declaration conflict as a **refused repeat** — no walk, no reused result.
+
+    The refusal carries the candidate's canonical hash, a reason code and the detail naming both
+    tables, and a failed ``FeasibilityOutcome`` so the record's per-proposal exit map names it
+    (``pre_evaluation_refused:<code>``, ``phase1.campaign.pipeline_exits``). No evaluation ran, so
+    the candidate carries no return vector, consumed no budget slot and is counted as a repeated
+    specification (``duplicate_attempts``: the attempt repeated a specification the campaign had
+    already evaluated) rather than as a new distinct specification — which keeps the pinned
+    relations intact (``unique_evaluations_used >= distinct_specifications``, the evaluation
+    identity ``attempted - failed == completed`` and the feasibility chain
+    ``reaching - rejected = passed``).
+    """
+    return CandidateOutcome(
+        attempt_id=proposal.attempt_id,
+        canonical_hash=digest,
+        compiled=True,
+        refused_code=DECLARATION_CONFLICT,
+        evaluation=None,
+        net_mean_1x=None,
+        net_mean_2x=None,
+        net_mean_3x=None,
+        feasibility=FeasibilityOutcome(
+            candidate=digest,
+            passed=False,
+            code=DECLARATION_CONFLICT,
+            detail=detail,
+        ),
+        cost=None,
+        neighborhood=None,
+        adjusted_p=None,
+        frozen_for_validation=False,
+        family=proposal.family,
+    )
+
+
 def _check_alignment(request: CampaignRequest) -> None:
     """The primary test's inputs must be aligned (no silent truncation, no zero-fill)."""
     if len(request.baseline_returns) != len(request.return_days):
@@ -267,8 +351,16 @@ def _evaluate(
     *,
     multiplier: int,
     cost_model: CostModel,
+    declared_parameters: tuple[tuple[str, Fraction], ...] = (),
 ) -> EvaluationOutcome:
-    """One evaluation through the C3 entry point (the only accepted compiled form)."""
+    """One evaluation through the C3 entry point (the only accepted compiled form).
+
+    ``declared_parameters`` is the **proposal's own declaration** (``Variant.declared_parameters``):
+    [G p.27]'s "The funding cap has to be declared before evaluation" makes the declared value an
+    input of the walk, so the evaluation binds it (never the panel, never a default). The default
+    ``()`` is the certified case — a unit that reads no symbol — and is what a caller that has no
+    declaration to pass gets.
+    """
     return evaluate_trial(
         EvaluationRequest(
             program=program,
@@ -281,6 +373,7 @@ def _evaluate(
             cache=request.cache,
             materialize_packet_at="screened",
             panel=request.panel,
+            declared_parameters=declared_parameters,
         )
     )
 
@@ -294,6 +387,10 @@ class _Ledger:
     evaluated: dict[str, EvaluationOutcome]
     unique_hashes: list[str]
     proposal_distinct: list[str]
+    #: The declared parameter table each evaluated hash was walked under (see
+    #: :func:`_declaration_conflict`): the reuse decision reads it, so a duplicate can never be
+    #: served another declaration's value.
+    declarations: dict[str, tuple[tuple[str, Fraction], ...]]
     duplicates: int = 0
     failed_proposals: int = 0
     failed_neighborhood: int = 0
@@ -318,6 +415,13 @@ class _FailedEvaluation:
     typed: bool
 
 
+#: One walk: the compiled program, its cost multiplier and the **declared parameter table** it is
+#: evaluated under (the candidate's own proposal's ``Variant.declared_parameters``; ``()`` for the
+#: certified units that read no symbol). The declaration travels with the item because it is an
+#: input of that walk alone — one program text can be evaluated at several caps, and each walk uses
+#: its own declared value ([G p.27]: "searching several caps creates several trials").
+_Walk: TypeAlias = tuple[CompiledProgram, int, tuple[tuple[str, Fraction], ...]]
+
 #: The request the forked workers evaluate against. The parent sets it before the fork and clears
 #: it after, so the pool inherits the world **once** (copy-on-write) instead of pickling it per
 #: item; that sharing is exactly why the pool must be a fork pool (``parallel.py``).
@@ -326,15 +430,16 @@ _WORKER_EVALUATION: CampaignRequest | None = None
 _WORKER_COST_MODEL: Any | None = None
 
 
-def _evaluation_worker(item: tuple[CompiledProgram, int]) -> EvaluationOutcome | _FailedEvaluation:
-    """One evaluation inside a worker process: ``(program, multiplier)`` -> outcome or failure.
+def _evaluation_worker(item: _Walk) -> EvaluationOutcome | _FailedEvaluation:
+    """One evaluation inside a worker process: one :data:`_Walk` -> outcome or failure.
 
     Module-level (the fork pool pickles the callable by name) and **pure**: it reads the inherited
-    request (world, days, portfolio) and the compiled program, returns the outcome — or the failure
-    as data — and touches no ledger, budget, registry or file. A crash in a worker is therefore the
-    parent's recorded ``evaluation_failed`` for that candidate ([G p.26]) and never a lost batch.
+    request (world, days, portfolio) and the walk's own declared inputs, returns the outcome — or
+    the failure as data — and touches no ledger, budget, registry or file. A crash in a worker is
+    therefore the parent's recorded ``evaluation_failed`` for that candidate ([G p.26]) and never a
+    lost batch.
     """
-    program, multiplier = item
+    program, multiplier, declared = item
     request = _WORKER_EVALUATION
     cost_model = _WORKER_COST_MODEL
     if request is None or cost_model is None:  # pragma: no cover - the parent always sets them
@@ -342,15 +447,28 @@ def _evaluation_worker(item: tuple[CompiledProgram, int]) -> EvaluationOutcome |
             "the evaluation pool ran without its request (the parent sets it before the fork)",
             CampaignRefusal.CANDIDATE_NOT_COMPILED,
         )
-    return _evaluate_one(request, program, multiplier=multiplier, cost_model=cost_model)
+    return _evaluate_one(
+        request, program, multiplier=multiplier, cost_model=cost_model, declared_parameters=declared
+    )
 
 
 def _evaluate_one(
-    request: CampaignRequest, program: CompiledProgram, *, multiplier: int, cost_model: Any
+    request: CampaignRequest,
+    program: CompiledProgram,
+    *,
+    multiplier: int,
+    cost_model: Any,
+    declared_parameters: tuple[tuple[str, Fraction], ...] = (),
 ) -> EvaluationOutcome | _FailedEvaluation:
     """The serial reference of one evaluation, with a raised exception captured as data."""
     try:
-        return _evaluate(request, program, multiplier=multiplier, cost_model=cost_model)
+        return _evaluate(
+            request,
+            program,
+            multiplier=multiplier,
+            cost_model=cost_model,
+            declared_parameters=declared_parameters,
+        )
     except Exception as exc:  # a crash is a candidate-level outcome, never a death
         return _FailedEvaluation(
             code=type(exc).__name__, detail=str(exc), typed=isinstance(exc, EvaluationError)
@@ -359,7 +477,7 @@ def _evaluate_one(
 
 def _evaluate_batch(
     request: CampaignRequest,
-    items: Sequence[tuple[CompiledProgram, int]],
+    items: Sequence[_Walk],
     *,
     cost_model: Any,
     workers: int,
@@ -390,8 +508,14 @@ def _evaluate_batch(
     if reason is not None:
         return (
             tuple(
-                _evaluate_one(request, program, multiplier=multiplier, cost_model=cost_model)
-                for program, multiplier in items
+                _evaluate_one(
+                    request,
+                    program,
+                    multiplier=multiplier,
+                    cost_model=cost_model,
+                    declared_parameters=declared,
+                )
+                for program, multiplier, declared in items
             ),
             1,
             reason,
@@ -422,6 +546,19 @@ def _merge_workers(
     return workers_used, None
 
 
+def _walk(ledger: _Ledger, digest: str, multiplier: int) -> _Walk:
+    """One walk of an already-evaluated specification: its program, multiplier and declaration.
+
+    The declaration is the one the specification's own 1x walk ran under
+    (:attr:`_Ledger.declarations`) — so a PD42 cost scenario is the *same* specification at another
+    multiplier, never a differently declared one. A neighborhood slot of a candidate that reads a
+    symbol carries its owner's declaration for the same reason (the slot's own declared value is
+    PD52's parameter step, which the neighborhood study declares as a source comment; the step's
+    *binding* is a separate, escalated question and is not invented here).
+    """
+    return (ledger.programs[digest], multiplier, ledger.declarations[digest])
+
+
 def _candidate_hash(candidate: CandidateOutcome | None) -> str:
     """One candidate's canonical hash, refused when it cannot be addressed (never a blank key)."""
     if candidate is None or candidate.canonical_hash is None:  # pragma: no cover - built above
@@ -448,6 +585,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         evaluated={},
         unique_hashes=[],
         proposal_distinct=[],
+        declarations={},
     )
     feasibility_rejected = 0
     cost_rejected = 0
@@ -491,9 +629,19 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
                 )
                 continue
             digest = program.canonical_hash
+            declaration = proposal.variant.declared_parameters
             ledger.programs[digest] = program
             ledger.proposals[digest] = proposal
             if digest in ledger.evaluated:
+                conflict = _declaration_conflict(declaration, ledger.declarations[digest])
+                if conflict is not None:
+                    # a repeated specification that was denied the reuse: it is the dedup stage's
+                    # own kind of attempt (no walk, no distinct specification — the stage counts,
+                    # the budget and the runner's distinct count keep every pinned relation), and
+                    # the candidate itself carries the refusal
+                    ledger.duplicates += 1
+                    outcomes[index] = _refused_redeclaration(proposal, digest, conflict)
+                    continue
                 ledger.duplicates += 1
                 reused = ledger.evaluated[digest]
                 outcomes[index] = CandidateOutcome(
@@ -552,7 +700,10 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             batch.append((index, proposal, program, digest))
         results, batch_workers, batch_reason = _evaluate_batch(
             request,
-            tuple((program, 1) for _index, _proposal, program, _digest in batch),
+            tuple(
+                (program, 1, proposal.variant.declared_parameters)
+                for _index, proposal, program, _digest in batch
+            ),
             cost_model=cost_model,
             workers=request.workers,
         )
@@ -574,6 +725,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
                 )
                 continue
             ledger.evaluated[digest] = result
+            ledger.declarations[digest] = proposal.variant.declared_parameters
             ledger.unique_hashes.append(digest)
             feasible = feasibility_screen(
                 candidate=digest,
@@ -608,6 +760,16 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             reused_outcome = ledger.evaluated.get(digest)
             if reused_outcome is None:
                 next_round.append((index, proposal))
+                continue
+            conflict = _declaration_conflict(
+                proposal.variant.declared_parameters, ledger.declarations[digest]
+            )
+            if conflict is not None:
+                # the batch twin of the reuse gate above: this repeat is not the evaluated
+                # specification's own walk either, so it is refused rather than handed its result
+                # (counted exactly as its twin: a repeated specification, no walk)
+                ledger.duplicates += 1
+                outcomes[index] = _refused_redeclaration(proposal, digest, conflict)
                 continue
             ledger.duplicates += 1
             outcomes[index] = CandidateOutcome(
@@ -645,10 +807,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
     cost_results, batch_workers, batch_reason = _evaluate_batch(
         request,
         tuple(
-            (
-                ledger.programs[_candidate_hash(outcomes[index])],
-                multiplier,
-            )
+            _walk(ledger, _candidate_hash(outcomes[index]), multiplier)
             for index, multiplier in cost_batch
         ),
         cost_model=cost_model,
@@ -778,6 +937,13 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             if slot_digest in means or slot_digest in slot_queued:
                 continue
             if slot_digest in ledger.evaluated:
+                # A slot whose canonical text was already walked reuses that walk's mean — the
+                # **unguarded** twin of the candidate reuse gate (``_declaration_conflict``). The
+                # slot's own declared table is its owner's (PD52's parameter step is a declared
+                # source comment today), so a slot can collide with a walk that ran under another
+                # declaration; whether the *slot* should instead be its own walk is part of the
+                # escalated identity question (``specs/c6_design.md`` C6-R17) and is not decided by
+                # inventing a third refusal here.
                 means[slot_digest] = ledger.evaluated[slot_digest].summary.daily_mean
                 continue
             if neighborhood_evaluations + len(slot_batch) >= request.neighborhood_max_evaluations:
@@ -791,7 +957,10 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             slot_batch.append((slot_index, slot, slot_digest, slot_program))
         slot_results, batch_workers, batch_reason = _evaluate_batch(
             request,
-            tuple((slot_program, 1) for _index, _slot, _digest, slot_program in slot_batch),
+            tuple(
+                (slot_program, 1, ledger.declarations[candidate_digest])
+                for _index, _slot, _digest, slot_program in slot_batch
+            ),
             cost_model=cost_model,
             workers=request.workers,
         )
