@@ -518,6 +518,37 @@ def test_the_held_mark_reads_the_books_own_three_cases() -> None:
     assert isinstance(world.close_at_day(bbb, 2), Missing)
 
 
+def test_a_huge_fraction_is_counted_and_digested_never_rendered() -> None:
+    """The packet's >200-character rule counts the text first (the int-to-str guard).
+
+    A real-panel walk produces fractions whose ``numerator/denominator`` text cannot be produced at
+    all (CPython refuses int-to-str above 4,300 digits): P1-REAL-0005's completed walks died in
+    ``_fraction_fields`` measuring a text it could not render. The rule now counts the length by the
+    declared bit-length bounds and digests the value with ``runs.numbers.fraction_sha256`` — the
+    same text digest while the text is producible (byte-identical for every certified fixture
+    value), the documented byte digest (D136/D137) when it is not.
+    """
+    from aiquant.runs.numbers import exact_fraction_chars, fraction_sha256, sha256_text
+    from aiquant.search.eval.packet import _MAX_FRACTION_CHARS, _fraction_fields
+
+    assert _MAX_FRACTION_CHARS == 200
+    assert _fraction_fields(Fraction(1, 3)) == {"fraction": "1/3", "fraction_chars": 3}
+    # a producible but long fraction: the digest form, with the digest of the text it would print
+    long_value = Fraction(10**300 + 1, 10**100 + 7)
+    fields = _fraction_fields(long_value)
+    assert "fraction" not in fields
+    assert fields["fraction_chars"] == exact_fraction_chars(long_value) > _MAX_FRACTION_CHARS
+    assert fields["fraction_digest"] == (
+        "sha256:" + sha256_text(f"{long_value.numerator}/{long_value.denominator}")
+    )
+    # a fraction whose text cannot be produced at all: no ValueError, the declared byte digest
+    huge = Fraction(10**5000 + 1, 3)
+    fields_huge = _fraction_fields(huge)
+    assert fields_huge["fraction_chars"] == exact_fraction_chars(huge)
+    assert fields_huge["fraction_digest"] == "sha256:" + fraction_sha256(huge)
+    assert fields_huge["decimal_is_exact"] is False
+
+
 def test_the_terminal_read_takes_the_tape_s_last_real_observation() -> None:
     """Class 10 goes through the same reader the books use (``trend.py::_prior_mark``).
 

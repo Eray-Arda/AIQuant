@@ -22,11 +22,12 @@ import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from typing import Final
 
 from aiquant.holdout.seal import AccessContext, Store, require_in_region
 from aiquant.registry.sqlite_events import canonical_json
 from aiquant.registry.trials import ArrayPointer, ResultArrayStore, record_result_array
-from aiquant.runs.numbers import decimal_text
+from aiquant.runs.numbers import decimal_text, exact_text
 from aiquant.search.eval.account import DayRecord
 from aiquant.search.eval.errors import EvaluationInputError
 from aiquant.search.eval.ic import IcSeries
@@ -42,6 +43,11 @@ __all__ = [
 
 #: The precision a non-terminating rational is rendered at in a stored series (`runs.numbers`).
 STORED_DECIMAL_SIGNIFICANT_DIGITS = 15
+
+
+#: The class-7 threshold for one exact quantity's text (D136/D137; the same 200 the packet's
+#: own rule uses): below it the plain ``n/d`` text, above it the declared digest form.
+MAX_FRACTION_CHARS: Final = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,24 +130,55 @@ class TrialResult:
             "region": self.region,
             "cost_multiplier": self.cost_multiplier,
             "days": list(self.series.days),
-            "starting_equity": str(self.series.starting_equity),
-            "net_returns": [str(value) for value in self.series.net_returns],
-            "gross_returns": [str(value) for value in self.series.gross_returns],
-            "no_cost_returns": [str(value) for value in self.series.no_cost_returns],
-            "equity_path": [str(value) for value in self.series.equity_path],
-            "no_cost_equity_path": [str(value) for value in self.series.no_cost_equity_path],
+            "starting_equity": exact_text(
+                self.series.starting_equity, max_fraction_chars=MAX_FRACTION_CHARS
+            ),
+            "net_returns": [
+                exact_text(value, max_fraction_chars=MAX_FRACTION_CHARS)
+                for value in self.series.net_returns
+            ],
+            "gross_returns": [
+                exact_text(value, max_fraction_chars=MAX_FRACTION_CHARS)
+                for value in self.series.gross_returns
+            ],
+            "no_cost_returns": [
+                exact_text(value, max_fraction_chars=MAX_FRACTION_CHARS)
+                for value in self.series.no_cost_returns
+            ],
+            "equity_path": [
+                exact_text(value, max_fraction_chars=MAX_FRACTION_CHARS)
+                for value in self.series.equity_path
+            ],
+            "no_cost_equity_path": [
+                exact_text(value, max_fraction_chars=MAX_FRACTION_CHARS)
+                for value in self.series.no_cost_equity_path
+            ],
             "summary": {
                 "days": self.summary.days,
-                "cumulative_equity": str(self.summary.cumulative_equity),
-                "cumulative_return": str(self.summary.cumulative_return),
-                "daily_mean": str(self.summary.daily_mean),
+                "cumulative_equity": exact_text(
+                    self.summary.cumulative_equity, max_fraction_chars=MAX_FRACTION_CHARS
+                ),
+                "cumulative_return": exact_text(
+                    self.summary.cumulative_return, max_fraction_chars=MAX_FRACTION_CHARS
+                ),
+                "daily_mean": exact_text(
+                    self.summary.daily_mean, max_fraction_chars=MAX_FRACTION_CHARS
+                ),
                 "daily_sd": self.summary.daily_sd_decimal,
                 "sharpe": self.summary.sharpe_decimal,
                 "autocorrelation_lag1": self.summary.autocorrelation_lag1_decimal,
-                "turnover_total": str(self.summary.turnover_total),
-                "costs_total": str(self.summary.costs_total),
-                "funding_total": str(self.summary.funding_total),
-                "max_identity_residual": str(self.summary.max_identity_residual),
+                "turnover_total": exact_text(
+                    self.summary.turnover_total, max_fraction_chars=MAX_FRACTION_CHARS
+                ),
+                "costs_total": exact_text(
+                    self.summary.costs_total, max_fraction_chars=MAX_FRACTION_CHARS
+                ),
+                "funding_total": exact_text(
+                    self.summary.funding_total, max_fraction_chars=MAX_FRACTION_CHARS
+                ),
+                "max_identity_residual": exact_text(
+                    self.summary.max_identity_residual, max_fraction_chars=MAX_FRACTION_CHARS
+                ),
             },
             "days_detail": [day_record_text(record) for record in self.day_records],
             "ic": [
@@ -171,21 +208,43 @@ class TrialResult:
                 "screened and above (plan section 6 C3)"
             )
         packet: dict[str, object] = {
-            "cumulative_equity": str(self.packet.cumulative_equity),
-            "cumulative_return": str(self.packet.cumulative_return),
-            "max_drawdown_depth": str(self.packet.max_drawdown_depth),
+            "cumulative_equity": exact_text(
+                self.packet.cumulative_equity, max_fraction_chars=MAX_FRACTION_CHARS
+            ),
+            "cumulative_return": exact_text(
+                self.packet.cumulative_return, max_fraction_chars=MAX_FRACTION_CHARS
+            ),
+            "max_drawdown_depth": exact_text(
+                self.packet.max_drawdown_depth, max_fraction_chars=MAX_FRACTION_CHARS
+            ),
             "max_drawdown_duration_days": self.packet.max_drawdown_duration_days,
             "max_drawdown_duration_reason": self.packet.max_drawdown_duration_reason,
-            "worst_day": [self.packet.worst_day[0], str(self.packet.worst_day[1])],
-            "worst_week": [self.packet.worst_week[0], str(self.packet.worst_week[1])],
+            "worst_day": [
+                self.packet.worst_day[0],
+                exact_text(self.packet.worst_day[1], max_fraction_chars=MAX_FRACTION_CHARS),
+            ],
+            "worst_week": [
+                self.packet.worst_week[0],
+                exact_text(self.packet.worst_week[1], max_fraction_chars=MAX_FRACTION_CHARS),
+            ],
             "sharpe": self.packet.sharpe,
             "sharpe_uncertainty": self.packet.sharpe_uncertainty,
             "sharpe_uncertainty_reason": self.packet.sharpe_uncertainty_reason,
-            "turnover_total": str(self.packet.turnover_total),
-            "costs_total": str(self.packet.costs_total),
-            "funding_total": str(self.packet.funding_total),
-            "long_only_total": str(self.packet.long_only_total),
-            "short_only_total": str(self.packet.short_only_total),
+            "turnover_total": exact_text(
+                self.packet.turnover_total, max_fraction_chars=MAX_FRACTION_CHARS
+            ),
+            "costs_total": exact_text(
+                self.packet.costs_total, max_fraction_chars=MAX_FRACTION_CHARS
+            ),
+            "funding_total": exact_text(
+                self.packet.funding_total, max_fraction_chars=MAX_FRACTION_CHARS
+            ),
+            "long_only_total": exact_text(
+                self.packet.long_only_total, max_fraction_chars=MAX_FRACTION_CHARS
+            ),
+            "short_only_total": exact_text(
+                self.packet.short_only_total, max_fraction_chars=MAX_FRACTION_CHARS
+            ),
         }
         return packet
 

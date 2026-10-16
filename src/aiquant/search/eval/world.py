@@ -800,7 +800,9 @@ class WorldTables:
         return WorldTables(
             context=self.context,
             data_version=self.data_version,
-            price_variant=f"injected:{','.join(str(day) for day in sorted(injected))}x{factor}",
+            price_variant=(
+                f"injected:{','.join(str(day) for day in sorted(injected))}x{_factor_label(factor)}"
+            ),
             release_tables=self.release_tables,
             membership_bytes=self.membership_bytes,
             instruments=self.instruments,
@@ -900,6 +902,21 @@ class WorldTables:
             marks=self.marks,
             membership=self.membership,
         )
+
+
+def _factor_label(factor: Fraction) -> str:
+    """One injection factor as text: the exact value, or its declared digest when unprintable.
+
+    The label is a cache-key component (``cache_data_version``), so it must be stable and always
+    producible: a factor whose exact text exceeds CPython's int-to-str guard (D136's class-7 case;
+    §13.17) is named by ``runs.numbers.fraction_sha256`` — the text digest while the text exists,
+    else the documented byte digest. Every factor the fixtures inject renders exactly as before.
+    """
+    from aiquant.runs.numbers import exact_fraction_chars, fraction_sha256
+
+    if exact_fraction_chars(factor) <= 4300:  # the guard's own limit: the text is producible
+        return str(factor)
+    return "sha256:" + fraction_sha256(factor)
 
 
 def _missing_reason(bar: DailyBar) -> MissingReason:

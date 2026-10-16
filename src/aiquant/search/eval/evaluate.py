@@ -27,7 +27,12 @@ from aiquant.search.dsl import (
 )
 from aiquant.search.eval.account import run_account
 from aiquant.search.eval.errors import EvaluationInputError
-from aiquant.search.eval.features import FeatureCache, build_decision_panel, score_key_request
+from aiquant.search.eval.features import (
+    FeatureCache,
+    PanelBuild,
+    build_decision_panel,
+    score_key_request,
+)
 from aiquant.search.eval.ic import ic_series
 from aiquant.search.eval.packet import SummaryMoments, materialize_packet, summarise
 from aiquant.search.eval.portfolio import (
@@ -93,6 +98,11 @@ class EvaluationRequest:
     cache: FeatureCache | None = None
     materialize_packet_at: str | None = None
     label_horizon_days: int = 1
+    #: A prebuilt decision panel for this world (the campaign-level cache of a candidate-independent
+    #: primitive, ``panelcache.PanelCache``). ``None`` builds it here, as the certified path always
+    #: did; a supplied panel is used verbatim, so a caller that can prove the world identity reuses
+    #: one build across every candidate and every campaign on the same world.
+    panel: PanelBuild | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,7 +137,7 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
         raise EvaluationInputError(
             f"{len(request.decision_days)} decisions but {len(return_days)} return days"
         )
-    build = build_decision_panel(request.world)
+    build = request.panel if request.panel is not None else build_decision_panel(request.world)
     score_expr = program.expression("score")
     mask_expr = program.expression("mask")
     if score_expr is None:  # pragma: no cover - a strategy block always declares a score

@@ -26,7 +26,6 @@ undefined dispersion is not a computation ([G p.7]; `specs/c3_design.md` section
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -34,7 +33,14 @@ from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
 from typing import Final
 
-from aiquant.runs.numbers import decimal_text, fraction_text, sqrt_decimal_text
+from aiquant.runs.numbers import (
+    decimal_text,
+    exact_fraction_chars,
+    exact_text,
+    fraction_sha256,
+    fraction_text,
+    sqrt_decimal_text,
+)
 from aiquant.search.eval.account import AccountRun, DayRecord
 from aiquant.search.eval.errors import EvaluationInputError
 
@@ -186,17 +192,36 @@ def autocorrelation_lag1(returns: Sequence[Fraction]) -> Fraction:
     return value
 
 
+def _exact_text(value: Fraction) -> str | Mapping[str, str]:
+    """One exact quantity under the class-7 rule: the text while it fits, else the digest form."""
+    rendered = exact_text(value, max_fraction_chars=_MAX_FRACTION_CHARS)
+    if isinstance(rendered, str):
+        return rendered
+    return {str(key): str(item) for key, item in rendered.items()}
+
+
 def _fraction_fields(value: Fraction) -> Mapping[str, str | int]:
-    """``{fraction, decimal, ...}`` with the >200-character rule applied (the fixture rule)."""
-    text = fraction_text(value)
-    if len(text) <= _MAX_FRACTION_CHARS:
+    """``{fraction, decimal, ...}`` with the >200-character rule applied (the fixture rule).
+
+    The length is **counted, never rendered first** (``runs.numbers.exact_fraction_chars``: the
+    declared bit-length bounds, the same technique D137's threshold uses): a real-panel value can
+    exceed CPython's int-to-str guard, and rendering it to measure it is exactly what raised
+    ``ValueError: Exceeds the limit …`` on P1-REAL-0005's completed walks. Above the threshold the
+    value's identity is the digest ``runs.numbers.fraction_sha256`` publishes — the text digest
+    while the text is producible (byte-identical to what this function always returned), else the
+    documented byte digest of D136/D137. Nothing about the arithmetic changes: this is how the
+    exact value is *written down*.
+    """
+    chars = exact_fraction_chars(value)
+    if chars <= _MAX_FRACTION_CHARS:
+        text = fraction_text(value)
         return {"fraction": text, "fraction_chars": len(text)}
     decimal, _exact = decimal_text(value)
     return {
         "decimal": decimal,
         "decimal_is_exact": False,
-        "fraction_digest": "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest(),
-        "fraction_chars": len(text),
+        "fraction_digest": "sha256:" + fraction_sha256(value),
+        "fraction_chars": chars,
     }
 
 
@@ -620,11 +645,19 @@ def turnover_total_decimal(run: AccountRun) -> str:
 
 
 def day_record_text(record: DayRecord) -> str:
-    """A deterministic one-line text of a day record (used by the two-run hash equality test)."""
+    """A deterministic one-line text of a day record (used by the two-run hash equality test).
+
+    Every exact quantity is rendered through the class-7 rule (:func:`_exact_text`: the plain text
+    while it fits, the declared digest form above it), so a real campaign's >4,300-digit equity
+    values render instead of raising — and every value the certified fixtures produce is unchanged.
+    """
     orders = " ".join(
-        f"{order.instrument_id}:{order.traded_qty}@{order.fill_price}" for order in record.orders
+        f"{order.instrument_id}:{order.traded_qty}@{_exact_text(order.fill_price)}"
+        for order in record.orders
     )
     return (
-        f"{record.day_iso} eq={record.equity_end} costs={record.costs.total} "
-        f"funding={record.funding_charged} gross={record.gross_pnl} orders=[{orders}]"
+        f"{record.day_iso} eq={_exact_text(record.equity_end)} "
+        f"costs={_exact_text(record.costs.total)} "
+        f"funding={_exact_text(record.funding_charged)} gross={_exact_text(record.gross_pnl)} "
+        f"orders=[{orders}]"
     )

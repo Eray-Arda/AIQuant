@@ -51,6 +51,7 @@ from aiquant.campaigns.interfaces import (
     Proposal,
     ProposerRequest,
 )
+from aiquant.campaigns.parallel import MAX_WORKERS
 from aiquant.campaigns.pipeline import (
     BudgetAuthority,
     CampaignExecution,
@@ -86,6 +87,7 @@ from aiquant.registry.trials import (
     counts as registry_counts,
 )
 from aiquant.search.eval import frozen_portfolio_specification
+from aiquant.search.eval.panelcache import PanelCache
 from aiquant.search.eval.result import store_series
 from aiquant.search.eval.world import WorldTables
 from aiquant.search.proposer.critic import CRITIC_SYSTEM_PROMPT, MAX_CRITIC_ATTEMPTS, LlmCritic
@@ -126,12 +128,14 @@ __all__ = [
     "discovery_summary",
     "evaluation_failures",
     "open_registry",
+    "panel_cache_block",
     "pipeline_exits",
     "planned_proposer_prompt",
     "register_campaign",
     "require_registry_counts",
     "run_p2_campaign",
     "upper_bound_usd",
+    "workers_block",
     "write_campaign_receipt",
     "write_campaign_record",
 ]
@@ -297,6 +301,11 @@ class P2CampaignResult:
         """What every failed evaluation said (see :func:`evaluation_failures`)."""
         return evaluation_failures(self.outcome.execution)
 
+    @property
+    def workers_block(self) -> Mapping[str, object]:
+        """How the evaluations ran: the workers used, the mode and the reason ([G p.32])."""
+        return workers_block(self.outcome.execution)
+
     def as_mapping(self) -> Mapping[str, object]:
         """The accounting block the CLI prints and a record carries."""
         return {
@@ -312,6 +321,7 @@ class P2CampaignResult:
             "record_sha256": self.record_sha256,
             "pipeline_exits": dict(self.exits),
             "evaluation_failures": [dict(row) for row in self.failures],
+            "workers": dict(self.workers_block),
         }
 
 
@@ -577,6 +587,8 @@ def run_p2_campaign(
     seed_manifest: Any | None = None,
     cost_log: Callable[[str], None] | None = None,
     declared: DeclaredVenueBaseline | None = None,
+    workers: int = 1,
+    cache_dir: Path | None = None,
 ) -> P2CampaignResult:
     """Run the one bounded campaign through the frozen runner, with the Phase-1 roles.
 
@@ -594,6 +606,15 @@ def run_p2_campaign(
         arrays_root: where the per-attempt return arrays are written (required with ``registry``).
         seed_manifest: the frozen 0C manifest, when the seed is claimed to belong to its block.
         cost_log: a sink for the printed cost plan (the CLI passes its stdout; ``None`` is silent).
+        cache_dir: the versioned on-disk cache of the world's decision panel ([G p.32]): ``None``
+            keeps the cache in-process (the parent builds it once and the fork inherits it), a
+            directory persists it for later campaigns on the same world. A hit is byte-identical to
+            a cold build; a version, world-digest or payload-digest mismatch rebuilds.
+        workers: the requested evaluation workers ([G p.32]: capped by
+            ``aiquant.campaigns.parallel.MAX_WORKERS``). The walks are CPU-bound pure Python and
+            independent per specification, so the fork pool takes them while **every** ledger,
+            budget and registry write stays in the parent, in declared order; the record publishes
+            the workers actually used and why (never the requested count alone).
         declared: the D148 declared venue baseline (the frozen PB5 artefact, built by
             :func:`aiquant.phase1.benchmark.declared_venue_baseline`) **with the grid it covers**.
             The entry hands the series to the runner's ``declared_baseline`` parameter and runs the
@@ -653,6 +674,11 @@ def run_p2_campaign(
     # the campaign's grid: the site's own decisions, or the declared baseline's covered days
     grid = site.decisions if declared is None else declared.decisions
     world = site.world()
+    # the candidate-independent primitive, built once for this world ([G p.32]): the fork pool
+    # inherits it, later campaigns on the same world reuse it from disk, and the record publishes
+    # what was reused (never a stale hit: a version/world/payload mismatch rebuilds)
+    panel_cache = PanelCache(cache_dir=cache_dir)
+    panel = panel_cache.load_or_build(world)
     outcome = run_campaign(
         settings=settings,
         campaign_id=config.campaign_id,
@@ -671,6 +697,8 @@ def run_p2_campaign(
         declared_baseline_note=config.declared_baseline_note,
         critic=logged,
         critic_evidence=_CriticEvidence(critic, config.campaign_id),
+        workers=workers,
+        panel=panel,
     )
     _record_grid_and_limits(
         outcome.record,
@@ -687,6 +715,10 @@ def run_p2_campaign(
     outcome.record["evaluation_failures"] = [
         dict(row) for row in evaluation_failures(outcome.execution)
     ]
+    # how the evaluations ran ([G p.32]): the workers actually used, the mode and the reason —
+    # never a requested parallelism dressed up as an exercised one
+    outcome.record["workers"] = dict(workers_block(outcome.execution))
+    outcome.record["cache"] = dict(panel_cache_block(panel_cache, world))
     record_path, record_sha256 = write_campaign_record(
         outcome.record, directory=campaign_directory(site.root)
     )
@@ -785,6 +817,28 @@ def pipeline_exits(execution: CampaignExecution) -> Mapping[str, int]:
                 else ("reached_the_primary_test" if candidate.adjusted_p is not None else None),
             )
     return counts
+
+
+def panel_cache_block(cache: PanelCache, world: Any) -> Mapping[str, object]:
+    """The decision-panel cache's provenance for one run (see :class:`PanelCache`)."""
+    return dict(cache.block(world))
+
+
+def workers_block(execution: CampaignExecution) -> Mapping[str, object]:
+    """How one campaign's evaluations ran: the workers used, the mode and the reason ([G p.32]).
+
+    ``workers`` is the largest evaluation batch that actually ran under the fork pool, ``mode`` is
+    ``fork_pool`` only when the pool ran, and ``reason`` names why the serial reference path was
+    kept (``worker_cap_is_one``, ``a_single_evaluation_has_no_pool`` or
+    ``a_feature_cache_is_parent_state``). The cap is the declared host-local ceiling, published so
+    a reader sees the bound the count sits under.
+    """
+    return {
+        "workers": execution.workers,
+        "mode": execution.workers_mode,
+        "reason": execution.workers_reason,
+        "cap": MAX_WORKERS,
+    }
 
 
 def evaluation_failures(
