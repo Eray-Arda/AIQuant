@@ -63,14 +63,22 @@ describe("ProgrammePanel", () => {
     const total = Object.keys(artifactIndex.artifacts).length;
     expect(screen.getByText(`${present}`)).toBeInTheDocument();
     expect(screen.getByText(`/ ${total}`)).toBeInTheDocument();
-    expect(present).toBeLessThan(total); // PB5, Gate B, Gate C and C0b are not produced yet
+    // One declared artifact is still absent in the committed index: wp12_evidence_by_instrument.
+    expect(present).toBeLessThan(total);
   });
 
-  it("marks the artifacts that have not been produced, including the PB5 pair", () => {
+  it("marks the artifact that has not been produced rather than dressing it as a value", () => {
     render(<ProgrammePanel />);
-    expect(artifactIndex.artifacts.pb5_baselines?.present).toBe(false);
-    // The PB5 row must show the absent state, not a number.
-    const section = screen.getByText("2. 0B — crypto mechanics").closest("section") as HTMLElement;
-    expect(within(section).getAllByText("not produced yet").length).toBeGreaterThan(0);
+    // The committed index names exactly one artifact this checkout has not produced. The panel
+    // must state that absence, and it must not present it as a produced artifact.
+    expect(artifactIndex.artifacts.wp12_evidence_by_instrument?.present).toBe(false);
+    const section = screen.getByText("Every declared artifact").closest("section") as HTMLElement;
+    const row = within(section)
+      .getAllByRole("row")
+      .slice(1)
+      .find((candidate) => within(candidate).queryByText("wp12_evidence_by_instrument") !== null);
+    expect(row).toBeDefined();
+    expect(within(row as HTMLElement).getByText("not produced yet")).toBeInTheDocument();
+    expect(within(row as HTMLElement).queryByText("produced")).toBeNull();
   });
 });
