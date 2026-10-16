@@ -33,6 +33,7 @@ from aiquant.registry.sqlite_events import Registry
 from aiquant.registry.trials import counts as registry_counts
 from aiquant.search.dsl import load_limits
 from aiquant.search.proposer.cli import fixture_scale_summary
+from aiquant.search.proposer.critic import CRITIQUE_SCHEMA_VERSION
 from aiquant.search.proposer.prompt import ProposalLimits
 from aiquant.search.proposer.providers import FakeProvider
 from aiquant.search.spec import SearchSpec
@@ -217,8 +218,9 @@ def test_every_round_carries_the_same_request(
         campaign_rounds=3,
     )
     # the fake provider records every request it answered; a critique request names its own schema
-    proposer_calls = [c for c in provider.calls if "p1-critique-request-v1" not in c.user]
-    critique_calls = [c for c in provider.calls if "p1-critique-request-v1" in c.user]
+    # (the constant, so the filter follows the revision the critic module declares)
+    proposer_calls = [c for c in provider.calls if CRITIQUE_SCHEMA_VERSION not in c.user]
+    critique_calls = [c for c in provider.calls if CRITIQUE_SCHEMA_VERSION in c.user]
     assert len(proposer_calls) == 3, "one proposer call per round"
     assert len(critique_calls) == FIXTURE_PROPOSALS * 3
     prompts = {(call.system, call.user) for call in proposer_calls}

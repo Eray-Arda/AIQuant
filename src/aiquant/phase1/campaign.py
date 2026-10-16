@@ -674,7 +674,16 @@ def run_p2_campaign(
         summary=summary,
         max_output_tokens=PROPOSER_MAX_OUTPUT_TOKENS,
     )
-    critic = LlmCritic(provider, checks=limits.critic_checks, seed=config.seed)
+    # the critic judges `dependent_on_unavailable_inputs` against the same declared vocabularies
+    # the proposer's request publishes (critique request schema v2; the polarity/vocabulary fix,
+    # `docs/phase1_llm_proposer.md` section 12)
+    critic = LlmCritic(
+        provider,
+        checks=limits.critic_checks,
+        seed=config.seed,
+        readable_fields=limits.readable_fields,
+        window_grid_days=limits.window_grid_days,
+    )
     registry_budget: RegistryBudget | None = (
         None
         if registry is None

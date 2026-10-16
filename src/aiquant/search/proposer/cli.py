@@ -233,7 +233,16 @@ def run_dry_run(args: argparse.Namespace, *, out: Any = None) -> int:
     proposer = LlmProposer(provider, limits, seed=args.seed, summary=summary)
     proposer.start_campaign(request.campaign_id)
     proposals = proposer.propose(request)
-    critic = LlmCritic(provider, checks=limits.critic_checks, seed=args.seed)
+    # the same declared vocabularies the proposer's request publishes (critique request schema v2):
+    # the smoke procedure of docs/phase1_llm_proposer.md section 5 runs through this path, so the
+    # reviewer here must see the declared set exactly as a campaign's reviewer does
+    critic = LlmCritic(
+        provider,
+        checks=limits.critic_checks,
+        seed=args.seed,
+        readable_fields=limits.readable_fields,
+        window_grid_days=limits.window_grid_days,
+    )
     outcomes = [critic.review(proposal) for proposal in proposals]
 
     _write(

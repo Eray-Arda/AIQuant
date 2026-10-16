@@ -17,8 +17,26 @@ and a critic accepting every proposal promotes nothing.
 
 The four check names are the frozen ``proposer.critic_checks`` list, in order. A response that omits
 one is a typed refusal (``CRITIC_CHECK_MISSING``): a partial review is never recorded as a complete
-one. The critic sees the proposal and the campaign's declared selection history only - never
-performance, never a holdout value (PD55), which is exactly what the scripted critic reads.
+one. The critic sees the proposal, the campaign's declared selection history and the request's
+declared available-input vocabulary only - never performance, never a holdout value (PD55). The
+proposal and the history are exactly what the scripted critic reads; the vocabulary is what lets
+this critic judge ``dependent_on_unavailable_inputs`` against a *declared* set instead of a guess.
+
+**The checks are stated as PASS conditions** (2026-10-16; the live smoke's defect). Until v2 the
+fixed text posed the four checks as questions ("``already_represented`` - is the family already
+represented in the declared selection history?") while the response schema demands
+``{"passed": bool, ...}``: the live reviewer answered the question literally - "the declared
+selection history shows no accepted variants or represented families, so the 'trend' family is not
+yet represented" - and recorded ``passed: false``, the **inverse** of the scripted critic's
+polarity (``ScriptedCritic.already_represented`` is true exactly when the family is absent), so the
+proposals the protocol wanted accepted were refused as duplicates. The same ambiguity cut the other
+way for ``dependent_on_unavailable_inputs`` (the review request published no vocabulary to judge
+against, so a proposal scoring ``past_funding_sum`` - a field the real panel cannot provide - was
+accepted). Both halves are fixed in the fixed text and the request block: every check is one
+explicit PASS condition under one stated ``passed`` convention, and the request's
+``available_inputs`` section publishes the declared vocabularies, or says they are not declared -
+never an invented one. This is the prompt change that moves :data:`LLM_CRITIC_VERSION` to v2
+(``docs/phase1_llm_proposer.md`` section 12; ``specs/lpr_design.md`` section 11).
 
 **The bounded re-ask policy** (2026-10-16) lives in :meth:`LlmCritic.review`, mirroring the
 proposer's: a completed review whose response the parser refuses with
@@ -38,6 +56,7 @@ from decimal import Decimal
 from typing import Final, cast
 
 from aiquant.campaigns.interfaces import CritiqueOutcome, Proposal
+from aiquant.search.dsl import field_spec
 from aiquant.search.proposer.errors import ProposerError, ProposerRefusal
 from aiquant.search.proposer.llm import (
     COST_REASON_NO_PRICE,
@@ -68,6 +87,7 @@ __all__ = [
     "CRITIC_REASK_REFUSALS",
     "CRITIC_REJECTED_CODE",
     "CRITIC_SYSTEM_PROMPT",
+    "CRITIQUE_SCHEMA_VERSION",
     "LLM_CRITIC_VERSION",
     "MAX_CRITIC_ATTEMPTS",
     "CampaignCritique",
@@ -76,15 +96,25 @@ __all__ = [
 ]
 
 #: The critic's version, recorded in the campaign record in place of the scripted critic's.
-#: **It stays v1 when the bounded re-ask is added (2026-10-16).** PD53's version rule is
+#: **v1 -> v2 (2026-10-16): the check-polarity and vocabulary fix.** PD53's version rule is
 #: prompt-driven ("a prompt change is a new ``proposer_policy_version``, never a silent edit"), and
-#: this policy adds no prompt change: the reviewer's system prompt, its four checks and its inputs
-#: are identical - the re-ask is behavior around an unchanged question. (The proposer's bump to
-#: ``llm-p1-proposer-v2`` was owed to its *prompt* change; its re-ask rode along because the
-#: version changed anyway.) The attempt structure is still visible under v1: every call this
-#: version records carries its ``attempt_index`` and its refusal code, so the evidence is
-#: self-describing rather than merely versioned.
-LLM_CRITIC_VERSION: Final = "llm-p1-critic-v1"
+#: this change is exactly a prompt change, input included: the fixed text now states the four checks
+#: as explicit PASS conditions under one stated ``passed`` convention (v1 asked them as questions,
+#: and the live reviewer answered them as questions - "the family is not yet represented" recorded
+#: as ``passed: false``, the scripted critic's polarity inverted), and the review request gains the
+#: declared available-input vocabulary (``available_inputs``; :data:`CRITIQUE_SCHEMA_VERSION` v2),
+#: without which ``dependent_on_unavailable_inputs`` cannot be judged. The bounded re-ask policy
+#: (2026-10-16) rode under v1 because it changed no prompt, check or input; it rides under v2
+#: unchanged.
+LLM_CRITIC_VERSION: Final = "llm-p1-critic-v2"
+
+#: The critique request block's schema version: the wire shape of the review request (and therefore
+#: of every critic prompt hash). **v2 (2026-10-16)** adds the top-level ``available_inputs``
+#: section (the declared readable-field vocabulary and the frozen window grid); v1 was the initial
+#: P1 critique request. A schema change versions the *shape*; a change to the reviewer's fixed text
+#: is a new :data:`LLM_CRITIC_VERSION` - the two move independently, as they do on the proposer's
+#: side.
+CRITIQUE_SCHEMA_VERSION: Final = "p1-critique-request-v2"
 
 #: The critic's cap in the same bounded re-ask policy as the proposer's
 #: (:data:`aiquant.search.proposer.llm.MAX_PROPOSER_ATTEMPTS`): **one first review plus two
@@ -113,18 +143,31 @@ CRITIC_REJECTED_CODE: Final = "CRITIC_REJECTED"
 #: The detail a fully passing review carries (the scripted critic's own sentence).
 CRITIC_DETAIL_ACCEPTED: Final = "every check passed"
 
-#: The critic's fixed, versioned policy text (part of every critic prompt hash).
+#: The critic's fixed, versioned policy text (part of every critic prompt hash). The 2026-10-16
+#: polarity fix (v2, :data:`LLM_CRITIC_VERSION`): the four checks are **PASS conditions** under one
+#: stated ``passed`` convention, not questions - a live reviewer answered the v1 questions
+#: literally and recorded the scripted critic's polarity inverted (module docstring) - and the text
+#: names the request's ``available_inputs`` block as the closed set
+#: ``dependent_on_unavailable_inputs`` judges against, with the declared-not-declared rule stated.
+#: The [G p.28] citation, the RECORDED EVIDENCE sentences and the JSON shape are byte-for-byte the
+#: v1 text's.
 CRITIC_SYSTEM_PROMPT: Final = (
     "You are the hypothesis critic of a preregistered quantitative research protocol ([G p.28]). "
-    "You review ONE proposal and answer the four frozen checks, in order:\n"
-    "  mechanism_coherence - is the stated mechanism coherent, and is a prediction stated for a "
-    "declared family?\n"
-    "  already_represented - is the family already represented in the declared selection history?\n"
-    "  dependent_on_unavailable_inputs - does the proposal name any field or operator outside the "
-    "declared available set?\n"
-    "  falsifiability - does the card state what would refute the hypothesis?\n"
-    "You see the proposal and the campaign's declared selection history only. No performance "
-    "number exists in your input, and a reviewer must not invent one.\n"
+    "You review ONE proposal and answer the four frozen checks, in order. `passed` is true "
+    "exactly when the check's PASS condition holds:\n"
+    "  mechanism_coherence - PASS when a coherent mechanism is stated and a prediction is given "
+    "for a declared family.\n"
+    "  already_represented - PASS when the family is NOT already represented in the declared "
+    "selection history (this check exists to stop duplicates; a new family passes).\n"
+    "  dependent_on_unavailable_inputs - PASS when the proposal names no field or operator outside "
+    "the declared available set.\n"
+    "  falsifiability - PASS when the card states what would refute the hypothesis.\n"
+    "You see the proposal, the campaign's declared selection history and the request's declared "
+    "available-input vocabulary only. No performance number exists in your input, and a reviewer "
+    "must not invent one. The request's `available_inputs` block declares the closed set this "
+    "campaign can read - the readable fields and the frozen window grid - and the set is closed: "
+    "a field or operator outside it fails `dependent_on_unavailable_inputs`. A vocabulary the "
+    "request does not declare is not declared: never invent one.\n"
     "Your verdict is RECORDED EVIDENCE: it can neither promote nor demote a candidate. The frozen "
     "decision function alone promotes.\n"
     "Answer with one JSON object and nothing else:\n"
@@ -236,16 +279,78 @@ class LlmCritic:
     The selection-history fields mirror ``aiquant.campaigns.critic.ScriptedCritic``
     (``represented_families``, ``accepted_variants``); :meth:`accept` returns a copy exactly as the
     scripted ``accept`` does, and every copy appends to the same :class:`CriticLedger`.
+
+    ``readable_fields`` and ``window_grid_days`` are the **declared available-input vocabulary**
+    (critique request schema v2): the fields a proposal's source may read and the frozen window
+    grid - ``ProposalLimits.readable_fields`` / ``ProposalLimits.window_grid_days`` at the two
+    production call sites (``aiquant.phase1.campaign`` and the dry run's
+    ``aiquant.search.proposer.cli``). They are optional because a bare critic (the conformance
+    tests, a hand-built review) may be constructed without them, and the empty tuple means **not
+    declared**: the rendered prompt says so in words and never substitutes an invented - or empty -
+    set (module docstring; ``missing is never zero``).
     """
 
     provider: Provider
     checks: tuple[str, ...] = CRITIC_CHECKS_DECLARED
     represented_families: frozenset[str] = frozenset()
     accepted_variants: frozenset[str] = frozenset()
+    #: The declared readable-field vocabulary (empty = not declared; :meth:`__post_init__` refuses
+    #: a malformed non-empty one exactly as ``ProposalLimits`` refuses its own).
+    readable_fields: tuple[str, ...] = ()
+    #: The declared frozen window grid in days (empty = not declared).
+    window_grid_days: tuple[int, ...] = ()
     ledger: CriticLedger = field(default_factory=CriticLedger)
     version: str = LLM_CRITIC_VERSION
     seed: int = 0
     max_output_tokens: int = 2048
+
+    def __post_init__(self) -> None:
+        """Validate a declared vocabulary the same way :class:`ProposalLimits` validates its own.
+
+        A non-empty vocabulary is canonical or it is refused: a blank or duplicate field name, a
+        name the frozen DSL grammar does not declare, a grid entry that is not a positive whole
+        day count and a grid that is not strictly ascending are all ``SPEC_MISMATCH`` (the code
+        ``ProposalLimits`` uses, so a caller sees one name for one mistake). The **empty** tuple
+        is the one legitimate exception: it is the declared "not declared" state, rendered as such
+        by :meth:`_available_inputs_note`, never as an empty set to judge against.
+        """
+        if self.readable_fields:
+            if any(not name.strip() for name in self.readable_fields):
+                raise ProposerError(
+                    "the critic's readable-field vocabulary carries a blank name: "
+                    f"{self.readable_fields!r}",
+                    ProposerRefusal.SPEC_MISMATCH,
+                )
+            if len(set(self.readable_fields)) != len(self.readable_fields):
+                raise ProposerError(
+                    f"the critic's readable-field vocabulary {self.readable_fields!r} names a "
+                    "field twice",
+                    ProposerRefusal.SPEC_MISMATCH,
+                )
+            undeclared = sorted(name for name in self.readable_fields if field_spec(name) is None)
+            if undeclared:
+                raise ProposerError(
+                    f"the critic's readable fields {undeclared} are not declared by the frozen "
+                    "DSL grammar; publishing them would tell the reviewer a name the parser "
+                    "refuses is available",
+                    ProposerRefusal.SPEC_MISMATCH,
+                )
+        if self.window_grid_days:
+            if any(
+                isinstance(day, bool) or not isinstance(day, int) or day < 1
+                for day in self.window_grid_days
+            ):
+                raise ProposerError(
+                    "the critic's window grid must be positive whole day counts, got "
+                    f"{self.window_grid_days!r}",
+                    ProposerRefusal.SPEC_MISMATCH,
+                )
+            if list(self.window_grid_days) != sorted(set(self.window_grid_days)):
+                raise ProposerError(
+                    f"the critic's window grid {self.window_grid_days!r} is not strictly "
+                    "ascending: the published grid is a canonical block, never a reordered copy",
+                    ProposerRefusal.SPEC_MISMATCH,
+                )
 
     @property
     def proposer_seed(self) -> int | None:
@@ -274,14 +379,22 @@ class LlmCritic:
         )
 
     def build_prompt(self, proposal: Proposal) -> str:
-        """The user message of one review: the proposal plus the declared selection history.
+        """The user message of one review: the proposal, the declared selection history and the
+        declared available-input vocabularies.
 
-        Nothing else is reachable from here - the proposal and the two declared sets, which are
-        exactly the fields the scripted critic reads.
+        Nothing else is reachable from here - the proposal and the two declared sets (exactly the
+        fields the scripted critic reads), plus the two declared vocabularies in the request
+        block's ``available_inputs`` section (schema v2). A vocabulary that was not declared is
+        rendered ``null`` and :meth:`_available_inputs_note` says so in words: an undeclared set is
+        never rendered as an empty one to judge against (``missing is never zero``).
         """
         request: dict[str, object] = {
-            "schema_version": "p1-critique-request-v1",
+            "schema_version": CRITIQUE_SCHEMA_VERSION,
             "checks": list(self.checks),
+            "available_inputs": {
+                "readable_fields": list(self.readable_fields) if self.readable_fields else None,
+                "window_grid_days": list(self.window_grid_days) if self.window_grid_days else None,
+            },
             "proposal": {
                 "attempt_id": proposal.attempt_id,
                 "family": proposal.family,
@@ -302,7 +415,42 @@ class LlmCritic:
         }
         return (
             "One proposal review follows.\n"
+            f"{self._available_inputs_note()}\n"
             f"{REQUEST_OPEN}\n{canonical_json(request)}\n{REQUEST_CLOSE}\n"
+        )
+
+    def _available_inputs_note(self) -> str:
+        """The one sentence stating which vocabularies this review declares, or that none is.
+
+        The closed-set rule itself is fixed policy (:data:`CRITIC_SYSTEM_PROMPT`); this sentence is
+        the per-review status it refers to, so the rendered prompt *says* what is declared instead
+        of leaving a ``null`` to be interpreted. An undeclared vocabulary is stated as "not
+        declared" - never as an empty list (which would read as "nothing is available" and turn
+        every name into a violation) and never as a guessed one.
+        """
+        missing: list[str] = []
+        if not self.readable_fields:
+            missing.append("the readable-field vocabulary")
+        if not self.window_grid_days:
+            missing.append("the window grid")
+        if not missing:
+            return (
+                "The request declares its available-input vocabulary: the readable fields and the "
+                "frozen window grid are closed sets."
+            )
+        if len(missing) == 2:
+            return (
+                "The available-input vocabulary is not declared: the request declares no readable "
+                "fields and no window grid, and a reviewer must never invent one."
+            )
+        declared = (
+            "the window grid"
+            if missing[0].endswith("vocabulary")
+            else "the readable-field vocabulary"
+        )
+        return (
+            f"{missing[0].capitalize()} is not declared in this request (only {declared} is "
+            "declared), and a reviewer must never invent one."
         )
 
     def review(self, proposal: Proposal) -> CritiqueOutcome:

@@ -262,10 +262,25 @@ def test_propose_evaluate_screen_end_to_end(frozen_short_span: FrozenSpec, tmp_p
     assert isinstance(prompt_hash, str)
     assert len(prompt_hash) == 64
     assert record["prompt_hash_reason"] is None
-    assert record["critic_version"] == "llm-p1-critic-v1"
+    assert record["critic_version"] == "llm-p1-critic-v2"
     assert record["critic_version_reason"] is None
     assert record["feedback_exposed"]["validation_feedback_to_proposer"] == "forbidden"
     assert len(provider.calls) >= 1 + 1  # one propose call plus at least one review
+    # the reviewer judges against the declared set (critique request schema v2): the campaign path
+    # threads the same limits the proposer's request publishes, so a verdict on
+    # `dependent_on_unavailable_inputs` is checkable against the set the request declared
+    from aiquant.search.proposer.critic import CRITIQUE_SCHEMA_VERSION
+    from aiquant.search.proposer.prompt import REQUEST_CLOSE, REQUEST_OPEN
+
+    critiques = [call for call in provider.calls if CRITIQUE_SCHEMA_VERSION in call.user]
+    assert critiques, "the campaign path reviewed the proposals it drew"
+    for call in critiques:
+        start = call.user.index(REQUEST_OPEN) + len(REQUEST_OPEN)
+        block = json.loads(call.user[start : call.user.index(REQUEST_CLOSE)])
+        assert block["available_inputs"] == {
+            "readable_fields": list(limits.readable_fields),
+            "window_grid_days": list(limits.window_grid_days),
+        }
     # the printed bound prices the roles' declared re-ask caps, never the typical one call: the
     # first entry is the pre-call plan block (its proposer and critic lines), and every later
     # entry is one review's own bound (campaign_cost_plan / _LoggedCritic)
