@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from fractions import Fraction
 
 from aiquant.crypto.ledger.costs import CostModel
 from aiquant.holdout.seal import Region
@@ -24,6 +25,7 @@ from aiquant.search.dsl import (
     TypedNode,
     accept_for_evaluation,
     canonical_expression,
+    parameter_symbols,
 )
 from aiquant.search.eval.account import run_account
 from aiquant.search.eval.errors import EvaluationInputError
@@ -103,6 +105,12 @@ class EvaluationRequest:
     #: did; a supplied panel is used verbatim, so a caller that can prove the world identity reuses
     #: one build across every candidate and every campaign on the same world.
     panel: PanelBuild | None = None
+    #: The **declared parameter table** of this evaluation (R20), exactly as the proposal declared
+    #: it (``Variant.declared_parameters``): each requested tunable symbol's exact rational value.
+    #: [G p.27]: "The funding cap has to be declared before evaluation" — the value is a declared
+    #: input of the walk, never a panel column and never a default. Empty for a unit that reads no
+    #: symbol (every 0C and certified fixture program), so the certified paths are unchanged.
+    declared_parameters: tuple[tuple[str, Fraction], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,10 +134,14 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
         StaleFeatureCacheError: the feature cache cannot serve this request's key.
         SealedAccessError: a read lies outside the world's declared region.
         MissingObservationError: a required observation is absent (never valued at zero).
+        EvaluationInputError: the declared parameter table cannot be bound to the compiled program
+            (a declared symbol the table omits, a name declared twice, or a value that is not an
+            exact rational).
     """
     program: CompiledProgram = accept_for_evaluation(request.program)
     spec: FrozenPortfolioSpec = require_frozen_portfolio(request.portfolio)
     require_frozen_program_block(program, spec)
+    parameters = _declared_parameters_of(program, request.declared_parameters)
     if not request.decision_days:
         raise EvaluationInputError("an evaluation needs at least one decision day")
     return_days = request.return_days or request.decision_days
@@ -145,7 +157,12 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
     cache_key: str | None = None
     cache_hit = False
     rows = None
-    cache = request.cache
+    # the feature-cache key is built from the compiled node's canonical text, which carries a
+    # declared parameter **symbol**, never its value (CR4). A score node whose value depends on the
+    # declaration is therefore not described by that key, so it is never served from (or stored
+    # under) it: the array is recomputed, exactly as the mask and the ordering operand already are
+    # (``auxiliary_rows``). A unit that reads no symbol keys as it always did.
+    cache = request.cache if not parameter_symbols(score_expr) else None
     if cache is not None:
         node = _score_node(program)
         key_request = score_key_request(
@@ -164,7 +181,9 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
             cache_hit = True
             # a hit serves the score node's own array; the mask and the ordering operand are
             # different nodes and are evaluated every run, so a hit cannot apply a stale mask
-            mask_rows_hit, operand_rows_hit = auxiliary_rows(score_expr, build, mask=mask_expr)
+            mask_rows_hit, operand_rows_hit = auxiliary_rows(
+                score_expr, build, mask=mask_expr, parameters=parameters
+            )
             scores = decision_scores_from_rows(
                 lookup.values,
                 operand_rows=operand_rows_hit,
@@ -173,7 +192,7 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
                 decisions=request.decision_days,
             )
         else:
-            rows = score_rows(score_expr, build, mask=mask_expr)
+            rows = score_rows(score_expr, build, mask=mask_expr, parameters=parameters)
             cache.store(key_request, rows.score, row_days=build.days)
             scores = decision_scores_from_rows(
                 rows.score,
@@ -183,7 +202,7 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
                 decisions=request.decision_days,
             )
     else:
-        rows = score_rows(score_expr, build, mask=mask_expr)
+        rows = score_rows(score_expr, build, mask=mask_expr, parameters=parameters)
         scores = decision_scores_from_rows(
             rows.score,
             operand_rows=rows.operand,
@@ -236,6 +255,67 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
     return EvaluationOutcome(
         result=result, legs=legs, cache_key=cache_key, cache_hit=cache_hit, summary=summary
     )
+
+
+def _declared_parameters_of(
+    program: CompiledProgram, declared: tuple[tuple[str, Fraction], ...]
+) -> Mapping[str, Fraction]:
+    """Bind one evaluation's declared parameter table to the symbols the unit reads (R20).
+
+    The unit's own expressions are the authority on **which** symbols it reads — the parse-stage
+    reading :func:`~aiquant.search.dsl.parameter_symbols` applies to every node of every compiled
+    expression, exactly the classification the critic's available-input check reads
+    (``dsl.unit_inputs``): a bare name outside the declared field table is a declared parameter
+    symbol. The declaration is the authority on **what those symbols are worth** ([G p.27]: "The
+    funding cap has to be declared before evaluation"; [G p.26]: a parameter change "must be
+    traceable"). The two must agree:
+
+    * a symbol the unit reads that the declaration omits has **no value** — the declaration is the
+      only source one, and none is invented, so the evaluation refuses here rather than letting the
+      engine fail on an unbound reference;
+    * a name the declaration carries twice has no single value, and a declaration is never silently
+      dropped or doubled (the R4/FR-2 rule), so it refuses;
+    * a declared value must be an exact rational: the reference engine compares exact values and
+      never floats (C2 invariant 6), so a float is refused rather than silently approximated.
+
+    A declaration the unit does not read is accepted and has no effect: it binds no reference, so it
+    changes no value, and the evaluation is not the place that polices a proposal's declaration
+    hygiene (the critic reads what the source *references*; a declared name the source never uses is
+    already inert there).
+
+    The reading is deliberately the **parse-stage** symbol set and not the compiler's typed table
+    (``CompiledProgram.parameters``): the two agree on every operand the type walk visits, but the
+    typed walk does not visit ``clip``'s two bound arguments, so a symbol written there is counted
+    by no parameter table while the engine still resolves it. Validating against the parse-stage set
+    is fail-closed in that gap (an undeclared one refuses here, a declared one binds); the
+    compiler's own undercount of that position is a separate, reported finding.
+
+    Raises:
+        EvaluationInputError: a symbol the unit reads is not declared, a name is declared twice, or
+            a value is not an exact rational.
+    """
+    bound: dict[str, Fraction] = {}
+    for name, value in declared:
+        if name in bound:
+            raise EvaluationInputError(
+                f"the declared parameter table names {name!r} twice; a declaration is never "
+                "silently dropped or doubled"
+            )
+        if not isinstance(value, Fraction):
+            raise EvaluationInputError(
+                f"the declared parameter {name!r} carries {value!r}, not an exact rational; the "
+                "reference engine never compares a floating-point value"
+            )
+        bound[name] = value
+    reads = {name for _key, expr in program.expressions for name in parameter_symbols(expr)}
+    unbound = sorted(reads - bound.keys())
+    if unbound:
+        raise EvaluationInputError(
+            f"the compiled program reads the declared parameter(s) {unbound}, which this "
+            "evaluation does not declare; the funding cap has to be declared before evaluation "
+            "([G p.27]) and is never read from the panel, defaulted or invented"
+        )
+    return bound
 
 
 def _score_node(program: CompiledProgram) -> TypedNode:

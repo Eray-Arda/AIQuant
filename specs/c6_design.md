@@ -364,6 +364,43 @@ controller's to rule at `reports/gate_c/`. No code path floors, omits or special
   revision procedure does not apply). No number is invented here: `19.7333333333` is the declared
   estimate the [G p.33] discipline fixes, and `4 m 36 s` is the published measurement the
   verification log carries.
+* **C6-R17 (new, declared reading, recorded for ratification) — a re-declared specification is
+  refused, never handed another declaration's value.** P1-REAL-0007's defect (`evaluation_failed:
+  ValueError: panel cannot provide the parameter 'cap'`) was a **missing binding**: a proposal's
+  declared tunable was never bound at evaluation. The binding itself is C3's
+  (`specs/c3_design.md` §16): the walk takes the proposal's own `Variant.declared_parameters`. That
+  makes the declaration part of the **specification**, which the pipeline's identity is not:
+  `trial_specification` carries the canonical hash, and CR4 fixes the hash over the canonical
+  **text**, which carries a parameter's symbol and never its value ([G p.26]'s record group lists
+  "canonical DSL, **parameters**, portfolio rule, …"; [G p.27]: "searching several caps creates
+  several trials"). Two proposals with one canonical text and different declarations therefore
+  collide on the dedup key, and the reuse path would hand the second the first's walk — an
+  evaluation run under a value the candidate did not declare. **Implemented reading (this is the one
+  place to flip):** duplicate reuse happens only when the candidate's declared table equals the table
+  the reused walk ran under; otherwise the candidate is refused **before any evaluation** with
+  `declared_parameters_conflict` (`pipeline.DECLARATION_CONFLICT`), carrying a failed
+  `FeasibilityOutcome` so the record's per-proposal exit map names it
+  (`phase1.campaign.pipeline_exits` reads `pre_evaluation_refused:<code>`; a test pins the label).
+  The attempt produced no walk and no new distinct specification, so it is counted as a **repeated
+  specification** (`duplicate_attempts`) rather than as a stage-2 rejection: that keeps every pinned
+  relation intact — `unique_evaluations_used >= distinct_specifications`, the evaluation identity
+  `attempted - failed == completed` and the feasibility chain `reaching - rejected = passed` — and
+  no budget slot is consumed. The
+  certified paths are untouched: every 0C and pre-fix proposal declares no parameter, so every
+  existing comparison and count is byte-identical (the fixture-scale record differs in nothing).
+  **Escalated, not decided:** whether the campaign's specification identity — the dedup key, C1's
+  budget authorizations and the record's distinct-specification counts — should carry the declared
+  values so that several caps really are several trials. Options: (a) key by
+  `(canonical hash, declared table)` through the pipeline, C1's ledger rows and the record's counts
+  ([G p.27]'s reading, and the one [G p.26]'s "parameters" field supports; a C1 schema change and a
+  record-shape revision, hence the controller's call); (b) the implemented fail-closed refusal until
+  then; (c) keep the hash-only identity and record the value change as outside the identity (the
+  narrowest reading, and the one that lets two caps share one trial budget slot). **The neighborhood
+  slot path is the unguarded twin**: a PD52 slot whose canonical text collides with an
+  already-evaluated walk reuses that walk's mean under the owner's declaration (the slot's own
+  declared value is PD52's parameter step, which the neighborhood study currently declares as a
+  source comment only — the step's *binding* is a separate question, part of (a)/(c) above and not
+  invented here).
 
 ## 8. Campaign-level parallelism (designed in from day one)
 

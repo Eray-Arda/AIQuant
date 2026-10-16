@@ -27,6 +27,7 @@ from support import draft_spec, frozen_fixture_spec, limits_for
 from aiquant.campaigns import pipeline, proposer
 from aiquant.campaigns.budget import RegistryBudget
 from aiquant.campaigns.errors import CampaignError, CampaignRefusal
+from aiquant.campaigns.interfaces import Proposal, Variant
 from aiquant.campaigns.phases import (
     CERTIFICATION_PHASE,
     PhaseConfig,
@@ -34,6 +35,7 @@ from aiquant.campaigns.phases import (
     principal_sites,
     run_phase,
 )
+from aiquant.campaigns.proposer import hypothesis_card
 from aiquant.campaigns.runner import CampaignSettings, require_locked_partition, run_campaign
 from aiquant.campaigns.seeds import (
     CERTIFICATION,
@@ -423,13 +425,24 @@ def test_a_failed_neighborhood_evaluation_is_counted_by_the_ledger_and_the_runne
     seen = {"multiplier_one": 0}
 
     def failing_one_evaluate(
-        request: Any, program: Any, *, multiplier: int, cost_model: Any
+        request: Any,
+        program: Any,
+        *,
+        multiplier: int,
+        cost_model: Any,
+        declared_parameters: Any = (),
     ) -> Any:
         if multiplier == 1:
             seen["multiplier_one"] += 1
             if seen["multiplier_one"] == proposal_stage_evaluations + 1:
                 raise error("a declared test failure in one neighborhood evaluation")
-        return real_evaluate(request, program, multiplier=multiplier, cost_model=cost_model)
+        return real_evaluate(
+            request,
+            program,
+            multiplier=multiplier,
+            cost_model=cost_model,
+            declared_parameters=declared_parameters,
+        )
 
     monkeypatch.setattr(pipeline, "_evaluate", failing_one_evaluate)
     outcome = run("C6-CAMP-4001", ledger)
@@ -644,6 +657,204 @@ def test_the_worker_cap_clamps_and_the_serial_path_is_the_default() -> None:
     assert run.mode == "serial"
     assert run.results == (1, 2)
     assert run.workers == 1
+
+
+# ------------------------------------------------- the declared tunable parameter (P1-REAL-0007)
+#: The planted site's eligible-name volumes as the world declares them (the campaign world these
+#: tests run on; pinned below against the world's own daily bars, so a moved world cannot make the
+#: expectations silently wrong): five eligible names, so ``floor(N/5) = 1`` name per leg and a mask
+#: that admits five, three or none of them is a visibly different book.
+_SITE_VOLUMES: dict[str, Fraction] = {
+    "P1USDT": Fraction(25_000_000),
+    "P2USDT": Fraction(24_000_000),
+    "P3USDT": Fraction(23_000_000),
+    "P4USDT": Fraction(22_000_000),
+    "P5USDT": Fraction(21_000_000),
+}
+
+_CAP_MASK_SOURCE = (
+    "strategy: trend_cap_v1\n"
+    "score: rank(momentum(close, days=2d))\n"
+    "mask: eligible AND quote_volume < cap\n"
+    "portfolio: top_bottom_quintile\n"
+    "gross_limit: 0.98\n"
+    "decision: daily_00_UTC\n"
+    "execution: next_hour_with_delay_costs\n"
+)
+
+
+class _DeclaringProposer:
+    """A declared proposer stub: one variant per entry, its own family card, no model call.
+
+    The runner reads ``policy_version``/``proposer_seed``/``proposer_seed_reason`` off the proposer
+    (the record's search-provenance row), so the stub declares them; the proposals carry the
+    variant's own attempt id from the request's campaign id ([G p.26]).
+    """
+
+    def __init__(self, variants: tuple[Variant, ...]) -> None:
+        self._variants = variants
+        self.policy_version = "declared-tunable-test-proposer-v1"
+        self.proposer_seed: int | None = None
+        self.proposer_seed_reason = "a_declared_test_proposer_runs_no_rng"
+
+    def propose(self, request: Any) -> tuple[Proposal, ...]:
+        """The declared variants, one proposal each, in declared order."""
+        return tuple(
+            Proposal(
+                attempt_id=f"{request.campaign_id}-A{index:04d}",
+                family=variant.family,
+                variant=variant,
+                card=hypothesis_card(variant.family),
+            )
+            for index, variant in enumerate(self._variants, start=1)
+        )
+
+
+def _cap_variant(cap: Fraction, *, name: str = "trend_cap") -> Variant:
+    """The declared variant: the ``cap`` symbol in the mask, its value in the declaration."""
+    return Variant(
+        family="trend",
+        name=name,
+        source=_CAP_MASK_SOURCE,
+        declared_windows_days=(2,),
+        declared_parameters=(("cap", cap),),
+    )
+
+
+def _declaring_run(
+    site: Any, variants: tuple[Variant, ...], *, campaign_id: str, budget: Any | None = None
+) -> Any:
+    """One campaign whose proposer is the declared stub (the runner's own wiring)."""
+    return run_campaign(
+        settings=_settings(),
+        campaign_id=campaign_id,
+        seed=200000,
+        expected_block=CERTIFICATION,
+        design="planted_edge",
+        world=site.world(),
+        manifest=site.manifest,
+        world_root=site.root,
+        decisions=site.decisions,
+        return_days=site.return_days,
+        proposer=_DeclaringProposer(variants),
+        budget=_budget() if budget is None else budget,
+        seed_manifest=_manifest(),
+    )
+
+
+@pytest.mark.parametrize(
+    "cap",
+    [Fraction(30_000_000), Fraction(23_500_000), Fraction(20_000_000)],
+    ids=["every_name", "three_names", "no_name"],
+)
+def test_the_campaign_binds_the_proposals_declared_parameter(tmp_path: Path, cap: Fraction) -> None:
+    """P1-REAL-0007's defect, end to end: the walk uses the proposal's own declared value.
+
+    The declared ``cap`` is a *declared input of the walk* ([G p.27]: "The funding cap has to be
+    declared before evaluation"), so the campaign's evaluation must bind it: the same source under
+    three declarations admits five, three or none of the world's eligible names, and the admitted
+    count is derived here from the world's own declared volumes. Pre-fix every one of these walks
+    died with ``evaluation_failed:ValueError: panel cannot provide the parameter 'cap'``.
+    """
+    site = planted_site(
+        multiplier_text="1", merne=Fraction(1, 100), horizon_days=1, out_dir=tmp_path
+    )
+    site.write()
+    world = site.world()
+    volumes = {bar.instrument_id.split(":")[-1]: bar.quote_volume for bar in world.daily}
+    assert {name: volumes[name] for name in _SITE_VOLUMES} == _SITE_VOLUMES, (
+        "the planted world's declared volumes moved; the expectations below would be stale"
+    )
+    admitted = sum(1 for volume in _SITE_VOLUMES.values() if volume < cap)
+    outcome = _declaring_run(site, (_cap_variant(cap),), campaign_id=f"C6-CAMP-{int(cap)}")
+    (candidate,) = outcome.execution.candidates
+    assert candidate.evaluation is not None, candidate.refused_code
+    assert candidate.refused_code is None
+    assert outcome.execution.counts.evaluations_failed == 0
+    # the declared value's signature: the ranked cross-section the mask admits. The world's first
+    # decision ranks nothing (its warm-up), so the steady-state count is the maximum, and a
+    # three-name cross-section forms no book at ``floor(N/5) = 0`` names per leg (the leg rule's own
+    # reading) while a five-name one does.
+    counts = [leg.ranked_count for leg in candidate.evaluation.legs]
+    assert counts[0] == 0, "the fixture world's first decision ranks nothing"
+    assert max(counts) == admitted
+    # the final decision is the steady state: it ranks exactly the admitted count, and it forms a
+    # book only when every name is admitted (``floor(N/5)`` per leg, the frozen leg rule)
+    final = candidate.evaluation.legs[-1]
+    assert final.ranked_count == admitted
+    assert final.available is (admitted == len(_SITE_VOLUMES))
+
+
+def test_a_redeclared_specification_is_refused_never_handed_another_value(tmp_path: Path) -> None:
+    """Two proposals, one canonical text, two declarations: the second is refused, visibly.
+
+    The canonical hash carries the symbol and never the value (CR4), so the pipeline's dedup key
+    cannot separate two caps by itself; handing the second candidate the first walk's evaluation
+    would evaluate it under a value it did not declare. The reading implemented (recorded for
+    ratification, ``specs/c6_design.md`` C6-R17) is the fail-closed one: the reuse happens only for
+    a same-declaration duplicate, and a different declaration is a **pre-evaluation refusal** with
+    its own code — the candidate's own declared value is never swapped for another's.
+
+    The same source declared *identically* twice stays an exact duplicate (the certified
+    behaviour, non-vacuously asserted below).
+    """
+    from aiquant.campaigns.pipeline import DECLARATION_CONFLICT
+
+    site = planted_site(
+        multiplier_text="1", merne=Fraction(1, 100), horizon_days=1, out_dir=tmp_path
+    )
+    site.write()
+    conflicted = _declaring_run(
+        site,
+        (
+            _cap_variant(Fraction(30_000_000), name="trend_cap_wide"),
+            _cap_variant(Fraction(20_000_000), name="trend_cap_narrow"),
+        ),
+        campaign_id="C6-CAMP-5101",
+    )
+    counts = conflicted.execution.counts
+    first, second = conflicted.execution.candidates
+    assert first.evaluation is not None
+    assert first.feasibility is not None
+    assert first.duplicate_of is None
+    assert second.evaluation is None
+    assert second.duplicate_of is None
+    assert second.refused_code == DECLARATION_CONFLICT
+    assert second.feasibility is not None
+    assert second.feasibility.code == DECLARATION_CONFLICT
+    assert second.feasibility.passed is False
+    assert "declared parameters" in second.feasibility.detail
+    # the accounting: the refused repeat produced no walk and no distinct specification, so the
+    # evaluation counts and the runner's distinct count describe the one walk that ran
+    assert counts.evaluations_failed == 0, "nothing was evaluated for the refused candidate"
+    assert counts.duplicate_attempts == 1, "the refused repeat is a repeated specification"
+    assert counts.distinct_specifications == 1
+    assert counts.unique_evaluations_used >= counts.distinct_specifications, (
+        "the pinned relation (the neighborhood's own walks are the difference)"
+    )
+    assert counts.evaluations_attempted == 1
+    assert counts.evaluations_attempted == counts.evaluations_completed + counts.evaluations_failed
+    # the record's per-proposal exit map names the refusal (the C6-R17 label the design records)
+    from aiquant.phase1.campaign import pipeline_exits
+
+    exits = pipeline_exits(conflicted.execution)
+    assert exits[f"pre_evaluation_refused:{DECLARATION_CONFLICT}"] == 1
+    # the same source declared identically is still an exact duplicate: the gate is the
+    # declaration, not the reuse itself
+    identical = _declaring_run(
+        site,
+        (
+            _cap_variant(Fraction(30_000_000), name="trend_cap_wide"),
+            _cap_variant(Fraction(30_000_000), name="trend_cap_wide_again"),
+        ),
+        campaign_id="C6-CAMP-5102",
+    )
+    twin_counts = identical.execution.counts
+    twin_first, twin_second = identical.execution.candidates
+    assert twin_second.duplicate_of == twin_first.canonical_hash
+    assert twin_second.evaluation is not None
+    assert twin_counts.duplicate_attempts == 1
+    assert twin_second.feasibility is None
 
 
 # ------------------------------------------------------------------------------------- helpers

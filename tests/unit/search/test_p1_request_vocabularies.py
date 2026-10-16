@@ -23,6 +23,7 @@ No test here makes a live call, reads `data/` or runs a campaign.
 from __future__ import annotations
 
 import json
+from fractions import Fraction
 from typing import Any
 
 import pytest
@@ -192,6 +193,59 @@ def test_the_example_passes_the_parser_the_compiler_and_the_availability_check()
         "the example must clear the pipeline's availability step; the next rule (the empty legs "
         f"of this probe) is what refuses it here, not {outcome.code!r}"
     )
+
+
+def test_the_example_passes_the_parser_the_compiler_and_the_evaluation() -> None:
+    """The example's full path: parse → ``compile_source`` → **evaluate**, with its ``cap`` bound.
+
+    The compile-stage leg above is not enough, and P1-REAL-0007 proved it: the example declares a
+    tunable (``declared_parameters: [["cap", 0.01]]``) whose symbol its mask reads, and the walk
+    died with ``ValueError: panel cannot provide the parameter 'cap'`` because no path bound the
+    proposal's declared value ([G p.27]: "The funding cap has to be declared before evaluation").
+
+    The mask is asserted against the fixture panel's own columns and the prompt's own declared value
+    — ``eligible AND quote_volume < 1/100`` — and the same program without its declaration must
+    still refuse, so the check is not vacuous. On this panel every eligible volume exceeds the
+    prompt's ``0.01``, so the example's mask admits nothing: recorded here rather than hidden (the
+    example is illustrative, and its point is the *binding*, not the selection).
+    """
+    from eval_support import DAYS, fixture_build, fixture_world, walk
+
+    from aiquant.search.eval import EvaluationInputError
+    from aiquant.search.eval.scores import score_rows
+
+    variant = variant_from_mapping(_example_variant(), family="trend", where="the prompt example")
+    declared = dict(variant.declared_parameters)
+    assert declared == {"cap": Fraction(1, 100)}, "the example's declaration moved"
+    program = compile_source(variant.source, limits=limits_for(frozen_fixture_spec()))
+    assert [name for name, _ in program.parameters] == ["cap"]
+
+    world = fixture_world()
+    build = fixture_build(world)
+    rows = score_rows(
+        program.expression("score"),
+        build,
+        mask=program.expression("mask"),
+        parameters={"cap": Fraction(1, 100)},
+    )
+    assert rows.mask is not None
+    for day_index, row in enumerate(rows.mask):
+        eligible = build.panel.column("eligible", day_index)
+        volume = build.panel.column("quote_volume", day_index)
+        for index, cell in enumerate(row):
+            expected = (
+                bool(eligible[index])
+                and isinstance(volume[index], Fraction)
+                and volume[index] < declared["cap"]
+            )
+            assert cell is expected, (day_index, index)
+
+    outcome = walk(program, world, declared=variant.declared_parameters)
+    assert len(outcome.legs) == len(DAYS)  # one leg record per decision day of the walk
+    # the undeclared twin: without the declaration the symbol has no value and the walk refuses
+    with pytest.raises(EvaluationInputError) as excinfo:
+        walk(program, world)
+    assert "cap" in str(excinfo.value)
 
 
 def test_a_non_panel_field_is_refused_by_the_pipelines_availability_check() -> None:

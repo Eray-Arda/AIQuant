@@ -730,12 +730,23 @@ def _campaign_with_a_failing_evaluation(
     calls: list[int] = []
 
     def failing_evaluate(
-        request: object, program: object, *, multiplier: int, cost_model: object
+        request: object,
+        program: object,
+        *,
+        multiplier: int,
+        cost_model: object,
+        declared_parameters: object = (),
     ) -> object:
         calls.append(multiplier)
         if len(calls) == 1:
             raise error
-        return real_evaluate(request, program, multiplier=multiplier, cost_model=cost_model)  # type: ignore[arg-type]
+        return real_evaluate(  # type: ignore[arg-type]
+            request,
+            program,
+            multiplier=multiplier,
+            cost_model=cost_model,
+            declared_parameters=declared_parameters,
+        )
 
     monkeypatch.setattr(pipeline_module, "_evaluate", failing_evaluate)
     result = run_p2_campaign(

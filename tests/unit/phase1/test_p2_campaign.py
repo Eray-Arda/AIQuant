@@ -176,12 +176,23 @@ def test_a_crash_in_a_cost_scenario_is_a_recorded_refusal(
     seen: list[int] = []
 
     def crashing_evaluate(
-        request: object, program: object, *, multiplier: int, cost_model: object
+        request: object,
+        program: object,
+        *,
+        multiplier: int,
+        cost_model: object,
+        declared_parameters: object = (),
     ) -> object:
         seen.append(multiplier)
         if multiplier == 2:
             raise KeyError("binance_usdm:DASHUSDT")
-        return real_evaluate(request, program, multiplier=multiplier, cost_model=cost_model)  # type: ignore[arg-type]
+        return real_evaluate(  # type: ignore[arg-type]
+            request,
+            program,
+            multiplier=multiplier,
+            cost_model=cost_model,
+            declared_parameters=declared_parameters,
+        )
 
     monkeypatch.setattr(pipeline_module, "_evaluate", crashing_evaluate)
     execution = _panel_execution(spec, spec_path, root, campaign_id="P2-TEST-COST-CRASH")
@@ -909,12 +920,23 @@ def test_a_failed_evaluation_records_its_run_and_reconciles(
     calls: list[int] = []
 
     def failing_evaluate(
-        request: object, program: object, *, multiplier: int, cost_model: object
+        request: object,
+        program: object,
+        *,
+        multiplier: int,
+        cost_model: object,
+        declared_parameters: object = (),
     ) -> object:
         calls.append(multiplier)
         if len(calls) == 1:
             raise KeyError("binance_usdm:DASHUSDT")
-        return real_evaluate(request, program, multiplier=multiplier, cost_model=cost_model)  # type: ignore[arg-type]
+        return real_evaluate(  # type: ignore[arg-type]
+            request,
+            program,
+            multiplier=multiplier,
+            cost_model=cost_model,
+            declared_parameters=declared_parameters,
+        )
 
     monkeypatch.setattr(pipeline_module, "_evaluate", failing_evaluate)
     registry = Registry(tmp_path / "registry.sqlite")
@@ -1220,10 +1242,23 @@ def test_a_worker_crash_is_that_candidates_recorded_failure(
     assert target is not None
     real_evaluate = pipeline_module._evaluate
 
-    def failing_evaluate(request: object, program: object, *, multiplier: int, cost_model: object):
+    def failing_evaluate(
+        request: object,
+        program: object,
+        *,
+        multiplier: int,
+        cost_model: object,
+        declared_parameters: object = (),
+    ) -> object:
         if multiplier == 1 and getattr(program, "canonical_hash", None) == target:
             raise KeyError("binance_usdm:DASHUSDT")
-        return real_evaluate(request, program, multiplier=multiplier, cost_model=cost_model)
+        return real_evaluate(  # type: ignore[arg-type]
+            request,
+            program,
+            multiplier=multiplier,
+            cost_model=cost_model,
+            declared_parameters=declared_parameters,
+        )
 
     monkeypatch.setattr(pipeline_module, "_evaluate", failing_evaluate)
     result = run_p2_campaign(
