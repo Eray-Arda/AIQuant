@@ -43,6 +43,7 @@ from aiquant.campaigns.seeds import (
 )
 from aiquant.registry.sqlite_events import Registry
 from aiquant.registry.trials import record_campaign
+from aiquant.search.eval.errors import EvaluationInputError
 from aiquant.search.spec import SearchSpec, parse_search_spec
 from aiquant.search.stats.spec import C4Parameters
 
@@ -366,18 +367,27 @@ def test_a_campaign_count_above_the_frozen_manifest_refuses(tmp_path: Path) -> N
     assert excinfo.value.code == CampaignRefusal.SEED_MANIFEST_MISSING
 
 
+@pytest.mark.parametrize(
+    ("error", "marker"),
+    [
+        (EvaluationInputError, "neighborhood:"),
+        (KeyError, "unexpected:neighborhood:"),
+    ],
+    ids=["a_typed_refusal", "an_unexpected_crash"],
+)
 def test_a_failed_neighborhood_evaluation_is_counted_by_the_ledger_and_the_runner(
-    tmp_path: Path, registry: Registry, monkeypatch: Any
+    tmp_path: Path, registry: Registry, monkeypatch: Any, error: Any, marker: str
 ) -> None:
     """C6-R3: a failed neighborhood evaluation is attempted-and-failed and consumes its slot.
 
     One accounting: the ledger and the runner agree on every authorized-and-attempted hash
     (the review's probe read 14 authorizations against a runner count of 13, so the ceiling check
     could read True above the ledger's own count). The failed evaluation is also attempted in the
-    evaluation counts, never dropped.
+    evaluation counts, never dropped. Both shapes are pinned — the typed ``EvaluationError`` the
+    engine raises, and an **unexpected** crash, which is the same candidate-level outcome with the
+    exception's own name as its code (§13.12 of ``specs/p2_design.md``).
     """
     from aiquant.campaigns import pipeline
-    from aiquant.search.eval.errors import EvaluationInputError
 
     settings = _settings()
     site = planted_site(
@@ -418,13 +428,13 @@ def test_a_failed_neighborhood_evaluation_is_counted_by_the_ledger_and_the_runne
         if multiplier == 1:
             seen["multiplier_one"] += 1
             if seen["multiplier_one"] == proposal_stage_evaluations + 1:
-                raise EvaluationInputError("a declared test failure in one neighborhood evaluation")
+                raise error("a declared test failure in one neighborhood evaluation")
         return real_evaluate(request, program, multiplier=multiplier, cost_model=cost_model)
 
     monkeypatch.setattr(pipeline, "_evaluate", failing_one_evaluate)
     outcome = run("C6-CAMP-4001", ledger)
     counts = outcome.execution.counts
-    assert "neighborhood:EvaluationInputError" in counts.failure_reasons
+    assert f"{marker}{error.__name__}" in counts.failure_reasons
     assert counts.evaluations_failed == 1
     assert counts.evaluations_completed == proposal_stage_evaluations
     assert counts.evaluations_attempted == counts.evaluations_completed + counts.evaluations_failed

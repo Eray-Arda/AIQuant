@@ -413,7 +413,7 @@ dropped ledger rows by primary reason, and the settlement holes (the class-13 de
 | a live instrument the cross-section drops is marked at the day's own close (§13.11) | `test_p2_real_data_edges.py::test_a_live_instrument_dropped_by_the_cross_section_is_marked_at_the_days_close` |
 | an acquisition hole refuses, and the certified path is untouched (§13.11) | `test_p2_real_data_edges.py::test_a_hole_inside_the_tape_refuses_and_is_never_marked_from_a_stale_price`, `::test_the_committed_fixture_world_terminates_nothing` (plus the whole `tests/integration/test_c3_fixtures.py` oracle) |
 | the screen does not call a resolved terminal unresolved (§13.11) | `test_p2_real_data_edges.py::test_a_resolved_termination_is_not_an_unresolved_terminal_to_the_screen`, `::test_the_screen_still_refuses_a_held_name_the_world_does_not_price` |
-| a crash inside an evaluation is a recorded exit (§13.12) | `test_p2_real_data_edges.py::test_a_crash_inside_an_evaluation_is_a_recorded_exit_not_a_death`, `test_p2_campaign.py::test_a_crash_in_a_cost_scenario_is_a_recorded_refusal` |
+| a crash inside an evaluation is a recorded exit (§13.12) | `test_p2_real_data_edges.py::test_a_crash_inside_an_evaluation_is_a_recorded_exit_not_a_death`, `test_p2_campaign.py::test_a_crash_in_a_cost_scenario_is_a_recorded_refusal`, `tests/unit/campaigns/test_c6_runner.py::test_a_failed_neighborhood_evaluation_is_counted_by_the_ledger_and_the_runner` (both shapes) |
 | the D148 block is printed before any data read | `test_p2_cli.py::test_the_plan_prints_the_d148_benchmark_block` |
 | the [G p.26] attempt mapping is the registry's own (`attempts`, `unique_evaluated_specifications`, the arrays) | `test_p2_campaign.py::test_the_registry_counts_equal_the_runner_counts` |
 | no test reads `data/` | `test_p2_cli.py::test_no_phase1_test_names_a_data_path` (a static scan of the test package) |
@@ -839,4 +839,8 @@ fixture-scale campaign whose first `_evaluate` raises, with the other candidates
 and `test_p2_campaign.py::test_a_crash_in_a_cost_scenario_is_a_recorded_refusal` (the PD42 scenario
 path, where the synthetic panel is the only fixture that reaches the cost stage: the refused
 candidate's `CostOutcome` carries the exception's name, `net_mean_2x`/`3x` are `None` rather than
-invented, and the 1x mean is the candidate's own).
+invented, and the 1x mean is the candidate's own). The variant slots' own catch extends C6-R3's
+existing ledger/runner accounting test, which now runs both shapes
+(`tests/unit/campaigns/test_c6_runner.py::test_a_failed_neighborhood_evaluation_is_counted_by_the_ledger_and_the_runner[a_typed_refusal]`,
+`[an_unexpected_crash]`): a failed variant is attempted-and-failed, consumes its slot, and keeps
+the runner's unique-evaluation count equal to the ledger's authorizations either way.
