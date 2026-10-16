@@ -613,6 +613,34 @@ class WorldTables:
             return None
         return self._daily_index[(instrument_id, days[position])]
 
+    def last_observation(self, instrument_id: str) -> tuple[Fraction, str] | Missing:
+        """The instrument's last observed close, for the class-10 terminal closure.
+
+        The PB5 books' own reader (``crypto/baselines/trend.py::_prior_mark``, which both the
+        class-9 prior mark and the class-10 close go through) counts an observation as any row whose
+        published close is **real**: a usable bar, or an **incomplete day that traded at least one
+        hour** — class 8's fresh, real observation, since PD23's complete-day rule governs signals,
+        fills and eligibility, never the close a position is realized at. A row with no traded close
+        at all (a non-positive close, the contract's ``schema_error`` cell) is nothing to close at,
+        so the :class:`Missing` carries that row's own reason ([G p.7]: never an invented price).
+
+        Returns:
+            ``(close, day_iso)`` of the tape's last observation, or a :class:`Missing`.
+
+        Raises:
+            EvaluationInputError: the world declares no daily bar for the instrument at all.
+        """
+        days = self._bar_days.get(instrument_id)
+        if not days:
+            raise EvaluationInputError(
+                f"{instrument_id}: the world declares no daily bar for it, so its tape has no last "
+                "observation to read (an undeclared instrument is not a terminated one)"
+            )
+        bar = self._daily_index[(instrument_id, days[-1])]
+        if bar.usable or (bar.close > 0 and bar.hours >= 1):
+            return bar.close, bar.date_iso
+        return Missing(_missing_reason(bar))
+
     def close_at_day(self, instrument_id: str, day: int) -> Fraction | Missing:
         """The close of one day index, or a ``Missing`` carrying the bar's reason.
 

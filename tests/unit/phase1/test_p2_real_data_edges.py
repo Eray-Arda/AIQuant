@@ -166,6 +166,31 @@ def _drop_fill_bar(root: Path, *, day: str) -> None:
     path.write_text("\n".join([lines[0], *kept]) + "\n", encoding="utf-8")
 
 
+def _zero_close(root: Path, *, day: str) -> None:
+    """Make the delisted instrument's last daily row carry no traded close (the contract's cell).
+
+    The panel's own rule (``phase1/site.py::daily_bar_row``): a bar whose close is not positive is
+    unusable with reason ``schema_error`` — the cell where there is nothing real to observe.
+    """
+    path = root / "bars_daily.csv"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    out: list[str] = [lines[0]]
+    hit = False
+    for row in lines[1:]:
+        cells = row.split(",")
+        if cells[0] == DELISTED and cells[3] == day:
+            cells[4] = "0"
+            cells[6] = "0"
+            cells[8] = "false"
+            cells[9] = "schema_error"
+            hit = True
+            out.append(",".join(cells))
+            continue
+        out.append(row)
+    assert hit, f"{DELISTED} has no daily row on {day}"
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
 def _published_close(root: Path, *, day: str) -> Fraction:
     """The delisted instrument's close as the (possibly edited) copy publishes it."""
     for row in (root / "bars_daily.csv").read_text(encoding="utf-8").splitlines()[1:]:
@@ -532,6 +557,49 @@ def test_a_termination_reads_the_last_day_the_venue_published(
         last_observed_day
     )
     _assert_the_declared_invariants(run)
+
+
+def test_a_terminal_whose_tape_ends_on_an_incomplete_day_closes_at_that_close(
+    tmp_path: Path,
+) -> None:
+    """Class 10 through class 8: the tape's last observation is an incomplete day's real close.
+
+    The real panel's ``YFIIUSDT``: its last row is 2022-04-12 with 10 of 24 hours and a published
+    close (the manifest's own short 2022-04 snapshot), so on the next decision the position is a
+    terminal whose last observation is an **incomplete day**. The books close at the last OBSERVED
+    close — ``trend.py::_prior_mark`` accepts any row with a positive close and at least one traded
+    hour — and PD23's complete-day rule governs signals and fills, never the close a position is
+    realized at. A refusal here would strand every candidate holding such an instrument.
+    """
+    root = _fixture_copy(tmp_path, ended_from="2026-03-09")
+    hours = 10
+    close = _make_incomplete(root, day="2026-03-08", hours=hours)
+    run = _run(root)
+    by_day = {record.day_iso: record for record in run.days}
+    exit_day = by_day["2026-03-09"]
+    assert len(exit_day.terminations) == 1
+    exit_ = exit_day.terminations[0]
+    assert exit_.instrument_id == DELISTED
+    assert exit_.last_observed_day == "2026-03-08"
+    assert exit_.price == Fraction(close)
+    assert exit_.provenance == "terminated(2026-03-08)"
+    assert DELISTED not in exit_day.held_after
+    assert exit_day.costs.total == 0
+    _assert_the_declared_invariants(run)
+
+
+def test_a_terminal_whose_last_row_has_no_traded_close_refuses(tmp_path: Path) -> None:
+    """The teeth: with nothing real at the tape's end there is no close, and the walk refuses.
+
+    The contract's own cell for it is a non-positive close (``schema_error``): the books refuse
+    there too ("a bar with no traded close at all still refuses: there is nothing real to observe").
+    """
+    root = _fixture_copy(tmp_path, ended_from="2026-03-09")
+    _zero_close(root, day="2026-03-08")
+    with pytest.raises(MissingObservationError) as refused:
+        _run(root)
+    assert refused.value.reason is MissingReason.SCHEMA_ERROR
+    assert DELISTED in str(refused.value)
 
 
 def test_a_row_less_day_inside_a_covered_month_is_a_venue_no_trade_day(tmp_path: Path) -> None:
