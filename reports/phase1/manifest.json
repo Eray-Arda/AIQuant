@@ -1,0 +1,150 @@
+{
+  "artifacts": {
+    "phase1_record.json": {
+      "bytes": 232670,
+      "sha256": "9cb281a988188c290d1b1d30cd012e6daf3bef93f2a405c1c2339b5f555af2a2"
+    },
+    "phase1_record.md": {
+      "bytes": 16194,
+      "sha256": "58e3dbd1dae45b048ef0bb96e72a3aa88d96782a2fd9eebe1dce5772af55a46d"
+    },
+    "shortlist_freeze.json": {
+      "bytes": 5952,
+      "sha256": "8efdbf7521ed6c5b6fd42f1a9e2d59f43ef762101676b5c9f4ce389f8e168ef8"
+    }
+  },
+  "content_assertions": {
+    "failures": [],
+    "passed": true
+  },
+  "generated_from": {
+    "argument_paths_note": "the caller's data root is a read-only input root and the report directory is the output root; artifacts cite only repository-relative paths",
+    "artifact_ids": [
+      "phase1_record.json",
+      "phase1_record.md",
+      "shortlist_freeze.json"
+    ],
+    "campaign_records": {
+      "P1-REAL-0003": {
+        "bytes": 11795,
+        "path": "data/reports/phase1/P1-REAL-0003/record.json",
+        "sha256": "89106bd41b0839c9683a11b17b223a159af1cf64cb05dd48f45c5e095212b5d9"
+      },
+      "P1-REAL-0004": {
+        "bytes": 12570,
+        "path": "data/reports/phase1/P1-REAL-0004/record.json",
+        "sha256": "ad8eb9d19be50ec2e6274231b3abfc94e2e4f052641c5ab8c32815cfba0d4992"
+      },
+      "P1-REAL-0005": {
+        "bytes": 12516,
+        "path": "data/reports/phase1/P1-REAL-0005/record.json",
+        "sha256": "a39911b29c26800da7d9680f2a0408891b171d4435b063425d7b080a7053dbc5"
+      },
+      "P1-REAL-0006": {
+        "bytes": 12456,
+        "path": "data/reports/phase1/P1-REAL-0006/record.json",
+        "sha256": "9975f611f681e13ed5fb39f111efa8cb0b57f7d5889fed6801a0dbe4b0871529"
+      },
+      "P1-REAL-0007": {
+        "bytes": 14249,
+        "path": "data/reports/phase1/P1-REAL-0007/record.json",
+        "sha256": "b6dbf33dda81107095aa35362d697a14fd62a3faa4ac09b34b93347c31f3c29a"
+      },
+      "P1-REAL-0008": {
+        "bytes": 20452,
+        "path": "data/reports/phase1/P1-REAL-0008/record.json",
+        "sha256": "e9a61b9aeae06bafd8ab48ca24c2bbd87a82ee46ac64df427ead73d8958f876e"
+      },
+      "P1-REAL-0009": {
+        "bytes": 21090,
+        "path": "data/reports/phase1/P1-REAL-0009/record.json",
+        "sha256": "d27c951f6e55224bdad2492786405777a9f26e01b8c98ee163b41d1f68c3cdce"
+      },
+      "P1-REAL-0010": {
+        "bytes": 21293,
+        "path": "data/reports/phase1/P1-REAL-0010/record.json",
+        "sha256": "d7b946b139caaf2a0809600465624f19991d2ad99e505975969526de85d36f25"
+      },
+      "P1-REAL-0011": {
+        "bytes": 20638,
+        "path": "data/reports/phase1/P1-REAL-0011/record.json",
+        "sha256": "823537a9235e73babbb9e01c60785986f660ab7f569403ce21b4f06e3f6700d4"
+      },
+      "P1-REAL-0012": {
+        "bytes": 21574,
+        "path": "data/reports/phase1/P1-REAL-0012/record.json",
+        "sha256": "3bd5041c3e68b377b551a935ec01c1633e7f0b83bf4f07b6f955969076c4e35c"
+      },
+      "P1-REAL-0013": {
+        "bytes": 21044,
+        "path": "data/reports/phase1/P1-REAL-0013/record.json",
+        "sha256": "d4c74a1671389f54c8c7168edf93dfda0ffe6f167578d64cbe84b3521e9b0bf3"
+      },
+      "P1-REAL-0015": {
+        "bytes": 22015,
+        "path": "data/reports/phase1/P1-REAL-0015/record.json",
+        "sha256": "e11a6d645c938af677560f3ac03f72106913e73fff3dde92726c2fde39dd4d35"
+      },
+      "P1-REAL-0016": {
+        "bytes": 21409,
+        "path": "data/reports/phase1/P1-REAL-0016/record.json",
+        "sha256": "f95c5c440e00043ab31dc58a5250ecc489d8f7a0e8d8c444262fa6e001949ffd"
+      },
+      "P1-REAL-0017": {
+        "bytes": 21948,
+        "path": "data/reports/phase1/P1-REAL-0017/record.json",
+        "sha256": "37b3352644401b601adfa1b21fc8fc7c0908de6fa08d9c19f15128b4ea6d5f4f"
+      },
+      "P1-REAL-0018": {
+        "bytes": 22053,
+        "path": "data/reports/phase1/P1-REAL-0018/record.json",
+        "sha256": "95c7a36594064f75fd4949da9446968fa2fd460ba6086454f586bcc077086535"
+      },
+      "P1-REAL-0019": {
+        "bytes": 21712,
+        "path": "data/reports/phase1/P1-REAL-0019/record.json",
+        "sha256": "856c1f3d3d0511b5a73f61d5ecce81ccbc940e6c8d5e43f5f61d10e16878c688"
+      },
+      "P1-REAL-0020": {
+        "bytes": 21131,
+        "path": "data/reports/phase1/P1-REAL-0020/record.json",
+        "sha256": "381e057ac5c17064bb3ae334476c543024b9716a26a6cafe96a0bf84613bbe87"
+      },
+      "P1-REAL-0021": {
+        "bytes": 22329,
+        "path": "data/reports/phase1/P1-REAL-0021/record.json",
+        "sha256": "27b243bb436323d8fcd3ed435aea1e7cfea7a19c01b591c792784f2f6b8259ed"
+      }
+    },
+    "data_root": "data (read-only)",
+    "exceptions": {
+      "path": "docs/exceptions.md",
+      "sha256": "48e72b0b5cf24a5e4f071671fe584ad860b1621b157aee09ad5979db91cdadb1"
+    },
+    "gate_c": {
+      "content_assertions_passed": true,
+      "manifest_path": "reports/gate_c/manifest.json",
+      "manifest_sha256": "5913e3f0cbc6bc5de07573779265b4b013c9b46e016a2d536da89a821fdd3a57",
+      "record_path": "reports/gate_c/gate_c.json",
+      "record_sha256": "a5c8f754dff427a7b62ea0d147c0eb97fa2f64390c4371b252bf270680cd881b"
+    },
+    "registry": {
+      "attempt_rows": 185,
+      "campaign_events": 164,
+      "campaign_receipts": 18,
+      "holdout_access_events": 0,
+      "holdout_access_receipts": 0,
+      "path": "data/registry.sqlite",
+      "query_sha256": "7c88f0d9df623d19282915a3cc4116bf1249b94dcf2792dacbc1bce5783f62b1",
+      "read_only": true
+    },
+    "spec": {
+      "file_sha256": "9a64090bc37647f1e291e809a4a8fd264181968e17a174c918365a700e17383b",
+      "path": "specs/search_spec.yaml",
+      "sha256": "00dde96a27ae61774cd01e514081f15f727ecd6a06419a88d380356ff7f0ca47",
+      "status": "FROZEN_v4"
+    }
+  },
+  "record_type": "phase1_artifacts",
+  "schema_version": 1
+}
