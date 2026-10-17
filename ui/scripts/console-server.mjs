@@ -55,6 +55,7 @@ import { DEFAULT_RECORDS_PATH, GATE_C_PATH, readCampaigns, readGateC, readJsonFi
 import { DEFAULT_CHAIN_ROOT, listChainCampaignIds, readChain } from "./console-p2chain.mjs";
 import { buildP2Overview } from "./console-p2overview.mjs";
 import { readFindings } from "./console-findings.mjs";
+import { readPaperSessions } from "./console-paper-sessions.mjs";
 import {
   DIST_CONTENT_TYPES,
   isWithinRoot,
@@ -84,6 +85,7 @@ export const ENDPOINTS = [
   { path: "/console/campaigns", what: "the C6 campaign records (stage counts, critic block, promotions, runtime/cost) and the Gate C record" },
   { path: "/console/p2chain", what: "the Phase-1 REAL campaign chain: data/reports/phase1/P1-REAL-<id>/record.json, read-only" },
   { path: "/console/p2overview", what: "the Phase-1 search overview: totals, averages, the funnel and per-campaign rows from the chain records only" },
+  { path: "/console/paper/sessions", what: "data/reports/paper/sessions: the operational paper sessions (state identity, progress, latest equity/PnL and the last day's row), read-only" },
   { path: "/artifacts/*", what: "the v1 artifact middleware: reports/ and data/reports/ over a closed allow-list" },
   { path: "/*", what: "the built bundle in ui/dist/ (GET/HEAD only)" },
 ];
@@ -249,6 +251,7 @@ export function createConsoleService({
         campaign_records_path: recordsPath,
         p2_chain_root: chainRoot,
         discovery_record_path: discoveryRecordPath,
+        paper_sessions_root: join(repoRoot, "data", "reports", "paper", "sessions"),
         temp_dir: tempDir,
       },
       tail_bytes: tailBytes,
@@ -536,6 +539,20 @@ export function createConsoleService({
     return { ...cachedOverview(), as_of_utc: new Date(now()).toISOString() };
   }
 
+  /**
+   * `/console/paper/sessions`.
+   *
+   * The sessions root is a directory of small JSON/JSONL files, so no snapshot is needed: every
+   * read is bounded (the state by a size cap, the event tail by a byte window) and the ids are
+   * validated before they are joined into a path. Nothing is written.
+   */
+  function paperSessions() {
+    return {
+      as_of_utc: new Date(now()).toISOString(),
+      ...readPaperSessions(repoRoot, { tailBytes }),
+    };
+  }
+
   // --- HTTP ------------------------------------------------------------------------------------
 
   function handleConsole(req, res, pathname, url) {
@@ -569,6 +586,9 @@ export function createConsoleService({
           break;
         case "/p2overview":
           payload = p2overview();
+          break;
+        case "/paper/sessions":
+          payload = paperSessions();
           break;
         default:
           sendJson(req, res, 404, { error: "not_found", path: `${CONSOLE_BASE}${pathname}` });
@@ -671,7 +691,7 @@ export function createConsoleService({
     handleApi,
     about,
     endpoints: ENDPOINTS,
-    paths: { registryPath, manifestPath, recordsPath, chainRoot, tempDir },
+    paths: { registryPath, manifestPath, recordsPath, chainRoot, tempDir, paperSessionsRoot: join(repoRoot, "data", "reports", "paper", "sessions") },
   };
 }
 

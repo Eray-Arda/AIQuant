@@ -732,3 +732,56 @@ export interface FindingsPayload {
     campaigns_source: SourceRef | null;
   };
 }
+
+/* --------------------------------- /console/paper/sessions ---------------------------------- */
+
+/** One session identity, as the engine's `state.identity` states it (renamed, never derived). */
+export interface PaperSessionIdentity {
+  source: {
+    kind: string | null;
+    label: string | null;
+    attempt_id: string | null;
+    campaign_id: string | null;
+    canonical_hash: string | null;
+    family: string | null;
+    baseline: string | null;
+    book: string | null;
+  } | null;
+  region: string | null;
+  window: { start: string | null; end: string | null; decision_days: number | null } | null;
+  code_commit: string | null;
+  reference: { kind: string | null; comparable: boolean; reason: string | null } | null;
+  cost_model: Record<string, unknown> | null;
+}
+
+/** One session's last complete day row (`events.jsonl`), verbatim. */
+export interface PaperSessionDayRow {
+  day: string;
+  equity_usd?: string;
+  cumulative_pnl_usd?: string;
+  daily_net_return?: string;
+  [key: string]: unknown;
+}
+
+export interface PaperSessionEntry {
+  session_id: string;
+  ok: boolean;
+  identity: PaperSessionIdentity | null;
+  days_done: number | null;
+  days_total: number | null;
+  days_remaining: number | null;
+  latest_equity_usd: string | null;
+  cumulative_pnl_usd: string | null;
+  daily_net_return: string | null;
+  last_day: PaperSessionDayRow | null;
+  state_error: string | null;
+}
+
+export interface PaperSessionsPayload {
+  as_of_utc: string;
+  available: boolean;
+  reason: string | null;
+  sessions_dir: string;
+  sessions: PaperSessionEntry[];
+  warnings: string[];
+}

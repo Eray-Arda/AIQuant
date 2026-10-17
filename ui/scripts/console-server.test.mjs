@@ -77,7 +77,7 @@ describe("the method guard", () => {
     const repo = scratch();
     try {
       const { base } = await startService({ repoRoot: repo.root });
-      for (const path of ["/console/about", "/console/overview", "/console/activity", "/console/trials", "/console/findings", "/console/campaigns", "/console/p2chain", "/console/p2overview"]) {
+      for (const path of ["/console/about", "/console/overview", "/console/activity", "/console/trials", "/console/findings", "/console/campaigns", "/console/p2chain", "/console/p2overview", "/console/paper/sessions"]) {
         expect((await fetch(`${base}${path}`)).status).toBe(200);
         const head = await fetch(`${base}${path}`, { method: "HEAD" });
         expect(head.status).toBe(200);
@@ -182,6 +182,7 @@ describe("/console/about", () => {
         "/console/campaigns",
         "/console/p2chain",
         "/console/p2overview",
+        "/console/paper/sessions",
         "/artifacts/*",
         "/*",
       ]);
@@ -954,6 +955,7 @@ describe("the repository is never written", () => {
         "/console/campaigns",
         "/console/p2chain",
         "/console/p2overview",
+        "/console/paper/sessions",
         "/artifacts/reports/gate_a/gate_a.json",
       ]) {
         const response = await fetch(`${base}${path}`);
@@ -1040,6 +1042,67 @@ describe("the service's own source", () => {
   it("declares the endpoint list as data", () => {
     expect(ENDPOINTS.map((entry) => entry.path)).toContain(`${CONSOLE_BASE}/activity`);
     expect(CONSOLE_BASE).toBe("/console");
+  });
+});
+
+describe("the paper sessions endpoint", () => {
+  it("serves the sessions written by the session engine, read-only", async () => {
+    const repo = scratch();
+    try {
+      const directory = join(repo.root, "data", "reports", "paper", "sessions", "S1");
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(
+        join(directory, "state.json"),
+        JSON.stringify({
+          run_type: "paper_session",
+          schema_version: 1,
+          session_id: "S1",
+          identity: {
+            source: { kind: "baseline", baseline: "cash", book: "cash", label: "baseline:cash" },
+            region: "validation",
+            window: { start: "2024-01-01", end: "2025-03-31", decision_days: 456 },
+            reference: { kind: "frozen_pb5_baseline", comparable: true, reason: null },
+            code_commit: "abc",
+          },
+          days_done: 1,
+          next_decision_index: 1,
+          equity_usd: "100000",
+          cumulative_pnl_usd: "0",
+        }),
+        "utf8",
+      );
+      writeFileSync(
+        join(directory, "events.jsonl"),
+        `${JSON.stringify({ day: "2024-01-01", equity_usd: "100000", cumulative_pnl_usd: "0" })}\n`,
+        "utf8",
+      );
+      const { base } = await startService({ repoRoot: repo.root });
+      const response = await fetch(`${base}/console/paper/sessions`);
+      expect(response.status).toBe(200);
+      const payload = await response.json();
+      expect(payload.available).toBe(true);
+      expect(payload.sessions_dir).toBe("data/reports/paper/sessions");
+      expect(payload.sessions).toHaveLength(1);
+      expect(payload.sessions[0].identity.source.kind).toBe("baseline");
+      expect(payload.sessions[0].days_remaining).toBe(455);
+      expect(payload.sessions[0].last_day.day).toBe("2024-01-01");
+      expect(payload.as_of_utc).toMatch(/Z$/);
+    } finally {
+      repo.dispose();
+    }
+  });
+
+  it("reports an absent sessions root as unavailable", async () => {
+    const repo = scratch();
+    try {
+      const { base } = await startService({ repoRoot: repo.root });
+      const payload = await (await fetch(`${base}/console/paper/sessions`)).json();
+      expect(payload.available).toBe(false);
+      expect(payload.reason).toBe("absent");
+      expect(payload.sessions).toEqual([]);
+    } finally {
+      repo.dispose();
+    }
   });
 });
 

@@ -9,6 +9,9 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { PAPER_SESSIONS } from "../test/console-fixtures";
+import { serveConsole, withdrawConsole } from "../test/console-support";
 import { PATHS, paperPnl } from "../test/fixtures";
 import { serve } from "../test/registry";
 import { PnlPanel } from "./PnlPanel";
@@ -19,11 +22,87 @@ vi.mock("../artifacts/read", async () => {
   return { readArtifact: readMock(shared) };
 });
 
+vi.mock("../console/client", async () => {
+  const support = await import("../test/console-support");
+  return { readConsoleJson: support.readConsoleJsonMock };
+});
+
 beforeEach(() => {
   serve({ [PATHS.paperPnl]: paperPnl });
+  serveConsole({ "/paper/sessions": PAPER_SESSIONS });
 });
 
 describe("PnlPanel", () => {
+  it("lists the operational paper sessions with their equity, PnL and progress", async () => {
+    render(<PnlPanel />);
+    const heading = await screen.findByText("Paper sessions");
+    const section = heading.closest("section") as HTMLElement;
+    const select = within(section).getByLabelText("Paper session") as HTMLSelectElement;
+    expect(Array.from(select.options).map((option) => option.value)).toEqual(["cand-1", "cash-1"]);
+    expect(within(section).getAllByText("97225.2346777").length).toBeGreaterThan(0);
+    expect(within(section).getAllByText("-2774.76532230").length).toBeGreaterThan(0);
+    expect(within(section).getByText("1 / 456")).toBeInTheDocument();
+    expect(within(section).getByText("455 remaining")).toBeInTheDocument();
+    expect(within(section).getByText(/candidate P1-REAL-0026-A0014-N04/)).toBeInTheDocument();
+  });
+
+  it("lets the reader select another session and shows its own cold-start state", async () => {
+    const user = userEvent.setup();
+    render(<PnlPanel />);
+    const heading = await screen.findByText("Paper sessions");
+    const section = heading.closest("section") as HTMLElement;
+    await user.selectOptions(within(section).getByLabelText("Paper session"), "cash-1");
+    expect(within(section).getByText(/baseline cash \(cash\)/)).toBeInTheDocument();
+    expect(within(section).getByText("0 / 456")).toBeInTheDocument();
+    expect(within(section).getByText("100000")).toBeInTheDocument();
+  });
+
+  it("states an absent sessions root without disturbing the static record", async () => {
+    serveConsole({
+      "/paper/sessions": {
+        ...PAPER_SESSIONS,
+        available: false,
+        reason: "absent",
+        sessions: [],
+      },
+    });
+    render(<PnlPanel />);
+    expect(await screen.findByText(/No sessions directory is readable/)).toBeInTheDocument();
+    expect(await screen.findByText(/The frozen Phase-1 shortlist is empty/)).toBeInTheDocument();
+  });
+
+  it("states a missing endpoint and still renders the static record", async () => {
+    withdrawConsole("/paper/sessions");
+    render(<PnlPanel />);
+    expect(await screen.findByText(/does not answer/)).toBeInTheDocument();
+    expect(await screen.findByText(/The frozen Phase-1 shortlist is empty/)).toBeInTheDocument();
+  });
+
+  it("reports a malformed session state honestly", async () => {
+    serveConsole({
+      "/paper/sessions": {
+        ...PAPER_SESSIONS,
+        sessions: [
+          {
+            session_id: "broken",
+            ok: false,
+            identity: null,
+            days_done: null,
+            days_total: null,
+            days_remaining: null,
+            latest_equity_usd: null,
+            cumulative_pnl_usd: null,
+            daily_net_return: null,
+            last_day: null,
+            state_error: "state.json: unreadable",
+          },
+        ],
+      },
+    });
+    render(<PnlPanel />);
+    expect(await screen.findByText(/could not be read: state\.json: unreadable/)).toBeInTheDocument();
+  });
+
   it("shows a clean empty state while the run has not landed", async () => {
     serve({});
     render(<PnlPanel />);

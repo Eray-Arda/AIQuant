@@ -15,6 +15,7 @@
  *  - the empty shortlist is stated on the panel, not buried: the run demonstrates the harness over
  *    the baselines and is **not evidence for the discovery**.
  */
+import { useState } from "react";
 import { asArray, asObject, asString, type JsonObject } from "../artifacts/types";
 import {
   ArtifactSection,
@@ -29,6 +30,8 @@ import { EncodedValue } from "../components/EncodedValue";
 import { Verdict } from "../components/Status";
 import { LineChart, type ChartSeries } from "../chart/LineChart";
 import { numericValueOf } from "../chart/values";
+import type { PaperSessionEntry, PaperSessionsPayload } from "../console/types";
+import { useConsole } from "../console/useConsole";
 
 function numberText(value: unknown): string {
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
@@ -44,6 +47,7 @@ export function PnlPanel() {
       title="Paper trading — the PNL record (PD62)"
       contract="The frozen PB5 baseline rule set replayed over the validation window (2024-01-01..2025-03-31) day by day through the crypto ledger engine, with the day-by-day PNL series, the drawdown, the turnover/positions summary and the measured cross-check against reports/pb5/baselines.json. Read-only from reports/paper/paper_run.json; the panel derives no statistic."
     >
+      <PaperSessionsSection />
       <ArtifactSection
         id="paper_pnl"
         hint="Produced by `make paper` (the paper adapter). The run reads the complete tape and takes several minutes; until it lands the panel stays empty on purpose."
@@ -57,6 +61,149 @@ export function PnlPanel() {
         }}
       </ArtifactSection>
     </PanelShell>
+  );
+}
+
+/**
+ * The operational paper sessions: read-only from `/console/paper/sessions`.
+ *
+ * Every cell is the session engine's own key (`state.json` / the last complete `events.jsonl`
+ * row). A session is selectable; an absent endpoint, an absent sessions root, an empty root and a
+ * malformed state each have their own honest state. Nothing here is derived, and the static
+ * record below is untouched by this section.
+ */
+function PaperSessionsSection() {
+  const sessions = useConsole<PaperSessionsPayload>("/paper/sessions");
+  const [selected, setSelected] = useState<string | null>(null);
+  const payload = sessions.data;
+  const entries = payload?.sessions ?? [];
+  const active = entries.find((entry) => entry.session_id === selected) ?? entries[0] ?? null;
+  return (
+    <Section
+      title="Paper sessions"
+      note="The operational session engine: data/reports/paper/sessions/<session_id>/, read by the console. A session advances one decision day at a time; every value below is the session's own state or its last complete day row."
+    >
+      {sessions.endpointMissing ? (
+        <p className="state state--none">
+          The console service does not answer <code>/console/paper/sessions</code>; the static record
+          below is unaffected.
+        </p>
+      ) : null}
+      {sessions.error !== null && !sessions.endpointMissing ? (
+        <p className="state state--error">{sessions.error}</p>
+      ) : null}
+      {payload !== null && !payload.available ? (
+        <p className="state state--none">
+          No sessions directory is readable at <code>{payload.sessions_dir}</code> ({payload.reason ?? "reason not stated"}).
+          Start one with <code>paper_cli --command start</code>; this is not a root with zero sessions.
+        </p>
+      ) : null}
+      {payload !== null && payload.available && entries.length === 0 ? (
+        <p className="state state--none">
+          The sessions root <code>{payload.sessions_dir}</code> exists and holds no session. Start one
+          with <code>paper_cli --command start --session-id S --attempt-id A</code>.
+        </p>
+      ) : null}
+      {entries.length > 0 ? (
+        <label className="field">
+          <span className="field__label">Paper session</span>
+          <select
+            aria-label="Paper session"
+            value={active?.session_id ?? ""}
+            onChange={(event) => setSelected(event.target.value)}
+          >
+            {entries.map((entry) => (
+              <option value={entry.session_id} key={entry.session_id}>
+                {entry.session_id}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {active !== null ? <PaperSessionDetail entry={active} /> : null}
+      {payload !== null && payload.warnings.length > 0 ? (
+        <ul className="list">
+          {payload.warnings.map((warning) => (
+            <li key={warning}>
+              <span className="chip chip--warn">warning</span> {warning}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </Section>
+  );
+}
+
+function PaperSessionDetail({ entry }: { entry: PaperSessionEntry }) {
+  if (!entry.ok) {
+    return (
+      <p className="state state--error">
+        The session <code>{entry.session_id}</code> could not be read: {entry.state_error ?? "reason not stated"}.
+      </p>
+    );
+  }
+  const identity = entry.identity;
+  const source = identity?.source ?? null;
+  const last = entry.last_day;
+  return (
+    <>
+      <div className="tiles">
+        <StatTile label="Latest equity (USD)" value={numberText(entry.latest_equity_usd)} />
+        <StatTile label="Cumulative PnL (USD)" value={numberText(entry.cumulative_pnl_usd)} />
+        <StatTile
+          label="Days"
+          value={`${numberText(entry.days_done)} / ${numberText(entry.days_total)}`}
+          note={`${numberText(entry.days_remaining)} remaining`}
+        />
+        <StatTile label="Last day" value={<code>{asString(last?.day) ?? "—"}</code>} />
+      </div>
+      <KeyValueList>
+        <KeyValue label="Identity">
+          {source === null
+            ? "the session states no source"
+            : source.kind === "baseline"
+              ? `baseline ${source.baseline ?? "—"} (${source.book ?? "—"})`
+              : `candidate ${source.attempt_id ?? "—"} (${source.family ?? "family not stated"})`}
+        </KeyValue>
+        <KeyValue label="Source label">{asString(source?.label) ?? "—"}</KeyValue>
+        <KeyValue label="Canonical hash">
+          <code title={asString(source?.canonical_hash) ?? undefined}>
+            {asString(source?.canonical_hash) ?? "—"}
+          </code>
+        </KeyValue>
+        <KeyValue label="Region">{asString(identity?.region) ?? "—"}</KeyValue>
+        <KeyValue label="Window">
+          <code>{asString(identity?.window?.start) ?? "—"}</code> ..{" "}
+          <code>{asString(identity?.window?.end) ?? "—"}</code>
+        </KeyValue>
+        <KeyValue label="Reference">
+          {identity?.reference === null || identity?.reference === undefined
+            ? "the session states no reference"
+            : `${identity.reference.kind ?? "—"} (${identity.reference.comparable ? "comparable" : "not comparable"})`}
+        </KeyValue>
+        <KeyValue label="Last day net return">
+          <EncodedValue value={last?.daily_net_return ?? entry.daily_net_return} percent />
+        </KeyValue>
+        <KeyValue label="Last day equity">
+          <EncodedValue value={last?.equity_usd ?? null} />
+        </KeyValue>
+        <KeyValue label="Code commit">
+          <code>{asString(identity?.code_commit) ?? "—"}</code>
+        </KeyValue>
+      </KeyValueList>
+      {identity?.reference?.reason !== null && identity?.reference?.reason !== undefined ? (
+        <p className="section__note">{identity.reference.reason}</p>
+      ) : null}
+      <details className="account">
+        <summary className="account__summary">
+          <span className="account__factor">last day</span>
+          <span className="value__note">
+            {asString(last?.day) ?? "no committed day"} — the session&apos;s own row
+          </span>
+        </summary>
+        <pre className="prose">{JSON.stringify(last ?? null, null, 1)}</pre>
+      </details>
+    </>
   );
 }
 

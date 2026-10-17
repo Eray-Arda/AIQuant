@@ -7,6 +7,11 @@ manifest.json}`` plus the gitignored detail file. ``check`` rebuilds everything 
 compares every byte; it uses the committed record's declared ``code_commit`` (an input) and refuses
 when the paper sources' digest differs from the record's.
 
+The operational session commands (design ``specs/paper_trading_design.md`` section 11) are added
+beside the static record: ``start``, ``step``, ``status``, ``list`` and ``export`` write and read
+only ``data/reports/paper/sessions/<session_id>/`` (gitignored). ``check --session-id S`` compares a
+session's export with its regeneration. ``record|check`` without a session id are unchanged.
+
 The tape is read-only and lives under ``--data-root``. In a linked worktree the gitignored data
 directory stays in the main checkout, so pass it explicitly::
 
@@ -21,8 +26,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sqlite3
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Final
 
@@ -46,6 +53,26 @@ from aiquant.phase1.paper import (
     write_artifacts,
 )
 from aiquant.phase1.paper_engine import run_all_books
+from aiquant.phase1.paper_session_data import (
+    SessionSources,
+    build_session_inputs,
+    load_region_tape,
+)
+from aiquant.phase1.paper_sessions import (
+    BASELINE_CHOICES,
+    SESSION_SUBDIR,
+    SessionError,
+    SessionInputs,
+    SessionRegion,
+    SessionWindow,
+    check_export,
+    export_session,
+    list_sessions,
+    resolve_source,
+    session_status,
+    start_session,
+    step_session,
+)
 from aiquant.phase1.paper_tape import (
     PaperTape,
     PaperTapeError,
@@ -63,7 +90,8 @@ EXIT_FAILED: Final = 1
 EXIT_INPUT_MISSING: Final = 2
 EXIT_REFUSED: Final = 3
 
-_COMMANDS: Final = ("record", "check")
+_COMMANDS: Final = ("record", "check", "start", "step", "status", "list", "export")
+_SESSION_COMMANDS: Final = ("start", "step", "status", "list", "export")
 _REPO: Final = Path(__file__).resolve().parents[3]
 
 #: The PB5 header's pinned venue snapshots (the PB1 acquisition's snapshot ids).
@@ -76,8 +104,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m aiquant.phase1.paper_cli",
         description=(
-            "Build or check the paper run's record (PD62): the frozen PB5 baseline rule set "
-            "replayed over the validation window through the ledger engine."
+            "Build or check the paper run's record (PD62), or run an operational paper session "
+            "(start|step|status|list|export)."
         ),
     )
     parser.add_argument("--command", default="record", choices=_COMMANDS)
@@ -115,6 +143,27 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="record '<sha>-dirty' for uncommitted paper/ledger/baseline code",
     )
+    # -- the operational session (design section 11) ------------------------------------------
+    parser.add_argument("--session-id", default=None, help="the session's safe id")
+    parser.add_argument(
+        "--sessions-dir",
+        default=None,
+        help=f"default: <data-root>/{SESSION_SUBDIR.as_posix()}",
+    )
+    parser.add_argument("--registry", default=None, help="default: <data-root>/registry.sqlite")
+    parser.add_argument("--attempt-id", default=None, help="the registered candidate's attempt id")
+    parser.add_argument(
+        "--baseline", default=None, choices=BASELINE_CHOICES, help="a frozen baseline session"
+    )
+    parser.add_argument(
+        "--region",
+        default=SessionRegion.VALIDATION.value,
+        help=(
+            "validation (default) or discovery; the holdout is never readable. An invalid value "
+            "is refused with exit 3 (the holdout is not a region a session has)"
+        ),
+    )
+    parser.add_argument("--days", type=int, default=1, help="step: decision days to advance")
     return parser
 
 
@@ -148,6 +197,211 @@ def _data_paths(args: argparse.Namespace) -> dict[str, Path]:
         else data / f"raw/binance/{_SPOT_EXCHANGE_SNAPSHOT}/spotExchangeInfo.json",
         "detail_dir": Path(args.detail_dir) if args.detail_dir else data / "reports",
     }
+
+
+# ------------------------------------------------------------------------------------- sessions
+def _sessions_dir(args: argparse.Namespace) -> Path:
+    if args.sessions_dir is not None:
+        return Path(args.sessions_dir)
+    return Path(args.data_root) / SESSION_SUBDIR
+
+
+def _session_sources(args: argparse.Namespace, paths: dict[str, Path]) -> SessionSources:
+    return SessionSources(
+        data_root=Path(args.data_root),
+        complete_manifest=paths["complete_manifest"],
+        pb5_manifest=paths["pb5_manifest"],
+        funding_manifest=paths["funding_manifest"],
+        mark_manifest=paths["mark_manifest"],
+        membership_log=paths["membership_log"],
+        exchange_info=paths["exchange_info"],
+        spot_exchange_info=paths["spot_exchange_info"],
+        universe_report=Path(args.universe_report),
+        phase1_record=Path(args.phase1_record),
+        registry=Path(args.registry)
+        if args.registry is not None
+        else Path(args.data_root) / "registry.sqlite",
+        frozen_baselines=Path(args.frozen_baselines),
+        crypto_spec=Path(args.crypto_spec),
+        search_spec=Path(args.spec),
+    )
+
+
+def _provisional_window(spec: object, region: SessionRegion) -> SessionWindow:
+    """The loader window: the region's frozen boundaries and every calendar day between them."""
+    from aiquant.search.spec import SearchSpec
+
+    if not isinstance(spec, SearchSpec):  # pragma: no cover - the caller passes the spec
+        raise SessionError("the loader window needs the loaded search spec")
+    if region is SessionRegion.VALIDATION:
+        start = date.fromisoformat(str(spec.value("partition.validation_start")))
+        end = date.fromisoformat(str(spec.value("partition.validation_end")))
+    else:
+        start = date.fromisoformat(str(spec.value("partition.first_discovery_date")))
+        end = date.fromisoformat(str(spec.value("partition.discovery_end")))
+    days = tuple(start + timedelta(days=offset) for offset in range((end - start).days + 1))
+    window = SessionWindow(
+        region=region,
+        start=start,
+        end=end,
+        validation_start=date.fromisoformat(str(spec.value("partition.validation_start"))),
+        validation_end=date.fromisoformat(str(spec.value("partition.validation_end"))),
+        holdout_start=date.fromisoformat(str(spec.value("partition.holdout_start"))),
+        decision_days=days,
+    )
+    window.assert_inside()
+    return window
+
+
+def _load_session_inputs(
+    args: argparse.Namespace,
+    *,
+    source: object,
+    region: SessionRegion,
+    panel_required: bool,
+) -> SessionInputs:
+    """Load the region's tape and build the session inputs (read-only over data/**)."""
+    from aiquant.phase1.paper_sessions import SessionSource
+
+    if not isinstance(source, SessionSource):  # pragma: no cover - the caller passes one
+        raise SessionError("the session source is not a SessionSource")
+    paths = _data_paths(args)
+    search_spec = load_search_spec(Path(args.spec))
+    crypto_spec = load_frozen_crypto_spec(Path(args.crypto_spec))
+    sources = _session_sources(args, paths)
+    loader_window = _provisional_window(search_spec, region)
+    tape = load_region_tape(window=loader_window, sources=sources)
+    return build_session_inputs(
+        source=source,
+        region=region,
+        sources=sources,
+        panel_required=panel_required,
+        search_spec=search_spec,
+        crypto_spec=crypto_spec,
+        tape=tape,
+    )
+
+
+def _resolve_code(args: argparse.Namespace) -> str:
+    if args.code_commit is not None:
+        return str(args.code_commit)
+    try:
+        return code_commit(_REPO, allow_dirty=args.allow_dirty)
+    except RunnerError as error:
+        raise SessionError(str(error)) from error
+
+
+def _summary_line(
+    *, session_id: str, days_done: int, days_total: int, state: object
+) -> Mapping[str, object]:
+    from aiquant.phase1.paper_sessions import SessionState
+
+    if not isinstance(state, SessionState):  # pragma: no cover - the engine returns one
+        raise SessionError("the session state is not a SessionState")
+    return {
+        "session_id": session_id,
+        "days_done": days_done,
+        "days_total": days_total,
+        "days_remaining": max(0, days_total - days_done),
+        "equity_usd": str(state.equity_usd),
+        "cumulative_pnl_usd": str(state.cumulative_pnl_usd),
+        "last_day": None if state.last_day is None else state.last_day.isoformat(),
+    }
+
+
+def _region_of(args: argparse.Namespace) -> SessionRegion:
+    try:
+        return SessionRegion(str(args.region))
+    except ValueError:
+        raise SessionError(
+            f"the region {args.region!r} is not 'validation' or 'discovery'; a paper session "
+            "never reads the holdout"
+        ) from None
+
+
+def _session_command(args: argparse.Namespace, command: str) -> int:
+    """``start|step|status|list|export`` (and ``check --session-id``): the session engine's CLI."""
+
+    sessions_dir = _sessions_dir(args)
+    if command == "list":
+        listed = {"sessions": [dict(entry) for entry in list_sessions(sessions_dir)]}
+        sys.stdout.write(json.dumps(listed, sort_keys=True, indent=1) + "\n")
+        return EXIT_OK
+    if args.session_id is None:
+        raise SessionError(f"--command {command} needs --session-id")
+    if command == "status":
+        payload: dict[str, object] = dict(session_status(sessions_dir, str(args.session_id)))
+        sys.stdout.write(json.dumps(payload, sort_keys=True, indent=1) + "\n")
+        return EXIT_OK
+    if command == "export":
+        path = export_session(sessions_dir=sessions_dir, session_id=str(args.session_id))
+        sys.stdout.write(f"wrote {path}\n")
+        return EXIT_OK
+    if command == "check":
+        mismatches = check_export(sessions_dir=sessions_dir, session_id=str(args.session_id))
+        for mismatch in mismatches:
+            sys.stderr.write(f"MISMATCH: {mismatch}\n")
+        if mismatches:
+            return EXIT_FAILED
+        sys.stdout.write("check: the session export matches its regeneration\n")
+        return EXIT_OK
+    if command == "start":
+        source = resolve_source(
+            Path(args.registry)
+            if args.registry is not None
+            else Path(args.data_root) / "registry.sqlite",
+            attempt_id=args.attempt_id,
+            baseline=args.baseline,
+        )
+        region = _region_of(args)
+        inputs = _load_session_inputs(
+            args,
+            source=source,
+            region=region,
+            panel_required=source.kind == "candidate",
+        )
+        state = start_session(
+            sessions_dir=sessions_dir,
+            session_id=str(args.session_id),
+            inputs=inputs,
+            code_commit=_resolve_code(args),
+        )
+        start_payload = _summary_line(
+            session_id=state.session_id,
+            days_done=state.days_done,
+            days_total=inputs.window.days,
+            state=state,
+        )
+        sys.stdout.write(json.dumps(start_payload, sort_keys=True) + "\n")
+        return EXIT_OK
+    if command == "step":
+        source = resolve_source(
+            Path(args.registry)
+            if args.registry is not None
+            else Path(args.data_root) / "registry.sqlite",
+            attempt_id=args.attempt_id,
+            baseline=args.baseline,
+        )
+        region = _region_of(args)
+        inputs = _load_session_inputs(args, source=source, region=region, panel_required=False)
+        state, appended = step_session(
+            sessions_dir=sessions_dir,
+            session_id=str(args.session_id),
+            inputs=inputs,
+            days=int(args.days),
+        )
+        payload = {
+            **_summary_line(
+                session_id=state.session_id,
+                days_done=state.days_done,
+                days_total=inputs.window.days,
+                state=state,
+            ),
+            "appended": appended,
+        }
+        sys.stdout.write(json.dumps(payload, sort_keys=True) + "\n")
+        return EXIT_OK
+    raise SessionError(f"unknown session command {command!r}")
 
 
 def _frozen_note(tape: PaperTape) -> str:
@@ -251,10 +505,14 @@ def _build(args: argparse.Namespace, command: str) -> tuple[PaperArtifacts, obje
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """The entry point: ``record`` writes, ``check`` compares; both print the artifact hashes."""
+    """The entry point: ``record`` writes, ``check`` compares, the session commands advance."""
     args = build_parser().parse_args(argv)
     command = "check" if args.check else args.command
     try:
+        if command in _SESSION_COMMANDS:
+            return _session_command(args, command)
+        if command == "check" and args.session_id is not None:
+            return _session_command(args, "check")
         artifacts, _tape, reports_dir, detail_dir = _build(args, command)
         if command == "check":
             mismatches = check_artifacts(artifacts, reports_dir, detail_dir)
@@ -286,8 +544,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.stdout.write(f"wrote {path} sha256={_sha256(raw)}\n")
         sys.stdout.write("content assertions: passed\n")
         return EXIT_OK
-    except (PaperTapeError, PaperRecordError, InputError, ValueError) as exc:
+    except (PaperTapeError, PaperRecordError, InputError, ValueError, KeyError) as exc:
         sys.stderr.write(f"REFUSED: {exc}\n")
+        return EXIT_REFUSED
+    except sqlite3.Error as exc:
+        sys.stderr.write(f"REFUSED: the registry read failed: {exc}\n")
         return EXIT_REFUSED
     except (FileNotFoundError, OSError) as exc:
         sys.stderr.write(f"INPUT MISSING: {exc}\n")
