@@ -159,7 +159,10 @@ def test_the_response_sketch_and_the_reask_sets_are_unchanged() -> None:
         )
         == REASK_REFUSALS
     )
-    assert LLM_PROPOSER_POLICY_VERSION == "llm-p1-proposer-v6"
+    assert LLM_PROPOSER_POLICY_VERSION == "llm-p1-proposer-v7", (
+        "the current policy is v7 (the negation-form sentence); it carries this module's v6 rule "
+        "byte-for-byte"
+    )
     assert PROMPT_SCHEMA_VERSION == "p1-proposal-request-v2"
     assert LLM_CRITIC_VERSION == "llm-p1-critic-v2"
 

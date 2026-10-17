@@ -85,12 +85,23 @@ __all__ = [
 ]
 
 #: The proposer's policy version, recorded in every campaign record ([G p.25], PD53). PD53: "a
-#: prompt change is a new ``proposer_policy_version``, never a silent edit". **v6 (2026-10-17)**
-#: change: the card paragraph now states the either-or rule - each card field is either a stated
-#: value with its ``null_reason`` null or omitted, or ``value: null`` with a non-empty
-#: ``null_reason``, never both; a field that carries both, and an omitted field, are refused and
-#: re-asked. It replaces the v5 sentence that stated only the null branch (the sentence it
-#: supersedes is package-authored, not [G] text; every [G p.28] sentence, the v4 nudge paragraph
+#: prompt change is a new ``proposer_policy_version``, never a silent edit". **v7 (2026-10-17)**
+#: change: the variant-source paragraph gains one sentence teaching the DSL's negation form - the
+#: language has no unary minus, so a score is negated as ``0 - X`` or by multiplying by the literal
+#: ``-1`` (inline example: ``rank(0 - momentum(close, days=2))``). Evidence: P1-REAL-0009's record
+#: (D166) carried four compile refusals, all the reversal family, every one
+#: ``UNRESTRICTED_CODE_EXECUTION: malformed expression: unexpected token '-'`` - the model wrote
+#: ``rank(-momentum(close, days=2))``, and the same shape accounts for 4 of 8 proposals in
+#: P1-REAL-0008 and -0009. **Prompt text only**: the request block stays schema v2 (no wire-shape
+#: change), the response sketch, the parser, :data:`REASK_REFUSALS` and
+#: :data:`MAX_PROPOSER_ATTEMPTS` are untouched, the frozen C2 grammar/compiler is untouched
+#: (``COMPILER_VERSION`` stays ``c2-dsl-1``), and no record field moves
+#: (docs/phase1_llm_proposer.md section 14; specs/lpr_design.md section 13).
+#: **v6 (2026-10-17)** change: the card paragraph now states the either-or rule - each card field is
+#: either a stated value with its ``null_reason`` null or omitted, or ``value: null`` with a
+#: non-empty ``null_reason``, never both; a field that carries both, and an omitted field, are
+#: refused and re-asked. It replaces the v5 sentence that stated only the null branch (the sentence
+#: it supersedes is package-authored, not [G] text; every [G p.28] sentence, the v4 nudge paragraph
 #: and the v5 scale sentence are byte-for-byte). Evidence: P1-REAL-0009's third attempt refused in
 #: seconds with ``CARD_REASON_WITHOUT_NULL``
 #: (``hypotheses[3].card.what_is_predicted states a value and a null_reason together``) after the
@@ -129,7 +140,7 @@ __all__ = [
 #: `declared_parameters` / `declared_windows_days` prompt clarification with the worked variant
 #: example, and the bounded re-ask policy (:data:`MAX_PROPOSER_ATTEMPTS`,
 #: :data:`REASK_REFUSALS`). v1 was the initial P1 build.
-LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v6"
+LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v7"
 
 #: The bounded re-ask policy's cap: **one first attempt plus two re-asks** per
 #: :meth:`LlmProposer.propose` request. The controller specified the number (package brief

@@ -889,3 +889,115 @@ pinned by test. Every v5 pin is carried to v6, never weakened (`test_p1_proposal
 * **Flagged: `docs/status.md`'s "current policy of record" bullet still names `v5`.** It is the
   controller's journal, not this package's file; the controller updates it on the merge.
 
+## 14. The negation form (design delta, 2026-10-17; prompt policy v7)
+
+**Why, in one paragraph.** P1-REAL-0009 - the first campaign to complete and reach the primary
+test (D166) - recorded **four compile refusals, all of them the reversal family**, each with the
+same typed code and detail (the evidence D160 added):
+
+```
+UNRESTRICTED_CODE_EXECUTION: malformed expression: unexpected token '-'
+```
+
+The model wrote the negation the way one normally writes it - `score: rank(-momentum(close,
+days=2))` - and the frozen grammar refused it: the DSL has **no unary minus** (`-` is a binary
+operator; a minus attached to a digit is a literal sign). The controller verified against the real
+compiler that `rank(0 - momentum(close, days=2))`, `rank(momentum(close, days=2) * -1)` and
+`rank(-1 * momentum(close, days=2))` all compile. One of the four [G p.28] start-list families -
+reversal with cost limits - was therefore systematically un-compilable as the model naturally wrote
+it: 4 of 8 proposals in P1-REAL-0008 and -0009. The ruling (D166, the D165 precedent): **teach the
+form in the fixed text and do not touch the grammar** - the C2 grammar/compiler is frozen and
+certified, and a unary-minus production would need its own typing, canonicalisation and
+certification analysis to express what the language already expresses three ways. The prompt now
+states the form. The full design is `specs/lpr_design.md` section 13.
+
+### 14.1 What changed, and what did not
+
+The system prompt's text changed; **nothing else did**. One sentence is **appended** to the
+variant-source paragraph; no existing sentence is edited, because no existing sentence is
+superseded (unlike section 13.2's replacement). The request block stays **schema v2** (its wire
+shape is identical), the response sketch and the seven-field card contract are untouched,
+`parse_response` and its refusals are untouched, the re-ask sets and cap are untouched, the frozen
+ceilings, the start list, the critic checks, the pipeline, the runner and the campaign record are
+untouched, and no campaign-record field is added, renamed or re-typed. The v4 width-nudge
+paragraph, the v5 scale sentence and the v6 either-or rule are carried **byte-for-byte**. The
+grammar, compiler and canonicaliser are **not edited** (`COMPILER_VERSION` stays `c2-dsl-1`; no
+file under `src/aiquant/search/dsl/` changes), so no canonical hash or certified fixture can move
+for this delta. The two version axes move independently, as in sections 10.3, 11.3 and 13.3: the
+*schema* names the request block's shape, the *policy* names the prompt that interprets it.
+
+### 14.2 The exact change
+
+The new sentence follows the variant-source paragraph's last sentence; the four existing sentences
+are byte-for-byte:
+
+```diff
+ Each variant carries a DSL source built only from the declared primitives, and declares its
+ windows (in days, on the frozen window grid) and its parameters BEFORE any evaluation
+ ([G p.27, 29]). Proposal text is a declared input to a deterministic evaluator: no model
+ invents a result ([G p.28]).
++The DSL has no unary minus: to negate a score, write `0 - X` or multiply by the literal `-1`,
++e.g. `rank(0 - momentum(close, days=2))`.
+```
+
+(The diff's lines are wrapped for this document only; the constant carries the paragraph as one
+logical line, its line pieces cut for the source's 100-column limit. The prompt pins the sentence
+by test: `test_p1_negation_form.py::test_the_fixed_text_states_the_negation_form`.)
+
+Three properties are design, not prose:
+
+* **The example is extracted, not asserted beside the text.** The test reads the inline example
+  out of `SYSTEM_PROMPT` itself and feeds that string through `parse_expression` ->
+  `compile_source` (the real `specs/search_spec.yaml` limits) -> `accept_for_evaluation`, and then
+  one fixture-scale walk. A fixed text that taught a form the compiler refuses would fail the
+  test; the prompt and the machinery are pinned to agree.
+  (`test_p1_negation_form.py::test_the_negation_example_is_the_prompt_own_text`,
+  `::test_the_prompt_negation_example_compiles_through_the_real_compiler`,
+  `::test_the_prompt_negation_example_evaluates_on_the_fixture_world`.)
+* **The recording stays literal.** The grammar is untouched: `rank(-momentum(close, days=2))` still
+  refuses with `UNRESTRICTED_CODE_EXECUTION` and the same detail, `COMPILER_VERSION` is still
+  `c2-dsl-1`, and the frozen operator set still carries `-` as a binary operator only. Pinned by
+  `::test_the_unary_minus_form_is_still_refused_by_the_frozen_grammar` and
+  `::test_the_frozen_grammar_is_the_certified_one`.
+* **Every existing sentence is carried byte-for-byte.** The paragraph's four existing sentences,
+  the v4 nudge, the v5 scale sentence and the v6 either-or rule are asserted whole by
+  `::test_the_carried_text_is_byte_for_byte_unchanged`, and the earlier modules' own byte pins stay
+  green unchanged.
+
+### 14.3 The policy-version bump (PD53)
+
+PD53: "a prompt change is a new `proposer_policy_version`, never a silent edit." The prompt text
+changed, so `LLM_PROPOSER_POLICY_VERSION` is **`llm-p1-proposer-v7`** (from `llm-p1-proposer-v6`),
+with the change list in the constant's comment. It reaches every campaign record through the
+existing `proposer.policy_version` -> `proposer_policy_version` field - no record field is added
+or renamed. `PROMPT_SCHEMA_VERSION` **stays `p1-proposal-request-v2`** (no wire-shape change), and
+`LLM_CRITIC_VERSION` stays **`llm-p1-critic-v2`** (no critic text, check or input changed) - both
+pinned by test. Every v6 pin is carried to v7, never weakened (`test_p1_proposal_width.py`,
+`test_p1_resilience.py`, `test_p1_card_either_or.py`, the new `test_p1_negation_form.py`).
+
+### 14.4 What to expect, and what is flagged
+
+* **The dry run still runs**; the fake provider reads the request block only, so its responses and
+  the cost lines are unchanged. The dry run's printed **proposer prompt hash moves by design**
+  (the system message is part of the hash) - that is what the policy version is recorded beside.
+* **The taught form is verified end to end offline.** The extracted example compiles under the real
+  limits and evaluates once on the C3 fixture world; the second taught form (`X * -1`) produces the
+  identical series, summary and legs there (its canonical hash differs because its source differs).
+  The un-negated form is re-derived as a refusal. No live call, no campaign, nothing under `data/`.
+* **Flagged: the negation sentence is package-authored prompt text.** No [G] page states that the
+  DSL has no unary minus or how to spell a negation; its basis is the frozen C2 grammar
+  (`specs/c2_design.md`), the language's own accepted forms and D166's ruling. It is recorded in
+  `specs/lpr_design.md` section 13.7 for ratification.
+* **Flagged: the fix states the form; it does not guarantee the model obeys it.** If a v7 live
+  campaign still writes unary minus, the compile refusal is the honest recorded outcome - and the
+  `compile_refusals` row now names a contradiction with explicit printed text, which is evidence
+  about the model rather than a silent prompt defect. A compile refusal is not re-asked (the
+  response parsed; the failure is after the proposer returns), and no retry or cap change is
+  commissioned.
+* **Flagged: the inline example uses `days=2`, the worked example uses `days=2d`.** Both are on the
+  published grid and both compile (measured in `specs/lpr_design.md` section 13.1); the brief's
+  suggested example is reproduced verbatim, and no existing sentence is edited to align the
+  spelling because every existing sentence must stay byte-for-byte.
+* **Flagged: `docs/status.md`'s "current policy of record" bullet still names `v6`.** It is the
+  controller's journal, not this package's file; the controller updates it on the merge.
+

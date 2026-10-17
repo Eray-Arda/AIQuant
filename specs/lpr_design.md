@@ -1078,3 +1078,204 @@ not [G] text).
     `docs/decision_log.md` is outside this package's touch set, as in §10.7 item 12 and §11.7
     item 15.
 
+## 13. The negation form (prompt policy v7, 2026-10-17)
+
+Status: **design, 2026-10-17** (the sixth delta of this document: §2-§7 are the re-ask and the
+vocabulary package, §9 the width nudge, §10 the scale-aware example, §11 the critic's polarity,
+§12 the card either-or rule). Authority: D166 (the controller's ruling on P1-REAL-0009's record),
+the package brief, [G p.25] (the prompt hash is recorded provenance), [G p.27] (the typed grammar
+and the strategy-block example), [G p.28] (the proposer, the card and the four-family start list:
+"Start with trend, cross-sectional momentum, reversal with cost limits, and past-funding
+interactions") and PD53. [G] = `docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf`.
+This delta adds **no threshold and no grammar production**: it teaches, in the prompt's own voice,
+the form the frozen language already accepts.
+
+**Scope.** `src/aiquant/search/proposer/prompt.py` (the fixed text, its comment and the module
+docstring), `src/aiquant/search/proposer/llm.py` (`LLM_PROPOSER_POLICY_VERSION`), the committed
+version pins moved to v7, and one new test module `tests/unit/search/test_p1_negation_form.py`.
+**Nothing else moves.** `PROMPT_SCHEMA_VERSION` stays **`p1-proposal-request-v2`**; the critic
+stays **`llm-p1-critic-v2`**; the C2 grammar and compiler (`COMPILER_VERSION` **`c2-dsl-1`**), the
+parser, `REASK_REFUSALS`, `MAX_PROPOSER_ATTEMPTS`, the pipeline, the runner and every
+campaign-record field are untouched. `data/**` is not read (no campaign, no live call).
+
+### 13.1 The evidence: one start-list family is un-compilable as the model writes it
+
+P1-REAL-0009 - the first campaign to complete and reach the primary test (D166, record
+`d27c951f…`) - recorded **four compile refusals, all of them the reversal family**, every one with
+the same typed code and detail (D160's `compile_refusals` evidence):
+
+```
+UNRESTRICTED_CODE_EXECUTION: malformed expression: unexpected token '-'
+```
+
+The model wrote the negation the way the language is usually written -
+`score: rank(-momentum(close, days=2))` - and the frozen grammar refused it. The grammar has **no
+unary minus**: `-` is a binary operator (`FROZEN_OPERATORS` in `src/aiquant/search/dsl/grammar.py`
+lists it beside `+`, `*`, `/`; `_parse_additive` consumes it only after a left operand;
+`_parse_primary` has no unary production), and a minus attached to a digit is part of a **literal
+sign** (`_minus_is_sign`), not a prefix operator. The language already expresses negation three
+ways; the model was never told which. The same shape accounts for 4 of 8 proposals in
+P1-REAL-0008 and -0009 (D166), so roughly half of every recent draw was wasted on it - and the
+reversal family, one of the four [G p.28] start-list families, was systematically un-reachable.
+
+**Offline reproduction (this repository, no live call, no campaign).** Against the real compiler
+(`load_limits('specs/search_spec.yaml')` + `compile_source`, a strategy block with each score
+line):
+
+| score line | outcome |
+|---|---|
+| `rank(-momentum(close, days=2))` | refused: `UNRESTRICTED_CODE_EXECUTION`, `malformed expression: unexpected token '-'` |
+| `rank(0 - momentum(close, days=2))` | compiles |
+| `rank(momentum(close, days=2) * -1)` | compiles |
+| `rank(-1 * momentum(close, days=2))` | compiles |
+
+The controller measured the same four rows before commissioning this delta; the new test module
+re-derives them from the fixed text and the frozen tree. **Honest limit:** the live rows are the
+controller's report; this worktree carries no `data/` tree, so the campaign record itself is not
+re-read here, exactly as §10.1, §11.1 and §12.1 record for their own deltas.
+
+### 13.2 The fix
+
+**One sentence is appended; no existing sentence changes.** The variant-source paragraph gains one
+sentence, in the prompt's own voice, after the sentence that says no model invents a result:
+
+```diff
+ Each variant carries a DSL source built only from the declared primitives, and declares its
+ windows (in days, on the frozen window grid) and its parameters BEFORE any evaluation
+ ([G p.27, 29]). Proposal text is a declared input to a deterministic evaluator: no model
+ invents a result ([G p.28]).
++The DSL has no unary minus: to negate a score, write `0 - X` or multiply by the literal `-1`,
++e.g. `rank(0 - momentum(close, days=2))`.
+```
+
+(The diff's lines are wrapped for this document only; the constant carries the paragraph as one
+logical line. The new sentences are package-authored policy text, recorded for ratification in
+§13.7 item 19. The prompt pins them by test:
+`test_p1_negation_form.py::test_the_fixed_text_states_the_negation_form`.)
+
+**Why append rather than replace.** v6 replaced an ambiguous sentence because a second, conflicting
+statement of the same contract would have remained beside the rule (§12.2). Here there is no
+superseded sentence: the negation form is a rule the fixed text never stated, and appending it
+leaves every existing sentence standing byte-for-byte - the [G p.28] text, the v4 width nudge, the
+v5 scale sentence and the v6 either-or rule. It sits in the paragraph about what a variant's source
+is, immediately before the availability paragraph, so the reader meets it where the source is
+discussed and before the worked example and the answer sketch.
+
+**What the sentence teaches, and why each form is legal.**
+
+* **No unary minus** states the grammar fact that produced the refusal. It is the frozen C2 fact
+  (§13.1), not a new restriction: the grammar is untouched, and the un-negated form stays refused
+  with the same code and detail.
+* **`0 - X`** is the binary-subtraction spelling. `0` is a literal and `X` an expression of the same
+  type; the frozen parser reads it as `-(0, X)` and the canonical form keeps the subtraction (CR3
+  does not reorder `-`).
+* **Multiply by the literal `-1`** is the second spelling: `_minus_is_sign` makes the digit-attached
+  minus a literal, so `X * -1` and `-1 * X` both parse and canonicalise identically (CR3 sorts the
+  commutative `*` operands: both measured rows carry the same canonical hash).
+* **The inline example** `rank(0 - momentum(close, days=2))` is one short form in the prompt's own
+  voice; its window (`2`, i.e. the grid's `2d`) is on the frozen grid the prompt publishes. The
+  brief suggested this exact example; the worked example's `days=2d` and this `days=2` are both
+  accepted by the grammar and compile - measured in §13.1 - so the two spellings do not contradict
+  each other.
+
+**What stays exactly as it was.** Every existing sentence of the fixed text (the [G p.28]
+paragraphs verbatim, the v4 width-nudge paragraph byte-for-byte, the v5 scale sentence, the v6
+either-or rule); the request block and its schema; the response sketch; `parse_response` and every
+refusal code; the re-ask frozenset and cap; the C2 grammar, compiler and canonicaliser; the
+reference library; the pipeline and the runner.
+
+### 13.3 Versions (the axes, PD53)
+
+* `LLM_PROPOSER_POLICY_VERSION` **v6 -> `llm-p1-proposer-v7`**: the prompt *text* changed (PD53:
+  "a prompt change is a new `proposer_policy_version`, never a silent edit"), with the change list
+  in the constant's comment. It reaches every campaign record through the existing
+  `proposer.policy_version` -> `proposer_policy_version` field; no record field moves.
+* `PROMPT_SCHEMA_VERSION` **stays `p1-proposal-request-v2`**: the request block's wire shape did
+  not change.
+* `LLM_CRITIC_VERSION` **stays `llm-p1-critic-v2`**: no critic text, check or input changed.
+* **The grammar/compiler version stays `c2-dsl-1`**: `src/aiquant/search/dsl/` is not edited, and
+  the new module pins `COMPILER_VERSION`. Canonical hashes of every existing specification are
+  therefore unchanged - no certified fixture can move for this delta.
+* Every v6 pin is carried to v7, never weakened: `test_p1_proposal_width.py` (`POLICY_V7`, the
+  renamed version-axis test, the v4-nudge byte pin), `test_p1_card_either_or.py` (the v6 rule and
+  parser pins; its version assertion moves to v7), `test_p1_resilience.py` (the recording,
+  campaign-record and dry-run evidence pins), and the new module's pins. The v4 width nudge remains
+  pinned **byte-for-byte**, and the v5 scale sentence remains pinned by
+  `test_p1_request_vocabularies.py` unchanged.
+
+### 13.4 Invariants
+
+* **INV-24 the negation rule is stated once, in the fixed text, with one extractable example.**
+  `SYSTEM_PROMPT` contains the sentence verbatim: "no unary minus", both taught forms
+  (`0 - X`, the literal `-1`) and the inline example `rank(0 - momentum(close, days=2))`; the
+  example is extracted from the text itself by the test, not hard-coded beside it.
+  (`test_p1_negation_form.py::test_the_fixed_text_states_the_negation_form`,
+  `::test_the_negation_example_is_the_prompt_own_text`.)
+* **INV-25 the taught form compiles and evaluates through the real machinery.** The extracted
+  example is parsed (`parse_expression`), compiled with the **real** limits
+  (`load_limits('specs/search_spec.yaml')` + `compile_source`), accepted for evaluation
+  (`accept_for_evaluation`) and walked once on the C3 fixture world; the second taught form
+  (`X * -1`) yields the identical `series`, `summary` and legs on the same world (the canonical
+  hash differs because the source differs).
+  (`::test_the_prompt_negation_example_compiles_through_the_real_compiler`,
+  `::test_the_prompt_negation_example_evaluates_on_the_fixture_world`,
+  `::test_the_taught_forms_are_value_identical_on_the_fixture_world`.)
+* **INV-26 the recording stays literal and the grammar is untouched.** `rank(-momentum(close,
+  days=2))` still refuses with `UNRESTRICTED_CODE_EXECUTION` and detail
+  `malformed expression: unexpected token '-'`; `COMPILER_VERSION` is still `c2-dsl-1`; the frozen
+  operator set still carries `-` as a binary operator only.
+  (`::test_the_unary_minus_form_is_still_refused_by_the_frozen_grammar`,
+  `::test_the_frozen_grammar_is_the_certified_one`.)
+* **INV-27 the version axes move independently.** Policy v7; request schema v2; critic v2;
+  compiler `c2-dsl-1`; the v4 nudge, v5 scale sentence and v6 either-or rule are byte-for-byte
+  unchanged. (`test_p1_proposal_width.py::test_the_policy_version_moved_to_v7_and_the_request_schema_did_not`,
+  `::test_the_v4_width_nudge_is_carried_byte_for_byte_into_v7`,
+  `test_p1_card_either_or.py`, `test_p1_request_vocabularies.py` unchanged.)
+* **INV-1..INV-23** hold unchanged: determinism, no overwrite, billed-means-recorded, bounded
+  attempts, the proposer-side vocabularies, the critic's record discipline and the v4/v5/v6 pins.
+
+### 13.5 Failure modes
+
+| Situation | Record | Outcome |
+|---|---|---|
+| the model still writes `-momentum(...)` under v7 | the DSL refusal is recorded (`compile_refusals`: `UNRESTRICTED_CODE_EXECUTION`, `malformed expression: unexpected token '-'`) | the proposal is refused at compile, exactly as before - but the refusal now contradicts an explicit printed rule, so the defect is self-evident in the evidence rather than latent in the prompt |
+| the model writes `0 - momentum(...)` or `momentum(...) * -1` | compiles | the reversal family becomes expressible; evaluation proceeds through the unchanged machinery |
+| the model reads `X` in `0 - X` as a literal field name | `X` is not a declared field; the source refuses at parse | the inline example beside it shows the concrete substitution; the rule is stated once, so a clearer placeholder is one sentence and one version |
+| a prompt edit drifts from the rule (a regression) | the rule and example pins fail offline | `test_p1_negation_form.py` is the guard |
+| the grammar is changed to add a unary production | the version pin (`COMPILER_VERSION`) and the refusal pin fail | the frozen C2 surface is guarded offline; a grammar change needs its own design and certification analysis (D166) |
+| the dry run / fake provider | unchanged; the printed prompt hash moves by design (the system message is part of the hash) | policy v7 recorded beside it |
+
+### 13.6 Acceptance-test mapping
+
+| Brief's acceptance test | Test |
+|---|---|
+| the new sentence is pinned in the fixed text | `tests/unit/search/test_p1_negation_form.py::test_the_fixed_text_states_the_negation_form` (the sentence byte-for-byte, both taught forms, the inline example) |
+| the prompt's own negation example, extracted from the fixed text, compiles | `::test_the_negation_example_is_the_prompt_own_text`, `::test_the_prompt_negation_example_compiles_through_the_real_compiler` (`parse_expression` -> `compile_source` with the real limits -> `accept_for_evaluation`) |
+| and, if cheap, evaluates | `::test_the_prompt_negation_example_evaluates_on_the_fixture_world`, `::test_the_taught_forms_are_value_identical_on_the_fixture_world` (one fixture-scale walk; identical series/summary/legs across the two taught forms) |
+| the un-negated form is still refused by the grammar | `::test_the_unary_minus_form_is_still_refused_by_the_frozen_grammar` (`UNRESTRICTED_CODE_EXECUTION`, `malformed expression: unexpected token '-'`) |
+| the old text is unchanged where it must be | `::test_the_carried_text_is_byte_for_byte_unchanged` (the variant-source paragraph before the new sentence, the v4 nudge, the v5 scale sentence and the v6 either-or rule, byte-for-byte) |
+| every current pin moves to v7 without weakening | `test_p1_proposal_width.py::test_the_policy_version_moved_to_v7_and_the_request_schema_did_not`, `::test_the_v4_width_nudge_is_carried_byte_for_byte_into_v7`; `test_p1_resilience.py::test_the_recording_names_the_reask_policy_version`, `::test_the_campaign_record_carries_the_bumped_policy_version`, `::test_the_dry_run_session_evidence_names_the_policy_and_the_attempts`; `test_p1_card_either_or.py::test_the_response_sketch_and_the_reask_sets_are_unchanged` |
+| the grammar/compiler is untouched | `::test_the_frozen_grammar_is_the_certified_one` (`COMPILER_VERSION`, the frozen operator set) plus the committed-tree diff: no file under `src/aiquant/search/dsl/` changes |
+
+### 13.7 Escalations
+
+19. **The negation sentence is package-authored policy text.** No [G] page states that the DSL has
+    no unary minus or how to spell a negation; its basis is the frozen C2 grammar
+    (`src/aiquant/search/dsl/grammar.py`; `specs/c2_design.md`) and D166's ruling, which chose the
+    prompt over a grammar change precisely because the language already expresses the operation
+    three ways. The sentence is recorded here for ratification; it has one home (`SYSTEM_PROMPT`),
+    so a controller ruling that phrases it differently moves one sentence and one version.
+20. **The fix states the form; it does not guarantee the model obeys it.** If a v7 live campaign
+    still writes unary minus, the compile refusal is the honest recorded outcome - and the
+    `compile_refusals` row now names a contradiction with explicit printed text, which is evidence
+    about the model rather than a silent prompt defect. No retry, sleep or re-ask change is
+    commissioned: compile refusals are not re-asked (they happen after the proposer returns).
+21. **The inline example uses `days=2`, the worked example uses `days=2d`.** Both are on the
+    published grid and both compile (measured, §13.1); the brief's suggested example is reproduced
+    verbatim. No existing sentence is edited to align the spelling, because every existing sentence
+    must stay byte-for-byte; the test extracts whichever text the fixed sentence carries.
+22. **`docs/status.md`'s current-policy bullet still names v6.** It is the controller's journal,
+    not this package's file; the controller updates it on the merge (the same note §12.7 item 18
+    made for its own predecessors). No decision-log entry: `docs/decision_log.md` is outside this
+    package's touch set.
+
