@@ -1446,3 +1446,174 @@ The sentence is **informative, not prohibitive**:
     made for its own predecessor). No decision-log entry: `docs/decision_log.md` is outside this
     package's touch set.
 
+## 15. The at-least-one-variant rule (prompt policy v9, 2026-10-17)
+
+### 15.1 The evidence: the fixed text never stated the parser's minimum
+
+P1-REAL-0014 ran round 1 fully and **refused in round 2**:
+
+```
+REFUSED: RESPONSE_MALFORMED: hypotheses[3] declares no variants; a hypothesis declares at least one
+```
+
+(RC=3; the campaign's completed round was discarded - a separate fix in flight, outside this
+package's files.) The record shows a hypothesis with an **empty `variants` list**. The parser's
+variant-list branch in `src/aiquant/search/proposer/prompt.py` refuses exactly that shape:
+
+```python
+if not variant_rows:
+    raise ProposerError(
+        f"{where} declares no variants; a hypothesis declares at least one",
+        ProposerRefusal.RESPONSE_MALFORMED,
+    )
+```
+
+`RESPONSE_MALFORMED` is in `REASK_REFUSALS`, so the campaign's bounded policy re-asked - same
+prompt, same seed - and the model, never told that a variant is mandatory, returned the same
+malformed shape on every attempt. The fixed text said only "Each hypothesis names one family from
+the declared start list, **declares its variants**, and carries the seven-field hypothesis card":
+it states the existence of a variants list, never its minimum.
+
+This is another live response-shape gap of the same class as the three below:
+
+| Policy | Live refusal | What the fixed text had never stated |
+|---|---|---|
+| v6 | `CARD_REASON_WITHOUT_NULL` (P1-REAL-0009) | exactly one of `value`/`null_reason` per card field |
+| v7 | `UNRESTRICTED_CODE_EXECUTION: unexpected token '-'` (P1-REAL-0008/0009) | the DSL's negation form (no unary minus) |
+| v8 | funding-family draws refused before evaluation (P1-REAL-0008..0011) | the `available_inputs` closed vocabulary's consequence |
+| **v9** | **`RESPONSE_MALFORMED: ... declares no variants` (P1-REAL-0014)** | **at least one variant per hypothesis** |
+
+Each recording was correct; each gap was in the prompt. The ruling follows D165 exactly: **fix the
+prompt, keep the parser strict**. The parser's refusal is the contract, all-or-nothing after the
+bounded re-asks; this delta does not soften it.
+
+**Evidence note.** The P1-REAL-0014 record lives under `data/reports/phase1/` (gitignored; not
+present in this worktree). The refusal line and RC=3 above are the controller's report of that
+record, not re-read here; no record is edited.
+
+### 15.2 The fix
+
+One sentence is **inserted** into the fixed text's hypothesis-card paragraph, immediately after the
+seven-field card list and before "Every card field must be present in your response." Every
+existing sentence is byte-for-byte; nothing is replaced:
+
+```diff
+ Each hypothesis names one family from the declared start list, declares its variants, and
+ carries the seven-field hypothesis card:
+   what_is_predicted, over_what_horizon, why_the_effect_might_exist, why_it_survives_costs,
+   which_population, what_would_refute_it, which_known_factor_could_explain_it.
++Every hypothesis must declare at least one variant in its `variants` list; a hypothesis that
++declares none is refused and re-asked.
+ Every card field must be present in your response. ...
+```
+
+The sentence is **the machinery's own rule, stated once**:
+
+* it says **at least one** variant and names the response's own key (`variants`), so the model knows
+  both the minimum and where it goes; it names no family, field, value or ceiling that could go
+  stale beside the request block (the v4 design rule);
+* "refused and re-asked" is `parse_response`'s own outcome: the empty list is `RESPONSE_MALFORMED`,
+  and that code is in `REASK_REFUSALS` under the unchanged `MAX_PROPOSER_ATTEMPTS` cap. It is not a
+  promise of acceptance: after the cap the refusal stands;
+* the request block, the response sketch, `parse_response`, the re-ask sets and the cap are
+  untouched; the sentence explains the existing contract, it does not change it.
+
+### 15.3 Versions (the axes, PD53)
+
+* `LLM_PROPOSER_POLICY_VERSION` **v8 -> `llm-p1-proposer-v9`**: the prompt *text* changed (PD53:
+  "a prompt change is a new `proposer_policy_version`, never a silent edit"), with the change list
+  in the constant's comment. It reaches every campaign record through the existing
+  `proposer.policy_version` -> `proposer_policy_version` field; no record field moves.
+* `PROMPT_SCHEMA_VERSION` **stays `p1-proposal-request-v2`**: the request block's wire shape and
+  content did not change. In particular `limits.start_list_families` is untouched (D154).
+* `LLM_CRITIC_VERSION` **stays `llm-p1-critic-v2`**: no critic text, check or input changed.
+* **The grammar/compiler version stays `c2-dsl-1`**: `src/aiquant/search/dsl/` is not edited.
+  Canonical hashes of every existing specification are therefore unchanged - no certified fixture
+  can move for this delta.
+* Every v8 pin is carried to v9, never weakened: `test_p1_proposal_width.py` (`POLICY_V9`, the
+  renamed version-axis test, the v4-nudge byte pin), `test_p1_negation_form.py` (the v7 sentence
+  and compiler pins; its version assertion moves to v9), `test_p1_card_either_or.py` (the v6 rule
+  and parser pins; its version assertion moves to v9), `test_p1_expressibility.py` (the v8
+  sentence, the start-list publication and the request-shape pins; its version assertion moves to
+  v9), `test_p1_resilience.py` (the recording, campaign-record and dry-run evidence pins), and the
+  new module's pins. The v4 width nudge, the v5 scale sentence and the v8 expressibility sentence
+  remain pinned **byte-for-byte**.
+
+### 15.4 Invariants
+
+* **INV-32 the at-least-one-variant rule is stated once, in the fixed text.**
+  `SYSTEM_PROMPT` contains the sentence verbatim: every hypothesis must declare at least one
+  variant in its `variants` list, and a hypothesis that declares none is refused and re-asked. It
+  sits after the seven-field card list and before "Every card field must be present in your
+  response.".
+  (`test_p1_at_least_one_variant.py::test_the_fixed_text_states_the_at_least_one_variant_rule`,
+  `::test_the_sentence_sits_beside_the_variant_declaration`.)
+* **INV-33 the parser is unchanged.** An empty `variants` list still raises
+  `ProposerError(RESPONSE_MALFORMED)` with the exact detail
+  `hypotheses[<i>] declares no variants; a hypothesis declares at least one`, and the response
+  sketch still declares `"variants": [{...}]`.
+  (`::test_the_parser_refuses_an_empty_variant_list_with_the_same_code_and_message`,
+  `::test_the_response_sketch_and_the_reask_sets_are_unchanged`.)
+* **INV-34 the empty-variant shape is re-asked within the unchanged policy.** `RESPONSE_MALFORMED`
+  is in `REASK_REFUSALS`, `MAX_PROPOSER_ATTEMPTS` is 3; a stub returning the empty-variant shape
+  twice and then a valid response yields proposals, three recorded calls with attempt indexes
+  `[1, 2, 3]`, refusal codes `[RESPONSE_MALFORMED, RESPONSE_MALFORMED, None]` and
+  `reattempts == 2`.
+  (`::test_an_empty_variant_shape_twice_then_a_valid_response_is_accepted`.)
+* **INV-35 the carried text and the version axes.** Policy v9; request schema v2; critic v2;
+  compiler `c2-dsl-1`; the [G p.28] text, the v4 nudge, the v5 scale sentence, the v6 either-or
+  rule, the v7 negation sentence and the v8 expressibility sentence are byte-for-byte unchanged.
+  (`::test_the_carried_text_is_byte_for_byte_unchanged`,
+  `::test_the_version_axes_moved_to_v9_and_the_request_did_not`; the earlier modules' pins.)
+* **INV-1..INV-31** hold unchanged: determinism, no overwrite, billed-means-recorded, bounded
+  attempts, the proposer-side vocabularies, the critic's record discipline and the v4-v8 pins.
+
+### 15.5 Failure modes
+
+| Situation | Record | Outcome |
+|---|---|---|
+| the model returns a hypothesis with no variants under v9 | `RESPONSE_MALFORMED` is recorded on the attempt; the shape is re-asked to the cap | the refusal stands at the cap if every attempt repeats - exactly as before, but now against an explicit printed rule showing the gap is the model's, not the prompt's |
+| the model declares one or more variants | the response parses normally | evaluation proceeds through the unchanged machinery |
+| a prompt edit drifts from the sentence (a regression) | the byte pin and the placement pin fail offline | `test_p1_at_least_one_variant.py` is the guard |
+| someone "fixes" the refusal by accepting `[]` | the parser-refusal pin fails offline | the recording stays literal (D165) |
+| someone widens `REASK_REFUSALS` or the cap to hide the shape | `test_p1_resilience.py`'s set/cap pins fail offline | the re-ask policy is unchanged |
+| the dry run / fake provider | unchanged; the printed prompt hash moves by design (the system message is part of the hash) | policy v9 recorded beside it |
+
+### 15.6 Acceptance-test mapping
+
+| Brief's acceptance test | Test |
+|---|---|
+| the new sentence is pinned in the fixed text | `tests/unit/search/test_p1_at_least_one_variant.py::test_the_fixed_text_states_the_at_least_one_variant_rule` (the sentence byte-for-byte; "at least one variant"; "refused and re-asked"; stated once) |
+| it sits where the variants are declared | `::test_the_sentence_sits_beside_the_variant_declaration` (after the card list, before "Every card field must be present", the example and the sketch) |
+| the parser still refuses an empty variant list with the same code/message | `::test_the_parser_refuses_an_empty_variant_list_with_the_same_code_and_message` (`RESPONSE_MALFORMED`; the exact `hypotheses[0] declares no variants; a hypothesis declares at least one` detail) |
+| the empty-variant shape twice then a valid response is accepted with `reattempts == 2` | `::test_an_empty_variant_shape_twice_then_a_valid_response_is_accepted` (three recorded calls, `attempt_index` 1/2/3, refusal codes `RESPONSE_MALFORMED`/`RESPONSE_MALFORMED`/`None`, same prompt and seed, `reattempts == 2`) |
+| the response sketch and the re-ask sets are untouched | `::test_the_response_sketch_and_the_reask_sets_are_unchanged` (the sketch; `REASK_REFUSALS` exactly; `MAX_PROPOSER_ATTEMPTS == 3`) |
+| the carried text (v4-v8 + [G]) is byte-for-byte unchanged | `::test_the_carried_text_is_byte_for_byte_unchanged` (the [G p.28] paragraphs, the v4 nudge, the v5 scale sentence, the v6 either-or rule, the v7 negation sentence, the v8 expressibility sentence) |
+| every current pin moves to v9 without weakening | `::test_the_version_axes_moved_to_v9_and_the_request_did_not`; `test_p1_proposal_width.py::test_the_policy_version_moved_to_v9_and_the_request_schema_did_not`, `::test_the_v4_width_nudge_is_carried_byte_for_byte_into_v9`; `test_p1_negation_form.py::test_the_version_axes_moved_to_v9_and_the_grammar_did_not`; `test_p1_expressibility.py::test_the_version_axes_moved_to_v9_and_the_request_did_not`; `test_p1_resilience.py::test_the_recording_names_the_reask_policy_version`, `::test_the_campaign_record_carries_the_bumped_policy_version`, `::test_the_dry_run_session_evidence_names_the_policy_and_the_attempts`; `test_p1_card_either_or.py::test_the_response_sketch_and_the_reask_sets_are_unchanged` |
+| the request schema and the start list are untouched | the rendered-block pins in `test_p1_expressibility.py::test_the_start_list_publication_is_untouched`, `::test_the_request_block_shape_is_untouched`, and the committed-tree diff: `prompt.py`'s `as_mapping` and `PROMPT_SCHEMA_VERSION` do not change |
+
+### 15.7 Escalations
+
+27. **The at-least-one sentence is package-authored prompt text.** [G p.28] states "at most five
+    declared variants each" and no minimum; the minimum is the frozen response contract's own
+    invariant (`parse_response`'s empty-list refusal, present since the initial P1 build), and the
+    sentence merely states it to the model. It is recorded here for ratification; it has one home
+    (`SYSTEM_PROMPT`), so a controller ruling that phrases it differently moves one sentence and
+    one version.
+28. **The fix informs; it does not guarantee obedience.** If a v9 live campaign returns an empty
+    `variants` list, the recorded `RESPONSE_MALFORMED` refusal after the bounded re-asks is the
+    honest outcome; no retry, sleep, cap change, parser relaxation or family removal is
+    commissioned.
+29. **The discarded completed round is a separate fix in flight.** P1-REAL-0014's round-1 work was
+    discarded by the campaign path; the fix belongs to `src/aiquant/phase1/campaign.py` and
+    `src/aiquant/campaigns/**`, which another agent owns. This package changes no campaign path and
+    claims no credit for that fix.
+30. **`docs/status.md`'s current-policy bullet still names v8.** It is the controller's journal,
+    not this package's file; the controller updates it on the merge (the same note §14.7 item 26
+    made for its own predecessor). No decision-log entry: `docs/decision_log.md` is outside this
+    package's touch set; the controller records the D-number.
+31. **The P1-REAL-0014 record is not present in this worktree.** `data/` is gitignored and absent;
+    the refusal line and RC=3 are the controller's report. The offline reproduction in this
+    package uses the parser directly (an empty `variants` list yields the same code and message),
+    so no test reads `data/`.
+

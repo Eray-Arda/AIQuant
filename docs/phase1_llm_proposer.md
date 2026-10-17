@@ -1128,3 +1128,108 @@ compiler stays **`c2-dsl-1`** - all pinned by test. Every v7 pin is carried to v
 * **Flagged: `docs/status.md`'s "current policy of record" bullet still names `v7`.** It is the
   controller's journal, not this package's file; the controller updates it on the merge.
 
+## 16. The at-least-one-variant rule (design delta, 2026-10-17; prompt policy v9)
+
+**Why, in one paragraph.** P1-REAL-0014 ran round 1 fully and then **refused in round 2**:
+`RESPONSE_MALFORMED: hypotheses[3] declares no variants; a hypothesis declares at least one`
+(RC=3; the campaign's completed round was discarded, which is a separate fix in flight and not this
+package's file). The fixed text's sentence - "Each hypothesis names one family from the declared
+start list, **declares its variants**, and carries the seven-field hypothesis card" - never states
+that **at least one** variant is mandatory. The parser refuses an empty `variants` list with that
+exact message under `RESPONSE_MALFORMED` (the variant-list branch of
+`src/aiquant/search/proposer/prompt.py::parse_response`), and `RESPONSE_MALFORMED` is in
+`REASK_REFUSALS`, so a model that returned the empty-variant shape answered the re-ask the same way
+every time: the bounded policy spent its attempts and the campaign refused. This is another live
+response-shape gap of the same class as v6 (the card either-or rule), v7 (the negation form) and
+v8 (the expressibility constraint): each was a prompt gap the recording correctly refused. The
+ruling is D165's precedent - **fix the prompt, keep the parser strict**. The full design is
+`specs/lpr_design.md` section 15.
+
+### 16.1 What changed, and what did not
+
+The system prompt's text changed; **nothing else did**. One sentence is **inserted** into the
+hypothesis-card paragraph, immediately after the seven-field card list and before "Every card field
+must be present in your response."; no existing sentence is edited, added to or removed. The request
+block stays **schema v2** and its content is untouched; the response sketch, `parse_response` and
+its refusals, `REASK_REFUSALS`, `MAX_PROPOSER_ATTEMPTS`, the frozen ceilings, the critic checks, the
+pipeline, the runner and the campaign record are untouched. The [G p.28] paragraphs, the v4 width
+nudge, the v5 scale sentence, the v6 either-or rule, the v7 negation sentence and the v8
+expressibility sentence are carried **byte-for-byte**. The grammar, compiler and canonicaliser are
+**not edited** (`COMPILER_VERSION` stays `c2-dsl-1`; no file under `src/aiquant/search/dsl/`
+changes), so no canonical hash or certified fixture can move for this delta.
+
+### 16.2 The exact change
+
+The new sentence follows the card field list; the surrounding text is byte-for-byte:
+
+```diff
+ Each hypothesis names one family from the declared start list, declares its variants, and
+ carries the seven-field hypothesis card:
+   what_is_predicted, over_what_horizon, why_the_effect_might_exist, why_it_survives_costs,
+   which_population, what_would_refute_it, which_known_factor_could_explain_it.
++Every hypothesis must declare at least one variant in its `variants` list; a hypothesis that
++declares none is refused and re-asked.
+ Every card field must be present in your response. ...
+```
+
+(The diff's lines are wrapped for this document only; the constant carries the paragraph as one
+logical string, its line pieces cut for the source's 100-column limit. The prompt pins the sentence
+by test: `test_p1_at_least_one_variant.py::test_the_fixed_text_states_the_at_least_one_variant_rule`.)
+
+Three properties are design, not prose:
+
+* **The sentence states the parser's own rule.** `parse_response` has refused an empty `variants`
+  list since the initial P1 build with `RESPONSE_MALFORMED` and the message
+  `hypotheses[<i>] declares no variants; a hypothesis declares at least one`; the sentence adds no
+  new threshold, it states the existing invariant in the fixed text. It names the response's own
+  key (`variants`) and no family, field or value that could go stale. Pinned by
+  `test_p1_at_least_one_variant.py::test_the_parser_refuses_an_empty_variant_list_with_the_same_code_and_message`.
+* **The sentence is truthful about the re-ask.** `RESPONSE_MALFORMED` is in `REASK_REFUSALS` and
+  the cap is `MAX_PROPOSER_ATTEMPTS` (one first attempt plus two re-asks); a hypothesis that
+  declares none is refused and re-asked, and if every attempt returns the same shape the refusal
+  stands at the cap. Pinned by
+  `test_p1_at_least_one_variant.py::test_an_empty_variant_shape_twice_then_a_valid_response_is_accepted` and
+  `::test_the_response_sketch_and_the_reask_sets_are_unchanged`.
+* **Every existing sentence is carried byte-for-byte.** The [G p.28] paragraphs (including "not a
+  target to fill with duplicates"), the v4 width nudge, the v5 scale sentence, the v6 either-or
+  rule, the v7 negation sentence and the v8 expressibility sentence are asserted whole by
+  `test_p1_at_least_one_variant.py::test_the_carried_text_is_byte_for_byte_unchanged`, and the
+  earlier modules' own byte pins stay green unchanged.
+
+### 16.3 The policy-version bump (PD53)
+
+PD53: "a prompt change is a new `proposer_policy_version`, never a silent edit." The prompt text
+changed, so `LLM_PROPOSER_POLICY_VERSION` is **`llm-p1-proposer-v9`** (from
+`llm-p1-proposer-v8`), with the change list in the constant's comment. It reaches every campaign
+record through the existing `proposer.policy_version` -> `proposer_policy_version` field - no record
+field is added or renamed. `PROMPT_SCHEMA_VERSION` **stays `p1-proposal-request-v2`** (no wire-shape
+change), and `LLM_CRITIC_VERSION` stays **`llm-p1-critic-v2`** (no critic text, check or input
+changed); the compiler stays **`c2-dsl-1`** - all pinned by test. Every v8 pin is carried to v9,
+never weakened (`test_p1_proposal_width.py`, `test_p1_resilience.py`,
+`test_p1_card_either_or.py`, `test_p1_negation_form.py`, `test_p1_expressibility.py`, the new
+`test_p1_at_least_one_variant.py`).
+
+### 16.4 What to expect, and what is flagged
+
+* **The dry run still runs**; the fake provider reads the request block only, so its responses and
+  the cost lines are unchanged. The dry run's printed **proposer prompt hash moves by design**
+  (the system message is part of the hash) - that is what the policy version is recorded beside.
+* **The parser and the re-ask policy are untouched.** An empty variant list still refuses with the
+  same code and message, and `RESPONSE_MALFORMED` is still re-askable; a test asserts both, so a
+  future "helpful" parser that accepted `[]` - or a widened/weakened re-ask set - fails offline.
+* **Flagged: the at-least-one sentence is package-authored prompt text.** [G p.28] says "at most
+  five declared variants each" and states no minimum; the minimum is the frozen response
+  contract's own invariant (`parse_response`'s empty-list refusal, present since the initial P1
+  build). The sentence merely states that invariant to the model. It is recorded in
+  `specs/lpr_design.md` section 15.7 for ratification.
+* **Flagged: the fix informs; it does not guarantee the model obeys it.** If a v9 campaign still
+  returns a hypothesis with no variants, the recorded `RESPONSE_MALFORMED` refusal after the
+  bounded re-asks remains the honest outcome - now against an explicit printed rule, which is
+  evidence about the model rather than a silent prompt gap. No retry, sleep, cap change or parser
+  relaxation is commissioned.
+* **Flagged: the discarded completed round is a separate fix in flight.** This package does not
+  touch `src/aiquant/phase1/campaign.py` or `src/aiquant/campaigns/**` (another agent's files); it
+  changes only the prompt text, its version and the proposer tests.
+* **Flagged: `docs/status.md`'s "current policy of record" bullet still names `v8`.** It is the
+  controller's journal, not this package's file; the controller updates it on the merge.
+
