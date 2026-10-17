@@ -23,6 +23,7 @@ import { CONSOLE_BASE } from "./console/config";
 import { ActivityPanel } from "./panels/ActivityPanel";
 import { CampaignsPanel } from "./panels/CampaignsPanel";
 import { P2ChainPanel } from "./panels/P2ChainPanel";
+import { PnlPanel } from "./panels/PnlPanel";
 import { FindingsPanel } from "./panels/FindingsPanel";
 import { TrialsPanel } from "./panels/TrialsPanel";
 import { ProgrammePanel } from "./panels/ProgrammePanel";
@@ -51,6 +52,10 @@ const PANELS: PanelDefinition[] = [
   // a campaign ENDS and the panel reads once, whereas **Now** is the two live-polled panels. It is
   // the same kind of artifact as the C6 records beside it — what the search ran, stated by the run.
   { id: "p2chain", label: "P2 chain", group: "Outcomes", render: () => <P2ChainPanel /> },
+  // The paper run is a record of a finished benchmark, not a live feed: it sits with the chain
+  // records under Outcomes. It is the PNL view the user ordered (PD62); it reads
+  // reports/paper/paper_run.json and derives no statistic.
+  { id: "pnl", label: "Paper PNL", group: "Outcomes", render: () => <PnlPanel /> },
   { id: "programme", label: "Programme", group: "Artifacts", render: () => <ProgrammePanel /> },
   { id: "gate_a", label: "Gate A", group: "Artifacts", render: () => <GateAPanel /> },
   { id: "wp12", label: "WP12 reconciliation", group: "Artifacts", render: () => <Wp12Panel /> },

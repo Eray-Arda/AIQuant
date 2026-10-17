@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec c0b nulls c5-fit calibrate gate-c recon-packet ui console phase1-dry-run p2 phase1-record phase1-record-check
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec c0b nulls c5-fit calibrate gate-c recon-packet ui console phase1-dry-run p2 phase1-record phase1-record-check paper paper-check
 
 check: lint format-check typecheck oracles test
 
@@ -399,6 +399,27 @@ phase1-record:
 
 phase1-record-check:
 	uv run python -m aiquant.phase1.record_cli --command check $(PHASE1_RECORD_ARGS)
+
+# Paper trading and the PNL record (PD62; specs/paper_trading_design.md). `make paper` replays the
+# frozen PB5 baseline rule set (the four [G p.16] books plus the [G p.16] comparators: BTC
+# buy-and-hold and cash) over the validation window 2024-01-01..2025-03-31, day by day through the
+# crypto ledger engine, on the complete tape (read-only), and writes
+# reports/paper/{paper_run.json,paper_run.md,manifest.json} plus the gitignored detail
+# data/reports/paper/paper_detail.jsonl.gz (the committed record carries its digest). The shortlist
+# is empty, so the record states that the run demonstrates the harness over the declared baselines
+# and is NOT evidence for the discovery. `paper-check` regenerates every byte in memory and
+# compares; it uses the committed record's declared code commit and refuses when the paper sources'
+# digest differs.
+#   PAPER_ARGS="--allow-dirty" records '<sha>-dirty' for uncommitted paper/ledger/baseline code.
+#   The tape is gitignored and lives under --data-root (default <repo>/data); in a linked worktree
+#   pass the main checkout's data directory explicitly:
+#     PAPER_ARGS="--allow-dirty --data-root /path/to/AIQuant/data" make paper
+#     PAPER_ARGS="--data-root /path/to/AIQuant/data" make paper-check
+paper:
+	uv run python -m aiquant.phase1.paper_cli --command record $(PAPER_ARGS)
+
+paper-check:
+	uv run python -m aiquant.phase1.paper_cli --command check $(PAPER_ARGS)
 # WP12 (Gate A3): the equity reconciliation packet. Reads the COMMITTED runner reports
 # (reports/runner/performance.json, reports/runner/account_performance.json), the WP11
 # accounting-factor report for the definition table's LIMITED/E3 diagnostic rows, and the FROZEN

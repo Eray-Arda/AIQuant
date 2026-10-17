@@ -1,0 +1,79 @@
+{
+  "artifacts": {
+    "paper_run.json": {
+      "bytes": 2051274,
+      "sha256": "4b6f972d3fdbe60ad244baf2791cda8be5585d4673cc11dd377fb58d5a1010df"
+    },
+    "paper_run.md": {
+      "bytes": 6458,
+      "sha256": "7a7f14012b4ad0f84d85a3ee1cb7a1537a1574500425bd3be8650ff7c82c7149"
+    }
+  },
+  "content_assertions": {
+    "assertions": [
+      "the window is inside the validation region",
+      "the window is strictly before the holdout start; every decision day too",
+      "the shortlist is empty and its sha256 matches the Phase-1 manifest's pin",
+      "the holdout seal is never_used with zero receipts and zero access events",
+      "all six books cover every decision day",
+      "the engine identity residual is within the frozen tolerance on every book",
+      "each comparable book has a measured cross-check with at least one compared day",
+      "the record carries the four declared statements",
+      "no absolute path appears in the record",
+      "the committed record is below the repository's 24 MiB budget (docs/status.md D136)",
+      "the complete tape's monthly entries are entry-identical to the PB5 manifest's in span",
+      "the complete tape carries no daily entry inside the loaded span",
+      "no loaded tape row is dated at or after the holdout start",
+      "the record carries the code commit"
+    ],
+    "failures": [],
+    "passed": true
+  },
+  "generated_from": {
+    "code_commit": "dc88d06cf1ddae34938af703cd3966dee9aa30ad-dirty",
+    "complete_tape": {
+      "path": "data/reports/pb1/census/staged/pb5_inputs_klines_manifest_with_backfill.json",
+      "sha256": "b466046c4a660414c818aae4830e08e6517025d83c0241578f64b76fd6972a5d"
+    },
+    "crypto_spec": {
+      "path": "specs/crypto_spec.yaml",
+      "sha256": "2a750ba9302705f823c5b6263a612702e68f4f57ae324f93bbf2a972d04d5ce4",
+      "status": "FROZEN_v3"
+    },
+    "detail": {
+      "bytes": 44604659,
+      "path": "data/reports/paper/paper_detail.jsonl.gz",
+      "rows": 333274,
+      "sha256": "a1837ca548684af5a47d3656e5793ccdce0385b213bb48bf28ea6e4f7f49cb95"
+    },
+    "freeze_manifest": {
+      "path": "reports/pb5/baseline_freeze.json",
+      "sha256": "47742c946830825be51a577f1b7edf02e7194ce1db54a03e6ad407feb406cee7"
+    },
+    "frozen_baselines": {
+      "path": "reports/pb5/baselines.json",
+      "sha256": "2b12b896d61fe794e63d4d5d4df87a1e0db3e5af7d045ab123ea2ba9d64c9df5"
+    },
+    "pb5_inputs_manifest": {
+      "path": "data/reports/pb5/inputs/klines_manifest.json",
+      "sha256": "4bc5cee3136b917129a328802715c7739376eb0a08c1d907cb63486c9b78464c"
+    },
+    "phase1_manifest": {
+      "path": "reports/phase1/manifest.json",
+      "sha256": "d805a4c46c8a0a82e2f24e75bfb09dd8286df1eda722bc113c57e03d844bec04"
+    },
+    "search_spec": {
+      "path": "specs/search_spec.yaml",
+      "sha256": "00dde96a27ae61774cd01e514081f15f727ecd6a06419a88d380356ff7f0ca47",
+      "status": "FROZEN_v4"
+    },
+    "shortlist_freeze": {
+      "path": "reports/phase1/shortlist_freeze.json",
+      "sha256": "8efdbf7521ed6c5b6fd42f1a9e2d59f43ef762101676b5c9f4ce389f8e168ef8"
+    },
+    "source_digest": "233883f2689ced06e5836396de52a9735e580381e31206cb47b40ba7ff34a3d4"
+  },
+  "manifest_note": "the manifest does not hash itself",
+  "record_type": "paper_artifacts",
+  "schema_version": 1
+}

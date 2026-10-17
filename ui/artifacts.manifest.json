@@ -209,6 +209,14 @@
       "label": "C0b dependency manifest",
       "format": "json",
       "required": false
+    },
+    {
+      "id": "paper_pnl",
+      "path": "reports/paper/paper_run.json",
+      "panel": "pnl",
+      "label": "Paper run record (PD62)",
+      "format": "json",
+      "required": false
     }
   ]
 }

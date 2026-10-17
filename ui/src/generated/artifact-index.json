@@ -1,5 +1,5 @@
 {
-  "generatedAtUtc": "2026-10-16T14:42:10.300Z",
+  "generatedAtUtc": "2026-10-17T13:37:57.242Z",
   "generator": "ui/scripts/artifact-index.mjs",
   "artifacts": {
     "c0b_manifest": {
@@ -119,6 +119,15 @@
       "sha256": "97ad6171da3ed0523e1d1f945886bc0131f0adfaa1cdfc11a536b261b0f75b36",
       "bytes": 16290
     },
+    "paper_pnl": {
+      "path": "reports/paper/paper_run.json",
+      "panel": "pnl",
+      "label": "Paper run record (PD62)",
+      "format": "json",
+      "present": true,
+      "sha256": "4b6f972d3fdbe60ad244baf2791cda8be5585d4673cc11dd377fb58d5a1010df",
+      "bytes": 2051274
+    },
     "pb2_universe": {
       "path": "reports/pb2/universe.json",
       "panel": "pb2",
@@ -178,9 +187,9 @@
       "panel": "pb5",
       "label": "PB5 per-day detail rows (gitignored)",
       "format": "jsonl.gz",
-      "present": true,
-      "sha256": "6dfb618cdc320c9ee38e34b1dc90b98d217c61187a554f5b789d63314fec5549",
-      "bytes": 8835186
+      "present": false,
+      "sha256": null,
+      "bytes": null
     },
     "runner_account_performance": {
       "path": "reports/runner/account_performance.json",
