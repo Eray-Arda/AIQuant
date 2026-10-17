@@ -263,7 +263,7 @@ def test_propose_evaluate_screen_end_to_end(frozen_short_span: FrozenSpec, tmp_p
     assert isinstance(prompt_hash, str)
     assert len(prompt_hash) == 64
     assert record["prompt_hash_reason"] is None
-    assert record["critic_version"] == "llm-p1-critic-v2"
+    assert record["critic_version"] == "llm-p1-critic-v3"
     assert record["critic_version_reason"] is None
     assert record["feedback_exposed"]["validation_feedback_to_proposer"] == "forbidden"
     assert len(provider.calls) >= 1 + 1  # one propose call plus at least one review

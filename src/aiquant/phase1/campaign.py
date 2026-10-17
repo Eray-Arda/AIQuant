@@ -166,8 +166,11 @@ __all__ = [
 ]
 
 #: The proposer's declared response ceiling, passed to the constructor **and** the cost plan (one
-#: declaration: the two cannot drift).
-PROPOSER_MAX_OUTPUT_TOKENS: Final = 4096
+#: declaration: the two cannot drift). **16384 since 2026-10-17 (the model change to gpt-6.1-sol)**:
+#: the wire parameter ``max_completion_tokens`` includes the reasoning tokens, so a 4096 cap can be
+#: consumed before the JSON answer starts (the first smoke returned an empty message). The cap is
+#: the priced upper bound's completion term, not a prediction - measured spend stays far below it.
+PROPOSER_MAX_OUTPUT_TOKENS: Final = 16384
 
 #: The roles' declared attempt caps. Every printed bound prices the **cap**, never the typical one
 #: call: a response the parser refuses (``RESPONSE_MALFORMED``/``CRITIC_CHECK_MISSING``) is

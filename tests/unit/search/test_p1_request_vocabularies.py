@@ -391,9 +391,8 @@ def test_the_critique_request_declares_the_vocabulary_it_judges_against() -> Non
     assert "The request declares its available-input vocabulary" in sent
     assert "not declared" not in sent
     # the fixed text carries the closed-set rule and none of the values (as JSON would spell them)
-    assert "a field or operator outside it fails `dependent_on_unavailable_inputs`" in (
-        CRITIC_SYSTEM_PROMPT
-    )
+    assert "a source that uses those operators does not fail" in CRITIC_SYSTEM_PROMPT
+    assert "only a data field or window outside the declared set does" in CRITIC_SYSTEM_PROMPT
     for name in PANEL_FIELDS:
         assert f'"{name}"' not in CRITIC_SYSTEM_PROMPT
     assert json.dumps(list(PANEL_FIELDS), separators=(",", ":")) not in CRITIC_SYSTEM_PROMPT

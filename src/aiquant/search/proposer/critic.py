@@ -106,7 +106,7 @@ __all__ = [
 #: without which ``dependent_on_unavailable_inputs`` cannot be judged. The bounded re-ask policy
 #: (2026-10-16) rode under v1 because it changed no prompt, check or input; it rides under v2
 #: unchanged.
-LLM_CRITIC_VERSION: Final = "llm-p1-critic-v2"
+LLM_CRITIC_VERSION: Final = "llm-p1-critic-v3"
 
 #: The critique request block's schema version: the wire shape of the review request (and therefore
 #: of every critic prompt hash). **v2 (2026-10-16)** adds the top-level ``available_inputs``
@@ -159,15 +159,19 @@ CRITIC_SYSTEM_PROMPT: Final = (
     "for a declared family.\n"
     "  already_represented - PASS when the family is NOT already represented in the declared "
     "selection history (this check exists to stop duplicates; a new family passes).\n"
-    "  dependent_on_unavailable_inputs - PASS when the proposal names no field or operator outside "
-    "the declared available set.\n"
+    "  dependent_on_unavailable_inputs - PASS when the proposal names no data field or window "
+    "outside the declared available set (the DSL's frozen operator set is not part of this "
+    "check).\n"
     "  falsifiability - PASS when the card states what would refute the hypothesis.\n"
     "You see the proposal, the campaign's declared selection history and the request's declared "
     "available-input vocabulary only. No performance number exists in your input, and a reviewer "
     "must not invent one. The request's `available_inputs` block declares the closed set this "
-    "campaign can read - the readable fields and the frozen window grid - and the set is closed: "
-    "a field or operator outside it fails `dependent_on_unavailable_inputs`. A vocabulary the "
-    "request does not declare is not declared: never invent one.\n"
+    "campaign can read - the readable fields and the frozen window grid. The DSL's operator set "
+    "(`lag`, `trailing_mean`, `trailing_sd`, `delta`/`momentum`, `rank`, `zscore`, `sign`, `clip`, "
+    "the arithmetic and comparison operators, `AND`/`OR`/`NOT`) is fixed by the protocol and is "
+    "not part of `available_inputs`: a source that uses those operators does not fail "
+    "`dependent_on_unavailable_inputs`; only a data field or window outside the declared set does. "
+    "A vocabulary the request does not declare is not declared: never invent one.\n"
     "Your verdict is RECORDED EVIDENCE: it can neither promote nor demote a candidate. The frozen "
     "decision function alone promotes.\n"
     "Answer with one JSON object and nothing else:\n"
@@ -302,7 +306,10 @@ class LlmCritic:
     ledger: CriticLedger = field(default_factory=CriticLedger)
     version: str = LLM_CRITIC_VERSION
     seed: int = 0
-    max_output_tokens: int = 2048
+    #: The critic's declared response ceiling. **16384 since the 2026-10-17 model change**: the
+    #: wire cap (``max_completion_tokens``) includes gpt-6.1-sol's reasoning tokens, so the older
+    #: 2048 could be consumed before the verdicts; the cap is priced, not predicted.
+    max_output_tokens: int = 16384
 
     def __post_init__(self) -> None:
         """Validate a declared vocabulary the same way :class:`ProposalLimits` validates its own.

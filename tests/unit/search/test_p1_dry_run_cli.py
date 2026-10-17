@@ -83,7 +83,7 @@ def test_the_dry_run_prints_the_request_the_response_the_records_and_the_cost(
     assert record is not None, "the record line is printed"
     assert len(record.group("hash")) == 64
     assert record.group("reason") == "None"
-    assert record.group("version") == "llm-p1-critic-v2"
+    assert record.group("version") == "llm-p1-critic-v3"
     assert "cost line: model_cost_per_campaign=" in out
     assert "USD (proposer=" in out
     assert "runtime row: field=model_cost_per_campaign value=" in out

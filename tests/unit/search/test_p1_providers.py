@@ -88,15 +88,18 @@ def test_the_request_body_carries_the_messages_and_the_declared_parameters_only(
         return httpx.Response(200, json=ok_body(usage={"prompt_tokens": 3, "completion_tokens": 4}))
 
     completion = provider_with(handler).complete(request())
-    # The real OpenAI endpoint measured seeds_supported=False (2026-10-16): no seed is sent.
+    # The real OpenAI endpoint measured seeds_supported=False (2026-10-16): no seed is sent; the
+    # model change to gpt-6.1-sol (2026-10-17) moved the cap to `max_completion_tokens` (the wire
+    # parameter includes reasoning tokens) and omits `temperature` (only the default 1 is accepted).
     assert set(seen["body"]) == {
         "model",
         "messages",
-        "temperature",
-        "max_tokens",
+        "max_completion_tokens",
         "response_format",
     }
     assert "seed" not in seen["body"]
+    assert "temperature" not in seen["body"]
+    assert "max_tokens" not in seen["body"]
     assert seen["body"]["messages"] == [
         {"role": "system", "content": "system policy"},
         {"role": "user", "content": "user content"},
@@ -117,6 +120,9 @@ def test_the_request_body_carries_the_messages_and_the_declared_parameters_only(
 
     provider_with(declared_handler, endpoint=declared).complete(request())
     assert declared_seen["body"]["seed"] == SEED
+    # An endpoint that declares the classic shape still sends temperature and `max_tokens`.
+    assert declared_seen["body"]["temperature"] == 0.0
+    assert declared_seen["body"]["max_tokens"] == 16
     assert seen["body"]["model"] == OPENAI_ENDPOINT.model_id
     assert KEY not in seen["text"], "the credential never appears in a request body"
     assert seen["authorization"] == f"Bearer {KEY}"

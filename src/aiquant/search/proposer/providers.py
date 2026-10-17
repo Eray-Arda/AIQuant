@@ -79,7 +79,10 @@ FAKE_PROVIDER_NAME: Final = "fake"
 FAKE_MODEL_ID: Final = "fake-deterministic-v1"
 
 #: The explicit OpenAI model id sent as ``model`` (a dated snapshot, never a floating alias; PD53).
-OPENAI_MODEL_ID: Final = "gpt-4.1-mini-2025-04-14"
+#: **Changed 2026-10-17 (the user's directive): ``gpt-4.1-mini-2025-04-14`` -> ``gpt-6.1-sol``**
+#: (released 2026-09-29; the model identity is recorded per call as ``model_id``/``model_version``,
+#: so every campaign record states which model proposed and critiqued it).
+OPENAI_MODEL_ID: Final = "gpt-6.1-sol"
 #: The explicit DeepSeek model id.
 DEEPSEEK_MODEL_ID: Final = "deepseek-chat"
 
@@ -237,6 +240,14 @@ class Endpoint:
     seeds_supported: bool = True
     seeds_note: str = ""
     timeout_s: float = 60.0
+    #: The chat-completions parameter that caps the response length. OpenAI's newer models
+    #: (gpt-6.1-sol, measured 2026-10-17) reject ``max_tokens`` and require
+    #: ``max_completion_tokens``; the declaration keeps the wire shape explicit per endpoint.
+    max_tokens_parameter: str = "max_tokens"
+    #: Whether the endpoint accepts a ``temperature`` parameter. gpt-6.1-sol accepts only its
+    #: default (1) - a temperature of 0.0 is refused (measured 2026-10-17) - so the parameter is
+    #: omitted for it; the request's declared temperature stays in the recorded request either way.
+    temperature_supported: bool = True
 
     def __post_init__(self) -> None:
         if not self.base_url.startswith("https://"):
@@ -269,14 +280,21 @@ OPENAI_ENDPOINT: Final = Endpoint(
     model_id=OPENAI_MODEL_ID,
     key_env="OPENAI_API_KEY",
     seeds_supported=False,
+    max_tokens_parameter="max_completion_tokens",
+    temperature_supported=False,
+    #: gpt-6.1-sol is a reasoning model: one proposal/critique call at the default reasoning
+    #: effort exceeded the 60 s default in the 2026-10-17 smoke (ReadTimeout), so the declared
+    #: timeout is 300 s for this endpoint.
+    timeout_s=300.0,
     seeds_note=(
-        "MEASURED 2026-10-16 (the doc section-5 two-call check, run against the frozen spec): two "
-        "same-seed (20261012) dry-run cycles returned DIFFERENT responses on "
-        "gpt-4.1-mini-2025-04-14 (2 vs 6 proposals); one earlier pair happened to match and was "
-        "not reproduced. The API documents `seed` as best-effort determinism; the measurement "
-        "shows it is not honoured reproducibly, so the seed is not sent and the records carry no "
-        "seed rather than a seed that was not honoured (doc section 5 step 3b). Reproducibility of "
-        "a call rests on its recorded prompt_hash + response_sha256 + model id/version."
+        "MEASURED 2026-10-16 on the PREVIOUS snapshot (gpt-4.1-mini-2025-04-14): two same-seed "
+        "(20261012) dry-run cycles returned DIFFERENT responses (2 vs 6 proposals); one earlier "
+        "pair happened to match and was not reproduced. The API documents `seed` as best-effort "
+        "determinism; the measurement shows it is not honoured reproducibly, so the seed is not "
+        "sent and the records carry no seed rather than a seed that was not honoured (doc section "
+        "5 step 3b). The current model (gpt-6.1-sol, adopted 2026-10-17) has NOT been seed-tested; "
+        "seeds_supported stays False, the seed is still not sent, and a call's reproducibility "
+        "rests on its recorded prompt_hash + response_sha256 + model id/version."
     ),
 )
 
@@ -485,10 +503,11 @@ class ChatCompletionsProvider:
                 {"role": "system", "content": request.system},
                 {"role": "user", "content": request.user},
             ],
-            "temperature": request.temperature,
-            "max_tokens": request.max_output_tokens,
+            self._endpoint.max_tokens_parameter: request.max_output_tokens,
             "response_format": {"type": "json_object"},
         }
+        if self._endpoint.temperature_supported:
+            body["temperature"] = request.temperature
         if request.seed is not None and self._endpoint.seeds_supported:
             body["seed"] = request.seed
         return body

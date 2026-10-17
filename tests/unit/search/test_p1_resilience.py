@@ -578,7 +578,7 @@ def test_the_critic_policy_identity_moved_to_v2_and_the_two_caps_agree() -> None
     are pinned equal so neither role's policy can drift from the other's silently, and the re-ask
     structure rides under v2 exactly as it did under v1.
     """
-    assert LLM_CRITIC_VERSION == "llm-p1-critic-v2"
+    assert LLM_CRITIC_VERSION == "llm-p1-critic-v3"
     assert MAX_CRITIC_ATTEMPTS == MAX_PROPOSER_ATTEMPTS == 3
     assert (
         frozenset({ProposerRefusal.RESPONSE_MALFORMED, ProposerRefusal.CRITIC_CHECK_MISSING})
@@ -614,9 +614,8 @@ def test_the_critic_text_states_every_check_as_a_pass_condition() -> None:
         in CRITIC_SYSTEM_PROMPT
     )
     # the closed-set rule for the unavailable-input check, and the never-invent rule
-    assert "a field or operator outside it fails `dependent_on_unavailable_inputs`" in (
-        CRITIC_SYSTEM_PROMPT
-    )
+    assert "a source that uses those operators does not fail" in CRITIC_SYSTEM_PROMPT
+    assert "only a data field or window outside the declared set does" in CRITIC_SYSTEM_PROMPT
     assert "never invent one" in CRITIC_SYSTEM_PROMPT
     # the question forms that produced the inversion are gone, and no check is posed as a question
     assert "?" not in CRITIC_SYSTEM_PROMPT

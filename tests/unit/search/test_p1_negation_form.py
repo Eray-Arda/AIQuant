@@ -66,7 +66,7 @@ POLICY_V11 = "llm-p1-proposer-v11"
 
 #: The request block's schema and the critic's version: neither moved for a prompt-text change.
 REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
-CRITIC_V2 = "llm-p1-critic-v2"
+CRITIC_V3 = "llm-p1-critic-v3"
 
 #: The v7 sentence, byte-for-byte as the fixed text carries it (the prompt's own voice).
 NEGATION_RULE = (
@@ -294,5 +294,5 @@ def test_the_version_axes_moved_to_v11_and_the_grammar_did_not() -> None:
     """PD53's independent axes: the prompt text is policy v11; schema, critic and compiler stay."""
     assert LLM_PROPOSER_POLICY_VERSION == POLICY_V11
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
-    assert LLM_CRITIC_VERSION == CRITIC_V2
+    assert LLM_CRITIC_VERSION == CRITIC_V3
     assert COMPILER_VERSION == "c2-dsl-1"

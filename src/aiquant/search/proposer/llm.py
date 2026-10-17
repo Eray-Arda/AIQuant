@@ -256,11 +256,13 @@ PRICE_TABLE: Final[Mapping[str, ModelPrice]] = {
         ),
     ),
     OPENAI_MODEL_ID: ModelPrice(
-        prompt_usd_per_million="0.40",
-        completion_usd_per_million="1.60",
+        prompt_usd_per_million="2.00",
+        completion_usd_per_million="10.00",
         source=(
-            "declared list price for the dated OpenAI snapshot; check it against the vendor's "
-            "published price list before a live smoke call (never fetched at run time)"
+            "declared standard-tier list price for gpt-6.1-sol (OpenAI's published model page, "
+            "read 2026-10-17: $2 / $10 per 1M prompt/completion tokens); the table models prompt "
+            "and completion tokens only - cached-input and cache-write prices are not used by "
+            "this cost path; never fetched at run time"
         ),
     ),
     DEEPSEEK_MODEL_ID: ModelPrice(
@@ -602,7 +604,10 @@ class LlmProposer:
         seed: int,
         summary: ProposerContext | Callable[[ProposerRequest], ProposerContext],
         policy_version: str = LLM_PROPOSER_POLICY_VERSION,
-        max_output_tokens: int = 4096,
+        #: The declared response ceiling. **16384 since the 2026-10-17 model change**: the wire
+        #: parameter includes gpt-6.1-sol's reasoning tokens (the measured proposal used 1,023
+        #: reasoning + ~4,500 answer tokens), so 4096 truncated the answer to an empty message.
+        max_output_tokens: int = 16384,
     ) -> None:
         self._provider = provider
         self._limits = limits

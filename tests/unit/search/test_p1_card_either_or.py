@@ -165,7 +165,7 @@ def test_the_response_sketch_and_the_reask_sets_are_unchanged() -> None:
         "v6 rule byte-for-byte"
     )
     assert PROMPT_SCHEMA_VERSION == "p1-proposal-request-v2"
-    assert LLM_CRITIC_VERSION == "llm-p1-critic-v2"
+    assert LLM_CRITIC_VERSION == "llm-p1-critic-v3"
 
 
 # --------------------------------------------------------- the parser is the record: unchanged

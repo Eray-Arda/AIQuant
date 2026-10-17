@@ -212,7 +212,7 @@ def test_the_policy_version_moved_to_v11_and_the_request_schema_did_not() -> Non
     """
     assert LLM_PROPOSER_POLICY_VERSION == POLICY_V11
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
-    assert LLM_CRITIC_VERSION == "llm-p1-critic-v2"
+    assert LLM_CRITIC_VERSION == "llm-p1-critic-v3"
 
 
 def test_the_rendered_block_still_declares_schema_v2() -> None:
