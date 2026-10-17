@@ -177,6 +177,12 @@ function readChainRecord(campaignId, recordPath, { campaignDirectory, logTailByt
     recordPath,
     worldPresent,
     log,
+    lastActivityMs: newestMtimeMs([
+      campaignDirectory,
+      `${campaignDirectory}/world`,
+      `${campaignDirectory}/run.log`,
+    ]),
+    nowMs: Date.now(),
   };
   let stats;
   try {
@@ -213,6 +219,23 @@ function readChainRecord(campaignId, recordPath, { campaignDirectory, logTailByt
   return summariseChainRecord(file.body, { ...where, file, state: "present" });
 }
 
+/** How recently a recordless campaign directory must have changed to count as in progress. */
+const IN_PROGRESS_WINDOW_MS = 15 * 60 * 1000;
+
+/** The newest mtime among the given paths (missing paths are skipped), or null. */
+function newestMtimeMs(paths) {
+  let newest = null;
+  for (const path of paths) {
+    try {
+      const ms = statSync(path).mtimeMs;
+      if (newest === null || ms > newest) newest = ms;
+    } catch {
+      // A missing sidecar is not an error here: it simply carries no mtime.
+    }
+  }
+  return newest;
+}
+
 /** Whether a path is a directory (a symlink is followed: the world root may legitimately be one). */
 function isDirectory(path) {
   try {
@@ -227,22 +250,35 @@ function isDirectory(path) {
  *
  * `record_state` keeps its five-value vocabulary (the record's own state); `status` adds the
  * directory-level fact the campaign browser selects on: a campaign directory with a `world/` and
- * no `record.json` is **in progress**, not skipped and not a row of zeros.
+ * no `record.json` is **in progress** only while it is demonstrably active - the newest mtime of
+ * the directory, its world/ and its run.log is within :data:`IN_PROGRESS_WINDOW_MS`. A directory
+ * that is quiet longer than that (a campaign that ended without writing a record) is
+ * `record_absent` with its reason, never a liveness claim and never a row of zeros.
  */
-function statusOf(state, { worldPresent, error }) {
+function statusOf(state, { worldPresent, error, lastActivityMs = null, nowMs = Date.now() }) {
   if (state === "present") return { status: "recorded", status_reason: null };
   if (state === "absent") {
-    return worldPresent
-      ? {
-          status: "in_progress",
-          status_reason:
-            "the campaign directory holds a world/ but no record.json yet; the run has not closed",
-        }
-      : {
-          status: "no_world",
-          status_reason:
-            "the campaign directory holds neither a world/ nor a record.json; it is not a run in progress",
-        };
+    if (!worldPresent) {
+      return {
+        status: "no_world",
+        status_reason:
+          "the campaign directory holds neither a world/ nor a record.json; it is not a run in progress",
+      };
+    }
+    if (lastActivityMs !== null && nowMs - lastActivityMs <= IN_PROGRESS_WINDOW_MS) {
+      return {
+        status: "in_progress",
+        status_reason:
+          "the campaign directory holds a world/ but no record.json yet; the directory, world/ or run.log changed within the last " +
+          `${Math.round(IN_PROGRESS_WINDOW_MS / 60000)} minutes`,
+      };
+    }
+    return {
+      status: "record_absent",
+      status_reason:
+        "the campaign directory holds a world/ and no record.json, and nothing in it changed within the last " +
+        `${Math.round(IN_PROGRESS_WINDOW_MS / 60000)} minutes: the campaign ended without writing a record`,
+    };
   }
   if (state === "unparseable") {
     return { status: "record_unparseable", status_reason: error ?? "the record is not valid JSON" };
@@ -324,6 +360,8 @@ export function summariseChainRecord(
     error = null,
     worldPresent = false,
     log = null,
+    lastActivityMs = null,
+    nowMs = Date.now(),
   },
 ) {
   const body = isObject(record) ? record : null;
@@ -334,7 +372,7 @@ export function summariseChainRecord(
   const worldHash = generatorValues === null ? null : stringOrNull(generatorValues.tables_world_hash);
   const tablesHash = generator === null ? null : stringOrNull(generator.tables_hash);
   const stages = body !== null && Array.isArray(body.stages) ? body.stages : null;
-  const status = statusOf(state, { worldPresent, error });
+  const status = statusOf(state, { worldPresent, error, lastActivityMs, nowMs });
   const tail = logTailOf(log ?? { present: false, error: "no run.log was inspected" });
 
   return {

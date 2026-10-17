@@ -826,10 +826,12 @@ describe("the Phase-1 chain over HTTP", () => {
       expect(payload.totals.proposed).toEqual({ value: 4, records_lacking: [], reason: null });
       // The second record carries no refusal key, which the schema defines as a genuine zero.
       expect(payload.totals.refused_by_ceiling.value).toBe(0);
-      // One record states no runtime cost, so the aggregate is null - never a partial sum.
-      expect(payload.totals.model_cost.value).toBeNull();
+      // One record states no runtime cost: the sum covers the stated records and names the rest.
+      expect(payload.totals.model_cost.value).toEqual("0.100000");
       expect(payload.totals.model_cost.records_lacking).toEqual(["P1-REAL-0008"]);
-      expect(payload.totals.campaign_seconds.value).toBeNull();
+      expect(payload.totals.model_cost.reason).toContain("partial:");
+      expect(payload.totals.campaign_seconds.value).not.toBeNull();
+      expect(payload.totals.campaign_seconds.records_lacking).toEqual(["P1-REAL-0008"]);
       expect(payload.totals.compile_refusals).toEqual({ value: 1, records_lacking: [], reason: null });
       expect(payload.totals.feasibility_refusals.value).toBe(1);
       expect(payload.totals.cost_screen_exits.value).toBe(2);

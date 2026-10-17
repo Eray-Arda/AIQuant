@@ -232,7 +232,7 @@ describe("the derivations", () => {
 });
 
 describe("null is never zero", () => {
-  it("nulls an aggregate whenever one recorded campaign lacks the source key, naming it", () =>
+  it("sums the stated records and names the rest as partial coverage, never zeroing a missing term", () =>
     withScratch((root) => {
       writeRecord(root, "P1-REAL-0001", record("P1-REAL-0001"));
       writeRecord(
@@ -241,15 +241,27 @@ describe("null is never zero", () => {
         record("P1-REAL-0002", { runtime_cost: null, reuse: undefined }),
       );
       const payload = overviewOf(root);
-      expect(payload.totals.model_cost.value).toBeNull();
+      // A partial sum states its value and its coverage; the missing term is never counted as 0.
+      expect(payload.totals.model_cost.value).toEqual("0.100000");
       expect(payload.totals.model_cost.records_lacking).toEqual(["P1-REAL-0002"]);
+      expect(payload.totals.model_cost.reason).toContain("partial:");
       expect(payload.totals.model_cost.reason).toContain("P1-REAL-0002");
-      expect(payload.totals.campaign_seconds.value).toBeNull();
-      expect(payload.averages.per_campaign.cost.value).toBeNull();
+      expect(payload.totals.campaign_seconds.value).not.toBeNull();
+      expect(payload.totals.campaign_seconds.records_lacking).toEqual(["P1-REAL-0002"]);
+      expect(payload.averages.per_campaign.cost.value).not.toBeNull();
+      // A ratio needs both terms per record, so partial coverage is null WITH the ids.
       expect(payload.averages.reuse_rate.value).toBeNull();
       expect(payload.averages.reuse_rate.records_lacking).toEqual(["P1-REAL-0002"]);
       // the fields both records state are still summed
       expect(payload.totals.proposed.value).toBe(8);
+    }));
+
+  it("is null with the ids when NO recorded campaign states the source key", () =>
+    withScratch((root) => {
+      writeRecord(root, "P1-REAL-0002", record("P1-REAL-0002", { runtime_cost: null }));
+      const payload = overviewOf(root);
+      expect(payload.totals.model_cost.value).toBeNull();
+      expect(payload.totals.model_cost.records_lacking).toEqual(["P1-REAL-0002"]);
     }));
 
   it("nulls exits_by_stage when a recorded record lacks the exits map", () =>

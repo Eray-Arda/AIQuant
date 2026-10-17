@@ -44,10 +44,12 @@
  *
  * ## Null is never zero
  *
- * Every aggregate is `{value, records_lacking, reason}`. If ANY recorded campaign lacks the source
- * key, `value` is null and `records_lacking` names the campaign ids (the reason repeats them).
- * The population is the parsed records: an in-progress campaign is counted in
- * `campaigns.in_progress` and never folded into a total. Exact decimal strings from the records
+ * Every aggregate is `{value, records_lacking, reason}`. A missing term is never counted as zero:
+ * sums and means are computed over the records that state the value and carry the rest in
+ * `records_lacking` with a `partial:` reason (a total the viewer can trust for its stated
+ * coverage); only an aggregate NO record states is null, with its reason. The population is the
+ * parsed records: an in-progress campaign is counted in `campaigns.in_progress` and never folded
+ * into a total. Exact decimal strings from the records
  * are summed with BigInt scaled arithmetic (no float); means are rounded half-even to 6 decimal
  * places (the records' own seconds/money scale), and a count mean is a 6-decimal string. Ratios
  * (`per_evaluation.*`, `reuse_rate`) are the ratio of the summed terms; a zero denominator is
@@ -413,46 +415,62 @@ function lackingAggregate(ids, reason) {
   return { value: null, records_lacking: [...ids], reason };
 }
 
+/**
+ * The reason a summed aggregate is PARTIAL: it covers the records that state the value and names
+ * the rest. A missing term is never counted as a zero - it is excluded and surfaced, so the total
+ * is honest about its coverage rather than either null for one old record or silently short.
+ */
+function partialReason(source, statedCount, totalCount, ids) {
+  return (
+    `partial: ${source} is summed over the ${statedCount} of ${totalCount} recorded campaigns ` +
+    `that state it; not stated by: ${ids.join(", ")}`
+  );
+}
+
 function countSum(rows, key, source) {
-  const lacking = rows.filter((row) => row[key] === null || row[key] === undefined);
   if (rows.length === 0) {
     return nullAggregate(`no recorded campaign states ${source}`);
   }
-  if (lacking.length > 0) {
-    const ids = lacking.map((row) => row.campaign_id);
-    return lackingAggregate(ids, `${source} is not stated by: ${ids.join(", ")}`);
-  }
+  const lacking = [];
   let total = 0;
   for (const row of rows) {
     const value = numberOrNull(row[key]);
     if (value === null) {
-      const ids = rows.filter((entry) => numberOrNull(entry[key]) === null).map((entry) => entry.campaign_id);
-      return lackingAggregate(ids, `${source} is not an integer in: ${ids.join(", ")}`);
+      lacking.push(row.campaign_id);
+      continue;
     }
     total += value;
+  }
+  const stated = rows.length - lacking.length;
+  if (stated === 0) return lackingAggregate(lacking, `${source} is not stated by: ${lacking.join(", ")}`);
+  if (lacking.length > 0) {
+    return { value: total, records_lacking: lacking, reason: partialReason(source, stated, rows.length, lacking) };
   }
   return { value: total, records_lacking: [], reason: null };
 }
 
 function decimalSum(rows, key, source) {
-  const lacking = rows.filter((row) => row[key] === null || row[key] === undefined);
   if (rows.length === 0) {
     return nullAggregate(`no recorded campaign states ${source}`);
   }
-  if (lacking.length > 0) {
-    const ids = lacking.map((row) => row.campaign_id);
-    return lackingAggregate(ids, `${source} is not stated by: ${ids.join(", ")}`);
-  }
+  const lacking = [];
   const parsed = [];
   for (const row of rows) {
     const value = parseDecimal(row[key]);
     if (value === null) {
-      const ids = rows
-        .filter((entry) => parseDecimal(entry[key]) === null)
-        .map((entry) => entry.campaign_id);
-      return lackingAggregate(ids, `${source} is not an exact decimal in: ${ids.join(", ")}`);
+      lacking.push(row.campaign_id);
+      continue;
     }
     parsed.push(value);
+  }
+  const stated = rows.length - lacking.length;
+  if (stated === 0) return lackingAggregate(lacking, `${source} is not stated by: ${lacking.join(", ")}`);
+  if (lacking.length > 0) {
+    return {
+      value: sumParsedDecimals(parsed),
+      records_lacking: lacking,
+      reason: partialReason(source, stated, rows.length, lacking),
+    };
   }
   return { value: sumParsedDecimals(parsed), records_lacking: [], reason: null };
 }
@@ -460,7 +478,8 @@ function decimalSum(rows, key, source) {
 function decimalMean(rows, key, source) {
   const sum = decimalSum(rows, key, source);
   if (sum.value === null) return sum;
-  const parsed = rows.map((row) => parseDecimal(row[key]));
+  const stated = rows.length - sum.records_lacking.length;
+  const parsed = rows.map((row) => parseDecimal(row[key])).filter((entry) => entry !== null);
   const scale = Math.max(0, ...parsed.map((entry) => entry.scale));
   let total = 0n;
   for (const entry of parsed) {
@@ -468,19 +487,20 @@ function decimalMean(rows, key, source) {
     total += entry.negative ? -scaled : scaled;
   }
   return {
-    value: divideScaled(total, BigInt(rows.length) * 10n ** BigInt(scale), DERIVED_DECIMAL_PLACES),
-    records_lacking: [],
-    reason: null,
+    value: divideScaled(total, BigInt(stated) * 10n ** BigInt(scale), DERIVED_DECIMAL_PLACES),
+    records_lacking: sum.records_lacking,
+    reason: sum.reason,
   };
 }
 
 function countMean(rows, key, source) {
   const sum = countSum(rows, key, source);
   if (sum.value === null) return sum;
+  const stated = rows.length - sum.records_lacking.length;
   return {
-    value: divideScaled(BigInt(sum.value), BigInt(rows.length), DERIVED_DECIMAL_PLACES),
-    records_lacking: [],
-    reason: null,
+    value: divideScaled(BigInt(sum.value), BigInt(stated), DERIVED_DECIMAL_PLACES),
+    records_lacking: sum.records_lacking,
+    reason: sum.reason,
   };
 }
 
