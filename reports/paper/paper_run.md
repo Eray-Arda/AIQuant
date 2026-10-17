@@ -26,7 +26,7 @@
 | search spec | `FROZEN_v4` |
 | frozen baselines | `2b12b896d61fe794e63d4d5d4df87a1e0db3e5af7d045ab123ea2ba9d64c9df5` |
 | freeze manifest | `47742c946830825be51a577f1b7edf02e7194ce1db54a03e6ad407feb406cee7` |
-| code commit | `dc88d06cf1ddae34938af703cd3966dee9aa30ad-dirty` |
+| code commit | `c76b1b210ed30ad6461c1b1231f626c41ebfeb71` |
 | holdout seal | `never_used` (receipts 0, events 0) |
 
 ## Books

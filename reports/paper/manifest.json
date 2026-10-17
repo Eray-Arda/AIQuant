@@ -1,12 +1,12 @@
 {
   "artifacts": {
     "paper_run.json": {
-      "bytes": 2051274,
-      "sha256": "4b6f972d3fdbe60ad244baf2791cda8be5585d4673cc11dd377fb58d5a1010df"
+      "bytes": 2051268,
+      "sha256": "a7659e8d706e9e40b11f065e53d20b3ff2848b1711ddb453a60a27f92cb90b99"
     },
     "paper_run.md": {
-      "bytes": 6458,
-      "sha256": "7a7f14012b4ad0f84d85a3ee1cb7a1537a1574500425bd3be8650ff7c82c7149"
+      "bytes": 6452,
+      "sha256": "baca04634f82b98cf0a85008ba5b3ea00ea1e311f826fb6a2ba3ba2b2d8afe2e"
     }
   },
   "content_assertions": {
@@ -30,7 +30,7 @@
     "passed": true
   },
   "generated_from": {
-    "code_commit": "dc88d06cf1ddae34938af703cd3966dee9aa30ad-dirty",
+    "code_commit": "c76b1b210ed30ad6461c1b1231f626c41ebfeb71",
     "complete_tape": {
       "path": "data/reports/pb1/census/staged/pb5_inputs_klines_manifest_with_backfill.json",
       "sha256": "b466046c4a660414c818aae4830e08e6517025d83c0241578f64b76fd6972a5d"

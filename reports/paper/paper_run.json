@@ -44413,7 +44413,7 @@
       }
     }
   },
-  "code_commit": "dc88d06cf1ddae34938af703cd3966dee9aa30ad-dirty",
+  "code_commit": "c76b1b210ed30ad6461c1b1231f626c41ebfeb71",
   "content_assertions": {
     "assertions": [
       "the window is inside the validation region",
