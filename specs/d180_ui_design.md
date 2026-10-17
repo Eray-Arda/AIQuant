@@ -101,7 +101,9 @@ the seven [G p.28] card fields when the service exposes them, either flat on the
 
 1. **Missing is never zero.** Every null metric renders its `reason` and names the records that
    lack it; every null per-campaign cell renders "not stated", with the aggregate metric's reason
-   when that campaign is named in `records_lacking`. No null is formatted as `0`.
+   when that campaign is named in `records_lacking`. A partial-coverage sum (the controller's
+   `partial:` reason) is shown with the one-line coverage note "over N of M records that state it".
+   No null is formatted as `0`.
 2. **No invented content.** Proposal text and DSL are shown only when the registry states them.
    A campaign whose proposals predate recording shows the exact sentence: "the proposal text was
    not recorded for this campaign - recording landed after it ran." It is never reconstructed from
@@ -121,57 +123,63 @@ the seven [G p.28] card fields when the service exposes them, either flat on the
 
 ## 5. UI design
 
-### 5.1 Navigation
+### 5.1 Navigation (minimized)
 
-A new group **Search** is placed between **Now** and **Outcomes**, with one panel:
-`{ id: "search_overview", label: "Search overview" }`. Existing ids, including `p2chain`, are
-unchanged. `p2chain` stays under **Outcomes**.
+Two top-level groups only:
 
-### 5.2 Search overview (`ui/src/panels/SearchOverviewPanel.tsx`)
+- **Search**, always visible: `{ id: "search_overview", label: "Overview" }` and
+  `{ id: "p2chain", label: "Campaigns" }`. The default panel is `search_overview`.
+- **More**, COLLAPSED by default: Activity, Trials, Findings, `{ id: "campaigns", label: "C6
+  records" }`, Paper PNL, and the eight artifact panels (under a small "Artifacts" sub-label).
+  A panel reached through the URL hash opens the group so it is not hidden.
 
-Sections, in order:
+All existing ids are unchanged.
 
-1. **KPIs** (tiles): campaigns recorded, campaigns in progress, total unique evaluations, proposals
-   admitted, primary-test arrivals, promotions, model cost (USD), priced upper bound (USD), average
-   cost per evaluation (USD), average evaluation seconds (s), reuse rate (as the service states it).
-   Each tile notes `records_lacking` when non-empty.
-2. **Funnel**: proposals -> admitted -> evaluated -> cost-screen survivors -> primary arrivals ->
-   promotions, in the service's own order and with its own counts. A count is a labelled bar whose
-   length is proportional to the largest funnel count (presentation only); a null count is its
-   reason text and no bar.
-3. **Per-campaign table**: id, status, rounds, stop reason, proposals, unique evals, cost, seconds,
-   promotions. Headers are buttons that sort ascending/descending; nulls sort last regardless of
-   direction. The campaign id's title carries `record_sha256`.
-4. **Cumulative charts**: two single-series `LineChart`s, in chain order: unique evaluations and
-   model cost. The legend/caption states the series is the running sum of the per-campaign values;
-   a missing value stops the line and the panel names the campaign where it stopped.
-5. **Exits by stage**: the service's `exits_by_stage` map as rows; an empty map says so.
+### 5.2 Search overview (`ui/src/panels/SearchOverviewPanel.tsx`), minimized
 
-### 5.3 P2 chain campaign browser (`ui/src/panels/P2ChainPanel.tsx`)
+The default view is:
 
-Layout: a chain summary strip (counts, invalid entries, the evaluated-hash authority note), then a
-two-column browser:
+1. **Four big tiles**: Campaigns (recorded / total, with the in-progress count as the note), Unique
+   evaluations, Promotions, Model cost. When a metric's `records_lacking` is non-empty, its note is
+   "over N of M records that state it", where M is the service's recorded-campaign population
+   (`per_campaign.length`); a null metric names the reason and the records that lack it.
+2. **Compact campaign list**: id, status, unique evals, model cost, stop reason/promotion. Null
+   cells say "not stated" with the aggregate's reason when it names the campaign.
+
+Everything else is inside ONE collapsed **"More detail"** disclosure: the remaining totals and the
+averages; the funnel (the service's own counts as labelled bars); the full sortable per-campaign
+table (id, status, rounds, stop reason, proposals, unique evals, cost, seconds, promotions);
+the two cumulative `LineChart`s (a labelled running sum in chain order that stops at the first
+unstated value); and the exits-by-stage table. Null honesty is unchanged inside the disclosure.
+
+### 5.3 P2 chain campaign browser (`ui/src/panels/P2ChainPanel.tsx`), minimized
+
+Layout: a compact chain line (counts; the root/invalid/authority note behind a collapsed **Chain
+summary** disclosure), then a two-column browser:
 
 - **Left: campaign list.** One keyboard-accessible `<button>` per campaign: id, status badge
-  (`running` for `in_progress`, `recorded` for `recorded`, `record not written` when the service
-  states neither), and, when recorded, proposals / unique evaluations / cost from the record's own
-  budget block and runtime/cost block. `aria-pressed` marks the selection.
-- **Right: detail for the selected campaign** (default: first in chain order; selection is kept
-  across polls). The detail component is keyed by campaign id so no previous campaign's registry
-  rows can appear under a new selection.
-  - Identity: code commit, design/role, scale, spec path/digest/status, world id/root/digests,
-    record digest or the literal "record not written yet", record state.
-  - Live block when `status === "in_progress"`: `log_tail` in a bounded monospace `<pre>` with
-    bytes, mtime and a truncation note. No log -> "no log captured for this run" plus
-    `log_tail_reason`.
-  - Budget, rounds and stop reason; exits by stage; failed evaluations; reuse block; runtime/cost;
-    critic block; promotion. These keep the existing helpers and their absent-block wording.
-  - Families and hypotheses from `/console/trials?campaign=<id>`: group by family and hypothesis
-    id. Each hypothesis renders the seven [G p.28] card fields (value, or the recorded null reason)
-    plus mechanism, expected sign and falsification condition. Each variant/attempt renders the
-    canonical DSL through `DslSource`, the recorded `original_proposal` verbatim (collapsed), the
-    declared `parameters`, state, reuse link and creation time.
-  - Attempts table: attempt id, family, outcome, reused-of, created.
+  (`running`, `recorded`, `record absent`, `no world`, or the record's unreadable state), and, when
+  recorded, proposals / unique evaluations / cost from the record's own budget and runtime/cost
+  blocks. `aria-pressed` marks the selection.
+- **Right: default detail for the selected campaign** (default: first in chain order; selection is
+  kept across polls). The detail component is keyed by campaign id.
+  - **Status line**: recorded / running / record absent (or the unreadable state), the record's
+    stop reason, and the service's `status_reason` when it carries one.
+  - **Four numbers**: unique evaluations, proposals, campaign seconds, model cost, from the
+    record's own budget/runtime block; a missing value is stated, never zero.
+  - **Live run log** only while `status === "in_progress"`: the bounded `log_tail` with bytes,
+    mtime and the truncation note; no log -> "no log captured for this run" plus
+    `log_tail_reason`. A captured log for a non-running campaign is inside Technical detail.
+  - **Hypotheses as compact rows**: family | variant name (the recorded `strategy:` value, else
+    the attempt id) | a one-line score/source preview. Expanding a row reveals the seven [G p.28]
+    card fields (value or recorded null reason), mechanism/expected sign/falsification condition,
+    the declared parameters, the canonical DSL through `DslSource`, the verbatim
+    `original_proposal`, and the reuse link.
+  - **ONE collapsed "Technical detail" disclosure** holds identity and digests, the record source
+    line, budget, rounds, exits by stage, failed evaluations, reuse, runtime/cost, the critic
+    block, promotion, the attempts table (attempt id, family, outcome, reused-of, created), the
+    record-absence explanation and any captured non-running log. These keep the existing helpers
+    and absent-block wording.
   - Registry empty state: for a recorded campaign that predates proposal recording, candidates
     `[]` renders the exact recording sentence from invariant 2; for an in-progress campaign with no
     proposals yet, the panel says "No proposal is recorded yet" and that proposals from the next
@@ -201,29 +209,35 @@ the selected campaign is `in_progress`; otherwise it is read once per selection.
 | No proposals yet, campaign in progress | "No proposal is recorded yet"; the next round will appear on a later poll |
 | Candidates from another campaign | Withheld with a one-line warning |
 | Chain campaign `status` absent | Recorded if a record parsed, otherwise "record not written" |
+| Chain campaign `record_absent` | Status chip "record absent", the service's reason, no live log and no liveness claim |
 
 ## 7. Acceptance test map
 
+`ui/src/App.test.tsx`:
+
+- exactly two nav groups (Search, More); Overview and Campaigns always visible;
+- More collapsed by default and revealed by one click, with C6 records distinct from Campaigns;
+- default panel is Overview; Campaigns opens the browser; a More hash starts with More open.
+
 `ui/src/panels/SearchOverviewPanel.test.tsx`:
 
-- full overview: KPI values, funnel counts, per-campaign table, cumulative chart titles, exits;
+- default view: the four essential tiles and the compact campaign list;
+- the funnel, charts, exits, remaining totals and full table are ABSENT until More detail is pressed;
+- after More detail: the same deep assertions (funnel counts, full table, charts, exits, sorting);
+- partial coverage: "over N of M records that state it";
 - null aggregates: reason text and `records_lacking` visible, no zero substituted;
 - null per-campaign cells: "not stated";
-- header click sorts the table; nulls last;
+- header click sorts the full table; nulls last;
 - endpoint-missing state.
 
 `ui/src/panels/P2ChainPanel.test.tsx`:
 
-- campaign list shows ids, running/recorded badges and recorded summaries;
-- selecting a campaign switches the detail and fetches that campaign's trials;
-- in-progress campaign: log tail, mtime, truncation note; no-log empty state;
-- recorded campaign: identity, budget, rounds/stop, exits, failures, reuse, runtime/cost, critic,
-  promotion;
-- families grouped, card values and null reasons, variants' DSL source, original proposal,
-  declared parameters, attempts table;
-- no recorded proposals: the recording sentence;
-- absent record: "record not written yet";
-- endpoint-missing state.
+- the default detail is the status line, four numbers and compact hypothesis rows;
+- every technical block and the full card are ABSENT until Technical detail / the row is expanded;
+- expanding a row reveals the seven-field card, parameters and DSL source;
+- a `record_absent` campaign is not shown as running;
+- the campaign list, live-log, recorded/bare record, no-proposal, endpoint-missing and
+  source-failure assertions are kept, with the deep blocks reached through their disclosures.
 
 Commands: `npm test -- --run` (vitest), `npm run typecheck`, `npm run build`.
 
@@ -246,9 +260,11 @@ Commands: `npm test -- --run` (vitest), `npm run typecheck`, `npm run build`.
 4. **`campaign_filter`'s exact shape is unspecified.** The type accepts an optional object with
    `campaign`, `applied`, `candidates` and unknown extra keys; the UI does not depend on it and
    independently withholds candidates belonging to another campaign.
-5. **Status fallback.** If the extended service omits `status`, the browser derives "recorded" from
-   a parsed record and otherwise says "record not written"; it never claims liveness it cannot
-   establish.
+5. **Status handling and fallback.** The service's `record_absent` is shown as "record absent",
+   with its `status_reason`; it is never presented as running and its trials are not polled. The
+   unreadable-record statuses keep their own labels. If the extended service omits `status`, the
+   browser derives "recorded" from a parsed record and otherwise says "record not written"; it
+   never claims liveness it cannot establish.
 
 No numeric threshold is proposed; none is needed by the UI.
 
