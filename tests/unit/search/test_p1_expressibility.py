@@ -35,7 +35,7 @@ This module pins the properties the ruling makes testable:
   ``funding_rate`` compiles and is refused by the pipeline's availability screen before evaluation;
   ``funding_rate_average`` refuses at compile with P1-REAL-0011's exact code and detail;
 * **every carried sentence is byte-for-byte** (``::test_the_carried_text_is_byte_for_byte_
-  unchanged``) and **only the policy axis moved** (``::test_the_version_axes_moved_to_v9_and_the_
+  unchanged``) and **only the policy axis moved** (``::test_the_version_axes_moved_to_v10_and_the_
   request_did_not``).
 
 No test here makes a live call, reads ``data/`` or runs a campaign.
@@ -82,9 +82,9 @@ from aiquant.search.proposer.prompt import (
 
 #: The policy version the fixed text stands at (PD53: a prompt change is a new version). v4 was
 #: the width nudge, v5 the scale-aware example, v6 the card either-or rule, v7 the negation
-#: sentence, v8 this expressibility sentence and v9 the at-least-one-variant rule; every earlier
-#: pin is carried forward.
-POLICY_V9 = "llm-p1-proposer-v9"
+#: sentence, v8 this expressibility sentence, v9 the at-least-one-variant rule and v10 the
+#: declared-symbol converse rule; every earlier pin is carried forward.
+POLICY_V10 = "llm-p1-proposer-v10"
 
 #: The independent axes: a prompt-text change never moves the request's wire shape or the critic.
 REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
@@ -344,9 +344,9 @@ def test_the_carried_text_is_byte_for_byte_unchanged() -> None:
     assert SYSTEM_PROMPT.index(EITHER_OR_RULE) < SYSTEM_PROMPT.index("Answer with one JSON object")
 
 
-def test_the_version_axes_moved_to_v9_and_the_request_did_not() -> None:
-    """PD53's independent axes: the prompt text is policy v9; schema, critic and compiler stay."""
-    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V9
+def test_the_version_axes_moved_to_v10_and_the_request_did_not() -> None:
+    """PD53's independent axes: the prompt text is policy v10; schema, critic and compiler stay."""
+    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V10
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
     assert LLM_CRITIC_VERSION == CRITIC_V2
     assert COMPILER_VERSION == COMPILER_V1

@@ -76,6 +76,20 @@ sentence now follows the seven-field card list: every hypothesis must declare at
 in its ``variants`` list, and a hypothesis that declares none is refused and re-asked (policy v9,
 2026-10-17; ``docs/phase1_llm_proposer.md`` section 16; ``specs/lpr_design.md`` section 15). The
 parser, the response sketch, ``REASK_REFUSALS`` and the attempt cap are untouched.
+
+**The declared-symbol converse rule is stated in the fixed text.** P1-REAL-0015 (A0008) and
+P1-REAL-0017 (A0008) each recorded ``evaluation_failed:EvaluationInputError``: the compiled
+program read a symbol (``funding_rate_30d`` / ``funding_rate_lag``) that the variant never
+declared in ``declared_parameters``, and the D155 binding guard refused it at the walk - correctly,
+and the draw was wasted ([G p.27]: "The funding cap has to be declared before evaluation"). The
+fixed text's ``declared_parameters`` paragraph was one-directional: it said a declared symbol must
+be one the source uses, never that every symbol the source reads outside the declared readable
+fields and the frozen operator set must be declared. One sentence now completes the rule: such a
+symbol must appear in ``declared_parameters`` with an exact numeric value, and a variant whose
+``source`` reads an undeclared symbol is refused before or at evaluation, never defaulted or read
+from the panel (policy v10, 2026-10-17; ``docs/phase1_llm_proposer.md`` section 17;
+``specs/lpr_design.md`` section 16). The parser, the compiler, the binding guard, the response
+sketch, ``REASK_REFUSALS`` and the attempt cap are untouched.
 """
 
 from __future__ import annotations
@@ -243,6 +257,21 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: schema, its content and the start-list publication are untouched
 #: (docs/phase1_llm_proposer.md section 15; specs/lpr_design.md section 14).
 #:
+#: **The declared-symbol converse rule is the ninth fix (policy v10, 2026-10-17).** P1-REAL-0015
+#: (A0008) and P1-REAL-0017 (A0008) each recorded ``evaluation_failed:EvaluationInputError``: the
+#: compiled program read a symbol (``funding_rate_30d`` / ``funding_rate_lag``) the variant never
+#: declared, and the D155 binding guard refused it at the walk - correctly, and the draw was
+#: wasted. The ``declared_parameters`` paragraph was one-directional (a declared symbol must be one
+#: the source uses); it never stated the converse - every symbol a ``source`` reads outside the
+#: declared readable fields and the frozen operator set must be declared with an exact value, and
+#: an undeclared one is refused before or at evaluation, never defaulted or read from the panel.
+#: One sentence now completes the rule, placed after the one-directional sentence and before the
+#: block-keys sentence. The parser, the compiler, the binding guard, the response sketch,
+#: ``REASK_REFUSALS`` and the attempt cap are untouched; the [G p.28] text, the v4 nudge, the v5
+#: scale sentence, the v6 either-or rule, the v7 negation sentence, the v8 expressibility sentence
+#: and the v9 at-least-one-variant sentence stay byte-for-byte
+#: (docs/phase1_llm_proposer.md section 17; specs/lpr_design.md section 16).
+#:
 #: **The at-least-one-variant rule is the eighth fix (policy v9, 2026-10-17).** P1-REAL-0014 ran
 #: round 1 fully and then refused in round 2 with ``RESPONSE_MALFORMED: hypotheses[3] declares no
 #: variants; a hypothesis declares at least one`` (RC=3). The fixed text said only "declares its
@@ -294,7 +323,11 @@ SYSTEM_PROMPT: Final = (
     'e.g. [2, 7]: never a unit-suffixed string like "2d" and never a word. `declared_parameters` '
     "carries the variant's tunable symbols and nothing else, each as [symbol, value] with an exact "
     'numeric value (a JSON number like 0.01, or a decimal string like "0.01"); the symbol is one '
-    "the variant's `source` uses. The block keys (strategy, score, mask, portfolio, gross_limit, "
+    "the variant's `source` uses. Every symbol a `source` reads that is not a declared readable "
+    "field or a frozen operator must appear in `declared_parameters` with an exact numeric value; "
+    "a variant whose `source` reads an undeclared symbol is refused before or at evaluation, never "
+    "defaulted or read from the panel. "
+    "The block keys (strategy, score, mask, portfolio, gross_limit, "
     "decision, execution) and descriptive categories (a portfolio name, a decision time, an "
     "execution rule) are never declared parameters: those structural choices are written in "
     "`source`, where the protocol declares them ([G p.27]'s example declares "

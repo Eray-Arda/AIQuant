@@ -1233,3 +1233,113 @@ never weakened (`test_p1_proposal_width.py`, `test_p1_resilience.py`,
 * **Flagged: `docs/status.md`'s "current policy of record" bullet still names `v8`.** It is the
   controller's journal, not this package's file; the controller updates it on the merge.
 
+## 17. The declared-symbol converse rule (design delta, 2026-10-17; prompt policy v10)
+
+**Why, in one paragraph.** Two real campaigns record the same failure class,
+`evaluation_failed:EvaluationInputError`: P1-REAL-0015's `evaluation_failures[0]` is
+`P1-REAL-0015-A0008` with the detail "the compiled program reads the declared parameter(s)
+`['funding_rate_30d']`, which this evaluation does not declare; the funding cap has to be declared
+before evaluation ([G p.27]) and is never read from the panel, defaulted or invented", and
+P1-REAL-0017 records one failure with the same code and the symbol `funding_rate_lag` (both
+`past_funding_interaction`). The model wrote a variant whose `source` **reads a symbol** but did
+**not** declare it in `declared_parameters`. The fixed text's `declared_parameters` paragraph is
+one-directional - "`declared_parameters` carries the variant's tunable symbols and nothing else, ...
+the symbol is one the variant's `source` uses" - and never states the **converse**: every symbol a
+`source` reads outside the declared readable fields and the frozen operator set **must** be
+declared with an exact value, and an undeclared one is refused at the walk (the D155 binding guard,
+fail-closed, never defaulted or read from the panel). The refusal is correct; the draw is wasted.
+The ruling follows D165's precedent (the recording stays literal, the prompt teaches) and is the
+ninth prompt-text fix of the same class. The full design is `specs/lpr_design.md` section 16.
+
+### 17.1 What changed, and what did not
+
+The system prompt's text changed; **nothing else did**. One sentence is **inserted** into the
+`declared_parameters` paragraph, immediately after the one-directional sentence it completes
+("...; the symbol is one the variant's `source` uses.") and before "The block keys (strategy,
+score, mask, portfolio, gross_limit, ...) are never declared parameters". No existing sentence is
+edited, added to or removed. The request block stays **schema v2** and its content is untouched;
+the response sketch, `parse_response` and its refusals, `REASK_REFUSALS`,
+`MAX_PROPOSER_ATTEMPTS`, the frozen ceilings, the compiler, the binding guard
+(`evaluate.py::_declared_parameters_of`), the critic checks, the pipeline, the runner and the
+campaign record are untouched. The [G p.28] paragraphs, the v4 width nudge, the v5 scale sentence,
+the v6 either-or rule, the v7 negation sentence, the v8 expressibility sentence and the v9
+at-least-one-variant sentence are carried **byte-for-byte**. The grammar, compiler and
+canonicaliser are **not edited** (`COMPILER_VERSION` stays `c2-dsl-1`; no file under
+`src/aiquant/search/dsl/` changes), so no canonical hash or certified fixture can move for this
+delta.
+
+### 17.2 The exact change
+
+The new sentence completes the `declared_parameters` rule; the surrounding text is byte-for-byte:
+
+```diff
+ `declared_parameters` carries the variant's tunable symbols and nothing else, each as [symbol,
+ value] with an exact numeric value (a JSON number like 0.01, or a decimal string like "0.01");
+-the symbol is one the variant's `source` uses. The block keys ...
++the symbol is one the variant's `source` uses. Every symbol a `source` reads that is not a
++declared readable field or a frozen operator must appear in `declared_parameters` with an exact
++numeric value; a variant whose `source` reads an undeclared symbol is refused before or at
++evaluation, never defaulted or read from the panel. The block keys ...
+```
+
+(The diff's lines are wrapped for this document only; the constant carries the paragraph as one
+logical string, its line pieces cut for the source's 100-column limit. The prompt pins the sentence
+by test: `test_p1_declared_symbols.py::test_the_fixed_text_states_the_undeclared_symbol_rule`.)
+
+Three properties are design, not prose:
+
+* **The sentence states the guard's own rule.** `evaluate_trial` binds the proposal's declared
+  table to the symbols the unit reads (`_declared_parameters_of`, D155): a symbol the unit reads
+  that the declaration omits has no value, so the evaluation refuses with `EvaluationInputError`
+  and the recorded detail. The sentence adds no new threshold; it states that invariant. It names
+  the request's own vocabulary (`available_inputs.readable_fields`) and the response's own key
+  (`declared_parameters`), and no field, family or numeric value that could go stale. Pinned by
+  `test_p1_declared_symbols.py::test_the_binding_guard_refuses_an_undeclared_symbol_with_the_recorded_message`
+  (the exact P1-REAL-0015 detail, byte-for-byte).
+* **The full path is exercised, both ways.** A parsed variant whose `source` reads
+  `funding_rate_30d` and whose declaration carries it compiles and evaluates on the C3 fixture
+  world; the same variant with an empty declaration still compiles and refuses at the walk with
+  `EvaluationInputError`. Pinned by
+  `test_p1_declared_symbols.py::test_a_declared_symbol_evaluates_and_the_undeclared_one_refuses`.
+* **Every existing sentence is carried byte-for-byte.** The [G p.28] paragraphs (including "not a
+  target to fill with duplicates"), the v4 width nudge, the v5 scale sentence, the v6 either-or
+  rule, the v7 negation sentence, the v8 expressibility sentence and the v9 at-least-one-variant
+  sentence are asserted whole by
+  `test_p1_declared_symbols.py::test_the_carried_text_is_byte_for_byte_unchanged`, and the earlier
+  modules' own byte pins stay green unchanged.
+
+### 17.3 The policy-version bump (PD53)
+
+PD53: "a prompt change is a new `proposer_policy_version`, never a silent edit." The prompt text
+changed, so `LLM_PROPOSER_POLICY_VERSION` is **`llm-p1-proposer-v10`** (from `llm-p1-proposer-v9`),
+with the change list in the constant's comment. It reaches every campaign record through the
+existing `proposer.policy_version` -> `proposer_policy_version` field - no record field is added or
+renamed. `PROMPT_SCHEMA_VERSION` **stays `p1-proposal-request-v2`** (no wire-shape change), and
+`LLM_CRITIC_VERSION` stays **`llm-p1-critic-v2`** (no critic text, check or input changed); the
+compiler stays **`c2-dsl-1`** - all pinned by test. Every v9 pin is carried to v10, never weakened
+(`test_p1_proposal_width.py`, `test_p1_resilience.py`, `test_p1_card_either_or.py`,
+`test_p1_negation_form.py`, `test_p1_expressibility.py`, `test_p1_at_least_one_variant.py`, the new
+`test_p1_declared_symbols.py`).
+
+### 17.4 What to expect, and what is flagged
+
+* **The dry run still runs**; the fake provider reads the request block only, so its responses and
+  the cost lines are unchanged. The dry run's printed **proposer prompt hash moves by design**
+  (the system message is part of the hash) - that is what the policy version is recorded beside.
+* **The parser, the compiler and the binding guard are untouched.** An undeclared symbol still
+  refuses at the walk with the same `EvaluationInputError` and the same detail; a test asserts it,
+  so a future "helpful" guard that defaulted, invented or panel-read the value fails offline.
+* **Flagged: the converse sentence is package-authored prompt text.** [G p.27] states "The funding
+  cap has to be declared before evaluation"; the converse - every symbol read must be declared -
+  is the D155 binding guard's own invariant, present since the binding fix. The sentence merely
+  states that invariant to the model. It is recorded in `specs/lpr_design.md` section 16.6 for
+  ratification.
+* **Flagged: the fix informs; it does not guarantee the model obeys it.** If a v10 campaign still
+  reads an undeclared symbol, the recorded `evaluation_failed:EvaluationInputError` is the honest
+  outcome - now against an explicit printed rule, which is evidence about the model rather than a
+  silent prompt gap. No retry, sleep, default, panel read or guard relaxation is commissioned.
+* **Flagged: `docs/status.md`'s "current policy of record" bullet still names v9.** It is the
+  controller's journal, not this package's file; the controller updates it on the merge.
+* **Flagged: the two records' policy version is v9, not v10.** The failures happened under v9;
+  this delta changes no recorded byte. The records are evidence, not inputs to be rewritten.
+
