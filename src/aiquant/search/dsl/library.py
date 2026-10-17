@@ -21,7 +21,7 @@ from __future__ import annotations
 import decimal
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import ROUND_HALF_EVEN, Decimal
 from fractions import Fraction
 from typing import Final, TypeAlias
@@ -86,6 +86,14 @@ class ExactRoot:
 #: One value of the reference engine.
 Value: TypeAlias = Fraction | bool | Missing | ExactRoot
 
+#: One evaluation's cross-section memo: ``(id(expr), decision) -> (expr, per-asset values)``.
+#: A rank/zscore cross-section is the same for every asset cell of one decision, but the reference
+#: engine's cell entry point recomputes it per cell (an operand evaluation for every eligible
+#: asset scanned, and one sort per eligible cell). :func:`evaluate_all` creates this cache for one
+#: evaluation and discards it at the end; the stored expression keeps its ``id`` from being reused
+#: while it is a key.
+CrossSectionCache: TypeAlias = dict[tuple[int, int], tuple[Expr, tuple[Value, ...]]]
+
 
 def _fraction(value: Value) -> Fraction:
     if not isinstance(value, Fraction):  # pragma: no cover - guarded by the caller
@@ -115,11 +123,25 @@ class Panel:
     ``columns`` maps a declared field id to rows of :data:`Value`; ``ret_1d`` is always **derived**
     from ``close`` (both bars strictly before the decision instant, PD2/PD23), so an edited input
     column cannot hide behind a stale derived one. ``eligible`` carries booleans.
+
+    The two memos are derived data, not panel inputs: ``ret_1d``'s derivation is kept once per
+    panel (the engine reads the column cell by cell and ``volatility`` reads it once per window
+    slot), and each windowed field's whole row array is computed once per ``(field, window)`` with
+    the engine's own per-cell algorithm (``specs/funding_panel_design.md`` §10). They are excluded
+    from equality and hashing, are filled lazily, and belong to this panel instance alone.
     """
 
     decisions: tuple[str, ...]
     assets: tuple[str, ...]
     columns: tuple[tuple[str, tuple[tuple[Value, ...], ...]], ...]
+    #: The derived ``ret_1d`` rows (always ``derive_returns(close_rows())``, computed once).
+    _derived: dict[str, tuple[tuple[Value, ...], ...]] = field(
+        default_factory=dict, compare=False, hash=False, repr=False
+    )
+    #: One whole row array per ``(field, window)`` for ``past_funding_sum``/``volatility``.
+    _windows: dict[tuple[str, int], tuple[tuple[Value, ...], ...]] = field(
+        default_factory=dict, compare=False, hash=False, repr=False
+    )
 
     @property
     def n_decisions(self) -> int:
@@ -140,15 +162,41 @@ class Panel:
     def field_values(self, field_id: str) -> tuple[tuple[Value, ...], ...]:
         """A field's rows in decision order (``ret_1d`` always derived from ``close``).
 
+        The derivation is :func:`derive_returns` over this panel's ``close`` rows -- never the
+        stored ``ret_1d`` column -- and its result is memoised on the panel, so the whole-panel
+        derivation runs once per panel instead of once per cell read.
+
         Raises:
             KeyError: the field is not declared by the panel.
         """
         if field_id == "ret_1d":
-            return derive_returns(self.close_rows())
+            derived = self._derived.get("ret_1d")
+            if derived is None:
+                derived = derive_returns(self.close_rows())
+                self._derived["ret_1d"] = derived
+            return derived
         for name, rows in self.columns:
             if name == field_id:
                 return rows
         raise KeyError(field_id)
+
+    def window_values(self, field_id: str, window: int) -> tuple[tuple[Value, ...], ...]:
+        """One windowed field's rows, computed once per ``(field, window)`` and served exactly.
+
+        ``past_funding_sum``/``volatility`` are pure functions of this panel's own columns and the
+        window, so the array is built once with the engine's per-cell algorithm (the window slots,
+        the first-``Missing`` rule, the exact sum / sample standard deviation) and every later
+        cell read is a lookup. The memo is this panel's own and is excluded from equality/hashing.
+
+        Raises:
+            KeyError: the field is not one of the two windowed fields, or its column is absent.
+        """
+        key = (field_id, window)
+        cached = self._windows.get(key)
+        if cached is None:
+            cached = _window_rows(self, field_id, window)
+            self._windows[key] = cached
+        return cached
 
     def close_rows(self) -> tuple[tuple[Value, ...], ...]:
         """The ``close`` rows in decision order.
@@ -186,6 +234,47 @@ def derive_returns(close_rows: tuple[tuple[Value, ...], ...]) -> tuple[tuple[Val
     return tuple(out)
 
 
+def _window_rows(panel: Panel, field_id: str, window: int) -> tuple[tuple[Value, ...], ...]:
+    """The engine's own per-cell computation of one windowed field, once for the whole panel.
+
+    This is the pre-change body of ``_rolling``'s ``past_funding_sum``/``volatility`` branches,
+    transposed: for every ``(decision, asset)`` it collects the window's cells, returns the first
+    ``Missing`` in window order, and otherwise computes the exact sum (or the sample standard
+    deviation) with the same operations in the same order. Nothing is approximated.
+    """
+    if field_id == "past_funding_sum":
+        source = panel.field_values("funding_rate")
+    elif field_id == "volatility":
+        source = panel.field_values("ret_1d")
+    else:  # pragma: no cover - the two callers are the two declared windowed fields
+        raise KeyError(field_id)
+    asset_count = len(panel.assets)
+    out: list[tuple[Value, ...]] = []
+    for decision_index in range(panel.n_decisions):
+        start = decision_index - window + 1
+        if start < 0:
+            out.append(tuple(Missing(MissingReason.PRE_LISTING) for _asset in range(asset_count)))
+            continue
+        cells_row: list[Value] = []
+        for asset_index in range(asset_count):
+            cells = [source[index][asset_index] for index in range(start, decision_index + 1)]
+            missing = next((cell for cell in cells if isinstance(cell, Missing)), None)
+            if missing is not None:
+                cells_row.append(missing)
+                continue
+            values = [_fraction(cell) for cell in cells]
+            if field_id == "past_funding_sum":
+                cells_row.append(sum(values, Fraction(0)))
+                continue
+            mean = sum(values, Fraction(0)) / window
+            squared = sum(((value - mean) ** 2 for value in values), Fraction(0))
+            variance = squared / (window - 1)
+            root = _rational_sqrt(variance)
+            cells_row.append(root if root is not None else ExactRoot(radicand=variance))
+        out.append(tuple(cells_row))
+    return tuple(out)
+
+
 def _window_days(expr: Expr) -> int:
     """The declared window in completed days (the compiler has already checked its shape)."""
     value = expr.keyword("days")
@@ -212,6 +301,7 @@ def evaluate(
     asset_index: int,
     *,
     parameters: Mapping[str, Fraction] | None = None,
+    cache: CrossSectionCache | None = None,
 ) -> Value:
     """Evaluate one parsed expression for one (decision, asset) cell.
 
@@ -235,6 +325,13 @@ def evaluate(
       pre-validates the declaration against the symbols the unit reads (``evaluate_trial``), and
       this is the engine's own last-resort guard.
 
+    ``cache`` is the optional cross-section memo of one **evaluation**
+    (:data:`CrossSectionCache`): :func:`evaluate_all` creates one and threads it through every
+    recursive call, so a ``rank``/``zscore`` node's cross-section is computed once per decision
+    instead of once per asset cell. ``None`` (a direct one-cell call) computes it per call, which
+    is the pre-change behaviour. It never changes a value: the cached entry is the exact tuple the
+    same computation produces.
+
     Raises:
         ValueError: the panel does not declare a referenced field, or the reference is an unbound
             declared parameter symbol (the compiler guarantees the vocabulary; the panel and the
@@ -252,8 +349,12 @@ def evaluate(
             raise ValueError(f"panel cannot provide the parameter {expr.name!r}")
         return panel.column(expr.name, decision_index)[asset_index]
     if kind is ExprKind.COMPARISON:
-        left = evaluate(expr.args[0], panel, decision_index, asset_index, parameters=parameters)
-        right = evaluate(expr.args[1], panel, decision_index, asset_index, parameters=parameters)
+        left = evaluate(
+            expr.args[0], panel, decision_index, asset_index, parameters=parameters, cache=cache
+        )
+        right = evaluate(
+            expr.args[1], panel, decision_index, asset_index, parameters=parameters, cache=cache
+        )
         if isinstance(left, Missing):
             return left
         if isinstance(right, Missing):
@@ -261,21 +362,31 @@ def evaluate(
         return _compare(expr.op, _fraction(left), _fraction(right))
     name = resolve_alias(expr.name)
     if name in ("+", "-", "*", "/"):
-        left = evaluate(expr.args[0], panel, decision_index, asset_index, parameters=parameters)
-        right = evaluate(expr.args[1], panel, decision_index, asset_index, parameters=parameters)
+        left = evaluate(
+            expr.args[0], panel, decision_index, asset_index, parameters=parameters, cache=cache
+        )
+        right = evaluate(
+            expr.args[1], panel, decision_index, asset_index, parameters=parameters, cache=cache
+        )
         return _arithmetic(name, left, right)
     if name in ("AND", "OR", "NOT"):
-        return _boolean(name, expr, panel, decision_index, asset_index, parameters=parameters)
+        return _boolean(
+            name, expr, panel, decision_index, asset_index, parameters=parameters, cache=cache
+        )
     if name in ("sign", "clip"):
-        return _sign_or_clip(name, expr, panel, decision_index, asset_index, parameters=parameters)
+        return _sign_or_clip(
+            name, expr, panel, decision_index, asset_index, parameters=parameters, cache=cache
+        )
     if name in ("rank", "zscore"):
         return _cross_sectional(
-            name, expr, panel, decision_index, asset_index, parameters=parameters
+            name, expr, panel, decision_index, asset_index, parameters=parameters, cache=cache
         )
     if name == "lag":
-        return _lag(expr, panel, decision_index, asset_index, parameters=parameters)
+        return _lag(expr, panel, decision_index, asset_index, parameters=parameters, cache=cache)
     if name in ROLLING_OPERATORS or expr.name == "past_funding_sum" or expr.name == "volatility":
-        return _rolling(name, expr, panel, decision_index, asset_index, parameters=parameters)
+        return _rolling(
+            name, expr, panel, decision_index, asset_index, parameters=parameters, cache=cache
+        )
     raise ValueError(f"unsupported operator {expr.name!r}")
 
 
@@ -285,11 +396,13 @@ def evaluate_all(
     """Evaluate one expression over every (decision, asset) cell: a ``decisions x assets`` array.
 
     ``parameters`` is the declared parameter table (see :func:`evaluate`); it travels unchanged into
-    every cell's evaluation, so one call binds one table.
+    every cell's evaluation, so one call binds one table. One cross-section memo lives for this
+    call (:data:`CrossSectionCache`), so a cross-sectional node is computed once per decision.
     """
+    cache: CrossSectionCache = {}
     return tuple(
         tuple(
-            evaluate(expr, panel, decision_index, asset_index, parameters=parameters)
+            evaluate(expr, panel, decision_index, asset_index, parameters=parameters, cache=cache)
             for asset_index in range(len(panel.assets))
         )
         for decision_index in range(panel.n_decisions)
@@ -347,13 +460,20 @@ def _boolean(
     asset_index: int,
     *,
     parameters: Mapping[str, Fraction] | None = None,
+    cache: CrossSectionCache | None = None,
 ) -> Value:
     """AND/OR/NOT under Kleene three-valued logic (R8)."""
     if name == "NOT":
-        operand = evaluate(expr.args[0], panel, decision_index, asset_index, parameters=parameters)
+        operand = evaluate(
+            expr.args[0], panel, decision_index, asset_index, parameters=parameters, cache=cache
+        )
         return operand if isinstance(operand, Missing) else (not operand)
-    left = evaluate(expr.args[0], panel, decision_index, asset_index, parameters=parameters)
-    right = evaluate(expr.args[1], panel, decision_index, asset_index, parameters=parameters)
+    left = evaluate(
+        expr.args[0], panel, decision_index, asset_index, parameters=parameters, cache=cache
+    )
+    right = evaluate(
+        expr.args[1], panel, decision_index, asset_index, parameters=parameters, cache=cache
+    )
     left_missing = left if isinstance(left, Missing) else None
     right_missing = right if isinstance(right, Missing) else None
     left_bool = None if left_missing is not None else bool(left)
@@ -380,15 +500,22 @@ def _sign_or_clip(
     asset_index: int,
     *,
     parameters: Mapping[str, Fraction] | None = None,
+    cache: CrossSectionCache | None = None,
 ) -> Value:
-    operand = evaluate(expr.args[0], panel, decision_index, asset_index, parameters=parameters)
+    operand = evaluate(
+        expr.args[0], panel, decision_index, asset_index, parameters=parameters, cache=cache
+    )
     if isinstance(operand, Missing):
         return operand
     if name == "sign":
         value = _fraction(operand)
         return Fraction(1) if value > 0 else (Fraction(-1) if value < 0 else Fraction(0))
-    low_cell = evaluate(expr.args[1], panel, decision_index, asset_index, parameters=parameters)
-    high_cell = evaluate(expr.args[2], panel, decision_index, asset_index, parameters=parameters)
+    low_cell = evaluate(
+        expr.args[1], panel, decision_index, asset_index, parameters=parameters, cache=cache
+    )
+    high_cell = evaluate(
+        expr.args[2], panel, decision_index, asset_index, parameters=parameters, cache=cache
+    )
     if isinstance(low_cell, Missing):
         return low_cell
     if isinstance(high_cell, Missing):
@@ -404,11 +531,19 @@ def _lag(
     asset_index: int,
     *,
     parameters: Mapping[str, Fraction] | None = None,
+    cache: CrossSectionCache | None = None,
 ) -> Value:
     shift = _shift(expr)
     if decision_index - shift < 0:
         return Missing(MissingReason.PRE_LISTING)
-    return evaluate(expr.args[0], panel, decision_index - shift, asset_index, parameters=parameters)
+    return evaluate(
+        expr.args[0],
+        panel,
+        decision_index - shift,
+        asset_index,
+        parameters=parameters,
+        cache=cache,
+    )
 
 
 def _rolling(
@@ -419,6 +554,7 @@ def _rolling(
     asset_index: int,
     *,
     parameters: Mapping[str, Fraction] | None = None,
+    cache: CrossSectionCache | None = None,
 ) -> Value:
     """delta / trailing_mean / trailing_sd over an operand, and the two windowed fields.
 
@@ -431,13 +567,28 @@ def _rolling(
     if name == "delta":
         if decision_index - window < 0:
             return Missing(MissingReason.PRE_LISTING)
-        current = evaluate(expr.args[0], panel, decision_index, asset_index, parameters=parameters)
+        current = evaluate(
+            expr.args[0], panel, decision_index, asset_index, parameters=parameters, cache=cache
+        )
         prior = evaluate(
-            expr.args[0], panel, decision_index - window, asset_index, parameters=parameters
+            expr.args[0],
+            panel,
+            decision_index - window,
+            asset_index,
+            parameters=parameters,
+            cache=cache,
         )
         return _arithmetic("-", current, prior)
     if decision_index - window + 1 < 0:
         return Missing(MissingReason.PRE_LISTING)
+    if window > 0 and expr.name in ("past_funding_sum", "volatility"):
+        # the two windowed FIELDS depend only on this panel's own columns and the window: the
+        # whole row array is computed once per (field, window) by `_window_rows` and every cell
+        # read is a lookup (the pre-change per-cell recomputation made a funding candidate perform
+        # ~7.8 M window sums where 305,349 cells would do; specs/funding_panel_design.md §10).
+        # A non-positive window is not on the compiler's PD43 grid; it keeps the exact
+        # pre-change per-cell path below (the grammar itself does not forbid `days=0`).
+        return panel.window_values(expr.name, window)[decision_index][asset_index]
     if expr.name == "past_funding_sum":
         cells = [
             panel.column("funding_rate", index)[asset_index]
@@ -450,7 +601,7 @@ def _rolling(
         ]
     elif name in ("trailing_mean", "trailing_sd"):
         cells = [
-            evaluate(expr.args[0], panel, index, asset_index, parameters=parameters)
+            evaluate(expr.args[0], panel, index, asset_index, parameters=parameters, cache=cache)
             for index in range(decision_index - window + 1, decision_index + 1)
         ]
     else:  # pragma: no cover - the compiler refuses anything else
@@ -478,46 +629,100 @@ def _cross_sectional(
     asset_index: int,
     *,
     parameters: Mapping[str, Fraction] | None = None,
+    cache: CrossSectionCache | None = None,
 ) -> Value:
-    """rank/zscore over the time-specific eligible universe (R9/R10; [G p.27])."""
+    """rank/zscore over the time-specific eligible universe (R9/R10; [G p.27]).
+
+    The cross-section is the same for every asset cell of one decision, but this entry point is
+    called once per cell. With an evaluation's ``cache`` the whole decision's values are computed
+    once (:func:`_cross_section_values`) and every later cell reads its own entry; a direct
+    one-cell call (``cache=None``) computes this cell exactly as the pre-change engine did.
+    """
+    if asset_index < 0 or asset_index >= len(panel.assets):
+        return Missing(MissingMarker.NOT_IN_ELIGIBLE_UNIVERSE)
+    if cache is not None:
+        key = (id(expr), decision_index)
+        cached = cache.get(key)
+        if cached is not None and cached[0] is expr:
+            return cached[1][asset_index]
+    values = _cross_section_values(
+        name, expr, panel, decision_index, parameters=parameters, cache=cache
+    )
+    if cache is not None:
+        cache[key] = (expr, values)
+    return values[asset_index]
+
+
+def _cross_section_values(
+    name: str,
+    expr: Expr,
+    panel: Panel,
+    decision_index: int,
+    *,
+    parameters: Mapping[str, Fraction] | None = None,
+    cache: CrossSectionCache | None = None,
+) -> tuple[Value, ...]:
+    """Every asset's rank/zscore value at one decision, in asset order.
+
+    This is the pre-change per-cell loop transposed: the eligible members are scanned in panel
+    order (the same non-boolean refusal), each eligible asset's operand is evaluated once, and the
+    same ``ordered`` list, positions, mean, variance and exact-root construction produce each
+    cell's value. An ineligible asset's cell is ``not_in_eligible_universe``; an eligible asset
+    whose operand is missing carries that operand's own ``Missing`` (PD44).
+    """
     eligible = table_of(panel, "eligible")[decision_index]
-    entries: list[tuple[Fraction, str, int]] = []
-    own_reason: Missing | None = None
-    for index, asset in enumerate(panel.assets):
+    cells: list[Value | None] = []
+    for index in range(len(panel.assets)):
         member = eligible[index]
         if not isinstance(member, bool):
             raise ValueError("the eligible column must carry booleans, not missing values")
         if not member:
-            if index == asset_index:
-                return Missing(MissingMarker.NOT_IN_ELIGIBLE_UNIVERSE)
+            cells.append(None)
             continue
-        cell = evaluate(expr.args[0], panel, decision_index, index, parameters=parameters)
-        if isinstance(cell, Missing):
-            if index == asset_index:
-                own_reason = cell
+        cells.append(
+            evaluate(expr.args[0], panel, decision_index, index, parameters=parameters, cache=cache)
+        )
+    entries: list[tuple[Fraction, str, int]] = []
+    for index, cell in enumerate(cells):
+        if cell is None or isinstance(cell, Missing):
             continue
-        entries.append((_fraction(cell), asset, index))
-    if own_reason is not None:
-        return own_reason
-    if all(entry[2] != asset_index for entry in entries):
-        return Missing(MissingMarker.NOT_IN_ELIGIBLE_UNIVERSE)
+        entries.append((_fraction(cell), panel.assets[index], index))
     ordered = sorted(entries, key=lambda entry: (entry[0], entry[1]))
     count = len(ordered)
-    position = next(pos for pos, entry in enumerate(ordered) if entry[2] == asset_index)
-    if name == "rank":
-        return Fraction(0) if count == 1 else Fraction(position, count - 1)
-    if count < 2:
-        return Missing(MissingMarker.DIVISION_BY_ZERO)
-    mean = sum((entry[0] for entry in entries), Fraction(0)) / count
-    squared = sum(((entry[0] - mean) ** 2 for entry in entries), Fraction(0))
-    variance = squared / (count - 1)
-    if variance == 0:
-        return Missing(MissingMarker.DIVISION_BY_ZERO)
-    deviation = ordered[position][0] - mean
-    root = _rational_sqrt(variance)
-    if root is not None:
-        return deviation / root
-    return ExactRoot(radicand=deviation * deviation / variance, negative=deviation < 0)
+    position_of = {entry[2]: position for position, entry in enumerate(ordered)}
+    mean: Fraction | None = None
+    variance: Fraction | None = None
+    if name == "zscore" and count >= 2:
+        mean = sum((entry[0] for entry in entries), Fraction(0)) / count
+        squared = sum(((entry[0] - mean) ** 2 for entry in entries), Fraction(0))
+        variance = squared / (count - 1)
+    out: list[Value] = []
+    for index, cell in enumerate(cells):
+        if cell is None:
+            out.append(Missing(MissingMarker.NOT_IN_ELIGIBLE_UNIVERSE))
+            continue
+        if isinstance(cell, Missing):
+            out.append(cell)
+            continue
+        position = position_of[index]
+        if name == "rank":
+            out.append(Fraction(0) if count == 1 else Fraction(position, count - 1))
+            continue
+        if count < 2:
+            out.append(Missing(MissingMarker.DIVISION_BY_ZERO))
+            continue
+        assert mean is not None  # noqa: S101 - computed for a zscore with >= 2 entries
+        assert variance is not None  # noqa: S101 - computed for a zscore with >= 2 entries
+        if variance == 0:
+            out.append(Missing(MissingMarker.DIVISION_BY_ZERO))
+            continue
+        deviation = ordered[position][0] - mean
+        root = _rational_sqrt(variance)
+        if root is not None:
+            out.append(deviation / root)
+        else:
+            out.append(ExactRoot(radicand=deviation * deviation / variance, negative=deviation < 0))
+    return tuple(out)
 
 
 @dataclass(frozen=True, slots=True)
