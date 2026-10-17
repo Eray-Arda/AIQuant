@@ -86,6 +86,22 @@ __all__ = [
 
 #: The proposer's policy version, recorded in every campaign record ([G p.25], PD53). PD53: "a
 #: prompt change is a new ``proposer_policy_version``, never a silent edit".
+#: **v11 (2026-10-17)** change: one paragraph in the fixed text states the calling convention of
+#: the two windowed fields - ``past_funding_sum(days=<n>)`` (the exact sum of ``funding_rate``
+#: over the last n completed days) and ``volatility(days=<n>)`` (the trailing sample standard
+#: deviation of ``ret_1d``), each read only with a grid day count - and the closed frozen operator
+#: set (``lag``, ``trailing_mean``, ``trailing_sd``, ``delta``/``momentum``, ``rank``, ``zscore``,
+#: ``sign``, ``clip``, the arithmetic, comparison and boolean operators), naming
+#: ``past_funding_sum`` the only summing primitive. Evidence: P1-REAL-0022's re-run recorded three
+#: compile refusals of six proposals - ``'sum' is not a frozen operator`` twice and a bare
+#: ``past_funding_sum`` (``WINDOW_UNIT_NOT_EXPLICIT``) once: the request published the field names
+#: and the grid but neither the calling convention nor the operator set. **Prompt text only**: the
+#: request block and its schema stay v2, the response sketch, the parser, the compiler, the binding
+#: guard, :data:`REASK_REFUSALS` and :data:`MAX_PROPOSER_ATTEMPTS` are untouched, and no record
+#: field moves. The [G p.28] text, the v4 width nudge, the v5 scale sentence, the v6 either-or
+#: rule, the v7 negation sentence, the v8 expressibility sentence, the v9 at-least-one-variant
+#: sentence and the v10 declared-symbol sentence are carried byte-for-byte
+#: (docs/phase1_llm_proposer.md section 18; specs/lpr_design.md section 17).
 #: **v10 (2026-10-17)** change: the ``declared_parameters`` paragraph now states the converse rule
 #: in one sentence - every symbol a ``source`` reads that is not a declared readable field or a
 #: frozen operator must appear in ``declared_parameters`` with an exact numeric value; a variant
@@ -185,7 +201,7 @@ __all__ = [
 #: `declared_parameters` / `declared_windows_days` prompt clarification with the worked variant
 #: example, and the bounded re-ask policy (:data:`MAX_PROPOSER_ATTEMPTS`,
 #: :data:`REASK_REFUSALS`). v1 was the initial P1 build.
-LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v10"
+LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v11"
 
 #: The bounded re-ask policy's cap: **one first attempt plus two re-asks** per
 #: :meth:`LlmProposer.propose` request. The controller specified the number (package brief

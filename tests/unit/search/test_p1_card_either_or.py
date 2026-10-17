@@ -159,8 +159,9 @@ def test_the_response_sketch_and_the_reask_sets_are_unchanged() -> None:
         )
         == REASK_REFUSALS
     )
-    assert LLM_PROPOSER_POLICY_VERSION == "llm-p1-proposer-v10", (
-        "the current policy is v10 (the declared-symbol converse rule); it carries this module's "
+    assert LLM_PROPOSER_POLICY_VERSION == "llm-p1-proposer-v11", (
+        "the current policy is v11 (the windowed-field form and the closed operator set); it "
+        "carries this module's "
         "v6 rule byte-for-byte"
     )
     assert PROMPT_SCHEMA_VERSION == "p1-proposal-request-v2"

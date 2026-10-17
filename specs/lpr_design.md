@@ -1789,3 +1789,94 @@ The sentence is **the binding guard's own rule, stated once**:
     made for its own predecessor). No decision-log entry: `docs/decision_log.md` is outside this
     package's touch set; the controller records the D-number.
 
+## 17. The windowed-field form and the closed operator set (prompt policy v11, 2026-10-17)
+
+### 17.1 The evidence: three compile refusals of six proposals
+
+P1-REAL-0022's re-run is the first campaign whose request publishes the widened funding
+vocabulary (`funding_rate`, `ret_1d`, `past_funding_sum`, `volatility`). It recorded three
+compile refusals in round 1:
+
+| Attempt | Family | Refusal code | Recorded detail |
+|---|---|---|---|
+| `P1-REAL-0022-A0004` | `cross_sectional_momentum` | `UNRESTRICTED_CODE_EXECUTION` | `'sum' is not a frozen operator ([G p.27])` |
+| `P1-REAL-0022-A0005` | `reversal_with_cost_limit` | `UNRESTRICTED_CODE_EXECUTION` | `'sum' is not a frozen operator ([G p.27])` |
+| `P1-REAL-0022-A0006` | `past_funding_interaction` | `WINDOW_UNIT_NOT_EXPLICIT` | `past_funding_sum is a field carrying a trailing window (R13); write past_funding_sum(days=<n>) so the window is explicit` |
+
+The refusals are correct: `sum` is not in `grammar.FROZEN_OPERATORS`, and `past_funding_sum` is a
+`WINDOWED_FIELDS` member whose window must be explicit (`check_structure`, R13). The draw is
+wasted all the same: the fixed text never taught either rule. `available_inputs` publishes the
+field **names** and the window grid, not a calling convention and not the operator tuple.
+
+### 17.2 What changed, and what did not
+
+The system prompt's text changed; **nothing else did**. One paragraph is inserted after the
+`quote_volume` scale sentence and before the `declared_windows_days` paragraph. It states the
+calling convention of the two windowed fields (each read only with an explicit grid day count; a
+bare mention is refused before evaluation) and enumerates the frozen operator set, naming
+`past_funding_sum(days=<n>)` the only summing primitive. The request block stays schema v2; the
+response sketch, the parser and its refusals, `REASK_REFUSALS`, `MAX_PROPOSER_ATTEMPTS`, the
+grammar, the compiler (`c2-dsl-1`), the binding guard, the critic checks, the pipeline, the runner
+and the campaign record are untouched. The [G p.28] paragraphs and the v4-v10 sentences are
+carried byte-for-byte.
+
+### 17.3 The exact change
+
+```diff
+ `quote_volume` is a per-day USD-notional measure (order 10^6 to 10^9 on this panel): ...
++Two published fields carry a trailing window and are written with it explicitly:
++`past_funding_sum(days=<n>)` is the exact sum of `funding_rate` over the n completed days before
++the decision, and `volatility(days=<n>)` is the trailing sample standard deviation of `ret_1d`
++over that window; both are read only with a grid day count, and a bare mention of either is
++refused before evaluation because the window would be implicit. The frozen operator set is
++closed: `lag`, `trailing_mean`, `trailing_sd`, `delta` (also written `momentum`), `rank`,
++`zscore`, `sign`, `clip`, the arithmetic operators + - * /, the comparisons < <= > >= ==, and
++AND, OR, NOT; a call to any other name - `sum`, `mean`, `std`, `min`, `max` included - is not an
++operator and is refused, and `past_funding_sum(days=<n>)` is the only summing primitive.
+ `declared_windows_days` is a list of whole day counts drawn from the request's window grid, ...
+```
+
+### 17.4 The version axes
+
+`LLM_PROPOSER_POLICY_VERSION` moves `llm-p1-proposer-v10` -> `llm-p1-proposer-v11` (PD53). The
+request schema (`p1-proposal-request-v2`), the critic (`llm-p1-critic-v2`) and the compiler
+(`c2-dsl-1`) do not move.
+
+### 17.5 The factual claims, and their sources
+
+* `past_funding_sum(days=w)` sums `funding_rate` over the last w completed days;
+  `volatility(days=w)` is the sample standard deviation of `ret_1d` - `eval/library.py`'s
+  `_window_rows` (the same operations in the same order).
+* The operator set is `grammar.FROZEN_OPERATORS`; `momentum` is `OPERATOR_ALIASES`' alias for
+  `delta`; the windowed fields are `grammar.WINDOWED_FIELDS`.
+* A bare windowed field refuses `WINDOW_UNIT_NOT_EXPLICIT`; `sum(...)` refuses
+  `UNRESTRICTED_CODE_EXECUTION` - `grammar.check_structure`, re-derived by the new test module.
+
+### 17.6 The tests
+
+`tests/unit/search/test_p1_windowed_field_form.py` (new) pins the paragraph byte-for-byte, its
+placement, both machinery claims through `compile_source`, the operator tuple identity, the
+carried text and the version axes. The seven existing policy test modules move their current-pin
+from v10 to v11. Nothing is skipped or weakened.
+
+### 17.7 What the search now expects
+
+A v11 campaign's funding proposals are written in the grammar's own form, so a refusal is evidence
+about the model's obedience, not about a printed-rule gap. No retry, default, window guess or
+grammar relaxation is commissioned; `WINDOW_UNIT_NOT_EXPLICIT` and
+`UNRESTRICTED_CODE_EXECUTION` stay hard compile refusals.
+
+### 17.8 Escalations
+
+36. **The paragraph is package-authored prompt text.** The calling convention is R13's and
+    `check_structure`'s; the operator tuple is `FROZEN_OPERATORS`. The paragraph states the
+    machinery's own rules to the model; it is recorded here for ratification and has one home
+    (`SYSTEM_PROMPT`).
+37. **The fix informs; it does not guarantee obedience.** A v11 campaign that still writes a bare
+    windowed field or an invented operator records the same honest refusal; no guard changes.
+38. **P1-REAL-0022's record is v10 evidence and is not rewritten.** The record (`71c91612…`) was
+    drawn under `llm-p1-proposer-v10`; this delta changes no record byte. `data/` is gitignored
+    and no test reads it.
+39. **`docs/status.md` is the controller's journal** and is updated on the merge; the decision-log
+    row is the controller's (D178).
+

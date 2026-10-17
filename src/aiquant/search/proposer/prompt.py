@@ -90,6 +90,21 @@ symbol must appear in ``declared_parameters`` with an exact numeric value, and a
 from the panel (policy v10, 2026-10-17; ``docs/phase1_llm_proposer.md`` section 17;
 ``specs/lpr_design.md`` section 16). The parser, the compiler, the binding guard, the response
 sketch, ``REASK_REFUSALS`` and the attempt cap are untouched.
+
+**The windowed-field form and the closed operator set are stated in the fixed text.** P1-REAL-0022's
+re-run drew the funding family and was compile-refused three times of six: twice the model wrote
+``sum(...)`` - which is not in the frozen operator set - and once it wrote a bare
+``past_funding_sum``, whose window the grammar requires explicitly
+(``WINDOW_UNIT_NOT_EXPLICIT``: "write ``past_funding_sum(days=<n>)``"). The request publishes the
+readable-field *names* and the window grid but nowhere publishes the calling convention of the two
+windowed fields or the closed operator set, so the model could not know either fact. One paragraph
+now states both: ``past_funding_sum(days=<n>)`` is the exact sum of ``funding_rate`` over the last
+n completed days and ``volatility(days=<n>)`` the trailing sample standard deviation of ``ret_1d``,
+each read only with a grid day count; and the frozen operator set is enumerated with
+``past_funding_sum`` named the only summing primitive (policy v11, 2026-10-17;
+``docs/phase1_llm_proposer.md`` section 18; ``specs/lpr_design.md`` section 17). The grammar, the
+compiler, the binding guard, the response sketch, ``REASK_REFUSALS`` and the attempt cap are
+untouched.
 """
 
 from __future__ import annotations
@@ -263,6 +278,26 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: policy version stays v10 (specs/funding_panel_design.md; the acceptance test is
 #: tests/unit/search/test_p1_expressibility.py::test_the_sentence_is_factual_about_the_machinery).
 #:
+#: **The windowed-field form and the closed operator set are the tenth fix (policy v11,
+#: 2026-10-17).** P1-REAL-0022's re-run drew the funding family and was compile-refused three times
+#: of six: twice ``'sum' is not a frozen operator`` (cross_sectional_momentum,
+#: reversal_with_cost_limit) and once a bare ``past_funding_sum`` ->
+#: ``WINDOW_UNIT_NOT_EXPLICIT`` ("write ``past_funding_sum(days=<n>)`` so the window is explicit").
+#: The request's ``available_inputs`` published the field names and the grid only; the calling
+#: convention of the windowed fields and the operator set were stated nowhere in the fixed text.
+#: One paragraph now states both, placed after the ``quote_volume`` scale sentence and before the
+#: ``declared_windows_days`` paragraph: the two windowed fields are written with an explicit grid
+#: window (``past_funding_sum`` = the exact sum of ``funding_rate``, ``volatility`` = the trailing
+#: sample standard deviation of ``ret_1d``) and a bare mention is refused; the frozen operator set
+#: (``lag``, ``trailing_mean``, ``trailing_sd``, ``delta``/``momentum``, ``rank``, ``zscore``,
+#: ``sign``, ``clip``, the arithmetic, comparison and boolean operators) is closed, ``sum`` and
+#: every other name is not an operator, and ``past_funding_sum(days=<n>)`` is the only summing
+#: primitive. The grammar, the compiler, the binding guard, the response sketch,
+#: ``REASK_REFUSALS`` and the attempt cap are untouched; the [G p.28] text, the v4 nudge, the v5
+#: scale sentence, the v6 either-or rule, the v7 negation sentence, the v8 expressibility
+#: sentence, the v9 at-least-one-variant sentence and the v10 declared-symbol sentence stay
+#: byte-for-byte (docs/phase1_llm_proposer.md section 18; specs/lpr_design.md section 17).
+#:
 #: **The declared-symbol converse rule is the ninth fix (policy v10, 2026-10-17).** P1-REAL-0015
 #: (A0008) and P1-REAL-0017 (A0008) each recorded ``evaluation_failed:EvaluationInputError``: the
 #: compiled program read a symbol (``funding_rate_30d`` / ``funding_rate_lag``) the variant never
@@ -325,6 +360,16 @@ SYSTEM_PROMPT: Final = (
     "and spends draw budget for nothing. `quote_volume` is a per-day "
     "USD-notional measure (order 10^6 to 10^9 on this panel): a mask threshold over it is chosen "
     "on that scale, and a threshold like 0.01 is off-scale - it admits nothing that trades.\n"
+    "Two published fields carry a trailing window and are written with it explicitly: "
+    "`past_funding_sum(days=<n>)` is the exact sum of `funding_rate` over the n completed days "
+    "before the decision, and `volatility(days=<n>)` is the trailing sample standard deviation of "
+    "`ret_1d` over that window; both are read only with a grid day count, and a bare mention of "
+    "either is refused before evaluation because the window would be implicit. The frozen operator "
+    "set is closed: `lag`, `trailing_mean`, `trailing_sd`, `delta` (also written `momentum`), "
+    "`rank`, `zscore`, `sign`, `clip`, the arithmetic operators + - * /, the comparisons "
+    "< <= > >= ==, and AND, OR, NOT; a call to any other name - `sum`, `mean`, `std`, `min`, `max` "
+    "included - is not an operator and is refused, and `past_funding_sum(days=<n>)` is the only "
+    "summing primitive.\n"
     "`declared_windows_days` is a list of whole day counts drawn from the request's window grid, "
     'e.g. [2, 7]: never a unit-suffixed string like "2d" and never a word. `declared_parameters` '
     "carries the variant's tunable symbols and nothing else, each as [symbol, value] with an exact "

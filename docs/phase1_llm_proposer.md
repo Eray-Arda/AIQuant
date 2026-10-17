@@ -1343,3 +1343,87 @@ compiler stays **`c2-dsl-1`** - all pinned by test. Every v9 pin is carried to v
 * **Flagged: the two records' policy version is v9, not v10.** The failures happened under v9;
   this delta changes no recorded byte. The records are evidence, not inputs to be rewritten.
 
+## 18. The windowed-field form and the closed operator set (design delta, 2026-10-17; prompt policy v11)
+
+**Why, in one paragraph.** P1-REAL-0022's re-run is the first campaign under the widened,
+recertified funding vocabulary, and it recorded **three compile refusals of six proposals**:
+`'sum' is not a frozen operator ([G p.27])` on `P1-REAL-0022-A0004` (cross_sectional_momentum) and
+`P1-REAL-0022-A0005` (reversal_with_cost_limit), and a bare `past_funding_sum` on
+`P1-REAL-0022-A0006` (past_funding_interaction) - `WINDOW_UNIT_NOT_EXPLICIT`: "past_funding_sum is
+a field carrying a trailing window (R13); write past_funding_sum(days=<n>) so the window is
+explicit". The request's `available_inputs` block publishes the readable-field **names** and the
+window grid; it does not publish the calling convention of the two windowed fields
+(`past_funding_sum`, `volatility`) or the frozen operator set, and the fixed text stated neither.
+The model could not know either rule, and half the draw budget was spent on refusals. The ruling
+follows D165's precedent (the grammar's refusals stay literal, the prompt teaches) and is the
+tenth prompt-text fix of the v6-v11 class. The full design is `specs/lpr_design.md` section 17.
+
+### 18.1 What changed, and what did not
+
+The system prompt's text changed; **nothing else did**. One paragraph is **inserted** after the
+`quote_volume` scale sentence and before the `declared_windows_days` paragraph. It states (a) the
+calling convention of the two windowed fields - each is read only with an explicit grid day count,
+and a bare mention is refused before evaluation - and (b) the frozen operator set, enumerated, with
+`past_funding_sum(days=<n>)` named the only summing primitive. No existing sentence is edited,
+added to or removed. The request block stays **schema v2** and its content is untouched; the
+response sketch, `parse_response` and its refusals, `REASK_REFUSALS`, `MAX_PROPOSER_ATTEMPTS`,
+the frozen ceilings, the grammar, the compiler (`COMPILER_VERSION` stays `c2-dsl-1`), the binding
+guard, the critic checks, the pipeline, the runner and the campaign record are untouched. The
+[G p.28] paragraphs, the v4 width nudge, the v5 scale sentence, the v6 either-or rule, the v7
+negation sentence, the v8 expressibility sentence, the v9 at-least-one-variant sentence and the
+v10 declared-symbol sentence are carried **byte-for-byte**. No file under
+`src/aiquant/search/dsl/` changes, so no canonical hash or certified fixture can move for this
+delta.
+
+### 18.2 The exact change
+
+The new paragraph is inserted between the scale sentence and the declarations paragraph:
+
+```diff
++Two published fields carry a trailing window and are written with it explicitly:
++`past_funding_sum(days=<n>)` is the exact sum of `funding_rate` over the n completed days before
++the decision, and `volatility(days=<n>)` is the trailing sample standard deviation of `ret_1d`
++over that window; both are read only with a grid day count, and a bare mention of either is
++refused before evaluation because the window would be implicit. The frozen operator set is
++closed: `lag`, `trailing_mean`, `trailing_sd`, `delta` (also written `momentum`), `rank`,
++`zscore`, `sign`, `clip`, the arithmetic operators + - * /, the comparisons < <= > >= ==, and
++AND, OR, NOT; a call to any other name - `sum`, `mean`, `std`, `min`, `max` included - is not an
++operator and is refused, and `past_funding_sum(days=<n>)` is the only summing primitive.
+ `declared_windows_days` is a list of whole day counts drawn from the request's window grid, ...
+```
+
+**Version**: `LLM_PROPOSER_POLICY_VERSION` `llm-p1-proposer-v10` -> `llm-p1-proposer-v11` (PD53: a
+prompt change is a new version, never a silent edit). The request schema, the critic version and
+the compiler version do not move.
+
+### 18.3 The tests
+
+`tests/unit/search/test_p1_windowed_field_form.py` pins the paragraph byte-for-byte and its
+placement; re-derives both claims from the machinery (`compile_source` accepts
+`rank(past_funding_sum(days=7))` and `volatility(days=7)`; the bare fields refuse with
+`WINDOW_UNIT_NOT_EXPLICIT` and the quoted message; `sum(close, days=7)` refuses with
+`UNRESTRICTED_CODE_EXECUTION` and the recorded detail); asserts the enumerated operator set is the
+grammar's own `FROZEN_OPERATORS`/`OPERATOR_ALIASES`/`WINDOWED_FIELDS`; and checks the carried text
+and the version axes. Every current v10 pin moved to v11 (`test_p1_at_least_one_variant.py`,
+`test_p1_card_either_or.py`, `test_p1_declared_symbols.py`, `test_p1_expressibility.py`,
+`test_p1_negation_form.py`, `test_p1_proposal_width.py`, `test_p1_resilience.py`).
+
+### 18.4 What to expect, and what is flagged
+
+* **The dry run still runs**; the fake provider reads the request block only, so its responses and
+  cost lines are unchanged. The dry run's printed proposer prompt hash moves by design.
+* **The grammar's refusals are untouched.** A bare windowed field still refuses with
+  `WINDOW_UNIT_NOT_EXPLICIT` and `sum(...)` with `UNRESTRICTED_CODE_EXECUTION`; tests assert both,
+  so a future grammar that defaulted a window or admitted an aggregate fails offline.
+* **Flagged: the paragraph is package-authored prompt text.** The calling convention is the
+  grammar's own (R13 and `check_structure`), and the operator tuple is `FROZEN_OPERATORS`; the
+  paragraph merely states both to the model. Recorded in `specs/lpr_design.md` section 17.8 for
+  ratification.
+* **Flagged: the fix informs; it does not guarantee the model obeys it.** If a v11 campaign still
+  writes a bare windowed field or an invented operator, the recorded compile refusal is the honest
+  outcome - now against an explicit printed rule, which is evidence about the model rather than a
+  silent prompt gap. The grammar is not relaxed and the refusal codes do not move.
+* **Flagged: 0022's three refusals are v10 evidence and are not rewritten.** The record
+  (`71c91612…`) was drawn under `llm-p1-proposer-v10`; this delta changes no recorded byte. The
+  record is read read-only; `data/` is gitignored and no test reads it.
+
