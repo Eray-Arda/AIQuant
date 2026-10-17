@@ -20,7 +20,8 @@
  */
 import { useMemo, useState } from "react";
 import { LineChart, type ChartPoint } from "../chart/LineChart";
-import { AbsentBlock, ConsoleHead, NotStated } from "../components/ConsoleStates";
+import { AbsentBlock, CampaignStatusChip, ConsoleHead, NotStated } from "../components/ConsoleStates";
+import { Disclosure } from "../components/Disclosure";
 import { PanelShell, Section, StatTile } from "../components/Panel";
 import { LIVE_POLL_MS } from "../console/config";
 import type {
@@ -36,24 +37,43 @@ import { formatInteger } from "../format/numbers";
 /** Units are explicit in the label so no reader has to infer them. */
 type Unit = "count" | "usd" | "seconds" | "rate";
 
-/** The six totals that get a KPI tile. The rest are rendered in the table and the detail panels. */
-const TOTAL_TILES: { name: OverviewTotalName; label: string; unit: Unit }[] = [
-  { name: "unique_evaluations_used", label: "total unique evaluations", unit: "count" },
-  { name: "admitted", label: "proposals admitted", unit: "count" },
+/** The four essentials. Everything else is behind the single "More detail" disclosure. */
+const PRIMARY_METRICS: { name: OverviewTotalName; label: string; unit: Unit }[] = [
+  { name: "unique_evaluations_used", label: "Unique evaluations", unit: "count" },
+  { name: "promotions", label: "Promotions", unit: "count" },
+  { name: "model_cost", label: "Model cost", unit: "usd" },
+];
+
+/** The totals that are not one of the four essential tiles, plus the averages. */
+const SECONDARY_TOTALS: { name: OverviewTotalName; label: string; unit: Unit }[] = [
+  { name: "proposed", label: "proposals", unit: "count" },
+  { name: "admitted", label: "admitted", unit: "count" },
+  { name: "drawn", label: "drawn", unit: "count" },
+  { name: "refused_by_ceiling", label: "refused by ceiling", unit: "count" },
+  { name: "evaluations_completed", label: "evaluations completed", unit: "count" },
+  { name: "evaluations_failed", label: "evaluations failed", unit: "count" },
   { name: "primary_arrivals", label: "primary-test arrivals", unit: "count" },
-  { name: "promotions", label: "promotions", unit: "count" },
-  { name: "model_cost", label: "model cost sum (USD)", unit: "usd" },
-  { name: "usd_upper_bound", label: "priced upper bound sum (USD)", unit: "usd" },
+  { name: "compile_refusals", label: "compile refusals", unit: "count" },
+  { name: "feasibility_refusals", label: "feasibility refusals", unit: "count" },
+  { name: "cost_screen_exits", label: "cost-screen exits", unit: "count" },
+  { name: "reuse_reused", label: "reused evaluations", unit: "count" },
+  { name: "campaign_seconds", label: "campaign seconds", unit: "seconds" },
+  { name: "evaluation_seconds", label: "evaluation seconds", unit: "seconds" },
+  { name: "usd_upper_bound", label: "priced upper bound", unit: "usd" },
+  { name: "rounds", label: "rounds", unit: "count" },
 ];
 
 export function SearchOverviewPanel() {
   const overview = useConsole<P2OverviewPayload>("/p2overview", { pollMs: LIVE_POLL_MS });
   const payload = overview.data;
+  // The service aggregates over the recorded campaigns it lists in per_campaign. That row count is
+  // the population of a partial-coverage sum, so it is what "N of M records" means here.
+  const population = payload?.per_campaign?.length ?? payload?.campaigns?.recorded ?? null;
 
   return (
     <PanelShell
-      title="Search overview - the whole search at a glance"
-      contract="Reads /console/p2overview, which the service computes from the P2 chain records alone. Every aggregate is the service's own, with the records that lack a value named beside it; a null is a missing measurement, never a zero. The funnel uses the funnel's own counts."
+      title="Search overview"
+      contract="The essentials of the search, read from /console/p2overview: campaign counts, unique evaluations, promotions and model cost, then the campaign list. Every aggregate is the service's own; a null names the reason, and a partial sum states its coverage. The funnel, charts, exits and full table sit behind More detail."
     >
       <ConsoleHead
         endpoint="/console/p2overview"
@@ -80,106 +100,157 @@ export function SearchOverviewPanel() {
 
       {payload !== null ? (
         <>
+          <div className="tiles tiles--primary">
+            <CampaignsTile campaigns={payload.campaigns} />
+            {PRIMARY_METRICS.map((metric) => (
+              <MetricTile
+                key={metric.name}
+                label={metric.label}
+                unit={metric.unit}
+                metric={payload.totals?.[metric.name]}
+                population={population}
+              />
+            ))}
+          </div>
+
           <Section title="Campaigns">
-            <div className="tallies">
-              {countTile("campaigns recorded", payload.campaigns?.recorded)}
-              {countTile("campaigns in progress", payload.campaigns?.in_progress)}
-              {countTile("campaigns total", payload.campaigns?.total)}
-            </div>
-            <p className="section__note">
-              A campaign with a written record is recorded; a campaign directory with a world and no record yet is in
-              progress. The counts are the service&rsquo;s.
-            </p>
+            <CompactCampaignTable rows={payload.per_campaign ?? null} totals={payload.totals ?? null} />
           </Section>
 
-          <Section title="Totals and averages">
-            <div className="tiles">
-              {TOTAL_TILES.map((tile) => (
-                <MetricTile
-                  key={tile.name}
-                  label={tile.label}
-                  unit={tile.unit}
-                  metric={payload.totals?.[tile.name]}
+          <Disclosure summary="More detail" className="panel-disclosure">
+            <div className="detail-stack">
+              <Section title="Totals and averages">
+                <div className="tiles">
+                  {SECONDARY_TOTALS.map((metric) => (
+                    <MetricTile
+                      key={metric.name}
+                      label={metric.label}
+                      unit={metric.unit}
+                      metric={payload.totals?.[metric.name]}
+                      population={population}
+                    />
+                  ))}
+                  <MetricTile
+                    label="avg cost per campaign (USD)"
+                    unit="usd"
+                    metric={payload.averages?.per_campaign?.cost}
+                    population={population}
+                  />
+                  <MetricTile
+                    label="avg campaign seconds (s)"
+                    unit="seconds"
+                    metric={payload.averages?.per_campaign?.seconds}
+                    population={population}
+                  />
+                  <MetricTile
+                    label="avg evaluations per campaign"
+                    unit="count"
+                    metric={payload.averages?.per_campaign?.evaluations}
+                    population={population}
+                  />
+                  <MetricTile
+                    label="avg cost per evaluation (USD)"
+                    unit="usd"
+                    metric={payload.averages?.per_evaluation?.cost}
+                    population={population}
+                  />
+                  <MetricTile
+                    label="avg evaluation seconds (s)"
+                    unit="seconds"
+                    metric={payload.averages?.per_evaluation?.seconds}
+                    population={population}
+                  />
+                  <MetricTile label="reuse rate" unit="rate" metric={payload.averages?.reuse_rate} population={population} />
+                </div>
+                <p className="section__note">
+                  The service&rsquo;s aggregates over the campaign records. A metric whose value is null names the records
+                  that lack it and the reason; a partial sum is shown with the records it covers named. No null is read
+                  as a zero. The four essentials above are not repeated here.
+                </p>
+              </Section>
+
+              <Section title="Funnel">
+                <Funnel rows={payload.funnel ?? null} />
+                <p className="section__note">
+                  The service&rsquo;s own funnel stages and counts. The bars only compare those counts with one another;
+                  no rate or conversion figure is computed.
+                </p>
+              </Section>
+
+              <Section title="Per campaign">
+                <CampaignTable rows={payload.per_campaign ?? null} totals={payload.totals ?? null} />
+              </Section>
+
+              <Section title="Cumulative unique evaluations">
+                <CumulativeChart
+                  title="Cumulative unique evaluations, by campaign"
+                  seriesLabel="unique evaluations"
+                  yCaption="cumulative unique evaluations"
+                  field="unique_evaluations_used"
+                  rows={payload.per_campaign ?? null}
+                  totals={payload.totals ?? null}
+                  format={(value) => `${formatInteger(value)}`}
                 />
-              ))}
-              <MetricTile
-                label="avg cost per evaluation (USD)"
-                unit="usd"
-                metric={payload.averages?.per_evaluation?.cost}
-              />
-              <MetricTile
-                label="avg evaluation seconds (s)"
-                unit="seconds"
-                metric={payload.averages?.per_evaluation?.seconds}
-              />
-              <MetricTile label="reuse rate" unit="rate" metric={payload.averages?.reuse_rate} />
+              </Section>
+
+              <Section title="Cumulative model cost">
+                <CumulativeChart
+                  title="Cumulative model cost, by campaign"
+                  seriesLabel="model cost (USD)"
+                  yCaption="cumulative model cost (USD)"
+                  field="model_cost"
+                  rows={payload.per_campaign ?? null}
+                  totals={payload.totals ?? null}
+                  format={(value) => `${formatCumulative(value)} USD`}
+                />
+              </Section>
+
+              <Section title="Exits by stage">
+                <ExitsByStage exits={payload.exits_by_stage ?? null} />
+              </Section>
             </div>
-            <p className="section__note">
-              These are the service&rsquo;s aggregates over the campaign records. A metric whose value is null names the
-              records that lack it and the reason; a value with some records lacking is still shown, with those records
-              named. No null is read as a zero.
-            </p>
-          </Section>
-
-          <Section title="Funnel">
-            <Funnel rows={payload.funnel ?? null} />
-            <p className="section__note">
-              Proposals, admitted proposals, evaluations, cost-screen survivors, primary-test arrivals and promotions,
-              in the service&rsquo;s own order and with its own counts. The bars only compare these counts with one
-              another; no rate or conversion figure is computed.
-            </p>
-          </Section>
-
-          <Section title="Per campaign">
-            <CampaignTable rows={payload.per_campaign ?? null} totals={payload.totals ?? null} />
-          </Section>
-
-          <Section title="Cumulative unique evaluations">
-            <CumulativeChart
-              title="Cumulative unique evaluations, by campaign"
-              seriesLabel="unique evaluations"
-              yCaption="cumulative unique evaluations"
-              field="unique_evaluations_used"
-              rows={payload.per_campaign ?? null}
-              totals={payload.totals ?? null}
-              format={(value) => `${formatInteger(value)}`}
-            />
-          </Section>
-
-          <Section title="Cumulative model cost">
-            <CumulativeChart
-              title="Cumulative model cost, by campaign"
-              seriesLabel="model cost (USD)"
-              yCaption="cumulative model cost (USD)"
-              field="model_cost"
-              rows={payload.per_campaign ?? null}
-              totals={payload.totals ?? null}
-              format={(value) => `${formatCumulative(value)} USD`}
-            />
-          </Section>
-
-          <Section title="Exits by stage">
-            <ExitsByStage exits={payload.exits_by_stage ?? null} />
-          </Section>
+          </Disclosure>
         </>
       ) : null}
     </PanelShell>
   );
 }
 
-function countTile(label: string, value: number | null | undefined) {
+/** Campaigns (recorded / total), with the in-progress count as the note. */
+function CampaignsTile({ campaigns }: { campaigns: P2OverviewPayload["campaigns"] }) {
+  const recorded = campaigns?.recorded;
+  const total = campaigns?.total;
+  const inProgress = campaigns?.in_progress;
+  const value =
+    typeof recorded === "number" && typeof total === "number" ? (
+      <>
+        {formatInteger(recorded)}
+        <span className="tile__of"> / {formatInteger(total)}</span>
+      </>
+    ) : (
+      <NotStated what="campaign counts" />
+    );
   return (
-    <span className="tally" key={label}>
-      <span className="tally__value">
-        {typeof value === "number" && Number.isFinite(value) ? formatInteger(value) : <NotStated what={label} />}
-      </span>
-      <span className="tally__label">{label}</span>
-    </span>
+    <StatTile
+      label="Campaigns"
+      value={value}
+      note={typeof inProgress === "number" ? `${formatInteger(inProgress)} in progress` : undefined}
+    />
   );
 }
 
-/** One KPI. A null value shows the service's reason; the note names the records that lack it. */
-function MetricTile({ label, metric, unit }: { label: string; metric: OverviewMetric | undefined; unit: Unit }) {
+/** One KPI. A null value shows the service's reason; a partial sum states its coverage. */
+function MetricTile({
+  label,
+  metric,
+  unit,
+  population,
+}: {
+  label: string;
+  metric: OverviewMetric | undefined;
+  unit: Unit;
+  population: number | null;
+}) {
   const value =
     metric === undefined ? (
       <NotStated what={label} />
@@ -191,22 +262,31 @@ function MetricTile({ label, metric, unit }: { label: string; metric: OverviewMe
     ) : (
       <StatedValue value={metric.value} unit={unit} />
     );
-  return <StatTile label={label} value={value} note={metricNote(metric)} />;
+  const note = coverageNote(metric, population);
+  return (
+    <StatTile
+      label={label}
+      value={value}
+      note={note === undefined ? undefined : <span title={metric?.reason ?? undefined}>{note}</span>}
+    />
+  );
 }
 
-function metricNote(metric: OverviewMetric | undefined): string | undefined {
-  if (metric === undefined) return undefined;
-  const parts: string[] = [];
-  if (metric.records_lacking.length > 0) {
-    parts.push(`records lacking this value: ${metric.records_lacking.join(", ")}`);
+/**
+ * The one-line coverage note.
+ *
+ * A partial-coverage sum (the controller's fix) carries the records that lack the value in
+ * `records_lacking`; the population is the recorded-campaign rows the service aggregated over. The
+ * note says how many records the value actually covers, never implying that a missing term is zero.
+ */
+function coverageNote(metric: OverviewMetric | undefined, population: number | null): string | undefined {
+  if (metric === undefined || metric.records_lacking.length === 0) return undefined;
+  if (metric.value === null) return `not stated by: ${metric.records_lacking.join(", ")}`;
+  if (population !== null && population > 0) {
+    const stated = Math.max(0, population - metric.records_lacking.length);
+    return `over ${stated} of ${population} records that state it`;
   }
-  if (metric.value !== null && metric.reason !== null) {
-    parts.push(metric.reason);
-  }
-  if (parts.length === 0 && metric.value !== null && metric.value !== undefined) {
-    return undefined;
-  }
-  return parts.length > 0 ? parts.join(" - ") : undefined;
+  return `records lacking this value: ${metric.records_lacking.join(", ")}`;
 }
 
 function StatedValue({ value, unit }: { value: number; unit: Unit }) {
@@ -228,6 +308,91 @@ function StatedValue({ value, unit }: { value: number; unit: Unit }) {
     return <code>{String(value)}</code>;
   }
   return <>{formatInteger(value)}</>;
+}
+
+/** The compact default campaign list: id, status, unique evaluations, cost, stop/promotion. */
+function CompactCampaignTable({
+  rows,
+  totals,
+}: {
+  rows: OverviewCampaignRow[] | null;
+  totals: Partial<OverviewTotals> | null;
+}) {
+  if (rows === null) {
+    return <p className="state state--none">The service states no per-campaign rows.</p>;
+  }
+  if (rows.length === 0) {
+    return <p className="state state--none">The service states an empty per-campaign list.</p>;
+  }
+  return (
+    <div className="table-wrap">
+      <table className="table table--compact">
+        <thead>
+          <tr>
+            <th scope="col">campaign</th>
+            <th scope="col">status</th>
+            <th scope="col">unique evals</th>
+            <th scope="col">model cost</th>
+            <th scope="col">stop / promotion</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.campaign_id}>
+              <td>
+                <code>{row.campaign_id}</code>
+              </td>
+              <td>
+                <CampaignStatusChip status={row.status ?? "not_written"} />
+              </td>
+              <td>
+                {row.unique_evaluations_used === null || row.unique_evaluations_used === undefined ? (
+                  <UnstatedCell row={row} metric="unique_evaluations_used" totals={totals} />
+                ) : (
+                  formatInteger(row.unique_evaluations_used)
+                )}
+              </td>
+              <td>
+                {row.model_cost === null || row.model_cost === undefined ? (
+                  <UnstatedCell row={row} metric="model_cost" totals={totals} />
+                ) : (
+                  <>
+                    <code>{String(row.model_cost)}</code> USD
+                  </>
+                )}
+              </td>
+              <td>
+                <StopOrPromotion row={row} totals={totals} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** The stop reason and the promotion count, whichever the record states; never a zero for a null. */
+function StopOrPromotion({
+  row,
+  totals,
+}: {
+  row: OverviewCampaignRow;
+  totals: Partial<OverviewTotals> | null;
+}) {
+  const stop = row.stop_reason;
+  const promotion = row.promotions;
+  const hasStop = stop !== undefined && stop !== null && stop !== "";
+  const hasPromotion = promotion !== undefined && promotion !== null;
+  if (!hasStop && !hasPromotion) {
+    return <UnstatedCell row={row} metric="rounds" totals={totals} />;
+  }
+  return (
+    <span className="compact-row__values">
+      {hasStop ? <code>{stop}</code> : null}
+      {hasPromotion ? <span className="kv__note">{formatInteger(promotion)} promotions</span> : null}
+    </span>
+  );
 }
 
 /** The funnel, with a labelled bar per stage and an honest null row. */
@@ -401,7 +566,7 @@ function cell(row: OverviewCampaignRow, key: SortKey, totals: Partial<OverviewTo
     );
   }
   if (key === "status") {
-    return <CampaignStatus status={row.status} />;
+    return <CampaignStatusChip status={row.status ?? "not_written"} />;
   }
   if (key === "stop_reason") {
     if (row.stop_reason === undefined || row.stop_reason === null || row.stop_reason === "") {
@@ -430,12 +595,6 @@ function cell(row: OverviewCampaignRow, key: SortKey, totals: Partial<OverviewTo
     );
   }
   return <>{formatInteger(value)}</>;
-}
-
-function CampaignStatus({ status }: { status: OverviewCampaignRow["status"] }) {
-  if (status === "recorded") return <span className="chip chip--pass">recorded</span>;
-  if (status === "in_progress") return <span className="chip chip--warn">running</span>;
-  return <NotStated what="a status" />;
 }
 
 /** A null table cell: never a zero, and the aggregate's own reason when it names this campaign. */

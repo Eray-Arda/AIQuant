@@ -385,17 +385,31 @@ export interface CampaignsPayload {
 /** The five states a chain campaign's record can be in. Only `absent` is "not produced yet". */
 export type ChainRecordState = "present" | "unparseable" | "refused" | "absent" | "not_a_file";
 
-/** The service's campaign status: a record was written, or the campaign is still running. */
-export type ChainCampaignStatus = "recorded" | "in_progress";
+/**
+ * The service's directory-level campaign status.
+ *
+ * `recorded` is a parsed record. `in_progress` is a campaign with a world and no record that is
+ * demonstrably active. `record_absent` is the same shape after the activity window: the campaign
+ * ended without writing a record, and is never presented as running. The four `record_*` states
+ * name the unreadable-record cases so they are not collapsed into "absent".
+ */
+export type ChainCampaignStatus =
+  | "recorded"
+  | "in_progress"
+  | "record_absent"
+  | "no_world"
+  | "record_unparseable"
+  | "record_refused"
+  | "record_not_a_file";
 
 /** The bounded tail of a campaign's `run.log`, as the service read it. */
 export interface ChainLogTail {
   text: string;
-  /** The bytes the tail covers, as the service states it. */
-  bytes: number;
+  /** The log's total size in bytes, as the service states it; null when it states none. */
+  bytes: number | null;
   /** True when the head of the log is not included. */
   truncated: boolean;
-  mtime_utc: string;
+  mtime_utc: string | null;
 }
 
 export interface ChainExits {
@@ -439,6 +453,10 @@ export interface ChainCampaign {
    * panel then derives only what a parsed record proves and never claims liveness.
    */
   status?: ChainCampaignStatus;
+  /** Why the directory carries its status, in the service's own words. */
+  status_reason?: string | null;
+  /** True when the campaign directory holds a world/. */
+  world_present?: boolean | null;
   record_state: ChainRecordState;
   record_path: string;
   record_sha256: string | null;
@@ -520,6 +538,8 @@ export interface ChainCampaign {
   cache: Record<string, unknown> | null;
   /** The campaign's bounded `run.log` tail, when the service captured one. */
   log_tail?: ChainLogTail | null;
+  /** True when a run.log exists (even if its tail could not be read). */
+  run_log_present?: boolean | null;
   /** Why no log tail was captured (an unwritten log, a refusal, a read error). */
   log_tail_reason?: string | null;
 }

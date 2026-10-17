@@ -1,21 +1,20 @@
 /**
- * The console shell.
+ * The console shell, minimized.
  *
- * v2 turns the v1 artifact dashboard into an OPERATIONS CONSOLE, so the navigation is ordered by the
- * question a viewer arrives with, not by the order the artifacts were produced:
+ * The user's directive is that the console shows the essentials first and keeps everything else one
+ * click away. There are exactly two top-level groups:
  *
- *  1. **Activity** and **Trials** come first — "what is the programme doing now, and what has it
- *     tried" is the console's purpose, and those are the two panels that answer it;
- *  2. **Search overview** follows under its own **Search** heading - the whole search at a glance,
- *     with the service's totals, averages, funnel and per-campaign rows;
- *  3. **Findings**, **Campaigns** and the **P2 chain** campaign browser follow - "what has it
- *     found, and what did it cost";
- *  4. the v1 artifact panels (Programme, Gates A/B/C, WP12, Equity, Universe, Baselines) keep their
- *     digest badges and move behind their own heading.
+ *  1. **Search** - the essentials, always visible: **Overview** (the whole search at a glance) and
+ *     **Campaigns** (the discovery-chain campaign browser, id `p2chain`);
+ *  2. **More** - every other panel, COLLAPSED by default: Activity, Trials, Findings, the C6
+ *     records, Paper PNL, and the eight artifact panels. One click opens the group; the active
+ *     panel is revealed if it is reached through the URL hash.
  *
- * Every panel is still mounted lazily: only the selected one renders, so opening the console costs
- * nothing until a panel is chosen. The console panels poll only where the question is live
- * (Activity, Trials), and the artifact panels still verify the bytes they receive.
+ * The default panel is **Overview**. A viewer therefore lands on the search totals, clicks
+ * Campaigns to browse, and reaches everything else through More.
+ *
+ * Every panel is still mounted lazily: only the selected one renders. The live panels keep their
+ * existing polls, and the artifact panels still verify the bytes they receive.
  */
 import { useEffect, useState } from "react";
 import { ARTIFACT_BASE } from "./artifacts/config";
@@ -39,42 +38,45 @@ import { GateBPanel, GateCPanel } from "./panels/GatesPanel";
 interface PanelDefinition {
   id: string;
   label: string;
-  /** The heading this panel sits under in the navigation. */
-  group: string;
+  /** The top-level navigation group. There are exactly two. */
+  group: "Search" | "More";
+  /** A small in-group label in More; "Artifacts" separates the read-only v1 panels. */
+  section?: "Artifacts";
   render: () => React.ReactNode;
 }
 
-/** The console's own panels come first; this is the order the programme's questions are asked in. */
+/** The essentials first; everything else lives in the collapsed More group. */
 const PANELS: PanelDefinition[] = [
-  { id: "activity", label: "Activity", group: "Now", render: () => <ActivityPanel /> },
-  { id: "trials", label: "Trials", group: "Now", render: () => <TrialsPanel /> },
-  // The whole search at a glance sits between the two live panels and the outcome records: its
-  // totals and averages are the context in which the campaign browser below is read.
-  { id: "search_overview", label: "Search overview", group: "Search", render: () => <SearchOverviewPanel /> },
-  { id: "findings", label: "Findings", group: "Outcomes", render: () => <FindingsPanel /> },
-  { id: "campaigns", label: "Campaigns", group: "Outcomes", render: () => <CampaignsPanel /> },
-  // The P2 chain is a record of the discovery runs. It stays under **Outcomes** because it is the
-  // same kind of artifact as the C6 records beside it; it is now a campaign browser, polled live
-  // while a campaign runs. Its id is unchanged.
-  { id: "p2chain", label: "P2 chain", group: "Outcomes", render: () => <P2ChainPanel /> },
-  // The paper run is a record of a finished benchmark, not a live feed: it sits with the chain
-  // records under Outcomes. It is the PNL view the user ordered (PD62); it reads
-  // reports/paper/paper_run.json and derives no statistic.
-  { id: "pnl", label: "Paper PNL", group: "Outcomes", render: () => <PnlPanel /> },
-  { id: "programme", label: "Programme", group: "Artifacts", render: () => <ProgrammePanel /> },
-  { id: "gate_a", label: "Gate A", group: "Artifacts", render: () => <GateAPanel /> },
-  { id: "wp12", label: "WP12 reconciliation", group: "Artifacts", render: () => <Wp12Panel /> },
-  { id: "equity", label: "Equity reports", group: "Artifacts", render: () => <EquityPanel /> },
-  { id: "pb2", label: "Crypto universe", group: "Artifacts", render: () => <Pb2Panel /> },
-  { id: "pb5", label: "PB5 baselines", group: "Artifacts", render: () => <Pb5Panel /> },
-  { id: "gate_b", label: "Gate B", group: "Artifacts", render: () => <GateBPanel /> },
-  { id: "gate_c", label: "Gate C", group: "Artifacts", render: () => <GateCPanel /> },
+  { id: "search_overview", label: "Overview", group: "Search", render: () => <SearchOverviewPanel /> },
+  // The discovery-chain browser keeps its id; its label is the user-facing "Campaigns".
+  { id: "p2chain", label: "Campaigns", group: "Search", render: () => <P2ChainPanel /> },
+
+  { id: "activity", label: "Activity", group: "More", render: () => <ActivityPanel /> },
+  { id: "trials", label: "Trials", group: "More", render: () => <TrialsPanel /> },
+  { id: "findings", label: "Findings", group: "More", render: () => <FindingsPanel /> },
+  // The C6 campaign records keep their id; the label distinguishes them from the Search
+  // campaign browser (the P2 discovery chain).
+  { id: "campaigns", label: "C6 records", group: "More", render: () => <CampaignsPanel /> },
+  { id: "pnl", label: "Paper PNL", group: "More", render: () => <PnlPanel /> },
+  { id: "programme", label: "Programme", group: "More", section: "Artifacts", render: () => <ProgrammePanel /> },
+  { id: "gate_a", label: "Gate A", group: "More", section: "Artifacts", render: () => <GateAPanel /> },
+  { id: "wp12", label: "WP12 reconciliation", group: "More", section: "Artifacts", render: () => <Wp12Panel /> },
+  { id: "equity", label: "Equity reports", group: "More", section: "Artifacts", render: () => <EquityPanel /> },
+  { id: "pb2", label: "Crypto universe", group: "More", section: "Artifacts", render: () => <Pb2Panel /> },
+  { id: "pb5", label: "PB5 baselines", group: "More", section: "Artifacts", render: () => <Pb5Panel /> },
+  { id: "gate_b", label: "Gate B", group: "More", section: "Artifacts", render: () => <GateBPanel /> },
+  { id: "gate_c", label: "Gate C", group: "More", section: "Artifacts", render: () => <GateCPanel /> },
 ];
 
-const GROUPS = [...new Set(PANELS.map((panel) => panel.group))];
+const SEARCH_PANELS = PANELS.filter((panel) => panel.group === "Search");
+const MORE_PANELS = PANELS.filter((panel) => panel.group === "More");
+const MORE_CONSOLE_PANELS = MORE_PANELS.filter((panel) => panel.section === undefined);
+const MORE_ARTIFACT_PANELS = MORE_PANELS.filter((panel) => panel.section === "Artifacts");
 
-/** The console's purpose comes first: Activity, then Trials. */
-const DEFAULT_PANEL = "activity";
+const MORE_PANELS_ID = "more-panels";
+
+/** The viewer lands on the search overview. */
+const DEFAULT_PANEL = "search_overview";
 
 function useHashPanel(): [string, (id: string) => void] {
   const [panel, setPanel] = useState(() => panelFromHash());
@@ -97,9 +99,29 @@ function panelFromHash(): string {
 
 export function App() {
   const [selected, select] = useHashPanel();
+  const [moreOpen, setMoreOpen] = useState(
+    () => PANELS.find((panel) => panel.id === selected)?.group === "More",
+  );
   const active = PANELS.find((panel) => panel.id === selected) ?? PANELS[0];
   const produced = Object.values(artifactIndex.artifacts).filter((entry) => entry.present).length;
   const total = Object.keys(artifactIndex.artifacts).length;
+
+  // A panel reached through the URL hash must not be hidden behind a collapsed group.
+  useEffect(() => {
+    if (PANELS.find((panel) => panel.id === selected)?.group === "More") setMoreOpen(true);
+  }, [selected]);
+
+  const navItem = (panel: PanelDefinition) => (
+    <button
+      type="button"
+      key={panel.id}
+      className={`nav__item${panel.id === selected ? " nav__item--active" : ""}`}
+      aria-current={panel.id === selected ? "page" : undefined}
+      onClick={() => select(panel.id)}
+    >
+      {panel.label}
+    </button>
+  );
 
   return (
     <div className="app">
@@ -147,22 +169,31 @@ export function App() {
       </header>
 
       <nav className="nav" aria-label="Panels">
-        {GROUPS.map((group) => (
-          <div className="nav__group" key={group}>
-            <span className="nav__label">{group}</span>
-            {PANELS.filter((panel) => panel.group === group).map((panel) => (
-              <button
-                type="button"
-                key={panel.id}
-                className={`nav__item${panel.id === selected ? " nav__item--active" : ""}`}
-                aria-current={panel.id === selected ? "page" : undefined}
-                onClick={() => select(panel.id)}
-              >
-                {panel.label}
-              </button>
-            ))}
-          </div>
-        ))}
+        <div className="nav__group">
+          <span className="nav__label">Search</span>
+          {SEARCH_PANELS.map(navItem)}
+        </div>
+        <div className="nav__group nav__group--more">
+          <button
+            type="button"
+            className="nav__more-toggle"
+            aria-expanded={moreOpen}
+            aria-controls={MORE_PANELS_ID}
+            onClick={() => setMoreOpen((open) => !open)}
+          >
+            <span className="nav__label">More</span>
+            <span className="nav__more-marker" aria-hidden="true">
+              {moreOpen ? "-" : "+"}
+            </span>
+          </button>
+          {moreOpen ? (
+            <div className="nav__more-items" id={MORE_PANELS_ID}>
+              {MORE_CONSOLE_PANELS.map(navItem)}
+              <span className="nav__sublabel">Artifacts</span>
+              {MORE_ARTIFACT_PANELS.map(navItem)}
+            </div>
+          ) : null}
+        </div>
       </nav>
 
       <main className="main" id="main">

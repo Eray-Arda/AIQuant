@@ -630,3 +630,249 @@
   outline: 2px solid var(--series-1);
   outline-offset: 1px;
 }
+
+/* ------------------------------------------------------------- minimized nav */
+
+.nav__more-toggle {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px dashed var(--line-1);
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.nav__more-toggle:hover {
+  border-color: var(--line-2);
+  color: var(--ink-1);
+}
+
+.nav__more-toggle:focus-visible {
+  outline: 2px solid var(--series-1);
+  outline-offset: 1px;
+}
+
+.nav__more-marker {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.nav__more-items {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nav__sublabel {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line-1);
+}
+
+/* --------------------------------------------------------------- disclosures */
+
+.disclosure {
+  margin: 10px 0 0;
+}
+
+.disclosure__toggle {
+  appearance: none;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.disclosure__toggle:hover {
+  border-color: var(--line-2);
+  color: var(--ink-1);
+}
+
+.disclosure__toggle:focus-visible {
+  outline: 2px solid var(--series-1);
+  outline-offset: 1px;
+}
+
+.disclosure__marker {
+  font-family: var(--mono);
+  color: var(--ink-3);
+  width: 10px;
+  flex: none;
+}
+
+.disclosure__summary {
+  min-width: 0;
+  flex: 1;
+}
+
+.disclosure__body {
+  margin-top: 10px;
+}
+
+.detail-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* ------------------------------------------------------- essential tiles */
+
+.tiles--primary .tile {
+  flex: 1 1 180px;
+}
+
+.tiles--primary .tile__value {
+  font-size: 30px;
+  line-height: 1.15;
+}
+
+.tiles--campaign {
+  margin: 12px 0 0;
+}
+
+.tiles--campaign .tile {
+  flex: 1 1 150px;
+}
+
+.tiles--campaign .tile__value {
+  font-size: 19px;
+}
+
+/* ------------------------------------------------------- compact campaign */
+
+.chain-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 4px 0 0;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line-1);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.chain-line .disclosure {
+  margin: 0;
+}
+
+.chain-line .disclosure__toggle {
+  width: auto;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.chain-line .disclosure__body {
+  flex-basis: 100%;
+  width: 100%;
+}
+
+.table--compact th,
+.table--compact td {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.compact-row__values {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ----------------------------------------------------- campaign status / rows */
+
+.campaign-status {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.campaign-status__identity,
+.campaign-status__stop {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.campaign-status__reason {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--ink-3);
+  max-width: 100ch;
+}
+
+.hypothesis-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.hypothesis-row {
+  margin: 0;
+}
+
+.hypothesis-row .disclosure__toggle {
+  padding: 7px 10px;
+}
+
+.hypothesis-row__summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hypothesis-row__family {
+  font-weight: 600;
+  color: var(--ink-1);
+}
+
+.hypothesis-row__variant {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--series-4);
+}
+
+.hypothesis-row__preview {
+  color: var(--ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 72ch;
+}
+
+.hypothesis-detail {
+  padding: 2px 2px 0;
+}
+
+.job__log--compact .job__log-text {
+  max-height: 160px;
+}

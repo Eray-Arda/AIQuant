@@ -8,15 +8,21 @@
  * those files through `/console/p2chain` and the campaign's registry rows through
  * `/console/trials?campaign=<id>`.
  *
- * ## What the browser shows
+ * ## What the browser shows, minimized
  *
- *  - a **campaign list** with the service's status (`recorded` / `in_progress`), and for a recorded
- *    campaign the record's own proposals, unique evaluations and model cost;
- *  - the **selected campaign's detail**: identity, the live `run.log` tail while it is in progress,
- *    budget, rounds and stop reason, its families and hypotheses (the [G p.28] seven-field card,
- *    the canonical DSL rendered through `DslSource`, the original proposal verbatim, declared
- *    parameters), the attempts table, exits by stage, failed evaluations, reuse, runtime/cost, the
- *    critic block and promotion;
+ *  - a **campaign list** with the service's status: recorded, running, record absent (a directory
+ *    that ended without a record and is no longer demonstrably active), or the record's own
+ *    unreadable state. A recorded campaign also shows its own proposals, unique evaluations and
+ *    model cost;
+ *  - the **selected campaign's default detail**: a status line with the record's stop reason, four
+ *    numbers (unique evaluations, proposals, campaign seconds, model cost), the live `run.log` tail
+ *    only while the service says the campaign is running, and the hypotheses as compact rows
+ *    (family | variant | one-line score/source preview). A row expands to the [G p.28] seven-field
+ *    card, the declared parameters, the canonical DSL rendered through `DslSource`, and the
+ *    original proposal verbatim;
+ *  - everything technical - identity and digests, budget, rounds, exits, failed evaluations, reuse,
+ *    runtime/cost, the critic block, promotion, the attempts table and the record-absence
+ *    explanation - behind ONE collapsed "Technical detail" disclosure;
  *  - an **honest empty state** for campaigns that ran before proposal recording landed: the
  *    proposal text is not reconstructed from families, logs or any other source.
  *
@@ -42,14 +48,17 @@
 import { useEffect, useState } from "react";
 import {
   AbsentBlock,
+  CampaignStatusChip,
   ConsoleHead,
   Field,
   Fields,
   NotStated,
   SourceLine,
   StateChip,
+  type CampaignDisplayStatus,
 } from "../components/ConsoleStates";
-import { PanelShell, Section } from "../components/Panel";
+import { Disclosure } from "../components/Disclosure";
+import { PanelShell, Section, StatTile } from "../components/Panel";
 import { LIVE_POLL_MS } from "../console/config";
 import type {
   Candidate,
@@ -124,59 +133,41 @@ export function P2ChainPanel() {
 
       {payload?.available ? (
         <>
-          <Section title={`The chain (${formatInteger(payload.summary.campaigns_listed)} campaign${payload.summary.campaigns_listed === 1 ? "" : "s"})`}>
-            <p className="section__note">
-              Root <code>{payload.root.path}</code>, scanned for <code>{payload.root.prefix}*</code> directories in campaign-id
-              order. A campaign directory exists as soon as the entry starts; the record appears when the campaign ends.
-            </p>
-
-            <div className="tallies">
-              <span className="tally">
-                <span className="tally__value">{formatInteger(payload.summary.campaigns_listed)}</span>
-                <span className="tally__label">campaigns listed</span>
-              </span>
-              <span className="tally">
-                <span className="tally__value">{formatInteger(payload.summary.records_parsed)}</span>
-                <span className="tally__label">records read</span>
-              </span>
-              <span className="tally">
-                <span className="tally__value">{formatInteger(payload.summary.records_absent)}</span>
-                <span className="tally__label">records not written yet</span>
-              </span>
-              {payload.summary.records_unparseable > 0 ? (
-                <span className="tally">
-                  <span className="tally__value">
-                    <span className="chip chip--fail">{formatInteger(payload.summary.records_unparseable)}</span>
-                  </span>
-                  <span className="tally__label">records not parseable</span>
-                </span>
-              ) : null}
-              {payload.summary.records_not_readable > 0 ? (
-                <span className="tally">
-                  <span className="tally__value">
-                    <span className="chip chip--fail">{formatInteger(payload.summary.records_not_readable)}</span>
-                  </span>
-                  <span className="tally__label">records not readable</span>
-                </span>
-              ) : null}
-            </div>
-
-            {payload.invalid.length > 0 ? (
-              <ul className="list">
-                {payload.invalid.map((entry) => (
-                  <li key={entry}>
-                    <span className="chip chip--fail">not a campaign</span> {entry}
-                  </li>
-                ))}
-              </ul>
+          <div className="chain-line">
+            <strong>
+              {formatInteger(payload.summary.campaigns_listed)} campaign
+              {payload.summary.campaigns_listed === 1 ? "" : "s"}
+            </strong>
+            <span>{formatInteger(payload.summary.records_parsed)} recorded</span>
+            <span>{formatInteger(payload.summary.records_absent)} without a record</span>
+            {payload.summary.records_unparseable > 0 ? (
+              <span className="chip chip--fail">{formatInteger(payload.summary.records_unparseable)} not parseable</span>
             ) : null}
-
-            <p className="section__note">
-              <strong>The union of evaluated canonical hashes is not computed here.</strong>{" "}
-              {payload.summary.evaluated_canonical_hashes.note} The authority is{" "}
-              <code>{payload.summary.evaluated_canonical_hashes.authority}</code>.
-            </p>
-          </Section>
+            {payload.summary.records_not_readable > 0 ? (
+              <span className="chip chip--fail">{formatInteger(payload.summary.records_not_readable)} not readable</span>
+            ) : null}
+            <Disclosure summary="Chain summary" className="chain-summary">
+              <p className="section__note">
+                Root <code>{payload.root.path}</code>, scanned for <code>{payload.root.prefix}*</code> directories in
+                campaign-id order. A campaign directory exists as soon as the entry starts; the record appears when the
+                campaign ends.
+              </p>
+              {payload.invalid.length > 0 ? (
+                <ul className="list">
+                  {payload.invalid.map((entry) => (
+                    <li key={entry}>
+                      <span className="chip chip--fail">not a campaign</span> {entry}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <p className="section__note">
+                <strong>The union of evaluated canonical hashes is not computed here.</strong>{" "}
+                {payload.summary.evaluated_canonical_hashes.note} The authority is{" "}
+                <code>{payload.summary.evaluated_canonical_hashes.authority}</code>.
+              </p>
+            </Disclosure>
+          </div>
 
           <div className="browser">
             <nav className="browser__list" aria-label="Campaigns">
@@ -198,7 +189,7 @@ export function P2ChainPanel() {
                         >
                           <span className="browser__item-head">
                             <code className="browser__id">{campaign.campaign_id}</code>
-                            <StatusBadge status={status} />
+                            <CampaignStatusChip status={status} title={campaign.status_reason ?? null} />
                           </span>
                           {status === "recorded" ? <RecordedSummary campaign={campaign} /> : null}
                         </button>
@@ -226,24 +217,16 @@ export function P2ChainPanel() {
 }
 
 /** The service's status, or the conservative reading of a service that does not state one. */
-type DisplayStatus = "recorded" | "in_progress" | "not_written";
-
-function displayStatus(campaign: ChainCampaign): DisplayStatus {
-  if (campaign.status === "recorded" || campaign.status === "in_progress") return campaign.status;
-  return campaign.record_state === "absent" ? "not_written" : "recorded";
-}
-
-function StatusBadge({ status }: { status: DisplayStatus }) {
-  if (status === "recorded") return <span className="chip chip--pass">recorded</span>;
-  if (status === "in_progress") return <span className="chip chip--warn">running</span>;
-  return <span className="chip chip--none">record not written</span>;
+function displayStatus(campaign: ChainCampaign): CampaignDisplayStatus {
+  if (campaign.status !== undefined && campaign.status !== null) return campaign.status;
+  return campaign.record_state === "present" ? "recorded" : "not_written";
 }
 
 /** The record's own budget figures, shown in the campaign list; nothing is derived. */
 function RecordedSummary({ campaign }: { campaign: ChainCampaign }) {
   const proposals = numberOrNull(campaign.budget?.block.hypothesis_proposals);
   const evaluations = numberOrNull(campaign.budget?.block.unique_evaluations_used);
-  const rawCost = campaign.runtime_cost?.model_cost;
+  const rawCost = campaign.runtime_cost?.model_cost_per_campaign ?? campaign.runtime_cost?.model_cost;
   const cost = rawCost === undefined || rawCost === null || rawCost === "" ? null : rawCost;
   return (
     <span className="browser__summary">
@@ -265,11 +248,13 @@ function numberOrNull(value: unknown): number | null {
 }
 
 /**
- * One campaign's detail.
+ * One campaign's detail, minimized.
  *
- * The record blocks are rendered only when a record was parsed. The registry-backed hypothesis
- * section renders for every campaign, because that is where a live campaign's proposals appear;
- * a campaign that ran before proposal recording landed says so rather than showing an empty card.
+ * The default view is the status line, four numbers and the compact hypothesis rows. Everything
+ * technical - identity and digests, budget, rounds, exits, failures, reuse, runtime/cost, critic,
+ * promotion, the attempts table and the record-absence explanation - is behind one "Technical
+ * detail" disclosure. The live log is visible only while the service says the campaign is running;
+ * otherwise a captured log sits inside the technical detail.
  */
 function CampaignDetail({ campaign }: { campaign: ChainCampaign }) {
   const inProgress = campaign.status === "in_progress";
@@ -281,6 +266,10 @@ function CampaignDetail({ campaign }: { campaign: ChainCampaign }) {
   const live = useConsole<TrialsPayload>(endpoint, { pollMs: LIVE_POLL_MS, enabled: inProgress });
   const trials = inProgress ? live : once;
 
+  const allCandidates = trials.data?.candidates ?? [];
+  const candidates = allCandidates.filter((candidate) => candidate.campaign_id === campaign.campaign_id);
+  const foreign = allCandidates.length - candidates.length;
+
   const source =
     campaign.record_sha256 !== null && campaign.record_bytes !== null && campaign.record_mtime_utc !== null
       ? {
@@ -291,68 +280,142 @@ function CampaignDetail({ campaign }: { campaign: ChainCampaign }) {
         }
       : null;
 
+  const stopReason = campaign.rounds?.stop_reason ?? null;
+  const uniqueEvaluations = recordNumber(campaign, campaign.budget?.block.unique_evaluations_used);
+  const proposals = recordNumber(campaign, campaign.budget?.block.hypothesis_proposals);
+  const campaignSeconds = recordScalar(campaign, campaign.runtime_cost?.campaign_seconds);
+  const modelCost = recordScalar(
+    campaign,
+    campaign.runtime_cost?.model_cost_per_campaign ?? campaign.runtime_cost?.model_cost,
+  );
+
   return (
     <section className="campaign" aria-label={`campaign ${campaign.campaign_id}`}>
-      <header className="campaign__head">
-        <div>
+      <header className="campaign-status">
+        <div className="campaign-status__identity">
           <code className="candidate__id">{campaign.campaign_id}</code>
-          <span className="candidate__family">
-            {campaign.design === null ? <NotStated what="a design" /> : <strong>{campaign.design}</strong>}
-            {campaign.design_role === null ? null : <span className="kv__note">  |  {campaign.design_role}</span>}
-          </span>
+          <CampaignStatusChip status={displayStatus(campaign)} title={campaign.status_reason ?? null} />
         </div>
-        <div className="candidate__state">
-          <StatusBadge status={displayStatus(campaign)} />
-          <RecordStateChip state={campaign.record_state} />
+        <div className="campaign-status__stop">
+          <span className="kv__note">stop reason</span>{" "}
+          {stopReason === null ? <NotStated what="a stop reason" /> : <code>{stopReason}</code>}
         </div>
       </header>
 
-      {source === null ? (
-        <div className="console-source">
-          <code className="console-source__path" title={campaign.record_path}>
-            {campaign.record_path}
-          </code>
-          <span className="chip chip--none">no record read</span>
-        </div>
-      ) : (
-        <SourceLine label="this campaign's record" source={source} />
+      {campaign.status_reason === undefined || campaign.status_reason === null ? null : (
+        <p className="campaign-status__reason">{campaign.status_reason}</p>
       )}
 
-      <IdentityFields campaign={campaign} />
+      <div className="tiles tiles--campaign">
+        <StatTile
+          label="Unique evals"
+          value={
+            uniqueEvaluations === null ? (
+              <NotStated what="a unique-evaluation count" />
+            ) : (
+              <>{formatInteger(uniqueEvaluations)}</>
+            )
+          }
+        />
+        <StatTile
+          label="Proposals"
+          value={proposals === null ? <NotStated what="a proposal count" /> : <>{formatInteger(proposals)}</>}
+        />
+        <StatTile
+          label="Campaign seconds"
+          value={
+            campaignSeconds === null ? (
+              <NotStated what="a campaign duration" />
+            ) : (
+              <>
+                <code>{renderScalar(campaignSeconds)}</code> s
+              </>
+            )
+          }
+        />
+        <StatTile
+          label="Model cost"
+          value={
+            modelCost === null ? (
+              <NotStated what="a model cost" />
+            ) : (
+              <>
+                <code>{renderScalar(modelCost)}</code> USD
+              </>
+            )
+          }
+        />
+      </div>
 
-      {inProgress ? <LiveLog campaign={campaign} /> : null}
+      {inProgress ? <LiveLog campaign={campaign} running /> : null}
 
-      {campaign.record_state !== "present" ? <RecordAbsence campaign={campaign} /> : null}
+      <HypothesesSection
+        campaign={campaign}
+        trials={trials}
+        candidates={candidates}
+        foreign={foreign}
+      />
 
-      {campaign.campaign_id_matches_directory === false ? (
-        <p className="state state--error">
-          <strong>This record names a different campaign.</strong> Its directory is{" "}
-          <code>{campaign.campaign_id}</code> and the record states <code>{campaign.stated_campaign_id}</code>. The two
-          sources are shown as they disagree rather than resolved in either direction.
-        </p>
-      ) : null}
+      <Disclosure summary="Technical detail" className="panel-disclosure">
+        <div className="detail-stack">
+          {source === null ? (
+            <div className="console-source">
+              <code className="console-source__path" title={campaign.record_path}>
+                {campaign.record_path}
+              </code>
+              <span className="chip chip--none">no record read</span>
+            </div>
+          ) : (
+            <SourceLine label="this campaign's record" source={source} />
+          )}
 
-      {campaign.record_state === "present" ? (
-        <>
-          <BudgetSection campaign={campaign} />
-          <RoundsSection campaign={campaign} />
-        </>
-      ) : null}
+          <IdentityFields campaign={campaign} />
 
-      <HypothesesSection campaign={campaign} trials={trials} />
+          {!inProgress && campaign.log_tail !== undefined && campaign.log_tail !== null ? (
+            <LiveLog campaign={campaign} />
+          ) : null}
 
-      {campaign.record_state === "present" ? (
-        <>
-          <ExitsTable campaign={campaign} />
-          <FailureRows campaign={campaign} />
-          <ReuseSection campaign={campaign} />
-          <RuntimeCost campaign={campaign} />
-          <CriticSection campaign={campaign} />
-          <PromotionSection campaign={campaign} />
-        </>
-      ) : null}
+          {campaign.record_state !== "present" ? <RecordAbsence campaign={campaign} /> : null}
+
+          {campaign.campaign_id_matches_directory === false ? (
+            <p className="state state--error">
+              <strong>This record names a different campaign.</strong> Its directory is{" "}
+              <code>{campaign.campaign_id}</code> and the record states <code>{campaign.stated_campaign_id}</code>. The
+              two sources are shown as they disagree rather than resolved in either direction.
+            </p>
+          ) : null}
+
+          {campaign.record_state === "present" ? (
+            <>
+              <BudgetSection campaign={campaign} />
+              <RoundsSection campaign={campaign} />
+              <ExitsTable campaign={campaign} />
+              <FailureRows campaign={campaign} />
+              <ReuseSection campaign={campaign} />
+              <RuntimeCost campaign={campaign} />
+              <CriticSection campaign={campaign} />
+              <PromotionSection campaign={campaign} />
+            </>
+          ) : null}
+
+          {candidates.length > 0 ? <AttemptsTable candidates={candidates} /> : null}
+        </div>
+      </Disclosure>
     </section>
   );
+}
+
+/** A number the record states, or null when the record is absent or does not carry it. */
+function recordNumber(campaign: ChainCampaign, value: unknown): number | null {
+  if (campaign.record_state !== "present") return null;
+  return numberOrNull(value);
+}
+
+/** A non-numeric record value (an exact decimal string, a duration), or null when unstated. */
+function recordScalar(campaign: ChainCampaign, value: unknown): unknown | null {
+  if (campaign.record_state !== "present") return null;
+  if (value === undefined || value === null || value === "") return null;
+  return value;
 }
 
 /** The identity cells, whether or not a record exists; a missing cell is stated, never zeroed. */
@@ -414,14 +477,20 @@ function IdentityFields({ campaign }: { campaign: ChainCampaign }) {
   );
 }
 
-/** The live block: the campaign's run.log tail while the service says it is running. */
-function LiveLog({ campaign }: { campaign: ChainCampaign }) {
+/**
+ * The bounded run.log tail.
+ *
+ * `running` controls whether the block reads as live. The default view renders it only for an
+ * in-progress campaign; every other campaign's captured log lives inside Technical detail.
+ */
+function LiveLog({ campaign, running = false }: { campaign: ChainCampaign; running?: boolean }) {
   const log: ChainLogTail | null = campaign.log_tail ?? null;
   const reason = campaign.log_tail_reason ?? null;
   return (
-    <div className="job__log">
+    <div className="job__log job__log--compact">
       <h4 className="job__subhead">
-        Live run log <span className="chip chip--warn">running</span>
+        Run log{" "}
+        {running ? <span className="chip chip--warn">running</span> : <span className="chip chip--none">not running</span>}
       </h4>
       {log === null ? (
         <p className="state state--none">
@@ -431,7 +500,8 @@ function LiveLog({ campaign }: { campaign: ChainCampaign }) {
       ) : (
         <>
           <p className="kv__note">
-            {formatInteger(log.bytes)} bytes | last written {log.mtime_utc} |{" "}
+            {log.bytes === null ? "size not stated" : `${formatInteger(log.bytes)} bytes`} | last written{" "}
+            {log.mtime_utc ?? "not stated"} |{" "}
             {log.truncated ? "truncated: the head of the log is not shown" : "the whole log tail is shown"}
           </p>
           {log.text === "" ? (
@@ -511,27 +581,35 @@ function PromotionSection({ campaign }: { campaign: ChainCampaign }) {
 }
 
 /**
- * The families and hypotheses the registry holds for this campaign.
+ * The hypotheses the registry holds for this campaign, minimized.
  *
- * Candidates are grouped by (family, hypothesis_id); each group renders its [G p.28] card, then its
- * variants' canonical DSL through the existing renderer. Rows naming another campaign are withheld,
- * because showing them under this heading would attribute another campaign's proposal here.
+ * The default view is one compact row per variant: family, the strategy name the recorded source
+ * states (or the attempt id), and a one-line score/source preview. Expanding a row reveals the
+ * [G p.28] seven-field card, the declared parameters, the canonical DSL through the existing
+ * renderer and the verbatim original proposal. Rows naming another campaign are withheld.
  */
 function HypothesesSection({
   campaign,
   trials,
+  candidates,
+  foreign,
 }: {
   campaign: ChainCampaign;
   trials: ConsoleResult<TrialsPayload>;
+  candidates: Candidate[];
+  foreign: number;
 }) {
   const payload = trials.data;
-  const allCandidates = payload?.candidates ?? [];
-  const candidates = allCandidates.filter((candidate) => candidate.campaign_id === campaign.campaign_id);
-  const foreign = allCandidates.length - candidates.length;
+  const filterCaveat =
+    payload?.campaign_filter === undefined || payload.campaign_filter === null
+      ? "The response states no campaign filter; every row was checked against this campaign id."
+      : payload.campaign_filter.applied === false
+        ? "The response states that the campaign filter was NOT applied; every row was checked against this campaign id."
+        : null;
 
   return (
     <div className="runtime">
-      <h4 className="job__subhead">Families and hypotheses</h4>
+      <h4 className="job__subhead">Hypotheses</h4>
 
       {trials.endpointMissing ? (
         <p className="state state--error">
@@ -564,14 +642,7 @@ function HypothesesSection({
 
       {payload?.available ? (
         <>
-          <p className="section__note">
-            Rows requested with <code>/console/trials?campaign={campaign.campaign_id}</code>.
-            {payload.campaign_filter === undefined || payload.campaign_filter === null
-              ? " The response states no filter block, so every returned row is checked against this campaign id."
-              : payload.campaign_filter.applied === false
-                ? " The response states that the filter was NOT applied, so every returned row is checked against this campaign id."
-                : " The service states the filter was applied; the rows are still checked against this campaign id."}
-          </p>
+          {filterCaveat === null ? null : <p className="section__note">{filterCaveat}</p>}
 
           {foreign > 0 ? (
             <p className="state state--error">
@@ -603,10 +674,17 @@ function HypothesesSection({
               />
             )
           ) : (
-            <>
-              <HypothesisGroups candidates={candidates} />
-              <AttemptsTable candidates={candidates} />
-            </>
+            <div className="hypothesis-rows">
+              {candidates.map((candidate) => (
+                <Disclosure
+                  key={candidate.attempt_id}
+                  className="hypothesis-row"
+                  summary={<HypothesisRowSummary candidate={candidate} />}
+                >
+                  <HypothesisDetail candidate={candidate} />
+                </Disclosure>
+              ))}
+            </div>
           )}
         </>
       ) : null}
@@ -614,25 +692,46 @@ function HypothesesSection({
   );
 }
 
-interface HypothesisGroup {
-  family: string;
-  hypothesisId: string;
-  attempts: Candidate[];
+/** The compact row: family | variant name | one-line score/source preview. */
+function HypothesisRowSummary({ candidate }: { candidate: Candidate }) {
+  return (
+    <span className="hypothesis-row__summary">
+      <span className="hypothesis-row__family">{candidate.family ?? "family not stated"}</span>
+      <span className="hypothesis-row__variant">{variantName(candidate)}</span>
+      <span className="hypothesis-row__preview">{sourcePreview(candidate)}</span>
+    </span>
+  );
 }
 
-function groupHypotheses(candidates: Candidate[]): HypothesisGroup[] {
-  const groups = new Map<string, HypothesisGroup>();
-  for (const candidate of candidates) {
-    const family = candidate.family ?? "family not stated";
-    const key = `${family}\u0000${candidate.hypothesis_id}`;
-    const existing = groups.get(key);
-    if (existing === undefined) {
-      groups.set(key, { family, hypothesisId: candidate.hypothesis_id, attempts: [candidate] });
-    } else {
-      existing.attempts.push(candidate);
-    }
+/** The strategy name the recorded source states, or the attempt id when it states none. */
+function variantName(candidate: Candidate): string {
+  return lineValue(sourceLines(candidate), "strategy") ?? candidate.attempt_id;
+}
+
+/** One line of the recorded source: its score line, else its first non-empty line. */
+function sourcePreview(candidate: Candidate): string {
+  const lines = sourceLines(candidate);
+  const score = lineValue(lines, "score");
+  const preview = score === null ? (lines[0] ?? "no source recorded") : `score: ${score}`;
+  return preview.length > 96 ? `${preview.slice(0, 96)}...` : preview;
+}
+
+/** The source's non-empty lines. A display split only; the text is never parsed or evaluated. */
+function sourceLines(candidate: Candidate): string[] {
+  const text = candidate.canonical_dsl ?? candidate.original_proposal ?? "";
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+}
+
+/** A `key: value` line of the recorded source, by its key; never parses or evaluates it. */
+function lineValue(lines: string[], key: string): string | null {
+  const prefix = `${key}:`;
+  for (const line of lines) {
+    if (line.toLowerCase().startsWith(prefix)) return line.slice(prefix.length).trim();
   }
-  return [...groups.values()];
+  return null;
 }
 
 /** The seven [G p.28] card fields, plus the identity/rationale scalars the registry row carries. */
@@ -649,67 +748,32 @@ const CARD_FIELDS: { key: string; label: string }[] = [
   { key: "falsification_condition", label: "falsification condition" },
 ];
 
-function HypothesisGroups({ candidates }: { candidates: Candidate[] }) {
-  const groups = groupHypotheses(candidates);
+/** The expanded row: the hypothesis card, declared parameters and the recorded sources. */
+function HypothesisDetail({ candidate }: { candidate: Candidate }) {
   return (
-    <>
-      {groups.map((group) => {
-        const primary = group.attempts[0];
-        if (primary === undefined) return null;
-        return (
-          <section className="hypothesis" key={`${group.family}\u0000${group.hypothesisId}`} aria-label={`hypothesis ${group.hypothesisId}`}>
-            <header className="hypothesis__head">
-              <strong>{group.family}</strong>
-              <code className="browser__id">{group.hypothesisId}</code>
-              <span className="kv__note">
-                {formatInteger(group.attempts.length)} variant{group.attempts.length === 1 ? "" : "s"}
-              </span>
-            </header>
-
-            <Fields>
-              {CARD_FIELDS.map((field) => {
-                const value = cardField(primary, field.key);
-                return (
-                  <Field label={field.label} key={field.key}>
-                    {value.value === null ? (
-                      <NotStated what={field.label} reason={value.reason} />
-                    ) : (
-                      <>{value.value}</>
-                    )}
-                  </Field>
-                );
-              })}
-            </Fields>
-
-            {group.attempts.map((attempt) => (
-              <VariantCard attempt={attempt} key={attempt.attempt_id} />
-            ))}
-          </section>
-        );
-      })}
-    </>
-  );
-}
-
-/** One variant: its recorded parameters, its canonical DSL and its verbatim original proposal. */
-function VariantCard({ attempt }: { attempt: Candidate }) {
-  return (
-    <div className="variant">
-      <header className="variant__head">
-        <code className="candidate__id">{attempt.attempt_id}</code>
-        <StateChip state={attempt.state} />
-        <span className="kv__note">recorded {attempt.created_at_utc}</span>
-      </header>
+    <div className="hypothesis-detail">
+      <p className="kv__note">
+        hypothesis <code>{candidate.hypothesis_id}</code> | attempt <code>{candidate.attempt_id}</code> | recorded{" "}
+        {candidate.created_at_utc} | <StateChip state={candidate.state} />
+      </p>
 
       <Fields>
+        {CARD_FIELDS.map((field) => {
+          const value = cardField(candidate, field.key);
+          return (
+            <Field label={field.label} key={field.key}>
+              {value.value === null ? <NotStated what={field.label} reason={value.reason} /> : <>{value.value}</>}
+            </Field>
+          );
+        })}
         <Field label="Declared parameters and windows">
-          <Parameters parameters={attempt.parameters} nullReasons={attempt.null_reasons} />
+          <Parameters parameters={candidate.parameters} nullReasons={candidate.null_reasons} />
         </Field>
         <Field label="Evaluation reused">
-          {attempt.evaluation_reused ? (
+          {candidate.evaluation_reused ? (
             <>
               <span className="chip chip--warn">yes</span> from{" "}
-              <code>{attempt.reuses_evaluation_of ?? "a prior attempt the record does not name"}</code>
+              <code>{candidate.reuses_evaluation_of ?? "a prior attempt the record does not name"}</code>
             </>
           ) : (
             <span className="chip chip--none">no - this attempt was evaluated</span>
@@ -717,32 +781,32 @@ function VariantCard({ attempt }: { attempt: Candidate }) {
         </Field>
       </Fields>
 
-      {attempt.canonical_dsl === null ? (
+      {candidate.canonical_dsl === null ? (
         <AbsentBlock
           headline="No canonical DSL is recorded for this variant"
           lines={[
             "The trial_specification row carries no canonical_dsl for this attempt.",
-            attempt.canonical_hash_reason_code === null
+            candidate.canonical_hash_reason_code === null
               ? ""
-              : `The registry gives the reason: ${attempt.canonical_hash_reason_code}.`,
+              : `The registry gives the reason: ${candidate.canonical_hash_reason_code}.`,
           ]}
         />
       ) : (
         <DslSource
-          text={attempt.canonical_dsl}
-          expectedHash={attempt.canonical_hash}
-          hashReason={attempt.canonical_hash_reason_code}
+          text={candidate.canonical_dsl}
+          expectedHash={candidate.canonical_hash}
+          hashReason={candidate.canonical_hash_reason_code}
         />
       )}
 
-      {attempt.original_proposal === null ? null : (
+      {candidate.original_proposal === null ? null : (
         <details className="dsl__more">
           <summary>original_proposal (as recorded, verbatim)</summary>
           <p className="dsl__note">
             The proposal text the registry stored, shown without tokenizing or reflowing it. The canonical DSL above is
             the compiled form; this is the source the record says it came from.
           </p>
-          <pre className="verbatim__pre">{attempt.original_proposal}</pre>
+          <pre className="verbatim__pre">{candidate.original_proposal}</pre>
         </details>
       )}
     </div>

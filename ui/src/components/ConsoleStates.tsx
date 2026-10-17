@@ -15,7 +15,7 @@
  * to ignore the colour that matters.
  */
 import type { ReactNode } from "react";
-import type { SourceRef } from "../console/types";
+import type { ChainCampaignStatus, SourceRef } from "../console/types";
 import { formatBytes } from "../format/numbers";
 
 /** The provenance line: which file the panel's numbers came from, and which bytes. */
@@ -172,6 +172,41 @@ export function LifecycleChain({
     </ol>
   );
 }
+
+/** A campaign status plus the panel's conservative "no status stated" fallback. */
+export type CampaignDisplayStatus = ChainCampaignStatus | "not_written";
+
+/** The service's campaign status as a labelled chip; state never depends on colour alone. */
+export function CampaignStatusChip({ status, title }: { status: CampaignDisplayStatus; title?: string | null }) {
+  const tone = CAMPAIGN_STATUS_TONES[status];
+  return (
+    <span className={`chip chip--${tone}`} title={title ?? undefined}>
+      {CAMPAIGN_STATUS_LABELS[status]}
+    </span>
+  );
+}
+
+const CAMPAIGN_STATUS_LABELS: Record<CampaignDisplayStatus, string> = {
+  recorded: "recorded",
+  in_progress: "running",
+  record_absent: "record absent",
+  no_world: "no world",
+  record_unparseable: "record unparseable",
+  record_refused: "record refused",
+  record_not_a_file: "record not a file",
+  not_written: "record not written",
+};
+
+const CAMPAIGN_STATUS_TONES: Record<CampaignDisplayStatus, string> = {
+  recorded: "pass",
+  in_progress: "warn",
+  record_absent: "none",
+  no_world: "none",
+  record_unparseable: "fail",
+  record_refused: "fail",
+  record_not_a_file: "fail",
+  not_written: "none",
+};
 
 /** A record field the source does not state. Never a zero, never an empty string. */
 export function NotStated({ what, reason }: { what: string; reason?: string | null }) {

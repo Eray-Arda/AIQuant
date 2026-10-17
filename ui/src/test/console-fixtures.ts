@@ -499,6 +499,8 @@ export const CAMPAIGNS: CampaignsPayload = {
 export const P2_CHAIN_CAMPAIGN: ChainCampaign = {
   campaign_id: "P1-REAL-0007",
   status: "recorded",
+  status_reason: null,
+  world_present: true,
   record_state: "present",
   record_path: "data/reports/phase1/P1-REAL-0007/record.json",
   record_sha256: "a".repeat(64),
@@ -691,7 +693,11 @@ export const P2_CHAIN: P2ChainPayload = {
       ...P2_CHAIN_CAMPAIGN,
       campaign_id: "P1-REAL-0001",
       status: "in_progress",
+      status_reason:
+        "the campaign directory holds a world/ but no record.json yet; the directory, world/ or run.log changed within the last 15 minutes",
+      world_present: true,
       log_tail: P2_CHAIN_LOG_TAIL,
+      run_log_present: true,
       log_tail_reason: null,
       record_state: "absent",
       record_path: "data/reports/phase1/P1-REAL-0001/record.json",
@@ -757,6 +763,79 @@ export const P2_CHAIN_ABSENT: P2ChainPayload = {
   record_filename: "record.json",
 };
 
+/** A recorded campaign whose runtime/cost block carries the measured terms the real path writes. */
+export const P2_CHAIN_MEASURED_CAMPAIGN: ChainCampaign = {
+  ...P2_CHAIN_CAMPAIGN,
+  runtime_cost: {
+    campaign_seconds: "900.5",
+    evaluation_seconds: "400.25",
+    model_cost_per_campaign: "0.05",
+    usd_upper_bounds: { total: "0.1" },
+  },
+};
+
+/**
+ * A recordless campaign that is no longer active: `record_absent`, never running. The service's
+ * activity window has expired, so the browser must not show a live log or a liveness claim.
+ */
+export const P2_CHAIN_RECORD_ABSENT: P2ChainPayload = {
+  as_of_utc: "2026-10-16T14:10:00.000Z",
+  available: true,
+  root: { path: "data/reports/phase1", campaigns: 1, prefix: "P1-REAL-", record_filename: "record.json" },
+  campaigns: [
+    {
+      ...P2_CHAIN_CAMPAIGN,
+      campaign_id: "P1-REAL-0002",
+      status: "record_absent",
+      status_reason:
+        "the campaign directory holds a world/ and no record.json, and nothing in it changed within the last 15 minutes: the campaign ended without writing a record",
+      world_present: true,
+      log_tail: null,
+      run_log_present: false,
+      log_tail_reason: "the campaign's run.log does not exist",
+      record_state: "absent",
+      record_path: "data/reports/phase1/P1-REAL-0002/record.json",
+      record_sha256: null,
+      record_bytes: null,
+      record_mtime_utc: null,
+      record_error: "ENOENT: no such file or directory, stat 'data/reports/phase1/P1-REAL-0002/record.json'",
+      stated_campaign_id: null,
+      campaign_id_matches_directory: null,
+      keys: null,
+      code_commit: null,
+      design: null,
+      design_role: null,
+      scale: null,
+      rounds: null,
+      budget: null,
+      exits: null,
+      evaluations: null,
+      evaluation_failures: null,
+      promotion: null,
+      critic: null,
+      critic_version: null,
+      reuse: null,
+      runtime_cost: null,
+      workers: null,
+      cache: null,
+    },
+  ],
+  invalid: [],
+  summary: {
+    campaigns_listed: 1,
+    records_parsed: 0,
+    records_absent: 1,
+    records_unparseable: 0,
+    records_not_readable: 0,
+    by_campaign: [{ campaign_id: "P1-REAL-0002", record_state: "absent", exits_by_stage: null }],
+    evaluated_canonical_hashes: {
+      carried_by_the_records: false,
+      authority: "the C1 registry: trial_attempt.canonical_hash, which the Trials panel reads",
+      note: "these records carry a canonical hash only for a row they state, never the set of the campaign's evaluated specifications.",
+    },
+  },
+};
+
 /* ------------------------- /console/trials?campaign= fixture ------------------------------- */
 
 /**
@@ -781,7 +860,7 @@ export const TRIALS_CAMPAIGN: TrialsPayload = {
       mechanism: "short-horizon trend continuation",
       expected_sign: "positive",
       falsification_condition: "the sign reverses out of sample",
-      canonical_dsl: SAMPLE_DSL,
+      canonical_dsl: SAMPLE_DSL.replace("strategy: trend_v1", "strategy: trend_30"),
       original_proposal: SAMPLE_DSL,
       parameters: { days: 30, cap: "1/10" },
       null_reasons: {
@@ -813,7 +892,7 @@ export const TRIALS_CAMPAIGN: TrialsPayload = {
       mechanism: "short-horizon trend continuation",
       expected_sign: "positive",
       falsification_condition: "the sign reverses out of sample",
-      canonical_dsl: SAMPLE_DSL,
+      canonical_dsl: SAMPLE_DSL.replace("strategy: trend_v1", "strategy: trend_60"),
       original_proposal: SAMPLE_DSL,
       parameters: { days: 60, cap: "1/10" },
       null_reasons: {
@@ -845,7 +924,7 @@ export const TRIALS_CAMPAIGN: TrialsPayload = {
       mechanism: "funding extremes predict the next-day tilt",
       expected_sign: "negative",
       falsification_condition: "the tilt does not reverse after a funding extreme",
-      canonical_dsl: SAMPLE_DSL,
+      canonical_dsl: SAMPLE_DSL.replace("strategy: trend_v1", "strategy: funding_reversal_7"),
       original_proposal: SAMPLE_DSL,
       parameters: { days: 7, cap: "1/10" },
       null_reasons: {
@@ -903,7 +982,11 @@ export const P2_OVERVIEW: P2OverviewPayload = {
     reuse_reused: overviewMetric(1),
     campaign_seconds: overviewMetric(1200.5),
     evaluation_seconds: overviewMetric(600.25),
-    model_cost: overviewMetric(0.05, ["P1-REAL-0003"], "the record states no runtime_cost"),
+    model_cost: overviewMetric(
+      0.05,
+      ["P1-REAL-0003"],
+      "partial: runtime_cost.model_cost_per_campaign is summed over the 1 of 2 recorded campaigns that state it; not stated by: P1-REAL-0003",
+    ),
     usd_upper_bound: overviewMetric(0.1, ["P1-REAL-0003"], "the record states no priced upper bound"),
     rounds: overviewMetric(3),
   },
