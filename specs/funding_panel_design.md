@@ -426,3 +426,233 @@ mapping and the ledger (`reports/gate_c/recertification.json`; the D149 package 
 `reports/gate_c/previous_v1/`). The new record's status is
 `proceed_to_phase_1_at_certified_budget`; the certified realized budget moved 9 -> 12 unique
 evaluations per campaign, and D174 records the event.
+
+## 10. The funding vocabulary's evaluation wall: the windowed fields computed per cell
+
+**Status: design note written before the fix (the fourth measured wall of the chain).** Authority:
+[G pp.25, 27, 32] (measure before committing; publish runtime; cache shared primitives by versioned
+keys); PD41; the D162/D164 precedent (`specs/p2_design.md` §19/§20: profile, fix value-preservingly,
+guard without a clock).
+
+### 10.1 The measured finding (P1-REAL-0022, the campaign's own world, read-only)
+
+P1-REAL-0022 -- the first campaign under the funding vocabulary -- was stopped after ~70 minutes
+with round 1 incomplete: the parent had written the v2 panel at 20:28 (its cold build ran
+20:04->20:28), then a 3-4 item evaluation batch ran on three workers at ~100 % CPU with 1.6 GB RSS
+each and no progress line (the sink emits one line per finished batch). `sample` showed a flat
+profile of small Python operations (mallocs, dict lookups, `_PyLong_FromSTwoDigits`,
+`binary_op1`, occasional `_PyLong_GCD`) -- no single hotspot, i.e. a very large number of cheap
+operations. The run wrote no registry rows and the id is reusable.
+
+Reproduced here on the same world tables with a funding candidate of exactly the family the
+vocabulary was widened for -- `score: rank(past_funding_sum(days=7))`, `mask: eligible`, the frozen
+block keys, the campaign's own 1,371 decision days and the warm v2 panel -- under `cProfile`, one
+evaluation (a 10-day walk; the score stage evaluates the **whole 1,461-row panel** regardless of
+the walk length):
+
+| the pre-fix evaluation | measured |
+|---|---|
+| `evaluate_trial`, one evaluation | **283.124 s** |
+| -- of it `score_rows` (the score/mask/operand arrays) | **283.071 s** (99.98 %) |
+| -- of it every other stage (walk, moments, packet, IC) | 0.036 s (10 walked days) |
+| `evaluate` calls | 8,704,775 |
+| `_cross_sectional` calls (one per asset cell) | 305,349 |
+| `_rolling` calls (the windowed fields) | **8,094,077** |
+| `panel.column` calls | **56,955,110** |
+| `Fraction._add` calls | **54,301,726** |
+| `Fraction.__new__` calls | 62,125,732 |
+| `sorted` calls (one per eligible asset cell) | 58,994 |
+
+Top call sites by **cumulative** time: `score_rows` 283.071 s; `evaluate_all` 283.071 s; `evaluate`
+282.794 s; `_cross_sectional` 275.417 s; `_rolling` 232.029 s; `builtins.sum` 131.489 s;
+`Fraction.forward` 124.802 s; `Fraction._add` 105.185 s; the window-cell list comprehension
+(`library.py:442`) 55.732 s; `Panel.column` 46.518 s; `Fraction.__new__` 32.217 s; `sorted`
+24.622 s; `field_values` 17.729 s; `isinstance` 17.253 s. By **tottime** the leaders are
+`Fraction._add` 56.745 s, `Fraction.__new__` 28.086 s, `Panel.column` 17.997 s,
+`field_values` 17.729 s, `_rolling` 15.709 s, `isinstance` 13.216 s, `_cross_sectional` 11.866 s.
+
+The denominators are the tape's own, and they are small in absolute terms -- the profile is a large
+number of **cheap** exact operations, not a few giant gcds. Over the panel's 170,565 present
+`funding_rate` cells (1461 x 209; 126,330 `pre_listing` + 2,127 `outage` + 6,327 `terminated` are
+`Missing`), the cell denominators' decimal digit lengths are min 0.30, median **7.22**, max
+**8.13** (numerators: min 0, median **3.61**, max **7.53**); the direct 7-day sums (166,370 of the
+304,095 windows computable over all rows) have denominator digits min 0.30, median **7.83**, max
+**8.13** (numerators: min 0, median **5.12**, max **7.83**). (The example denominators quoted in
+the campaign journal are illustrative; the measured tape's are these.) The eligible cross-section
+is 50 instruments on the usual decision day (median 50, max 50; 60,401 eligible cells over the
+1,461 panel rows; the pre-ledger rows carry 0; 209 declared tape instruments).
+
+The two mechanical causes, both invisible to the D162/D164 fixes (which addressed the world's
+per-day scans and the centred moments):
+
+1. **The windowed fields are recomputed inside every cell.** The reference engine's `rank`
+   implementation evaluates its operand once **per asset cell** of the cross-section
+   (`_cross_sectional`), and an ineligible own cell still evaluates the eligible assets before its
+   index, so the pre-change route makes `Σ_d Σ_j (#eligible assets before j)` operand evaluations
+   per array -- **7,788,728** on this panel (E=50, N=209: about 5,250 per decision, not just E^2),
+   each re-reading the w column cells and re-summing them with exact `Fraction` arithmetic. The
+   route made **8,094,077** window computations and 57 million column reads where 305,349 cells
+   would do. The superlinear term is the rank cross-section (58,994 sorts, one per eligible cell)
+   multiplied by the per-cell window recomputation.
+2. **`ret_1d` is derived from `close` on every read.** `Panel.field_values("ret_1d")` calls
+   `derive_returns(close_rows())` -- the whole 1,461 x 209 panel -- on every call (measured
+   **0.25 s** per derivation), because the column is deliberately never served from the stored
+   copy ("the engine always derives it"). `volatility(days=w)` reads w of them per cell. The
+   consequence is not a slowdown but a non-termination: one `volatility` cell costs w x 0.25 s =
+   1.75 s at w=7, `evaluate_all` has 305,349 cells, and a direct `volatility(days=7)` score is
+   ~6.2 days of derivation work; a direct `ret_1d` reference (305,349 reads) costs ~21 hours, and
+   `rank(ret_1d)` (7.79 M reads + the operand array) ~23 days. This is the part the controller's
+   report saw as the workers pinned with no progress. (`rank(volatility(...))` is a different,
+   pre-existing refusal entirely: `_cross_sectional` requires a rational operand and an
+   irrational `ExactRoot` raises `TypeError` -- measured, and recorded as a finding, not touched
+   here.)
+
+**The panel build itself is not the wall, but it is part of the 70 minutes.** The cold v2 build
+is the pre-existing `newest_bar_before` per-(decision, asset) availability scan (the D152 record:
+1,438.0 s cold), not the funding aggregation: the funding column sums 515,990 settlement rows by
+day slice and the derived `ret_1d` costs one `derive_returns`; both are measured in section 10.4.
+The on-disk cache makes the second campaign's build cheap (measured warm read: **2.633 s**), and
+within one campaign `PanelCache.load_or_build` runs once in the parent -- every evaluation receives
+that same `PanelBuild` through `CampaignRequest.panel` (the workers inherit it by fork), so no
+evaluation rebuilds it.
+
+### 10.2 What changed
+
+* **The windowed fields are memoised per panel.** `Panel` gains a private memo keyed by
+  `(field, window)` for `past_funding_sum` and `volatility`; the first request computes the whole
+  panel's rows with the reference engine's exact per-cell algorithm (the same window cells, the
+  same first-missing rule, the same `sum(values, Fraction(0))`, the same mean/variance/`ExactRoot`
+  construction), and every later cell of every later expression in that evaluation reads the
+  stored row. The memo is populated lazily, so a candidate that never reads a windowed field
+  pays nothing. It lives on the panel object (the campaign's candidate-independent primitive),
+  which the fork pool inherits copy-on-write; because the memo is lazy, each worker pays its own
+  one-time array build (measured 1.06 s for a 7-day funding sum) rather than sharing an array the
+  parent never built.
+* **`ret_1d` is derived once per panel.** `Panel.field_values("ret_1d")` derives the column from
+  `close` on first use -- still from `close`, never from the stored copy -- and serves that same
+  tuple afterwards. The stored physical column is unchanged and remains equal by construction.
+* **A rank/zscore cross-section is computed once per decision.** `evaluate_all` creates a
+  per-evaluation `CrossSectionCache` and threads it through `evaluate`'s recursive calls; the
+  first asset cell of a decision evaluates the operand for every eligible asset once
+  (`_cross_section_values`), sorts the cross-section once, and every later asset cell of that
+  decision reads its own value. A direct one-cell `evaluate(..., cache=None)` keeps the pre-change
+  per-call computation. The cache lives for one `evaluate_all` call and is discarded; it stores the
+  expression object alongside its values, so an `id` key can never be reused while it is live.
+* **`_rolling` dispatches the two windowed fields to the memo.** The generic operators
+  (`delta`, `trailing_mean`, `trailing_sd`) keep their existing recursive evaluation verbatim.
+
+No change to the panel builder, the world, the account walk, the moments, the cache format, the
+vocabulary or any record field. The per-cell values of a cross-section are the same set the
+pre-change loop built in asset-index order; only the number of times the loop runs changes.
+
+### 10.3 The equivalence argument (why no evaluated number moves)
+
+* **The memo computes the pre-change expression, cell by cell.** For row `i` and asset `a`, the
+  pre-change code collects `[column[offset][a] for offset in i-w+1..i]`, returns the **first**
+  `Missing` in that order if any, else `sum(values, Fraction(0))` (and for `volatility` the same
+  mean, centred squares, `squared/(w-1)`, `_rational_sqrt`/`ExactRoot`). The memo runs exactly
+  that loop once per (i, a) and stores its result. Exact `Fraction` arithmetic is deterministic,
+  so the stored value **is** the value every later read would have produced; no identity is
+  substituted and no rounding is introduced.
+* **The boundary rule is the same.** A row with `i - w + 1 < 0` is `Missing(pre_listing)` for every
+  asset, exactly the pre-change early return; rows at or after the edge are computed from the
+  same cells. Degenerate windows (the grammar does not forbid `days=0`) keep the pre-change
+  behaviour, including the `ZeroDivisionError` a `volatility` window of 0 or 1 raises at the same
+  first cell in the same decision-major/asset-minor order. (The memo computes the whole panel on
+  the first read; the evaluator's own entry point evaluates every row of the panel anyway, so the
+  row at which that refusal fires is unchanged on the only path a compiled program takes.)
+* **The memo keys on immutable data.** `Panel.columns` is a tuple of tuples and the panel is a
+  frozen dataclass; the memo fields are excluded from equality and hashing, and every panel
+  instance carries its own memo. A hand-built panel is memoised from its own columns, so the
+  fixture panels (C2/C3/C5) evaluate exactly as before. A declared parameter cannot affect these
+  two fields (they read panel columns only), so a shared panel across a changed parameter table
+  cannot serve a stale value.
+* **The stored `ret_1d` column is not the source.** The derivation still runs `derive_returns` on
+  `close`; the memo serves the result of that derivation. An edited/hand-built panel therefore
+  cannot hide behind a stale stored column, which is the invariant the class docstring pins.
+* **The cross-section cache computes the same entries, in the same order.** For a decision, the
+  pre-change loop evaluated the operand for each eligible asset in panel order, dropped the
+  `Missing` cells (an eligible own cell with a missing operand returned that operand), built
+  `(value, asset, index)` entries in that order, sorted by `(value, asset)`, and took the position
+  of the own asset. `_cross_section_values` performs exactly those steps once, for every asset,
+  and each cell reads its own precomputed value: the same `ordered` list, the same positions, the
+  same mean/variance arithmetic over the same entry list, the same exact-root construction, and
+  the same `not_in_eligible_universe`/`division_by_zero`/own-`Missing` results. The operand is
+  evaluated in the same asset order, so a panel whose `eligible` column carries a non-boolean
+  raises the same `ValueError` from the same scan. The parameters are fixed for one
+  `evaluate_all` call, so the per-evaluation cache cannot mix two declared tables.
+
+### 10.4 The measured before/after
+
+The same read-only world and warm v2 panel; the same candidate (`rank(past_funding_sum(days=7))`,
+`mask: eligible`, the frozen block), 1,371 decision days, packet at `screened`:
+
+| | before | after |
+|---|---|---|
+| one evaluation, no profiler | **86.124 s** | **20.401 s** (4.22x) |
+| -- score stage (`score_rows`) | **67.423 s** | **2.411 s** (27.97x) |
+| -- walk (`run_account`) | 9.763 s | 9.292 s |
+| -- packet / moments / legs / IC / cells | 4.508 / 2.133 / 1.512 / 0.514 / 0.238 s | 4.370 / 2.034 / 1.521 / 0.513 / 0.232 s |
+| one evaluation under `cProfile`, 10 walked days | 283.124 s | **7.247 s** |
+| -- `score_rows` under `cProfile` | 283.071 s | 7.200 s |
+| -- `evaluate` calls | 8,704,775 | **976,448** |
+| -- `_rolling` calls | 8,094,077 | **365,750** |
+| -- `_cross_sectional` calls / sorts | 305,349 / 58,994 | 305,349 / **1,652** |
+| -- `Fraction._add` calls | 54,301,726 | 1,166,938 |
+| one cold `past_funding_sum(days=7)` panel array (305,349 cells) | recomputed per cell: 7,788,728 window sums | **1.058 s**, once (warm read 2 µs) |
+| one cold `volatility(days=7)` panel array | not computable (w x 0.25 s per cell) | **5.564 s**, once |
+| one `derive_returns` per panel (the `ret_1d` memo) | 0.25 s **per read** | 0.25 s once (warm read ~0) |
+| `volatility(days=7)` score, full evaluation | ~6.2 days (305,349 x 7 derivations, extrapolated) | **11.240 s** (score 5.781 s) |
+| `rank(ret_1d)`, full evaluation | ~23 days (7.79 M + 305,349 derivations, extrapolated) | **19.647 s** (score 1.413 s) |
+| funding score + `eligible AND ret_1d > 0` mask, full evaluation | ~21 h (mask derivations, extrapolated) | **18.333 s** (score 3.044 s) |
+| a 4-item funding batch, serial | unbounded (the two pure-funding items are 86 s each; the two `ret_1d`-reading items are ~21 h and ~23 days) | **78.026 s** |
+| the same 4-item batch on 4 fork workers | unbounded (the pool waits for every item; P1-REAL-0022 was stopped at 70 min) | **25.380 s** wall |
+| cold v2 panel build (unchanged) | **1,315.4 s** (21.9 min; `newest_bar_before` ≈ 1,262 s projected) | unchanged |
+| -- the funding aggregation inside it | **0.537 s** (1,460 days, 305,140 cells) | unchanged |
+| warm v2 panel read | 2.633 s | 2.633 s |
+
+The batch's four candidates: `rank(past_funding_sum(days=7))`, `rank(past_funding_sum(days=3))`,
+`rank(past_funding_sum(days=7))` with `eligible AND ret_1d > 0`, and `rank(ret_1d)`; the serial and
+pool runs returned the same `result_hash` and `packet_hash` for every item (the pool's per-item
+wall is 19.8-25.1 s). The parent still pays the world load (~16.5 s) and the warm panel read
+(~2.7 s) once per campaign; the 25.4 s is the evaluation batch the round itself waits on. The memo
+arrays are small beside the inherited world: one 7-day array is **15.2 MiB** of exact values on
+this panel (305,349 cells), so a worker that reads two windows carries ~30 MiB over its inherited
+panel; the benchmark process peaked at 2.9 GB including the world, the decoded panel and the
+evaluation's own arrays (the campaign's workers were observed at 1.6 GB each, the inherited
+world/panel baseline).
+
+The before/after bit-identity: the same `result_hash` (`sha256:95ecc9c8...`) and `packet_hash`
+(`sha256:a26e4860...`), every one of the 1,371 net/gross/no-cost series values, all five equity
+paths, the 1,371 day-record texts (one digest), the summary, the packet quantities and the IC
+series (one digest) compared field by field before and after: **13 of 13 compared fields
+identical** (the D162/D164 comparison). The funding-friction, C2 reference-library and C3/C5/C6
+fixture suites re-verify their hand-derived values in the full check.
+
+### 10.5 Scope
+
+In scope: `src/aiquant/search/dsl/library.py` (the `Panel` memos, the two windowed-field dispatch
+branches and the per-evaluation cross-section cache with its `evaluate`/`evaluate_all` threading)
+and the new guard test. Out of scope: the panel builder and its availability scan, the world, the
+account walk, the moments/packet, the panel-cache format, the vocabulary, the progress sink and
+every certified path. The cold build's 22 minutes is the pre-existing scan the D152 cache was
+designed around; it is measured here, not changed. The `rank(ExactRoot)` refusal (`volatility`'s
+irrational value under a cross-sectional rank) is a pre-existing typing question recorded for the
+controller, not a performance fix.
+
+### 10.6 Named tests
+
+`tests/unit/search/test_c3_funding_cost.py` (the timing-independent guard, the D162/D164 style):
+`::test_the_windowed_field_is_computed_once_per_panel` (a count of large-denominator `Fraction`
+additions: a repeated evaluation of the same `rank(past_funding_sum(...))` node adds **zero** --
+466 at the first read, 0 and 0 after -- while the per-cell control adds its full pass again,
+9,320 each time), `::test_the_rank_cost_is_linear_in_the_cross_section_on_the_fixed_route` (the
+count grows 466 -> 928 (~2x) when the eligible cross-section doubles, against 9,320 -> 37,120
+(~4x) for the per-cell control; the fixed route's count is more than four times smaller),
+`::test_the_ret_1d_column_is_derived_once_per_panel` (one derivation per panel across repeated
+evaluations, against the pre-change `decisions x E x E` = 512/2,048 reads for a doubled
+cross-section; the memoised values equal the hand-derived returns' own ranks) and
+`::test_the_windowed_memos_are_exact_with_holes_and_ineligible_assets` (first-`Missing` reasons,
+ineligible assets, and the `volatility` `ExactRoot` branch). Value equality on the real full path
+is pinned by the existing `test_funding_panel.py` cases plus the pre/post comparison recorded in
+10.4.
