@@ -116,8 +116,7 @@ def test_the_sentence_is_factual_about_the_machinery(real_limits) -> None:  # ty
     refusal = excinfo.value.refusal
     assert refusal.code is RefusalCode.EXPRESSION_DEPTH_EXCEEDED
     assert (
-        refusal.detail
-        == "depth 5 > 4 along AND -> == -> sign -> trailing_mean -> ret_1d "
+        refusal.detail == "depth 5 > 4 along AND -> == -> sign -> trailing_mean -> ret_1d "
         "([G p.35] expression_depth_max)"
     )
 
