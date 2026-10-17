@@ -1617,3 +1617,175 @@ The sentence is **the machinery's own rule, stated once**:
     package uses the parser directly (an empty `variants` list yields the same code and message),
     so no test reads `data/`.
 
+## 16. The declared-symbol converse rule (prompt policy v10, 2026-10-17)
+
+### 16.1 The evidence: the fixed text states only one direction
+
+Two real campaigns record the same failure class, `evaluation_failed:EvaluationInputError`:
+
+| Campaign | Attempt | Family | Symbol the source read | The declared table |
+|---|---|---|---|---|
+| P1-REAL-0015 | `P1-REAL-0015-A0008` | `past_funding_interaction` | `funding_rate_30d` | does not declare it |
+| P1-REAL-0017 | `P1-REAL-0017-A0008` | `past_funding_interaction` | `funding_rate_lag` | does not declare it |
+
+The recorded details are byte-identical apart from the symbol (P1-REAL-0015's, quoted from
+`data/reports/phase1/P1-REAL-0015/record.json`, read read-only in the repository of record):
+
+```
+the compiled program reads the declared parameter(s) ['funding_rate_30d'], which this evaluation
+does not declare; the funding cap has to be declared before evaluation ([G p.27]) and is never
+read from the panel, defaulted or invented
+```
+
+The refusal is correct and is the D155 binding guard
+(`src/aiquant/search/eval/evaluate.py::_declared_parameters_of`): a bare name outside the declared
+field table is a parameter symbol (the parse-stage `parameter_symbols` reading), the declaration is
+the only source of its value, and an undeclared one refuses typed - never read from the panel,
+defaulted or invented ([G p.27]: "The funding cap has to be declared before evaluation"). The
+draw is wasted: the model wrote the symbol it meant and did not declare it.
+
+The fixed text's `declared_parameters` paragraph states only one direction:
+
+> "`declared_parameters` carries the variant's tunable symbols and nothing else, each as [symbol,
+> value] with an exact numeric value ...; the symbol is one the variant's `source` uses."
+
+It says what a declared symbol must be (one the source uses); it never says the **converse** -
+that every symbol the source reads, outside the declared readable fields and the frozen operator
+set, **must** be declared. The model could read "the symbol is one the source uses" as a
+permission, not a total. This is the same class as v6-v9 (a prompt gap the recording correctly
+refused) and the ruling is D165's: **fix the prompt, keep the recording literal**.
+
+**Evidence note.** The two records live under `data/reports/phase1/` (gitignored; not present in
+this worktree). They were read read-only in the repository of record for this design note; no
+record is edited, and no test reads `data/`. The evaluated failure is reproduced offline below on
+the C3 fixture world.
+
+### 16.2 The fix
+
+One sentence is **inserted** into the `declared_parameters` paragraph, immediately after the
+one-directional sentence it completes and before "The block keys ... are never declared
+parameters". Every existing sentence is byte-for-byte; nothing is replaced:
+
+```diff
+ `declared_parameters` carries the variant's tunable symbols and nothing else, each as [symbol,
+ value] with an exact numeric value (a JSON number like 0.01, or a decimal string like "0.01");
+-the symbol is one the variant's `source` uses. The block keys ...
++the symbol is one the variant's `source` uses. Every symbol a `source` reads that is not a
++declared readable field or a frozen operator must appear in `declared_parameters` with an exact
++numeric value; a variant whose `source` reads an undeclared symbol is refused before or at
++evaluation, never defaulted or read from the panel. The block keys ...
+```
+
+The exact sentence, byte-for-byte as `SYSTEM_PROMPT` carries it:
+
+```
+Every symbol a `source` reads that is not a declared readable field or a frozen operator must
+appear in `declared_parameters` with an exact numeric value; a variant whose `source` reads an
+undeclared symbol is refused before or at evaluation, never defaulted or read from the panel.
+```
+
+The sentence is **the binding guard's own rule, stated once**:
+
+* it names the two exempt classes with the request's own vocabulary - a **declared readable
+  field** (`available_inputs.readable_fields`) and a **frozen operator** - and nothing else that
+  could go stale (no family, field name, value or ceiling is baked in; the v4 design rule);
+* "must appear in `declared_parameters` with an exact numeric value" is the response contract's own
+  rule (`variant_from_mapping`: `[symbol, value]`, exact rational, no structures, no booleans);
+* "refused before or at evaluation" is `evaluate_trial`'s own outcome: the pipeline's availability
+  screen refuses an unavailable field/operator **before** evaluation, and the binding guard refuses
+  an undeclared symbol **at** evaluation input binding, before any walk computes. It is not a
+  promise of acceptance;
+* "never defaulted or read from the panel" is the guard's own detail. A future guard that
+  defaulted, invented or panel-read the symbol would contradict the printed rule as well as the
+  tests;
+* the request block, the response sketch, `parse_response`, the re-ask sets and the cap are
+  untouched; the sentence explains the existing contract, it does not change it.
+
+### 16.3 Data contracts
+
+* **No record-shape change.** `proposer_policy_version` is the existing PD53 field; this delta
+  moves its value to `llm-p1-proposer-v10` and adds no key. `evaluation_failures[].code` stays
+  `EvaluationInputError` and its `detail` is unchanged - the two records' bytes stand.
+* **No wire-shape change.** `PROMPT_SCHEMA_VERSION` stays `p1-proposal-request-v2`; the request
+  block's keys and values are untouched.
+* **No parser/compiler/binding change.** `parse_response`, `variant_from_mapping`,
+  `_declared_parameters_of`, the DSL grammar and `COMPILER_VERSION` (`c2-dsl-1`) are untouched, so
+  no canonical hash, certified digest or fixture moves.
+* **Units.** The sentence carries no numeric value or threshold; "exact numeric value" restates
+  the response contract, not a new calibration. Nothing requires a `specs/calibration_spec.yaml`
+  default.
+
+### 16.4 Invariants
+
+* **INV-36 the declared-symbol converse rule is stated once, in the fixed text.**
+  `SYSTEM_PROMPT` contains the sentence verbatim, exactly once.
+  (`test_p1_declared_symbols.py::test_the_fixed_text_states_the_undeclared_symbol_rule`.)
+* **INV-37 the sentence sits beside the `declared_parameters` paragraph.** It follows the
+  one-directional sentence ("...; the symbol is one the variant's `source` uses.") and precedes
+  "The block keys ...", the worked example and the answer sketch.
+  (`::test_the_sentence_completes_the_declared_parameters_rule`.)
+* **INV-38 the binding guard is unchanged and literal.** A compiled program reading an undeclared
+  symbol raises `EvaluationInputError` with the exact recorded detail naming the symbol;
+  `funding_rate_30d` and `funding_rate_lag` are not panel fields, and a declaration of another
+  name does not excuse the symbol.
+  (`::test_the_binding_guard_refuses_an_undeclared_symbol_with_the_recorded_message`; the D155
+  module `test_c3_declared_parameters.py::test_an_undeclared_symbol_refuses_typed_never_as_a_panel_lookup`
+  stays green unchanged.)
+* **INV-39 the full path works both ways.** A variant parsed from a model response whose `source`
+  reads `funding_rate_30d` and whose `declared_parameters` carries it compiles and evaluates on the
+  C3 fixture world; the same source with an empty declaration compiles to the same canonical hash
+  and refuses at the walk with `EvaluationInputError`.
+  (`::test_a_declared_symbol_evaluates_and_the_undeclared_one_refuses`.)
+* **INV-40 the carried text and the version axes.** Policy v10; request schema v2; critic v2;
+  compiler `c2-dsl-1`; the [G p.28] text, the v4 nudge, the v5 scale sentence, the v6 either-or
+  rule, the v7 negation sentence, the v8 expressibility sentence and the v9 at-least-one-variant
+  sentence are byte-for-byte unchanged; the response sketch, `REASK_REFUSALS` and
+  `MAX_PROPOSER_ATTEMPTS` are unchanged.
+  (`::test_the_carried_text_is_byte_for_byte_unchanged`,
+  `::test_the_version_axes_moved_to_v10_and_the_request_did_not`; the earlier modules' pins.)
+* **INV-1..INV-35** hold unchanged: determinism, no overwrite, billed-means-recorded, bounded
+  attempts, the proposer-side vocabularies, the critic's record discipline and the v4-v9 pins.
+
+### 16.5 Failure modes
+
+| Situation | Record | Outcome |
+|---|---|---|
+| the model's source reads an undeclared symbol under v10 | the attempt reaches evaluation; `evaluation_failed:EvaluationInputError` is recorded with the recorded detail | the evaluation refuses at the walk - exactly as before, but now against an explicit printed rule showing the gap is the model's, not the prompt's |
+| the model declares every symbol its source reads | the response parses, compiles and evaluates | evaluation proceeds through the unchanged machinery |
+| a prompt edit drifts from the sentence (a regression) | the byte pin and the placement pin fail offline | `test_p1_declared_symbols.py` is the guard |
+| someone "fixes" the refusal by defaulting, inventing or panel-reading the symbol | the exact-detail and full-path pins fail offline | the recording stays literal (D165/D155) |
+| someone widens `REASK_REFUSALS` or the cap | `test_p1_resilience.py`'s set/cap pins fail offline | the re-ask policy is unchanged (`EvaluationInputError` was never re-askable) |
+| the dry run / fake provider | unchanged; the printed prompt hash moves by design (the system message is part of the hash) | policy v10 recorded beside it |
+
+### 16.6 Acceptance-test mapping
+
+| Brief's acceptance test | Test |
+|---|---|
+| the new sentence is pinned in the fixed text | `tests/unit/search/test_p1_declared_symbols.py::test_the_fixed_text_states_the_undeclared_symbol_rule` (the sentence byte-for-byte; the two exempt classes; the exact-value clause; stated once) |
+| it sits next to the `declared_parameters` paragraph | `::test_the_sentence_completes_the_declared_parameters_rule` (after the one-directional sentence, before the block-keys sentence, the example and the sketch) |
+| the binding guard still refuses an undeclared symbol with the same code/message | `::test_the_binding_guard_refuses_an_undeclared_symbol_with_the_recorded_message` (P1-REAL-0015's exact detail; P1-REAL-0017's symbol; a different declaration does not excuse; no panel field by that name); D155's `test_c3_declared_parameters.py::test_an_undeclared_symbol_refuses_typed_never_as_a_panel_lookup` reused unchanged - no gap was real there, so it is not extended |
+| a variant with its declaration compiles and evaluates on the fixture world; without it, refuses at the walk with `EvaluationInputError` | `::test_a_declared_symbol_evaluates_and_the_undeclared_one_refuses` (parse -> compile -> `evaluate_trial`; the same canonical hash both ways; the declaration changes the outcome, not the text) |
+| every current pin moves to v10 without weakening | `::test_the_version_axes_moved_to_v10_and_the_request_did_not`; `test_p1_proposal_width.py::test_the_policy_version_moved_to_v10_and_the_request_schema_did_not`, `::test_the_v4_width_nudge_is_carried_byte_for_byte_into_v10`; `test_p1_negation_form.py::test_the_version_axes_moved_to_v10_and_the_grammar_did_not`; `test_p1_expressibility.py::test_the_version_axes_moved_to_v10_and_the_request_did_not`; `test_p1_at_least_one_variant.py::test_the_version_axes_moved_to_v10_and_the_request_did_not`; `test_p1_resilience.py::test_the_recording_names_the_reask_policy_version`, `::test_the_campaign_record_carries_the_bumped_policy_version`, `::test_the_dry_run_session_evidence_names_the_policy_and_the_attempts`; `test_p1_card_either_or.py::test_the_response_sketch_and_the_reask_sets_are_unchanged` |
+| the request schema, the start list and the re-ask sets are untouched | the rendered-block pins in `test_p1_expressibility.py::test_the_start_list_publication_is_untouched`, `::test_the_request_block_shape_is_untouched`, `test_p1_declared_symbols.py::test_the_response_sketch_and_the_reask_sets_are_unchanged`, and the committed-tree diff: `prompt.py`'s `as_mapping`, `PROMPT_SCHEMA_VERSION`, `REASK_REFUSALS` and `MAX_PROPOSER_ATTEMPTS` do not change |
+
+### 16.7 Escalations
+
+32. **The converse sentence is package-authored prompt text.** [G p.27] states "The funding cap
+    has to be declared before evaluation"; the converse - every symbol read must be declared - is
+    the D155 binding guard's own invariant, present since the binding fix. The sentence merely
+    states it to the model. It is recorded here for ratification; it has one home
+    (`SYSTEM_PROMPT`), so a controller ruling that phrases it differently moves one sentence and
+    one version.
+33. **The fix informs; it does not guarantee obedience.** If a v10 live campaign reads an
+    undeclared symbol, the recorded `evaluation_failed:EvaluationInputError` after the attempt is
+    the honest outcome; no retry, sleep, cap change, default, panel read or guard relaxation is
+    commissioned (`EvaluationInputError` is not in `REASK_REFUSALS` and stays there).
+34. **The records are v9 evidence and are not rewritten.** Both failures were recorded under
+    `llm-p1-proposer-v9`; this delta changes no record byte. The records are read read-only in the
+    repository of record; `data/` is gitignored and absent from this worktree, and no test reads
+    it.
+35. **`docs/status.md`'s current-policy bullet still names v9.** It is the controller's journal,
+    not this package's file; the controller updates it on the merge (the same note §15.7 item 30
+    made for its own predecessor). No decision-log entry: `docs/decision_log.md` is outside this
+    package's touch set; the controller records the D-number.
+
