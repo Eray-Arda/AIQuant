@@ -10,7 +10,16 @@ The helpers below therefore **preserve the input tower**: a sequence of ``Fracti
 is summed, averaged, differenced and ratioed exactly; the first float in the sequence selects the
 float path for the whole sequence (never a mixed one). No helper returns NaN for a defined input: a
 degenerate input raises or returns ``None``, and the callers turn that into a reason-carrying
-refusal."""
+refusal.
+
+The centred moments of an **exact** sequence are computed from the sequence's own uncentred sums
+(``specs/p2_design.md`` sections 19 and 20): the centred formulation ``Σ(x - m)²`` carries the
+mean's denominator -- the LCM of the series' denominators, tens of thousands of digits on a real
+return series -- into every term, and each addition of two such terms then costs a gcd between two
+enormous, increasingly coprime integers (measured on the complete tape: 76 s for the lag-1
+autocorrelation of 1,371 daily returns). The identities used here are exact in the rationals, so the
+returned value is the *identical* rational the centred formulation produced; a float sequence keeps
+the centred formulation verbatim, so no float result moves."""
 
 from __future__ import annotations
 
@@ -101,31 +110,127 @@ def has_zero_variance(values: Sequence[Number]) -> bool:
 
 
 def _squared_deviations(values: Sequence[Number]) -> list[Number]:
-    """``(x - mean) ** 2`` for every value, in the values' own tower."""
+    """``(x - mean) ** 2`` for every value, in the values' own tower (the float path's own form)."""
     centre = mean(values)
     return [(value - centre) ** 2 for value in values]
 
 
+def _exact_sum(values: Sequence[Number]) -> Fraction:
+    """``Σx`` over an exact sequence (the caller has established the tower is exact)."""
+    return sum((Fraction(value) for value in values), Fraction(0))
+
+
+def _exact_power_sum(values: Sequence[Number], power: int) -> Fraction:
+    """``Σx^k`` over an exact sequence (``k >= 1``): a sum of the series' own powers."""
+    return sum((Fraction(value) ** power for value in values), Fraction(0))
+
+
+def _exact_uncentred_sums(values: Sequence[Number]) -> tuple[Fraction, Fraction]:
+    """``(Σx, Σx²)`` over an exact sequence -- the sums every centred moment is built from."""
+    return _exact_sum(values), _exact_power_sum(values, 2)
+
+
+def _exact_centred_squares(values: Sequence[Number]) -> Fraction:
+    """``Σ(x - m)²`` over an exact sequence, by ``Σx² - (Σx)²/n`` with ``m = (Σx)/n``.
+
+    The identity holds exactly in the rationals (see the module docstring): the summands are the
+    series' own squares, whose denominators do not carry the mean's, and the identity is applied
+    once at the end -- a constant number of large-integer operations instead of one huge gcd per
+    term. The value is the identical rational the centred formulation produced.
+    """
+    count = len(values)
+    total_value, squares = _exact_uncentred_sums(values)
+    return squares - total_value * total_value / count
+
+
+def _exact_centred_lag_sum(values: Sequence[Number]) -> Fraction:
+    """``Σ_t (x_t - m)(x_{t+1} - m)`` over an exact sequence, by the uncentred identity.
+
+    ``Σ_t x_t x_{t+1} - m·(Σ_t x_t + Σ_t x_{t+1}) + (n - 1)·m²`` with ``m = (Σx)/n``: every summand
+    is a product or a partial sum of the series' own terms, so no term carries the mean's
+    denominator (see :func:`_exact_centred_squares`). ``Σ_t x_t`` over the ``n - 1`` pairs is
+    ``Σx - x_{n-1}`` and ``Σ_t x_{t+1}`` is ``Σx - x_0``.
+
+    Raises:
+        StatisticInputError: fewer than two observations (there is no lagged pair to sum).
+    """
+    count = len(values)
+    if count < 2:
+        raise StatisticInputError("a lagged sum needs at least two observations")
+    total_value = _exact_sum(values)
+    mean_value = total_value / count
+    lagged = sum(
+        (Fraction(values[index]) * Fraction(values[index + 1]) for index in range(count - 1)),
+        Fraction(0),
+    )
+    between = 2 * total_value - Fraction(values[0]) - Fraction(values[-1])
+    return lagged - mean_value * between + (count - 1) * mean_value * mean_value
+
+
+def _exact_centred_third_and_second(values: Sequence[Number]) -> tuple[Fraction, Fraction]:
+    """``(Σ(x - m)², Σ(x - m)³)`` over an exact sequence, by the uncentred identities.
+
+    Expanding the product gives ``Σx³ - 3m·Σx² + 2n·m³`` (using ``Σx = n·m``), so again no summand
+    carries the mean's denominator (see :func:`_exact_centred_squares`).
+    """
+    count = len(values)
+    total_value, squares = _exact_uncentred_sums(values)
+    cubes = _exact_power_sum(values, 3)
+    mean_value = total_value / count
+    second = squares - total_value * total_value / count
+    return second, cubes - 3 * mean_value * squares + 2 * count * mean_value**3
+
+
+def _exact_centred_fourth_and_second(values: Sequence[Number]) -> tuple[Fraction, Fraction]:
+    """``(Σ(x - m)², Σ(x - m)⁴)`` over an exact sequence, by the uncentred identities.
+
+    ``Σx⁴ - 4m·Σx³ + 6m²·Σx² - 3n·m⁴`` with ``m = (Σx)/n`` (see :func:`_exact_centred_squares`).
+    """
+    count = len(values)
+    total_value, squares = _exact_uncentred_sums(values)
+    cubes = _exact_power_sum(values, 3)
+    fourths = _exact_power_sum(values, 4)
+    mean_value = total_value / count
+    return (
+        squares - total_value * total_value / count,
+        fourths
+        - 4 * mean_value * cubes
+        + 6 * mean_value * mean_value * squares
+        - 3 * count * mean_value**4,
+    )
+
+
 def population_std(values: Sequence[Number]) -> float:
     """The population standard deviation (divisor ``n``; the house D102 estimator, reused from PB5).
+
+    An exact sequence takes the uncentred identity (:func:`_exact_centred_squares`): the same
+    rational, without a gcd between two enormous integers per term.
 
     Raises:
         StatisticInputError: the sequence is empty.
     """
     if not values:
         raise StatisticInputError("a standard deviation needs at least one observation")
+    if _exact(values):
+        return math.sqrt(float(_exact_centred_squares(values) / len(values)))
     return math.sqrt(float(mean(_squared_deviations(values))))
 
 
 def sample_std(values: Sequence[Number]) -> float:
     """The ``n - 1`` divisor standard deviation (used for the t-statistic context only).
 
+    An exact sequence takes the uncentred identity (:func:`_exact_centred_squares`).
+
     Raises:
         StatisticInputError: fewer than two observations.
     """
     if len(values) < 2:
         raise StatisticInputError("a sample standard deviation needs at least two observations")
-    deviation = total(_squared_deviations(values)) / (len(values) - 1)
+    deviation: Number
+    if _exact(values):
+        deviation = _exact_centred_squares(values) / (len(values) - 1)
+    else:
+        deviation = total(_squared_deviations(values)) / (len(values) - 1)
     return math.sqrt(float(deviation))
 
 
@@ -137,11 +242,20 @@ def skewness_g3(values: Sequence[Number]) -> float:
     """
     if not values:
         raise StatisticInputError("a skewness needs at least one observation")
-    centre = mean(values)
-    second = total([(value - centre) ** 2 for value in values]) / len(values)
-    if float(second) == 0.0:
-        raise StatisticInputError("a zero second moment has no skewness")
-    third = float(total([(value - centre) ** 3 for value in values]) / len(values))
+    second: Number
+    third: float
+    if _exact(values):
+        squared, cubed = _exact_centred_third_and_second(values)
+        second = squared / len(values)
+        if float(second) == 0.0:
+            raise StatisticInputError("a zero second moment has no skewness")
+        third = float(cubed / len(values))
+    else:
+        centre = mean(values)
+        second = total([(value - centre) ** 2 for value in values]) / len(values)
+        if float(second) == 0.0:
+            raise StatisticInputError("a zero second moment has no skewness")
+        third = float(total([(value - centre) ** 3 for value in values]) / len(values))
     deviation = float(second)
     return third / (deviation * math.sqrt(deviation))  # m2 ** 1.5, without a float power
 
@@ -154,11 +268,20 @@ def kurtosis_g4(values: Sequence[Number]) -> float:
     """
     if not values:
         raise StatisticInputError("a kurtosis needs at least one observation")
-    centre = mean(values)
-    second = total([(value - centre) ** 2 for value in values]) / len(values)
-    if float(second) == 0.0:
-        raise StatisticInputError("a zero second moment has no kurtosis")
-    fourth = float(total([(value - centre) ** 4 for value in values]) / len(values))
+    second: Number
+    fourth: float
+    if _exact(values):
+        squared, fourth_power = _exact_centred_fourth_and_second(values)
+        second = squared / len(values)
+        if float(second) == 0.0:
+            raise StatisticInputError("a zero second moment has no kurtosis")
+        fourth = float(fourth_power / len(values))
+    else:
+        centre = mean(values)
+        second = total([(value - centre) ** 2 for value in values]) / len(values)
+        if float(second) == 0.0:
+            raise StatisticInputError("a zero second moment has no kurtosis")
+        fourth = float(total([(value - centre) ** 4 for value in values]) / len(values))
     deviation = float(second)
     return fourth / (deviation * deviation)  # m2 ** 2, without a float power
 
@@ -169,9 +292,18 @@ def lag1_autocorrelation(values: Sequence[Number]) -> Number:
     ``sum (x_t - m)(x_{t+1} - m) / sum (x_t - m)^2`` over ``t = 0 .. n - 2`` -- the estimator PB5
     reports beside every metric. A series shorter than three rows or with zero variance returns 0
     (there is no first-order dependence to report, and it is never a refusal: [G p.20] asks for the
-    number beside the metric, not for a test)."""
+    number beside the metric, not for a test).
+
+    An exact series is computed through the uncentred identities (:func:`_exact_centred_squares`,
+    :func:`_exact_centred_lag_sum`): the identical rationals without the mean's denominator in every
+    term. A float series keeps the centred formulation verbatim."""
     if len(values) < 3:
         return Fraction(0) if _exact(values) else 0.0
+    if _exact(values):
+        exact_denominator = _exact_centred_squares(values)
+        if float(exact_denominator) == 0.0:
+            return Fraction(0)
+        return _exact_centred_lag_sum(values) / exact_denominator
     centre = mean(values)
     numerator = total(
         [
@@ -191,6 +323,11 @@ def pearson_correlation(left: Sequence[Number], right: Sequence[Number]) -> floa
     ``None`` means one of the two series has zero variance (no correlation exists); the caller
     decides whether that refuses the statistic or drops the edge (ES-2 records the clustering rule).
 
+    Two **exact** series are computed through the uncentred sums: ``Σ(x - mx)² = Σx² - (Σx)²/n``
+    and ``Σ(x - mx)(y - my) = Σxy - (Σx)(Σy)/n`` -- the identical rationals, without the means'
+    denominators in every term. Any float in either series keeps the centred formulation verbatim,
+    so no float result moves.
+
     Raises:
         StatisticInputError: the two series have different lengths.
     """
@@ -200,6 +337,21 @@ def pearson_correlation(left: Sequence[Number], right: Sequence[Number]) -> floa
         )
     if not left:
         raise StatisticInputError("a correlation needs at least one observation")
+    if _exact(left) and _exact(right):
+        count = len(left)
+        left_total, left_squares = _exact_uncentred_sums(left)
+        right_total, right_squares = _exact_uncentred_sums(right)
+        exact_left_second = left_squares - left_total * left_total / count
+        exact_right_second = right_squares - right_total * right_total / count
+        if float(exact_left_second) == 0.0 or float(exact_right_second) == 0.0:
+            return None
+        cross = _exact_sum(
+            [Fraction(left[index]) * Fraction(right[index]) for index in range(count)]
+        )
+        exact_covariance = cross - left_total * right_total / count
+        return float(exact_covariance) / (
+            math.sqrt(float(exact_left_second)) * math.sqrt(float(exact_right_second))
+        )
     left_mean = mean(left)
     right_mean = mean(right)
     left_second = total([(value - left_mean) ** 2 for value in left])

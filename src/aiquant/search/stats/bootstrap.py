@@ -24,7 +24,15 @@ truncate to ``n``, one start sequence per resample applied to **every** column (
 sibling dependence structure is fed in), draws in resample order and then block order from
 ``random.Random(seed)``. :class:`ExhaustivePlan` enumerates every start sequence in
 :func:`itertools.product` order -- the deterministic mode the fixture's exactly enumerable tiny case
-uses, and the mode that lets a test check the estimator itself."""
+uses, and the mode that lets a test check the estimator itself.
+
+The **hypothesis test's default mean statistic over an exact family** takes the integer route of
+:func:`_exact_mean_counts` (``specs/p2_design.md`` section 20): every value is written over the
+series' shared denominator, a resample's sum is an integer sum of its blocks, and the
+``resampled >= observed`` comparison is an integer comparison -- the identical count the
+:class:`Fraction` route computes, without one gcd per added term. The generic route below is the
+fallback for a float series and for any other statistic, and it is the one every expectation of the
+fixture pins (the two routes are tested equal on an adversarial series)."""
 
 from __future__ import annotations
 
@@ -41,6 +49,7 @@ from aiquant.search.stats.numeric import (
     Series,
     SeriesMap,
     StatisticInputError,
+    _exact,
     has_zero_variance,
     is_finite_series,
     mean,
@@ -267,6 +276,111 @@ def _resample_statistics(
     return collected, degenerate, drawn
 
 
+def _exact_scaled_terms(values: Series) -> tuple[tuple[int, ...], int] | None:
+    """The series' exact values over one **shared** denominator, or ``None`` for a float series.
+
+    Every exact value ``x_i`` is written ``s_i / D`` with ``D`` the least common multiple of the
+    series' own denominators: the identical rationals, but with the denominator shared across the
+    whole series, so a resample's sum is an integer sum with no per-term reduction (see
+    :func:`_exact_mean_counts`). A float anywhere in the series returns ``None`` -- the caller then
+    keeps the generic :class:`Fraction` route, whose float results must not move.
+    """
+    if not _exact(values):
+        return None
+    terms = [Fraction(value) for value in values]
+    denominator = math.lcm(*(term.denominator for term in terms))
+    return (
+        tuple(term.numerator * (denominator // term.denominator) for term in terms),
+        denominator,
+    )
+
+
+def _block_sums(scaled: Sequence[int], *, starts: int, length: int) -> tuple[int, ...]:
+    """``Σ scaled[s : s + length]`` for every block start ``s``, by a sliding window.
+
+    The blocks of a resample overlap, so their sums are the same few large integers every draw:
+    computing each one once turns a draw's sum into one addition per block instead of one per term.
+    """
+    window = sum(scaled[:length])
+    sums = [window]
+    for start in range(1, starts):
+        window += scaled[start + length - 1] - scaled[start - 1]
+        sums.append(window)
+    return tuple(sums)
+
+
+@dataclass(frozen=True, slots=True)
+class _ExactCounts:
+    """The exact-tower resample outcome: per-column counts, degenerates and draws drawn."""
+
+    counts: dict[str, int]
+    degenerate: dict[str, int]
+    drawn: int
+
+
+def _exact_mean_counts(
+    series_map: Mapping[str, Series], *, block_length: int, plan: ResamplePlan
+) -> _ExactCounts | None:
+    """``count(resampled mean >= observed mean)`` per column, exactly, with no per-term gcd.
+
+    The resampled statistic of :func:`mean_statistic` on the centered series is
+    ``(Σ_{drawn}(x_i - m)) / n`` with ``m = (Σx)/n``; written over the series' shared denominator
+    ``D`` (``x_i = s_i / D``, ``m = S / (n·D)``, ``S = Σ s_i``, ``A = Σ_{drawn} s_i``) it is
+
+    ``(A - S) / (n·D)``,
+
+    and the observed statistic -- the mean of the **un-centered** series (:func:`hypothesis_test`
+    computes it before centering) -- is ``S / (n·D)``. Both carry the same positive denominator, so
+    ``resampled >= observed`` is exactly the integer comparison ``A - S >= S``: one addition per
+    drawn block and one comparison per resample, and no gcd at all. The generic route instead
+    reduces every addition of two enormous, increasingly coprime :class:`Fraction` objects
+    (measured on the complete tape: 6.9 s per resample, 13,291 of 13,738 profiled seconds inside
+    ``math.gcd``; see ``specs/p2_design.md`` section 20).
+
+    Nothing about the estimator moves: the draws come from the same :func:`_start_sequences` in the
+    same seeded order, the resampled statistic is the same rational (``D`` is positive), the
+    comparison is the same comparison, and ``mean_statistic`` is defined for every non-empty
+    resample, so the degenerate count is the same zero. ``None`` means the route does not apply (a
+    float series) and the caller must take the generic route.
+
+    Raises:
+        StatisticInputError: an empty family, unaligned columns, or a non-finite value.
+    """
+    if not series_map:
+        raise StatisticInputError("the synchronized test needs at least one column")
+    lengths = {len(values) for values in series_map.values()}
+    if len(lengths) > 1:
+        raise StatisticInputError("the family's columns must share one common calendar")
+    n_obs = len(next(iter(series_map.values())))
+    blocks = math.ceil(n_obs / block_length)
+    tail = n_obs - (blocks - 1) * block_length
+    starts = n_obs - block_length + 1
+    totals: dict[str, int] = {}
+    full: dict[str, tuple[int, ...]] = {}
+    tails: dict[str, tuple[int, ...]] = {}
+    for candidate, values in series_map.items():
+        _check_values(values, what=candidate)
+        scaled = _exact_scaled_terms(values)
+        if scaled is None:
+            return None
+        terms, _denominator = scaled
+        totals[candidate] = sum(terms)
+        full[candidate] = _block_sums(terms, starts=starts, length=block_length)
+        if tail < block_length:
+            tails[candidate] = _block_sums(terms, starts=starts, length=tail)
+    counts = dict.fromkeys(series_map, 0)
+    drawn = 0
+    for start_sequence in _start_sequences(n_obs, block_length, plan):
+        drawn += 1
+        final = start_sequence[-1]
+        for candidate in series_map:
+            total_draw = sum((full[candidate][start] for start in start_sequence[:-1]), 0)
+            total_draw += tails[candidate][final] if tails else full[candidate][final]
+            if total_draw - totals[candidate] >= totals[candidate]:
+                counts[candidate] += 1
+    return _ExactCounts(counts=counts, degenerate=dict.fromkeys(series_map, 0), drawn=drawn)
+
+
 def hypothesis_test(
     differential: Series,
     *,
@@ -302,22 +416,33 @@ def hypothesis_test(
     observed = statistic(differential)
     if observed is None:
         raise StatisticInputError("the observed statistic is undefined")
-    collected, degenerate, drawn = _resample_statistics(
-        {candidate: differential},
-        block_length=block_length,
-        plan=plan,
-        statistic=statistic,
-        center=True,
+    exact = (
+        _exact_mean_counts({candidate: differential}, block_length=block_length, plan=plan)
+        if statistic is mean_statistic
+        else None
     )
-    values = collected[candidate]
-    count = sum(1 for value in values if value >= observed)
+    if exact is None:
+        collected, degenerate, drawn = _resample_statistics(
+            {candidate: differential},
+            block_length=block_length,
+            plan=plan,
+            statistic=statistic,
+            center=True,
+        )
+        values = collected[candidate]
+        count = sum(1 for value in values if value >= observed)
+        n_degenerate = degenerate[candidate]
+    else:
+        count = exact.counts[candidate]
+        n_degenerate = exact.degenerate[candidate]
+        drawn = exact.drawn
     p_value = Fraction(1 + count, drawn + 1)
     return PValueResult(
         candidate=candidate,
         p_value=p_value,
         count_ge_observed=count,
         repetitions=drawn,
-        n_degenerate=degenerate[candidate],
+        n_degenerate=n_degenerate,
         seed=plan.seed if isinstance(plan, SeededPlan) else None,
         block_length_days=block_length,
         observed_statistic=observed,
@@ -354,19 +479,33 @@ def synchronized_hypothesis_test(
     for candidate, values in series_map.items():
         _check(values, block_length, what=f"the synchronized hypothesis test for {candidate}")
     observed = {candidate: statistic(values) for candidate, values in series_map.items()}
-    collected, degenerate, drawn = _resample_statistics(
-        dict(series_map),
-        block_length=block_length,
-        plan=plan,
-        statistic=statistic,
-        center=True,
+    exact = (
+        _exact_mean_counts(dict(series_map), block_length=block_length, plan=plan)
+        if statistic is mean_statistic
+        else None
     )
+    collected: dict[str, list[Number]] = {}
+    degenerate: dict[str, int] = {}
+    if exact is None:
+        collected, degenerate, drawn = _resample_statistics(
+            dict(series_map),
+            block_length=block_length,
+            plan=plan,
+            statistic=statistic,
+            center=True,
+        )
+    else:
+        degenerate, drawn = exact.degenerate, exact.drawn
     results: dict[str, PValueResult] = {}
     for candidate in series_map:
         observed_value = observed[candidate]
         if observed_value is None:
             raise StatisticInputError(f"{candidate}: the observed statistic is undefined")
-        count = sum(1 for value in collected[candidate] if value >= observed_value)
+        count = (
+            exact.counts[candidate]
+            if exact is not None
+            else sum(1 for value in collected[candidate] if value >= observed_value)
+        )
         p_value = Fraction(1 + count, drawn + 1)
         results[candidate] = PValueResult(
             candidate=candidate,
