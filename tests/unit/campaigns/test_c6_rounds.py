@@ -329,6 +329,29 @@ def test_the_certified_fixture_compiles_every_proposal_and_carries_no_refusal_ke
     assert "feasibility_refusals" not in outcome.record
 
 
+def test_the_certified_fixture_reaches_the_primary_test_and_gains_no_evidence_key(
+    tmp_path: Path,
+) -> None:
+    """The certified fixture campaign **does** reach the primary test — and still gains no key.
+
+    `specs/p2_design.md` §21: the per-candidate ``primary_test_evidence`` list is written by the
+    Phase-1 record writer, not by the frozen runner this certified path goes through. The gate is
+    therefore the **caller's supply**, never ``reaching > 0``: this campaign's kept candidates do
+    reach the test (the §18.1 mechanism test, applied to §21), so a conditional written on the
+    count would have moved the pinned record — and it did not. The two digests above (the fixture
+    record and the certification phase records) are the byte proof beside this mechanism.
+    """
+    outcome = _campaign(
+        tmp_path,
+        critic=ScriptedCritic(),
+        campaign_id="FILTER-CAMP",
+        manifest_id=PIN_MANIFEST_ID,
+    )
+    assert outcome.execution.counts.primary_reaching > 0
+    assert outcome.execution.primary is not None
+    assert "primary_test_evidence" not in outcome.record
+
+
 def test_a_round_count_below_one_refuses(tmp_path: Path) -> None:
     """A campaign proposes at least once: ``0`` and ``-1`` are refused before any call."""
     for bad in (0, -1):
