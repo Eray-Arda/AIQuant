@@ -1925,3 +1925,36 @@ default.
     is recorded here for ratification and has one home (`SYSTEM_PROMPT`).
 41. P1-REAL-0026's record is v11 evidence and is not rewritten; `data/` stays gitignored.
 42. The decision-log row is the controller's (D186).
+
+## 19. The gross-limit literal rule (prompt policy v13, 2026-10-18)
+
+### 19.1 The evidence: sixteen refusals of one shape
+
+P1-REAL-0027's `compile_refusals[]` are sixteen rows, all `UNRESTRICTED_CODE_EXECUTION` with the
+detail `gross_limit must be a decimal literal, got 'cap'`. The recorded source of `A0001` (registry
+`trial_specification`) declares `cap: 49/50` and writes `gross_limit: cap`; `_check_declaration`
+refuses a symbol in any block key (C2's reading; `specs/c2_design.md` FR-6). The refusal is
+correct; the draw is wasted sixteen times in one campaign, and the campaign evaluated nothing.
+
+### 19.2 What changed, and what did not
+
+One sentence after the v12 rolling-signatures sentence states the literal rule and where a tunable
+belongs (the mask or the score). `LLM_PROPOSER_POLICY_VERSION` v12 -> v13. The request schema,
+critic, compiler version and every declaration-position refusal are untouched.
+
+### 19.3 The tests
+
+`tests/unit/search/test_p1_gross_limit_literal.py`: the sentence pin, placement, the machinery facts
+through `compile_source`, the carried v12 sentence and the version axes. The nine policy test
+modules move their current-pin from v12 to v13.
+
+### 19.4 What the search expects
+
+A v13 campaign writes `gross_limit: 0.98` (or another literal) and declares its tunables in the
+mask/score; a symbol there is then evidence about the model's obedience, not a printed-rule gap.
+
+### 19.5 Escalations
+
+43. The sentence states `_check_declaration`'s own rule; recorded here for ratification.
+44. P1-REAL-0027's record is v12 evidence and is not rewritten.
+45. The decision-log rows are the controller's (D186 for v12, D187 for 0027 and v13).

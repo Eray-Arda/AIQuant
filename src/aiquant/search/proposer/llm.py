@@ -86,6 +86,13 @@ __all__ = [
 
 #: The proposer's policy version, recorded in every campaign record ([G p.25], PD53). PD53: "a
 #: prompt change is a new ``proposer_policy_version``, never a silent edit".
+#: **v13 (2026-10-18)** change: one sentence states that ``gross_limit`` is a decimal literal
+#: written in the source (never a declared symbol; a block key is a structural declaration) and
+#: that a tunable threshold belongs in the mask or the score. Evidence: P1-REAL-0027 recorded
+#: sixteen compile refusals of one shape, ``gross_limit must be a decimal literal, got 'cap'``
+#: (the model declared ``cap: 49/50`` and wrote ``gross_limit: cap``). Prompt text only; the
+#: grammar's deliberate refusal stays (docs/phase1_llm_proposer.md section 20; specs/lpr_design.md
+#: section 19).
 #: **v12 (2026-10-18)** change: one sentence states the rolling operators' calling conventions -
 #: ``lag(x, n=<integer>)`` (never ``days``), ``trailing_mean(x, days=<n>)``, ``trailing_sd(x,
 #: days=<n>)``, ``delta(x, days=<n>)`` - and that a rolling call without its window or with the
@@ -208,7 +215,7 @@ __all__ = [
 #: `declared_parameters` / `declared_windows_days` prompt clarification with the worked variant
 #: example, and the bounded re-ask policy (:data:`MAX_PROPOSER_ATTEMPTS`,
 #: :data:`REASK_REFUSALS`). v1 was the initial P1 build.
-LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v12"
+LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v13"
 
 #: The bounded re-ask policy's cap: **one first attempt plus two re-asks** per
 #: :meth:`LlmProposer.propose` request. The controller specified the number (package brief

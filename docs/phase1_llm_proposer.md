@@ -1462,3 +1462,39 @@ test modules.
 * If a v12 campaign still writes `days=` on `lag`, the recorded refusal is the honest outcome; the
   grammar does not relax.
 * P1-REAL-0026's record is v11 evidence and is not rewritten.
+
+## 20. The gross-limit literal rule (design delta, 2026-10-18; prompt policy v13)
+
+**Why, in one paragraph.** P1-REAL-0027, the first campaign on policy v12, recorded sixteen compile
+refusals of one shape: `gross_limit must be a decimal literal, got 'cap'`. Every source declared
+`cap: 49/50` in `declared_parameters` and wrote `gross_limit: cap`. A block key is a structural
+declaration; `_check_declaration` refuses a symbol there (C2's deliberate reading;
+`specs/c2_design.md` FR-6), correctly, and the draw was wasted sixteen times. The guide's tunable is
+the mask's threshold (`quote_volume > floor`), not the gross limit; the prompt's worked example
+writes `gross_limit: 0.98`, but no sentence said the value must be a literal. One sentence now says
+it (D165's precedent: teach the prompt, keep the grammar).
+
+### 20.1 What changed, and what did not
+
+One sentence after the v12 rolling-signatures sentence: `gross_limit` is a decimal literal written
+in the source (`gross_limit: 0.98`), never a declared symbol; a block key is a structural
+declaration, a symbol there is refused before evaluation, and a tunable threshold belongs in the
+mask or the score (e.g. `mask: eligible AND quote_volume > floor` with `floor` declared).
+`LLM_PROPOSER_POLICY_VERSION` v12 -> v13. The grammar, compiler, binding guard, response sketch,
+`REASK_REFUSALS` and the attempt cap are untouched; the [G p.28] text and the v4-v12 sentences are
+carried byte-for-byte.
+
+### 20.2 The tests
+
+`tests/unit/search/test_p1_gross_limit_literal.py` pins the sentence and its placement, derives
+both claims through `compile_source` (a symbol gross_limit refuses with the recorded detail; the
+literal compiles with the mask's `floor` as its only parameter), and checks the carried text and
+version axes. Every policy pin moves v12 -> v13 across the nine policy test modules.
+
+### 20.3 Flagged
+
+* The sentence states the parse stage's own rule; recorded for ratification
+  (`specs/lpr_design.md` section 19.5).
+* The guide's "cap as the tunable symbol" refers to the mask threshold, not the gross limit; the
+  grammar's block-key rule is unchanged and correct.
+* P1-REAL-0027's record is v12 evidence and is not rewritten.

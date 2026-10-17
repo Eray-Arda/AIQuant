@@ -159,8 +159,8 @@ def test_the_response_sketch_and_the_reask_sets_are_unchanged() -> None:
         )
         == REASK_REFUSALS
     )
-    assert LLM_PROPOSER_POLICY_VERSION == "llm-p1-proposer-v12", (
-        "the current policy is v12 (the rolling operators' calling conventions); it "
+    assert LLM_PROPOSER_POLICY_VERSION == "llm-p1-proposer-v13", (
+        "the current policy is v13 (the gross-limit literal rule); it "
         "carries this module's "
         "v6 rule byte-for-byte"
     )

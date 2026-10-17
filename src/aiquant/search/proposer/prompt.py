@@ -116,6 +116,16 @@ rolling call without its window or with the wrong argument name is refused befor
 (policy v12, 2026-10-18; ``docs/phase1_llm_proposer.md`` section 19; ``specs/lpr_design.md``
 section 18). The grammar, the compiler, the binding guard, the response sketch,
 ``REASK_REFUSALS`` and the attempt cap are untouched.
+
+**The gross-limit literal rule is stated in the fixed text.** P1-REAL-0027 (v12's campaign) recorded
+sixteen compile refusals of one shape: ``gross_limit must be a decimal literal, got 'cap'``. The
+model declared ``cap: 49/50`` and wrote ``gross_limit: cap``; the parse stage (C2's deliberate
+reading, ``specs/c2_design.md`` FR-6) refuses a symbol in any block key, and the draw was wasted.
+One sentence now states that ``gross_limit`` is a decimal literal written in the source, never a
+declared symbol, and that a tunable threshold belongs in the mask or the score (policy v13,
+2026-10-18; ``docs/phase1_llm_proposer.md`` section 20; ``specs/lpr_design.md`` section 19). The
+grammar, the compiler, the binding guard, the response sketch, ``REASK_REFUSALS`` and the attempt
+cap are untouched.
 """
 
 from __future__ import annotations
@@ -289,6 +299,17 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: policy version stays v10 (specs/funding_panel_design.md; the acceptance test is
 #: tests/unit/search/test_p1_expressibility.py::test_the_sentence_is_factual_about_the_machinery).
 #:
+#: **The gross-limit literal rule is the twelfth fix (policy v13, 2026-10-18).** P1-REAL-0027
+#: recorded sixteen compile refusals of one shape: ``gross_limit must be a decimal literal, got
+#: 'cap'``. The model declared ``cap: 49/50`` and wrote ``gross_limit: cap``; a block key is a
+#: structural declaration (``specs/c2_design.md`` FR-6: the parse stage refuses a symbol in every
+#: declaration position), and the draw was wasted. One sentence now states that ``gross_limit`` is
+#: a decimal literal written in the source - never a declared symbol - and that a tunable threshold
+#: belongs in the mask or the score. Placed after the rolling-signatures sentence. The grammar, the
+#: compiler, the binding guard, the response sketch, ``REASK_REFUSALS`` and the attempt cap are
+#: untouched; every earlier sentence stays byte-for-byte
+#: (docs/phase1_llm_proposer.md section 20; specs/lpr_design.md section 19).
+#:
 #: **The rolling operators' calling conventions are the eleventh fix (policy v12, 2026-10-18).**
 #: P1-REAL-0026's ten compile refusals are one shape: ``lag(close, days=2)`` - the model
 #: generalized v11's ``days=`` from the windowed fields to ``lag``, which takes ``n=``
@@ -397,6 +418,10 @@ SYSTEM_PROMPT: Final = (
     "`trailing_mean(x, days=<n>)`, `trailing_sd(x, days=<n>)` and `delta(x, days=<n>)` take a grid "
     "window as `days`; a rolling call without its window or with the wrong argument name is "
     "refused before evaluation.\n"
+    "`gross_limit` is written as a decimal literal in the source itself (for example "
+    "`gross_limit: 0.98`), never as a declared symbol: a block key is a structural declaration, a "
+    "symbol there is refused before evaluation, and a tunable threshold belongs in the mask or the "
+    "score (for example `mask: eligible AND quote_volume > floor` with `floor` declared).\n"
     "`declared_windows_days` is a list of whole day counts drawn from the request's window grid, "
     'e.g. [2, 7]: never a unit-suffixed string like "2d" and never a word. `declared_parameters` '
     "carries the variant's tunable symbols and nothing else, each as [symbol, value] with an exact "
