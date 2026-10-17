@@ -1427,3 +1427,38 @@ and the version axes. Every current v10 pin moved to v11 (`test_p1_at_least_one_
   (`71c91612…`) was drawn under `llm-p1-proposer-v10`; this delta changes no recorded byte. The
   record is read read-only; `data/` is gitignored and no test reads it.
 
+
+## 19. The rolling operators' calling conventions (design delta, 2026-10-18; prompt policy v12)
+
+**Why, in one paragraph.** P1-REAL-0026, the first campaign on gpt-6.1-sol, recorded ten compile
+refusals of one shape: `lag needs a non-negative integer shift, got None`. The recorded source
+(`P1-REAL-0026-A0005`) was `rank(lag(close, days=2) / lag(close, days=30) - 1)` - the model applied
+the v11 paragraph's `days=` convention, correctly read, to `lag`, which takes its shift as `n=`. The
+refusal is the grammar's own and stays; the draw is wasted. D165's precedent applies again: the
+fixed text states the calling convention, the machinery is untouched.
+
+### 19.1 What changed, and what did not
+
+One sentence is inserted after the v11 operator-set sentence and before the `declared_windows_days`
+paragraph: `lag(x, n=<integer>)` shifts by a number of decisions (its argument is `n`, never
+`days`); `trailing_mean(x, days=<n>)`, `trailing_sd(x, days=<n>)` and `delta(x, days=<n>)` take a
+grid window as `days`; a rolling call without its window or with the wrong argument name is refused
+before evaluation. `LLM_PROPOSER_POLICY_VERSION` moves v11 -> v12. The grammar, compiler, binding
+guard, response sketch, `REASK_REFUSALS` and the attempt cap are untouched; the [G p.28] text and
+the v4-v11 sentences are carried byte-for-byte.
+
+### 19.2 The tests
+
+`tests/unit/search/test_p1_lag_signature.py` pins the sentence byte-for-byte and its placement,
+re-derives the claims through `compile_source` (`lag(close, n=2)` compiles; `lag(close, days=2)`
+refuses with the recorded detail; `trailing_mean`/`trailing_sd`/`delta` with `days=` compile), and
+checks the carried text and version axes. Every policy pin moves v11 -> v12 across the eight policy
+test modules.
+
+### 19.3 Flagged
+
+* The sentence is package-authored prompt text stating the grammar's own convention; it is recorded
+  for ratification (`specs/lpr_design.md` section 18.5).
+* If a v12 campaign still writes `days=` on `lag`, the recorded refusal is the honest outcome; the
+  grammar does not relax.
+* P1-REAL-0026's record is v11 evidence and is not rewritten.

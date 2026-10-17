@@ -105,6 +105,17 @@ each read only with a grid day count; and the frozen operator set is enumerated 
 ``docs/phase1_llm_proposer.md`` section 18; ``specs/lpr_design.md`` section 17). The grammar, the
 compiler, the binding guard, the response sketch, ``REASK_REFUSALS`` and the attempt cap are
 untouched.
+
+**The rolling operators' calling conventions are stated in the fixed text.** P1-REAL-0026 (the first
+campaign on gpt-6.1-sol) recorded ten compile refusals of one shape: the model wrote
+``lag(close, days=2)``, generalizing the v11 paragraph's ``days=`` from the windowed fields to
+``lag``, which takes its shift as ``n=`` (the grammar's refusal: "lag needs a non-negative integer
+shift, got None"). One sentence now states the four rolling signatures - ``lag(x, n=<integer>)``,
+``trailing_mean(x, days=<n>)``, ``trailing_sd(x, days=<n>)``, ``delta(x, days=<n>)`` - and that a
+rolling call without its window or with the wrong argument name is refused before evaluation
+(policy v12, 2026-10-18; ``docs/phase1_llm_proposer.md`` section 19; ``specs/lpr_design.md``
+section 18). The grammar, the compiler, the binding guard, the response sketch,
+``REASK_REFUSALS`` and the attempt cap are untouched.
 """
 
 from __future__ import annotations
@@ -278,6 +289,17 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: policy version stays v10 (specs/funding_panel_design.md; the acceptance test is
 #: tests/unit/search/test_p1_expressibility.py::test_the_sentence_is_factual_about_the_machinery).
 #:
+#: **The rolling operators' calling conventions are the eleventh fix (policy v12, 2026-10-18).**
+#: P1-REAL-0026's ten compile refusals are one shape: ``lag(close, days=2)`` - the model
+#: generalized v11's ``days=`` from the windowed fields to ``lag``, which takes ``n=``
+#: (``lag needs a non-negative integer shift, got None``). One sentence now states the four rolling
+#: signatures - ``lag(x, n=<integer>)``, ``trailing_mean(x, days=<n>)``, ``trailing_sd(x,
+#: days=<n>)``, ``delta(x, days=<n>)`` - and that a rolling call without its window or with the
+#: wrong argument name is refused before evaluation. Placed after the v11 operator-set paragraph.
+#: The grammar, the compiler, the binding guard, the response sketch, ``REASK_REFUSALS`` and the
+#: attempt cap are untouched; every earlier sentence stays byte-for-byte
+#: (docs/phase1_llm_proposer.md section 19; specs/lpr_design.md section 18).
+#:
 #: **The windowed-field form and the closed operator set are the tenth fix (policy v11,
 #: 2026-10-17).** P1-REAL-0022's re-run drew the funding family and was compile-refused three times
 #: of six: twice ``'sum' is not a frozen operator`` (cross_sectional_momentum,
@@ -370,6 +392,11 @@ SYSTEM_PROMPT: Final = (
     "< <= > >= ==, and AND, OR, NOT; a call to any other name - `sum`, `mean`, `std`, `min`, `max` "
     "included - is not an operator and is refused, and `past_funding_sum(days=<n>)` is the only "
     "summing primitive.\n"
+    "The rolling operators take their arguments explicitly: `lag(x, n=<integer>)` shifts a series "
+    "by a whole number of decisions (its argument is `n`, never `days`), and "
+    "`trailing_mean(x, days=<n>)`, `trailing_sd(x, days=<n>)` and `delta(x, days=<n>)` take a grid "
+    "window as `days`; a rolling call without its window or with the wrong argument name is "
+    "refused before evaluation.\n"
     "`declared_windows_days` is a list of whole day counts drawn from the request's window grid, "
     'e.g. [2, 7]: never a unit-suffixed string like "2d" and never a word. `declared_parameters` '
     "carries the variant's tunable symbols and nothing else, each as [symbol, value] with an exact "

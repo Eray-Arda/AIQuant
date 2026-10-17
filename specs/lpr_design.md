@@ -1880,3 +1880,48 @@ grammar relaxation is commissioned; `WINDOW_UNIT_NOT_EXPLICIT` and
 39. **`docs/status.md` is the controller's journal** and is updated on the merge; the decision-log
     row is the controller's (D178).
 
+
+## 18. The rolling operators' calling conventions (prompt policy v12, 2026-10-18)
+
+### 18.1 The evidence: ten refusals of one shape
+
+P1-REAL-0026's compile refusals (`record.json`, `compile_refusals[]`) are ten rows, all
+`UNRESTRICTED_CODE_EXECUTION` with the detail `lag needs a non-negative integer shift, got None`:
+`A0005`-`A0012` and `A0015`-`A0016`, spanning cross_sectional_momentum, reversal_with_cost_limit and
+past_funding_interaction. The recorded source of `A0005` (the registry's `trial_specification`
+row, the first campaign recorded live) is:
+
+```
+score: rank(lag(close, days=2) / lag(close, days=30) - 1)
+```
+
+`lag_shift` reads the keyword `n` (or positional index 1); `days=2` is a declared keyword of the
+rolling *operators*, but `lag` takes `n`. The model generalized v11's windowed-field convention
+across the operator set. The refusal is correct; the draw is wasted ten times in one campaign.
+
+### 18.2 What changed, and what did not
+
+One sentence after the v11 operator-set paragraph states the four rolling signatures
+(`lag` with `n=`; `trailing_mean`/`trailing_sd`/`delta` with `days=`), and the refusal consequence.
+`LLM_PROPOSER_POLICY_VERSION` v11 -> v12. The request schema stays v2, the critic stays v3, the
+compiler `c2-dsl-1`, and the grammar, compiler, binding guard, response sketch and re-ask sets are
+untouched.
+
+### 18.3 The tests
+
+`tests/unit/search/test_p1_lag_signature.py`: the sentence pin, its placement, the machinery facts
+through `compile_source`, the carried v11 sentence and the version axes. The eight policy test
+modules move their current-pin from v11 to v12. Nothing is skipped or weakened.
+
+### 18.4 What the search expects
+
+A v12 campaign's momentum-shaped variants are written `lag(x, n=<int>)`; a refusal of that shape is
+then evidence about the model's obedience, not a printed-rule gap. No grammar change, no retry, no
+default.
+
+### 18.5 Escalations
+
+40. The sentence is package-authored prompt text stating `grammar.check_structure`'s own rule; it
+    is recorded here for ratification and has one home (`SYSTEM_PROMPT`).
+41. P1-REAL-0026's record is v11 evidence and is not rewritten; `data/` stays gitignored.
+42. The decision-log row is the controller's (D186).

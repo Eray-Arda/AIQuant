@@ -8,7 +8,8 @@ of ``test_p1_request_vocabularies.py``, the v6 card either-or rule of
 ``test_p1_card_either_or.py``, the v7 negation sentence of ``test_p1_negation_form.py``, the v8
 expressibility sentence of ``test_p1_expressibility.py``, the v9 at-least-one-variant rule of
 ``test_p1_at_least_one_variant.py``, the v10 declared-symbol converse rule of
-``test_p1_declared_symbols.py`` and the v11 windowed-field and operator-set paragraph) anchors
+``test_p1_declared_symbols.py``, the v11 windowed-field and operator-set paragraph and the v12
+rolling-signature sentence) anchors
 the draw on the **request's own**
 ``limits`` keys and says the budget is there to be used, keeping [G p.28]'s quality bar ("not a
 target to fill with duplicates"); the nudge paragraph is byte-for-byte what v4 shipped.
@@ -20,7 +21,8 @@ What these tests pin:
   cannot go stale beside the request block it is sent with;
 * the values and the list reach the model only through the canonical request block, which every
   rendered prompt (and every prompt a provider actually receives) carries;
-* the version axes move independently: the prompt *text* moved to policy v11 (the
+* the version axes move independently: the prompt *text* moved to policy v12 (the
+  rolling-signature sentence; v11 was the windowed-field and operator-set paragraph;
   windowed-field form and the closed operator set; v10 was the declared-symbol converse rule of
   ``test_p1_declared_symbols.py``; v9 was the at-least-one-variant
   rule of ``test_p1_at_least_one_variant.py``, v8 the expressibility
@@ -70,9 +72,10 @@ from aiquant.search.proposer.prompt import (
 #: (``test_p1_negation_form.py``), v8 the expressibility sentence
 #: (``test_p1_expressibility.py``), v9 the at-least-one-variant rule
 #: (``test_p1_at_least_one_variant.py``), v10 the declared-symbol converse rule
-#: (``test_p1_declared_symbols.py``) and v11 the windowed-field and operator-set paragraph; the
+#: (``test_p1_declared_symbols.py``), v11 the windowed-field and operator-set paragraph and v12
+#: the rolling-signature sentence; the
 #: nudge text this file pins is v4's, byte-for-byte.
-POLICY_V11 = "llm-p1-proposer-v11"
+POLICY_V12 = "llm-p1-proposer-v12"
 
 #: The request block's schema, unchanged by a prompt-text change (the two axes are independent).
 REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
@@ -82,7 +85,7 @@ REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
 EXAMPLE_NAMES = frozenset({"trend"})
 
 #: The v4 nudge paragraph, byte-for-byte (the line pieces are the constant's own). Policies
-#: v5-v11 changed other parts of the text, not the nudge; this pin carries the v4 text forward.
+#: v5-v12 changed other parts of the text, not the nudge; this pin carries the v4 text forward.
 WIDTH_NUDGE = (
     "The request's `limits` declare this request's budget: up to `max_hypotheses` distinct "
     "hypotheses, each with up to `max_variants_per_hypothesis` declared variants (the [G p.28] "
@@ -128,8 +131,8 @@ def test_the_old_ceiling_only_sentence_is_gone() -> None:
     assert "Propose at most the declared number of hypotheses." not in SYSTEM_PROMPT
 
 
-def test_the_v4_width_nudge_is_carried_byte_for_byte_into_v11() -> None:
-    """Policies v5-v11 changed other text, not the nudge: the v4 paragraph is present."""
+def test_the_v4_width_nudge_is_carried_byte_for_byte_into_v12() -> None:
+    """Policies v5-v12 changed other text, not the nudge: the v4 paragraph is present."""
     assert WIDTH_NUDGE in SYSTEM_PROMPT
 
 
@@ -198,19 +201,20 @@ def test_the_live_proposer_sends_the_nudge_and_the_declared_ceiling() -> None:
 
 
 # --------------------------------------------------------------------------- the version axes
-def test_the_policy_version_moved_to_v11_and_the_request_schema_did_not() -> None:
+def test_the_policy_version_moved_to_v12_and_the_request_schema_did_not() -> None:
     """PD53's two axes: the prompt text is a new policy version; the wire shape is untouched.
 
     The same rule the section-9 delta followed in the other direction: there the request block's
     shape changed (schema v1 -> v2) and the text followed in the same change; here only the text
     changed (eight times: v4's nudge, v5's scale-aware example, v6's card either-or rule, v7's
     negation sentence, v8's expressibility sentence, v9's at-least-one-variant rule, v10's
-    declared-symbol converse rule, then v11's windowed-field and operator-set paragraph), so the
+    declared-symbol converse rule, v11's windowed-field and operator-set paragraph, then v12's
+    rolling-signature sentence), so the
     schema stays v2. The critic's
     version is its own axis: section 12's polarity fix changed *the critic's* prompt, so
     ``LLM_CRITIC_VERSION`` moved to v2 there - not here, and not because of v5-v11.
     """
-    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V11
+    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V12
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
     assert LLM_CRITIC_VERSION == "llm-p1-critic-v3"
 

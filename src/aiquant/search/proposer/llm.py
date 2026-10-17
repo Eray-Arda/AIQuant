@@ -86,6 +86,13 @@ __all__ = [
 
 #: The proposer's policy version, recorded in every campaign record ([G p.25], PD53). PD53: "a
 #: prompt change is a new ``proposer_policy_version``, never a silent edit".
+#: **v12 (2026-10-18)** change: one sentence states the rolling operators' calling conventions -
+#: ``lag(x, n=<integer>)`` (never ``days``), ``trailing_mean(x, days=<n>)``, ``trailing_sd(x,
+#: days=<n>)``, ``delta(x, days=<n>)`` - and that a rolling call without its window or with the
+#: wrong argument name is refused before evaluation. Evidence: P1-REAL-0026 recorded ten compile
+#: refusals of one shape, ``lag(close, days=2)`` (the v11 ``days=`` generalized to ``lag``). Prompt
+#: text only; every earlier sentence byte-for-byte (docs/phase1_llm_proposer.md section 19;
+#: specs/lpr_design.md section 18).
 #: **v11 (2026-10-17)** change: one paragraph in the fixed text states the calling convention of
 #: the two windowed fields - ``past_funding_sum(days=<n>)`` (the exact sum of ``funding_rate``
 #: over the last n completed days) and ``volatility(days=<n>)`` (the trailing sample standard
@@ -201,7 +208,7 @@ __all__ = [
 #: `declared_parameters` / `declared_windows_days` prompt clarification with the worked variant
 #: example, and the bounded re-ask policy (:data:`MAX_PROPOSER_ATTEMPTS`,
 #: :data:`REASK_REFUSALS`). v1 was the initial P1 build.
-LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v11"
+LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v12"
 
 #: The bounded re-ask policy's cap: **one first attempt plus two re-asks** per
 #: :meth:`LlmProposer.propose` request. The controller specified the number (package brief
