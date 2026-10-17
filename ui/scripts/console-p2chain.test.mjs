@@ -717,6 +717,110 @@ describe("the reader's own source", () => {
   });
 });
 
+describe("a campaign that is still running", () => {
+  it("marks a directory with a world and no record in_progress, never a row of zeros", () =>
+    withScratch((root) => {
+      mkdirSync(join(root, "P1-REAL-0010", "world"), { recursive: true });
+      const chain = readChain(root);
+      const campaign = chain.campaigns[0];
+      expect(campaign.status).toBe("in_progress");
+      expect(campaign.world_present).toBe(true);
+      expect(campaign.status_reason).toContain("world/");
+      expect(campaign.record_state).toBe("absent");
+      // every record-shaped block is null, from the record that does not exist yet
+      expect(campaign.budget).toBeNull();
+      expect(campaign.exits).toBeNull();
+      expect(campaign.evaluations).toBeNull();
+      expect(campaign.record_sha256).toBeNull();
+      // no run.log yet: null WITH the reason, never an empty log
+      expect(campaign.run_log_present).toBe(false);
+      expect(campaign.log_tail).toBeNull();
+      expect(campaign.log_tail_reason).toContain("run.log");
+      expect(chain.summary.records_absent).toBe(1);
+    }));
+
+  it("does not call a directory with neither a world nor a record in progress", () =>
+    withScratch((root) => {
+      mkdirSync(join(root, "P1-REAL-0011"), { recursive: true });
+      const campaign = readChain(root).campaigns[0];
+      expect(campaign.status).toBe("no_world");
+      expect(campaign.world_present).toBe(false);
+      expect(campaign.status_reason).toContain("neither");
+    }));
+
+  it("calls a parsed record recorded", () =>
+    withScratch((root) => {
+      writeRecord(root, "P1-REAL-0001", realRecord("P1-REAL-0001"));
+      expect(readChain(root).campaigns[0].status).toBe("recorded");
+      expect(readChain(root).campaigns[0].status_reason).toBeNull();
+    }));
+});
+
+describe("the campaign's run.log", () => {
+  it("returns a bounded tail with its total size, truncation flag and mtime", () =>
+    withScratch((root) => {
+      const directory = join(root, "P1-REAL-0012");
+      mkdirSync(directory, { recursive: true });
+      // longer than the 8 KiB default window, so the head must be hidden
+      const head = "x".repeat(9000);
+      const tail = "the last line of the run\n";
+      const text = `${head}\n${tail}`;
+      writeFileSync(join(directory, "run.log"), text);
+      const campaign = readChain(root).campaigns[0];
+      expect(campaign.run_log_present).toBe(true);
+      expect(campaign.log_tail.truncated).toBe(true);
+      expect(campaign.log_tail.bytes).toBe(Buffer.byteLength(text));
+      expect(campaign.log_tail.text.endsWith("the last line of the run\n")).toBe(true);
+      expect(campaign.log_tail.text.startsWith("x")).toBe(false);
+      expect(campaign.log_tail.mtime_utc).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+      expect(campaign.log_tail_reason).toBeNull();
+    }));
+
+  it("honours a caller's smaller window", () =>
+    withScratch((root) => {
+      const directory = join(root, "P1-REAL-0013");
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, "run.log"), "a\nb\nc\n");
+      const campaign = readChain(root, { logTailBytes: 3 }).campaigns[0];
+      expect(campaign.log_tail.bytes).toBe(6);
+      expect(campaign.log_tail.truncated).toBe(true);
+      expect(campaign.log_tail.text).toBe("c\n");
+    }));
+
+  it("states a missing log as null with a reason", () =>
+    withScratch((root) => {
+      writeRecord(root, "P1-REAL-0001", realRecord("P1-REAL-0001"));
+      const campaign = readChain(root).campaigns[0];
+      expect(campaign.log_tail).toBeNull();
+      expect(campaign.log_tail_reason).toContain("no such file");
+    }));
+});
+
+describe("the primary test's own evidence", () => {
+  it("states the evidence rows and the reached flag the record carries", () =>
+    withScratch((root) => {
+      const record = realRecord("P1-REAL-0007");
+      record.reached_primary_test = true;
+      record.primary_test_evidence = [{ attempt_id: "A1" }, { attempt_id: "A2" }];
+      writeRecord(root, "P1-REAL-0007", record);
+      const campaign = readChain(root).campaigns[0];
+      expect(campaign.reached_primary_test).toBe(true);
+      expect(campaign.primary_test_evidence_rows).toBe(2);
+      expect(campaign.keys.primary_test_evidence).toBe(true);
+    }));
+
+  it("states no evidence array when the record predates the field", () =>
+    withScratch((root) => {
+      const record = realRecord("P1-REAL-0009");
+      record.reached_primary_test = true;
+      writeRecord(root, "P1-REAL-0009", record);
+      const campaign = readChain(root).campaigns[0];
+      expect(campaign.reached_primary_test).toBe(true);
+      expect(campaign.primary_test_evidence_rows).toBeNull();
+      expect(campaign.keys.primary_test_evidence).toBe(false);
+    }));
+});
+
 describe("a record the reader is asked to re-read", () => {
   it("reports the bytes it read, not the bytes it read last time", () =>
     withScratch((root) => {

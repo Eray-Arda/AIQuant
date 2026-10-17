@@ -39,7 +39,18 @@
  *    block when declared (§15, §16.5), its `misses` breakdown included;
  *  - **runtime/cost** ([G p.25] "publish runtime and cost alongside error/power estimates") when the
  *    record carries it — the Phase-1 real path fills it with measured terms (§16.4); **workers** and
- *    **cache** ([G p.32]).
+ *    **cache** ([G p.32]);
+ *  - the **primary test's own evidence**: `reached_primary_test` and the length of the
+ *    `primary_test_evidence` array (the array's rows are the record's; its length is a count, never
+ *    a derived statistic);
+ *  - the **directory-level status**: `status` (recorded, in_progress, no_world, or the record's own
+ *    unreadable state) with `status_reason`. A campaign directory that holds a `world/` and no
+ *    `record.json` is **in progress** (the run has started and has not closed) - it is listed, its
+ *    record-shaped blocks are null, and it is never skipped or shown as a row of zeros;
+ *  - the **bounded `run.log` tail** when `<campaign dir>/run.log` exists: `{text, bytes, truncated,
+ *    mtime_utc}` (default 8 KiB window, hard ceiling 64 KiB; `bytes` is the file's total size and
+ *    `truncated` says the head is hidden). A missing log is `log_tail: null` with a
+ *    `log_tail_reason`, never an empty string.
  *
  * No performance number exists in these records and none is implied: `R_b`/`I_b` are promotion
  * counts, the pass rates live in `stages`/`candidate_level_pass_rates`, and a rate over an empty
@@ -59,6 +70,7 @@
  */
 import { readdirSync, statSync } from "node:fs";
 import { readJsonFile } from "./console-campaigns.mjs";
+import { DEFAULT_LOG_TAIL_BYTES, readLogTail } from "./console-jobs.mjs";
 
 /** The documented chain root (gitignored). */
 export const DEFAULT_CHAIN_ROOT = "data/reports/phase1";
@@ -126,7 +138,7 @@ export function listChainCampaignIds(chainRoot) {
  * A missing root is `available: false` — the chain has not started, which is not the same statement
  * as an empty chain. A root with no matching directory is an empty chain and says so.
  */
-export function readChain(chainRoot) {
+export function readChain(chainRoot, { logTailBytes = DEFAULT_LOG_TAIL_BYTES } = {}) {
   const listed = listChainCampaignIds(chainRoot);
   if (!listed.ok) {
     return {
@@ -142,8 +154,9 @@ export function readChain(chainRoot) {
   const campaigns = [];
   const invalid = [...listed.invalid];
   for (const campaignId of listed.ids) {
-    const recordPath = `${chainRoot}/${campaignId}/${RECORD_FILENAME}`;
-    campaigns.push(readChainRecord(campaignId, recordPath));
+    const campaignDirectory = `${chainRoot}/${campaignId}`;
+    const recordPath = `${campaignDirectory}/${RECORD_FILENAME}`;
+    campaigns.push(readChainRecord(campaignId, recordPath, { campaignDirectory, logTailBytes }));
   }
 
   return {
@@ -156,27 +169,113 @@ export function readChain(chainRoot) {
 }
 
 /** The record's state, decided before its bytes are parsed: five states, never collapsed. */
-function readChainRecord(campaignId, recordPath) {
+function readChainRecord(campaignId, recordPath, { campaignDirectory, logTailBytes }) {
+  const worldPresent = isDirectory(`${campaignDirectory}/world`);
+  const log = readLogTail(`${campaignDirectory}/run.log`, logTailBytes);
+  const where = {
+    campaignId,
+    recordPath,
+    worldPresent,
+    log,
+  };
   let stats;
   try {
     stats = statSync(recordPath);
   } catch (error) {
     // The ordinary "not produced yet": the campaign directory exists and no record was written.
-    return summariseChainRecord(null, { campaignId, recordPath, state: "absent", error: messageOf(error) });
+    return summariseChainRecord(null, { ...where, state: "absent", error: messageOf(error) });
   }
   if (!stats.isFile()) {
-    return summariseChainRecord(null, { campaignId, recordPath, state: "not_a_file", error: "not a regular file" });
+    return summariseChainRecord(null, {
+      ...where,
+      state: "not_a_file",
+      error: "not a regular file",
+    });
   }
   const file = readJsonFile(recordPath);
   if (!file.present) {
     // The file is there and this module refused it (its byte ceiling, most likely). That is NOT
     // "not produced yet", and reporting it as one would be a lie about a record that exists.
-    return summariseChainRecord(null, { campaignId, recordPath, state: "refused", error: file.error ?? null });
+    return summariseChainRecord(null, {
+      ...where,
+      state: "refused",
+      error: file.error ?? null,
+    });
   }
   if (file.parse_error !== null) {
-    return summariseChainRecord(null, { campaignId, recordPath, file, state: "unparseable", error: file.parse_error });
+    return summariseChainRecord(null, {
+      ...where,
+      file,
+      state: "unparseable",
+      error: file.parse_error,
+    });
   }
-  return summariseChainRecord(file.body, { campaignId, recordPath, file, state: "present" });
+  return summariseChainRecord(file.body, { ...where, file, state: "present" });
+}
+
+/** Whether a path is a directory (a symlink is followed: the world root may legitimately be one). */
+function isDirectory(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The status of one campaign directory, and the reason it carries that status.
+ *
+ * `record_state` keeps its five-value vocabulary (the record's own state); `status` adds the
+ * directory-level fact the campaign browser selects on: a campaign directory with a `world/` and
+ * no `record.json` is **in progress**, not skipped and not a row of zeros.
+ */
+function statusOf(state, { worldPresent, error }) {
+  if (state === "present") return { status: "recorded", status_reason: null };
+  if (state === "absent") {
+    return worldPresent
+      ? {
+          status: "in_progress",
+          status_reason:
+            "the campaign directory holds a world/ but no record.json yet; the run has not closed",
+        }
+      : {
+          status: "no_world",
+          status_reason:
+            "the campaign directory holds neither a world/ nor a record.json; it is not a run in progress",
+        };
+  }
+  if (state === "unparseable") {
+    return { status: "record_unparseable", status_reason: error ?? "the record is not valid JSON" };
+  }
+  if (state === "refused") {
+    return { status: "record_refused", status_reason: error ?? "the record was refused" };
+  }
+  return { status: "record_not_a_file", status_reason: error ?? "the record is not a regular file" };
+}
+
+/**
+ * The bounded `run.log` tail. A missing log is null WITH its reason, never an empty string; a
+ * present log reports the file's total byte size (`bytes`), whether the head is hidden
+ * (`truncated`) and the file's mtime.
+ */
+function logTailOf(log) {
+  if (log.present !== true) {
+    return {
+      run_log_present: false,
+      log_tail: null,
+      log_tail_reason: log.error ?? "the campaign's run.log could not be read",
+    };
+  }
+  return {
+    run_log_present: true,
+    log_tail: {
+      text: typeof log.text === "string" ? log.text : "",
+      bytes: log.byte_range?.total_bytes ?? log.size_bytes ?? null,
+      truncated: log.truncated === true,
+      mtime_utc: log.mtime_utc ?? null,
+    },
+    log_tail_reason: null,
+  };
 }
 
 /**
@@ -215,7 +314,18 @@ export function summariseChain(campaigns) {
  * @param {unknown} record      the parsed record, or `null` when there is none to parse
  * @param {object} where        `{campaignId, recordPath, file, state, error}`
  */
-export function summariseChainRecord(record, { campaignId, recordPath, file = null, state = "absent", error = null }) {
+export function summariseChainRecord(
+  record,
+  {
+    campaignId,
+    recordPath,
+    file = null,
+    state = "absent",
+    error = null,
+    worldPresent = false,
+    log = null,
+  },
+) {
   const body = isObject(record) ? record : null;
   const stated = body === null ? null : body.campaign_id;
   const statedCampaignId = typeof stated === "string" ? stated : null;
@@ -224,10 +334,16 @@ export function summariseChainRecord(record, { campaignId, recordPath, file = nu
   const worldHash = generatorValues === null ? null : stringOrNull(generatorValues.tables_world_hash);
   const tablesHash = generator === null ? null : stringOrNull(generator.tables_hash);
   const stages = body !== null && Array.isArray(body.stages) ? body.stages : null;
+  const status = statusOf(state, { worldPresent, error });
+  const tail = logTailOf(log ?? { present: false, error: "no run.log was inspected" });
 
   return {
     campaign_id: campaignId,
-    // The record's state, and its provenance: the path always, the bytes when a file was read.
+    // The record's state, and the directory-level status the campaign browser selects on. A
+    // campaign with a world/ and no record.json is in progress; it is never skipped or zeroed.
+    status: status.status,
+    status_reason: status.status_reason,
+    world_present: worldPresent,
     record_state: state,
     record_path: recordPath,
     record_sha256: file === null ? null : file.sha256,
@@ -235,6 +351,9 @@ export function summariseChainRecord(record, { campaignId, recordPath, file = nu
     record_mtime_utc: file === null ? null : file.mtime_utc,
     // Why the record is not readable, in the reader's own words. `null` when a record was parsed.
     record_error: state === "present" ? null : error,
+    // The campaign's run.log: a bounded tail when it exists, null with the reader's reason when it
+    // does not. `bytes` is the log's total size; `truncated` says the text starts after byte 0.
+    ...tail,
     // A record that names a different campaign id than its directory is a disagreement between two
     // sources: it is reported, never resolved in either direction (the Trials panel's precedent).
     stated_campaign_id: statedCampaignId,
@@ -260,9 +379,22 @@ export function summariseChainRecord(record, { campaignId, recordPath, file = nu
             pipeline_exits: "pipeline_exits" in body,
             evaluation_failures: "evaluation_failures" in body,
             generator_parameters: "generator_parameters" in body,
+            primary_test_evidence: "primary_test_evidence" in body,
+            reached_primary_test: "reached_primary_test" in body,
           },
 
     code_commit: body === null ? null : stringOrNull(body.code_commit),
+    // The primary test's own evidence: the record states the array exactly when a candidate
+    // reached the test (0009 predates the field; `reached_primary_test` still says it arrived).
+    // The count is the array's length, never a derived statistic.
+    reached_primary_test:
+      body === null || typeof body.reached_primary_test !== "boolean"
+        ? null
+        : body.reached_primary_test,
+    primary_test_evidence_rows:
+      body !== null && Array.isArray(body.primary_test_evidence)
+        ? body.primary_test_evidence.length
+        : null,
     design: body === null ? null : stringOrNull(body.design),
     design_role: body === null ? null : stringOrNull(body.design_role),
     scale: body === null ? null : stringOrNull(body.scale),

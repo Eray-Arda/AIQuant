@@ -335,6 +335,13 @@ class CampaignExecution:
     #: the same objects through ``run_campaign``'s ``round_recorder``; this field is the aggregate's
     #: own record of them, so a caller can reconcile what the runner ran with what was recorded.
     round_executions: tuple[CampaignExecution, ...] = ()
+    #: The proposals this execution's round **admitted** under the declared hypothesis ceiling
+    #: (the runner attaches them before the round closes; ``execute_campaign`` alone knows only the
+    #: proposals the pipeline saw). They are in-memory only: no record field, count or hash reads
+    #: them, and the default keeps every certified caller byte-identical. A recorder uses them to
+    #: write the [G p.26] identity/specification rows (the proposal's family, card and DSL source
+    #: exist nowhere else once the proposer has returned).
+    proposals: tuple[Proposal, ...] = ()
 
     @property
     def unique_evaluations_used(self) -> int:
@@ -1444,6 +1451,10 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         evaluated_hashes=tuple(ledger.unique_hashes),
         evaluation_seconds=evaluation_seconds,
         primary_reports=() if report is None else ((report, tuple(updated.values())),),
+        # the pipeline saw exactly these proposals; the round driver replaces this with the wider
+        # ceiling-admitted set (critic- and family-stop-refused proposals included) before closing
+        # the round, because [G p.26]'s hypothesis row exists for every admitted proposal
+        proposals=request.proposals,
     )
 
 

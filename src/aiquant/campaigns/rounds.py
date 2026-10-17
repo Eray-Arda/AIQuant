@@ -521,6 +521,9 @@ def campaign_execution(rounds: Sequence[CampaignRound], *, campaign_id: str) -> 
             entry for round_ in rounds for entry in round_.execution.primary_reports
         ),
         round_executions=(tuple(round_.execution for round_ in rounds) if len(rounds) > 1 else ()),
+        # every round's admitted proposals, in round order: the aggregate a caller records once
+        # (the D170 single-shot baseline) carries the same set the per-round writes saw
+        proposals=tuple(proposal for round_ in rounds for proposal in round_.execution.proposals),
     )
 
 

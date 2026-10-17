@@ -83,12 +83,16 @@ from aiquant.registry.trials import (
     AttemptRecord,
     CampaignReceipt,
     Counts,
+    HypothesisRecord,
     ResultArrayStore,
+    TrialSpecificationRecord,
     canonical_mapping_sha256,
     get_campaign_receipt,
     record_attempt,
     record_campaign,
     record_campaign_receipt,
+    record_hypothesis,
+    record_trial_specification,
     uv_lock_sha256,
 )
 from aiquant.registry.trials import (
@@ -1932,7 +1936,36 @@ def record_campaign_trials(
     """
     store = ResultArrayStore(registry, arrays_root)
     rows = pointers = 0
+    proposals_by_attempt = {proposal.attempt_id: proposal for proposal in execution.proposals}
+    candidates_by_attempt = {candidate.attempt_id: candidate for candidate in execution.candidates}
+    # [G p.26] group 1: one identity/rationale row per **admitted** proposal. The card, family and
+    # declared variant exist only on the proposal object the runner hands over; a critic- or
+    # family-stop-refused proposal is still an admitted hypothesis the campaign spent its ceiling
+    # on, so its row is written too (it has no attempt row because it never entered the pipeline).
+    for proposal in execution.proposals:
+        candidate = candidates_by_attempt.get(proposal.attempt_id)
+        record_hypothesis(
+            registry,
+            _hypothesis_record(
+                proposal,
+                campaign_id=execution.campaign_id,
+                trial_id=None if candidate is None else _candidate_trial_id(candidate),
+            ),
+            code_commit=settings.code_commit,
+        )
     for candidate in execution.candidates:
+        candidate_proposal = proposals_by_attempt.get(candidate.attempt_id)
+        if candidate_proposal is not None:
+            # [G p.26] group 2: the source verbatim, for every candidate that has one - compiled,
+            # duplicate and compile-refused alike. A caller whose execution carries no proposals
+            # (the pre-D180 shape) has no source to record and writes no specification row.
+            record_trial_specification(
+                registry,
+                _specification_record(
+                    candidate, candidate_proposal, campaign_id=execution.campaign_id
+                ),
+                code_commit=settings.code_commit,
+            )
         record = _attempt_record(candidate, campaign_id=execution.campaign_id)
         rows += 1
         record_attempt(
@@ -1954,6 +1987,19 @@ def record_campaign_trials(
             )
             pointers += 2
     for trial in execution.neighborhood_trials:
+        owner = proposals_by_attempt.get(trial.owner_attempt_id)
+        if owner is None:
+            raise CampaignError(
+                f"{trial.attempt_id}: the neighborhood variant's owner proposal "
+                f"{trial.owner_attempt_id!r} is not attached to the round execution, so its "
+                "declared values cannot be recorded (missing is never invented)",
+                CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+            )
+        record_trial_specification(
+            registry,
+            _neighborhood_specification_record(trial, owner, campaign_id=execution.campaign_id),
+            code_commit=settings.code_commit,
+        )
         record = _neighborhood_attempt(trial, campaign_id=execution.campaign_id)
         rows += 1
         record_attempt(
@@ -2139,6 +2185,138 @@ def _state_sequence(candidate: CandidateOutcome) -> tuple[str, ...]:
         ("proposed", "queued", "running", "completed", "screened")
         if _screened(candidate)
         else ("proposed", "queued", "running", "completed", "rejected")
+    )
+
+
+def _candidate_trial_id(candidate: CandidateOutcome) -> str | None:
+    """The candidate's trial id when it compiled, else ``None`` (a failed compilation has none)."""
+    digest = registry_digest(candidate.canonical_hash)
+    return None if digest is None else _trial_id_of(digest)
+
+
+def _declared_parameters_text(
+    proposal: Proposal,
+) -> dict[str, str]:
+    """The declared parameters as exact fraction text (`fraction_text`: ``"n/d"``, no float)."""
+    return {name: fraction_text(value) for name, value in proposal.variant.declared_parameters}
+
+
+def _hypothesis_record(
+    proposal: Proposal, *, campaign_id: str, trial_id: str | None
+) -> HypothesisRecord:
+    """One admitted proposal's [G p.26] identity row: family, card, variant and declarations."""
+    row: dict[str, object] = {
+        "attempt_id": proposal.attempt_id,
+        "campaign_id": campaign_id,
+        "hypothesis_id": f"HYP-{proposal.family}",
+        "family": proposal.family,
+        "variant_name": proposal.variant.name,
+        "card": proposal.card.as_mapping(),
+        "declared_windows_days": list(proposal.variant.declared_windows_days),
+        "declared_parameters": _declared_parameters_text(proposal),
+    }
+    null_reasons: dict[str, str] = {}
+    for field, value in proposal.card.fields:
+        if value is not None:
+            continue
+        reason = proposal.card.reason(field)
+        if reason is None:
+            raise CampaignError(
+                f"{proposal.attempt_id}: the card field {field!r} is null without a reason "
+                "(missing is never zero and never silent)",
+                CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+            )
+        null_reasons[f"card.{field}.value"] = reason
+    return HypothesisRecord(
+        attempt_id=proposal.attempt_id,
+        hypothesis_id=f"HYP-{proposal.family}",
+        campaign_id=campaign_id,
+        trial_id=trial_id,
+        row_json=row,
+        null_reasons_json=null_reasons,
+    )
+
+
+def _specification_record(
+    candidate: CandidateOutcome, proposal: Proposal, *, campaign_id: str
+) -> TrialSpecificationRecord:
+    """One candidate's [G p.26] specification row: the proposal's source, verbatim.
+
+    A compiled candidate (duplicates included) carries its bare canonical hash and trial id; a
+    compile refusal carries a null hash and the refusal code that explains it in ``row_json``.
+    """
+    digest = registry_digest(candidate.canonical_hash)
+    row: dict[str, object] = {
+        "attempt_id": candidate.attempt_id,
+        "campaign_id": campaign_id,
+        "family": proposal.family,
+        "variant_name": proposal.variant.name,
+        "canonical_dsl": proposal.variant.source,
+        "original_proposal": proposal.variant.source,
+        "declared_windows_days": list(proposal.variant.declared_windows_days),
+        "declared_parameters": _declared_parameters_text(proposal),
+        "compiled": candidate.compiled,
+    }
+    if candidate.compiled:
+        if digest is None:  # pragma: no cover - a compiled candidate always carries its digest
+            raise CampaignError(
+                f"{candidate.attempt_id}: a compiled candidate carries no canonical hash",
+                CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+            )
+        trial_id: str | None = _trial_id_of(digest)
+    else:
+        refusal_code = candidate.refused_dsl_code or candidate.refused_code
+        if refusal_code is None:  # pragma: no cover - a compile refusal always names its code
+            raise CampaignError(
+                f"{candidate.attempt_id}: the compile refusal carries no code, so the null "
+                "canonical hash would be unexplained",
+                CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+            )
+        row["refusal_code"] = refusal_code
+        trial_id = None
+    return TrialSpecificationRecord(
+        attempt_id=candidate.attempt_id,
+        campaign_id=campaign_id,
+        canonical_hash=digest,
+        trial_id=trial_id,
+        row_json=row,
+        null_reasons_json={},
+    )
+
+
+def _neighborhood_specification_record(
+    trial: NeighborhoodTrial, owner: Proposal, *, campaign_id: str
+) -> TrialSpecificationRecord:
+    """One neighborhood variant's specification row: its own source and canonical hash.
+
+    The variant is a perturbation of the owner's declared values, so it records the owner's
+    declarations (the values the neighborhood was built from) and its own verbatim source. The
+    variant name says which slot of the owner it is; no value is invented.
+    """
+    digest = registry_digest(trial.canonical_hash)
+    if digest is None:  # pragma: no cover - a ran variant always carries its digest
+        raise CampaignError(
+            f"{trial.attempt_id}: a neighborhood variant carries no canonical hash",
+            CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+        )
+    row: dict[str, object] = {
+        "attempt_id": trial.attempt_id,
+        "campaign_id": campaign_id,
+        "family": trial.owner_family,
+        "variant_name": f"{owner.variant.name}::neighborhood-{trial.slot_index:02d}",
+        "canonical_dsl": trial.source,
+        "original_proposal": trial.source,
+        "declared_windows_days": list(owner.variant.declared_windows_days),
+        "declared_parameters": _declared_parameters_text(owner),
+        "compiled": True,
+    }
+    return TrialSpecificationRecord(
+        attempt_id=trial.attempt_id,
+        campaign_id=campaign_id,
+        canonical_hash=digest,
+        trial_id=_trial_id_of(digest),
+        row_json=row,
+        null_reasons_json={},
     )
 
 

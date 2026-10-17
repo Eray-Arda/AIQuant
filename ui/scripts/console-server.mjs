@@ -53,6 +53,7 @@ import {
 import { DEFAULT_CANDIDATE_LIMIT, MAX_CANDIDATE_LIMIT, readTrials } from "./console-registry.mjs";
 import { DEFAULT_RECORDS_PATH, GATE_C_PATH, readCampaigns, readGateC, readJsonFile } from "./console-campaigns.mjs";
 import { DEFAULT_CHAIN_ROOT, listChainCampaignIds, readChain } from "./console-p2chain.mjs";
+import { buildP2Overview } from "./console-p2overview.mjs";
 import { readFindings } from "./console-findings.mjs";
 import {
   DIST_CONTENT_TYPES,
@@ -82,6 +83,7 @@ export const ENDPOINTS = [
   { path: "/console/findings", what: "promoted candidates, the shortlist, the holdout receipt rows and the declared-but-unbuilt records" },
   { path: "/console/campaigns", what: "the C6 campaign records (stage counts, critic block, promotions, runtime/cost) and the Gate C record" },
   { path: "/console/p2chain", what: "the Phase-1 REAL campaign chain: data/reports/phase1/P1-REAL-<id>/record.json, read-only" },
+  { path: "/console/p2overview", what: "the Phase-1 search overview: totals, averages, the funnel and per-campaign rows from the chain records only" },
   { path: "/artifacts/*", what: "the v1 artifact middleware: reports/ and data/reports/ over a closed allow-list" },
   { path: "/*", what: "the built bundle in ui/dist/ (GET/HEAD only)" },
 ];
@@ -137,16 +139,29 @@ export function createConsoleService({
   const artifactMiddleware = createArtifactMiddleware({ repoRoot, onWarn });
 
   // --- memoisation by source signature ---------------------------------------------------------
-  const memo = { trials: null, campaigns: null, gateC: null, manifest: null, p2chain: null };
+  const memo = { trials: null, campaigns: null, gateC: null, manifest: null, p2chain: null, p2overview: null };
 
   const registrySignature = () => signatureOf([registryPath, `${registryPath}-wal`]);
   const fileSignature = (path) => signatureOf([path]);
 
-  function cachedTrials() {
+  /**
+   * The Trials payload, memoised per registry signature AND per campaign filter.
+   *
+   * A filter is a different SQL query, so it is a different payload; caching it under the
+   * unfiltered key (or vice versa) would serve one campaign's rows for another. The registry is a
+   * 160 MB snapshot per read, so the by-filter cache matters as much as the unfiltered one.
+   */
+  function cachedTrials(campaignId = null) {
     const signature = registrySignature();
-    if (memo.trials !== null && memo.trials.signature === signature) return memo.trials.value;
-    const value = readTrials(registryPath, tempDir, { limit: candidateLimit });
-    memo.trials = { signature, value };
+    const key = campaignId === null ? "" : campaignId;
+    if (memo.trials !== null && memo.trials.signature === signature) {
+      const hit = memo.trials.byCampaign.get(key);
+      if (hit !== undefined) return hit;
+    } else {
+      memo.trials = { signature, byCampaign: new Map() };
+    }
+    const value = readTrials(registryPath, tempDir, { limit: candidateLimit, campaignId });
+    memo.trials.byCampaign.set(key, value);
     return value;
   }
 
@@ -178,17 +193,35 @@ export function createConsoleService({
   function chainSignature() {
     const listing = listChainCampaignIds(chainRoot);
     if (!listing.ok) return `absent:${chainRoot}:${listing.error ?? ""}`;
-    return [
-      `${chainRoot}:${listing.ids.join(",")}`,
-      signatureOf(listing.ids.map((id) => `${chainRoot}/${id}/record.json`)),
-    ].join("|");
+    const paths = [];
+    for (const id of listing.ids) {
+      // The record is the campaign's result; the log advances while the run is live; the world
+      // directory's appearance turns a bare directory into an in-progress campaign. A signature
+      // that missed the latter two would freeze the live tail and the status until the record
+      // appeared.
+      paths.push(`${chainRoot}/${id}/record.json`);
+      paths.push(`${chainRoot}/${id}/run.log`);
+      paths.push(`${chainRoot}/${id}/world`);
+    }
+    return [`${chainRoot}:${listing.ids.join(",")}`, signatureOf(paths)].join("|");
   }
 
   function cachedChain() {
     const signature = chainSignature();
     if (memo.p2chain !== null && memo.p2chain.signature === signature) return memo.p2chain.value;
-    const value = readChain(chainRoot);
+    const value = readChain(chainRoot, { logTailBytes: tailBytes });
     memo.p2chain = { signature, value };
+    return value;
+  }
+
+  /** The search overview, memoised on the same chain signature (records only; never SQLite). */
+  function cachedOverview() {
+    const signature = chainSignature();
+    if (memo.p2overview !== null && memo.p2overview.signature === signature) {
+      return memo.p2overview.value;
+    }
+    const value = buildP2Overview(cachedChain(), { as_of_utc: new Date(now()).toISOString() });
+    memo.p2overview = { signature, value };
     return value;
   }
 
@@ -459,9 +492,22 @@ export function createConsoleService({
     };
   }
 
-  function trials() {
-    const payload = cachedTrials();
-    return { as_of_utc: new Date(now()).toISOString(), ...payload, limit: candidateLimit, max_limit: MAX_CANDIDATE_LIMIT };
+  /**
+   * `/console/trials[?campaign=<id>]`.
+   *
+   * The campaign is a query value, never a path: it is passed to the reader as a BOUND SQL
+   * parameter. An empty value means no filter (the pre-D180 response).
+   */
+  function trials(url) {
+    const requested = url.searchParams.get("campaign");
+    const campaignId = requested === null || requested === "" ? null : requested;
+    const payload = cachedTrials(campaignId);
+    return {
+      as_of_utc: new Date(now()).toISOString(),
+      ...payload,
+      limit: candidateLimit,
+      max_limit: MAX_CANDIDATE_LIMIT,
+    };
   }
 
   function findings() {
@@ -484,9 +530,15 @@ export function createConsoleService({
     return { as_of_utc: new Date(now()).toISOString(), ...cachedChain() };
   }
 
+  function p2overview() {
+    // The computed body is memoised on the chain's bytes; the observation time is per request,
+    // exactly as /console/p2chain's own as_of_utc is (a cached clock would freeze the panel).
+    return { ...cachedOverview(), as_of_utc: new Date(now()).toISOString() };
+  }
+
   // --- HTTP ------------------------------------------------------------------------------------
 
-  function handleConsole(req, res, pathname) {
+  function handleConsole(req, res, pathname, url) {
     if (!ALLOWED_METHODS.has(req.method ?? "")) {
       methodNotAllowed(res);
       return;
@@ -504,7 +556,7 @@ export function createConsoleService({
           payload = activity();
           break;
         case "/trials":
-          payload = trials();
+          payload = trials(url);
           break;
         case "/findings":
           payload = findings();
@@ -514,6 +566,9 @@ export function createConsoleService({
           break;
         case "/p2chain":
           payload = p2chain();
+          break;
+        case "/p2overview":
+          payload = p2overview();
           break;
         default:
           sendJson(req, res, 404, { error: "not_found", path: `${CONSOLE_BASE}${pathname}` });
@@ -579,7 +634,7 @@ export function createConsoleService({
     const pathname = url.pathname;
 
     if (pathname === CONSOLE_BASE || pathname.startsWith(`${CONSOLE_BASE}/`)) {
-      handleConsole(req, res, pathname.slice(CONSOLE_BASE.length) || "/");
+      handleConsole(req, res, pathname.slice(CONSOLE_BASE.length) || "/", url);
       return;
     }
     // The artifact middleware owns /artifacts and calls on when the path is not its own.
@@ -594,20 +649,21 @@ export function createConsoleService({
    * `connect-src 'self'` Content-Security-Policy intact.
    */
   function handleApi(req, res, next) {
-    let pathname;
+    let url;
     try {
-      pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+      url = new URL(req.url ?? "/", "http://127.0.0.1");
     } catch {
       if (typeof next === "function") next();
       else notFound(res);
       return;
     }
+    const pathname = url.pathname;
     if (pathname !== CONSOLE_BASE && !pathname.startsWith(`${CONSOLE_BASE}/`)) {
       if (typeof next === "function") next();
       else notFound(res);
       return;
     }
-    handleConsole(req, res, pathname.slice(CONSOLE_BASE.length) || "/");
+    handleConsole(req, res, pathname.slice(CONSOLE_BASE.length) || "/", url);
   }
 
   return {
