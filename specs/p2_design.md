@@ -2108,3 +2108,166 @@ batch sizes the work implies),
 sink: identical `record_sha256`, identical counts and identical `evaluation_seconds`) and
 `::test_a_campaign_with_no_clock_says_unmeasured_and_never_a_zero` (the honest missing value, the empty
 batch and the absent reason).
+
+## 20. The primary test's exact-rational statistics: the exact-only branch rule, the equivalence, and the benchmark
+
+### 20.1 The measured finding (P1-REAL-0009, the campaign's own world tables, read-only)
+
+The 0009 re-run -- the first campaign to reach the deep stages on the complete tape -- got through the
+feasibility screen, the cost scenarios and four neighborhood studies, and then **stalled in the
+primary test**. The parent process (a one-item batch runs in the parent by design,
+`worker_cap_is_one`) sat at ~100 % CPU; `sample` on it put **2,248 of 2,278 samples (98.7 %) inside
+`_PyLong_GCD`**, reached through `slot_nb_add -> builtin_sum` -- `fractions.Fraction`'s normalisation
+of two enormous integers, inside a `sum`. The controller stopped the campaign (no registry rows; the
+id clean).
+
+Reproduced here on the same read-only world tables, with the broad book's own **1,371 exact daily
+net returns** (the D162 fixer's cached full-span walk: 1,364 distinct denominators of 22-24 digits, so
+the series' mean carries **28,105 digits** and each centred square **56,211**), profiled at the
+campaign's own scale:
+
+| the primary test's exact paths, 1,371 exact returns | before | after |
+|---|---|---|
+| `lag1_autocorrelation` (the dependence row) | **76.00 s** | **0.75 s** |
+| `sample_std` (the t > 2 context row) | **30.79 s** | **0.37 s** |
+| `pearson_correlation` (one pair of the cross table) | **107.78 s** | **1.03 s** |
+| `has_zero_variance` (the t-statistic's guard) | 0.26 s | 0.26 s (unchanged) |
+| one bootstrap resample's `mean_statistic` | **6.87 s** | **0.538 ms** |
+
+The `cProfile` of the pre-change resampling names the wall exactly: **13,291 of the 13,738 profiled
+seconds (96.8 %) inside `math.gcd`** for two resamples -- each call a reduction between two
+~56,000-digit operands with a growing, increasingly coprime denominator, entered from
+`Fraction._add` through `builtin_sum`. The frozen spec's `bootstrap.finalist_repetitions = 10000`
+([G p.20]: "Use 1,000 repetitions for a cheap diagnostic and 10,000 for a finalist test") means the
+stalled stage was not one centred sum but **10,000 such sums per candidate** -- ~19 hours per
+candidate at the measured per-resample cost, with the dependence rows (76 s each) and the cross table
+(108 s per pair) on top.
+
+### 20.2 What changed
+
+**(a) The centred moments take an exact-only branch** (`search/stats/numeric.py`). Where the tower is
+exact -- every value an `int`/`Fraction`, i.e. `_exact(values)` -- the module now computes the centred
+moments from the series' **own uncentred sums**:
+
+* `Σ(x - m)² = Σx² - (Σx)²/n`,
+* `Σ_t (x_t - m)(x_{t+1} - m) = Σ_t x_t x_{t+1} - m·(Σ_t x_t + Σ_t x_{t+1}) + (n - 1)·m²`,
+* `Σ(x - m)³ = Σx³ - 3m·Σx² + 2n·m³` and `Σ(x - m)⁴ = Σx⁴ - 4m·Σx³ + 6m²·Σx² - 3n·m⁴` (both using
+  `Σx = n·m`), and `Σ(x - mx)(y - my) = Σxy - (Σx)(Σy)/n`,
+
+so no summand carries the mean's denominator: the summands are the series' own powers and products,
+whose denominators are the terms' own, and each identity is applied once at the end. A sequence with
+**any float** keeps the centred formulation verbatim (the module's existing tower rule: the first
+float selects the float path for the whole sequence) -- no value crosses towers and no float result
+moves. `lag1_autocorrelation`, `population_std`, `sample_std`, `skewness_g3`, `kurtosis_g4` and
+`pearson_correlation` are the six entry points. `has_zero_variance`'s exact branch is already the
+first value's own centred form (it does not carry the mean's denominator; measured 0.26 s) and is
+untouched.
+
+**(b) The hypothesis test's resample arithmetic is integer** (`search/stats/bootstrap.py`). The
+default `mean_statistic` over an exact family is now computed by `_exact_mean_counts`: every value is
+written over the series' **shared** denominator `D` (the LCM of its own denominators, `x_i = s_i/D`),
+each block's scaled sum is computed once, and each draw's sum is the sum of its blocks' sums (the
+draws' blocks overlap, so this turns one addition per *term* into one per *block*). The centering and
+the comparison are carried out in the same integers: with `S = Σ s_i` and `A = Σ_{drawn} s_i`, the
+resampled statistic is `(A - S)/(n·D)` and the observed statistic is `S/(n·D)` -- one positive
+denominator, so `resampled >= observed` is exactly the integer comparison `A - S >= S`. Nothing is
+materialised per draw and **no reduction runs inside the draw loop**. The generic `Fraction` route is
+unchanged and remains the route for a float family, for any other statistic, and for
+`confidence_interval` (which materialises its resampled statistics for the percentile sort and has no
+caller in the campaign path).
+
+### 20.3 The equivalence argument (why no evaluated number moves)
+
+* **The identities are exact in the rationals.** Every operation on an exact sequence is exact
+  `Fraction` arithmetic (`+`, `-`, `*`, `/` by an `int`), so the identity's result is the *identical*
+  rational the centred formulation produced, and `Fraction` normalises both to the same
+  numerator/denominator pair. The exact branch never enters the float tower, and the float branch is
+  the pre-change code, verbatim.
+* **The resamples are the same draws, in the same order.** `_exact_mean_counts` consumes
+  `_start_sequences` -- the one `random.Random(seed)` in the ratified R11 order -- exactly once per
+  resample, in the same loop position and with the same validation order as `_resample_statistics`.
+  The exhaustive plan's `itertools.product` order is likewise untouched.
+* **The comparison is the same comparison.** Both statistics are written over the same positive
+  denominator `n·D`, so `a/d >= b/d` iff `a >= b`: the count -- and therefore
+  `p = (1 + count)/(drawn + 1)` -- is the identical integer. The observed statistic,
+  `mean_statistic` of the *un-centered* series, is still computed through the public helper, and
+  `mean_statistic` is defined for every non-empty resample, so the degenerate count is the same zero
+  on both routes. Every field of `PValueResult` (candidate, p-value, count, repetitions, degenerates,
+  seed, block length, observed statistic, Monte-Carlo error, notes) is therefore unchanged, and with
+  it `PrimaryTestReport`'s outcomes, dependence rows, cross table and t-statistics.
+* **The certified paths do not touch these functions.** The evaluation walk's moments live in
+  `search/eval/packet.py` (D162's own uncentred route, untouched here); `search/stats/numeric.py` is
+  the survivor/primary statistics path. The pinned digests `41beacce…` (the certified fixture record)
+  and `ebdfb193…` (the phase records) re-verify, and the primary test's own report is compared
+  byte-for-byte before/after on the campaign's series (20.4).
+
+### 20.4 The measured before/after
+
+The campaign's own broad book, the primary test run through its real entry point (`primary_test`,
+the frozen C4 parameters, seed 20261017, block length 7) on **two** candidates -- the walk's net and
+gross paths less its own no-cost path, 1,371 exact daily excess returns each:
+
+| | before | after |
+|---|---|---|
+| one resample's `mean_statistic`, per candidate, on the differentials | 15.4 s | **0.808 ms** |
+| one resample's `mean_statistic`, per candidate, on the walk's net returns | 6.87 s | **0.538 ms** |
+| `lag1_autocorrelation`, per candidate, on the walk's net returns | **76.00 s** | **0.75 s** |
+| `sample_std`, per candidate, on the same series | **30.79 s** | **0.37 s** |
+| `pearson_correlation`, per pair, on the same series | **107.78 s** | **1.03 s** |
+| `has_zero_variance`, per candidate, on the same series | 0.26 s | 0.26 s (unchanged) |
+| the whole primary test, 2 candidates, 40 repetitions | **1,885.3 s** | **9.9 s** |
+| the whole primary test, 2 candidates, 1,000 repetitions | ~8.7 h (extrapolated) | **11.5 s** |
+| the whole primary test, 2 candidates, 10,000 repetitions | ~86 h (extrapolated) | **25.9 s** |
+| one full 1,371-day evaluation (the D162 harness) | 636.462 s | **29.647 s** |
+
+The 1,000- and 10,000-repetition "before" figures are the measured per-resample cost applied to the
+declared repetition counts plus the measured fixed part of the 40-repetition run (the dependence
+rows, the cross table and the t-statistics are repetition-independent); the pre-change run at 40
+repetitions took 31 min 25 s, and `bootstrap.finalist_repetitions` is 10,000. The whole evaluation
+misses no byte either: its `result_hash` (`sha256:eefebc13…`) and `packet_hash`
+(`sha256:a872914d…`) are D162's own, re-derived here in 29.647 s (`search/eval` does not import
+`search/stats`; the walk's moments are packet.py's own route).
+
+... and the primary test's **report is byte-identical** before and after on the same series, seed,
+block length and repetition count: every p-value, threshold, adjusted p-value and decision, the
+two dependence rows (41,679- and 41,657-digit means, 83,363- and 83,327-digit autocorrelations), the
+cross-strategy correlation (`0.9658961078526022`) and both t-statistics. The tag-free report's
+SHA-256 is `2a2deebc…` on the pre-change run, on the post-change run and on a repeat of it --
+three runs, one digest. The counts are intermediate (4 and 16 of the 40 resamples, i.e.
+p = 5/41 and 17/41), not a degenerate all-or-nothing case, and the two routes also return identical
+`PValueResult` objects on the same differentials at other seeds and block lengths (7 and 30 days,
+seeds 1 and 12,345).
+
+### 20.5 Scope
+
+In scope: `search/stats/numeric.py` (the six entry points' exact branches and the uncentred helpers
+behind them) and `search/stats/bootstrap.py` (`_exact_scaled_terms`, `_block_sums`,
+`_exact_mean_counts`, and the two hypothesis-test call sites). Out of scope: every evaluated value,
+every record byte, the registry, the budget, the region gate, both modules' float towers,
+`confidence_interval`'s generic route, `search/eval/packet.py`'s own moment route (D162) and every
+certified path. Neither route is memory-bound here: peak resident was ~0.96 GB on the exact route
+and ~1.0 GB on the generic route, each measured on the same two-candidate family (the huge-integer
+allocations dominate on both sides; the exact route's working set is the shared-denominator terms
+and their block sums -- ~35 MB per 1,371-term column on this family -- while the generic route
+allocates a fresh ~23 KB :class:`Fraction` per resample and the intermediates of 1,371 enormous
+reductions per draw).
+
+### 20.6 Named tests
+
+`test_c4_exact_cost.py::test_the_exact_statistics_are_the_naive_centred_values` (a 60-term series of
+distinct prime denominators whose mean carries > 300 digits: every rewritten statistic equals the
+centred formulation's own rationals, the float-returning ones included; the constant and tiny
+series' special cases survive),
+`::test_a_float_series_keeps_the_centred_formulation` (the float tower's arithmetic untouched, and a
+float family declines the exact bootstrap route),
+`::test_the_exact_bootstrap_route_counts_the_same_resamples` (the public hypothesis test on an
+adversarial family -- three seeds, four block lengths, plus the exactly enumerable `ExhaustivePlan`
+case -- against the :class:`Fraction` route forced through a monkeypatched `_exact_mean_counts`:
+identical counts, p-values, degenerates, repetitions and observed statistics),
+`::test_the_autocorrelation_does_not_run_a_chain_of_enormous_gcds` (the timing-independent guard: the
+count of gcds whose **two** operands exceed 100 digits is constant in the series length on the
+uncentred route -- measured 12 at 20 terms and 12 at 60 -- while the centred control grows with it --
+112 and 352) and
+`::test_the_bootstrap_does_not_run_a_chain_of_enormous_gcds` (the same guard on the resample
+arithmetic: **0** enormous-enormous gcds on 6 and on 24 draws on the exact route, against 552 and
+2,208 on the Fraction control).
