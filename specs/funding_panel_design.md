@@ -211,7 +211,8 @@ is data access and input validation, and it maps as follows:
   the split, the frozen spec block, the canonical node, its required history, its universe and the
   compiler version. No existing program's node text or world bytes change. A node that reads the
   new fields could not previously be evaluated (the reference engine raised on the absent column),
-  so no stale cached array exists to be served under an unchanged key.
+  so no stale cached array exists to be served under an unchanged key. The C3 fixture's pinned key
+  components and string (`test_c3_05_cache_key_components_and_string`) still re-derive exactly.
 * **The panel build's identity moves by design**: the builder's conventions changed, so
   `PANEL_CACHE_VERSION` moves `p2panel:v1` -> `p2panel:v2` (its own documented rule: "bump it
   whenever the builder's conventions change"). `panel_key` = sha256(version + the world's own
