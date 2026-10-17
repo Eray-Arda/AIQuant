@@ -11,10 +11,13 @@ import type {
   CampaignsPayload,
   Candidate,
   ChainCampaign,
+  ChainLogTail,
   FindingsPayload,
   JobStatus,
+  OverviewMetric,
   OverviewPayload,
   P2ChainPayload,
+  P2OverviewPayload,
   TrialsPayload,
 } from "../console/types";
 
@@ -489,12 +492,13 @@ export const CAMPAIGNS: CampaignsPayload = {
 
 /**
  * One campaign of the Phase-1 real chain, carrying the blocks the real records carry: the exits map,
- * the evaluation stage row, the critic block, `workers`, `cache` — and `runtime_cost: null`, which
+ * the evaluation stage row, the critic block, `workers`, `cache` - and `runtime_cost: null`, which
  * is what a certified-runner record writes. `P2_CHAIN_BARE` below drops the optional blocks, so the
  * panel's absent-field rule is exercised against the same shape.
  */
 export const P2_CHAIN_CAMPAIGN: ChainCampaign = {
   campaign_id: "P1-REAL-0007",
+  status: "recorded",
   record_state: "present",
   record_path: "data/reports/phase1/P1-REAL-0007/record.json",
   record_sha256: "a".repeat(64),
@@ -636,7 +640,7 @@ export const P2_CHAIN_CAMPAIGN: ChainCampaign = {
   cache: { version: "p2panel:v1", hits: 1, misses: 0, keys: ["d".repeat(64)], world_digest: "sha256:" + "e".repeat(64) },
 };
 
-/** The same campaign with every optional block absent — the absent-field rule's fixture. */
+/** The same campaign with every optional block absent - the absent-field rule's fixture. */
 export const P2_CHAIN_BARE: ChainCampaign = {
   ...P2_CHAIN_CAMPAIGN,
   campaign_id: "P1-REAL-0003",
@@ -666,6 +670,18 @@ export const P2_CHAIN_BARE: ChainCampaign = {
   },
 };
 
+/** The bounded tail of a running campaign's run.log, as the extended service states it. */
+export const P2_CHAIN_LOG_TAIL: ChainLogTail = {
+  text: [
+    "P1-REAL-0001 round 1: 3 proposals drawn",
+    "P1-REAL-0001 round 1: evaluation 1 of 3 completed",
+    "P1-REAL-0001 round 1: evaluation 2 running",
+  ].join("\n"),
+  bytes: 4096,
+  truncated: true,
+  mtime_utc: "2026-10-16T14:12:00.000Z",
+};
+
 export const P2_CHAIN: P2ChainPayload = {
   as_of_utc: "2026-10-16T14:10:00.000Z",
   available: true,
@@ -674,6 +690,9 @@ export const P2_CHAIN: P2ChainPayload = {
     {
       ...P2_CHAIN_CAMPAIGN,
       campaign_id: "P1-REAL-0001",
+      status: "in_progress",
+      log_tail: P2_CHAIN_LOG_TAIL,
+      log_tail_reason: null,
       record_state: "absent",
       record_path: "data/reports/phase1/P1-REAL-0001/record.json",
       record_sha256: null,
@@ -736,4 +755,290 @@ export const P2_CHAIN_ABSENT: P2ChainPayload = {
   path: "data/reports/phase1",
   prefix: "P1-REAL-",
   record_filename: "record.json",
+};
+
+/* ------------------------- /console/trials?campaign= fixture ------------------------------- */
+
+/**
+ * The registry rows for one recorded campaign.
+ *
+ * Two trend variants of one hypothesis and one funding variant of a second hypothesis, so the
+ * browser's family grouping, its card rendering (value beside null reason) and its attempts table
+ * are all exercised. The card is exposed both as the [G p.28] seven fields under `card` and as the
+ * identity/rationale scalars the registry row carries.
+ */
+export const TRIALS_CAMPAIGN: TrialsPayload = {
+  ...TRIALS_AVAILABLE,
+  campaign_filter: { campaign: "P1-REAL-0007", applied: true, candidates: 3 },
+  candidates: [
+    {
+      ...PROMOTED_CANDIDATE,
+      attempt_id: "P1-REAL-0007-A0001",
+      hypothesis_id: "H-0007-01",
+      campaign_id: "P1-REAL-0007",
+      canonical_hash: "1".repeat(64),
+      family: "trend",
+      mechanism: "short-horizon trend continuation",
+      expected_sign: "positive",
+      falsification_condition: "the sign reverses out of sample",
+      canonical_dsl: SAMPLE_DSL,
+      original_proposal: SAMPLE_DSL,
+      parameters: { days: 30, cap: "1/10" },
+      null_reasons: {
+        why_the_effect_might_exist: "no_llm_in_0c",
+        why_it_survives_costs: "no_llm_in_0c",
+        which_known_factor_could_explain_it: "no_llm_in_0c",
+      },
+      card: {
+        what_is_predicted: { value: "momentum persists for 30 days", null_reason: null },
+        over_what_horizon: { value: "30 days", null_reason: null },
+        why_the_effect_might_exist: { value: null, null_reason: "no_llm_in_0c" },
+        why_it_survives_costs: { value: null, null_reason: "no_llm_in_0c" },
+        which_population: { value: "the decision's eligible cross-section", null_reason: null },
+        what_would_refute_it: { value: "the effect reverses out of sample", null_reason: null },
+        which_known_factor_could_explain_it: { value: null, null_reason: "no_llm_in_0c" },
+      },
+      state: "rejected",
+      evaluation_reused: false,
+      reuses_evaluation_of: null,
+      created_at_utc: "2026-10-16T12:00:00.000000Z",
+    },
+    {
+      ...PROMOTED_CANDIDATE,
+      attempt_id: "P1-REAL-0007-A0002",
+      hypothesis_id: "H-0007-01",
+      campaign_id: "P1-REAL-0007",
+      canonical_hash: "2".repeat(64),
+      family: "trend",
+      mechanism: "short-horizon trend continuation",
+      expected_sign: "positive",
+      falsification_condition: "the sign reverses out of sample",
+      canonical_dsl: SAMPLE_DSL,
+      original_proposal: SAMPLE_DSL,
+      parameters: { days: 60, cap: "1/10" },
+      null_reasons: {
+        why_the_effect_might_exist: "no_llm_in_0c",
+        why_it_survives_costs: "no_llm_in_0c",
+        which_known_factor_could_explain_it: "no_llm_in_0c",
+      },
+      card: {
+        what_is_predicted: { value: "momentum persists for 60 days", null_reason: null },
+        over_what_horizon: { value: "60 days", null_reason: null },
+        why_the_effect_might_exist: { value: null, null_reason: "no_llm_in_0c" },
+        why_it_survives_costs: { value: null, null_reason: "no_llm_in_0c" },
+        which_population: { value: "the decision's eligible cross-section", null_reason: null },
+        what_would_refute_it: { value: "the effect reverses out of sample", null_reason: null },
+        which_known_factor_could_explain_it: { value: null, null_reason: "no_llm_in_0c" },
+      },
+      state: "rejected",
+      evaluation_reused: true,
+      reuses_evaluation_of: "P1-REAL-0013-A0001",
+      created_at_utc: "2026-10-16T12:01:00.000000Z",
+    },
+    {
+      ...PROMOTED_CANDIDATE,
+      attempt_id: "P1-REAL-0007-A0003",
+      hypothesis_id: "H-0007-02",
+      campaign_id: "P1-REAL-0007",
+      canonical_hash: "3".repeat(64),
+      family: "past_funding_interaction",
+      mechanism: "funding extremes predict the next-day tilt",
+      expected_sign: "negative",
+      falsification_condition: "the tilt does not reverse after a funding extreme",
+      canonical_dsl: SAMPLE_DSL,
+      original_proposal: SAMPLE_DSL,
+      parameters: { days: 7, cap: "1/10" },
+      null_reasons: {
+        why_the_effect_might_exist: "no_llm_in_0c",
+        why_it_survives_costs: "no_llm_in_0c",
+        which_known_factor_could_explain_it: "no_llm_in_0c",
+      },
+      card: {
+        what_is_predicted: { value: "a funding extreme reverses", null_reason: null },
+        over_what_horizon: { value: "7 days", null_reason: null },
+        why_the_effect_might_exist: { value: null, null_reason: "no_llm_in_0c" },
+        why_it_survives_costs: { value: null, null_reason: "no_llm_in_0c" },
+        which_population: { value: "the decision's eligible cross-section", null_reason: null },
+        what_would_refute_it: { value: "no reversal after a funding extreme", null_reason: null },
+        which_known_factor_could_explain_it: { value: null, null_reason: "no_llm_in_0c" },
+      },
+      state: "failed",
+      evaluation_reused: false,
+      reuses_evaluation_of: null,
+      created_at_utc: "2026-10-16T12:02:00.000000Z",
+    },
+  ],
+};
+
+/** A campaign that ran before proposal recording landed: an empty candidate list, not an error. */
+export const TRIALS_CAMPAIGN_EMPTY: TrialsPayload = {
+  ...TRIALS_AVAILABLE,
+  campaign_filter: { campaign: "P1-REAL-0003", applied: true, candidates: 0 },
+  candidates: [],
+};
+
+/* ----------------------------------- /console/p2overview ------------------------------------ */
+
+function overviewMetric(value: number | null, records_lacking: string[] = [], reason: string | null = null): OverviewMetric {
+  return { value, records_lacking, reason };
+}
+
+/** The full overview shape: every section stated, two recorded campaigns in chain order. */
+export const P2_OVERVIEW: P2OverviewPayload = {
+  as_of_utc: "2026-10-16T14:15:00.000Z",
+  campaigns: { recorded: 2, in_progress: 1, total: 3 },
+  totals: {
+    proposed: overviewMetric(6),
+    admitted: overviewMetric(3),
+    drawn: overviewMetric(9),
+    refused_by_ceiling: overviewMetric(6),
+    unique_evaluations_used: overviewMetric(6),
+    evaluations_completed: overviewMetric(4),
+    evaluations_failed: overviewMetric(2),
+    primary_arrivals: overviewMetric(0),
+    promotions: overviewMetric(0),
+    compile_refusals: overviewMetric(1),
+    feasibility_refusals: overviewMetric(1),
+    cost_screen_exits: overviewMetric(2),
+    reuse_reused: overviewMetric(1),
+    campaign_seconds: overviewMetric(1200.5),
+    evaluation_seconds: overviewMetric(600.25),
+    model_cost: overviewMetric(0.05, ["P1-REAL-0003"], "the record states no runtime_cost"),
+    usd_upper_bound: overviewMetric(0.1, ["P1-REAL-0003"], "the record states no priced upper bound"),
+    rounds: overviewMetric(3),
+  },
+  averages: {
+    per_campaign: {
+      cost: overviewMetric(0.025),
+      seconds: overviewMetric(600.25),
+      evaluations: overviewMetric(3),
+    },
+    per_evaluation: { seconds: overviewMetric(100.04), cost: overviewMetric(0.0083) },
+    reuse_rate: overviewMetric(0.1667),
+  },
+  funnel: [
+    { stage: "proposals", count: 6, reason: null },
+    { stage: "admitted", count: 3, reason: null },
+    { stage: "evaluated", count: 6, reason: null },
+    { stage: "cost-screen survivors", count: 2, reason: null },
+    { stage: "primary arrivals", count: 0, reason: null },
+    { stage: "promotions", count: 0, reason: null },
+  ],
+  exits_by_stage: { compile_refused: 1, feasibility_screen: 1, cost_screen: 2 },
+  per_campaign: [
+    {
+      campaign_id: "P1-REAL-0003",
+      status: "recorded",
+      rounds_count: null,
+      stop_reason: null,
+      proposed: 2,
+      admitted: 1,
+      drawn: 2,
+      unique_evaluations_used: 2,
+      evaluations_completed: 0,
+      evaluations_failed: 2,
+      primary_arrivals: 0,
+      promotions: 0,
+      compile_refusals: 0,
+      feasibility_refusals: 0,
+      cost_screen_exits: 0,
+      reuse_reused: 0,
+      campaign_seconds: 300,
+      evaluation_seconds: 200,
+      model_cost: null,
+      usd_upper_bound: null,
+      record_sha256: "3".repeat(64),
+    },
+    {
+      campaign_id: "P1-REAL-0007",
+      status: "recorded",
+      rounds_count: 3,
+      stop_reason: "budget_reached",
+      proposed: 4,
+      admitted: 2,
+      drawn: 7,
+      unique_evaluations_used: 4,
+      evaluations_completed: 4,
+      evaluations_failed: 0,
+      primary_arrivals: 0,
+      promotions: 0,
+      compile_refusals: 1,
+      feasibility_refusals: 1,
+      cost_screen_exits: 2,
+      reuse_reused: 1,
+      campaign_seconds: 900.5,
+      evaluation_seconds: 400.25,
+      model_cost: 0.05,
+      usd_upper_bound: 0.1,
+      record_sha256: "a".repeat(64),
+    },
+  ],
+};
+
+/** Every aggregate null with its reason and the record that lacks it: the null-vs-zero fixture. */
+export const P2_OVERVIEW_NULLS: P2OverviewPayload = {
+  as_of_utc: "2026-10-16T14:15:00.000Z",
+  campaigns: { recorded: 1, in_progress: 0, total: 1 },
+  totals: {
+    proposed: overviewMetric(null, ["P1-REAL-0003"], "the record does not state this count"),
+    admitted: overviewMetric(null, ["P1-REAL-0003"], "the record does not state this count"),
+    drawn: overviewMetric(null, ["P1-REAL-0003"], "the record does not state this count"),
+    refused_by_ceiling: overviewMetric(null, ["P1-REAL-0003"], "the record does not state this count"),
+    unique_evaluations_used: overviewMetric(null, ["P1-REAL-0003"], "the record does not state this count"),
+    evaluations_completed: overviewMetric(null, ["P1-REAL-0003"], "the record does not state this count"),
+    evaluations_failed: overviewMetric(null, ["P1-REAL-0003"], "the record does not state this count"),
+    primary_arrivals: overviewMetric(null, ["P1-REAL-0003"], "the record does not state this count"),
+    promotions: overviewMetric(null, ["P1-REAL-0003"], "the record does not state this count"),
+    compile_refusals: overviewMetric(null, ["P1-REAL-0003"], "the record does not state this count"),
+    feasibility_refusals: overviewMetric(null, ["P1-REAL-0003"], "the record does not state this count"),
+    cost_screen_exits: overviewMetric(null, ["P1-REAL-0003"], "the record does not state this count"),
+    reuse_reused: overviewMetric(null, ["P1-REAL-0003"], "the record does not state this count"),
+    campaign_seconds: overviewMetric(null, ["P1-REAL-0003"], "the record states no runtime_cost"),
+    evaluation_seconds: overviewMetric(null, ["P1-REAL-0003"], "the record states no runtime_cost"),
+    model_cost: overviewMetric(null, ["P1-REAL-0003"], "the record states no runtime_cost"),
+    usd_upper_bound: overviewMetric(null, ["P1-REAL-0003"], "the record states no priced upper bound"),
+    rounds: overviewMetric(null, ["P1-REAL-0003"], "the record states no rounds block"),
+  },
+  averages: {
+    per_campaign: {
+      cost: overviewMetric(null, ["P1-REAL-0003"], "the record states no runtime_cost"),
+      seconds: overviewMetric(null, ["P1-REAL-0003"], "the record states no runtime_cost"),
+      evaluations: overviewMetric(null, ["P1-REAL-0003"], "the record does not state this count"),
+    },
+    per_evaluation: {
+      seconds: overviewMetric(null, ["P1-REAL-0003"], "the record states no runtime_cost"),
+      cost: overviewMetric(null, ["P1-REAL-0003"], "the record states no runtime_cost"),
+    },
+    reuse_rate: overviewMetric(null, ["P1-REAL-0003"], "the record states no reuse block"),
+  },
+  funnel: [
+    { stage: "proposals", count: null, reason: "the record states no proposals" },
+    { stage: "admitted", count: null, reason: "the record states no admitted count" },
+  ],
+  exits_by_stage: {},
+  per_campaign: [
+    {
+      campaign_id: "P1-REAL-0003",
+      status: "recorded",
+      rounds_count: null,
+      stop_reason: null,
+      proposed: null,
+      admitted: null,
+      drawn: null,
+      unique_evaluations_used: null,
+      evaluations_completed: null,
+      evaluations_failed: null,
+      primary_arrivals: null,
+      promotions: null,
+      compile_refusals: null,
+      feasibility_refusals: null,
+      cost_screen_exits: null,
+      reuse_reused: null,
+      campaign_seconds: null,
+      evaluation_seconds: null,
+      model_cost: null,
+      usd_upper_bound: null,
+      record_sha256: "3".repeat(64),
+    },
+  ],
 };

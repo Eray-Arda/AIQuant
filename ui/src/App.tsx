@@ -6,10 +6,11 @@
  *
  *  1. **Activity** and **Trials** come first — "what is the programme doing now, and what has it
  *     tried" is the console's purpose, and those are the two panels that answer it;
- *  2. **Findings**, **Campaigns** and **P2 chain** follow — "what has it found, and what did it
- *     cost": the C6 records and the Phase-1 real chain are both records of finished runs, so they
- *     sit together and apart from the two live-polled panels;
- *  3. the v1 artifact panels (Programme, Gates A/B/C, WP12, Equity, Universe, Baselines) keep their
+ *  2. **Search overview** follows under its own **Search** heading - the whole search at a glance,
+ *     with the service's totals, averages, funnel and per-campaign rows;
+ *  3. **Findings**, **Campaigns** and the **P2 chain** campaign browser follow - "what has it
+ *     found, and what did it cost";
+ *  4. the v1 artifact panels (Programme, Gates A/B/C, WP12, Equity, Universe, Baselines) keep their
  *     digest badges and move behind their own heading.
  *
  * Every panel is still mounted lazily: only the selected one renders, so opening the console costs
@@ -24,6 +25,7 @@ import { ActivityPanel } from "./panels/ActivityPanel";
 import { CampaignsPanel } from "./panels/CampaignsPanel";
 import { P2ChainPanel } from "./panels/P2ChainPanel";
 import { PnlPanel } from "./panels/PnlPanel";
+import { SearchOverviewPanel } from "./panels/SearchOverviewPanel";
 import { FindingsPanel } from "./panels/FindingsPanel";
 import { TrialsPanel } from "./panels/TrialsPanel";
 import { ProgrammePanel } from "./panels/ProgrammePanel";
@@ -46,11 +48,14 @@ interface PanelDefinition {
 const PANELS: PanelDefinition[] = [
   { id: "activity", label: "Activity", group: "Now", render: () => <ActivityPanel /> },
   { id: "trials", label: "Trials", group: "Now", render: () => <TrialsPanel /> },
+  // The whole search at a glance sits between the two live panels and the outcome records: its
+  // totals and averages are the context in which the campaign browser below is read.
+  { id: "search_overview", label: "Search overview", group: "Search", render: () => <SearchOverviewPanel /> },
   { id: "findings", label: "Findings", group: "Outcomes", render: () => <FindingsPanel /> },
   { id: "campaigns", label: "Campaigns", group: "Outcomes", render: () => <CampaignsPanel /> },
-  // The Phase-1 discovery chain sits under **Outcomes**, not **Now**: a chain record is written when
-  // a campaign ENDS and the panel reads once, whereas **Now** is the two live-polled panels. It is
-  // the same kind of artifact as the C6 records beside it — what the search ran, stated by the run.
+  // The P2 chain is a record of the discovery runs. It stays under **Outcomes** because it is the
+  // same kind of artifact as the C6 records beside it; it is now a campaign browser, polled live
+  // while a campaign runs. Its id is unchanged.
   { id: "p2chain", label: "P2 chain", group: "Outcomes", render: () => <P2ChainPanel /> },
   // The paper run is a record of a finished benchmark, not a live feed: it sits with the chain
   // records under Outcomes. It is the PNL view the user ordered (PD62); it reads

@@ -137,6 +137,17 @@ export interface CandidateStateTransition {
   created_at_utc: string;
 }
 
+/**
+ * One [G p.28] hypothesis-card entry, when the service exposes the card as a mapping.
+ *
+ * A field with no value carries the registry's own null reason; the two are rendered side by side
+ * and a missing reason is never invented.
+ */
+export interface CandidateCardField {
+  value?: string | null;
+  null_reason?: string | null;
+}
+
 export interface Candidate {
   attempt_id: string;
   trial_id: string | null;
@@ -181,6 +192,32 @@ export interface Candidate {
   prompt_hash: string | null;
   elapsed_time_seconds: number | null;
   cost: unknown;
+  /**
+   * The seven [G p.28] card fields, when the service exposes them. The card may arrive either as a
+   * mapping here or as flat optional fields below; both are read defensively.
+   */
+  card?: Record<string, CandidateCardField> | null;
+  what_is_predicted?: string | null;
+  over_what_horizon?: string | null;
+  why_the_effect_might_exist?: string | null;
+  why_it_survives_costs?: string | null;
+  which_population?: string | null;
+  what_would_refute_it?: string | null;
+  which_known_factor_could_explain_it?: string | null;
+}
+
+/**
+ * The `?campaign=` filter, as the service reports it.
+ *
+ * The first three keys are the ones the UI reads; extra keys are accepted because the parallel
+ * data-layer builder may add detail. The browser never depends on this block for correctness: it
+ * withholds candidates whose own `campaign_id` is not the selected campaign.
+ */
+export interface TrialsCampaignFilter {
+  campaign?: string | null;
+  applied?: boolean | null;
+  candidates?: number | null;
+  [key: string]: unknown;
 }
 
 export interface HoldoutReceipt {
@@ -227,6 +264,8 @@ export interface TrialsPayload {
   warnings?: string[];
   limit?: number;
   max_limit?: number;
+  /** The `?campaign=` filter the service applied, when the endpoint reports it. */
+  campaign_filter?: TrialsCampaignFilter | null;
 }
 
 /* ----------------------------------- /console/campaigns ------------------------------------- */
@@ -346,10 +385,23 @@ export interface CampaignsPayload {
 /** The five states a chain campaign's record can be in. Only `absent` is "not produced yet". */
 export type ChainRecordState = "present" | "unparseable" | "refused" | "absent" | "not_a_file";
 
+/** The service's campaign status: a record was written, or the campaign is still running. */
+export type ChainCampaignStatus = "recorded" | "in_progress";
+
+/** The bounded tail of a campaign's `run.log`, as the service read it. */
+export interface ChainLogTail {
+  text: string;
+  /** The bytes the tail covers, as the service states it. */
+  bytes: number;
+  /** True when the head of the log is not included. */
+  truncated: boolean;
+  mtime_utc: string;
+}
+
 export interface ChainExits {
   /** The record's `pipeline_exits` rows, one per `stage:code` it states. */
   rows: { key: string; stage: string; code: string | null; count: number }[];
-  /** The same rows counted by their own stage prefix — the record's own numbers, grouped. */
+  /** The same rows counted by their own stage prefix - the record's own numbers, grouped. */
   by_stage: Record<string, number>;
 }
 
@@ -382,6 +434,11 @@ export interface ChainRounds {
 
 export interface ChainCampaign {
   campaign_id: string;
+  /**
+   * The service's status. Optional because a service that predates D180 does not state it; the
+   * panel then derives only what a parsed record proves and never claims liveness.
+   */
+  status?: ChainCampaignStatus;
   record_state: ChainRecordState;
   record_path: string;
   record_sha256: string | null;
@@ -454,16 +511,20 @@ export interface ChainCampaign {
           prior_campaign_id: string | null;
         }[]
       | null;
-    /** The resolver's own counts (§16.5): resolutions = reused + the three miss reasons. */
+    /** The resolver's own counts (sec.16.5): resolutions = reused + the three miss reasons. */
     misses: Record<string, number> | null;
   } | null;
   /** The measured block the Phase-1 real path writes, or null for a certified-runner record. */
   runtime_cost: Record<string, unknown> | null;
   workers: Record<string, unknown> | null;
   cache: Record<string, unknown> | null;
+  /** The campaign's bounded `run.log` tail, when the service captured one. */
+  log_tail?: ChainLogTail | null;
+  /** Why no log tail was captured (an unwritten log, a refusal, a read error). */
+  log_tail_reason?: string | null;
 }
 
-/** The declared-hypothesis ceiling's three keys (§16.1): written exactly when a refusal fired. */
+/** The declared-hypothesis ceiling's three keys (sec.16.1): written exactly when a refusal fired. */
 export interface ChainCeiling {
   stated: boolean;
   drawn: number | null;
@@ -502,6 +563,98 @@ export type P2ChainPayload =
         evaluated_canonical_hashes: { carried_by_the_records: false; authority: string; note: string };
       };
     };
+
+/* ----------------------------------- /console/p2overview ------------------------------------ */
+
+/**
+ * One aggregate the overview service states.
+ *
+ * `value: null` is a measurement the records do not provide. `records_lacking` names the campaign
+ * records that lack it and `reason` says why; the panel renders both and never substitutes a zero.
+ */
+export interface OverviewMetric {
+  value: number | null;
+  records_lacking: string[];
+  reason: string | null;
+}
+
+/** The totals the overview publishes, in the contract's own order. */
+export type OverviewTotalName =
+  | "proposed"
+  | "admitted"
+  | "drawn"
+  | "refused_by_ceiling"
+  | "unique_evaluations_used"
+  | "evaluations_completed"
+  | "evaluations_failed"
+  | "primary_arrivals"
+  | "promotions"
+  | "compile_refusals"
+  | "feasibility_refusals"
+  | "cost_screen_exits"
+  | "reuse_reused"
+  | "campaign_seconds"
+  | "evaluation_seconds"
+  | "model_cost"
+  | "usd_upper_bound"
+  | "rounds";
+
+export type OverviewTotals = Record<OverviewTotalName, OverviewMetric>;
+
+export interface OverviewAverages {
+  per_campaign: { cost?: OverviewMetric; seconds?: OverviewMetric; evaluations?: OverviewMetric } | null;
+  per_evaluation: { seconds?: OverviewMetric; cost?: OverviewMetric } | null;
+  reuse_rate?: OverviewMetric;
+}
+
+/** One funnel row. The service's own stage name and count; no stage is synthesized here. */
+export interface OverviewFunnelRow {
+  stage: string;
+  count: number | null;
+  reason: string | null;
+}
+
+/** One campaign row of the overview table. Every numeric cell may be unstated. */
+export interface OverviewCampaignRow {
+  campaign_id: string;
+  status?: ChainCampaignStatus;
+  rounds_count?: number | null;
+  stop_reason?: string | null;
+  proposed?: number | null;
+  admitted?: number | null;
+  drawn?: number | null;
+  unique_evaluations_used?: number | null;
+  evaluations_completed?: number | null;
+  evaluations_failed?: number | null;
+  primary_arrivals?: number | null;
+  promotions?: number | null;
+  compile_refusals?: number | null;
+  feasibility_refusals?: number | null;
+  cost_screen_exits?: number | null;
+  reuse_reused?: number | null;
+  campaign_seconds?: number | null;
+  evaluation_seconds?: number | null;
+  model_cost?: number | null;
+  usd_upper_bound?: number | null;
+  record_sha256?: string | null;
+}
+
+/**
+ * `/console/p2overview`.
+ *
+ * Every top-level key is optional because the endpoint is being extended in parallel: an absent
+ * key is an absent value, which the panel renders as such. A missing endpoint is a 404 and is
+ * rendered by `useConsole`'s `endpointMissing`.
+ */
+export interface P2OverviewPayload {
+  as_of_utc: string;
+  campaigns?: { recorded?: number | null; in_progress?: number | null; total?: number | null } | null;
+  totals?: Partial<OverviewTotals> | null;
+  averages?: Partial<OverviewAverages> | null;
+  funnel?: OverviewFunnelRow[] | null;
+  exits_by_stage?: Record<string, number> | null;
+  per_campaign?: OverviewCampaignRow[] | null;
+}
 
 /* ------------------------------------ /console/findings ------------------------------------- */
 

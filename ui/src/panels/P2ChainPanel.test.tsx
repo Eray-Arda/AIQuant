@@ -1,23 +1,33 @@
 /**
- * The P2 chain panel.
+ * The P2 chain campaign browser.
  *
- * Three things get careful treatment here, and they are the panel's whole point:
+ * The tests cover the browser's two sources and its three honesty claims:
  *
- *  - **the absent-field rule** — a campaign whose record has not been written says exactly that;
- *    a record with no `rounds` / `reuse` / `workers` / `cache` / `evaluation_failures` / `critic`
- *    block says "the record states no …" rather than showing a zero;
- *  - **`runtime_cost: null`** — a measurement that does not exist, never a measurement of zero;
- *  - **the statistic it refuses** — the union of evaluated canonical hashes is the registry's, and
- *    the panel names the Trials panel as the authority instead of computing one.
- *
- * A campaign's id appears twice on screen (the summary table names every campaign, and each card
- * carries its own heading), so the card is located by its record path, which only that card shows,
- * and the per-campaign claims are asserted within it.
+ *  - the **campaign list** carries the service's status and, for a recorded campaign, the record's
+ *    own budget figures; selecting a campaign switches the detail and reads that campaign's
+ *    registry rows;
+ *  - an **in-progress campaign** shows the live log tail (or says no log was captured) while its
+ *    record is still absent - never a row of zeros;
+ *  - a **recorded campaign** shows its identity blocks, families, the [G p.28] card (value or null
+ *    reason), each variant's DSL source and the attempts table;
+ *  - a campaign that ran before proposal recording landed states that plainly and shows no
+ *    invented hypothesis.
  */
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { serveConsole } from "../test/console-support";
-import { P2_CHAIN, P2_CHAIN_ABSENT, P2_CHAIN_BARE, P2_CHAIN_CAMPAIGN } from "../test/console-fixtures";
+import {
+  P2_CHAIN,
+  P2_CHAIN_ABSENT,
+  P2_CHAIN_BARE,
+  P2_CHAIN_CAMPAIGN,
+  P2_CHAIN_LOG_TAIL,
+  PROMOTED_CANDIDATE,
+  TRIALS_CAMPAIGN,
+  TRIALS_CAMPAIGN_EMPTY,
+} from "../test/console-fixtures";
+import type { P2ChainPayload, TrialsPayload } from "../console/types";
 import { P2ChainPanel } from "./P2ChainPanel";
 
 vi.mock("../console/client", async () => {
@@ -25,240 +35,198 @@ vi.mock("../console/client", async () => {
   return { readConsoleJson: support.readConsoleJsonMock };
 });
 
+/** The available variant, so a test can spread one campaign without re-typing the payload. */
+const CHAIN: Extract<P2ChainPayload, { available: true }> = P2_CHAIN as Extract<P2ChainPayload, { available: true }>;
+
 beforeEach(() => {
-  serveConsole({ "/p2chain": P2_CHAIN });
+  serveConsole({
+    "/p2chain": P2_CHAIN,
+    "/trials?campaign=P1-REAL-0001": TRIALS_CAMPAIGN_EMPTY,
+    "/trials?campaign=P1-REAL-0003": TRIALS_CAMPAIGN_EMPTY,
+    "/trials?campaign=P1-REAL-0007": TRIALS_CAMPAIGN,
+  });
 });
 
-/** The card for one campaign, located by the record path only that campaign's card renders. */
-async function cardFor(campaignId: string): Promise<HTMLElement> {
-  const path = await screen.findByText(`data/reports/phase1/${campaignId}/record.json`);
-  const card = path.closest("section.campaign");
-  if (card === null) throw new Error(`no chain card renders ${campaignId}`);
-  return card as HTMLElement;
+/** Click the campaign in the list and return the detail region it opens. */
+async function selectCampaign(campaignId: string): Promise<HTMLElement> {
+  const user = userEvent.setup();
+  const button = await screen.findByRole("button", { name: new RegExp(campaignId) });
+  await user.click(button);
+  return await screen.findByRole("region", { name: `campaign ${campaignId}` });
 }
 
-describe("P2ChainPanel — the chain", () => {
-  it("lists every campaign in the chain, in the order the service sent", async () => {
+describe("P2ChainPanel - the campaign list", () => {
+  it("lists every campaign with the service's status", async () => {
     render(<P2ChainPanel />);
-    expect((await screen.findAllByText("P1-REAL-0001")).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("P1-REAL-0003").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("P1-REAL-0007").length).toBeGreaterThanOrEqual(1);
+    const running = await screen.findByRole("button", { name: /P1-REAL-0001/ });
+    expect(within(running).getByText("running")).toBeInTheDocument();
+    const recorded = screen.getByRole("button", { name: /P1-REAL-0007/ });
+    expect(within(recorded).getByText("recorded")).toBeInTheDocument();
     expect(screen.getByText(/The chain \(3 campaigns\)/)).toBeInTheDocument();
   });
 
-  it("counts the campaigns and the records it read, without inventing a total", async () => {
+  it("shows a recorded campaign's own proposals, unique evaluations and cost", async () => {
     render(<P2ChainPanel />);
-    await cardFor("P1-REAL-0007");
-    const section = screen.getByText(/The chain \(3 campaigns\)/).closest("section");
-    expect(section).not.toBeNull();
-    const scope = within(section as HTMLElement);
-    expect(scope.getByText("campaigns listed")).toBeInTheDocument();
-    expect(scope.getByText("records read")).toBeInTheDocument();
-    expect(scope.getByText("records not written yet")).toBeInTheDocument();
+    const recorded = await screen.findByRole("button", { name: /P1-REAL-0007/ });
+    const scope = within(recorded);
+    expect(scope.getByText("4 proposals")).toBeInTheDocument();
+    expect(scope.getByText("2 unique evals")).toBeInTheDocument();
+    // runtime_cost is null on this record: the list says so rather than showing a zero.
+    expect(scope.getByText("cost not stated")).toBeInTheDocument();
   });
 
-  it("renders each campaign's exits counted by stage, from the record's own rows", async () => {
+  it("opens the first campaign in chain order and keeps only that campaign's detail on screen", async () => {
     render(<P2ChainPanel />);
-    await cardFor("P1-REAL-0007");
-    const section = screen.getByText(/Exits, counted by stage/).closest("section");
-    expect(section).not.toBeNull();
-    const scope = within(section as HTMLElement);
-    expect(scope.getByText("evaluation_failed 1 · feasibility_screen 1")).toBeInTheDocument();
-    expect(scope.getByText("evaluation_failed 2")).toBeInTheDocument();
-    // A campaign with no record states no exits — the cell is not a zero.
-    expect(scope.getByText("the record states no exits")).toBeInTheDocument();
-  });
+    expect(await screen.findByRole("region", { name: "campaign P1-REAL-0001" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "campaign P1-REAL-0007" })).not.toBeInTheDocument();
 
-  it("states that the evaluated-hash union belongs to the registry, and does not compute one", async () => {
-    render(<P2ChainPanel />);
-    await cardFor("P1-REAL-0007");
-    expect(screen.getByText(/The union of evaluated canonical hashes is not computed here/)).toBeInTheDocument();
-    expect(screen.getByText(/the C1 registry: trial_attempt\.canonical_hash/)).toBeInTheDocument();
-    expect(screen.getByText(/never the set of the campaign's evaluated specifications/)).toBeInTheDocument();
-  });
-
-  it("cites the record's path and digest for the campaign it renders", async () => {
-    render(<P2ChainPanel />);
-    const card = await cardFor("P1-REAL-0007");
-    const scope = within(card);
-    expect(scope.getByText(/sha256 aaaaaaaaaaaa…/)).toBeInTheDocument();
-    expect(scope.getByText(/14\.2 KiB \/ 14249 B|13\.9 KiB|14\.2 KiB/)).toBeInTheDocument();
+    const detail = await selectCampaign("P1-REAL-0007");
+    expect(within(detail).getByText("2b279448205e4a936533df80aaa6189a621ee353")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "campaign P1-REAL-0001" })).not.toBeInTheDocument();
   });
 });
 
-describe("P2ChainPanel — a campaign record", () => {
-  it("renders the identity the record states", async () => {
+describe("P2ChainPanel - an in-progress campaign", () => {
+  it("renders the live log tail with its bytes, mtime and truncation note", async () => {
     render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0007"));
+    const scope = within(await screen.findByRole("region", { name: "campaign P1-REAL-0001" }));
+    expect(scope.getByText(/P1-REAL-0001 round 1: 3 proposals drawn/)).toBeInTheDocument();
+    expect(scope.getByText(/4,096 bytes/)).toBeInTheDocument();
+    expect(scope.getByText(/last written 2026-10-16T14:12:00.000Z/)).toBeInTheDocument();
+    expect(scope.getByText(/truncated: the head of the log is not shown/)).toBeInTheDocument();
+    // The record has not been written: the browser says so rather than showing zeroed blocks.
+    expect(scope.getAllByText("record not written yet").length).toBeGreaterThanOrEqual(1);
+    expect(scope.queryByText("Rounds run")).not.toBeInTheDocument();
+  });
+
+  it("says no log was captured when the service has no tail, and repeats its reason", async () => {
+    serveConsole({
+      "/p2chain": {
+        ...CHAIN,
+        campaigns: [{ ...CHAIN.campaigns[0]!, log_tail: null, log_tail_reason: "run.log does not exist yet" }],
+      },
+      "/trials?campaign=P1-REAL-0001": TRIALS_CAMPAIGN_EMPTY,
+    });
+    render(<P2ChainPanel />);
+    const scope = within(await screen.findByRole("region", { name: "campaign P1-REAL-0001" }));
+    expect(scope.getByText(/no log captured for this run/)).toBeInTheDocument();
+    expect(scope.getByText(/run.log does not exist yet/)).toBeInTheDocument();
+  });
+
+  it("says no proposal is recorded yet, and that the next round will appear on a later poll", async () => {
+    render(<P2ChainPanel />);
+    const scope = within(await screen.findByRole("region", { name: "campaign P1-REAL-0001" }));
+    expect(await scope.findByText("No proposal is recorded yet")).toBeInTheDocument();
+    expect(scope.getByText(/Proposals recorded from the next round appear here on a later poll/)).toBeInTheDocument();
+    // The recording-landed empty state is for campaigns that already ran; it is not claimed here.
+    expect(scope.queryByText(/recording landed after it ran/)).not.toBeInTheDocument();
+  });
+});
+
+describe("P2ChainPanel - a recorded campaign", () => {
+  it("renders identity, the record digest and the source line", async () => {
+    render(<P2ChainPanel />);
+    const scope = within(await selectCampaign("P1-REAL-0007"));
     expect(scope.getByText("2b279448205e4a936533df80aaa6189a621ee353")).toBeInTheDocument();
     expect(scope.getAllByText("real_panel").length).toBeGreaterThanOrEqual(1);
-    expect(scope.getByText(/real_discovery/)).toBeInTheDocument();
+    expect(scope.getAllByText(/real_discovery/).length).toBeGreaterThanOrEqual(1);
     expect(scope.getByText("frozen")).toBeInTheDocument();
     expect(scope.getByText("W-RD")).toBeInTheDocument();
     expect(scope.getByText("/repo/data/reports/phase1/P1-REAL-0007/world")).toBeInTheDocument();
     expect(scope.getByText(/specs\/search_spec\.yaml/)).toBeInTheDocument();
+    expect(scope.getByTitle(`record sha256 ${"a".repeat(64)}`)).toBeInTheDocument();
+    expect(scope.getByText(/sha256 aaaaaaaaaaaa/)).toBeInTheDocument();
   });
 
-  it("shows the promotion counts and the record's own final_decision reason", async () => {
+  it("renders budget, rounds, exits, failures, reuse, runtime, critic and promotion", async () => {
     render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0007"));
+    const scope = within(await selectCampaign("P1-REAL-0007"));
+    expect(scope.getByText(/hypothesis_proposals = 4/)).toBeInTheDocument();
+    expect(scope.getByText(/unique_evaluations_used = 2/)).toBeInTheDocument();
+    expect(scope.getByText("Rounds run")).toBeInTheDocument();
+    expect(scope.getByText("budget_reached")).toBeInTheDocument();
+    expect(scope.getByText("9 / 4 / 5")).toBeInTheDocument();
+    expect(scope.getByText(/Per-round rows \(1\)/)).toBeInTheDocument();
+    expect(scope.getByText("hypothesis ceiling reached")).toBeInTheDocument();
+    expect(scope.getByText("Pipeline exits")).toBeInTheDocument();
+    expect(scope.getByText("evaluation_failed:ValueError")).toBeInTheDocument();
+    expect(scope.getByText(/panel cannot provide the parameter 'cap'/)).toBeInTheDocument();
+    expect(scope.getByText(/The record states no reuse block/)).toBeInTheDocument();
+    expect(scope.getByText(/The record states no runtime measurement/)).toBeInTheDocument();
+    expect(scope.getByText(/propose_stage_filter/)).toBeInTheDocument();
+    expect(scope.getByText(/cannot promote \(PD54\)/)).toBeInTheDocument();
+    expect(scope.getAllByText("already_represented").length).toBeGreaterThanOrEqual(1);
     expect(scope.getByText("R_b = 0")).toBeInTheDocument();
     expect(scope.getByText("I_b = 0")).toBeInTheDocument();
     expect(scope.getByText(/final_decision_is_phase_1_only/)).toBeInTheDocument();
   });
 
-  it("shows evaluations beside failures, from the record's evaluation stage row", async () => {
+  it("groups hypotheses by family and renders the card value or its null reason", async () => {
     render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0007"));
-    expect(scope.getByText("attempted 2")).toBeInTheDocument();
-    expect(scope.getByText("completed 1")).toBeInTheDocument();
-    expect(scope.getByText("failed 1")).toBeInTheDocument();
-    // The failure rows carry the evidence behind the failed count.
-    expect(scope.getByText("P1-REAL-0007-A0003")).toBeInTheDocument();
-    expect(scope.getByText(/panel cannot provide the parameter 'cap'/)).toBeInTheDocument();
+    const detail = within(await selectCampaign("P1-REAL-0007"));
+    const trend = within(await detail.findByRole("region", { name: "hypothesis H-0007-01" }));
+    expect(trend.getByText("trend")).toBeInTheDocument();
+    expect(trend.getByText("momentum persists for 30 days")).toBeInTheDocument();
+    expect(trend.getByText(/the record states no why the effect might exist \(no_llm_in_0c\)/)).toBeInTheDocument();
+    expect(trend.getByText(/the record states no which known factor could explain it \(no_llm_in_0c\)/)).toBeInTheDocument();
+    expect(trend.getByText("short-horizon trend continuation")).toBeInTheDocument();
+    expect(trend.getByText("positive")).toBeInTheDocument();
+    expect(detail.getByRole("region", { name: "hypothesis H-0007-02" })).toBeInTheDocument();
   });
 
-  it("renders the exits map as the record wrote it, stage and code apart", async () => {
+  it("renders each variant's canonical DSL, declared parameters and original proposal", async () => {
     render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0007"));
-    expect(scope.getByText("evaluation_failed:ValueError")).toBeInTheDocument();
-    expect(scope.getByText("feasibility_screen:unresolved_terminal_positions")).toBeInTheDocument();
-    expect(scope.getAllByText("ValueError").length).toBeGreaterThanOrEqual(1);
+    const detail = within(await selectCampaign("P1-REAL-0007"));
+    const trend = within(await detail.findByRole("region", { name: "hypothesis H-0007-01" }));
+    const sources = trend.getAllByLabelText("canonical_dsl source");
+    expect(sources.length).toBe(2);
+    expect(sources[0]).toHaveTextContent("strategy: trend_v1");
+    expect(trend.getByText(/days = 30/)).toBeInTheDocument();
+    expect(trend.getAllByText(/cap = 1\/10/).length).toBe(2);
+    expect(trend.getAllByText(/original_proposal \(as recorded, verbatim\)/).length).toBe(2);
+    expect(trend.getAllByText("P1-REAL-0007-A0001").length).toBeGreaterThanOrEqual(1);
+    expect(trend.getAllByText("P1-REAL-0013-A0001").length).toBeGreaterThanOrEqual(1);
   });
 
-  it("renders the rounds block, the stop reason and the per-round rows", async () => {
+  it("renders the attempts table with attempt, family, outcome, reused-of and created", async () => {
     render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0007"));
-    expect(scope.getByText("Rounds run")).toBeInTheDocument();
-    expect(scope.getByText("budget_reached")).toBeInTheDocument();
-    expect(scope.getByText("9 / 4 / 5")).toBeInTheDocument();
-    expect(scope.getByText(/Per-round rows \(1\)/)).toBeInTheDocument();
-    expect(scope.getByText(/hypothesis_ceiling_reached 1/)).toBeInTheDocument();
-  });
-
-  it("shows the ceiling's own accounting when a refusal fired", async () => {
-    render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0007"));
-    expect(scope.getByText("hypothesis ceiling reached")).toBeInTheDocument();
-    expect(scope.getByText(/The record states the ceiling/)).toBeInTheDocument();
-    expect(scope.getByText(/reconciling exactly/)).toBeInTheDocument();
-  });
-
-  it("renders the critic block with its own role and overrides_promotion", async () => {
-    render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0007"));
-    expect(scope.getByText("propose_stage_filter")).toBeInTheDocument();
-    expect(scope.getByText(/overrides_promotion/)).toBeInTheDocument();
-    expect(scope.getByText(/= false\. The critic is/)).toBeInTheDocument();
-    expect(scope.getByText(/cannot promote \(PD54\)/)).toBeInTheDocument();
-    expect(scope.getAllByText("already_represented").length).toBeGreaterThanOrEqual(1);
-    expect(scope.getByText(/The board \(2 reviewed proposals\)/)).toBeInTheDocument();
-  });
-
-  it("renders the workers and cache blocks verbatim", async () => {
-    render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0007"));
-    expect(scope.getByText(/fork_pool/)).toBeInTheDocument();
-    expect(scope.getByText(/p2panel:v1/)).toBeInTheDocument();
+    const detail = within(await selectCampaign("P1-REAL-0007"));
+    expect(detail.getByText("Attempts (3)")).toBeInTheDocument();
+    expect(detail.getAllByText("P1-REAL-0007-A0003").length).toBeGreaterThanOrEqual(1);
+    expect(detail.getAllByText("past_funding_interaction").length).toBeGreaterThanOrEqual(1);
+    expect(detail.getAllByText("failed").length).toBeGreaterThanOrEqual(1);
+    expect(detail.getByText("2026-10-16T12:02:00.000000Z")).toBeInTheDocument();
   });
 });
 
-describe("P2ChainPanel — the absent-field rule", () => {
-  beforeEach(() => {
-    serveConsole({ "/p2chain": { ...P2_CHAIN, campaigns: [P2_CHAIN_BARE] } });
+describe("P2ChainPanel - a campaign that ran before proposal recording landed", () => {
+  it("states the recording sentence and shows no hypothesis or DSL source", async () => {
+    render(<P2ChainPanel />);
+    const scope = within(await selectCampaign("P1-REAL-0003"));
+    const sentence = `the proposal text was not recorded for this campaign ${String.fromCharCode(0x2014)} recording landed after it ran`;
+    expect(await scope.findByText(sentence)).toBeInTheDocument();
+    expect(scope.getByText(/recording landed after it ran/)).toBeInTheDocument();
+    expect(scope.getByText(/Nothing is reconstructed from the families, the run log or the campaign record/)).toBeInTheDocument();
+    expect(scope.queryByLabelText("canonical_dsl source")).not.toBeInTheDocument();
   });
 
-  it("says the record states no rounds block, and why a single-round campaign has none", async () => {
+  it("keeps the absent-block wording for a bare record", async () => {
     render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0003"));
+    const scope = within(await selectCampaign("P1-REAL-0003"));
     expect(scope.getByText(/The record states no rounds block/)).toBeInTheDocument();
-    expect(scope.getByText(/it exists exactly when the loop is a loop/)).toBeInTheDocument();
-    // Never read as "one round".
-    expect(scope.queryByText("Rounds run")).not.toBeInTheDocument();
-  });
-
-  it("says the record states no reuse block, and that its absence means none was declared", async () => {
-    render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0003"));
     expect(scope.getByText(/The record states no reuse block/)).toBeInTheDocument();
-    expect(scope.getByText(/this campaign declared none — not that it reused nothing/)).toBeInTheDocument();
-  });
-
-  it("says the record states no workers, cache, failure rows or critic block", async () => {
-    render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0003"));
     expect(scope.getByText("the record states no a workers block")).toBeInTheDocument();
     expect(scope.getByText("the record states no a cache block")).toBeInTheDocument();
-    // The heading and the exit class survive; only the failure rows are absent.
-    expect(scope.getByText("evaluation_failures")).toBeInTheDocument();
-    expect(scope.getByText(/The exits map above still names the class of every failure/)).toBeInTheDocument();
     expect(scope.getByText(/The record states no critic block/)).toBeInTheDocument();
-  });
-
-  it("says the record states no ceiling-refusal keys, and what their absence means", async () => {
-    render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0003"));
     expect(scope.getByText(/The record states no ceiling-refusal keys/)).toBeInTheDocument();
-    expect(scope.getByText("exactly when a refusal fired")).toBeInTheDocument();
-    expect(scope.getByText(/stayed under its declared ceiling/)).toBeInTheDocument();
-  });
-
-  it("says a record states no runtime measurement, and that it is not a measurement of zero", async () => {
-    serveConsole({ "/p2chain": P2_CHAIN });
-    render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0007"));
-    expect(scope.getByText(/The record states no runtime measurement/)).toBeInTheDocument();
-    expect(scope.getByText(/is present and null/)).toBeInTheDocument();
-    expect(scope.getByText(/not a measurement of zero/)).toBeInTheDocument();
-  });
-
-  it("renders a measured runtime block key by key, a null cell with the record's own reason", async () => {
-    serveConsole({
-      "/p2chain": {
-        ...P2_CHAIN,
-        campaigns: [
-          {
-            ...P2_CHAIN_CAMPAIGN,
-            runtime_cost: {
-              measured: true,
-              campaign_seconds: "1234.500000",
-              seconds_per_evaluation: "100.000000",
-              memory_peak_mib: null,
-              memory_peak_mib_reason: "this_campaign_path_does_not_measure_this_term",
-            },
-          },
-        ],
-      },
-    });
-    render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0007"));
-    expect(scope.getByText("campaign_seconds")).toBeInTheDocument();
-    expect(scope.getByText("1234.500000")).toBeInTheDocument();
-    // The null cell names itself AND the record's reason — never a zero.
-    expect(scope.getByText(/the record states no memory_peak_mib/)).toBeInTheDocument();
-    expect(scope.getByText(/this_campaign_path_does_not_measure_this_term/)).toBeInTheDocument();
-    expect(scope.queryByText(/The record states no runtime measurement/)).not.toBeInTheDocument();
   });
 });
 
-describe("P2ChainPanel — a campaign whose record is not there", () => {
-  it("says not produced yet, and never shows a row of zeros", async () => {
-    render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0001"));
-    expect(scope.getByText("Not produced yet")).toBeInTheDocument();
-    expect(scope.getByText("record not written yet")).toBeInTheDocument();
-    expect(scope.getByText(/A campaign that is still running has a directory and no record yet/)).toBeInTheDocument();
-    expect(scope.getByText(/No block is shown as a zero/)).toBeInTheDocument();
-    // Not one block of the record is rendered for this campaign.
-    expect(scope.queryByText("Rounds run")).not.toBeInTheDocument();
-    expect(scope.queryByText("Evaluations")).not.toBeInTheDocument();
-    expect(scope.queryByText("Pipeline exits")).not.toBeInTheDocument();
-  });
-
+describe("P2ChainPanel - record and source failure states", () => {
   it("keeps an unparseable record's digest visible while rendering nothing from it", async () => {
     serveConsole({
       "/p2chain": {
-        ...P2_CHAIN,
+        ...CHAIN,
         campaigns: [
           {
             ...P2_CHAIN_CAMPAIGN,
@@ -267,31 +235,46 @@ describe("P2ChainPanel — a campaign whose record is not there", () => {
           },
         ],
       },
+      "/trials?campaign=P1-REAL-0007": TRIALS_CAMPAIGN,
     });
     render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0007"));
-    expect(scope.getByText("record not parseable")).toBeInTheDocument();
+    const scope = within(await screen.findByRole("region", { name: "campaign P1-REAL-0007" }));
+    expect(scope.getAllByText("record not parseable").length).toBeGreaterThanOrEqual(1);
     expect(scope.getByText(/This record is not JSON/)).toBeInTheDocument();
     expect(scope.getByText(/Unexpected token } in JSON at position 2/)).toBeInTheDocument();
-    expect(scope.getByText(/sha256 aaaaaaaaaaaa…/)).toBeInTheDocument();
+    expect(scope.getByText(/sha256 aaaaaaaaaaaa/)).toBeInTheDocument();
     expect(scope.queryByText("Rounds run")).not.toBeInTheDocument();
   });
 
   it("surfaces a record that names a different campaign than its directory", async () => {
     serveConsole({
       "/p2chain": {
-        ...P2_CHAIN,
+        ...CHAIN,
         campaigns: [{ ...P2_CHAIN_CAMPAIGN, stated_campaign_id: "P1-REAL-0099", campaign_id_matches_directory: false }],
       },
+      "/trials?campaign=P1-REAL-0007": TRIALS_CAMPAIGN,
     });
     render(<P2ChainPanel />);
-    const scope = within(await cardFor("P1-REAL-0007"));
+    const scope = within(await screen.findByRole("region", { name: "campaign P1-REAL-0007" }));
     expect(scope.getByText(/This record names a different campaign/)).toBeInTheDocument();
     expect(scope.getByText("P1-REAL-0099")).toBeInTheDocument();
   });
-});
 
-describe("P2ChainPanel — the chain root absent", () => {
+  it("withholds candidate rows that name another campaign", async () => {
+    serveConsole({
+      "/p2chain": P2_CHAIN,
+      "/trials?campaign=P1-REAL-0007": {
+        ...TRIALS_CAMPAIGN,
+        campaign_filter: { campaign: "P1-REAL-0007", applied: true, candidates: 1 },
+        candidates: [PROMOTED_CANDIDATE],
+      } satisfies TrialsPayload,
+    });
+    render(<P2ChainPanel />);
+    const scope = within(await selectCampaign("P1-REAL-0007"));
+    expect(await scope.findByText(/1 candidate row names another campaign/)).toBeInTheDocument();
+    expect(await scope.findByText(/the proposal text was not recorded for this campaign/)).toBeInTheDocument();
+  });
+
   it("says the chain root does not exist, and that it is not a chain with zero campaigns", async () => {
     serveConsole({ "/p2chain": P2_CHAIN_ABSENT });
     render(<P2ChainPanel />);
@@ -305,5 +288,21 @@ describe("P2ChainPanel — the chain root absent", () => {
     serveConsole({});
     render(<P2ChainPanel />);
     expect(await screen.findByText(/The console service does not answer this endpoint/)).toBeInTheDocument();
+  });
+
+  it("reports the campaign-filtered trials endpoint missing", async () => {
+    serveConsole({ "/p2chain": P2_CHAIN });
+    render(<P2ChainPanel />);
+    const scope = within(await selectCampaign("P1-REAL-0007"));
+    expect(await scope.findByText(/does not answer the campaign-filtered trials endpoint/)).toBeInTheDocument();
+    expect(scope.getByText(/\/console\/trials\?campaign=P1-REAL-0007/)).toBeInTheDocument();
+  });
+});
+
+describe("P2ChainPanel - the fixtures the browser reads", () => {
+  it("keeps the in-progress log fixture bounded and the bare campaign free of record blocks", () => {
+    expect(P2_CHAIN_LOG_TAIL.truncated).toBe(true);
+    expect(P2_CHAIN_BARE.rounds).toBeNull();
+    expect(P2_CHAIN_BARE.reuse).toBeNull();
   });
 });
