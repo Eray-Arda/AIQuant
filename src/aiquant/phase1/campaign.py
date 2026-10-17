@@ -43,6 +43,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, Decimal
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Final, Protocol
 
@@ -93,6 +94,7 @@ from aiquant.registry.trials import (
 from aiquant.registry.trials import (
     counts as registry_counts,
 )
+from aiquant.runs.numbers import fraction_text
 from aiquant.search.eval import frozen_portfolio_specification
 from aiquant.search.eval.panelcache import PanelCache
 from aiquant.search.eval.result import store_series
@@ -109,6 +111,7 @@ from aiquant.search.proposer.llm import (
 from aiquant.search.proposer.prompt import Prompt, PromptEnvelope, ProposalLimits, build_prompt
 from aiquant.search.proposer.providers import ModelPrice, Provider
 from aiquant.search.spec import SearchSpec, canonical_json
+from aiquant.search.stats.primary import DECISION_REJECTED
 
 __all__ = [
     "ACCOUNTING_MISMATCH_REASON",
@@ -151,6 +154,7 @@ __all__ = [
     "panel_cache_block",
     "pipeline_exits",
     "planned_proposer_prompt",
+    "primary_test_evidence",
     "register_campaign",
     "require_registry_counts",
     "run_p2_campaign",
@@ -353,6 +357,11 @@ class P2CampaignResult:
         return feasibility_refusals(self.outcome.execution)
 
     @property
+    def primary_test_evidence(self) -> tuple[Mapping[str, object], ...]:
+        """The primary test's per-candidate numbers (see :func:`primary_test_evidence`)."""
+        return primary_test_evidence(self.outcome.execution)
+
+    @property
     def workers_block(self) -> Mapping[str, object]:
         """How the evaluations ran: the workers used, the mode and the reason ([G p.32])."""
         return workers_block(self.outcome.execution)
@@ -379,6 +388,9 @@ class P2CampaignResult:
             mapping["compile_refusals"] = [dict(row) for row in self.compile_refusals]
         if self.feasibility_refusals:
             mapping["feasibility_refusals"] = [dict(row) for row in self.feasibility_refusals]
+        # the primary test's evidence follows the same presence rule (§21)
+        if self.primary_test_evidence:
+            mapping["primary_test_evidence"] = [dict(row) for row in self.primary_test_evidence]
         return mapping
 
 
@@ -882,6 +894,14 @@ def run_p2_campaign(
     screen_refusals = feasibility_refusals(outcome.execution)
     if screen_refusals:
         outcome.record["feasibility_refusals"] = [dict(row) for row in screen_refusals]
+    # the primary test's own evidence (§21; [G p.23] "report all gate outcomes"; [G p.36] "every
+    # reported return must connect to ... a recorded selection history"): the numbers behind the
+    # stage's counts. Written **only by this entry** and only when a candidate reached the test -
+    # the runner writes nothing, so the certified fixture and phase records stay byte-identical
+    # (the §18.1 pattern, and the reason the gate is the caller's supply, never `reaching > 0`).
+    primary_evidence = primary_test_evidence(outcome.execution)
+    if primary_evidence:
+        outcome.record["primary_test_evidence"] = [dict(row) for row in primary_evidence]
     # how the evaluations ran ([G p.32]): the workers actually used, the mode and the reason —
     # never a requested parallelism dressed up as an exercised one
     workers_evidence = dict(workers_block(outcome.execution))
@@ -1138,6 +1158,89 @@ def feasibility_refusals(
         for candidate in execution.candidates
         if candidate.feasibility is not None and not candidate.feasibility.passed
     ]
+    return tuple(sorted(rows, key=lambda row: str(row["attempt_id"])))
+
+
+#: The primary test's two decisions in the record's own vocabulary (the two count keys the stage
+#: row publishes): a Holm rejection freezes the candidate for validation, everything else is
+#: ``not_rejected`` ([G p.23]'s one declared family-wise test; §21).
+PRIMARY_DECISION_NOT_REJECTED: Final = "not_rejected"
+PRIMARY_DECISION_FROZEN_FOR_VALIDATION: Final = "frozen_for_validation"
+
+
+def primary_test_evidence(
+    execution: CampaignExecution,
+) -> tuple[Mapping[str, object], ...]:
+    """The declared primary test's own numbers, one row per candidate that reached it.
+
+    The record's ``stages`` row names the counts (``reaching``, ``family_size_m``,
+    ``not_rejected``, ``frozen_for_validation``) and ``candidate_level_pass_rates`` names the rate,
+    but neither carries the values behind them: P1-REAL-0009's ``0/3`` says three candidates
+    reached the test and none survived, and cannot say **how close** any came ([G p.23] "report all
+    gate outcomes"; [G p.36] "every reported return must connect to a known data version, a
+    permitted decision, an actual simulated holding and a recorded selection history"). This list is
+    that evidence, shaped like the refusal lists of §18.1: one row per candidate, sorted by
+    ``attempt_id``, each row carrying the candidate's identity (``attempt_id``, ``family``,
+    ``canonical_hash``), the **raw** one-sided p-value and the **Holm-adjusted** p-value — the
+    decision function's own exact rationals, rendered by :func:`aiquant.runs.numbers.fraction_text`,
+    the record's ``"1/20"`` form — the decision in the stage's vocabulary, and the family size ``m``
+    the correction was computed over.
+
+    The p-values are the report's own objects (:class:`~aiquant.search.stats.primary.HolmOutcome`),
+    never re-derived here: the raw p is ``p_value`` and the adjusted p is ``adjusted``. The decision
+    mirrors the pipeline's own freeze rule exactly (a rejection **and** an adjusted p at or below
+    the declared one-sided alpha). The decision is the **test's** verdict: the shortlist cap
+    (stage 7) is a later stage and may hold a frozen candidate, exactly as the existing stage counts
+    already record. A campaign whose candidates never reached the test has no report, so this
+    returns ``()`` and the caller writes no key (presence is the evidence).
+
+    Each pipeline call's report is joined to **that call's own** candidates
+    (``execution.primary_reports``), so a multi-round campaign records every round that reached the
+    test -- the shape P1-REAL-0009 ran (three rounds, the test in the first) and the reason a join
+    by hash against the aggregate candidate tuple would not do: a fresh round's ledger can evaluate
+    a specification an earlier round already tested, and the two attempts are two rows. Within one
+    report a canonical hash names exactly one tested candidate (the evaluated, non-duplicate
+    occurrence); a hash the report does not name carries no row.
+
+    Raises:
+        CampaignError: the report names a candidate the call's candidates do not carry
+            (``CAMPAIGN_COUNT_MISMATCH``): the evidence would otherwise silently drop a tested
+            hypothesis.
+    """
+    rows: list[dict[str, object]] = []
+    for report, candidates in execution.primary_reports:
+        by_hash = {
+            candidate.canonical_hash: candidate
+            for candidate in candidates
+            if candidate.canonical_hash is not None
+            and candidate.duplicate_of is None
+            and candidate.evaluation is not None
+        }
+        for outcome in report.outcomes:
+            candidate = by_hash.get(outcome.candidate)
+            if candidate is None:  # pragma: no cover - the report names its own tested family
+                raise CampaignError(
+                    f"the primary test's report names {outcome.candidate}, which the campaign's "
+                    "execution does not carry: the evidence and the counts would disagree",
+                    CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+                )
+            adjusted = Fraction(outcome.adjusted)
+            frozen = outcome.decision == DECISION_REJECTED and adjusted <= report.alpha
+            rows.append(
+                {
+                    "attempt_id": candidate.attempt_id,
+                    "family": candidate.family,
+                    "canonical_hash": outcome.candidate,
+                    "p_value": fraction_text(Fraction(outcome.p_value)),
+                    "holm_adjusted_p": fraction_text(adjusted),
+                    "decision": (
+                        PRIMARY_DECISION_FROZEN_FOR_VALIDATION
+                        if frozen
+                        else PRIMARY_DECISION_NOT_REJECTED
+                    ),
+                    "family_size_m": report.family_size,
+                }
+            )
     return tuple(sorted(rows, key=lambda row: str(row["attempt_id"])))
 
 

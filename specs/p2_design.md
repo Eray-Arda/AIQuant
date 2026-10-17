@@ -2269,3 +2269,141 @@ uncentred route -- measured 12 at 20 terms and 12 at 60 -- while the centred con
 `::test_the_bootstrap_does_not_run_a_chain_of_enormous_gcds` (the same guard on the resample
 arithmetic: **0** enormous-enormous gcds on 6 and on 24 draws on the exact route, against 552 and
 2,208 on the Fraction control).
+
+## 21. The primary test's per-candidate evidence: the numbers behind the stage's counts
+
+**What this section is.** The controller's commission of 2026-10-17, after P1-REAL-0009 (D166)
+became the first campaign to run the frozen decision function end to end. The record states the
+primary test's outcome as **counts** and publishes no value behind them; this section adds one list
+key to the Phase-1 campaign record so a reader can see *how close* the null was for every candidate
+that reached the test. It follows the D160/§18 refusal-evidence pattern exactly (a list key written
+only when its evidence exists, never by the frozen runner), cites [G p.23] ("report all gate
+outcomes instead of switching among tests until one passes") and [G p.36] ("every reported return
+must connect to a known data version, a permitted decision, an actual simulated holding and a
+recorded selection history"), and moves no certified byte.
+
+### 21.1 The gap (reproduced on P1-REAL-0009, read-only)
+
+P1-REAL-0009's record (`data/reports/phase1/P1-REAL-0009/record.json`, SHA-256 `d27c951f…`) is the
+first campaign to reach the primary test: its stage row is
+
+```
+{"stage": 5, "name": "primary_test", "order": 4, "reaching": 3, "family_size_m": 3,
+ "one_sided_alpha": "1/20", "not_rejected": 3, "frozen_for_validation": 0, "null_reasons": {}}
+```
+
+and `candidate_level_pass_rates` reports `{"gate": "primary_test", "passed": 0, "reached": 3,
+"rate": "0/3"}`. The counts are correct and complete **as counts**; the values that produced them
+are not in the record. The pipeline computes each candidate's one-sided p-value and Holm-adjusted
+p-value in `search/stats/primary.py` (`PrimaryTestReport.outcomes`, one `HolmOutcome` per member),
+the execution holds them, and `execute_campaign` uses them to freeze the survivors -- then
+`candidate.with_values(adjusted_p=...)` keeps the adjusted p on the in-memory candidate and the
+record writer never reads it. The registry does not carry them either, measured read-only on this
+checkout: `SELECT COUNT(*) FROM trial_results WHERE campaign_id='P1-REAL-0009'` is **0** (the table
+holds 0 rows in total), `trial_specification` is 0 for the campaign, and the attempt ledger holds
+the campaign's 23 `trial_attempt` rows. (The brief names a `trial_data_hypothesis` table; this
+schema has none -- its closest siblings are `trial_data_timing` (0 rows) and `result_array`, which
+stores return arrays, not test statistics. The gap is the same either way: no persisted object
+carries a primary-test p-value.)
+
+So a reviewer can read that three candidates reached the [G p.23] family-wise test and none
+survived, and cannot read *how close* any came: whether an adjusted p was 3/41 or 39/41 -- the
+difference between "the family was nowhere near rejection" and "the decision hinged on the
+resampling count". That is exactly the evidence [G p.23]'s "report all gate outcomes" and [G p.36]'s
+"a permitted decision ... and a recorded selection history" require the artifact to carry, and the
+stage's own `null_reasons` already name the missing quantities (`candidate_p`,
+`holm_adjusted_p`, `not_rejected`) for the empty case -- as keys with no home when the stage is
+not empty.
+
+### 21.2 The shape (one list, the §18.1 pattern)
+
+One list key beside `compile_refusals`/`feasibility_refusals`, written **only when at least one
+candidate reached the primary test**, one row per tested candidate, sorted by `attempt_id`:
+
+```
+"primary_test_evidence": [
+  {"attempt_id": "...", "family": "...", "canonical_hash": "sha256:...",
+   "p_value": "<the raw one-sided p, exact n/d>",
+   "holm_adjusted_p": "<the Holm-adjusted p, exact n/d>",
+   "decision": "not_rejected" | "frozen_for_validation",
+   "family_size_m": 3}]
+```
+
+* **The values are the decision function's own objects.** `p_value` is `HolmOutcome.p_value` and
+  `holm_adjusted_p` is `HolmOutcome.adjusted` -- read from the `PrimaryTestReport`, never
+  re-derived from the returns. The exact rationals are rendered by
+  `aiquant.runs.numbers.fraction_text` (the record's own `"1/20"` form: `"n/d"`, an integer as
+  `"n"`), because the record's encoder is `canonical_json` (plain `json.dumps`, no `Fraction`
+  default) and because the same form already carries `one_sided_alpha` in the stage row. The two
+  p-values are exact in every real campaign (the exact-rational walk feeds exact differentials;
+  the bootstrap's p is `Fraction(1 + count, drawn + 1)`), and no float ever crosses into the
+  record.
+* **The decision is the test's verdict.** The row mirrors the pipeline's own freeze rule exactly
+  (`HolmOutcome.decision == "rejected"` **and** `adjusted <= report.alpha`), rendered in the
+  stage's vocabulary: `frozen_for_validation` for a rejection, `not_rejected` otherwise. The
+  shortlist cap is stage 7's separate decision -- it can hold a frozen candidate (the existing stage
+  counts reconcile `not_rejected + frozen_for_validation + held == reaching`) -- so the row is the
+  **primary test's** outcome, not the cap's.
+* **`family_size_m`** is the report's `family_size` (the `m` the Holm correction was computed over,
+  recorded before correction): repeated per row so a single row is self-contained evidence, and
+  equal to the stage's own `family_size_m` (asserted by test).
+* **Every round that reached the test.** The stage counts are the rounds' sums, and P1-REAL-0009
+  itself ran three rounds (the test in the first). `CampaignExecution.primary` is the aggregate's
+  single-round view (the C6 phases' shape), so the evidence is carried per pipeline call
+  (`CampaignExecution.primary_reports`: the report **and the call's own candidates**, in round
+  order) and each report is joined to its own call's candidates. A specification a later round
+  evaluates again contributes a second row with its own `attempt_id`; a join by hash over the
+  aggregate candidate tuple would silently overwrite one attempt with another.
+* **Presence is the evidence.** A campaign whose candidates never reached the test has no report,
+  so the builder returns no rows and no key is written: its record keeps exactly the key set it had
+  before this package (the D160 §18.1 rule). The key is never an empty list standing in for "no
+  test".
+
+### 21.3 Why the certified bytes cannot move
+
+The key is written **by the Phase-1 entry** (`aiquant.phase1.campaign.run_p2_campaign`), from the
+execution the frozen runner returned, exactly as that entry already writes `runtime_cost` and the
+two refusal lists. `aiquant.campaigns.runner.run_campaign` writes nothing: its record key set is
+unchanged, so the C6 certified fixture campaign record (`41beacce…`) and the certification phase
+records (`ebdfb193…`) stay byte-identical, and the pins in
+`tests/unit/campaigns/test_c6_rounds.py` re-verify them.
+
+This is the load-bearing part of the design: the certified fixture campaign **does reach the
+primary test** (its planted-edge candidates' kept/frozen count is positive, so
+`counts.primary_reaching > 0`). A conditional on "the stage has reaching candidates" written inside
+the runner would therefore have moved the pinned record. The gate is the **caller's supply** --
+only the Phase-1 entry has the declared decision values to write, and it is the only writer -- so
+the certified record gains nothing whether or not its own campaign reaches the test. The named test
+proves the mechanism (the fixture's `counts.primary_reaching > 0` and `primary_test_evidence`
+absent) above the byte pins.
+
+### 21.4 Scope
+
+In scope: `phase1/campaign.py` -- the pure `primary_test_evidence(execution)` builder (beside
+`compile_refusals`/`feasibility_refusals`), the conditional record key in `run_p2_campaign`, and
+the mirror in `P2CampaignResult.as_mapping()` (so the CLI's accounting line carries what the record
+carries); `campaigns/pipeline.py` -- the `CampaignExecution.primary_reports` field (the report and
+the candidates it tested, per call) populated at the pipeline's return, `primary` unchanged;
+`campaigns/rounds.py` -- the aggregate concatenates the rounds' pairs in round order. Out of scope:
+`campaigns/runner.py` (writes nothing, by design), `campaigns/record.py` (the stage rows and their
+counts are unchanged), the decision function (`search/stats/primary.py` is untouched), the registry
+(this evidence lives in the campaign artifact; materializing it as registry result rows is a
+separate change, not smuggled in here), and every certified path.
+
+### 21.5 Named tests
+
+`test_p2_campaign.py::test_the_primary_test_evidence_records_the_decision_functions_own_numbers`
+(a Phase-1 campaign over the synthetic real-shaped panel -- its candidates reach the primary test:
+every row is cross-checked against `execution.primary`'s own `HolmOutcome`s for the raw p, the
+adjusted p, the decision and `m`; the strings parse back to the same `Fraction`s and equal
+`fraction_text` of the objects; rows are sorted by attempt id; the stage's `reaching`,
+`family_size_m` and `not_rejected` reconcile; the written artifact carries the list),
+`::test_a_campaign_with_no_reaching_candidates_writes_no_primary_test_evidence` (the fixture-scale
+zero-edge campaign: `primary_reaching == 0`, no key in the record or the accounting block),
+`::test_a_multi_round_campaign_records_each_rounds_primary_evidence` (the real multi-round shape:
+`execution.primary` is the empty single-round view, the per-call reports carry the evidence, and
+the rows reconcile with the summed stage count),
+`tests/unit/campaigns/test_c6_rounds.py::test_the_certified_fixture_reaches_the_primary_test_and_gains_no_evidence_key`
+(the runner path's fixture reaches the test yet carries no key), and the two re-verified pins
+`::test_the_certified_fixture_record_hashes_to_the_pre_loop_value` and
+`::test_the_certified_phase_records_hash_to_the_pre_loop_value`.

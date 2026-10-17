@@ -515,6 +515,9 @@ def campaign_execution(rounds: Sequence[CampaignRound], *, campaign_id: str) -> 
             proposal.attempt_id for round_ in rounds for proposal in round_.refused_by_ceiling
         ),
         evaluation_seconds=_summed_seconds(rounds),
+        primary_reports=tuple(
+            entry for round_ in rounds for entry in round_.execution.primary_reports
+        ),
     )
 
 

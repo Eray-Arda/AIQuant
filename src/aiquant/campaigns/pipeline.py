@@ -314,6 +314,13 @@ class CampaignExecution:
     #: declared (§16.4; [G p.32] "Measure evaluation seconds"): read in the parent around each
     #: batch, so the value is a measurement and the workers stay pure.
     evaluation_seconds: float | None = None
+    #: The primary test's report **and the candidates it tested**, one entry per pipeline call that
+    #: reached the test, in round order. ``primary`` remains the single-round aggregate view (the
+    #: C6 phases' shape); a multi-round campaign's aggregate carries every round's pair here, so
+    #: the evidence writer joins each report to its own round's candidates even when one canonical
+    #: hash is tested in two rounds (two attempt ids, two rows) -- the model P1-REAL-0009 ran in
+    #: (``specs/p2_design.md`` §21).
+    primary_reports: tuple[tuple[PrimaryTestReport, tuple[CandidateOutcome, ...]], ...] = ()
 
     @property
     def unique_evaluations_used(self) -> int:
@@ -1422,6 +1429,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         neighborhood_trials=tuple(neighborhood_trials),
         evaluated_hashes=tuple(ledger.unique_hashes),
         evaluation_seconds=evaluation_seconds,
+        primary_reports=() if report is None else ((report, tuple(updated.values())),),
     )
 
 

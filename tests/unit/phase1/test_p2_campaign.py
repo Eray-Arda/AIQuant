@@ -2074,3 +2074,179 @@ def test_the_certified_runner_writes_no_measured_runtime_block(
     assert "runtime_cost" in outcome.record
     assert outcome.record["runtime_cost"] is None
     assert outcome.execution.evaluation_seconds is None, "no timer was declared"
+
+
+# ------------------------------------- the primary test's per-candidate evidence (§21)
+def test_the_primary_test_evidence_records_the_decision_functions_own_numbers(
+    frozen_short_span: FrozenSpec,
+    synthetic: tuple[PanelTables, object, Path],
+    tmp_path: Path,
+) -> None:
+    """§21: a real-path campaign records every reaching candidate's raw and Holm-adjusted p.
+
+    [G p.23] "report all gate outcomes"; [G p.36] "every reported return must connect to a known
+    data version, a permitted decision, an actual simulated holding and a recorded selection
+    history". The campaign runs through the Phase-1 entry over the synthetic real-shaped panel —
+    the same tape the evaluator's own tests use, whose candidates reach the primary test — and
+    every row is cross-checked against the pipeline's own ``PrimaryTestReport`` objects (the values
+    the decision function held), never against a copy of the record.
+    """
+    from fractions import Fraction
+
+    from p2_support import synthetic_site
+
+    from aiquant.phase1.campaign import (
+        PRIMARY_DECISION_FROZEN_FOR_VALIDATION,
+        PRIMARY_DECISION_NOT_REJECTED,
+        primary_test_evidence,
+    )
+    from aiquant.runs.numbers import fraction_text
+    from aiquant.search.stats.primary import DECISION_REJECTED
+
+    spec, spec_path = frozen_short_span
+    _panel, fixture, _root = synthetic
+    site, _built, _fixture, _world_root = synthetic_site(
+        tmp_path,
+        spec=spec,
+        spec_path=spec_path,
+        campaign_id="P2-TEST-PRIMARY",
+        fixture=fixture,  # type: ignore[arg-type]
+    )
+    result = run_p2_campaign(
+        settings=_settings(spec_path, spec),
+        site=site,
+        config=P2CampaignConfig(campaign_id="P2-TEST-PRIMARY", seed=SEED, expected_block="phase1"),
+        provider=FakeProvider(),
+        summary=fixture_scale_summary(site, spec, ProposalLimits.from_spec(spec)),
+    )
+    record = result.outcome.record
+    execution = result.outcome.execution
+    report = execution.primary
+    assert report is not None
+    assert execution.counts.primary_reaching > 0
+    assert report.family_size == execution.counts.primary_family_size
+
+    rows = record["primary_test_evidence"]
+    assert isinstance(rows, list)
+    assert len(rows) == report.family_size == execution.counts.primary_reaching
+    stage = next(row for row in record["stages"] if row["name"] == "primary_test")
+    assert stage["reaching"] == len(rows)
+    assert stage["family_size_m"] == report.family_size
+    attempt_ids = [str(row["attempt_id"]) for row in rows]
+    assert attempt_ids == sorted(attempt_ids), "rows are sorted by attempt id (deterministic)"
+    assert record["primary_test_evidence"] == [
+        dict(row) for row in primary_test_evidence(execution)
+    ], "the record carries the builder's own rows"
+    assert result.as_mapping()["primary_test_evidence"] == rows
+
+    candidates = {
+        candidate.canonical_hash: candidate
+        for candidate in execution.candidates
+        if candidate.canonical_hash is not None
+    }
+    outcomes = {outcome.candidate: outcome for outcome in report.outcomes}
+    assert set(outcomes) == {str(row["canonical_hash"]) for row in rows}
+    frozen_rows = 0
+    for row in rows:
+        candidate = candidates[str(row["canonical_hash"])]
+        outcome = outcomes[str(row["canonical_hash"])]
+        assert row["attempt_id"] == candidate.attempt_id
+        assert row["family"] == candidate.family
+        assert row["family_size_m"] == report.family_size
+        # exact rationals, rendered the project's way and holding the decision function's value
+        assert row["p_value"] == fraction_text(Fraction(outcome.p_value))
+        assert row["holm_adjusted_p"] == fraction_text(Fraction(outcome.adjusted))
+        assert Fraction(str(row["p_value"])) == Fraction(outcome.p_value)
+        assert Fraction(str(row["holm_adjusted_p"])) == Fraction(outcome.adjusted)
+        expected_frozen = (
+            outcome.decision == DECISION_REJECTED and Fraction(outcome.adjusted) <= report.alpha
+        )
+        assert row["decision"] == (
+            PRIMARY_DECISION_FROZEN_FOR_VALIDATION
+            if expected_frozen
+            else PRIMARY_DECISION_NOT_REJECTED
+        )
+        frozen_rows += int(expected_frozen)
+    assert (
+        sum(row["decision"] == PRIMARY_DECISION_NOT_REJECTED for row in rows)
+        == stage["not_rejected"]
+    )
+    assert frozen_rows == sum(
+        row["decision"] == PRIMARY_DECISION_FROZEN_FOR_VALIDATION for row in rows
+    )
+    # the written artifact is the record: the evidence is in the bytes the operator hashed
+    assert result.record_path is not None
+    written = json.loads(result.record_path.read_text(encoding="ascii"))
+    assert written["primary_test_evidence"] == rows
+
+
+def test_a_multi_round_campaign_records_each_rounds_primary_evidence(
+    frozen_short_span_with_room: FrozenSpec, tmp_path: Path
+) -> None:
+    """§21: the real multi-round shape (P1-REAL-0009 ran three rounds) keeps the evidence.
+
+    ``CampaignExecution.primary`` is ``None`` for a multi-round campaign — each round's report
+    belongs to that round's own family — so the evidence is carried per pipeline call: the round
+    that reached the test keeps its rows, and the record's ``rounds`` block names the campaign
+    shape that produced them. The join is per round, not by hash over the aggregate candidate
+    tuple: a later round that re-evaluated a specification contributes its own attempt id rather
+    than silently overwriting the earlier one.
+    """
+    from p2_support import synthetic_site
+
+    spec, spec_path = frozen_short_span_with_room
+    site, _panel, _fixture, _root = synthetic_site(
+        tmp_path, spec=spec, spec_path=spec_path, campaign_id="P2-TEST-MULTI-PRIMARY"
+    )
+    result = run_p2_campaign(
+        settings=_settings(spec_path, spec),
+        site=site,
+        config=P2CampaignConfig(
+            campaign_id="P2-TEST-MULTI-PRIMARY", seed=SEED, expected_block="phase1"
+        ),
+        provider=FakeProvider(),
+        summary=fixture_scale_summary(site, spec, ProposalLimits.from_spec(spec)),
+        campaign_rounds=2,
+    )
+    execution = result.outcome.execution
+    record = result.outcome.record
+    assert execution.primary is None, "a multi-round aggregate keeps the single-round view empty"
+    assert execution.primary_reports, "the round that reached the test carried its report"
+    assert record["rounds"]["count"] == 2
+    rows = record["primary_test_evidence"]
+    assert len(rows) == execution.counts.primary_reaching
+    assert len(rows) == sum(report.family_size for report, _candidates in execution.primary_reports)
+    attempt_ids = [str(row["attempt_id"]) for row in rows]
+    assert attempt_ids == sorted(attempt_ids)
+    assert len(set(attempt_ids)) == len(attempt_ids)
+    stage = next(row for row in record["stages"] if row["name"] == "primary_test")
+    assert stage["reaching"] == len(rows)
+
+
+def test_a_campaign_with_no_reaching_candidates_writes_no_primary_test_evidence(
+    frozen_short_span: FrozenSpec, tmp_path: Path
+) -> None:
+    """§21: presence is the evidence — no candidate at the primary test, no key at all.
+
+    The fixture-scale drawn world stops the scripted proposals at the feasibility screen (the
+    zero-edge site's legs are unavailable), so ``primary_reaching == 0``; the record and the
+    accounting block keep exactly the key set they had before this package (the §18.1 rule).
+    """
+    spec, spec_path = frozen_short_span
+    site = _fixture_site(spec, tmp_path / "site-no-primary")
+    limits = ProposalLimits.from_spec(spec)
+    result = run_p2_campaign(
+        settings=_settings(spec_path, spec),
+        site=site,  # type: ignore[arg-type]
+        config=P2CampaignConfig(
+            campaign_id="P2-TEST-NO-PRIMARY", seed=SEED, expected_block="phase1"
+        ),
+        provider=FakeProvider(),
+        summary=fixture_scale_summary(site, spec, limits),  # type: ignore[arg-type]
+    )
+    record = result.outcome.record
+    assert result.outcome.execution.counts.primary_reaching == 0
+    assert result.outcome.execution.primary is None
+    assert record["reached_primary_test"] is False
+    assert "primary_test_evidence" not in record
+    assert "primary_test_evidence" not in result.as_mapping()
