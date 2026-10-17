@@ -1,6 +1,6 @@
 """The expressibility constraint (prompt policy v8): the text explains the closed vocabulary.
 
-The real chain's last four campaigns show one [G p.28] start-list family consuming draw budget and
+The real chain's 2026-10 campaigns showed one [G p.28] start-list family consuming draw budget and
 producing **zero** evaluations. P1-REAL-0011's record carries two compile refusals, both
 ``past_funding_interaction``, both ``UNRESTRICTED_CODE_EXECUTION`` with detail
 ``'funding_rate_average' is not a frozen operator ([G p.27])`` - the model invented an operator
@@ -9,8 +9,15 @@ name. P1-REAL-0010's record carries one feasibility refusal, ``past_funding_inte
 the evaluator's decision panel does not carry``. P1-REAL-0009's record attributes two of its four
 compile refusals to the same family (the other two are the reversal family's unary minus, fixed by
 v7); P1-REAL-0008's ``pipeline_exits`` records four compile refusals of eight without per-refusal
-detail. The panel's readable vocabulary is ``close``/``eligible``/``quote_volume``; the DSL grammar
-declares ``funding_rate`` but the decision panel does not carry it, so no variant can read funding.
+detail. At that time the panel's readable vocabulary was ``close``/``eligible``/``quote_volume``.
+
+**The funding panel (2026-10-17) closes the data half of that gap**: the panel now carries
+``funding_rate`` and ``ret_1d`` and publishes the windowed fields ``past_funding_sum`` and
+``volatility`` with them (``specs/funding_panel_design.md``). The v8 text itself is unchanged and
+still true - the block remains the closed vocabulary, an input outside it is still refused, and an
+invented operator still refuses at compile - but the funding family's canonical expression is now
+**inside** the set, so the sentence truthfully admits it. The one grammar field still outside the
+vocabulary is ``dollar_volume`` (the panel carries its source column as ``quote_volume``).
 
 D154 keeps the **frozen four-family [G p.28] start list published verbatim** in the request - the
 start list is the protocol's declaration, and hiding a data limitation inside it would be wrong.
@@ -32,8 +39,10 @@ This module pins the properties the ruling makes testable:
   the **start-list publication is untouched** (``::test_the_start_list_publication_is_untouched``:
   the frozen four, verbatim, in the rendered request; schema v2);
 * **its claims are the machinery's own** (``::test_the_sentence_is_factual_about_the_machinery``):
-  ``funding_rate`` compiles and is refused by the pipeline's availability screen before evaluation;
-  ``funding_rate_average`` refuses at compile with P1-REAL-0011's exact code and detail;
+  the funding family's canonical expression compiles and clears the availability step (it now
+  evaluates), while an input outside the published set (``dollar_volume``) is still refused by that
+  screen before evaluation, and ``funding_rate_average`` still refuses at compile with
+  P1-REAL-0011's exact code and detail;
 * **every carried sentence is byte-for-byte** (``::test_the_carried_text_is_byte_for_byte_
   unchanged``) and **only the policy axis moved** (``::test_the_version_axes_moved_to_v10_and_the_
   request_did_not``).
@@ -281,38 +290,63 @@ def test_the_request_block_shape_is_untouched() -> None:
 
 # --------------------------------------------------- the sentence's claims are the machinery's
 def test_the_sentence_is_factual_about_the_machinery(real_limits: DslLimits) -> None:
-    """`funding_rate` is declared but unreadable; naming it is refused before evaluation.
+    """The funding family is inside the published set; a field outside it is refused.
 
     The two refusal shapes the sentence describes are re-derived from the real code paths: a
     grammar-accepted source reading an unpublished input is refused by the pipeline's availability
     screen (``reliance_on_an_unavailable_input``), and an invented operator is refused at compile
     with P1-REAL-0011's exact code and detail. Both precede evaluation - the sentence is factual,
-    not aspirational.
+    not aspirational. And the family the sentence used to exclude is now admitted: the panel carries
+    the columns and publishes the windowed fields (``specs/funding_panel_design.md``).
     """
-    assert tuple(PANEL_FIELDS) == ("close", "eligible", "quote_volume")
+    assert tuple(PANEL_FIELDS) == (
+        "close",
+        "eligible",
+        "quote_volume",
+        "funding_rate",
+        "ret_1d",
+        "past_funding_sum",
+        "volatility",
+    )
     assert set(PANEL_FIELDS) == PIPELINE_READABLE_FIELDS
-    assert "funding_rate" not in PANEL_FIELDS
-    assert field_spec("funding_rate") is not None, (
-        "the DSL grammar declares funding_rate; the decision panel does not carry it - exactly "
-        "the gap the sentence explains"
+    assert field_spec("funding_rate") is not None
+    assert field_spec("past_funding_sum") is not None
+    assert field_spec("volatility") is not None
+
+    funding_program = compile_source("score: rank(past_funding_sum(days=7))", limits=real_limits)
+    assert funding_program.dependency_graph.field_ids == ("past_funding_sum",)
+    funding_outcome = feasibility_screen(
+        candidate=funding_program.canonical_hash,
+        program=funding_program,
+        legs=(),
+        summary=None,  # read only after the availability step (reached: the field is available)
+        day_records=(),
+        world=None,
+        portfolio=None,
+        history_days_available=funding_program.max_lookback_days,
+        available_fields=PIPELINE_READABLE_FIELDS,
+    )
+    assert funding_outcome.code == "impossible_orders", (
+        "the funding source must clear the availability step; the empty legs of this probe are "
+        f"what refuses it next, not {funding_outcome.code!r}"
     )
 
-    program = compile_source("score: funding_rate", limits=real_limits)
-    assert program.dependency_graph.field_ids == ("funding_rate",)
+    unreadable = compile_source("score: dollar_volume", limits=real_limits)
+    assert unreadable.dependency_graph.field_ids == ("dollar_volume",)
     outcome = feasibility_screen(
-        candidate=program.canonical_hash,
-        program=program,
+        candidate=unreadable.canonical_hash,
+        program=unreadable,
         legs=(),
         summary=None,  # read only after the availability step (never reached here)
         day_records=(),
         world=None,  # read only after the availability and legs steps
         portfolio=None,  # read only after the legs step
-        history_days_available=program.max_lookback_days,
+        history_days_available=unreadable.max_lookback_days,
         available_fields=PIPELINE_READABLE_FIELDS,
     )
     assert outcome.passed is False
     assert outcome.code == "reliance_on_an_unavailable_input"
-    assert "funding_rate" in outcome.detail
+    assert "dollar_volume" in outcome.detail
 
     with pytest.raises(DslRefusalError) as excinfo:
         compile_source("score: funding_rate_average(close, days=2)", limits=real_limits)

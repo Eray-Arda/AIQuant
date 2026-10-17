@@ -1110,8 +1110,9 @@ The walk itself is each candidate's own book and is not cacheable; nothing here 
 * the **on-disk** layer is one JSON document per key under a declared cache directory
   (`--cache-dir`, default `<out-dir>/cache`), so a later campaign on the same world starts warm.
 
-The key is [G p.32]'s: the cache **version** (`PANEL_CACHE_VERSION = "p2panel:v1"`, bumped whenever
-the builder's conventions change) plus the **world's own digest**
+The key is [G p.32]'s: the cache **version** (`PANEL_CACHE_VERSION`, bumped whenever
+the builder's conventions change; v1 at this section's writing, **v2** after the funding panel's
+two columns — see §23) plus the **world's own digest**
 (`WorldTables.cache_data_version()` = the release tables' R18 digest, with the explicit price
 variant when the world is an injection), and the stored document carries its payload's SHA-256 over
 the exact bytes. The values are written as **exact text** (`Fraction` strings, `bool`s, `Missing`
@@ -2521,3 +2522,23 @@ specifications, array pointers and relative paths, attempt events, counts, and t
 (the certified shape: the whole event log in insertion order and every row identical);
 `::test_the_reuse_guard_resolves_a_refused_campaigns_round_one_evaluation` (the guard reuses all
 nine evaluated specifications of the refused campaign's round 1 and walks nothing).
+
+## 23. The funding panel: the two columns, the vocabulary and the certification event
+
+The search's binding structural gap (D171's measured null) was the decision panel: it carried only
+`close`/`eligible`/`quote_volume` while [G p.27]'s funding family (`past_funding_sum`, and
+`volatility` over `ret_1d`) is a declared part of the grammar and of the [G p.28] start list. The
+change is designed and measured in **`specs/funding_panel_design.md`**: it builds `funding_rate`
+(the completed prior day's exact settlement sum, PD19) and `ret_1d` (`derive_returns(close)`),
+publishes them with the windowed fields, and bumps `PANEL_CACHE_VERSION` to **`p2panel:v2`** (the
+builder's conventions changed; every world's key moves and a v1 document is never served).
+
+**Certification event (escalated, not forced).** The C6 certified fixture campaign's scripted
+`past_funding_interaction` variants read exactly `rank(past_funding_sum(days=...))`; they used to
+be refused by the pipeline's availability screen and now evaluate. The certified fixture record
+therefore moves — measured: the fixture campaign's record digest `41beacce…` becomes
+`82872d58…`, evaluated 9 -> 12, unique evaluations 14 -> 19, feasibility rejections 6 -> 4, frozen
+families 2 -> 3 — and the phase-record pin `ebdfb193…` becomes `183979ba…`. Per the brief, the pins are **not**
+edited here; the controller must re-issue the certification. The funding *panel's* own identity is
+not recorded in those records, so the movement is the family becoming evaluable in the fixture's
+own scripted draw, which is the intended effect of the change.

@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from typing import Final
 
 from aiquant.search.dsl import Expr, ExprKind, Missing, MissingMarker, evaluate_all
 from aiquant.search.dsl.library import Value
@@ -41,6 +42,13 @@ __all__ = [
     "score_decisions",
     "score_rows",
 ]
+
+#: The panel column each windowed field's reference engine reads (``library._rolling``; R13):
+#: ``past_funding_sum(days=w)`` sums ``funding_rate``, ``volatility(days=w)`` uses ``ret_1d``.
+_WINDOWED_FIELD_COLUMNS: Final[Mapping[str, str]] = {
+    "past_funding_sum": "funding_rate",
+    "volatility": "ret_1d",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,8 +139,9 @@ def score_decisions(
 
     Raises:
         EvaluationInputError: a referenced field is not a column of this panel (the evaluator
-            provides the fields the world declares: ``close``, ``eligible``, ``quote_volume``); a
-            field it cannot provide refuses rather than borrowing an invented column.
+            provides ``close``, ``eligible``, ``quote_volume``, ``funding_rate`` and ``ret_1d``,
+            and evaluates the windowed fields ``past_funding_sum``/``volatility`` from the last
+            two); a field it cannot provide refuses rather than borrowing an invented column.
     """
     rows = score_rows(program_score, build, mask=mask, parameters=parameters)
     return decision_scores_from_rows(
@@ -168,8 +177,9 @@ def score_rows(
 
     Raises:
         EvaluationInputError: a referenced field is not a column of this panel (the evaluator
-            provides the fields the world declares: ``close``, ``eligible``, ``quote_volume``); a
-            field it cannot provide refuses rather than borrowing an invented column.
+            provides ``close``, ``eligible``, ``quote_volume``, ``funding_rate`` and ``ret_1d``,
+            and evaluates the windowed fields ``past_funding_sum``/``volatility`` from the last
+            two); a field it cannot provide refuses rather than borrowing an invented column.
     """
     if not isinstance(program_score, Expr):  # pragma: no cover - the compiler guarantees it
         raise EvaluationInputError("the score must be a compiled expression")
@@ -303,18 +313,36 @@ def _included(mask_cell: Value, score_cell: Value) -> tuple[bool, str | None]:
 
 
 def _check_fields(expr: object, build: PanelBuild) -> None:
-    """Refuse a program naming a field this panel cannot provide (never an invented column)."""
+    """Refuse a program naming a field this panel cannot provide (never an invented column).
+
+    A field reference must be a declared column (``ret_1d`` is also always derivable from
+    ``close``), and a windowed field's call form must find the column its reference engine reads
+    (``past_funding_sum`` -> ``funding_rate``, ``volatility`` -> ``ret_1d``), so a hand-built panel
+    missing one refuses with this typing rather than failing inside the engine with a ``KeyError``.
+    """
     from aiquant.search.dsl import Expr, ExprKind, field_spec
 
     assert isinstance(expr, Expr)  # noqa: S101 - the caller checked the type
-    if expr.kind is ExprKind.REFERENCE and field_spec(expr.name) is not None:
-        declared = {name for name, _ in build.panel.columns}
-        derived = {"ret_1d"}
-        if expr.name not in declared and expr.name not in derived:
+    declared = {name for name, _ in build.panel.columns}
+    derived = {"ret_1d"}
+    if (
+        expr.kind is ExprKind.REFERENCE
+        and field_spec(expr.name) is not None
+        and expr.name not in declared
+        and expr.name not in derived
+    ):
+        raise EvaluationInputError(
+            f"the compiled program reads the field {expr.name!r}, which this world does not "
+            f"declare; the evaluator provides {sorted(declared | derived)} and refuses rather "
+            "than inventing a column"
+        )
+    if expr.kind is ExprKind.CALL:
+        column = _WINDOWED_FIELD_COLUMNS.get(expr.name)
+        if column is not None and column not in declared and column not in derived:
             raise EvaluationInputError(
-                f"the compiled program reads the field {expr.name!r}, which this world does not "
-                f"declare; the evaluator provides {sorted(declared | derived)} and refuses rather "
-                "than inventing a column"
+                f"the compiled program reads the windowed field {expr.name!r}, whose values come "
+                f"from the column {column!r}; this panel does not declare it "
+                f"({sorted(declared | derived)}) and the evaluator refuses rather than inventing it"
             )
     for argument in (*expr.args, *(value for _, value in expr.kwargs)):
         if argument.kind is not ExprKind.LITERAL:

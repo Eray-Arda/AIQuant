@@ -1499,7 +1499,7 @@ def test_the_panel_cache_is_byte_identical_cold_and_warm(tmp_path: Path) -> None
     assert warm[2]["hits"] == 1
     assert warm[2]["misses"] == 0
     assert warm[2]["world_digest"] == cold[2]["world_digest"] == tampered[2]["world_digest"]
-    assert warm[2]["version"] == "p2panel:v1"
+    assert warm[2]["version"] == "p2panel:v2"
     assert tampered[2]["misses"] == 1
     assert tampered[2]["reasons"] == ["panel_cache_payload_digest_mismatch"]
     assert canonical_json(cold[3]) == canonical_json(warm[3]) == canonical_json(tampered[3])

@@ -58,6 +58,7 @@ from aiquant.search.eval import (
     evaluation_cost_model,
 )
 from aiquant.search.eval.errors import EvaluationError
+from aiquant.search.eval.features import PANEL_FIELDS
 from aiquant.search.eval.world import WorldTables
 from aiquant.search.stats.bootstrap import SeededPlan
 from aiquant.search.stats.primary import PrimaryTestReport, primary_test
@@ -83,11 +84,15 @@ SHORTLIST_CAP_HELD: Final = "shortlist_cap_held"
 #: The Holm step's own decision text for a rejected hypothesis (C4's ``holm_correction``).
 DECISION_REJECTED: Final = "rejected"
 
-#: The fields the C3 evaluator's decision panel carries (``build_decision_panel``'s own three
-#: columns: close, eligible, quote_volume, over the M2 tables). A compiled program declaring any
-#: other field is rejected at the feasibility screen with ``reliance_on_an_unavailable_input``
-#: before it is evaluated ([G p.29]; the reading is recorded in ``specs/c6_design.md`` §6).
-READABLE_FIELDS: Final = frozenset({"close", "eligible", "quote_volume"})
+#: The fields the C3 evaluator can read (the decision panel's own vocabulary, one source of truth:
+#: ``features.PANEL_FIELDS``). It is the physical columns the panel builds (close, eligible,
+#: quote_volume, funding_rate, ret_1d) **plus the windowed fields it evaluates from them**
+#: (past_funding_sum, volatility) — a windowed field is a field id of the compiled dependency graph,
+#: so omitting it would keep the funding family refused at the pre-evaluation screen. A compiled
+#: program declaring any other field is rejected at the feasibility screen with
+#: ``reliance_on_an_unavailable_input`` before it is evaluated ([G p.29]; the reading is recorded in
+#: ``specs/c6_design.md`` §6 and ``specs/funding_panel_design.md`` §2.4).
+READABLE_FIELDS: Final = frozenset(PANEL_FIELDS)
 
 
 class BudgetAuthority(Protocol):

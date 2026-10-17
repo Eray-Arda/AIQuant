@@ -34,14 +34,18 @@ from pathlib import Path
 from typing import Any, Final
 
 from aiquant.search.dsl import Missing, MissingReason
-from aiquant.search.eval.features import PANEL_FIELDS, PanelBuild, build_decision_panel
+from aiquant.search.eval.features import PANEL_COLUMNS, PanelBuild, build_decision_panel
 from aiquant.search.eval.world import MemberRow, WorldTables
 
 __all__ = ["PANEL_CACHE_VERSION", "PanelCache", "panel_key"]
 
 #: The cache format's own version: bump it whenever the builder's conventions change (the key's
 #: "versioned digest of the conventions that produced the primitive", [G p.32]).
-PANEL_CACHE_VERSION: Final = "p2panel:v1"
+#:
+#: v2 carries the funding panel's two new columns (``funding_rate``: the completed prior day's
+#: exact settlement sum; ``ret_1d``: ``derive_returns(close)``) — the builder's conventions changed,
+#: so every world's key changes and an old v1 panel is never served under it.
+PANEL_CACHE_VERSION: Final = "p2panel:v2"
 #: The file name suffix of one stored panel.
 _PANEL_FILE: Final = "panel.json"
 
@@ -231,7 +235,7 @@ def _decode_panel(payload: dict[str, Any]) -> PanelBuild:
         assets=tuple(str(asset) for asset in payload["assets"]),
         columns=columns,
     )
-    if not set(PANEL_FIELDS).issubset({name for name, _rows in columns}):
+    if not set(PANEL_COLUMNS).issubset({name for name, _rows in columns}):
         raise ValueError("a stored panel is missing a declared column")
     membership: dict[tuple[str, str], MemberRow | None] = {}
     for asset, decision, row in payload["membership"]:
