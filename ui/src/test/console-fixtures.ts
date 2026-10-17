@@ -1125,3 +1125,83 @@ export const P2_OVERVIEW_NULLS: P2OverviewPayload = {
     },
   ],
 };
+
+/* --------------------------------- /console/paper/sessions ---------------------------------- */
+
+/**
+ * Two operational paper sessions, shaped exactly as `ui/scripts/console-paper-sessions.mjs`
+ * returns them: one candidate session with a committed day row, and one baseline session that has
+ * not advanced yet (its latest equity is the state's own cold-start level).
+ */
+export const PAPER_SESSIONS = {
+  as_of_utc: "2026-10-18T12:00:00.000Z",
+  available: true,
+  reason: null,
+  sessions_dir: "data/reports/paper/sessions",
+  warnings: [],
+  sessions: [
+    {
+      session_id: "cand-1",
+      ok: true,
+      identity: {
+        source: {
+          kind: "candidate",
+          label: "candidate:P1-REAL-0026-A0014-N04",
+          attempt_id: "P1-REAL-0026-A0014-N04",
+          campaign_id: "P1-REAL-0026",
+          canonical_hash: "a".repeat(64),
+          family: "funding",
+          baseline: null,
+          book: null,
+        },
+        region: "validation",
+        window: { start: "2024-01-01", end: "2025-03-31", decision_days: 456 },
+        code_commit: "abc123",
+        reference: { kind: "unavailable", comparable: false, reason: "no evaluator series" },
+        cost_model: { label: "declared conservative cost scenario", total_bp_per_side: "10" },
+      },
+      days_done: 1,
+      days_total: 456,
+      days_remaining: 455,
+      latest_equity_usd: "97225.2346777",
+      cumulative_pnl_usd: "-2774.76532230",
+      daily_net_return: "-0.0277476532225",
+      last_day: {
+        day: "2024-01-01",
+        equity_usd: "97225.2346777",
+        cumulative_pnl_usd: "-2774.76532230",
+        daily_net_return: "-0.0277476532225",
+      },
+      state_error: null,
+    },
+    {
+      session_id: "cash-1",
+      ok: true,
+      identity: {
+        source: {
+          kind: "baseline",
+          label: "baseline:cash",
+          attempt_id: null,
+          campaign_id: null,
+          canonical_hash: null,
+          family: null,
+          baseline: "cash",
+          book: "cash",
+        },
+        region: "validation",
+        window: { start: "2024-01-01", end: "2025-03-31", decision_days: 456 },
+        code_commit: "abc123",
+        reference: { kind: "frozen_pb5_baseline", comparable: true, reason: null },
+        cost_model: { label: "declared conservative cost scenario", total_bp_per_side: "10" },
+      },
+      days_done: 0,
+      days_total: 456,
+      days_remaining: 456,
+      latest_equity_usd: "100000",
+      cumulative_pnl_usd: "0",
+      daily_net_return: null,
+      last_day: null,
+      state_error: null,
+    },
+  ],
+};

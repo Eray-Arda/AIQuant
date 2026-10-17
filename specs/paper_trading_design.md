@@ -335,3 +335,249 @@ tree; the UI gate is `npm test`, `npm run typecheck`, `npm run build`.
 7. The `FROZEN_v3` spec is used; the frozen PB5 artefact pinned `FROZEN_v2`. v3's own written
    reason is additive (the `records.manifest_form` section), and the run's record states both pins.
 8. No claim is made about the future performance of any rule set; the paper run is a benchmark.
+
+## 11. The operational session engine (PD62, post-D188)
+
+### 11.1 Scope and authority
+
+Section 4's adapter is a **one-shot historical replay** of the six frozen baselines. This section
+adds the **session engine**: a persistent, resumable paper session over a discovered DSL candidate
+or one of the six baselines, advancing one decision day at a time. It does not change the static
+record, its `record|check` commands, the evaluator's semantics or the frozen portfolio
+specification.
+
+Authority: PD62 and [G p.31] (prospective paper evaluation is evidence distinct from discovery; it
+never strengthens a discovery claim), [G p.17] (the event order and the accounting identity), [G
+p.18] (costs and the traded notional), [G p.19] (the frozen 10 bp model, the gross limit, the
+instrument cap), [G p.21] (the region partition and the warm-up), [G p.7] (missing is never zero),
+[G p.26] (the registry is the record of every attempt) and [G p.27] (the evaluator accepts only the
+compiled object and the frozen portfolio specification).
+
+The discovered sources are read **read-only from the C1 registry**: `trial_specification.row_json
+.canonical_dsl` is the source verbatim (D180), `trial_specification.canonical_hash` is the identity
+pin, and `hypothesis.row_json.family` is the family/card. The source is compiled with the frozen
+`dsl_limits` and the session refuses if the compiled canonical hash differs from the registry's.
+Campaigns before `P1-REAL-0026` carry no recorded source (the owed improvement of §1.1); an
+`--attempt-id` that names no specification row, or a row whose `canonical_hash` is null, refuses.
+
+### 11.2 The region, the holdout and the session window
+
+`--region validation` (the default) covers the frozen partition's validation region
+(`2024-01-01 .. 2025-03-31`); `--region discovery` covers the frozen first decision through
+`partition.discovery_end` (`2023-12-31`). The holdout region is **unrepresentable**: the command
+accepts only `validation|discovery`, and the engine's region enum has exactly those two members.
+The holdout is never opened; `paper_tape`'s guard (window inside validation and strictly before the
+holdout) remains the loader's own proof, and the discovery loader carries the same
+`end < holdout_start` assertion.
+
+Decision days are the days the data source's own eligibility ledger carries inside the region
+(`start <= day <= end`). This is the evaluator's own grid: the first membership day
+(`2020-03-31`) is a lagged row for the first discovery decision, and the campaign grid
+(`2020-03-31 .. 2023-12-31`) is reproduced exactly. A session's first decision is the region's
+first such day; the first day's segment starts at the previous day's close, so the source tape
+must carry the previous day (the loader already does). The session's tape identity restates the
+projection rule for its own month span (the frozen `TapeIdentity` sentence names the paper
+record's validation span, which would be false for discovery); the measured counts are the
+loader's own.
+
+Warm-up: the tape is loaded from `region.start - 92 calendar days` — PD22's
+`min_observed_days = 90` complete daily bars plus the two boundary bars that form the first and
+last daily return of a 90-return window ([G p.21] calls the warm-up legitimate); the validation
+tape uses the same span (the session loader is one parameterized loader, so ``record|check``'s
+own loader constants are untouched). No position, average entry or realized P&L is carried from
+any earlier run: every session is a cold start at its first decision.
+
+### 11.3 The state machine
+
+Each session lives under `data/reports/paper/sessions/<session_id>/` (gitignored; the only writes
+this feature makes). `state.json` is the single source of the account:
+
+| key | content |
+|---|---|
+| `run_type`, `schema_version` | `paper_session`, `1` |
+| `session_id` | the declared id (safe characters only) |
+| `identity` | source kind (`candidate` or `baseline`), attempt/campaign ids, canonical DSL hash and source digest, family, declared parameters, baseline name; region; window; crypto/search spec pins; tape identity (`PaperTape.identity.as_mapping()`); cost model; `session_seed` (exactly `0`, with the written reason that the engine has no stochastic step); code commit |
+| `starting_cash_usd` | the frozen `risk.starting_equity` (PD21) |
+| `state` | the ledger account: `wallet_usd`, `positions`, `entries`, and (carry only) the two account states and the open pair records — every value an exact `n/d` fraction |
+| `days_done`, `next_decision_index` | the committed prefix length and the next decision |
+| `equity_usd`, `cumulative_pnl_usd`, `cumulative_net_return` | the summary at the last committed day |
+| `last_day` | the last committed decision day or `null` |
+| `reference` | how `reference.jsonl` was produced (evaluator vs frozen PB5), its definition and provenance |
+
+Every day is one JSONL row in `events.jsonl` (append-only): `day`, `targets`, `orders`
+(the day's target orders), `rejections` (the engine's reason-coded refusals), `fills` (instrument,
+quantity, fill price, notional, fee, realized delta), the closing `positions`, `cash_usd`,
+`equity_start_usd`, `equity_usd`, `daily_net_return`, `daily_net_return_on_denominator`,
+`cumulative_pnl_usd`, `fees_usd`,
+`funding_usd`, `traded_notional_usd`, `gross_exposure`, `net_exposure`, `positions_count`,
+`rebalanced`, `suspended_reason`, `funding_skipped`, `terminations`, `marks_fallback`, the
+`identity` residual block, and `state_after` (the complete account after the day, so a committed
+event can rebuild a state file that a crash left behind). No timestamp, no random value and no
+absolute path appears in either file; two fresh sessions from identical inputs produce byte-identical
+`events.jsonl`.
+
+`start` writes `state.json` atomically (temporary + `rename`) and creates an empty
+`events.jsonl`. It also writes `reference.jsonl` (§11.5); for a candidate it writes `panel.json`
+(the evaluator's own panel, exact-text encoded) and `plan.jsonl` (one row per decision day: the
+targets built by the frozen stages at start, so later steps read the frozen decisions rather than
+rebuilding the panel).
+
+`step --days N`:
+
+1. takes an exclusive `flock` on the session directory's `lock` file;
+2. loads `state.json` and the committed event prefix; if the events carry more rows than
+   `state.days_done` (a crash between the event append and the state rename), the state is rebuilt
+   from the last event's `state_after` — the committed result is kept, never duplicated;
+3. re-reads the registry source and refuses if its canonical hash differs from the state's;
+4. for each of up to `N` days from `next_decision_index`: builds the day's targets (candidate:
+   `score_rows` → `decision_scores_from_rows` → `legs_of`, the evaluator's own stages; baseline:
+   the frozen book's decision function), builds the day's `Program` exactly as §4.1 does (rebalance
+   at the decision instant, fill at `D 01:00Z`, the declared funding instants, marks at the same
+   precedence, lot rounding and minimum notional from the declared instrument terms), runs
+   `run_program_fast`, sums the day's deltas, applies the termination roll, appends the event row
+   and atomically replaces `state.json`;
+5. a step whose next day is already committed (a lagging state after a crash) appends nothing for
+   that day and returns the recovered state (idempotent); a step whose next day is not committed
+   advances it.
+
+Refusals (exit 3): unknown session, absent/uncompiled source, a holdout region, a step past the
+region's last decision, a state whose source hash disagrees with the registry's, a state whose spec
+pins disagree with the loaded specs, and any engine input the tape cannot supply. A missing value
+is never written as zero.
+
+### 11.4 The day's decisions
+
+**Candidate.** The panel is the evaluator's own construction (`build_decision_panel`'s rules: the
+newest bar strictly before the 00:00 decision per D86, the membership flag keyed at the decision,
+the completed prior day's exact funding total per PD19, and `ret_1d` from the library's own
+`derive_returns`) built from the paper tape's loaded rows. The panel is built this way rather than
+through an evaluator `WorldTables` because the evaluator's `WorldTables` gates every read to **one**
+declared region, and a validation session's legitimate warm-up (2023-10..2023-12) lies in the
+discovery region; a single context cannot carry both without bypassing the per-row seal (recorded
+as a spec ambiguity, §11.9). The stages the decision depends on are the evaluator's own:
+`score_rows` evaluates the compiled score and mask; `decision_scores_from_rows` builds the
+cross-section; `legs_of(..., frozen_portfolio_specification())` applies the frozen portfolio
+specification — rank descending with the PD5 instrument-id tie-break, `floor(N/5)` names per leg,
+`leg_weights` at `1/2`, the caps pipeline (instrument `1/10` → leg `1/2` → gross `98/100`, excess
+to cash). A leg rule yielding zero names leaves the rebalance unavailable and the previous book
+standing (C3-A9); a name with no computed target holds (D128) and an explicit zero exits. The
+declared parameter table recorded with the attempt (`row_json.declared_parameters`, `n/d` text) is
+bound exactly as `evaluate_trial` binds it; the compilation and the hash check use `load_limits()`.
+
+**Baseline.** The frozen rule books of §4.2 are used unchanged: `trend_book`, `xsmom_decision`,
+`lagged_membership`, the carry condition/open/close pair, the BTC two-point comparator's
+information close and the cash account. The held book passed to each rule is the session's current
+positions, so the "absent from the book holds" and "leavers are explicit zeros" rules retain their
+frozen meaning.
+
+### 11.5 The reconciliation (measured, never forced)
+
+`start` produces `reference.jsonl` and records its provenance in `state.identity.reference`:
+
+* **candidate**: the evaluator's own evaluated result — `run_account` over the evaluator panel's
+  legs for the same region, with the frozen portfolio specification, the frozen cost model and the
+  evaluator's `min_notional` convention (the first declared instrument's terms). The day label is
+  the decision day;
+* **baseline** (`trend|xsmom|carry|venue_benchmark`): the frozen `reports/pb5/baselines.json` day
+  series (`daily_net_account_returns`, keyed by the artefact's own `eligible_count` calendar) over
+  the session's days — the same source and rule as §5;
+* **`cash`**: the frozen comparator's zero daily series;
+* **`btc`**: not day-comparable; the frozen artefact publishes a full-sample two-point return, so
+  the reference is recorded as unavailable with its reason and the session's own two-point return
+  is reported as context. Never a zero.
+
+`export` compares the recorded days with the reference days present in both calendars and publishes
+`days_compared`, `days_missing`, `missing_days` (with the reason), `max_abs_diff`,
+`mean_abs_diff`, `sum_diff`, the two cumulative returns and a generated `reason` naming the
+measured terms:
+
+* **lot rounding** — the ledger sizes at the declared lot step and minimum notional, so a target's
+  notional is truncated to an executable quantity; the evaluator's return model sizes at the exact
+  target weights;
+* **delay fills** — the ledger fills at the PD20 `D 01:00Z` bar's open (and marks the day's close);
+  the evaluator's return model books the same fill instant but models the fill price and the cost
+  from its own world's fill-bar read, without the ledger's account, wallet and rounding path;
+* **funding partition** — the ledger settles each declared funding instant on the held position at
+  that instant; the evaluator charges a settlement at or before the fill on the pre-fill book and a
+  later one on the post-fill book. A funding hole skips the whole hour (reason `late_publication`),
+  never charged as zero;
+* the session's `daily_net_return` is the equity change over the day's start equity (the
+  evaluator's headline definition) while `daily_net_return_on_denominator` is the net P&L over the
+  frozen denominator (the baseline artefact's definition). The export states which one was
+  compared;
+* **warm-up** — the session panel starts 90 calendar days before the region's start (PD22's
+  `min_observed_days`, [G p.21]'s legitimate warm-up), while the stored evaluator series' panel
+  starts at its region's world start. A window longer than that warm-up can read a value in the
+  session where the evaluator read missing; the compared days are the same days.
+
+`difference_zero` is `true` only when every compared difference is exactly the rendered zero.
+`mean_abs_diff` and `sum_diff` are exact Fraction aggregates rendered at the record's 12
+significant digits (D113(b)): the counts are small (one session, not 456 days x 6 books), so an
+exact sum is bounded.
+
+### 11.6 CLI and the console
+
+`paper_cli --command start|step|status|list|export` (and `check --session-id S` for a session's
+export bytes) are added; `record|check` without a session id are byte-for-byte unchanged. `status`
+prints the state and the day rows' equity/PnL summary plus the remaining days; `list` prints every
+session with its identity, days done/remaining and latest equity/PnL; `export` writes
+`export.json` (identity, every day row, summary, reconciliation, content assertions), with no
+timestamp and no absolute path.
+
+The console gains a read-only `/console/paper/sessions` endpoint: it lists
+`data/reports/paper/sessions/*/state.json` (validating each session id and the state's own
+`run_type`), and returns identity, days done/remaining, latest equity, cumulative PnL and the last
+day row (read from the final parseable line of `events.jsonl`). A malformed state is an honest
+per-session error, never an empty session; an absent sessions directory is `available: false`.
+`PnlPanel` gains a "Paper sessions" section beside the static record: sessions are selectable and
+show their equity, PnL, days and the last day's row. The static record's rendering is unchanged.
+
+### 11.7 Tests (how each acceptance item is satisfied)
+
+| acceptance item | test |
+|---|---|
+| start/step/status/list/export happy paths | `tests/unit/phase1/test_paper_sessions.py::test_start_step_status_list_export_happy_path` |
+| idempotent step | `...::test_step_is_idempotent_and_appends_nothing` |
+| resume after a simulated crash | `...::test_a_lagging_state_is_rebuilt_from_the_committed_event` |
+| refusals (unknown session, absent source, holdout, past the last day, hash mismatch) | `...::test_refusals`, `...::test_the_state_source_hash_is_checked` |
+| 3-day decisions equal `decision_scores_from_rows` | `...::test_three_day_decisions_equal_the_evaluator_scores` |
+| export's exact keys | `...::test_export_carries_the_declared_keys` |
+| region guard (holdout refused, proof by test) | `...::test_the_holdout_region_is_unrepresentable` |
+| determinism (byte-identical events) | `...::test_two_fresh_sessions_produce_byte_identical_events` |
+| baseline session and its cross-check | `...::test_baseline_session_cross_check` |
+| the console endpoint | `ui/scripts/console-paper-sessions.test.mjs` |
+| the panel section | `ui/src/panels/PnlPanel.test.tsx` |
+
+### 11.8 Security and read-only posture
+
+Every registry read uses `aiquant.phase1.record.open_registry_read_only` (`mode=ro`,
+`PRAGMA query_only=ON`); every tape read is the existing paper loader's read-only path; the frozen
+baseline artefact is read-only. No network, no live key, no shell. The only writes are the session
+directory's own files; `data/` elsewhere is untouched. Session ids are restricted to
+`[A-Za-z0-9][A-Za-z0-9._-]*` and are never interpolated into a path without that check (the console
+applies the same rule), so a crafted id cannot escape the sessions root. No secret is read or
+printed.
+
+### 11.9 Spec ambiguities recorded (not guessed)
+
+1. The **session seed**: the engine has no stochastic step (the same inputs give the same day), so
+   the state records `session_seed: 0` with the written reason "no stochastic step exists"; it is
+   not a generated value and it seeds nothing.
+2. The **warm-up**: the frozen plan fixes `min_observed_days = 90` (PD22) but does not state a
+   paper-session load start; the engine loads `region.start - 92 days`, the 90 complete bars plus
+   the two boundary bars a 90-return window needs. This is a proposed default derived from PD22,
+   not a [G] number.
+3. The **validation candidate reconciliation**: the evaluator's stored campaign series cover the
+   discovery region only. The session therefore computes the evaluator's own `run_account` result
+   over the validation tape rather than claiming a stored series that does not exist.
+4. The **baseline `btc` day series**: the frozen artefact has no daily BTC series (a two-point
+   comparator); the export records `comparable: false` with that reason, never a zero difference.
+5. The **panel build and the region gate**: the evaluator's `WorldTables` reads are gated to one
+   declared region, while a validation session's warm-up (2023-10..2023-12) is discovery data. The
+   session therefore builds the panel with the evaluator's own rules from the paper tape's loaded
+   rows (which the loader has already proven are strictly before the holdout) and uses the
+   evaluator's frozen score/ranking/portfolio stages unchanged; it does not weaken any region gate.
+6. The **discovery tape's daily entries**: the complete tape carries daily kline entries inside the
+   discovery span (measured; the validation span carries none). The session's loader projects the
+   monthly entries, measures the monthly set against the PB5 inputs manifest on the same span, and
+   records the excluded daily-entry count in the tape identity; it does not read a daily entry.
