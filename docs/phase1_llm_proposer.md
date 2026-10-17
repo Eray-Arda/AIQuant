@@ -1531,3 +1531,38 @@ axes. Every policy pin moves v13 -> v14 across the ten policy modules.
 * A v14 campaign that exceeds the depth records the same correct refusal; the limit check is not
   relaxed.
 * P1-REAL-0028's record is v13 evidence and is not rewritten.
+
+## 22. The exact-surd boundary (design delta, 2026-10-18; prompt policy v15)
+
+**Why, in one paragraph.** P1-REAL-0029 recorded three evaluation failures of one shape:
+`ValueError: arithmetic on an exact surd is not used by the reference library`, from sources such
+as `trailing_mean(ret_1d, days=7) / volatility(days=7)` - the standard risk-scaled momentum shape.
+The library returns `ExactRoot` (an exact sign*sqrt(radicand)) whenever a standard deviation or a
+z-score is irrational; D193 made those values **orderable** exactly (rank, block comparisons, the
+evaluator's cross-section), while **arithmetic on them stays refused** - exactness is not extended
+where the result need not be rational. The fixed text stated neither half, so the model kept
+writing divisions by volatility. One sentence now states the boundary.
+
+### 22.1 What changed, and what did not
+
+One sentence after the v14 depth sentence: `volatility(days=<n>)`, `trailing_sd(x, days=<n>)` and
+`zscore(x)` are exact values that may be irrational; rank them or compare them to a literal (their
+ordering is exact), but never use them inside arithmetic - `trailing_mean(...) / volatility(...)`
+is refused at evaluation; rank the raw series instead. `LLM_PROPOSER_POLICY_VERSION` v14 -> v15.
+The library, grammar, response sketch, `REASK_REFUSALS` and the attempt cap are untouched; the
+[G p.28] text and the v4-v14 sentences are carried byte-for-byte.
+
+### 22.2 The tests
+
+`tests/unit/search/test_p1_surd_boundary.py` pins the sentence and its placement, derives both
+halves through the machinery (`rank(volatility(days=7))` evaluates on the fixture world after
+D193's ordering fix; the division refuses with the recorded message), and checks the carried text
+and version axes. Every policy pin moves v14 -> v15 across the eleven policy modules.
+
+### 22.3 Flagged
+
+* The sentence states the library's own boundary (D193's design note); recorded for ratification
+  (`specs/lpr_design.md` section 21.5).
+* The three P1-REAL-0029 failures remain refused by design - the sentence tells the model not to
+  write them, it does not change the library.
+* P1-REAL-0029's record is v14 evidence and is not rewritten.

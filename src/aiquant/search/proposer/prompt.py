@@ -136,6 +136,15 @@ states the limit, the counting rule and two boundary examples (policy v14, 2026-
 ``docs/phase1_llm_proposer.md`` section 21; ``specs/lpr_design.md`` section 20). The grammar, the
 compiler, the binding guard, the response sketch, ``REASK_REFUSALS`` and the attempt cap are
 untouched.
+
+**The exact-surd boundary is stated in the fixed text.** P1-REAL-0029 recorded three
+``arithmetic on an exact surd`` evaluation failures (``trailing_mean(...) / volatility(...)``), and
+the library's own rule - surds order exactly but never combine arithmetically - was stated nowhere.
+One sentence now says it: ``volatility(days=<n>)``, ``trailing_sd(x, days=<n>)`` and ``zscore(x)``
+are exact values that may be irrational; rank them or compare them to a literal, but never use them
+inside arithmetic (policy v15, 2026-10-18; ``docs/phase1_llm_proposer.md`` section 22;
+``specs/lpr_design.md`` section 21). The library, the grammar, the response sketch,
+``REASK_REFUSALS`` and the attempt cap are untouched.
 """
 
 from __future__ import annotations
@@ -309,6 +318,15 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: policy version stays v10 (specs/funding_panel_design.md; the acceptance test is
 #: tests/unit/search/test_p1_expressibility.py::test_the_sentence_is_factual_about_the_machinery).
 #:
+#: **The exact-surd boundary is the fourteenth fix (policy v15, 2026-10-18).** P1-REAL-0029
+#: recorded three ``arithmetic on an exact surd`` evaluation failures; the library orders surds
+#: exactly (D193's fix) but refuses arithmetic on them, and the fixed text said neither. One
+#: sentence now states the boundary: ``volatility``/``trailing_sd``/``zscore`` may be ranked or
+#: compared to a literal, never used inside arithmetic. Placed after the depth sentence. The
+#: library, the grammar, the response sketch, ``REASK_REFUSALS`` and the attempt cap are
+#: untouched; every earlier sentence stays byte-for-byte
+#: (docs/phase1_llm_proposer.md section 22; specs/lpr_design.md section 21).
+#:
 #: **The expression-depth limit is the thirteenth fix (policy v14, 2026-10-18).** P1-REAL-0028
 #: recorded fourteen ``EXPRESSION_DEPTH_EXCEEDED`` refusals (depth 5 or 6 > 4). The depth is the
 #: number of nodes on any root-to-leaf path, leaf included (``_max_depth``); the frozen spec fixes
@@ -446,6 +464,10 @@ SYSTEM_PROMPT: Final = (
     "root-to-leaf path, counting the leaf. `rank(trailing_mean(ret_1d, days=7))` is depth 3 and "
     "`rank(0 - lag(close, n=2))` is depth 4; `AND -> == -> sign -> trailing_mean -> ret_1d` is "
     "depth 5 and is refused - split a deep condition into separate conjuncts or drop a wrapper.\n"
+    "`volatility(days=<n>)`, `trailing_sd(x, days=<n>)` and `zscore(x)` are exact values that may "
+    "be irrational: rank them or compare them to a literal (their ordering is exact), but never "
+    "use them inside arithmetic (+ - * /) - `trailing_mean(...) / volatility(...)` is refused at "
+    "evaluation; rank the raw series instead.\n"
     "`declared_windows_days` is a list of whole day counts drawn from the request's window grid, "
     'e.g. [2, 7]: never a unit-suffixed string like "2d" and never a word. `declared_parameters` '
     "carries the variant's tunable symbols and nothing else, each as [symbol, value] with an exact "

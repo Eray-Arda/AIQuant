@@ -86,6 +86,11 @@ __all__ = [
 
 #: The proposer's policy version, recorded in every campaign record ([G p.25], PD53). PD53: "a
 #: prompt change is a new ``proposer_policy_version``, never a silent edit".
+#: **v15 (2026-10-18)** change: one sentence states the exact-surd boundary - ``volatility``,
+#: ``trailing_sd`` and ``zscore`` may be ranked or compared to a literal (exact ordering) but never
+#: used inside arithmetic; a division by ``volatility`` is refused at evaluation. Evidence:
+#: P1-REAL-0029's three ``arithmetic on an exact surd`` failures. Prompt text only
+#: (docs/phase1_llm_proposer.md section 22; specs/lpr_design.md section 21).
 #: **v14 (2026-10-18)** change: one sentence states the frozen expression-depth limit (at most 4
 #: nodes on any root-to-leaf path, leaf included) with two boundary examples and the rewrite
 #: guidance. Evidence: P1-REAL-0028 recorded fourteen ``EXPRESSION_DEPTH_EXCEEDED`` refusals
@@ -220,7 +225,7 @@ __all__ = [
 #: `declared_parameters` / `declared_windows_days` prompt clarification with the worked variant
 #: example, and the bounded re-ask policy (:data:`MAX_PROPOSER_ATTEMPTS`,
 #: :data:`REASK_REFUSALS`). v1 was the initial P1 build.
-LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v14"
+LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v15"
 
 #: The bounded re-ask policy's cap: **one first attempt plus two re-asks** per
 #: :meth:`LlmProposer.propose` request. The controller specified the number (package brief

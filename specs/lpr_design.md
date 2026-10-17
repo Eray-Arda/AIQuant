@@ -1989,3 +1989,37 @@ current-pin v13 -> v14.
     ratification. A test ties the number to the spec.
 47. P1-REAL-0028's record is v13 evidence and is not rewritten.
 48. The decision-log rows are the controller's (D189 for 0028, D190 for v14).
+
+## 21. The exact-surd boundary (prompt policy v15, 2026-10-18)
+
+### 21.1 The evidence: three arithmetic-on-a-surd failures
+
+P1-REAL-0029's `evaluation_failures[]` are three rows, all `ValueError` with the detail
+`arithmetic on an exact surd is not used by the reference library`: `A0004`-`A0006`, all
+cross_sectional_momentum, sources of the shape `trailing_mean(ret_1d, days=7) / volatility(days=7)`.
+The library's exact representation (`ExactRoot`) is orderable after D193 and deliberately not
+arithmetically combinable; the fixed text said neither.
+
+### 21.2 What changed, and what did not
+
+One sentence after the v14 depth sentence states the boundary (rank/compare allowed; arithmetic
+refused; rank the raw series instead). `LLM_PROPOSER_POLICY_VERSION` v14 -> v15. The library,
+its ordering semantics and its arithmetic refusal are untouched.
+
+### 21.3 The tests
+
+`tests/unit/search/test_p1_surd_boundary.py`: the sentence pin, placement, the two machinery facts
+(a surd rank evaluates; the division refuses with the recorded message), the carried v14 sentence
+and the version axes. Eleven policy modules move their current-pin v14 -> v15.
+
+### 21.4 What the search expects
+
+Risk-scaled variants re-enter as ranks of raw series or ratio-free scores; a written division by a
+surd is then evidence about obedience, not a printed-rule gap. The ordering fix (D193) is what makes
+`rank(volatility)` and `rank(zscore)` valid; the arithmetic refusal is the boundary.
+
+### 21.5 Escalations
+
+49. The sentence states the library's own boundary; recorded here for ratification.
+50. P1-REAL-0029's record is v14 evidence and is not rewritten.
+51. The decision-log rows are the controller's (D193 for the ordering fix, D194 for v15).

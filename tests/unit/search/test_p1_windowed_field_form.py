@@ -30,7 +30,7 @@ This module pins the properties the ruling makes testable:
   (``::test_the_enumerated_operator_set_is_the_grammar_s``);
 * **the earlier sentences are byte-for-byte** and **only the policy axis moved**
   (``::test_the_carried_text_is_byte_for_byte_unchanged``,
-  ``::test_the_version_axes_moved_to_v14_and_the_request_did_not``).
+  ``::test_the_version_axes_moved_to_v15_and_the_request_did_not``).
 
 No test here makes a live call, reads ``data/`` or runs a campaign.
 """
@@ -58,9 +58,10 @@ from aiquant.search.proposer.prompt import (
 #: the width nudge, v5 the scale-aware example, v6 the card either-or rule, v7 the negation
 #: sentence, v8 the expressibility sentence, v9 the at-least-one-variant rule, v10 the
 #: declared-symbol converse rule, v11 the windowed-field and operator-set paragraph, v12 the
-#: rolling-signature sentence, v13 the gross-limit literal sentence and v14 the expression-depth
-#: paragraph; every earlier pin is carried forward, never weakened.
-POLICY_V14 = "llm-p1-proposer-v14"
+#: rolling-signature sentence, v13 the gross-limit literal sentence, v14 the
+#: expression-depth paragraph and v15 the surd-boundary sentence; every earlier pin is carried
+#: forward, never weakened.
+POLICY_V15 = "llm-p1-proposer-v15"
 
 #: The independent axes: a prompt-text change never moves the request's wire shape or the critic.
 REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
@@ -194,9 +195,9 @@ def test_the_carried_text_is_byte_for_byte_unchanged() -> None:
     assert SYSTEM_PROMPT.count(SCALE_SENTENCE) == 1
 
 
-def test_the_version_axes_moved_to_v14_and_the_request_did_not() -> None:
-    """PD53's independent axes: the prompt text is policy v14; schema, critic and compiler stay."""
-    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V14
+def test_the_version_axes_moved_to_v15_and_the_request_did_not() -> None:
+    """PD53's independent axes: the prompt text is policy v15; schema, critic and compiler stay."""
+    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V15
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
     assert LLM_CRITIC_VERSION == CRITIC_V3
     assert COMPILER_VERSION == COMPILER_V1
