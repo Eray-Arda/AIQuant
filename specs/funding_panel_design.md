@@ -33,6 +33,26 @@ proof, the real-tape coverage measurement and the acceptance-test map.
 The change makes the family **expressible** by carrying the two columns the engine already reads,
 publishing the readable vocabulary truthfully, and proving that nothing certified moves.
 
+### 1.1 Requirements (EARS)
+
+* While a decision panel is built, when an instrument's completed prior UTC day carries funding
+  settlements, the system shall publish their exact rational sum as `funding_rate` for that
+  decision day.
+* While a completed day carries no settlement row for an instrument, when the panel builds that
+  cell, the system shall publish `Missing` with a `[G p.7]` reason derived from the world's own
+  bar/funding spans — never a zero and never an inferred settlement.
+* While the panel is loaded through a region-scoped context, when any funding day is read, the
+  system shall gate the day through `require_in_region(store=normalized_bars, day_iso=…)` before
+  returning a value, and shall fail closed outside the declared region.
+* While a compiled program reads `funding_rate`, `ret_1d`, `past_funding_sum` or `volatility`,
+  when the evaluator's panel does not declare the underlying column, the system shall refuse with
+  `EvaluationInputError` naming the available fields rather than invent a column.
+* While a panel from an earlier builder revision is stored on disk, when it is addressed, the
+  system shall derive a different key (the version participates) and rebuild — never serve it.
+* While the request's readable vocabulary is published, when the proposer renders it, the system
+  shall publish exactly `PANEL_FIELDS` (the physical columns plus the windowed fields they make
+  evaluable) under the unchanged `p1-proposal-request-v2` schema.
+
 ## 2. Data contracts
 
 ### 2.1 `funding_rate`: one completed day's realized settlements
@@ -155,6 +175,20 @@ evaluates); the policy version therefore stays `llm-p1-proposer-v10`.
 6. **The derived column is the engine's own**: `ret_1d` is computed by `derive_returns` (the same
    function the reference engine uses), and `Panel.field_values("ret_1d")` keeps deriving from
    `close` — the stored column is equal by construction, never a second implementation.
+
+### 3.1 Security and data-access checklist (the fullstack-guardian checklist, backend mapping)
+
+The change is backend-only (no frontend, no endpoints, no secrets). Its security-relevant surface
+is data access and input validation, and it maps as follows:
+
+| checklist item | this change |
+|---|---|
+| authentication / authorization | the evaluator's `AccessContext` role/region capability model (PD51); the panel holds the context and every funding read is region-gated — a read outside the declared region raises before a row is returned |
+| input validation | the world tables are validated at load (duplicate settlements, non-positive intervals, exact rational rates); a malformed row refuses the world rather than becoming a missing value |
+| output filtering | the published vocabulary is the closed, authored set; `dollar_volume` and every non-panel field stays outside it; the panel never publishes a value it did not read |
+| sensitive data | no credentials, no network surface, no filesystem write in the evaluator; the measurement read `data/**` only and wrote nothing |
+| audit/logging | every missing cell carries a reason code; the panel cache publishes its provenance; the design note records the measured coverage and the holes |
+| rate limiting / DoS | the panel build reads each funding day once from a pre-grouped day slice (O(rows of the day)); no new unbounded scan is introduced |
 
 ## 4. Failure modes
 
