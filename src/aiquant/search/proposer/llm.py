@@ -85,7 +85,21 @@ __all__ = [
 ]
 
 #: The proposer's policy version, recorded in every campaign record ([G p.25], PD53). PD53: "a
-#: prompt change is a new ``proposer_policy_version``, never a silent edit". **v7 (2026-10-17)**
+#: prompt change is a new ``proposer_policy_version``, never a silent edit".
+#: **v9 (2026-10-17)** change: the fixed text states the at-least-one-variant rule in one sentence
+#: after the seven-field card list - every hypothesis must declare at least one variant in its
+#: ``variants`` list, and a hypothesis that declares none is refused and re-asked. Evidence:
+#: P1-REAL-0014 ran round 1 fully and refused in round 2 with ``RESPONSE_MALFORMED:
+#: hypotheses[3] declares no variants; a hypothesis declares at least one`` (RC=3); the parser has
+#: always refused an empty ``variants`` list and ``RESPONSE_MALFORMED`` is in
+#: :data:`REASK_REFUSALS`, so every re-ask returned the same shape. **Prompt text only**: the
+#: request block and its schema stay v2, the response sketch, the parser, :data:`REASK_REFUSALS`
+#: and :data:`MAX_PROPOSER_ATTEMPTS` are untouched, and the frozen C2 grammar/compiler is untouched
+#: (``COMPILER_VERSION`` stays ``c2-dsl-1``); no record field moves. The [G p.28] text, the v4
+#: width nudge, the v5 scale sentence, the v6 either-or rule, the v7 negation sentence and the v8
+#: expressibility sentence are carried byte-for-byte (docs/phase1_llm_proposer.md section 16;
+#: specs/lpr_design.md section 15).
+#: **v7 (2026-10-17)**
 #: change: the variant-source paragraph gains one sentence teaching the DSL's negation form - the
 #: language has no unary minus, so a score is negated as ``0 - X`` or by multiplying by the literal
 #: ``-1`` (inline example: ``rank(0 - momentum(close, days=2))``). Evidence: P1-REAL-0009's record
@@ -158,7 +172,7 @@ __all__ = [
 #: `declared_parameters` / `declared_windows_days` prompt clarification with the worked variant
 #: example, and the bounded re-ask policy (:data:`MAX_PROPOSER_ATTEMPTS`,
 #: :data:`REASK_REFUSALS`). v1 was the initial P1 build.
-LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v8"
+LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v9"
 
 #: The bounded re-ask policy's cap: **one first attempt plus two re-asks** per
 #: :meth:`LlmProposer.propose` request. The controller specified the number (package brief

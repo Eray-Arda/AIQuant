@@ -59,9 +59,9 @@ REAL_SPEC = REPO / "specs" / "search_spec.yaml"
 
 #: The policy version the fixed text stands at (PD53: a prompt change is a new version). v4 was
 #: the width nudge, v5 the scale-aware example, v6 the card either-or rule, v7 this negation
-#: sentence and v8 the expressibility sentence; every earlier pin is carried forward, never
-#: weakened.
-POLICY_V8 = "llm-p1-proposer-v8"
+#: sentence, v8 the expressibility sentence and v9 the at-least-one-variant rule; every earlier
+#: pin is carried forward, never weakened.
+POLICY_V9 = "llm-p1-proposer-v9"
 
 #: The request block's schema and the critic's version: neither moved for a prompt-text change.
 REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
@@ -289,9 +289,9 @@ def test_the_carried_text_is_byte_for_byte_unchanged() -> None:
     )
 
 
-def test_the_version_axes_moved_to_v8_and_the_grammar_did_not() -> None:
-    """PD53's independent axes: the prompt text is policy v8; schema, critic and compiler stay."""
-    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V8
+def test_the_version_axes_moved_to_v9_and_the_grammar_did_not() -> None:
+    """PD53's independent axes: the prompt text is policy v9; schema, critic and compiler stay."""
+    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V9
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
     assert LLM_CRITIC_VERSION == CRITIC_V2
     assert COMPILER_VERSION == "c2-dsl-1"

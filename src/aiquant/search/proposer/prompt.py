@@ -66,6 +66,16 @@ needing an input outside it cannot become a variant, and such a proposal - or on
 operator - is refused before evaluation and spends draw budget for nothing (policy v8, 2026-10-17;
 ``docs/phase1_llm_proposer.md`` section 15; ``specs/lpr_design.md`` section 14). The sentence names
 no family and forbids none; the request block and the start-list publication are untouched.
+
+**The at-least-one-variant rule is stated in the fixed text.** P1-REAL-0014 ran round 1 fully and
+then refused in round 2 with ``RESPONSE_MALFORMED: hypotheses[3] declares no variants; a hypothesis
+declares at least one`` (RC=3): the fixed text said a hypothesis "declares its variants" but never
+stated the minimum, the parser has always refused an empty ``variants`` list, and
+``RESPONSE_MALFORMED`` is re-askable - so the model returned the same shape on every attempt. One
+sentence now follows the seven-field card list: every hypothesis must declare at least one variant
+in its ``variants`` list, and a hypothesis that declares none is refused and re-asked (policy v9,
+2026-10-17; ``docs/phase1_llm_proposer.md`` section 16; ``specs/lpr_design.md`` section 15). The
+parser, the response sketch, ``REASK_REFUSALS`` and the attempt cap are untouched.
 """
 
 from __future__ import annotations
@@ -232,6 +242,18 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: no family, forbids none, and explains (never replaces) the v4 diversity clause; the request
 #: schema, its content and the start-list publication are untouched
 #: (docs/phase1_llm_proposer.md section 15; specs/lpr_design.md section 14).
+#:
+#: **The at-least-one-variant rule is the eighth fix (policy v9, 2026-10-17).** P1-REAL-0014 ran
+#: round 1 fully and then refused in round 2 with ``RESPONSE_MALFORMED: hypotheses[3] declares no
+#: variants; a hypothesis declares at least one`` (RC=3). The fixed text said only "declares its
+#: variants" - never the minimum - while ``parse_response`` has always refused an empty
+#: ``variants`` list and ``RESPONSE_MALFORMED`` is in ``REASK_REFUSALS``, so every re-ask returned
+#: the same malformed shape. One sentence now follows the seven-field card list: every hypothesis
+#: must declare at least one variant in its ``variants`` list, and a hypothesis that declares none
+#: is refused and re-asked. The parser, the response sketch, ``REASK_REFUSALS``, the attempt cap
+#: and the request block are untouched; the [G p.28] text, the v4 nudge, the v5 scale sentence,
+#: the v6 either-or rule, the v7 negation sentence and the v8 expressibility sentence stay
+#: byte-for-byte (docs/phase1_llm_proposer.md section 16; specs/lpr_design.md section 15).
 SYSTEM_PROMPT: Final = (
     "You are the hypothesis proposer of a preregistered quantitative research protocol "
     "([G p.28]). You see only the discovery-region summary and the recorded feedback payload in "
@@ -247,6 +269,8 @@ SYSTEM_PROMPT: Final = (
     "carries the seven-field hypothesis card:\n"
     "  what_is_predicted, over_what_horizon, why_the_effect_might_exist, why_it_survives_costs, "
     "which_population, what_would_refute_it, which_known_factor_could_explain_it.\n"
+    "Every hypothesis must declare at least one variant in its `variants` list; a hypothesis that "
+    "declares none is refused and re-asked.\n"
     "Every card field must be present in your response. Each card field is either a stated value "
     "with its `null_reason` null or omitted, or `value` null with a non-empty `null_reason` - "
     "never both; a field that carries a value and a `null_reason` together is refused and "
