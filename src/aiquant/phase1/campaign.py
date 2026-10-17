@@ -673,8 +673,11 @@ def run_p2_campaign(
             behind the CLI's explicit flag (the P1 discipline).
         summary: the discovery-only summary the proposer receives ([G p.28], PD55).
         registry: the open C1 registry: the campaign row must already exist (``register_campaign``),
-            the budget is C1's ledger and the attempts/arrays are written here. ``None`` runs the
-            campaign unrecorded with a pure counter (fixture-scale runs and tests).
+            the budget is C1's ledger and the attempts/arrays are written here. Each round's
+            attempts and arrays are written **as that round closes** (§22), so a later round's
+            refusal leaves every completed round's rows in the log ([G p.26]); the campaign row is
+            registered once, before the run. ``None`` runs the campaign unrecorded with a pure
+            counter (fixture-scale runs and tests).
         arrays_root: where the per-attempt return arrays are written (required with ``registry``).
         seed_manifest: the frozen 0C manifest, when the seed is claimed to belong to its block.
         cost_log: a sink for the printed cost plan **and** for the one-line-per-evaluation-batch
@@ -837,6 +840,38 @@ def run_p2_campaign(
     panel_started = clock()
     panel = panel_cache.load_or_build(world)
     panel_seconds = clock() - panel_started
+    # §22: each completed round's attempts and arrays are written **as that round closes**, not
+    # once after the loop. A later round's refusal (the measured P1-REAL-0014) must not discard a
+    # completed round's rows: [G p.26] "every attempt remains in the log". The runner hands each
+    # round's execution to this callback before the next round's proposer call, so the rows survive
+    # the refusal; nothing is written twice (the success path has no second, aggregate write).
+    round_recordings: list[TrialRecording] = []
+    round_recorder: Callable[[CampaignExecution], None] | None = None
+    if registry is not None and registry_budget is not None:
+        if arrays_root is None:
+            raise CampaignError(
+                "a recorded campaign writes its evaluated candidates' return arrays, so "
+                "arrays_root is required with a registry (C6-R11: the caller records the attempts)",
+                CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+            )
+        # bound to locals: the closure writes through the same registry and root the campaign uses
+        recorded_registry: Registry = registry
+        arrays_path: Path = arrays_root
+
+        def _record_round(execution: CampaignExecution) -> None:
+            """Write one completed round's attempt rows, lifecycle events and return arrays."""
+            round_recordings.append(
+                record_campaign_trials(
+                    registry=recorded_registry,
+                    execution=execution,
+                    context=world.context,
+                    settings=settings,
+                    arrays_root=arrays_path,
+                    calendar_version=config.calendar_version,
+                )
+            )
+
+        round_recorder = _record_round
     campaign_started = clock()
     outcome = run_campaign(
         settings=settings,
@@ -865,6 +900,7 @@ def run_p2_campaign(
         # the operator's batch progress lines go through the same sink as the cost plan (§19.4):
         # evidence only, never a record field, so the record's bytes do not depend on this sink
         progress=cost_log,
+        round_recorder=round_recorder,
     )
     campaign_finished = clock()
     campaign_seconds = campaign_finished - campaign_started
@@ -940,19 +976,26 @@ def run_p2_campaign(
     )
     recording: TrialRecording | None = None
     if registry is not None and registry_budget is not None:
-        if arrays_root is None:
+        # §22: the rounds were written as they closed; the success path writes nothing again. Each
+        # recording is exactly one round's, so the totals are their sum — and the check below is the
+        # accounting's own: no completed round may be missing from the log, and none is written
+        # twice. A single-round campaign's aggregate is that round's own object field for field, so
+        # the comparison covers both shapes (``round_executions`` is filled only for several
+        # rounds).
+        runner_rounds = outcome.execution.round_executions or (outcome.execution,)
+        if len(round_recordings) != len(runner_rounds):
             raise CampaignError(
-                "a recorded campaign writes its evaluated candidates' return arrays, so "
-                "arrays_root is required with a registry (C6-R11: the caller records the attempts)",
+                f"{ACCOUNTING_MISMATCH_REASON}: the runner completed {len(runner_rounds)} rounds "
+                f"and the registry received {len(round_recordings)} round recordings; every "
+                "completed round's attempts must remain in the log ([G p.26])",
                 CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
             )
-        recording = record_campaign_trials(
-            registry=registry,
-            execution=outcome.execution,
-            context=world.context,
-            settings=settings,
-            arrays_root=arrays_root,
-            calendar_version=config.calendar_version,
+        recording = TrialRecording(
+            attempt_rows=sum(item.attempt_rows for item in round_recordings),
+            array_pointers=sum(item.array_pointers for item in round_recordings),
+            # the campaign's counts read once from the registry after its last round — the same
+            # read the single-shot path made after its one write
+            counts=registry_counts(registry, config.campaign_id),
         )
         # like with like: the runner's count is the distinct specifications it handed to the
         # evaluator -- failed ones included ([G p.26]/C6-R3) -- and the registry's own
