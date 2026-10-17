@@ -324,6 +324,7 @@ class WorldTables:
                 )
         self._days = day_dates
         seen_funding: set[tuple[str, str]] = set()
+        funding_day_sets: dict[str, set[str]] = {}
         for settlement in self.funding:
             settlement_key = (settlement.instrument_id, settlement.calc_time_iso)
             if settlement_key in seen_funding:
@@ -331,6 +332,12 @@ class WorldTables:
             seen_funding.add(settlement_key)
             if settlement.interval_hours <= 0:
                 raise EvaluationInputError(f"{settlement_key}: a funding interval must be positive")
+            funding_day_sets.setdefault(settlement.instrument_id, set()).add(
+                settlement.calc_time_iso[:10]
+            )
+        # the funding stream's own day span per instrument: the reason of an instrument-day with no
+        # settlement row is derived from it when the instrument carries no derived daily bar
+        self._funding_days = {name: tuple(sorted(days)) for name, days in funding_day_sets.items()}
         self._daily_index = {(bar.instrument_id, bar.day): bar for bar in self.daily}
         # per-instrument day lists and month coverage: the held-mark and termination reads are
         # otherwise O(rows) each, and a full-span walk asks them once per held name per day
@@ -447,6 +454,67 @@ class WorldTables:
         """Every realized settlement at an instant on ``day_iso``, region-gated."""
         self._gate(Store.NORMALIZED_BARS, day_iso)
         return self._funding_by_day.get(day_iso, ())
+
+    def funding_day_cells(self, day_iso: str) -> Mapping[str, Fraction | Missing]:
+        """Every declared instrument's realized funding total of one completed UTC day (PD19).
+
+        The cell is the **exact rational sum** of the settlement rates the funding table carries
+        for that instrument on that UTC date (``[day 00:00, day+1 00:00)``); a position held through
+        the day pays every settlement, so the day's funding multiple is their sum. The day is
+        region-gated (``Store.NORMALIZED_BARS``) **before** any row is returned, even when the table
+        carries no row for it.
+
+        An instrument with no settlement row on the day gets a :class:`Missing` carrying the reason
+        the world's own tables derive ([G p.7]; never a zero):
+
+        * ``pre_listing`` — the day is before the instrument's first derived daily bar (or, for an
+          instrument with no daily bar at all, before its first funding day);
+        * ``terminated`` — the day is after the instrument's last derived daily bar (or its last
+          funding day);
+        * ``outage`` — the day lies inside the instrument's observed life and the feed carries no
+          settlement (a coverage hole, not a zero and not an inferred settlement).
+
+        Raises:
+            SealedAccessError: the day lies outside the context's declared region (fails closed).
+        """
+        self._gate(Store.NORMALIZED_BARS, day_iso)
+        totals: dict[str, Fraction] = {}
+        for row in self._funding_by_day.get(day_iso, ()):
+            totals[row.instrument_id] = totals.get(row.instrument_id, Fraction(0)) + row.rate
+        cells: dict[str, Fraction | Missing] = {}
+        for instrument_id in self._instrument_ids:
+            total = totals.get(instrument_id)
+            if total is not None:
+                cells[instrument_id] = total
+            else:
+                cells[instrument_id] = Missing(self._funding_missing_reason(instrument_id, day_iso))
+        return cells
+
+    def _funding_missing_reason(self, instrument_id: str, day_iso: str) -> MissingReason:
+        """The [G p.7] reason of an instrument-day with no settlement row.
+
+        The classification is the one pinned in ``specs/funding_panel_design.md`` §2.2.
+
+        The classification reads only the world's own tables: the instrument's derived daily-bar
+        span when it has one, else its funding-stream span. A day before the observed life is
+        ``pre_listing``; a day after it is ``terminated``; a day inside it is a coverage hole
+        (``outage``).
+        """
+        bar_days = self._bar_days.get(instrument_id)
+        if bar_days:
+            first = self._days[bar_days[0]]
+            last = self._days[bar_days[-1]]
+            if day_iso < first:
+                return MissingReason.PRE_LISTING
+            if day_iso > last:
+                return MissingReason.TERMINATED
+            return MissingReason.OUTAGE
+        funding_days = self._funding_days.get(instrument_id)
+        if not funding_days or day_iso < funding_days[0]:
+            return MissingReason.PRE_LISTING
+        if day_iso > funding_days[-1]:
+            return MissingReason.TERMINATED
+        return MissingReason.OUTAGE
 
     def marks_day(self, day_iso: str) -> tuple[MarkBar, ...]:
         """Every mark bar opening on ``day_iso``, region-gated (`normalized_bars`)."""

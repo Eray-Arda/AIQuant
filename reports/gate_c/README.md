@@ -20,6 +20,24 @@ printed and recorded in `manifest.json` — a fixture-scale run is not the [G p.
 | `gate_c.md` | The human record, with **every open exception on page one** and the appendix; the sign-off table | [G p.34] |
 | `evidence/` | Per-S-item evidence files (`S1`…`S33` of `docs/plan_phase0c.md` §6.0), referenced from `s_item_evidence` and from the human record | [G p.34] |
 
+## Re-issues (the D149 precedent, applied again in D174)
+
+A re-issue never edits the superseded files in place. The previous package is copied
+**byte-for-byte** into a sibling directory (`previous_v1/` for the D149 package at
+`a5c8f754…`), and a committed ledger records the supersession and the old -> new mapping:
+
+| File | Content | Authority |
+|---|---|---|
+| `previous_v1/` | The D149 package: `gate_c.json`, `manifest.json`, `gate_c.md` and `evidence/S1..S33.json`, 36 files, byte-identical to the committed D149 bytes | D149 |
+| `recertification.json` | The re-issue ledger: `supersedes` (every old digest), `reason`, `pin_mapping` (old -> new for the record, manifest, human record and the two certified fixture pins), `measured_deltas`, the two runs' byte-identity evidence and the new record's certification readings | D174 |
+
+The D174 recertification (the funding panel widened the readable vocabulary,
+`specs/recertification_v5.md`) moved `gate_c.json` `a5c8f754…` -> `07d1b6b0…`,
+`manifest.json` `5913e3f0…` -> `24e69f50…` and `gate_c.md` `772fc7e0…` -> `a9bc733d…`; the 33
+evidence files are byte-unchanged. `make gate-c` still regenerates the current package
+bit-identically (two runs, all 36 files); it does not write `previous_v1/` or
+`recertification.json`.
+
 ## Non-negotiable content (checked by the C6 acceptance; plan §6 C6)
 
 1. Both gate rows with the [G p.34] decision texts — C1 "Block all real search." and C2 "Repair or

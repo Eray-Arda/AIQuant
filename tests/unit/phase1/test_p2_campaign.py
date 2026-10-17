@@ -795,7 +795,10 @@ def test_the_record_and_its_exit_breakdown_are_persisted(
     # the refusal-evidence keys obey their own presence rule (§18.1): every refused proposal carries
     # a row, and a key **absent** means the corresponding refusal never fired. The fixture world's
     # cross-section forms no leg, so its candidates reach the screen and are refused there; nothing
-    # fails to compile, so the compile list is absent.
+    # fails to compile, so the compile list is absent. Since the funding panel widened the readable
+    # vocabulary (D174) all twelve declared variants are executable, so the only refusal code the
+    # fixture campaign can raise is ``impossible_orders`` (the pre-panel run also carried
+    # ``reliance_on_an_unavailable_input`` for the three ``past_funding_sum`` variants).
     from aiquant.phase1.campaign import feasibility_refusals
 
     assert "compile_refusals" not in result.outcome.record
@@ -803,10 +806,7 @@ def test_the_record_and_its_exit_breakdown_are_persisted(
     rows = result.outcome.record["feasibility_refusals"]
     assert rows == [dict(row) for row in feasibility_refusals(result.outcome.execution)]
     assert rows
-    assert {row["code"] for row in rows} == {
-        "impossible_orders",
-        "reliance_on_an_unavailable_input",
-    }
+    assert {row["code"] for row in rows} == {"impossible_orders"}
     assert result.as_mapping()["feasibility_refusals"] == rows
 
 
@@ -893,8 +893,10 @@ def test_a_feasibility_refusal_names_the_screens_code_and_detail(
     """
     from aiquant.campaigns.proposer import declared_variants
 
+    # ``dollar_volume`` is the one declared grammar field the decision panel does not carry (the
+    # funding panel made ``past_funding_sum`` readable, D174; the old control is now evaluable)
     source = declared_variants("trend")[0].source.replace(
-        "score: rank(momentum(close, days=1d))", "score: rank(past_funding_sum(days=1d))"
+        "score: rank(momentum(close, days=1d))", "score: dollar_volume"
     )
     result = _refusal_campaign(
         frozen_short_span, tmp_path, source=source, campaign_id="P2-TEST-SCREEN-REFUSAL"
@@ -908,7 +910,7 @@ def test_a_feasibility_refusal_names_the_screens_code_and_detail(
     assert rows[0]["attempt_id"].startswith("P2-TEST-SCREEN-REFUSAL-A")
     assert rows[0]["family"] == "trend"
     assert rows[0]["code"] == "reliance_on_an_unavailable_input"
-    assert "past_funding_sum" in rows[0]["detail"]
+    assert "dollar_volume" in rows[0]["detail"]
     assert "compile_refusals" not in record
     assert result.as_mapping()["feasibility_refusals"] == [dict(row) for row in rows]
     assert result.feasibility_refusals == tuple(rows)
@@ -1499,7 +1501,7 @@ def test_the_panel_cache_is_byte_identical_cold_and_warm(tmp_path: Path) -> None
     assert warm[2]["hits"] == 1
     assert warm[2]["misses"] == 0
     assert warm[2]["world_digest"] == cold[2]["world_digest"] == tampered[2]["world_digest"]
-    assert warm[2]["version"] == "p2panel:v1"
+    assert warm[2]["version"] == "p2panel:v2"
     assert tampered[2]["misses"] == 1
     assert tampered[2]["reasons"] == ["panel_cache_payload_digest_mismatch"]
     assert canonical_json(cold[3]) == canonical_json(warm[3]) == canonical_json(tampered[3])
@@ -1976,10 +1978,13 @@ def test_the_runtime_cost_block_publishes_measured_values_only(
         "pre-loop work (the panel, the start read)"
     )
     counts = result.outcome.execution.counts
-    assert counts.unique_evaluations_used == 9, "the fixture campaign's own unique count"
-    assert block["seconds_per_evaluation"] == "0.222222", (
+    assert counts.unique_evaluations_used == 12, (
+        "the fixture campaign's own unique count under the funding panel (D174; the pre-panel "
+        "count was 9)"
+    )
+    assert block["seconds_per_evaluation"] == "0.166667", (
         "the [G p.32] per-evaluation second: the measured evaluation seconds over the campaign's "
-        "own unique-evaluation count (2 / 9, rendered at six places)"
+        "own unique-evaluation count (2 / 12, rendered at six places; before D174 it was 2 / 9)"
     )
     assert block["seconds_per_evaluation_reason"] is None
     # the counts' own terms: the fake provider's reported usage and the plan's own numbers

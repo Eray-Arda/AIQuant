@@ -157,12 +157,14 @@ def _proposal_response(*, family: str, source: str, name: str, days: list[int]) 
 class _TwoRoundScriptedProvider:
     """Round 1 proposes a spec the decision panel cannot execute; round 2 one it can.
 
-    Round 1's ``past_funding_interaction`` variant is compiled and reviewed (all checks pass) but
-    the pipeline refuses it before any evaluation (``reliance_on_an_unavailable_input``), so the
-    round writes one ``invalid`` attempt row and stops no family the campaign still needs. Round 2
-    proposes a ``trend`` variant the same panel executes, so the second round adds evaluated
-    candidates, neighborhood slots and arrays. Both rounds therefore contribute registry rows — the
-    shape the success-path identity test needs.
+    Round 1's ``past_funding_interaction`` source is edited to read ``dollar_volume`` — the one
+    declared grammar field the panel does not carry (the funding panel made ``past_funding_sum``
+    readable, D174, so the old control now evaluates) — and is compiled and reviewed (all checks
+    pass) but the pipeline refuses it before any evaluation
+    (``reliance_on_an_unavailable_input``), so the round writes one ``invalid`` attempt row and
+    stops no family the campaign still needs. Round 2 proposes a ``trend`` variant the same panel
+    executes, so the second round adds evaluated candidates, neighborhood slots and arrays. Both
+    rounds therefore contribute registry rows — the shape the success-path identity test needs.
     """
 
     def __init__(self) -> None:
@@ -184,9 +186,14 @@ class _TwoRoundScriptedProvider:
             self.proposal_requests += 1
             family = "past_funding_interaction" if self.proposal_requests == 1 else "trend"
             variant = declared_variants(family)[0]
+            source = variant.source
+            if self.proposal_requests == 1:
+                # the unavailable input: past_funding_sum is readable since D174, dollar_volume is
+                # the one declared field the panel does not carry
+                source = source.replace("rank(past_funding_sum(days=1d))", "dollar_volume")
             text = _proposal_response(
                 family=family,
-                source=variant.source,
+                source=source,
                 name=f"{family}_w1",
                 days=[1],
             )
@@ -267,11 +274,11 @@ def _states(registry: Registry, attempt_id: str) -> tuple[str, ...]:
 def test_a_refused_second_round_keeps_the_first_rounds_rows_and_arrays(tmp_path: Path) -> None:
     """The measured defect: round 1's attempts survive a round-2 proposer refusal.
 
-    Round 1 is the fixture campaign's full draw (twelve proposals, nine evaluated, their
-    neighborhood slots and arrays); round 2's proposer answers the production malformed shape three
-    times, so the campaign stops inside the proposer with ``RESPONSE_MALFORMED``. Before the fix the
-    registry held zero attempt rows and zero arrays; the test pins what the completed round must
-    leave behind.
+    Round 1 is the fixture campaign's full draw (twelve proposals, all twelve evaluated under the
+    funding panel, D174, their neighborhood slots and arrays); round 2's proposer answers the
+    production malformed shape three times, so the campaign stops inside the proposer with
+    ``RESPONSE_MALFORMED``. Before the fix the registry held zero attempt rows and zero arrays; the
+    test pins what the completed round must leave behind.
     """
     spec, spec_path = short_span_spec(tmp_path)
     site, _panel, _fixture, _root = synthetic_site(
@@ -301,10 +308,11 @@ def test_a_refused_second_round_keeps_the_first_rounds_rows_and_arrays(tmp_path:
         # the completed round's attempts are in the log, with their lifecycle events
         rows = _attempt_rows(registry, CAMPAIGN_ID)
         assert rows, "the completed round's attempts must remain in the log ([G p.26])"
-        # the exact rows round 1 wrote: the fixture campaign's measured arithmetic (twelve
-        # proposals -- nine executable, three refused before any evaluation -- and the seven
-        # neighborhood slots the survivors ran). The canonical hashes are the specifications' own,
-        # so they do not depend on the clock or the campaign id.
+        # the exact rows round 1 wrote: the fixture campaign's measured arithmetic under the funding
+        # panel (twelve proposals -- all twelve executable (D174; the pre-panel run had nine and
+        # refused the three funding variants before evaluation) -- and the seven neighborhood slots
+        # the survivors ran). The canonical hashes are the specifications' own, so they do not
+        # depend on the clock or the campaign id.
         expected_rows = (
             (
                 "A0001",
@@ -405,20 +413,20 @@ def test_a_refused_second_round_keeps_the_first_rounds_rows_and_arrays(tmp_path:
             (
                 "A0010",
                 "1361cec73f2e8d6f5817d0404b24fa764080fcac69dc51fbf726c8a053c6f035",
-                "invalid",
-                0,
+                "rejected",
+                1,
             ),
             (
                 "A0011",
                 "3ebc22ca19daca425820de1ac3a3711c663cd94467a747aea73b78bebb323bc3",
-                "invalid",
-                0,
+                "rejected",
+                1,
             ),
             (
                 "A0012",
                 "83e08f275d61e5e75fd06404c3f9946b7e2ff9c9a0dd6c8213fc16678cd08b68",
-                "invalid",
-                0,
+                "rejected",
+                1,
             ),
         )
         assert [
@@ -782,12 +790,12 @@ def test_the_reuse_guard_resolves_a_refused_campaigns_round_one_evaluation(
 ) -> None:
     """A refused campaign's completed evaluations are now visible to the reuse guard.
 
-    The refused campaign's round 1 evaluated the fixture's nine executable specifications; before
-    the fix none of those rows existed, so a later campaign on the same tape could not resolve them
-    ([G p.26]: the evaluation is cacheable, the attempt stays in the log). The receipt is written
-    after the refusal exactly as a caller can write it (the receipt is the guard's input-identity
-    proof, and the entry deliberately does not write it); the second campaign then reuses all nine
-    and walks nothing.
+    The refused campaign's round 1 evaluated the fixture's twelve executable specifications under
+    the funding panel (D174; the pre-panel count was nine); before the fix none of those rows
+    existed, so a later campaign on the same tape could not resolve them ([G p.26]: the evaluation
+    is cacheable, the attempt stays in the log). The receipt is written after the refusal exactly as
+    a caller can write it (the receipt is the guard's input-identity proof, and the entry
+    deliberately does not write it); the second campaign then reuses all twelve and walks nothing.
     """
     spec, spec_path = short_span_spec(tmp_path)
     site, _panel, _fixture, _root = synthetic_site(
@@ -812,7 +820,7 @@ def test_the_reuse_guard_resolves_a_refused_campaigns_round_one_evaluation(
             for row in prior_rows
             if row["return_vector"] == 1 and "-N" not in str(row["attempt_id"])
         ]
-        assert len(prior_evaluated) == 9
+        assert len(prior_evaluated) == 12
         # the receipt proves what the prior attempts ran at (the refused campaign never reached
         # the CLI's receipt write; a caller may write it, and the guard reads nothing else)
         write_campaign_receipt(
@@ -842,11 +850,11 @@ def test_the_reuse_guard_resolves_a_refused_campaigns_round_one_evaluation(
         )
         assert second.outcome.execution.counts.evaluations_attempted == 0
         assert second.outcome.execution.counts.unique_evaluations_used == 0
-        assert second.outcome.record["reuse"]["evaluations_reused"] == 9
+        assert second.outcome.record["reuse"]["evaluations_reused"] == 12
         duplicates = [
             row for row in _attempt_rows(registry, "P2-PERR-REUSE") if row["outcome"] == "duplicate"
         ]
-        assert len(duplicates) == 9
+        assert len(duplicates) == 12
         prior_trials = {str(row["trial_id"]) for row in prior_evaluated}
         assert {str(row["reuses_evaluation_of"]) for row in duplicates} == prior_trials
         assert all(row["return_vector"] == 0 for row in duplicates)

@@ -2,20 +2,20 @@
 
 The first real campaign (P1-REAL-0001: 3 proposals, reviewed by the critic, **zero evaluations**)
 died at the pipeline's pre-evaluation feasibility screen: a compiled program reading any field
-outside `campaigns.pipeline.READABLE_FIELDS` = `{close, eligible, quote_volume}` is refused with
-`reliance_on_an_unavailable_input` ([G p.29]), and the model knew neither that vocabulary nor the
-window grid. The request block (schema v2) now publishes both, and these tests pin them to their
-authorities:
+outside `campaigns.pipeline.READABLE_FIELDS` is refused with `reliance_on_an_unavailable_input`
+([G p.29]), and the model knew neither that vocabulary nor the window grid. The request block
+(schema v2) now publishes both, and these tests pin them to their authorities:
 
 * `readable_fields` is C3's own decision-panel vocabulary
   (`aiquant.search.eval.features.PANEL_FIELDS`), equal to the set the pipeline accepts, and a strict
-  subset of the DSL grammar's wider field table (which must not be published - the pipeline refuses
-  those fields);
+  subset of the DSL grammar's wider field table (the one unpublished field is `dollar_volume`, which
+  the panel does not carry);
 * `window_grid_days` is the spec leaf `dsl_limits.window_grid_days`, the same grid the C2 compiler
   enforces;
 * the prompt's worked example passes the parser, the compiler **and** the pipeline's own
-  `feasibility_screen` with its own vocabulary - with the section-8.2 example as the negative
-  control (it read `past_funding_sum` and would have been refused exactly as P1-REAL-0001 was);
+  `feasibility_screen` with its own vocabulary - with a grammar field outside the vocabulary
+  (`dollar_volume`) as the negative control (the old control, `past_funding_sum`, is now readable:
+  `specs/funding_panel_design.md` §2.4);
 * since policy v5 the example is also **scale-plausible**: `quote_volume` is a per-day USD-notional
   measure (order 10^6 to 10^9 on this panel), the example's mask is a liquidity floor
   (`> floor`, `floor = 1,000,000`), and its full path - parse, compile, **evaluate** with the
@@ -178,12 +178,13 @@ def test_the_published_fields_are_the_panels_and_the_pipelines_own_vocabulary() 
 
 
 def test_the_published_fields_are_declared_dsl_fields_and_a_strict_subset_of_the_grammar() -> None:
-    """The grammar declares more fields than the panel carries; only the panel's are published."""
+    """The grammar declares one field the panel does not carry; only the panel's are published."""
     grammar_fields = {spec.field_id for spec in FIELDS}
     assert set(PANEL_FIELDS) < grammar_fields, (
-        "the grammar's wider field table (volatility, funding_rate, …) is exactly what must not "
-        "be published: the pipeline refuses those fields before evaluation"
+        "the grammar declares `dollar_volume`, which the decision panel does not carry; it is "
+        "exactly the field that must not be published (the pipeline refuses it before evaluation)"
     )
+    assert grammar_fields - set(PANEL_FIELDS) == {"dollar_volume"}
     for name in PANEL_FIELDS:
         assert field_spec(name) is not None, f"{name} is published but not a declared DSL field"
 
@@ -334,21 +335,24 @@ def test_the_prompt_states_the_measure_and_the_scale_of_quote_volume() -> None:
 
 
 def test_a_non_panel_field_is_refused_by_the_pipelines_availability_check() -> None:
-    """The negative control: the section-8.2 example's own mask is refused by the same screen.
+    """The negative control: a grammar field the panel does not carry is refused by the screen.
 
-    Restoring the old `past_funding_sum` mask proves the availability step is decisive rather
-    than vacuous - that is precisely how every P1-REAL-0001 proposal was pre-rejected.
+    ``dollar_volume`` is the one declared DSL field outside the readable vocabulary (the panel
+    carries its source column as ``quote_volume``; ``specs/funding_panel_design.md`` §2.4), so a
+    program reading it proves the availability step is decisive rather than vacuous - the shape
+    every P1-REAL-0001 proposal was pre-rejected in. The funding family, which used to be the
+    control (`past_funding_sum`), is now **inside** the vocabulary and clears this step.
     """
     variant = variant_from_mapping(_example_variant(), family="trend", where="the prompt example")
     old_source = variant.source.replace(
         "mask: eligible AND quote_volume > floor",
-        "mask: eligible AND past_funding_sum(days=7d) < cap",
+        "mask: eligible AND dollar_volume > floor",
     )
     assert old_source != variant.source, "the example's mask moved: update this control"
     program = compile_source(old_source, limits=limits_for(frozen_fixture_spec()))
     outcome = _screen_outcome(program)
     assert outcome.code == "reliance_on_an_unavailable_input"
-    assert "past_funding_sum" in outcome.detail
+    assert "dollar_volume" in outcome.detail
 
 
 # ---------------------------------------- the critic judges against a declared vocabulary

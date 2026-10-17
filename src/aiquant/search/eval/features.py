@@ -1,13 +1,18 @@
 """The decision panel and the versioned feature cache ([G p.7, p.27]; fixture R17, `05`).
 
-Design: ``specs/c3_design.md`` sections 3 (stage 3) and 7.
+Design: ``specs/c3_design.md`` sections 3 (stage 3) and 7; the funding panel (the ``funding_rate``
+and ``ret_1d`` columns and the published vocabulary) is designed in
+``specs/funding_panel_design.md``.
 
 The panel is one row per decision day and one column per instrument, built **through the
-region-named world readers**: the close of the newest bar strictly before the decision instant (D86)
-and the
-membership flag of the row keyed **at** the decision instant (PB2, MEMBERSHIP_AT_DECISION). A bar
-that is present but unusable contributes its own reason; a slot before the panel's first row is
-``pre_listing``. Nothing is forward-filled and nothing is invented.
+region-named world readers**: the close of the newest bar strictly before the decision instant
+(D86), the membership flag of the row keyed **at** the decision instant (PB2,
+MEMBERSHIP_AT_DECISION), the
+completed prior day's realized funding total (PD19), and the daily return derived from the panel's
+own closes (PD2/PD23, `derive_returns`). A bar that is present but unusable contributes its own
+reason; a funding day with no settlement row carries ``pre_listing``/``terminated``/``outage`` from
+the world's own tables; a slot before the panel's first row is ``pre_listing``. Nothing is
+forward-filled and nothing is invented.
 
 The cache is keyed by the :mod:`~aiquant.search.eval.cachekeys` construction. A stale cache **fails
 visibly** in the three senses the fixture pins: a presented key that the request's own material does
@@ -20,16 +25,19 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date, timedelta
 from typing import Final
 
 from aiquant.holdout.seal import AccessContext, Store, require_in_region
-from aiquant.search.dsl import Missing, Panel
-from aiquant.search.dsl.library import Value
+from aiquant.search.dsl import Missing, MissingReason, Panel
+from aiquant.search.dsl.library import Value, derive_returns
 from aiquant.search.eval.cachekeys import CacheKeyComponents, CacheKeyRequest
 from aiquant.search.eval.errors import EvaluationInputError, StaleFeatureCacheError
 from aiquant.search.eval.world import MemberRow, WorldTables, decision_instant_text
 
 __all__ = [
+    "PANEL_COLUMNS",
+    "PANEL_FIELDS",
     "CacheEntry",
     "CacheLookup",
     "FeatureCache",
@@ -38,8 +46,18 @@ __all__ = [
     "score_key_request",
 ]
 
-#: The panel columns the evaluator can provide from the world's own declared rows.
-PANEL_FIELDS: Final = ("close", "eligible", "quote_volume")
+#: The physical columns the decision panel builds from the world's own declared rows. ``ret_1d`` is
+#: stored equal to ``derive_returns(close)`` (the reference engine keeps deriving it from ``close``,
+#: so an edited input column can never hide behind a stale derived one); ``funding_rate`` is the
+#: completed prior day's exact settlement sum (``world.funding_day_cells``).
+PANEL_COLUMNS: Final = ("close", "eligible", "quote_volume", "funding_rate", "ret_1d")
+
+#: The **readable vocabulary** the evaluator offers a compiled program: the physical columns plus
+#: the two windowed fields the reference engine evaluates from them
+#: (``past_funding_sum`` reads ``funding_rate``, ``volatility`` reads ``ret_1d``; R13,
+#: ``specs/funding_panel_design.md`` §2.4). The pipeline's pre-evaluation screen publishes the same
+#: set; ``dollar_volume`` is the one declared grammar field the panel does not carry.
+PANEL_FIELDS: Final = (*PANEL_COLUMNS, "past_funding_sum", "volatility")
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +74,8 @@ class PanelBuild:
     assets: tuple[str, ...]
     #: ``(instrument, decision instant) -> membership row`` (``None`` = no row at that decision).
     membership: Mapping[tuple[str, str], MemberRow | None]
-    #: The daily-bar dates the panel actually read (every one of them region-gated).
+    #: Every date the panel read through a region-gated reader: the derived-daily-bar dates of the
+    #: closes it consumed, and the completed prior days its funding cells read.
     read_days: tuple[str, ...]
 
     def row_index(self, day_iso: str) -> int:
@@ -105,9 +124,12 @@ def build_decision_panel(
     close_rows: list[tuple[Value, ...]] = []
     eligible_rows: list[tuple[Value, ...]] = []
     volume_rows: list[tuple[Value, ...]] = []
+    funding_rows: list[tuple[Value, ...]] = []
     membership: dict[tuple[str, str], MemberRow | None] = {}
-    read_days: set[str] = set()
-    for decision_iso in instants:
+    bar_read_days: set[str] = set()
+    funding_read_days: set[str] = set()
+    first_world_day = min(world.day_dates.values()) if world.day_dates else None
+    for day_iso, decision_iso in zip(rows, instants, strict=True):
         members = {row.instrument_id: row for row in world.membership_at(decision_iso)}
         close_row: list[Value] = []
         eligible_row: list[Value] = []
@@ -123,12 +145,28 @@ def build_decision_panel(
             else:
                 close_row.append(bar.close)
                 volume_row.append(bar.quote_volume)
-                read_days.add(bar.date_iso)
+                bar_read_days.add(bar.date_iso)
+        # the completed day strictly before the decision day (PD19): its realized settlement total
+        # is the cell ``past_funding_sum`` sums over a window. A panel row whose prior day lies
+        # before the world's first day is a slot before the panel's first completed funding day:
+        # ``pre_listing`` for every instrument, and no read outside the region is attempted.
+        prior_day = (date.fromisoformat(day_iso) - timedelta(days=1)).isoformat()
+        if first_world_day is None or prior_day < first_world_day:
+            funding_row: tuple[Value, ...] = tuple(
+                Missing(MissingReason.PRE_LISTING) for _asset in assets
+            )
+        else:
+            cells = world.funding_day_cells(prior_day)
+            funding_row = tuple(cells[asset] for asset in assets)
+            funding_read_days.add(prior_day)
         close_rows.append(tuple(close_row))
         eligible_rows.append(tuple(eligible_row))
         volume_rows.append(tuple(volume_row))
-    for day_iso in sorted(read_days):
-        world.daily_day(day_iso)  # the region-named read of every date the panel consumed
+        funding_rows.append(funding_row)
+    for day_iso in sorted(bar_read_days):
+        world.daily_day(day_iso)  # the region-named read of every bar date the panel consumed
+    read_days = bar_read_days | funding_read_days
+    ret_rows = derive_returns(tuple(close_rows))
     panel = Panel(
         decisions=instants,
         assets=assets,
@@ -136,6 +174,8 @@ def build_decision_panel(
             ("close", tuple(close_rows)),
             ("eligible", tuple(eligible_rows)),
             ("quote_volume", tuple(volume_rows)),
+            ("funding_rate", tuple(funding_rows)),
+            ("ret_1d", ret_rows),
         ),
     )
     return PanelBuild(

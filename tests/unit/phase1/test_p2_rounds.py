@@ -51,11 +51,12 @@ FrozenSpec = tuple[SearchSpec, Path]
 CODE_COMMIT = "0" * 39 + "a"
 DESIGN = "zero_edge"
 SEED = 20261016
-#: The fixture-scale campaign's own arithmetic (measured): twelve proposals, nine evaluations, no
-#: survivor past the feasibility screen.
+#: The fixture-scale campaign's own arithmetic (measured): twelve proposals, twelve evaluations, no
+#: survivor past the feasibility screen. Under the funding panel (D174) all twelve declared variants
+#: are executable, so evaluations and unique evaluations are both 12 (the pre-panel values were 9).
 FIXTURE_PROPOSALS = 12
-FIXTURE_EVALUATED = 9
-FIXTURE_UNIQUE = 9
+FIXTURE_EVALUATED = 12
+FIXTURE_UNIQUE = 12
 #: The calls one round bills with the fake provider: one propose plus one review per proposal.
 CALLS_PER_ROUND = FIXTURE_PROPOSALS + 1
 
@@ -125,7 +126,8 @@ def test_the_entry_runs_the_declared_rounds_and_names_the_family_stop(
     At fixture scale round 1's twelve candidates all fail the feasibility screen, so every family is
     stopped and no later round can progress on the model's identical draw: the campaign's reason is
     the **family stop**, the rounds that ran are recorded one by one, and the campaign's totals stay
-    round 1's (12 proposals, 9 unique evaluations) — a multi-round campaign is one campaign.
+    round 1's (12 proposals, 12 unique evaluations under the funding panel, D174; the pre-panel
+    value was 9) — a multi-round campaign is one campaign.
     """
     spec, spec_path = frozen_short_span_with_room
     campaign_id = "P2-TEST-ROUNDS"
@@ -276,8 +278,10 @@ def test_the_printed_plan_precedes_each_rounds_call(
         if row.strip().startswith("round ")
     ]
     assert markers[0].startswith("round 1 of 3: authorized=0/1000")
-    assert markers[1].startswith("round 2 of 3: authorized=9/1000")
-    assert markers[2].startswith("round 3 of 3: authorized=9/1000")
+    # the authorized count after round 1 is the campaign's own unique evaluations (12 under the
+    # funding panel, D174; the pre-panel value was 9)
+    assert markers[1].startswith("round 2 of 3: authorized=12/1000")
+    assert markers[2].startswith("round 3 of 3: authorized=12/1000")
     # every plan prices the proposer's attempt cap and the round's reviews, and the critic's line
     # carries the reviews a round can make (the **declared** hypothesis ceiling — the spec under
     # test's own, read from it — times its re-ask cap) with its prompt bytes unknown until the

@@ -193,10 +193,10 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: most the declared number of hypotheses" read as a licence to draw small. The paragraph now names
 #: the **request's own** `limits` keys - never a literal, so no ceiling is baked into fixed text and
 #: no stale 20 can contradict the block beside it - says the budget is there to be used, qualifies
-#: family diversity by what the published `available_inputs` vocabulary can express (the funding
-#: family is not expressible in the current panel), and carries [G p.28]'s own quality bar: "not a
-#: target to fill with duplicates" (docs/phase1_llm_proposer.md section 10; specs/lpr_design.md
-#: section 9).
+#: family diversity by what the published `available_inputs` vocabulary can express (at v4 the
+#: funding family was not expressible in the panel; since the funding panel landed, 2026-10-17, it
+#: is - `specs/funding_panel_design.md`), and carries [G p.28]'s own quality bar: "not a target to
+#: fill with duplicates" (docs/phase1_llm_proposer.md section 10; specs/lpr_design.md section 9).
 #:
 #: **The scale-aware example is the fourth same-day fix (policy v5).** The example's mask read
 #: `quote_volume < cap` with `declared_parameters: [["cap", 0.01]]`, and the prompt never stated
@@ -255,7 +255,13 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: inventing an operator) is refused before evaluation and spends draw budget for nothing. It names
 #: no family, forbids none, and explains (never replaces) the v4 diversity clause; the request
 #: schema, its content and the start-list publication are untouched
-#: (docs/phase1_llm_proposer.md section 15; specs/lpr_design.md section 14).
+#: (docs/phase1_llm_proposer.md section 15; specs/lpr_design.md section 14). **The funding panel
+#: (2026-10-17) closes the data half of that evidence without touching the fixed text**: the
+#: decision panel now carries ``funding_rate``/``ret_1d`` and publishes ``past_funding_sum``/
+#: ``volatility`` with them, so the family's canonical expression is inside the closed set the v8
+#: sentence describes; the sentence stays true (an input outside the set is still refused) and the
+#: policy version stays v10 (specs/funding_panel_design.md; the acceptance test is
+#: tests/unit/search/test_p1_expressibility.py::test_the_sentence_is_factual_about_the_machinery).
 #:
 #: **The declared-symbol converse rule is the ninth fix (policy v10, 2026-10-17).** P1-REAL-0015
 #: (A0008) and P1-REAL-0017 (A0008) each recorded ``evaluation_failed:EvaluationInputError``: the

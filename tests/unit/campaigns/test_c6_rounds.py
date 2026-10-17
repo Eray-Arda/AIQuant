@@ -4,13 +4,15 @@ Design: ``specs/p2_design.md`` §14 (the ratified driver delta) and ``specs/p2_r
 (this package's own design: the totals table, the reachability measurement, the escalations). The
 fixture-scale world is the C6 suite's own ``planted_edge`` realization, whose scripted candidates
 reach the **screens**: round 1 proposes twelve candidates (four families, three declared variants
-each), six fail the feasibility screen, two fail the cost screen, two families survive — and the
-other two (``past_funding_interaction``, ``reversal_with_cost_limit``) are **stopped**. From round 2
-on the model's identical draw is therefore refused either by the critic (``already_represented``:
-the family is in the campaign's selection history) or by the driver (a family whose fixed variants
-have all failed the screen), and a proposer that offers *only* stopped families makes the family
-stop the cause of the campaign's end. Every scenario below is the measured fixture arithmetic, not
-an assumption about it.
+each), four fail the feasibility screen, two fail the cost screen, three families survive — and
+``reversal_with_cost_limit`` is **stopped** (all three of its variants fail the cost screen). From
+round 2 on the model's identical draw is therefore refused either by the critic
+(``already_represented``: the family is in the campaign's selection history) or by the driver (a
+family whose fixed variants have all failed the screen), and a proposer that offers *only* the
+stopped family makes the family stop the cause of the campaign's end. Every scenario below is the
+measured fixture arithmetic under the widened funding panel (D174), not an assumption about it; the
+pre-panel arithmetic (six feasibility rejections, two survivors) is recorded in
+``reports/gate_c/recertification.json``.
 
 The certified default is proved three ways (``specs/p2_rounds_design.md`` §8): the signature's
 default, the **pre-loop record bytes** (two constants captured from commit ``1cb195a``, the tree
@@ -54,38 +56,48 @@ from aiquant.search.spec import SearchSpec, canonical_json, parse_search_spec
 from aiquant.search.stats.spec import C4Parameters
 
 COMMIT = "0" * 40
-#: The two families the fixture campaign's screens stop (measured, not assumed): their three
-#: declared variants each fail the feasibility screen, while ``trend`` and
-#: ``cross_sectional_momentum`` each keep a candidate past the cost screen.
-DEAD_FAMILIES = ("past_funding_interaction", "reversal_with_cost_limit")
+#: The family the fixture campaign's screens stop (measured, not assumed): all three of its declared
+#: variants reach the cost screen and fail it, while ``trend``, ``cross_sectional_momentum`` and
+#: ``past_funding_interaction`` each keep a candidate past it. (Before the funding panel widened the
+#: readable vocabulary, ``past_funding_interaction`` was the second stopped family: its three
+#: variants were refused before evaluation as an unavailable input; D174 and the recertification
+#: ledger record the move.)
+DEAD_FAMILIES = ("reversal_with_cost_limit",)
 #: The families that survive the screens at fixture scale (their variants are the campaign's own
 #: selection history, so a re-proposal of them is the critic's business, not the family stop's).
-LIVE_FAMILIES = ("trend", "cross_sectional_momentum")
+LIVE_FAMILIES = ("trend", "cross_sectional_momentum", "past_funding_interaction")
 #: The certified fixture campaign's own arithmetic (the C6 fixture suite's numbers, one round).
+#: Recertified under the funding panel (D174): the three ``past_funding_sum`` variants now evaluate,
+#: so evaluations 9 -> 12, feasibility rejections 6 -> 4, neighborhood slots 10 -> 15, frozen
+#: candidates 4 -> 6 and unique evaluations 14 -> 19; the two cost rejections are unchanged.
 FIXTURE_PROPOSALS = 12
-FIXTURE_EVALUATED = 9
-FIXTURE_FEASIBILITY_REJECTED = 6
+FIXTURE_EVALUATED = 12
+FIXTURE_FEASIBILITY_REJECTED = 4
 FIXTURE_COST_REJECTED = 2
-FIXTURE_NEIGHBORHOOD = 10
-FIXTURE_KEPT = 4
-FIXTURE_UNIQUE = 14
+FIXTURE_NEIGHBORHOOD = 15
+FIXTURE_KEPT = 6
+FIXTURE_UNIQUE = 19
 
 #: The pre-loop bytes of the certified fixture campaign (commit ``1cb195a``): the SHA-256 of its
 #: record's canonical JSON with only the environment-dependent ``world_root`` (a temporary
 #: directory) removed. Every other key is the certified record's — and the absence of ``rounds`` is
 #: part of the bytes: this constant is what proves the loop's default writes the pre-loop record.
-CERTIFIED_FIXTURE_RECORD_SHA256 = "41beacce85088ac73bdb46c4d7e55a52e1de70053da30f3efd243d1bebb3d6a6"
+#: Recertified under the funding panel (D174; ``reports/gate_c/recertification.json``): the
+#: pre-panel pin was ``41beacce85088ac73bdb46c4d7e55a52e1de70053da30f3efd243d1bebb3d6a6``.
+CERTIFIED_FIXTURE_RECORD_SHA256 = "82872d581adea84e44cf34685028155fd90be3a272811b90fa04c93eeee5d57b"
 
 #: The same pin for the fixture **certification phase** (``run_phase``: two campaigns, workers=1):
 #: the SHA-256 of the canonical JSON of the phase's two records with ``world_root`` removed.
-CERTIFIED_PHASE_RECORDS_SHA256 = "ebdfb193871cdcda2bd1a35f514cb2bd2727e591cd5ae6f3c42a11a96ace9196"
+#: Recertified under the funding panel (D174; the same ledger): the pre-panel pin was
+#: ``ebdfb193871cdcda2bd1a35f514cb2bd2727e591cd5ae6f3c42a11a96ace9196``.
+CERTIFIED_PHASE_RECORDS_SHA256 = "183979ba5414680c7d95e6dad8bc418eed86cd25a9584bca369d510459e313c1"
 
 #: The manifest identity the two pins were captured with (the C6 filter tests' own block).
 PIN_MANIFEST_ID = "SEED-C6-FILTER-0001"
 
 
 class DeadOnlyAfterRoundOne:
-    """Round 1 offers the scripted set; every later round offers only the two dead families.
+    """Round 1 offers the scripted set; every later round offers only the dead family.
 
     A proposer whose draw varies per round is exactly what D150 records of a real model (both
     measured endpoints are seed-non-reproducible), and the fiction is the one §14 names:
@@ -366,8 +378,9 @@ def test_the_budget_stop_never_authorizes_a_round_it_cannot_pay_for(tmp_path: Pa
     """[G p.28]/[G p.35]: the loop stops before a round the campaign's ceiling cannot pay for.
 
     Both ceilings are read from the frozen spec (never a runtime argument): the fixture round spends
-    14 unique evaluations, and its twelve proposals are the proposal ceiling's own unit here. Either
-    ceiling reached ends the campaign after one round, with the reason recorded.
+    19 unique evaluations (the recertified arithmetic, D174), and its twelve proposals are the
+    proposal ceiling's own unit here. Either ceiling reached ends the campaign after one round, with
+    the reason recorded.
     """
     evaluations = _spec_with((("search.unique_evaluations_max", FIXTURE_UNIQUE),))
     by_evaluations = _campaign(
@@ -401,15 +414,17 @@ def test_the_family_stop_refuses_a_dead_family_and_never_reevaluates_it(tmp_path
 
     With no critic to drop the re-proposal first, rounds 2 hands the driver the same twelve
     proposals: the round **admits only the first eight** (the remaining room of
-    ``search.hypotheses_max = 20``), refusing the tail of the model's declared order with the
-    recorded code ``hypothesis_ceiling_reached`` — and the six admitted proposals of the two dead
-    families are then refused **by the driver** (``stopped_families``) while the six of the two
-    surviving families enter. Being the same specifications round 1 already evaluated, those
-    consume no new unique evaluation ([G p.26]: the campaign's distinct count stays 14, the
-    one-round value). The campaign now stands **at** its ceiling, so the pre-round guard refuses a
-    third round: the reason is the fixed budget, not the declaration — and the two numbers the
-    ruling asks for are recorded and reconcile exactly (24 drawn = 20 admitted + 4 refused). The
-    dead families never reached the pipeline again.
+    ``search.hypotheses_max = 20``, the declared order cutting ``past_funding_interaction``'s three
+    proposals off as the tail), refusing the tail with the recorded code
+    ``hypothesis_ceiling_reached`` — and the two admitted ``reversal_with_cost_limit`` proposals
+    (the dead family, whose variants all failed the cost screen in round 1) are then refused **by
+    the driver** (``stopped_families``) while the six admitted ``trend`` and
+    ``cross_sectional_momentum`` proposals enter. Being the same specifications round 1 already
+    evaluated, those consume no new unique evaluation ([G p.26]: the campaign's distinct count stays
+    19, the one-round value). The campaign now stands **at** its ceiling, so the pre-round guard
+    refuses a third round: the reason is the fixed budget, not the declaration — and the two numbers
+    the ruling asks for are recorded and reconcile exactly (24 drawn = 20 admitted + 4 refused). The
+    dead family never reached the pipeline again.
     """
     outcome = _campaign(tmp_path, rounds=3, campaign_id="ROUNDS-FAMILY-STOP")
     counts = outcome.execution.counts
@@ -420,8 +435,8 @@ def test_the_family_stop_refuses_a_dead_family_and_never_reevaluates_it(tmp_path
     assert [row["admitted"] for row in rows] == [12, 8]
     assert [row["refused_by_ceiling"] for row in rows] == [0, 4]
     assert [row["stopped_families"] for row in rows] == [0, 2]
-    assert [row["evaluated"] for row in rows] == [9, 6]
-    assert [row["screened"] for row in rows] == [8, 2]
+    assert [row["evaluated"] for row in rows] == [12, 6]
+    assert [row["screened"] for row in rows] == [6, 2]
     assert [row["reviewed"] for row in rows] == [None, None], "no critic ran"
     assert rows[1]["rejected_per_check"] == {HYPOTHESIS_CEILING_REACHED: 4}, (
         "the round's own refusals by code: the ceiling's tail, and no critic check"
@@ -451,9 +466,13 @@ def test_the_family_stop_refuses_a_dead_family_and_never_reevaluates_it(tmp_path
 
     exits = pipeline_exits(outcome.execution)
     assert exits["hypothesis_ceiling_refused:hypothesis_ceiling_reached"] == 4
-    # the dead families never reached the pipeline again: round 1's candidates are the only ones
+    # the dead family never reached the pipeline again: round 1's candidates are the only ones
     later = {candidate.family for candidate in outcome.execution.candidates[FIXTURE_PROPOSALS:]}
-    assert later == set(LIVE_FAMILIES)
+    # round 2's admitted eight are trend (3), cross-sectional momentum (3) and reversal (2); the
+    # funding family's three proposals are the ceiling's refused tail, so they never reached the
+    # pipeline either
+    assert later == {"trend", "cross_sectional_momentum"}
+    assert later <= set(LIVE_FAMILIES)
     assert set(DEAD_FAMILIES).isdisjoint(later)
 
 
@@ -461,11 +480,12 @@ def test_a_round_of_stopped_families_names_the_family_stop(tmp_path: Path) -> No
     """The family stop ends the campaign when a round offers nothing but stopped families.
 
     Both mechanisms reach the same reason, which is the point of the cause-based label: without a
-    critic the **driver** refuses the six proposals (``stopped_families`` 6 per round); with the
-    scripted critic the family is in the selection history and the **critic** refuses them first.
-    Either way no round after the first can make progress on what the model offered, and the reason
-    names the family stop rather than the model's draws — while the campaign still stops at the
-    ratified ``K = 2``, never cutting a round that could have made progress.
+    critic the **driver** refuses the three proposals (``stopped_families`` 3 per round, the dead
+    family's three declared variants); with the scripted critic the family is in the selection
+    history and the **critic** refuses them first. Either way no round after the first can make
+    progress on what the model offered, and the reason names the family stop rather than the model's
+    draws — while the campaign still stops at the ratified ``K = 2``, never cutting a round that
+    could have made progress.
     """
     without_critic = _campaign(
         tmp_path,
@@ -475,9 +495,9 @@ def test_a_round_of_stopped_families_names_the_family_stop(tmp_path: Path) -> No
         campaign_id="ROUNDS-FAMILY-CAUSE",
     )
     rows = _per_round(without_critic.record)
-    assert [row["proposed"] for row in rows] == [12, 6, 6]
-    assert [row["stopped_families"] for row in rows] == [0, 6, 6]
-    assert [row["evaluated"] for row in rows] == [9, 0, 0]
+    assert [row["proposed"] for row in rows] == [12, 3, 3]
+    assert [row["stopped_families"] for row in rows] == [0, 3, 3]
+    assert [row["evaluated"] for row in rows] == [12, 0, 0]
     assert _rounds_of(without_critic.record)["stop_reason"] == STOPPED_FAMILY_ALL_VARIANTS_FAILED
     assert without_critic.execution.counts.unique_evaluations_used == FIXTURE_UNIQUE
 
@@ -490,12 +510,12 @@ def test_a_round_of_stopped_families_names_the_family_stop(tmp_path: Path) -> No
         campaign_id="ROUNDS-FAMILY-CAUSE-CRITIC",
     )
     rows = _per_round(with_critic.record)
-    assert [row["proposed"] for row in rows] == [12, 6, 6]
+    assert [row["proposed"] for row in rows] == [12, 3, 3]
     assert [row["stopped_families"] for row in rows] == [0, 0, 0], "the critic refused them first"
-    assert [row["refused"] for row in rows] == [0, 6, 6]
+    assert [row["refused"] for row in rows] == [0, 3, 3]
     assert [row["rejected_per_check"] for row in rows][1:] == [
-        {"already_represented": 6},
-        {"already_represented": 6},
+        {"already_represented": 3},
+        {"already_represented": 3},
     ]
     assert _rounds_of(with_critic.record)["stop_reason"] == STOPPED_FAMILY_ALL_VARIANTS_FAILED
     assert _rounds_of(with_critic.record)["count"] == NO_PROGRESS_ROUNDS_K + 1 == 3
@@ -619,7 +639,10 @@ def test_the_campaign_totals_are_the_rounds_totals(tmp_path: Path) -> None:
     assert sum(int(row["proposed"]) for row in rows) == 36
     assert sum(int(row["evaluated"]) for row in rows) == FIXTURE_EVALUATED
     assert counts.evaluations_completed == FIXTURE_EVALUATED
-    assert sum(int(row["screened"]) for row in rows) == 8
+    assert (
+        sum(int(row["screened"]) for row in rows)
+        == FIXTURE_FEASIBILITY_REJECTED + FIXTURE_COST_REJECTED
+    )
     assert counts.feasibility_rejected == FIXTURE_FEASIBILITY_REJECTED
     assert counts.cost_rejected == FIXTURE_COST_REJECTED
     assert counts.neighborhood_evaluations == FIXTURE_NEIGHBORHOOD
@@ -642,9 +665,9 @@ def test_the_campaign_totals_are_the_rounds_totals(tmp_path: Path) -> None:
     assert record["held_families"] == []
     assert record["hypothesis_families"]["count"] == len(FAMILY_NAMES)
     rates = {row["gate"]: row for row in record["candidate_level_pass_rates"]}
-    assert rates["feasibility_screen"]["rate"] == "6/12"
-    assert rates["cost_screen"]["rate"] == "4/6"
-    assert rates["overall_promotion"]["rate"] == "4/12"
+    assert rates["feasibility_screen"]["rate"] == "8/12"
+    assert rates["cost_screen"]["rate"] == "6/8"
+    assert rates["overall_promotion"]["rate"] == "6/12"
 
 
 def test_one_pipeline_call_per_round_and_the_critic_threads_across(tmp_path: Path) -> None:
