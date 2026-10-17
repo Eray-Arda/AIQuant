@@ -321,6 +321,15 @@ class CampaignExecution:
     #: hash is tested in two rounds (two attempt ids, two rows) -- the model P1-REAL-0009 ran in
     #: (``specs/p2_design.md`` §21).
     primary_reports: tuple[tuple[PrimaryTestReport, tuple[CandidateOutcome, ...]], ...] = ()
+    #: The per-round executions that compose this aggregate, in round order (``specs/p2_design.md``
+    #: §14/§22). Empty on a single pipeline call -- a round's own execution is the unit, and a
+    #: one-round aggregate stays that round's object field for field -- and filled by
+    #: :func:`aiquant.campaigns.rounds.campaign_execution` only when more than one round ran. A
+    #: driver that must write each round's accounting **as the round closes** (a later round's
+    #: refusal can then no longer discard it, [G p.26] "every attempt remains in the log") receives
+    #: the same objects through ``run_campaign``'s ``round_recorder``; this field is the aggregate's
+    #: own record of them, so a caller can reconcile what the runner ran with what was recorded.
+    round_executions: tuple[CampaignExecution, ...] = ()
 
     @property
     def unique_evaluations_used(self) -> int:

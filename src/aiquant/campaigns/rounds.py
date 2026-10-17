@@ -480,7 +480,9 @@ def campaign_execution(rounds: Sequence[CampaignRound], *, campaign_id: str) -> 
     round order (§16.1: the campaign's exits classify them), and ``primary`` is the single round's
     report when there is exactly one round — with several rounds it is ``None`` with
     :data:`MULTI_ROUND_PRIMARY_NOTE`, because each round's own report belongs to that round's
-    family.
+    family. ``round_executions`` carries the per-round executions in round order when several
+    rounds ran (empty for one round, which keeps the one-round aggregate equal to that round's own
+    object field for field); it is what a driver records round by round (§22).
     """
     notes = tuple(note for round_ in rounds for note in round_.execution.notes)
     if len(rounds) > 1:
@@ -518,6 +520,7 @@ def campaign_execution(rounds: Sequence[CampaignRound], *, campaign_id: str) -> 
         primary_reports=tuple(
             entry for round_ in rounds for entry in round_.execution.primary_reports
         ),
+        round_executions=(tuple(round_.execution for round_ in rounds) if len(rounds) > 1 else ()),
     )
 
 

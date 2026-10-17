@@ -548,6 +548,7 @@ def run_campaign(
     prior_evaluations: PriorEvaluations | None = None,
     timer: Callable[[], float] | None = None,
     progress: Callable[[str], None] | None = None,
+    round_recorder: Callable[[CampaignExecution], None] | None = None,
 ) -> CampaignOutcome:
     """Run one campaign end to end and return its record.
 
@@ -629,6 +630,15 @@ def run_campaign(
             through the caller's own log sink. It is operator evidence only — never a record field
             and never a decision input — so ``None`` (the certified callers) leaves every byte of
             every record where it was.
+        round_recorder: an optional sink for each **completed round's** execution
+            (:class:`~aiquant.campaigns.pipeline.CampaignExecution`), called once per round the
+            moment that round closes and **before the next round's proposer call**. It exists so a
+            driver's per-round accounting (the phase-1 entry's registry writes, §22) is committed
+            while the campaign is still running: a later round's refusal must not discard a
+            completed round's attempts ([G p.26]: "every attempt remains in the log"). ``None``
+            (every certified caller) changes nothing; the callback is opaque to the runner — it
+            writes no record field and no count, and its position between rounds is its only
+            contract.
 
     Raises:
         CampaignError: any boundary refusal of ``specs/c6_design.md`` §6,
@@ -774,6 +784,11 @@ def run_campaign(
                 refused_by_ceiling=refused_by_ceiling,
             )
         )
+        # the round is complete: hand it to the caller now, before the next round can refuse, so a
+        # later refusal cannot discard this round's accounting (the phase-1 entry's registry rows
+        # and arrays; §22 of specs/p2_design.md, [G p.26] "every attempt remains in the log")
+        if round_recorder is not None:
+            round_recorder(execution)
         # C6-R15: the instance threaded into the next round is exactly the successor this round's
         # review produced (nothing is cloned silently), so the campaign's selection history
         # accumulates across rounds

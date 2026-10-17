@@ -2407,3 +2407,117 @@ the rows reconcile with the summed stage count),
 (the runner path's fixture reaches the test yet carries no key), and the two re-verified pins
 `::test_the_certified_fixture_record_hashes_to_the_pre_loop_value` and
 `::test_the_certified_phase_records_hash_to_the_pre_loop_value`.
+
+## 22. The per-round registry writes: a refused campaign keeps every completed round's accounting
+
+**The measured defect (P1-REAL-0014).** The campaign's round 1 completed its work — the controller
+measured four candidate evaluations, six cost-scenario evaluations and nine neighborhood-slot
+walks, about ten minutes of compute — and round 2 then refused the proposer's response
+(`RESPONSE_MALFORMED: hypotheses[3] declares no variants`; the campaign CLI exited `EXIT_REFUSED`
+= 3). The registry held **zero** `trial_attempt` rows for the campaign
+(`SELECT COUNT(*) FROM trial_attempt WHERE campaign_id='P1-REAL-0014'` = 0, verified by the
+controller), no campaign record was written, and the completed round's evaluated specifications
+were invisible to the cross-campaign reuse guard (§15) — a future campaign re-drawing them would
+re-walk them.
+
+**The cause.** `run_p2_campaign` called `record_campaign_trials` **once, after** the whole
+multi-round `run_campaign` loop. Any raise in a later round discarded every earlier round's
+attempts and their return arrays, because they had never been written.
+
+**The authority.** [G p.26]: *"Exact duplicates can reuse a cached evaluation, but every attempt
+remains in the log."* The same page makes the registry the research memory and requires failed or
+incomplete contributions to remain in attempted-search accounting. A completed round's evaluations
+are attempts that ran and consumed the ledger's authorization; a later proposer response that does
+not parse is a fact about round 2, not a reason to un-attempt round 1. The record file and the
+receipt are **campaign artefacts** written only for a campaign that returned, so a refused campaign
+legitimately has neither — but the log itself is append-only and must show what ran.
+
+**The split.**
+
+* the **campaign row** is registered once before the run (`register_campaign`, unchanged: the CLI
+  and every recorded test call it before `run_p2_campaign`), so a refusal leaves it in place;
+* `run_campaign` gains one optional argument, `round_recorder: Callable[[CampaignExecution], None]
+  | None = None`, invoked **once per round, immediately after that round's `CampaignRound` is
+  appended and before the next round's proposer call**. It is opaque to the runner: it writes no
+  record field and no count, and the default `None` leaves every certified caller byte-identical;
+* `CampaignExecution` gains `round_executions`, filled by `rounds.campaign_execution` with the
+  per-round executions in round order **only when more than one round ran** — so a one-round
+  aggregate remains that round's own object field for field (the `primary_reports` precedent,
+  §21). It exists so the caller can reconcile what the runner ran with what it recorded;
+* `run_p2_campaign` builds the recorder when a registry is open and requires `arrays_root` **before
+  the first round** (the C6-R11 check moved one spend earlier), then hands each completed round to
+  the unchanged `record_campaign_trials`. The success path makes **no second, aggregate write** —
+  the aggregate's counting sources are exactly the per-round writes — so no attempt can be written
+  twice; the returned `TrialRecording` sums the per-round `attempt_rows`/`array_pointers` and reads
+  the [G p.26] counts once from the registry after the last round (the same read the single-shot
+  path made after its one write). `require_registry_counts` (PD36) is unchanged, and an internal
+  check refuses (`CAMPAIGN_COUNT_MISMATCH`) if the number of per-round recordings differs from the
+  rounds the aggregate reports.
+
+**What a refused campaign now leaves behind.** The campaign row (its `recorded` event); every
+**completed** round's attempt rows with their full lifecycle events (`proposed -> … -> screened` /
+`rejected` / `frozen_for_validation`, `running` for every completed or failed walk); both return
+arrays per evaluated attempt, as written files under the same
+`<arrays_root>/<campaign>/<attempt>_<column>.parquet` locations with the same bytes as the success
+path, and their pointer/checksum rows; and the unchanged budget authority's
+`evaluation_authorized` governance events for the work it authorized. (The Phase-1 recording writes
+no `trial_specification` rows, before or after this change.) The record (`record.json`) and the
+receipt are **not** written — the entry writes the record only after the loop returns, and the CLI
+writes the receipt only after the entry returns; a refusal reaches neither — and the typed refusal
+propagates unchanged (the production `ProposerError`, exit 3). The refusing round itself leaves no
+attempt rows: its proposer refused before any execution existed, so there was nothing to record for
+it; a round that raised inside the pipeline likewise produces no execution (its already-made
+authorizations remain as governance events).
+
+**One consequence for §15 (recorded, not changed).** `RegistryPriorEvaluations` reads the registry
+live, so a later round of a reuse-enabled campaign now sees its own earlier rounds' rows. The guard
+seeds only a prior attempt whose campaign **receipt** states this campaign's own input identity, and
+`run_p2_campaign` does not write the receipt (the CLI writes it after the entry returns), so inside a
+normal recorded campaign the resolution is exactly what it was: the current campaign's rows carry no
+proof of identity and are skipped, and a genuinely prior campaign's rows resolve as before. The one
+boundary is a campaign id whose receipt already exists from an earlier run: that run's receipt can
+prove identity for the current run's own round-1 rows, which are exact duplicates at the same inputs
+and may be reused under the option's own semantics — the option buys no evidence twice, and the
+record names the attempt and campaign the evaluation lives in. None of this runs unless
+`reuse_prior_evaluations` is declared (it is off on every certified path).
+
+**The successful path's identity.** The recording-owned rows are unchanged: the same attempt rows
+(and the same — empty, in the Phase-1 recording — specification rows), the same array
+pointers/checksums/row counts and the same relative paths, the same event payloads and the same
+published counts. For a **single-round** campaign (the certified
+shape) even the **global insertion order of the append-only event log is identical** — the callback
+fires after the round's authorizations and before the record write, which is exactly where today's
+single write sat — and the before/after proof compares two recorded campaigns over one declared
+site: every attempt row, specification row, array pointer (relative path, digest, byte count, row
+count), every event row in insertion order, the four published counts, `budget_authorized` and the
+`TrialRecording` mapping are identical between the pre-fix and post-fix trees. For a **multi-round**
+campaign the rows are identical row-for-row and field-for-field and each entity's lifecycle is
+identical, but the event log's **global insertion order necessarily differs**: round 1's events are
+committed before round 2 runs (the whole point of the fix), where the old single-shot write appended
+all attempt events after every authorization of the run. The declared order that carries meaning —
+the rounds in round order, and within a round the candidates in declared order followed by that
+round's neighborhood slots — is preserved, and the named identity test compares the attempt rows by
+attempt id and the events per entity for that shape (and the single-round test compares the whole
+log by insertion order).
+
+**Scope.** In scope: `campaigns/runner.py` (the optional `round_recorder`, default `None`),
+`campaigns/pipeline.py` (the `CampaignExecution.round_executions` field, default empty),
+`campaigns/rounds.py` (the aggregate fills it for several rounds), and `phase1/campaign.py` (the
+early `arrays_root` check, the per-round recorder, the summed recording and the round-count check).
+Out of scope: the proposer/critic, the pipeline's stages and decision function, the registry schema
+and the budget authority, and every certified caller — `run_campaign(rounds=1)` is the same path
+with an unused callback, so the C6 fixture record (`41beacce…`) and the certification phase records
+(`ebdfb193…`) re-verify byte-identically (the pins in `tests/unit/campaigns/test_c6_rounds.py`).
+
+**Named tests.** `tests/unit/phase1/test_p2_per_round_registry.py`:
+`::test_a_refused_second_round_keeps_the_first_rounds_rows_and_arrays` (the measured refusal shape:
+round 1's exact attempt rows — hashes, outcomes, return vectors, trial ids, the seven neighborhood
+walks — its lifecycle events, both arrays per evaluated attempt verified against their digests, and
+the published counts survive a round-2 `RESPONSE_MALFORMED`);
+`::test_a_successful_two_round_campaign_records_the_single_shot_registry` (a two-round campaign
+whose rows span both rounds, compared with today's single-shot write of the same aggregate: attempts,
+specifications, array pointers and relative paths, attempt events, counts, and the summed
+`TrialRecording`); `::test_a_single_round_campaigns_registry_is_byte_identical_to_the_single_shot_write`
+(the certified shape: the whole event log in insertion order and every row identical);
+`::test_the_reuse_guard_resolves_a_refused_campaigns_round_one_evaluation` (the guard reuses all
+nine evaluated specifications of the refused campaign's round 1 and walks nothing).
