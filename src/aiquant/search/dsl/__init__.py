@@ -73,6 +73,7 @@ from aiquant.search.dsl.grammar import (
 )
 from aiquant.search.dsl.library import (
     REFERENCE_LIBRARY,
+    ComparableKey,
     ExactRoot,
     Missing,
     Panel,
@@ -115,6 +116,7 @@ __all__ = [
     "REFERENCE_LIBRARY",
     "Availability",
     "AvailabilityKind",
+    "ComparableKey",
     "CompiledProgram",
     "DependencyGraph",
     "DslError",

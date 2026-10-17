@@ -394,3 +394,49 @@ its recorded ambiguity C2-A6; a one-line plan correction can follow in the contr
 dedicated refusal code; C2 refuses them as `UNRESTRICTED_CODE_EXECUTION` (parse) and
 `WINDOW_UNIT_NOT_EXPLICIT` (parse) respectively, with details naming the offending construct. Both
 are candidates for the next schema version; no fixture row depends on either.
+
+## 11. Exact surd ordering (the ordering/arithmetic boundary)
+
+The exact value set has two shapes: a `Fraction` and an `ExactRoot` (`sign * sqrt(radicand)`, the
+representation a trailing standard deviation or a cross-sectional z-score takes when its variance is
+not a perfect square; section 6 invariant 6). The measured defect (2026-10-18): the operators that
+**order** values could not consume the second shape -- `rank(volatility(days=w))` and
+`rank(zscore(x))` raised `TypeError` from the rational-only accessor, a mask comparison against a
+rational literal failed the same way, and `rank(trailing_mean(...) / volatility(...))` raised the
+arithmetic refusal. The strategy family that ranks a risk scale was therefore unusable.
+
+**Ordering gained exact support; arithmetic did not.** The order is total and exact, implemented
+once (`library._compare_exact`, exposed as `library.ComparableKey`):
+
+* two non-negative values order by their squares (`a <= b` iff `a**2 <= b**2`); for two non-negative
+  surds this is exactly the radicand order (`sqrt` is strictly increasing);
+* a negative surd is below every non-negative value; two negative surds order by the radicand
+  **reversed**; a zero radicand is the value zero;
+* a `Fraction` against a surd compares `Fraction**2` with the radicand in exact `Fraction`
+  arithmetic -- never a float, and no decimal beyond `ExactRoot.decimal_string`'s rendering;
+* `==` holds between exactly equal surds (same sign and radicand); a surd equals a `Fraction` only
+  at a perfect-square radicand (the engine reduces every rational square to a `Fraction`, so an
+  engine-produced surd is never equal to a rational).
+
+`ComparableKey` is the exact total-order key; its negation (`-key`) is the descending key the
+evaluator's ranking needs, so the PD5 sort `(-value, instrument_id)` works unchanged for both
+shapes. It is used by block comparisons (`< <= > >= ==`, including a mask against a rational
+literal), `rank`'s cross-section ordering and `zscore`'s entry ordering, and by
+`aiquant.search.eval.scores.ranked_cross_section` / `ScoreCell.order_key` (a `rank(x)` score orders
+by a surd `x`). Rational-only programs sort exactly as they did before: the certified campaign and
+fixture record pins do not move.
+
+The arithmetic boundary is unchanged and fail-closed: every arithmetic node (`+ - * /`, `delta`,
+`trailing_mean`, `trailing_sd`, and `sign`/`clip`'s rational read) receiving a surd keeps the
+`ValueError` "arithmetic on an exact surd is not used by the reference library". `zscore` over a
+cross-section that carries a surd keeps the same refusal, because its mean and sample sd are
+arithmetic with no exact rational representation here; a z-score whose **inputs were rational** may
+itself return surds, and `rank`/comparisons over those outputs are ordering and stay supported.
+Ordering a surd never multiplies, divides, adds or subtracts it.
+
+Tests: `tests/unit/search/test_dsl_surd_order.py` (the sign/radicand cases, rational-vs-surd
+squaring, negative surds, mask comparisons, `rank(volatility(days=7))` and `rank(zscore(close))` on
+the W-ZE fixture world, the evaluator ranking path, the arithmetic refusal, determinism, and one
+real P1-REAL-0009 decision day compared with an independent exact sort of the radicands). The
+certified byte-identity pins are `tests/unit/campaigns/test_c6_rounds.py` and
+`tests/unit/phase1/test_phase1_record.py`.

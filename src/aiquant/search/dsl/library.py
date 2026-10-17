@@ -8,6 +8,11 @@ is a square, and an exact surd otherwise) and Kleene three-valued logic for miss
 (R8). No floating-point value is ever compared; the only rendering is
 :meth:`ExactRoot.decimal_string`, which reproduces the fixture's stored decimal strings bit for bit.
 
+Surds are **orderable** and never arithmetic: comparisons, ``rank`` and the evaluator's
+cross-section ranking use :class:`ComparableKey`'s exact total order (sign and radicand, with a
+rational compared by exact squaring), while any arithmetic node receiving a surd keeps the
+fail-closed ``ValueError`` (``specs/c2_design.md`` section 11).
+
 Missing values are never zero: a missing cell is :class:`Missing` carrying one of the seven [G p.7]
 reason codes or one of the two named markers (``not_in_eligible_universe`` for an instrument outside
 the decision's universe, R17; ``division_by_zero`` for invalid output, [G p.27]/PD44).
@@ -32,6 +37,7 @@ from aiquant.search.dsl.types import field_spec, resolve_alias
 
 __all__ = [
     "REFERENCE_LIBRARY",
+    "ComparableKey",
     "ExactRoot",
     "Missing",
     "Panel",
@@ -65,6 +71,10 @@ class ExactRoot:
     ``radicand`` is the exact rational whose square root is the magnitude (for a trailing standard
     deviation this is the exact variance, so a calculator can recheck it; for a cross-sectional
     z-score it is ``num**2 / var``), and ``negative`` carries the sign.
+
+    A surd is ordered exactly through :class:`ComparableKey` (comparisons, ``rank`` and the
+    evaluator's cross-section ranking); it has no arithmetic in this library -- any arithmetic node
+    receiving one keeps the fail-closed ``ValueError`` (see ``specs/c2_design.md`` section 11).
     """
 
     radicand: Fraction
@@ -85,6 +95,136 @@ class ExactRoot:
 
 #: One value of the reference engine.
 Value: TypeAlias = Fraction | bool | Missing | ExactRoot
+
+#: One value an ordering operation (comparison, rank, the evaluator's ranking) accepts.
+Orderable: TypeAlias = Fraction | ExactRoot
+
+
+def _surd_sign(root: ExactRoot) -> int:
+    """The sign of one exact root's value: -1, 0 (a zero radicand) or 1."""
+    if root.radicand == 0:
+        return 0
+    return -1 if root.negative else 1
+
+
+def _compare_surds(left: ExactRoot, right: ExactRoot) -> int:
+    """The exact order of two surds, as -1, 0 or 1 (radicands only; no decimal value).
+
+    Non-negative surds order exactly as their radicands (``sqrt`` is strictly increasing); two
+    negative surds order by the radicand **reversed**; a negative surd is below every non-negative
+    one, and a zero radicand is the value zero.
+    """
+    left_sign = _surd_sign(left)
+    right_sign = _surd_sign(right)
+    if left_sign != right_sign:
+        return (left_sign > right_sign) - (left_sign < right_sign)
+    if left_sign == 0:
+        return 0
+    if left_sign > 0:
+        return (left.radicand > right.radicand) - (left.radicand < right.radicand)
+    return (left.radicand < right.radicand) - (left.radicand > right.radicand)
+
+
+def _compare_fraction_surd(value: Fraction, root: ExactRoot) -> int:
+    """The exact order of a rational and a surd, as ``sign(value - root)`` (squaring only).
+
+    A negative surd is below every non-negative value; otherwise the comparison reduces to
+    ``value**2`` against the radicand, in exact ``Fraction`` arithmetic (never a float and never a
+    decimal rendering). A perfect-square radicand therefore compares **equal** to its exact root,
+    which the engine itself never produces (it reduces every rational square to a ``Fraction``).
+    """
+    sign = _surd_sign(root)
+    if sign == 0:
+        return (value > 0) - (value < 0)
+    if sign > 0:
+        if value < 0:
+            return -1
+        square = value * value
+        return (square > root.radicand) - (square < root.radicand)
+    if value >= 0:
+        return 1
+    # both negative: value <=> -sqrt(radicand) iff radicand <=> value**2
+    square = value * value
+    return (root.radicand > square) - (root.radicand < square)
+
+
+def _compare_exact(left: Value, right: Value) -> int:
+    """The exact total order of two orderable values, as -1, 0 or 1.
+
+    The operation is ordering only, never arithmetic: a rational and a surd compare by exact
+    squaring; two surds by sign and radicand. A Boolean or a missing cell has no order here (a
+    comparison of a Boolean mask is refused by the type checker; this guard is the engine's own
+    last resort, with the pre-change message).
+    """
+    if isinstance(left, (Fraction, ExactRoot)) and isinstance(right, (Fraction, ExactRoot)):
+        if isinstance(left, Fraction):
+            if isinstance(right, Fraction):
+                return (left > right) - (left < right)
+            return _compare_fraction_surd(left, right)
+        if isinstance(right, Fraction):
+            return -_compare_fraction_surd(right, left)
+        return _compare_surds(left, right)
+    bad = left if not isinstance(left, (Fraction, ExactRoot)) else right
+    raise TypeError(f"expected a rational value, got {bad!r}")
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class ComparableKey:
+    """An exact total-order key over a rational or an exact surd (ordering only).
+
+    The evaluator ranks a cross-section descending with the PD5 instrument-id tie-break, a tuple
+    sort of ``(-value, instrument_id)``. A surd has no ``__neg__`` and no ordering of its own: this
+    key carries the exact order (sign and radicand) and the negated key for the descending sort.
+    Every comparison is section :func:`_compare_exact`; no float and no decimal is ever built.
+    A program that never produces a surd sorts exactly as it always did (the rational order is
+    unchanged).
+    """
+
+    value: Orderable
+
+    def __lt__(self, other: object) -> bool:
+        if not isinstance(other, ComparableKey):
+            return NotImplemented
+        return _compare_exact(self.value, other.value) < 0
+
+    def __le__(self, other: object) -> bool:
+        if not isinstance(other, ComparableKey):
+            return NotImplemented
+        return _compare_exact(self.value, other.value) <= 0
+
+    def __gt__(self, other: object) -> bool:
+        if not isinstance(other, ComparableKey):
+            return NotImplemented
+        return _compare_exact(self.value, other.value) > 0
+
+    def __ge__(self, other: object) -> bool:
+        if not isinstance(other, ComparableKey):
+            return NotImplemented
+        return _compare_exact(self.value, other.value) >= 0
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, ComparableKey):
+            return NotImplemented
+        return _compare_exact(self.value, other.value) == 0
+
+    def __hash__(self) -> int:
+        """A hash consistent with the exact order's equality (a perfect-square radicand hashes
+        as its rational value, because the order says the two are equal)."""
+        value = self.value
+        if isinstance(value, Fraction):
+            return hash(value)
+        root = _rational_sqrt(value.radicand)
+        if root is not None:
+            return hash(-root if value.negative else root)
+        return hash((value.negative, value.radicand))
+
+    def __neg__(self) -> ComparableKey:
+        """The key of the opposite value (the evaluator sorts descending with ``-key``)."""
+        value = self.value
+        if isinstance(value, ExactRoot):
+            return ComparableKey(ExactRoot(radicand=value.radicand, negative=not value.negative))
+        return ComparableKey(-value)
+
 
 #: One evaluation's cross-section memo: ``(id(expr), decision) -> (expr, per-asset values)``.
 #: A rank/zscore cross-section is the same for every asset cell of one decision, but the reference
@@ -359,7 +499,7 @@ def evaluate(
             return left
         if isinstance(right, Missing):
             return right
-        return _compare(expr.op, _fraction(left), _fraction(right))
+        return _compare(expr.op, left, right)
     name = resolve_alias(expr.name)
     if name in ("+", "-", "*", "/"):
         left = evaluate(
@@ -419,17 +559,23 @@ def table_of(panel: Panel, field_id: str) -> tuple[tuple[Value, ...], ...]:
     raise KeyError(field_id)
 
 
-def _compare(op: str, left: Fraction, right: Fraction) -> bool:
+def _compare(op: str, left: Value, right: Value) -> bool:
+    """A block comparison under the exact total order (:func:`_compare_exact`).
+
+    Ordering, never arithmetic: a rational literal against a surd compares by exact squaring, so a
+    mask such as ``volatility(days=7) < 1/10`` is a well-defined exact Boolean.
+    """
+    order = _compare_exact(left, right)
     if op == "<":
-        return left < right
+        return order < 0
     if op == "<=":
-        return left <= right
+        return order <= 0
     if op == ">":
-        return left > right
+        return order > 0
     if op == ">=":
-        return left >= right
+        return order >= 0
     if op == "==":
-        return left == right
+        return order == 0
     raise ValueError(f"unsupported comparison {op!r}")  # pragma: no cover - closed set
 
 
@@ -438,7 +584,7 @@ def _arithmetic(op: str, left: Value, right: Value) -> Value:
         return left
     if isinstance(right, Missing):
         return right
-    if isinstance(left, ExactRoot) or isinstance(right, ExactRoot):  # pragma: no cover
+    if isinstance(left, ExactRoot) or isinstance(right, ExactRoot):
         raise ValueError("arithmetic on an exact surd is not used by the reference library")
     a, b = _fraction(left), _fraction(right)
     if op == "+":
@@ -669,6 +815,11 @@ def _cross_section_values(
     same ``ordered`` list, positions, mean, variance and exact-root construction produce each
     cell's value. An ineligible asset's cell is ``not_in_eligible_universe``; an eligible asset
     whose operand is missing carries that operand's own ``Missing`` (PD44).
+
+    The operand ordering is the exact total order over rationals and surds
+    (:class:`ComparableKey`), so ``rank(volatility(days=w))`` and ``rank(zscore(x))`` order surd
+    values exactly by sign and radicand. The z-score's own mean/sd is arithmetic: a cross-section
+    carrying a surd keeps the arithmetic refusal (the ``ValueError``), never an approximation.
     """
     eligible = table_of(panel, "eligible")[decision_index]
     cells: list[Value | None] = []
@@ -682,19 +833,30 @@ def _cross_section_values(
         cells.append(
             evaluate(expr.args[0], panel, decision_index, index, parameters=parameters, cache=cache)
         )
-    entries: list[tuple[Fraction, str, int]] = []
+    entries: list[tuple[Orderable, str, int]] = []
     for index, cell in enumerate(cells):
         if cell is None or isinstance(cell, Missing):
             continue
-        entries.append((_fraction(cell), panel.assets[index], index))
-    ordered = sorted(entries, key=lambda entry: (entry[0], entry[1]))
+        if not isinstance(cell, (Fraction, ExactRoot)):
+            raise TypeError(f"expected a rational value, got {cell!r}")
+        entries.append((cell, panel.assets[index], index))
+    ordered = sorted(entries, key=lambda entry: (ComparableKey(entry[0]), entry[1]))
     count = len(ordered)
     position_of = {entry[2]: position for position, entry in enumerate(ordered)}
     mean: Fraction | None = None
     variance: Fraction | None = None
     if name == "zscore" and count >= 2:
-        mean = sum((entry[0] for entry in entries), Fraction(0)) / count
-        squared = sum(((entry[0] - mean) ** 2 for entry in entries), Fraction(0))
+        # The z-score's mean and sample sd are arithmetic; a cross-section carrying a surd has no
+        # exact rational mean/spread in this representation, so the arithmetic boundary refuses
+        # exactly as it does for any other arithmetic on a surd. Ranking the surd *values* is an
+        # ordering operation and stays supported (`rank(zscore(...))` over rational z-scores).
+        rational_values: list[Fraction] = []
+        for entry in entries:
+            if isinstance(entry[0], ExactRoot):
+                raise ValueError("arithmetic on an exact surd is not used by the reference library")
+            rational_values.append(entry[0])
+        mean = sum(rational_values, Fraction(0)) / count
+        squared = sum(((value - mean) ** 2 for value in rational_values), Fraction(0))
         variance = squared / (count - 1)
     out: list[Value] = []
     for index, cell in enumerate(cells):
@@ -716,7 +878,9 @@ def _cross_section_values(
         if variance == 0:
             out.append(Missing(MissingMarker.DIVISION_BY_ZERO))
             continue
-        deviation = ordered[position][0] - mean
+        ranked_value = ordered[position][0]
+        assert isinstance(ranked_value, Fraction)  # noqa: S101 - the surd guard above refused
+        deviation = ranked_value - mean
         root = _rational_sqrt(variance)
         if root is not None:
             out.append(deviation / root)
