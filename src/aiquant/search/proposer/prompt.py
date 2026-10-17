@@ -43,6 +43,16 @@ states that rule explicitly (policy v6, 2026-10-17): P1-REAL-0009's third attemp
 three identical malformed card shapes because the prompt never said it, while the answer sketch
 beside it showed both keys (``docs/phase1_llm_proposer.md`` section 13; ``specs/lpr_design.md``
 section 12). The parser is the recording and is unchanged.
+
+**The grammar's negation form is stated in the fixed text.** The DSL has no unary minus: ``-`` is a
+binary operator, and a minus attached to a digit is a literal sign, so ``rank(-momentum(...))`` is
+refused while ``rank(0 - momentum(...))`` and ``rank(momentum(...) * -1)`` compile. P1-REAL-0009's
+record carried four compile refusals - all the reversal family, all this shape - so one of the four
+[G p.28] start-list families was systematically un-compilable as the model naturally wrote it
+(policy v7, 2026-10-17). The fixed text now appends one sentence teaching both accepted forms and an
+inline example (``docs/phase1_llm_proposer.md`` section 14; ``specs/lpr_design.md`` section 13).
+The grammar, the compiler and the parser are untouched: the un-negated form still refuses with the
+same code and detail.
 """
 
 from __future__ import annotations
@@ -178,6 +188,21 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: ``value`` null with a non-empty ``null_reason``, never both, each malformed shape refused and
 #: re-asked - and the parser, the response sketch, ``REASK_REFUSALS`` and the attempt cap are
 #: untouched (docs/phase1_llm_proposer.md section 13; specs/lpr_design.md section 12).
+#:
+#: **The negation form is the sixth fix (policy v7, 2026-10-17).** P1-REAL-0009's record (D166)
+#: carried four compile refusals, all the reversal family, every one ``UNRESTRICTED_CODE_EXECUTION:
+#: malformed expression: unexpected token '-'``: the live model writes ``rank(-momentum(close,
+#: days=2))`` and the frozen grammar has no unary minus (``-`` is a binary operator; a minus
+#: attached to a digit is a literal sign), so one of the four [G p.28] start-list families was
+#: systematically un-compilable as the model naturally writes it (the same shape accounts for 4 of
+#: 8 proposals in P1-REAL-0008 and -0009). The ruling (D166, the D165 precedent) teaches the form
+#: in the fixed text and leaves the frozen C2 grammar/compiler untouched. One sentence is appended
+#: after the variant-source paragraph's own sentences: the language already accepts ``0 - X`` and
+#: ``X * -1``, and the inline example ``rank(0 - momentum(close, days=2))`` compiles through the
+#: real compiler and evaluates on the C3 fixture world
+#: (tests/unit/search/test_p1_negation_form.py). Every existing sentence stays byte-for-byte: the
+#: [G p.28] text, the v4 nudge, the v5 scale sentence and the v6 either-or rule
+#: (docs/phase1_llm_proposer.md section 14; specs/lpr_design.md section 13).
 SYSTEM_PROMPT: Final = (
     "You are the hypothesis proposer of a preregistered quantitative research protocol "
     "([G p.28]). You see only the discovery-region summary and the recorded feedback payload in "
@@ -201,7 +226,8 @@ SYSTEM_PROMPT: Final = (
     "Each variant carries a DSL source built only from the declared primitives, and declares its "
     "windows (in days, on the frozen window grid) and its parameters BEFORE any evaluation "
     "([G p.27, 29]). Proposal text is a declared input to a deterministic evaluator: no model "
-    "invents a result ([G p.28]).\n"
+    "invents a result ([G p.28]). The DSL has no unary minus: to negate a score, write `0 - X` or "
+    "multiply by the literal `-1`, e.g. `rank(0 - momentum(close, days=2))`.\n"
     "The request's `available_inputs` declares the readable fields and the frozen window grid: a "
     "`source` may read only those fields, and every window it declares must be a grid day count - "
     "anything else is refused before evaluation ([G p.27, 29]). `quote_volume` is a per-day "
