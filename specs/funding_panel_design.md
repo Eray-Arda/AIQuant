@@ -391,6 +391,11 @@ world root; no number here is a threshold, and none enters any evaluation.
    certification phase's records move because the fixture's own funding candidates now evaluate
    (section 5). The pins are intentionally not edited; the controller must re-issue them. The
    measured new digest and the count deltas are recorded above and in `specs/p2_design.md` §23.
+   Consequence to decide: the committed Gate C record (`reports/gate_c/gate_c.json`, D149) is
+   assembled from the certification phase's campaign evidence — if it is regenerated, its
+   certification counts/bounds are re-derived from campaigns whose funding family now evaluates,
+   so the controller should treat the Gate C record as superseded for any future re-issue. The
+   committed copy is untouched here, and no test regenerates it.
 2. **The funding feed's instrument coverage (a data finding, not a code decision).** Three
    instruments (TLMUSDT, ICPUSDT, BNXUSDT) trade for months before their funding tape begins
    (section 8), and there are systemic one-to-four-day feed gaps (2021-07-01, 2021-07-24..27,

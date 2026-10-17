@@ -2539,6 +2539,7 @@ be refused by the pipeline's availability screen and now evaluate. The certified
 therefore moves — measured: the fixture campaign's record digest `41beacce…` becomes
 `82872d58…`, evaluated 9 -> 12, unique evaluations 14 -> 19, feasibility rejections 6 -> 4, frozen
 families 2 -> 3 — and the phase-record pin `ebdfb193…` becomes `183979ba…`. Per the brief, the pins are **not**
-edited here; the controller must re-issue the certification. The funding *panel's* own identity is
-not recorded in those records, so the movement is the family becoming evaluable in the fixture's
-own scripted draw, which is the intended effect of the change.
+edited here; the controller must re-issue the certification (and, if it is regenerated, the Gate C
+record assembled from the phase evidence). The funding *panel's* own identity is not recorded in
+those records, so the movement is the family becoming evaluable in the fixture's own scripted
+draw, which is the intended effect of the change.
