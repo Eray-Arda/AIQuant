@@ -77,7 +77,7 @@ describe("the method guard", () => {
     const repo = scratch();
     try {
       const { base } = await startService({ repoRoot: repo.root });
-      for (const path of ["/console/about", "/console/overview", "/console/activity", "/console/trials", "/console/findings", "/console/campaigns", "/console/p2chain"]) {
+      for (const path of ["/console/about", "/console/overview", "/console/activity", "/console/trials", "/console/findings", "/console/campaigns", "/console/p2chain", "/console/p2overview"]) {
         expect((await fetch(`${base}${path}`)).status).toBe(200);
         const head = await fetch(`${base}${path}`, { method: "HEAD" });
         expect(head.status).toBe(200);
@@ -181,6 +181,7 @@ describe("/console/about", () => {
         "/console/findings",
         "/console/campaigns",
         "/console/p2chain",
+        "/console/p2overview",
         "/artifacts/*",
         "/*",
       ]);
@@ -769,6 +770,154 @@ describe("the Phase-1 chain over HTTP", () => {
       repo.dispose();
     }
   });
+
+  it("serves the search overview from the chain records only, with null-vs-zero aggregates", async () => {
+    const repo = scratch();
+    try {
+      const first = {
+        campaign_id: "P1-REAL-0007",
+        stages: [
+          { name: "evaluation", evaluations_attempted: 2, evaluations_completed: 1, evaluations_failed: 1 },
+        ],
+        pipeline_exits: {
+          "compile_refused:DslRefusalError": 1,
+          "feasibility_screen:unresolved_terminal_positions": 1,
+          "cost_screen:net_mean_not_positive_at_1x": 2,
+        },
+        evaluation_failures: [{ attempt_id: "P1-REAL-0007-A0002" }],
+        budget: {
+          hypothesis_proposals: 2,
+          hypothesis_proposals_admitted: 2,
+          hypothesis_proposals_drawn: 2,
+          hypothesis_proposals_refused_by_ceiling: 0,
+          unique_evaluations_used: 1,
+        },
+        promotion: { R_b: 1 },
+        primary_test_evidence: [{ attempt_id: "P1-REAL-0007-A0001" }],
+        reached_primary_test: true,
+        runtime_cost: {
+          campaign_seconds: "10.000000",
+          evaluation_seconds: "4.000000",
+          model_cost_per_campaign: "0.100000",
+          usd_upper_bounds: { total: "0.200000" },
+        },
+        reuse: { declared: true, evaluations_reused: 1, misses: { resolutions: 2 } },
+      };
+      const second = {
+        campaign_id: "P1-REAL-0008",
+        // no runtime_cost, no reuse, no primary evidence, no rounds block
+        stages: [
+          { name: "evaluation", evaluations_attempted: 2, evaluations_completed: 2, evaluations_failed: 0 },
+        ],
+        pipeline_exits: {},
+        evaluation_failures: [],
+        budget: { hypothesis_proposals: 2, unique_evaluations_used: 1 },
+        promotion: { R_b: 0 },
+      };
+      const chainRoot = writeChainRecord(repo.root, "P1-REAL-0007", first);
+      writeChainRecord(repo.root, "P1-REAL-0008", second);
+      // a campaign directory that exists with a world but no record yet
+      mkdirSync(join(chainRoot, "P1-REAL-0009", "world"), { recursive: true });
+
+      const { base } = await startService({ repoRoot: repo.root, chainRoot, tempDir: join(repo.root, "temp") });
+      const payload = await (await fetch(`${base}/console/p2overview`)).json();
+
+      expect(payload.campaigns).toEqual({ recorded: 2, in_progress: 1, total: 3 });
+      expect(payload.totals.proposed).toEqual({ value: 4, records_lacking: [], reason: null });
+      // The second record carries no refusal key, which the schema defines as a genuine zero.
+      expect(payload.totals.refused_by_ceiling.value).toBe(0);
+      // One record states no runtime cost, so the aggregate is null - never a partial sum.
+      expect(payload.totals.model_cost.value).toBeNull();
+      expect(payload.totals.model_cost.records_lacking).toEqual(["P1-REAL-0008"]);
+      expect(payload.totals.campaign_seconds.value).toBeNull();
+      expect(payload.totals.compile_refusals).toEqual({ value: 1, records_lacking: [], reason: null });
+      expect(payload.totals.feasibility_refusals.value).toBe(1);
+      expect(payload.totals.cost_screen_exits.value).toBe(2);
+      // the reuse block is stated by one record only
+      expect(payload.averages.reuse_rate.value).toBeNull();
+      expect(payload.averages.reuse_rate.records_lacking).toEqual(["P1-REAL-0008"]);
+      expect(payload.funnel.map((row) => row.stage)).toEqual([
+        "drawn",
+        "admitted",
+        "proposed",
+        "evaluations_completed",
+        "primary_arrivals",
+        "promotions",
+      ]);
+      expect(payload.exits_by_stage).toEqual({
+        compile_refused: 1,
+        feasibility_screen: 1,
+        cost_screen: 2,
+      });
+
+      const rows = Object.fromEntries(payload.per_campaign.map((row) => [row.campaign_id, row]));
+      expect(rows["P1-REAL-0007"].record_sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(rows["P1-REAL-0007"].primary_arrivals).toBe(1);
+      expect(rows["P1-REAL-0007"].rounds_count).toBe(1);
+      expect(rows["P1-REAL-0009"].status).toBe("in_progress");
+      expect(rows["P1-REAL-0009"].proposed).toBeNull();
+      expect(rows["P1-REAL-0009"].record_sha256).toBeNull();
+    } finally {
+      repo.dispose();
+    }
+  });
+
+  it("says the chain is absent rather than showing an empty search", async () => {
+    const repo = scratch();
+    try {
+      const { base } = await startService({ repoRoot: repo.root, tempDir: join(repo.root, "temp") });
+      const payload = await (await fetch(`${base}/console/p2overview`)).json();
+      expect(payload.campaigns).toEqual({ recorded: null, in_progress: null, total: null });
+      expect(payload.per_campaign).toEqual([]);
+      expect(payload.totals.proposed.value).toBeNull();
+      expect(payload.totals.proposed.reason).toContain("not available");
+    } finally {
+      repo.dispose();
+    }
+  });
+});
+
+describe("/console/trials?campaign=", () => {
+  it("filters the candidates to one campaign and reports what it matched", async () => {
+    const repo = scratch();
+    const fixture = buildRegistry();
+    try {
+      const { base } = await startService({
+        repoRoot: repo.root,
+        registryPath: fixture.path,
+        tempDir: join(repo.root, "temp"),
+      });
+      const filtered = await (await fetch(`${base}/console/trials?campaign=cal-zero-edge-0001`)).json();
+      expect(filtered.available).toBe(true);
+      expect(filtered.campaign_filter).toEqual({ campaign_id: "cal-zero-edge-0001", matched: 2 });
+      expect(filtered.candidates.map((row) => row.attempt_id)).toEqual(["att-0001", "att-0002"]);
+      expect(filtered.candidates.every((row) => row.campaign_id === "cal-zero-edge-0001")).toBe(true);
+      // the registry-wide total is still the whole table; only the page is filtered
+      expect(filtered.tallies.total_attempts_in_registry).toBe(3);
+      expect(filtered.tallies.truncated).toBe(false);
+
+      const other = await (await fetch(`${base}/console/trials?campaign=cal-broken-link-0001`)).json();
+      expect(other.campaign_filter).toEqual({ campaign_id: "cal-broken-link-0001", matched: 1 });
+      expect(other.candidates.map((row) => row.attempt_id)).toEqual(["att-0003"]);
+      expect(other.candidates[0].canonical_dsl).toBeNull();
+
+      const none = await (await fetch(`${base}/console/trials?campaign=no-such-campaign`)).json();
+      expect(none.campaign_filter).toEqual({ campaign_id: "no-such-campaign", matched: 0 });
+      expect(none.candidates).toEqual([]);
+      expect(none.tallies.truncated).toBe(false);
+
+      const unfiltered = await (await fetch(`${base}/console/trials`)).json();
+      expect(unfiltered.campaign_filter).toBeNull();
+      expect(unfiltered.candidates).toHaveLength(3);
+
+      const empty = await (await fetch(`${base}/console/trials?campaign=`)).json();
+      expect(empty.campaign_filter).toBeNull();
+      expect(empty.candidates).toHaveLength(3);
+    } finally {
+      disposeRegistry(fixture.directory);
+      repo.dispose();
+    }
+  });
 });
 
 describe("the repository is never written", () => {
@@ -802,6 +951,7 @@ describe("the repository is never written", () => {
         "/console/findings",
         "/console/campaigns",
         "/console/p2chain",
+        "/console/p2overview",
         "/artifacts/reports/gate_a/gate_a.json",
       ]) {
         const response = await fetch(`${base}${path}`);

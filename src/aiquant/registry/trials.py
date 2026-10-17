@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -70,12 +71,15 @@ __all__ = [
     "BudgetLedger",
     "CampaignReceipt",
     "Counts",
+    "HypothesisRecord",
     "RecordGroup",
     "RecordGroupError",
+    "RecordRowError",
     "RegistryBudgetError",
     "ResultArrayStore",
     "ResultsUnreadableError",
     "RetryError",
+    "TrialSpecificationRecord",
     "array_integrity",
     "budget_decision",
     "canonical_mapping_sha256",
@@ -86,7 +90,9 @@ __all__ = [
     "record_attempt",
     "record_campaign",
     "record_campaign_receipt",
+    "record_hypothesis",
     "record_result_array",
+    "record_trial_specification",
     "uv_lock_sha256",
     "validate_group_row",
     "validate_retry",
@@ -708,6 +714,337 @@ def record_attempt(
             )
             previous = state
     return len(states)
+
+
+# ---------------------------------------------------------------------------
+# The hypothesis and specification rows ([G p.26] groups 1 and 2)
+# ---------------------------------------------------------------------------
+
+#: The keys a hypothesis row must carry ([G p.26] "Identity and rationale", as the proposal type
+#: states it: the family, the card, the declared variant and its declarations). ``family`` is the
+#: key the console's Trials panel reads; ``card`` is the [G p.28] hypothesis card.
+HYPOTHESIS_REQUIRED_KEYS: Final = (
+    "family",
+    "card",
+    "variant_name",
+    "declared_windows_days",
+    "declared_parameters",
+)
+
+#: The keys a specification row must carry ([G p.26] "Specification": the canonical DSL is the
+#: proposal's source verbatim; the family and the declared values make the row self-describing).
+SPECIFICATION_REQUIRED_KEYS: Final = (
+    "canonical_dsl",
+    "family",
+    "variant_name",
+    "declared_windows_days",
+    "declared_parameters",
+)
+
+_HEX64_RE: Final = re.compile(r"^[0-9a-f]{64}$")
+_FRACTION_TEXT_RE: Final = re.compile(r"^-?[0-9]+(?:/[1-9][0-9]*)?$")
+
+
+class RecordRowError(ValueError):
+    """A hypothesis or specification row is not a complete, exact row; ``code`` names the defect."""
+
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _require_identity(attempt_id: str, campaign_id: str, trial_id: str | None) -> None:
+    if not isinstance(attempt_id, str) or not attempt_id.strip():
+        raise RecordRowError("attempt_id must be a non-empty string", "join_key_missing")
+    if not isinstance(campaign_id, str) or not campaign_id.strip():
+        raise RecordRowError("campaign_id must be a non-empty string", "join_key_missing")
+    if trial_id is not None and (not isinstance(trial_id, str) or not trial_id.strip()):
+        raise RecordRowError("trial_id must be a non-empty string or None", "join_key_missing")
+
+
+def _require_non_empty_text(row: Mapping[str, object], key: str) -> str:
+    value = row.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise RecordRowError(f"{key} must be a non-empty string", "required_field_missing")
+    return value
+
+
+def _validate_declarations(row: Mapping[str, object]) -> None:
+    """Check the declared windows/parameters are exact integers and exact fraction text."""
+    windows = row.get("declared_windows_days")
+    if not isinstance(windows, (list, tuple)):
+        raise RecordRowError(
+            "declared_windows_days must be a list/tuple of integers", "required_field_missing"
+        )
+    for window in windows:
+        if isinstance(window, bool) or not isinstance(window, int):
+            raise RecordRowError(
+                f"declared_windows_days carries {window!r}, not an integer",
+                "required_field_missing",
+            )
+    parameters = row.get("declared_parameters")
+    if not isinstance(parameters, Mapping):
+        raise RecordRowError(
+            "declared_parameters must be a name -> fraction-text mapping", "required_field_missing"
+        )
+    for name, value in parameters.items():
+        if not isinstance(name, str) or not name.strip():
+            raise RecordRowError(
+                "declared_parameters names must be non-empty strings", "required_field_missing"
+            )
+        if not isinstance(value, str) or _FRACTION_TEXT_RE.fullmatch(value) is None:
+            raise RecordRowError(
+                f"declared_parameters[{name!r}] is {value!r}, not exact fraction text "
+                "(aiquant.runs.numbers.fraction_text: 'n/d' or 'n'); floats are never accepted",
+                "required_field_missing",
+            )
+
+
+def _validate_card(row: Mapping[str, object]) -> None:
+    """Check the [G p.28] card shape: field -> ``{value, null_reason}``, one of them null."""
+    card = row.get("card")
+    if not isinstance(card, Mapping) or not card:
+        raise RecordRowError("card must be a non-empty field -> entry mapping", "invalid_card")
+    for card_field, entry in card.items():
+        if not isinstance(card_field, str) or not card_field.strip():
+            raise RecordRowError("card field names must be non-empty strings", "invalid_card")
+        if not isinstance(entry, Mapping) or set(entry) != {"value", "null_reason"}:
+            raise RecordRowError(
+                f"card[{card_field!r}] must be an object with exactly 'value' and 'null_reason'",
+                "invalid_card",
+            )
+        value = entry["value"]
+        reason = entry["null_reason"]
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise RecordRowError(
+                f"card[{card_field!r}].value must be a non-empty string or null", "invalid_card"
+            )
+        if reason is not None and (not isinstance(reason, str) or not reason.strip()):
+            raise RecordRowError(
+                f"card[{card_field!r}].null_reason must be a non-empty string or null",
+                "invalid_card",
+            )
+        if (value is None) != (reason is not None):
+            raise RecordRowError(
+                f"card[{card_field!r}] states value={value!r} and null_reason={reason!r}; a null "
+                "carries exactly one reason and a stated value carries none (missing is never "
+                "zero and never silent)",
+                "invalid_card",
+            )
+
+
+def _require_required_keys(row: Mapping[str, object], required: Sequence[str]) -> None:
+    missing = [key for key in required if key not in row]
+    if missing:
+        raise RecordRowError(f"the row misses required key(s) {missing}", "required_field_missing")
+
+
+def _validate_null_reasons(row: Mapping[str, object], null_reasons: Mapping[str, str]) -> None:
+    """Every null path reasoned, and no reason without a null."""
+    for path, reason in null_reasons.items():
+        if not isinstance(path, str) or not path:
+            raise RecordRowError(
+                "null-reason paths must be non-empty strings", "null_reason_mismatch"
+            )
+        if not isinstance(reason, str) or not reason.strip():
+            raise RecordRowError(
+                f"the null reason at {path!r} must be a non-empty string", "null_reason_mismatch"
+            )
+    # The card's ``null_reason`` slot is structural: it is itself the reason for a null ``value``,
+    # and the card states it as null beside every present value (``{value, null_reason}``). Those
+    # two slots are the row's reason vocabulary, not missing measurements, so only the card's
+    # ``value`` slots participate in the round trip. Every other null in the row must be declared.
+    observed = sorted(
+        path
+        for path in null_paths(dict(row))
+        if not (path.startswith("card.") and path.endswith(".null_reason"))
+    )
+    declared = sorted(null_reasons)
+    if observed != declared:
+        unreasoned = [path for path in observed if path not in null_reasons]
+        dangling = [path for path in declared if path not in observed]
+        raise RecordRowError(
+            f"null paths {observed} != declared {declared} "
+            f"(unreasoned {unreasoned}, not null {dangling}); missing is never zero and every "
+            "missing value carries a reason",
+            "null_reason_mismatch",
+        )
+
+
+def _validate_canonical_hash(canonical_hash: str | None, row: Mapping[str, object]) -> None:
+    if canonical_hash is not None and _HEX64_RE.fullmatch(canonical_hash) is None:
+        raise RecordRowError(
+            f"canonical_hash {canonical_hash!r} is not a bare 64-hex digest; the registry stores "
+            "the bare form (C1's frozen schema)",
+            "invalid_canonical_hash",
+        )
+    refusal_code = row.get("refusal_code")
+    if canonical_hash is None:
+        if not isinstance(refusal_code, str) or not refusal_code.strip():
+            raise RecordRowError(
+                "a specification row without a canonical hash carries the refusal code that "
+                "explains the failed compilation ([G p.26]: a failed compilation has no return "
+                "vector, not no reason)",
+                "refusal_code_missing",
+            )
+    elif refusal_code is not None:
+        raise RecordRowError(
+            "a compiled specification row carries a canonical hash and no refusal_code",
+            "invalid_canonical_hash",
+        )
+    compiled = row.get("compiled")
+    if compiled is not None and not isinstance(compiled, bool):
+        raise RecordRowError("compiled, when stated, must be a bool", "invalid_canonical_hash")
+    if compiled is False and canonical_hash is not None:
+        raise RecordRowError(
+            "compiled=false contradicts a present canonical_hash", "invalid_canonical_hash"
+        )
+    if compiled is True and canonical_hash is None:
+        raise RecordRowError(
+            "compiled=true contradicts a null canonical_hash", "invalid_canonical_hash"
+        )
+
+
+@dataclass(frozen=True)
+class HypothesisRecord:
+    """One ``hypothesis`` row ([G p.26] group 1), with its exact JSON and declared null reasons.
+
+    ``row_json`` must carry :data:`HYPOTHESIS_REQUIRED_KEYS`; ``family`` is the key the console's
+    Trials panel reads and ``card`` is the [G p.28] hypothesis card (field -> ``{value,
+    null_reason}``). ``null_reasons_json`` is the dotted-path -> reason map for every null in the
+    row, exactly (the C1 round-trip rule: a reason for a present value is refused too).
+    """
+
+    attempt_id: str
+    hypothesis_id: str
+    campaign_id: str
+    row_json: Mapping[str, object]
+    null_reasons_json: Mapping[str, str]
+    trial_id: str | None = None
+
+    def __post_init__(self) -> None:
+        _require_identity(self.attempt_id, self.campaign_id, self.trial_id)
+        if not isinstance(self.hypothesis_id, str) or not self.hypothesis_id.strip():
+            raise RecordRowError("hypothesis_id must be a non-empty string", "join_key_missing")
+        if not isinstance(self.row_json, Mapping):
+            raise RecordRowError("row_json must be a mapping", "required_field_missing")
+        if not isinstance(self.null_reasons_json, Mapping):
+            raise RecordRowError("null_reasons_json must be a mapping", "null_reason_mismatch")
+        row = dict(self.row_json)
+        reasons = {str(key): str(value) for key, value in self.null_reasons_json.items()}
+        _require_required_keys(row, HYPOTHESIS_REQUIRED_KEYS)
+        _require_non_empty_text(row, "family")
+        _require_non_empty_text(row, "variant_name")
+        _validate_card(row)
+        _validate_declarations(row)
+        _validate_null_reasons(row, reasons)
+        object.__setattr__(self, "row_json", row)
+        object.__setattr__(self, "null_reasons_json", reasons)
+
+
+@dataclass(frozen=True)
+class TrialSpecificationRecord:
+    """One ``trial_specification`` row ([G p.26] group 2).
+
+    ``canonical_dsl`` is the proposal's source **verbatim**. ``canonical_hash`` is the bare 64-hex
+    digest when the candidate compiled and ``None`` when it did not; a null hash requires a
+    non-empty ``refusal_code`` in ``row_json`` (the failed compilation's own code).
+    """
+
+    attempt_id: str
+    campaign_id: str
+    row_json: Mapping[str, object]
+    null_reasons_json: Mapping[str, str]
+    canonical_hash: str | None = None
+    trial_id: str | None = None
+
+    def __post_init__(self) -> None:
+        _require_identity(self.attempt_id, self.campaign_id, self.trial_id)
+        if not isinstance(self.row_json, Mapping):
+            raise RecordRowError("row_json must be a mapping", "required_field_missing")
+        if not isinstance(self.null_reasons_json, Mapping):
+            raise RecordRowError("null_reasons_json must be a mapping", "null_reason_mismatch")
+        row = dict(self.row_json)
+        reasons = {str(key): str(value) for key, value in self.null_reasons_json.items()}
+        _require_required_keys(row, SPECIFICATION_REQUIRED_KEYS)
+        _require_non_empty_text(row, "family")
+        _require_non_empty_text(row, "variant_name")
+        _require_non_empty_text(row, "canonical_dsl")
+        _validate_declarations(row)
+        _validate_canonical_hash(self.canonical_hash, row)
+        _validate_null_reasons(row, reasons)
+        object.__setattr__(self, "row_json", row)
+        object.__setattr__(self, "null_reasons_json", reasons)
+
+
+def _require_code_commit(code_commit: str) -> None:
+    if not isinstance(code_commit, str) or not code_commit.strip():
+        raise RecordRowError("code_commit must be a non-empty string", "join_key_missing")
+
+
+def record_hypothesis(registry: Registry, record: HypothesisRecord, *, code_commit: str) -> int:
+    """Append one ``hypothesis`` row; returns its ``row_id``.
+
+    Append-only by the schema's own triggers: there is no update or delete path here, and the
+    registry refuses both on the table. The row is stored as canonical JSON (sorted keys, compact)
+    plus its queryable join columns, exactly like :func:`insert_group_row` stores group 1.
+
+    Raises:
+        RecordRowError: the row is not a complete round trip or ``code_commit`` is empty (raised at
+            construction for a malformed record).
+    """
+    _require_code_commit(code_commit)
+    with registry.transaction():
+        cursor = registry._conn.execute(
+            "INSERT INTO hypothesis (attempt_id, trial_id, hypothesis_id, campaign_id, row_json, "
+            "null_reasons_json, created_at_utc, code_commit) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                record.attempt_id,
+                record.trial_id,
+                record.hypothesis_id,
+                record.campaign_id,
+                canonical_json(dict(record.row_json)),
+                canonical_json(dict(record.null_reasons_json)),
+                to_utc_iso_z(registry.now_utc()),
+                code_commit,
+            ),
+        )
+        row_id = cursor.lastrowid
+    return int(row_id or 0)
+
+
+def record_trial_specification(
+    registry: Registry, record: TrialSpecificationRecord, *, code_commit: str
+) -> int:
+    """Append one ``trial_specification`` row; returns its ``row_id``.
+
+    ``canonical_hash`` is stored bare (64 lowercase hex) or ``NULL`` for a failed compilation, whose
+    refusal code lives in ``row_json``. The source is stored verbatim - never compiled, evaluated or
+    rewritten here.
+
+    Raises:
+        RecordRowError: the row is not a complete round trip or ``code_commit`` is empty (raised at
+            construction for a malformed record).
+    """
+    _require_code_commit(code_commit)
+    with registry.transaction():
+        cursor = registry._conn.execute(
+            "INSERT INTO trial_specification (attempt_id, trial_id, campaign_id, canonical_hash, "
+            "row_json, null_reasons_json, created_at_utc, code_commit) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                record.attempt_id,
+                record.trial_id,
+                record.campaign_id,
+                record.canonical_hash,
+                canonical_json(dict(record.row_json)),
+                canonical_json(dict(record.null_reasons_json)),
+                to_utc_iso_z(registry.now_utc()),
+                code_commit,
+            ),
+        )
+        row_id = cursor.lastrowid
+    return int(row_id or 0)
 
 
 @dataclass(frozen=True)

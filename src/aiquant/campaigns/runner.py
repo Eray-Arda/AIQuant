@@ -21,7 +21,7 @@ manifest carries the spec hash, the code commit, the seed, the world manifest an
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -773,6 +773,12 @@ def run_campaign(
             ),
             budget=budget,
         )
+        # [G p.26]'s identity/specification rows exist for every proposal the ceiling **admitted**,
+        # including the ones the critic or the family stop refused before the pipeline: the
+        # proposal object (family, card, DSL source) exists nowhere else after this loop. The
+        # execution is replaced in memory only; no record field or count reads the tuple, and the
+        # default `()` keeps a caller that does not record byte-identical.
+        execution = replace(execution, proposals=admitted)
         executed.append(
             CampaignRound(
                 index=index,

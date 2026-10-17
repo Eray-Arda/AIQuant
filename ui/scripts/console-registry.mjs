@@ -263,9 +263,19 @@ export function discardSnapshot(snapshotPath) {
  * Never throws: absence, an unreadable file and a schema mismatch each produce an honest state.
  * A partial failure (one missing table) degrades that table's rows to null rather than the whole
  * panel, and the reason is reported in `warnings`.
+ *
+ * The optional `campaignId` restricts the candidate rows to one campaign (`?campaign=<id>`). It is
+ * a bound SQL parameter, never interpolated, and the payload reports what it matched in
+ * `campaign_filter`; without it the payload's `campaign_filter` is null and the reader behaves
+ * exactly as before.
+ *
+ * @param {string} sourcePath  the live `data/registry.sqlite`
+ * @param {string} tempDir     the console's private temp directory
+ * @param {{limit?: number, campaignId?: string|null}} [options]
  */
-export function readTrials(sourcePath, tempDir, { limit = DEFAULT_CANDIDATE_LIMIT } = {}) {
+export function readTrials(sourcePath, tempDir, { limit = DEFAULT_CANDIDATE_LIMIT, campaignId = null } = {}) {
   const rowLimit = Math.max(1, Math.min(Number.isInteger(limit) ? limit : DEFAULT_CANDIDATE_LIMIT, MAX_CANDIDATE_LIMIT));
+  const filterCampaign = typeof campaignId === "string" && campaignId.length > 0 ? campaignId : null;
   const snapshot = snapshotRegistry(sourcePath, tempDir);
   if (!snapshot.ok) return { available: false, reason: snapshot.reason, error: snapshot.error ?? null };
 
@@ -294,20 +304,28 @@ export function readTrials(sourcePath, tempDir, { limit = DEFAULT_CANDIDATE_LIMI
       );
     }
 
+    // The optional campaign filter is a BOUND parameter (never interpolated). Without one the
+    // query is byte-for-byte the pre-D180 one, so every existing caller reads the same rows.
+    const attemptWhere = filterCampaign === null ? "" : " WHERE campaign_id = ?";
+    const attemptParams = filterCampaign === null ? [rowLimit] : [filterCampaign, rowLimit];
     const attempts = safeAll(
       connection,
       `SELECT attempt_id, trial_id, hypothesis_id, campaign_id, canonical_hash,
               canonical_hash_reason_code, outcome, return_vector, evaluation_reused,
               reuses_evaluation_of, retry_of, predecessor_state, inputs_changed,
               predecessor_canonical_hash, created_at_utc, code_commit
-         FROM trial_attempt
+         FROM trial_attempt${attemptWhere}
         ORDER BY created_at_utc DESC, attempt_id ASC
         LIMIT ?`,
       warnings,
       "trial_attempt",
-      [rowLimit],
+      attemptParams,
     );
     const totalAttempts = countOf(connection, "trial_attempt");
+    // What the filter matched in the whole table (not just this page): a genuine zero when the
+    // campaign has no attempt row is a statement about that campaign, not a missing value.
+    const matchedAttempts =
+      filterCampaign === null ? null : countWhere(connection, "trial_attempt", filterCampaign);
 
     // Every related row is restricted to the attempts actually being shown, so a registry with
     // a million rows costs the same as one with ten. `ids` come from the query above, and the
@@ -412,6 +430,10 @@ export function readTrials(sourcePath, tempDir, { limit = DEFAULT_CANDIDATE_LIMI
     return {
       available: true,
       source: snapshot.source,
+      // The filter that was applied, in the query's own words. Null when none was requested, so
+      // an existing consumer sees the same payload (plus a null key).
+      campaign_filter:
+        filterCampaign === null ? null : { campaign_id: filterCampaign, matched: matchedAttempts },
       schema: {
         user_version: userVersion,
         expected_user_version: SCHEMA_VERSION,
@@ -424,9 +446,12 @@ export function readTrials(sourcePath, tempDir, { limit = DEFAULT_CANDIDATE_LIMI
         by_state: tallies,
         candidates: candidates.length,
         total_attempts_in_registry: totalAttempts,
-        // An honest bound: when the registry holds more attempts than one response may carry, say
-        // so rather than letting a reader take the page for the whole record.
-        truncated: totalAttempts !== null && totalAttempts > candidates.length,
+        // An honest bound: when the registry (or, under a filter, the campaign) holds more
+        // attempts than one response may carry, say so rather than letting a reader take the
+        // page for the whole record.
+        truncated:
+          (filterCampaign === null ? totalAttempts : matchedAttempts) !== null &&
+          (filterCampaign === null ? totalAttempts : matchedAttempts) > candidates.length,
         limit: rowLimit,
       },
       candidates,
@@ -579,6 +604,24 @@ function relatedClause(selected, trialIds) {
 function countOf(connection, table) {
   try {
     const row = connection.prepare(`SELECT count(*) AS n FROM ${table}`).get();
+    return row === undefined ? null : Number(Object.values(row)[0]);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `SELECT count(*) ... WHERE campaign_id = ?`.
+ *
+ * `table` is one of the module's own literal names, and the campaign id is BOUND, so nothing a
+ * request supplied is ever interpolated. An unreadable table yields null (the honest "not known",
+ * never a zero).
+ */
+function countWhere(connection, table, campaignId) {
+  try {
+    const row = connection
+      .prepare(`SELECT count(*) AS n FROM ${table} WHERE campaign_id = ?`)
+      .get(campaignId);
     return row === undefined ? null : Number(Object.values(row)[0]);
   } catch {
     return null;
