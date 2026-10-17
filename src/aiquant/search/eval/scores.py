@@ -26,7 +26,15 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Final
 
-from aiquant.search.dsl import Expr, ExprKind, Missing, MissingMarker, evaluate_all
+from aiquant.search.dsl import (
+    ComparableKey,
+    ExactRoot,
+    Expr,
+    ExprKind,
+    Missing,
+    MissingMarker,
+    evaluate_all,
+)
 from aiquant.search.dsl.library import Value
 from aiquant.search.eval.errors import EvaluationInputError
 from aiquant.search.eval.features import PanelBuild
@@ -59,27 +67,32 @@ class ScoreCell:
     score: Value
     included: bool
     exclusion: str | None
-    order_key: Fraction | None = None
+    order_key: Fraction | ExactRoot | None = None
 
     @property
     def score_value(self) -> Fraction | None:
-        """The score as an exact rational, or ``None`` when the cell carries no rankable value.
+        """The score as an exact rational, or ``None`` when it has no rational value.
 
-        A compiled score is either a rational, a Boolean (a mask) or a missing cell; a Boolean has
-        no rank value, so it yields ``None`` — the mask paths decide inclusion, not this accessor.
+        A compiled score is a rational, an exact surd (`volatility`/`zscore` outputs), a Boolean (a
+        mask) or a missing cell. Only a rational is returned: the surd's rankable value is its
+        exact order, carried by the ordering operand (`order_key`) and consumed by
+        :func:`ranked_cross_section`; the arithmetic readers of a score stay rational-only, and a
+        Boolean has no rank value at all (the mask paths decide inclusion, not this accessor).
         """
         if isinstance(self.score, Fraction):
             return self.score
         return None
 
     @property
-    def ordering_value(self) -> Fraction | None:
+    def ordering_value(self) -> Fraction | ExactRoot | None:
         """The value the cross-section is ordered by (see :func:`ordering_operand`).
 
         Defaults to the score itself; a ``rank(x, ...)`` score orders by ``x``, so PD5's tie sense
         survives a tie in ``x`` (the rank operator's ascending-position convention assigns the
         smaller instrument id the *lower* rank at a tie, which is the opposite of PD5's ordering
-        sense — the fixture's own published orders D6/D8 are the PD5 orders).
+        sense — the fixture's own published orders D6/D8 are the PD5 orders). The ordering operand
+        may be an exact surd (``rank(volatility(days=w))``, ``rank(zscore(x))``); ordering is exact
+        (:class:`~aiquant.search.dsl.library.ComparableKey`), never arithmetic.
         """
         if self.order_key is not None:
             return self.order_key
@@ -251,10 +264,10 @@ def decision_scores_from_rows(
             mask_cell: Value = True if mask_rows is None else mask_rows[index][asset_index]
             score_cell = score_array[index][asset_index]
             included, exclusion = _included(mask_cell, score_cell)
-            order_key: Fraction | None = None
+            order_key: Fraction | ExactRoot | None = None
             if operand_rows is not None:
                 candidate = operand_rows[index][asset_index]
-                order_key = candidate if isinstance(candidate, Fraction) else None
+                order_key = candidate if isinstance(candidate, (Fraction, ExactRoot)) else None
             cells.append(
                 ScoreCell(
                     instrument_id=asset,
@@ -349,18 +362,24 @@ def _check_fields(expr: object, build: PanelBuild) -> None:
             _check_fields(argument, build)
 
 
-def ranked_cross_section(scores: DecisionScores) -> tuple[tuple[str, Fraction], ...]:
+def ranked_cross_section(
+    scores: DecisionScores,
+) -> tuple[tuple[str, Fraction | ExactRoot], ...]:
     """The cross-section ranked descending by score, ties by instrument id ascending (PD5).
 
     The ranking is the score ordering and nothing else: the instrument id (its code points) is the
-    deterministic PD5 tie-break, so two equal scores can never be resolved by insertion order.
+    deterministic PD5 tie-break, so two equal scores can never be resolved by insertion order. The
+    ordering value may be an exact surd (a ``rank(volatility(days=w))`` score's operand,
+    ``rank(zscore(x))``); :class:`~aiquant.search.dsl.library.ComparableKey` carries the exact
+    total order and its negation, so the sort never needs arithmetic on a surd and never builds a
+    decimal. A rational cross-section sorts exactly as it always did.
     """
-    entries: list[tuple[str, Fraction]] = []
+    entries: list[tuple[str, Fraction | ExactRoot]] = []
     for cell in scores.included():
         value = cell.ordering_value
         if value is not None:
             entries.append((cell.instrument_id, value))
-    entries.sort(key=lambda entry: (-entry[1], entry[0]))
+    entries.sort(key=lambda entry: (-ComparableKey(entry[1]), entry[0]))
     return tuple(entries)
 
 
