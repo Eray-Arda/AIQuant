@@ -30,8 +30,11 @@ proof, the real-tape coverage measurement and the acceptance-test map.
   world: 515,990 rows, 209 instruments, 2020-01-01..2023-12-31), built from the funding archives
   with the PD19 settlement semantics and the D98 settlement marks.
 
-The change makes the family **expressible** by carrying the two columns the engine already reads,
-publishing the readable vocabulary truthfully, and proving that nothing certified moves.
+The change makes the family **expressible** by carrying the two columns the engine already reads and
+publishing the readable vocabulary truthfully. It also **measures the identity consequences**: the
+feature cache keys and the panel's own builder identity are analysed below, and the certified
+fixture records are found to move because the fixture's own funding candidates now evaluate — an
+escalated certification event, not forced (sections 5 and 9).
 
 ### 1.1 Requirements (EARS)
 
