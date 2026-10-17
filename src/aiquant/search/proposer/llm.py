@@ -85,8 +85,24 @@ __all__ = [
 ]
 
 #: The proposer's policy version, recorded in every campaign record ([G p.25], PD53). PD53: "a
-#: prompt change is a new ``proposer_policy_version``, never a silent edit". **v5 (2026-10-16)**
-#: change: the worked example's mask is a liquidity **floor** on the panel's scale
+#: prompt change is a new ``proposer_policy_version``, never a silent edit". **v6 (2026-10-17)**
+#: change: the card paragraph now states the either-or rule - each card field is either a stated
+#: value with its ``null_reason`` null or omitted, or ``value: null`` with a non-empty
+#: ``null_reason``, never both; a field that carries both, and an omitted field, are refused and
+#: re-asked. It replaces the v5 sentence that stated only the null branch (the sentence it
+#: supersedes is package-authored, not [G] text; every [G p.28] sentence, the v4 nudge paragraph
+#: and the v5 scale sentence are byte-for-byte). Evidence: P1-REAL-0009's third attempt refused in
+#: seconds with ``CARD_REASON_WITHOUT_NULL``
+#: (``hypotheses[3].card.what_is_predicted states a value and a null_reason together``) after the
+#: three declared attempts - the live model returned the same malformed card shape every time
+#: because the prompt never said the two keys may not be populated together, while the answer
+#: sketch beside it showed both (sampling-dependent: earlier v4/v5 campaigns parsed fine).
+#: **Prompt text only**: the request block stays schema v2 (no wire-shape change), the response
+#: sketch and the parser are untouched (a value beside a reason still refuses with the same code
+#: and message), :data:`REASK_REFUSALS` and :data:`MAX_PROPOSER_ATTEMPTS` are untouched, and no
+#: record field moves (docs/phase1_llm_proposer.md section 13; specs/lpr_design.md section 12).
+#: **v5 (2026-10-16)** change: the worked example's mask is a liquidity **floor** on the panel's
+#: scale
 #: (``mask: eligible AND quote_volume > floor``, ``declared_parameters: [["floor", 1000000]]``,
 #: ``trend_floor``), and the availability paragraph states ``quote_volume`` is a per-day
 #: USD-notional measure (order 10^6 to 10^9 on this panel), so a mask threshold is chosen on that
@@ -113,7 +129,7 @@ __all__ = [
 #: `declared_parameters` / `declared_windows_days` prompt clarification with the worked variant
 #: example, and the bounded re-ask policy (:data:`MAX_PROPOSER_ATTEMPTS`,
 #: :data:`REASK_REFUSALS`). v1 was the initial P1 build.
-LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v5"
+LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v6"
 
 #: The bounded re-ask policy's cap: **one first attempt plus two re-asks** per
 #: :meth:`LlmProposer.propose` request. The controller specified the number (package brief
