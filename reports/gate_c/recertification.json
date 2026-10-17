@@ -1,0 +1,391 @@
+{
+  "certification": {
+    "bit_identical": true,
+    "bound_cap": "0.05",
+    "campaigns_reaching_primary_test": 0,
+    "certified_budget": {
+      "hypothesis_family_count": 4,
+      "neighborhood_size": 0,
+      "phase_1_relation": "real_search_budget_must_match_null",
+      "unique_evaluations_max": 12
+    },
+    "content_assertions_passed": true,
+    "per_design_bounds": [
+      {
+        "bound_upper_95": "0.0295130496070399",
+        "campaigns": 100,
+        "design": "zero_edge",
+        "failures": 0,
+        "passes": true
+      },
+      {
+        "bound_upper_95": "0.0295130496070399",
+        "campaigns": 100,
+        "design": "broken_link",
+        "failures": 0,
+        "passes": true
+      },
+      {
+        "bound_upper_95": "0.0295130496070399",
+        "campaigns": 100,
+        "design": "cross_sectional",
+        "failures": 0,
+        "passes": true
+      },
+      {
+        "bound_upper_95": "0.0295130496070399",
+        "campaigns": 100,
+        "design": "funding",
+        "failures": 0,
+        "passes": true
+      }
+    ],
+    "pooled": {
+      "bound_upper_95": "0.0074613555287996",
+      "campaigns": 400,
+      "failures": 0
+    },
+    "power_cells": [
+      {
+        "ci_lower": "0.00",
+        "ci_upper": "0.0295130496070399",
+        "horizon_days": 1,
+        "pass_rule_applies": false,
+        "planted_multiple_of_merne": "0",
+        "recovery": "0.00",
+        "runs": 100
+      },
+      {
+        "ci_lower": "0.00",
+        "ci_upper": "0.0295130496070399",
+        "horizon_days": 5,
+        "pass_rule_applies": false,
+        "planted_multiple_of_merne": "0",
+        "recovery": "0.00",
+        "runs": 100
+      },
+      {
+        "ci_lower": "0.9704869503929601",
+        "ci_upper": "1.00",
+        "horizon_days": 1,
+        "pass_rule_applies": false,
+        "planted_multiple_of_merne": "0.5",
+        "recovery": "1.00",
+        "runs": 100
+      },
+      {
+        "ci_lower": "0.9704869503929601",
+        "ci_upper": "1.00",
+        "horizon_days": 5,
+        "pass_rule_applies": false,
+        "planted_multiple_of_merne": "0.5",
+        "recovery": "1.00",
+        "runs": 100
+      },
+      {
+        "ci_lower": "0.9704869503929601",
+        "ci_upper": "1.00",
+        "horizon_days": 1,
+        "pass_rule_applies": true,
+        "planted_multiple_of_merne": "1",
+        "recovery": "1.00",
+        "runs": 100
+      },
+      {
+        "ci_lower": "0.9704869503929601",
+        "ci_upper": "1.00",
+        "horizon_days": 5,
+        "pass_rule_applies": true,
+        "planted_multiple_of_merne": "1",
+        "recovery": "1.00",
+        "runs": 100
+      },
+      {
+        "ci_lower": "0.9704869503929601",
+        "ci_upper": "1.00",
+        "horizon_days": 1,
+        "pass_rule_applies": false,
+        "planted_multiple_of_merne": "2",
+        "recovery": "1.00",
+        "runs": 100
+      },
+      {
+        "ci_lower": "0.9704869503929601",
+        "ci_upper": "1.00",
+        "horizon_days": 5,
+        "pass_rule_applies": false,
+        "planted_multiple_of_merne": "2",
+        "recovery": "1.00",
+        "runs": 100
+      },
+      {
+        "ci_lower": "0.9704869503929601",
+        "ci_upper": "1.00",
+        "horizon_days": 1,
+        "pass_rule_applies": false,
+        "planted_multiple_of_merne": "4",
+        "recovery": "1.00",
+        "runs": 100
+      },
+      {
+        "ci_lower": "0.9704869503929601",
+        "ci_upper": "1.00",
+        "horizon_days": 5,
+        "pass_rule_applies": false,
+        "planted_multiple_of_merne": "4",
+        "recovery": "1.00",
+        "runs": 100
+      }
+    ],
+    "status": "proceed_to_phase_1_at_certified_budget"
+  },
+  "certification_inputs": {
+    "calibration_campaigns_per_design": 20,
+    "campaigns_per_design": 100,
+    "power_runs_per_cell": 100,
+    "principal_designs": [
+      "zero_edge",
+      "broken_link",
+      "cross_sectional",
+      "funding"
+    ],
+    "scale": "frozen"
+  },
+  "code_commit": {
+    "code_commit_note": null,
+    "new": "27f7a65535e933bc3d7b5a71f75c9c6e38a9d999",
+    "old": "d8acc12a6e26865c0133ecf1f6b95fdae2815c7f"
+  },
+  "command": "make gate-c GATE_C_ARGS=\"--spec specs/search_spec.yaml\"",
+  "evidence_unchanged": {
+    "evidence/S1.json": "83de57578a03706cfb018c5fbd69971a6eeff3090890d50c69a8037829df766a",
+    "evidence/S10.json": "56dc9a20e61abb7d3a7157b87d89b04c05c5e52f2ed3f85b1ab313c966884dea",
+    "evidence/S11.json": "fece7490a569bae653e77982fd5aaad36f2105ed1037863b9ee675dbf43e990f",
+    "evidence/S12.json": "0b4aabe0a56a43feeb65f449698341e605efba47f898d9f6fd84d241f6b3886a",
+    "evidence/S13.json": "cabe95e344d167c5ef9c6a922b948ccde72eaf86e5e487cf9302ce267eaec9a2",
+    "evidence/S14.json": "9136b478a3d25c9368095a7ad084f3727792c5721658e0aaae8c0c8a7c16b32a",
+    "evidence/S15.json": "477e58d45fc49f21d0c94d42ee2d9abd8c28bdedf83136280fd89deb8230b1f3",
+    "evidence/S16.json": "1816036ae3e26a5b19e1db5ea4fb3f256aec6aed3bdbbff89893e4c87ef13c90",
+    "evidence/S17.json": "b043f1eb74dd9c4e2c0cac138bdfee8b3f98568a3078e8bcd9cd9472b04a4253",
+    "evidence/S18.json": "5b7c0bd7d5931804d1896a3b67731743fc24c1abfc2c89001762f1809c85adcf",
+    "evidence/S19.json": "d8e1847e55e7cebfe94d96cfd1acb20f6b9895772b033f82c16a9a9baf318235",
+    "evidence/S2.json": "5b75bef7d8924cf62f551beabc00ab3664f8bec6099b41fd6b6859b5d3dac40e",
+    "evidence/S20.json": "6d83dafd8ea84381c0e14c99107652aac07ecb0a67ff5cb1ca49b26028dc859d",
+    "evidence/S21.json": "56aa740e5ee1acdee0522814b98076cf999dd91024ce9c0fd775d91ead674c86",
+    "evidence/S22.json": "f730dc2830ffc08b7f51a197c7178ad24d5844a89ad0332c48f2cd4cb739ee35",
+    "evidence/S23.json": "6ad93ef73e3d2cb83d145b765ed2aaa65869517bffe76cc08d7a02e4c2be8288",
+    "evidence/S24.json": "55b2d8227a5eb24759ad72b64c86f291d29fc4a1f03c97c7de1b70d361081b8b",
+    "evidence/S25.json": "79187903286207a4777ef6a648417ea016b76c036a19f9321b2ca7901e9d81f0",
+    "evidence/S26.json": "597bf2f42ae4b5da5713c8a8d10ec2138567d237950206a8cebf50e0576aed7b",
+    "evidence/S27.json": "e7d8a57d0cc488846cb1b90b38e4ffd415c9c1d2b89d4abe7483b7f8bccfaca3",
+    "evidence/S28.json": "7c2196c75daa4f46924e21a8c9eaf9b9e9ee9bff7bcefd9cad7e30d8dac7d161",
+    "evidence/S29.json": "0bcd5319770c9ff3a01696ef12b3dbeae5f1a3312c36906be3eed59ed15d55c0",
+    "evidence/S3.json": "a184b3b25d47c6a69a0e292563d397caad772a517dfeeb9b5749339984f71a26",
+    "evidence/S30.json": "8abbd513d5227982357a1d8492bace6bf57442720e0faa7c01308d0a84acb461",
+    "evidence/S31.json": "2493332880c2586a21053c3fa5a2dcc3f6ffcada4c62960aa63828c7bd03613f",
+    "evidence/S32.json": "3dff77c5bcef3b12198c0add6452d8ce0bf32fd378c4a55dd1d523b54c7ef82d",
+    "evidence/S33.json": "dd6a752c3b0e94357e711f82ff0087911f167ec99706fb05c6b36dcb025c7c05",
+    "evidence/S4.json": "5476a86ae8f76dd8938fb0e82fd1f7a65b97c204744f4b7be53885ec814a7ef4",
+    "evidence/S5.json": "1fd6876071d71b99f56906fab28dcb0d93b7badbe0ce7c39180c9bfa5e361a7e",
+    "evidence/S6.json": "fbf0fda4941a7d9692d6f6ca0d800742ccafbd56bca25f686d69fcd6a1370793",
+    "evidence/S7.json": "0fb25396219460bd23c6ca6b5aec0d824d6fb76f6a68055451be6cfc57516157",
+    "evidence/S8.json": "b42b3903bea43aeea3f1b8a0f35e6c7c31299f7ba7006d58a744d4307a2c6205",
+    "evidence/S9.json": "b95d39a309bfa8cdb5497af55a478eddee610b19e0438c049c7d91c683cf8cff"
+  },
+  "measured_deltas": {
+    "assertions_weakened": 0,
+    "certification": {
+      "campaigns_reaching_primary_test": {
+        "new": 0,
+        "old": 0
+      },
+      "per_design_bounds": {
+        "new": {
+          "broken_link": "0.0295130496070399",
+          "cross_sectional": "0.0295130496070399",
+          "funding": "0.0295130496070399",
+          "zero_edge": "0.0295130496070399"
+        },
+        "old": {
+          "broken_link": "0.0295130496070399",
+          "cross_sectional": "0.0295130496070399",
+          "funding": "0.0295130496070399",
+          "zero_edge": "0.0295130496070399"
+        }
+      },
+      "per_design_failures": {
+        "new": {
+          "broken_link": 0,
+          "cross_sectional": 0,
+          "funding": 0,
+          "zero_edge": 0
+        },
+        "old": {
+          "broken_link": 0,
+          "cross_sectional": 0,
+          "funding": 0,
+          "zero_edge": 0
+        }
+      },
+      "unique_evaluations_max": {
+        "new": 12,
+        "old": 9
+      }
+    },
+    "fixture_campaign": {
+      "cost_rejected": {
+        "new": 2,
+        "old": 2
+      },
+      "cost_screen_reaching": {
+        "new": 8,
+        "old": 6
+      },
+      "dead_families": {
+        "new": [
+          "reversal_with_cost_limit"
+        ],
+        "old": [
+          "past_funding_interaction",
+          "reversal_with_cost_limit"
+        ]
+      },
+      "evaluations_completed": {
+        "new": 12,
+        "old": 9
+      },
+      "feasibility_rejected": {
+        "new": 4,
+        "old": 6
+      },
+      "frozen_families": {
+        "new": 3,
+        "old": 2
+      },
+      "frozen_for_validation": {
+        "new": 6,
+        "old": 4
+      },
+      "neighborhood_evaluations": {
+        "new": 15,
+        "old": 10
+      },
+      "unique_evaluations_used": {
+        "new": 19,
+        "old": 14
+      }
+    },
+    "pinned_tests_updated": 19,
+    "tests_skipped_or_deleted": 0
+  },
+  "moved_files": {
+    "gate_c.json": {
+      "new": "07d1b6b06ae50ac4ce99b98f7c9e89de95601ea931c5246a55aa6aa085160852",
+      "old": "a5c8f754dff427a7b62ea0d147c0eb97fa2f64390c4371b252bf270680cd881b"
+    },
+    "gate_c.md": {
+      "new": "a9bc733d14044a2d0d89fcfc1e01d4ed83aba602aad5067d39f41f50b9605cef",
+      "old": "772fc7e08b40b63fb1fe256ab94eb4efbc4ad8f58785cb2ad0467b478421dc28"
+    },
+    "manifest.json": {
+      "new": "24e69f50c45dbc238429287cfdaac9f956469df164834fa20e811cadd76f48c6",
+      "old": "5913e3f0cbc6bc5de07573779265b4b013c9b46e016a2d536da89a821fdd3a57"
+    }
+  },
+  "new_artifact_set": {
+    "file_count": 36,
+    "gate_c_sha256": "07d1b6b06ae50ac4ce99b98f7c9e89de95601ea931c5246a55aa6aa085160852",
+    "manifest_sha256": "24e69f50c45dbc238429287cfdaac9f956469df164834fa20e811cadd76f48c6",
+    "markdown_sha256": "a9bc733d14044a2d0d89fcfc1e01d4ed83aba602aad5067d39f41f50b9605cef",
+    "set_sha256": "3c386b277c890a10076ab015c66f83196f3bded44884d9e76e3ebc8b06cbb5cc"
+  },
+  "new_sha": "07d1b6b06ae50ac4ce99b98f7c9e89de95601ea931c5246a55aa6aa085160852",
+  "old_sha": "a5c8f754dff427a7b62ea0d147c0eb97fa2f64390c4371b252bf270680cd881b",
+  "pin_mapping": {
+    "certified_fixture_campaign_record": {
+      "new": "82872d581adea84e44cf34685028155fd90be3a272811b90fa04c93eeee5d57b",
+      "old": "41beacce85088ac73bdb46c4d7e55a52e1de70053da30f3efd243d1bebb3d6a6",
+      "where": "tests/unit/campaigns/test_c6_rounds.py::CERTIFIED_FIXTURE_RECORD_SHA256"
+    },
+    "certified_phase_records": {
+      "new": "183979ba5414680c7d95e6dad8bc418eed86cd25a9584bca369d510459e313c1",
+      "old": "ebdfb193871cdcda2bd1a35f514cb2bd2727e591cd5ae6f3c42a11a96ace9196",
+      "where": "tests/unit/campaigns/test_c6_rounds.py::CERTIFIED_PHASE_RECORDS_SHA256"
+    },
+    "reports/gate_c/gate_c.json": {
+      "new": "07d1b6b06ae50ac4ce99b98f7c9e89de95601ea931c5246a55aa6aa085160852",
+      "old": "a5c8f754dff427a7b62ea0d147c0eb97fa2f64390c4371b252bf270680cd881b"
+    },
+    "reports/gate_c/gate_c.md": {
+      "new": "a9bc733d14044a2d0d89fcfc1e01d4ed83aba602aad5067d39f41f50b9605cef",
+      "old": "772fc7e08b40b63fb1fe256ab94eb4efbc4ad8f58785cb2ad0467b478421dc28"
+    },
+    "reports/gate_c/manifest.json": {
+      "new": "24e69f50c45dbc238429287cfdaac9f956469df164834fa20e811cadd76f48c6",
+      "old": "5913e3f0cbc6bc5de07573779265b4b013c9b46e016a2d536da89a821fdd3a57"
+    }
+  },
+  "reason": "the funding panel widened the readable vocabulary (D174)",
+  "record_content_delta": {
+    "campaigns_reaching_primary_test": {
+      "new": 0,
+      "old": 0
+    },
+    "certified_budget.hypothesis_family_count": {
+      "new": 4,
+      "old": 4
+    },
+    "certified_budget.neighborhood_size": {
+      "new": 0,
+      "old": 0
+    },
+    "certified_budget.unique_evaluations_max": {
+      "new": 12,
+      "old": 9
+    },
+    "per_design_bounds_unchanged": true,
+    "power_cells_unchanged": true,
+    "runtime_hours_unchanged": true
+  },
+  "record_type": "gate_c_recertification",
+  "runs": {
+    "byte_identical": true,
+    "command": "make gate-c GATE_C_ARGS=\"--spec specs/search_spec.yaml\"",
+    "comparison": "sha256 of every output file, and diff -r of the two saved output trees",
+    "count": 2,
+    "files_per_run": 36,
+    "run_1": {
+      "artifact_set_sha256": "3c386b277c890a10076ab015c66f83196f3bded44884d9e76e3ebc8b06cbb5cc",
+      "sha256_list_sha256": "d9e898c238f89cca1f7cd811d3a86e6d27f73af78ad549e1bc61fec0300112de"
+    },
+    "run_2": {
+      "artifact_set_sha256": "3c386b277c890a10076ab015c66f83196f3bded44884d9e76e3ebc8b06cbb5cc",
+      "sha256_list_sha256": "d9e898c238f89cca1f7cd811d3a86e6d27f73af78ad549e1bc61fec0300112de"
+    },
+    "wall_seconds": [
+      284.53,
+      284.93
+    ]
+  },
+  "seed_manifest": {
+    "id": "SEED-0C-CERT-0001",
+    "moved": false,
+    "sha256": "8027ad779d548eb89e046171ae9d4e1290babec2b675064c9b1fd92161747b4d"
+  },
+  "spec": {
+    "moved": false,
+    "path": "specs/search_spec.yaml",
+    "sha256": "00dde96a27ae61774cd01e514081f15f727ecd6a06419a88d380356ff7f0ca47",
+    "status": "FROZEN_v4"
+  },
+  "status": "proceed_to_phase_1_at_certified_budget",
+  "supersedes": {
+    "archive": "reports/gate_c/previous_v1/",
+    "evidence_set_sha256": "6aaf4ada538078970dbec04ef32563e90e79a44beb690c935dfdb7c0990a2509",
+    "file_count": 36,
+    "gate_c_sha256": "a5c8f754dff427a7b62ea0d147c0eb97fa2f64390c4371b252bf270680cd881b",
+    "manifest_sha256": "5913e3f0cbc6bc5de07573779265b4b013c9b46e016a2d536da89a821fdd3a57",
+    "markdown_sha256": "772fc7e08b40b63fb1fe256ab94eb4efbc4ad8f58785cb2ad0467b478421dc28"
+  },
+  "version": 2
+}

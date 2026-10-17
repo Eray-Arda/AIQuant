@@ -419,3 +419,10 @@ world root; no number here is a threshold, and none enters any evaluation.
 The two semantics questions (the per-day sum and the reason classification of an in-life hole as
 `outage`) are stated and pinned above; the brief directs the per-day aggregate and the
 "never zero-filled" rule, and the classification is derived only from the world's own tables.
+
+**Resolution (2026-10-17).** Escalation 1 was executed as a recertification, never as a pin edit:
+`specs/recertification_v5.md` records the two runs, the re-issued Gate C record, the old -> new pin
+mapping and the ledger (`reports/gate_c/recertification.json`; the D149 package preserved under
+`reports/gate_c/previous_v1/`). The new record's status is
+`proceed_to_phase_1_at_certified_budget`; the certified realized budget moved 9 -> 12 unique
+evaluations per campaign, and D174 records the event.

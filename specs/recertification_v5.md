@@ -111,11 +111,15 @@ A committed JSON object with at least:
   "command": "make gate-c",
   "spec": {"path": "specs/search_spec.yaml", "status": "FROZEN_v4", "sha256": "<unchanged>"},
   "code_commit": "<the clean commit the runs were launched from>",
-  "runs": {"count": 2, "byte_identical": true, "files": 36,
-           "hashes": {"run_1": "<set>", "run_2": "<set>"}},
-  "pin_mapping": {"<old sha>": "<new sha>", ...},
+  "runs": {"count": 2, "byte_identical": true, "files_per_run": 36,
+           "wall_seconds": [284.53, 284.93],
+           "run_1": {"artifact_set_sha256": "<set>", "sha256_list_sha256": "<list>"},
+           "run_2": {"artifact_set_sha256": "<set>", "sha256_list_sha256": "<list>"}},
+  "pin_mapping": {"reports/gate_c/gate_c.json": {"old": "<old>", "new": "<new>"},
+                  "certified_fixture_campaign_record": {"old": "...", "new": "..."}, ...},
+  "moved_files": {"gate_c.json": {"old": "...", "new": "..."}, ...},
   "measured_deltas": {...},
-  "certification": {"per_design_bounds": [...], "power": [...],
+  "certification": {"per_design_bounds": [...], "power_cells": [...],
                     "campaigns_reaching_primary_test": N,
                     "certified_budget": {...}},
   "status": "proceed_to_phase_1_at_certified_budget"
@@ -163,8 +167,10 @@ after round 1 is `FIXTURE_EVALUATED`-dependent), the test keeps deriving it.
    is not revisited here; the certification reads no wall clock into a byte-reproducible artifact
    (the C6-R16 rule stays: `runtime_hours` is the declared estimate, the measured wall goes to the
    verification log).
-8. **No live calls, no real campaign, no `data/**` write.** The 0C certification runs over the
-   generated C5 worlds and writes only `reports/gate_c/` (and the gitignored `data/reports/` zone).
+8. **No live calls, no real campaign, no `data/**` write by the certification run.** The 0C
+   certification runs over the generated C5 worlds and writes only `reports/gate_c/`; the suite's
+   own fixture tests write their declared gitignored zone (`data/reports/`) and read no real
+   release.
 
 ## 5. Failure modes
 
@@ -210,31 +216,123 @@ after round 1 is `FIXTURE_EVALUATED`-dependent), the test keeps deriving it.
 
 ## 8. Measured results
 
-Filled from the two runs; see the final report for the same figures.
-
 ### 8.1 The two-run byte identity
 
-(to be measured)
+Command (both runs): `make gate-c GATE_C_ARGS="--spec specs/search_spec.yaml"`, on the clean tree
+at commit `27f7a65535e933bc3d7b5a71f75c9c6e38a9d999` (the pre-run state of this package). The
+committed D149 record files were restored between the runs, so both started from the same committed
+tree.
+
+| run | wall (s) | gate_c.json sha256 |
+|---|---|---|
+| 1 | 284.53 | `07d1b6b06ae50ac4ce99b98f7c9e89de95601ea931c5246a55aa6aa085160852` |
+| 2 | 284.93 | `07d1b6b06ae50ac4ce99b98f7c9e89de95601ea931c5246a55aa6aa085160852` |
+
+**All 36 output files are byte-identical across the two runs**: the two sorted per-file SHA-256
+lists (`gate_c.json`, `gate_c.md`, `manifest.json`, `evidence/S1..S33.json`) are equal, and
+`diff -r` of the two saved output trees is clean. The re-issued package is
+
+| file | D149 (preserved) | recertified |
+|---|---|---|
+| `gate_c.json` | `a5c8f754dff427a7b62ea0d147c0eb97fa2f64390c4371b252bf270680cd881b` | `07d1b6b06ae50ac4ce99b98f7c9e89de95601ea931c5246a55aa6aa085160852` |
+| `manifest.json` | `5913e3f0cbc6bc5de07573779265b4b013c9b46e016a2d536da89a821fdd3a57` | `24e69f50c45dbc238429287cfdaac9f956469df164834fa20e811cadd76f48c6` |
+| `gate_c.md` | `772fc7e08b40b63fb1fe256ab94eb4efbc4ad8f58785cb2ad0467b478421dc28` | `a9bc733d14044a2d0d89fcfc1e01d4ed83aba602aad5067d39f41f50b9605cef` |
+| `evidence/S1..S33.json` | unchanged | unchanged (33 files) |
+
+Only three files moved; the evidence pointers are byte-identical because the S-item evidence
+carries pointers and verdicts, not the counts. Inside `gate_c.json` the only moved content is
+`certified_budget.unique_evaluations_max` (9 -> 12), `code_commit`, and the two determinism
+digests; `manifest.json` moves only in `code_commit` (`d8acc12…` -> `27f7a65…`). The artifact-set
+SHA-256 (sorted `path + digest` lines over the 36 files) is
+`3c386b277c890a10076ab015c66f83196f3bded44884d9e76e3ebc8b06cbb5cc` (old:
+`6aaf4ada538078970dbec04ef32563e90e79a44beb690c935dfdb7c0990a2509`).
 
 ### 8.2 The per-design campaign-error bound
 
-(to be measured)
+Read from the new record's `certification` block (computed by the frozen Clopper–Pearson code and
+re-checked by the record's own A2 content assertions):
+
+| design | campaigns | failures | one-sided 95% bound | cap | passes |
+|---|---|---|---|---|---|
+| `zero_edge` | 100 | 0 | `0.0295130496070399` | 0.05 | true |
+| `broken_link` | 100 | 0 | `0.0295130496070399` | 0.05 | true |
+| `cross_sectional` | 100 | 0 | `0.0295130496070399` | 0.05 | true |
+| `funding` | 100 | 0 | `0.0295130496070399` | 0.05 | true |
+| pooled (information only) | 400 | 0 | `0.0074613555287996` | — | — |
+
+No design exceeds the spec's `certification.campaign_error_upper_95_max = 0.05`; the certification
+is a pass on the pre-declared per-design rule. `campaigns_reaching_primary_test` is **0** (the same
+depth fact D168 recorded: no candidate passed the cost screen on the principal-null worlds).
 
 ### 8.3 The power curve
 
-(to be measured)
+Read from the new record's `power.cells` (100 runs per cell; the values are identical to D149's):
+
+| planted × MERNE | horizon (days) | runs | recovery | CI (lower, upper) | 1× pass rule applies |
+|---|---|---|---|---|---|
+| 0 | 1 | 100 | `0.00` | `0.00`, `0.0295130496070399` | false |
+| 0 | 5 | 100 | `0.00` | `0.00`, `0.0295130496070399` | false |
+| 0.5 | 1 | 100 | `1.00` | `0.9704869503929601`, `1.00` | false |
+| 0.5 | 5 | 100 | `1.00` | `0.9704869503929601`, `1.00` | false |
+| 1 | 1 | 100 | `1.00` | `0.9704869503929601`, `1.00` | **true** |
+| 1 | 5 | 100 | `1.00` | `0.9704869503929601`, `1.00` | **true** |
+| 2 | 1 | 100 | `1.00` | `0.9704869503929601`, `1.00` | false |
+| 2 | 5 | 100 | `1.00` | `0.9704869503929601`, `1.00` | false |
+| 4 | 1 | 100 | `1.00` | `0.9704869503929601`, `1.00` | false |
+| 4 | 5 | 100 | `1.00` | `0.9704869503929601`, `1.00` | false |
+
+The zero-plant cell recovers 0.00 (the detector is not a leak) and the 1× MERNE cells clear the
+frozen pass rule (point 1.00 >= 0.80 and lower bound 0.9705 >= 0.65).
 
 ### 8.4 The certified realized budget and the Phase-1 consequence
 
-(to be measured)
+`certified_budget` in the re-issued record:
+
+```
+unique_evaluations_max: 12      (D149: 9)
+hypothesis_family_count: 4      (unchanged)
+neighborhood_size: 0            (unchanged)
+phase_1_relation: real_search_budget_must_match_null
+```
+
+The move is the direct consequence of the widened vocabulary: the scripted draw's three
+`past_funding_sum` variants now run, so the largest per-campaign unique-evaluation count across the
+400 certification campaigns is 12 rather than 9. Phase 1's null budget must match this realized
+budget (`real_search_budget_must_match_null`); D168's ruling that the 2.95% bound does not transfer
+to Phase 1's operating depth **stands unchanged** (it is conditional on zero cost-screen survivors
+and the 2-day/4-instrument tape), and the matched-null harness remains designed, ratified and
+unrun. No promotion claim exists, so no claim rests on any bound.
 
 ### 8.5 The pin mapping and the test update
 
-(to be measured)
+The full table (with the two runs' digests and the moved-file content delta) is
+`reports/gate_c/recertification.json`. The certification pins:
+
+| pin | old | new |
+|---|---|---|
+| `CERTIFIED_FIXTURE_RECORD_SHA256` | `41beacce…d6a6` | `82872d581adea84e44cf34685028155fd90be3a272811b90fa04c93eeee5d57b` |
+| `CERTIFIED_PHASE_RECORDS_SHA256` | `ebdfb193…9196` | `183979ba5414680c7d95e6dad8bc418eed86cd25a9584bca369d510459e313c1` |
+| `FIXTURE_EVALUATED` | 9 | 12 |
+| `FIXTURE_FEASIBILITY_REJECTED` | 6 | 4 |
+| `FIXTURE_NEIGHBORHOOD` | 10 | 15 |
+| `FIXTURE_KEPT` | 4 | 6 |
+| `FIXTURE_UNIQUE` | 14 | 19 |
+| `DEAD_FAMILIES` | `past_funding_interaction`, `reversal_with_cost_limit` | `reversal_with_cost_limit` |
+| `LIVE_FAMILIES` | trend, cross-sectional momentum | + `past_funding_interaction` |
+
+The remaining moved expectations are the arithmetic derived from those constants (per-round
+evaluated/screened/stopped counts and the authorized-plan counts), the Phase-1 fixture's executable
+count (9 -> 12), the reuse counts (7 -> 10 reuses, 5 -> 2 misses), the runtime block's
+`unique_evaluations_used` (9 -> 12) and `seconds_per_evaluation` (`0.222222` -> `0.166667`, 2/12),
+and the unavailable-input negative control (`past_funding_sum` -> `dollar_volume`, the one declared
+field outside the published vocabulary). All 19 tests pass; 77 tests pass across the five files; no
+assertion was weakened, skipped or deleted.
 
 ### 8.6 The status
 
-(to be measured)
+Read from `reports/gate_c/gate_c.json`: **`proceed_to_phase_1_at_certified_budget`**;
+`determinism.bit_identical: true`; `determinism.content_assertions_passed: true`. The record is
+written unsigned (`CONTROLLER-SIGNOFF-REQUIRED`, G13-4) and awaits the controller's ratification.
 
 ## 9. Escalations
 

@@ -56,7 +56,7 @@ accounting fixtures: **pass**; structural traps: **pass**
   "hypothesis_family_count": 4,
   "neighborhood_size": 0,
   "phase_1_relation": "real_search_budget_must_match_null",
-  "unique_evaluations_max": 9
+  "unique_evaluations_max": 12
 }
 
 ### Runtime and cost ([G p.25, 32, 33])
@@ -125,8 +125,8 @@ the total covers the 400 certification campaigns + the 80 calibration campaigns 
 {
   "bit_identical": true,
   "content_assertions_passed": true,
-  "manifest_sha256": "fa586659ae61d12136c734140fd33fb49aa399bcd2c1cf5e722891f41ce94d64",
-  "regeneration_hash": "a133405a8b27bba08360ebe3b0103499e9480e6a39276ed51c59f0a39258756d"
+  "manifest_sha256": "6999abc2d2cd1348215745867a02483c0b5e2a438b73df8c3a8e2df0e4142ef6",
+  "regeneration_hash": "e4a69684eb4f65a4ae0e967b737fc41484ea2d734efb94df635ee7448071c6fa"
 }
 
 ### Open exceptions (appendix, repeated in full)

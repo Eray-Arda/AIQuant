@@ -60,10 +60,10 @@ SEED = 20261016
 FIRST_DAY = "2020-01-01"
 LAST_DAY = "2020-01-10"
 #: The measured fixture counts (the same arithmetic the C6 fixture campaign's own tests pin): a
-#: 12-proposal round, nine proposals executable by the decision panel, three refused before any
-#: evaluation.
+#: 12-proposal round, **all twelve** proposals executable by the decision panel (the funding panel
+#: made the three ``past_funding_sum`` variants readable, D174; the pre-panel count was 9).
 FIXTURE_PROPOSALS = 12
-FIXTURE_EXECUTABLE = 9
+FIXTURE_EXECUTABLE = 12
 
 
 def _settings(spec: SearchSpec, spec_path: Path) -> CampaignSettings:
@@ -623,9 +623,10 @@ def test_a_prior_failed_attempt_does_not_block_the_redraw(
     """Only an evaluated attempt seeds a reuse: a prior ``failed`` row is re-drawn and walked.
 
     The first campaign's first two candidate walks raise (a recorded ``failed`` attempt with no
-    return vector — P1-REAL-0005's class-7 shape); the second campaign reuses the **seven** that
-    completed and evaluates the two that failed again, so an infrastructure failure stays
-    re-tryable and the pre-failed specification is never treated as bought evidence.
+    return vector — P1-REAL-0005's class-7 shape); the second campaign reuses the **ten** that
+    completed (twelve executable variants under the funding panel, D174, minus the two failures; the
+    pre-panel count was seven of nine) and evaluates the two that failed again, so an infrastructure
+    failure stays re-tryable and the pre-failed specification is never treated as bought evidence.
     """
     spec, spec_path, tape = _fixture(tmp_path)
     site_a, panel_a = _site_on(tape, tmp_path / "a", spec, spec_path, campaign_id="P2-FAIL-A")
@@ -688,7 +689,7 @@ def test_a_prior_failed_attempt_does_not_block_the_redraw(
         if _bare(str(row["canonical_hash"])) in declared and "-N" not in str(row["attempt_id"])
     }
     assert set(candidate_b) == declared
-    # the seven with a completed prior evaluation are reused, one duplicate row each
+    # the ten with a completed prior evaluation are reused, one duplicate row each
     reused = {digest for digest, row in candidate_b.items() if row["evaluation_reused"] == 1}
     assert reused == declared - bare_failing
     for digest in sorted(reused):
@@ -703,13 +704,12 @@ def test_a_prior_failed_attempt_does_not_block_the_redraw(
         assert row["return_vector"] == 1
         assert "running" in states_b[str(row["attempt_id"])]
     assert second.outcome.record["reuse"]["evaluations_reused"] == len(declared - bare_failing)
-    # §16.5: the seven reusable specifications are the reuses; the two that failed are the
-    # re-tryable misses — and so are the three the panel cannot execute at all (the prior campaign
-    # recorded them as `invalid` rows at these inputs, and the resolution runs before the
-    # pre-evaluation field check, so they are rows that never became evidence)
+    # §16.5: the ten reusable specifications are the reuses; the two that failed are the
+    # re-tryable misses (under the funding panel every declared variant is executable, D174, so no
+    # prior ``invalid`` row remains to add to the misses; the pre-panel count was 5 = 2 + 3)
     misses = second.outcome.record["reuse"]["misses"]
-    assert misses["reused"] == len(declared - bare_failing) == 7
-    assert misses["prior_attempt_not_successfully_evaluated"] == 5
+    assert misses["reused"] == len(declared - bare_failing) == 10
+    assert misses["prior_attempt_not_successfully_evaluated"] == 2
     assert misses["no_prior_attempt_of_this_specification"] == 0
     assert misses["prior_attempt_at_other_inputs"] == 0
     assert (
@@ -1084,10 +1084,11 @@ def test_the_cli_flag_reaches_the_campaign_and_the_record_says_so(
     assert published_b.evaluation_runs == 0
     assert record_b["budget"]["unique_evaluations_used"] == 0
     assert record_b["evaluation_failures"] == []
+    # all twelve declared variants are executable under the funding panel (D174), so the second
+    # campaign carries no pre-evaluation-refusal key at all: a key absent means that refusal never
+    # fired (§18.1's presence rule; the pre-panel record carried the key with a count of 3)
     assert record_b["pipeline_exits"] == {
         "duplicate:reused_an_evaluated_specification": len(duplicates),
-        "pre_evaluation_refused:reliance_on_an_unavailable_input": FIXTURE_PROPOSALS
-        - FIXTURE_EXECUTABLE,
     }
     # the record's canonical bytes are the sha the branch printed, and the block is part of them
     assert "reuse" in record_b
