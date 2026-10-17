@@ -21,7 +21,7 @@ This module pins the properties the ruling makes testable:
   compiles (``::test_the_sentence_is_factual_about_the_machinery``);
 * **the v12 sentence is carried byte-for-byte** and **only the policy axis moved**
   (``::test_the_carried_text_is_byte_for_byte_unchanged``,
-  ``::test_the_version_axes_moved_to_v13_and_the_request_did_not``).
+  ``::test_the_version_axes_moved_to_v14_and_the_request_did_not``).
 
 No test here makes a live call, reads ``data/`` or runs a campaign.
 """
@@ -46,9 +46,9 @@ from aiquant.search.proposer.prompt import PROMPT_SCHEMA_VERSION, SYSTEM_PROMPT
 #: the width nudge, v5 the scale-aware example, v6 the card either-or rule, v7 the negation
 #: sentence, v8 the expressibility sentence, v9 the at-least-one-variant rule, v10 the
 #: declared-symbol converse rule, v11 the windowed-field and operator-set paragraph, v12 the
-#: rolling-signature sentence and v13 this gross-limit literal sentence; every earlier pin is
-#: carried forward, never weakened.
-POLICY_V13 = "llm-p1-proposer-v13"
+#: rolling-signature sentence, v13 the gross-limit literal sentence and v14 the expression-depth
+#: paragraph; every earlier pin is carried forward, never weakened.
+POLICY_V14 = "llm-p1-proposer-v14"
 
 REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
 CRITIC_V3 = "llm-p1-critic-v3"
@@ -128,9 +128,9 @@ def test_the_carried_text_is_byte_for_byte_unchanged() -> None:
     assert SYSTEM_PROMPT.count(ROLLING_SIGNATURES) == 1
 
 
-def test_the_version_axes_moved_to_v13_and_the_request_did_not() -> None:
-    """PD53's independent axes: the prompt text is policy v13; schema, critic and compiler stay."""
-    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V13
+def test_the_version_axes_moved_to_v14_and_the_request_did_not() -> None:
+    """PD53's independent axes: the prompt text is policy v14; schema, critic and compiler stay."""
+    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V14
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
     assert LLM_CRITIC_VERSION == CRITIC_V3
     assert COMPILER_VERSION == COMPILER_V1

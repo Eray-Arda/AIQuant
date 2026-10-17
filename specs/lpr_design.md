@@ -1958,3 +1958,34 @@ mask/score; a symbol there is then evidence about the model's obedience, not a p
 43. The sentence states `_check_declaration`'s own rule; recorded here for ratification.
 44. P1-REAL-0027's record is v12 evidence and is not rewritten.
 45. The decision-log rows are the controller's (D186 for v12, D187 for 0027 and v13).
+
+## 20. The expression-depth limit (prompt policy v14, 2026-10-18)
+
+### 20.1 The evidence: fourteen depth refusals
+
+P1-REAL-0028's `compile_refusals[]` carry fourteen `EXPRESSION_DEPTH_EXCEEDED` rows (depth 5 or 6 >
+4). The recorded details name the paths, e.g. `depth 5 > 4 along AND -> == -> sign ->
+trailing_mean -> ret_1d` and `depth 5 > 4 along rank -> / -> * -> trailing_mean -> quote_volume`.
+Depth is `_path_depth` = the number of nodes on a root-to-leaf path, leaf included; the frozen
+spec (`search.expression_depth_max`) fixes 4. The fixed text never stated the value or the rule.
+
+### 20.2 What changed, and what did not
+
+One sentence after the v13 gross-limit sentence states the limit, the counting rule, two boundary
+examples (depth 3 / depth 4 compile; the depth-5 mask path refuses) and the rewrite guidance.
+`LLM_PROPOSER_POLICY_VERSION` v13 -> v14. The compiler, its limit check and the request schema are
+untouched.
+
+### 20.3 The tests
+
+`tests/unit/search/test_p1_expression_depth.py`: the sentence pin, the spec-tie (the stated number
+equals `load_limits().expression_depth_max`), placement, the machinery facts through
+`compile_source`, the carried v13 sentence and the version axes. Ten policy modules move their
+current-pin v13 -> v14.
+
+### 20.4 Escalations
+
+46. The sentence states `_max_depth`'s rule and the frozen spec's value; recorded here for
+    ratification. A test ties the number to the spec.
+47. P1-REAL-0028's record is v13 evidence and is not rewritten.
+48. The decision-log rows are the controller's (D189 for 0028, D190 for v14).

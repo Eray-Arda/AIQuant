@@ -66,16 +66,13 @@ from aiquant.search.proposer.prompt import (
     build_prompt,
 )
 
-#: The policy version the fixed text stands at (PD53: a prompt change is a new version): v5 was
-#: the scale-aware worked example (``test_p1_request_vocabularies.py``), v6 the card either-or
-#: rule (``test_p1_card_either_or.py``), v7 the negation-form sentence
-#: (``test_p1_negation_form.py``), v8 the expressibility sentence
-#: (``test_p1_expressibility.py``), v9 the at-least-one-variant rule
-#: (``test_p1_at_least_one_variant.py``), v10 the declared-symbol converse rule
-#: (``test_p1_declared_symbols.py``), v11 the windowed-field and operator-set paragraph and v12
-#: the rolling-signature sentence; the
-#: nudge text this file pins is v4's, byte-for-byte.
-POLICY_V13 = "llm-p1-proposer-v13"
+#: The policy version the fixed text stands at (PD53: a prompt change is a new version). v4 was
+#: the width nudge, v5 the scale-aware example, v6 the card either-or rule, v7 the negation
+#: sentence, v8 the expressibility sentence, v9 the at-least-one-variant rule, v10 the
+#: declared-symbol converse rule, v11 the windowed-field and operator-set paragraph, v12 the
+#: rolling-signature sentence, v13 the gross-limit literal sentence and v14 the expression-depth
+#: paragraph; every earlier pin is carried forward, never weakened.
+POLICY_V14 = "llm-p1-proposer-v14"
 
 #: The request block's schema, unchanged by a prompt-text change (the two axes are independent).
 REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
@@ -131,7 +128,7 @@ def test_the_old_ceiling_only_sentence_is_gone() -> None:
     assert "Propose at most the declared number of hypotheses." not in SYSTEM_PROMPT
 
 
-def test_the_v4_width_nudge_is_carried_byte_for_byte_into_v13() -> None:
+def test_the_v4_width_nudge_is_carried_byte_for_byte_into_v14() -> None:
     """Policies v5-v12 changed other text, not the nudge: the v4 paragraph is present."""
     assert WIDTH_NUDGE in SYSTEM_PROMPT
 
@@ -201,7 +198,7 @@ def test_the_live_proposer_sends_the_nudge_and_the_declared_ceiling() -> None:
 
 
 # --------------------------------------------------------------------------- the version axes
-def test_the_policy_version_moved_to_v13_and_the_request_schema_did_not() -> None:
+def test_the_policy_version_moved_to_v14_and_the_request_schema_did_not() -> None:
     """PD53's two axes: the prompt text is a new policy version; the wire shape is untouched.
 
     The same rule the section-9 delta followed in the other direction: there the request block's
@@ -214,7 +211,7 @@ def test_the_policy_version_moved_to_v13_and_the_request_schema_did_not() -> Non
     version is its own axis: section 12's polarity fix changed *the critic's* prompt, so
     ``LLM_CRITIC_VERSION`` moved to v2 there - not here, and not because of v5-v11.
     """
-    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V13
+    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V14
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
     assert LLM_CRITIC_VERSION == "llm-p1-critic-v3"
 

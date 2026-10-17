@@ -1498,3 +1498,36 @@ version axes. Every policy pin moves v12 -> v13 across the nine policy test modu
 * The guide's "cap as the tunable symbol" refers to the mask threshold, not the gross limit; the
   grammar's block-key rule is unchanged and correct.
 * P1-REAL-0027's record is v12 evidence and is not rewritten.
+
+## 21. The expression-depth limit (design delta, 2026-10-18; prompt policy v14)
+
+**Why, in one paragraph.** P1-REAL-0028 recorded fourteen `EXPRESSION_DEPTH_EXCEEDED` refusals:
+depth 5 or 6 against the frozen limit of 4, along nested mask paths (`AND -> == -> sign ->
+trailing_mean -> ret_1d`) and score paths (`rank -> / -> * -> trailing_mean -> quote_volume`). The
+depth is the number of nodes on any root-to-leaf path, leaf included (`compiler._max_depth`); the
+frozen spec fixes the limit (`search.expression_depth_max: 4`). The fixed text stated neither the
+value nor the counting rule - the model could not know where the boundary was. One sentence now
+states both with two boundary examples (depth 3 and depth 4 compile; the depth-5 mask path is the
+recorded refusal shape) and the rewrite guidance (split a deep condition or drop a wrapper).
+
+### 21.1 What changed, and what did not
+
+One sentence after the v13 gross-limit sentence. `LLM_PROPOSER_POLICY_VERSION` v13 -> v14. The
+request schema stays v2, the critic v3, the compiler `c2-dsl-1`; the limit check and every
+declaration-position refusal are untouched. The [G p.28] text and the v4-v13 sentences are carried
+byte-for-byte.
+
+### 21.2 The tests
+
+`tests/unit/search/test_p1_expression_depth.py` pins the sentence and its placement, ties the
+stated number to `load_limits().expression_depth_max`, derives the depth-3/depth-4 compile and the
+depth-5 refusal (exact detail) through `compile_source`, and checks the carried text and version
+axes. Every policy pin moves v13 -> v14 across the ten policy modules.
+
+### 21.3 Flagged
+
+* The sentence states the compiler's own counting rule and the frozen spec's value; a test ties
+  the number to the spec so it cannot drift.
+* A v14 campaign that exceeds the depth records the same correct refusal; the limit check is not
+  relaxed.
+* P1-REAL-0028's record is v13 evidence and is not rewritten.

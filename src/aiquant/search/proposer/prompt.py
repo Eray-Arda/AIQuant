@@ -126,6 +126,16 @@ declared symbol, and that a tunable threshold belongs in the mask or the score (
 2026-10-18; ``docs/phase1_llm_proposer.md`` section 20; ``specs/lpr_design.md`` section 19). The
 grammar, the compiler, the binding guard, the response sketch, ``REASK_REFUSALS`` and the attempt
 cap are untouched.
+
+**The expression-depth limit is stated in the fixed text.** P1-REAL-0028 recorded fourteen
+``EXPRESSION_DEPTH_EXCEEDED`` refusals (depth 5 or 6 > 4) - nested masks such as
+``AND -> == -> sign -> trailing_mean -> ret_1d`` and scores such as ``rank -> / -> * ->
+trailing_mean -> quote_volume``. The depth is counted as nodes on any root-to-leaf path (leaf
+included) and the frozen protocol fixes it at 4; the fixed text never said either. One sentence now
+states the limit, the counting rule and two boundary examples (policy v14, 2026-10-18;
+``docs/phase1_llm_proposer.md`` section 21; ``specs/lpr_design.md`` section 20). The grammar, the
+compiler, the binding guard, the response sketch, ``REASK_REFUSALS`` and the attempt cap are
+untouched.
 """
 
 from __future__ import annotations
@@ -299,6 +309,16 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: policy version stays v10 (specs/funding_panel_design.md; the acceptance test is
 #: tests/unit/search/test_p1_expressibility.py::test_the_sentence_is_factual_about_the_machinery).
 #:
+#: **The expression-depth limit is the thirteenth fix (policy v14, 2026-10-18).** P1-REAL-0028
+#: recorded fourteen ``EXPRESSION_DEPTH_EXCEEDED`` refusals (depth 5 or 6 > 4). The depth is the
+#: number of nodes on any root-to-leaf path, leaf included (``_max_depth``); the frozen spec fixes
+#: it at 4; the fixed text said neither. One sentence now states the limit, the counting rule and
+#: two boundary examples (depth-3 and depth-4 compile; a depth-5 mask path is the recorded refusal
+#: shape). Placed after the gross-limit sentence. The grammar, the compiler, the binding guard,
+#: the response sketch, ``REASK_REFUSALS`` and the attempt cap are untouched; every earlier
+#: sentence stays byte-for-byte (docs/phase1_llm_proposer.md section 21; specs/lpr_design.md
+#: section 20).
+#:
 #: **The gross-limit literal rule is the twelfth fix (policy v13, 2026-10-18).** P1-REAL-0027
 #: recorded sixteen compile refusals of one shape: ``gross_limit must be a decimal literal, got
 #: 'cap'``. The model declared ``cap: 49/50`` and wrote ``gross_limit: cap``; a block key is a
@@ -422,6 +442,10 @@ SYSTEM_PROMPT: Final = (
     "`gross_limit: 0.98`), never as a declared symbol: a block key is a structural declaration, a "
     "symbol there is refused before evaluation, and a tunable threshold belongs in the mask or the "
     "score (for example `mask: eligible AND quote_volume > floor` with `floor` declared).\n"
+    "Every source expression stays within the frozen depth limit: at most 4 nodes on any "
+    "root-to-leaf path, counting the leaf. `rank(trailing_mean(ret_1d, days=7))` is depth 3 and "
+    "`rank(0 - lag(close, n=2))` is depth 4; `AND -> == -> sign -> trailing_mean -> ret_1d` is "
+    "depth 5 and is refused - split a deep condition into separate conjuncts or drop a wrapper.\n"
     "`declared_windows_days` is a list of whole day counts drawn from the request's window grid, "
     'e.g. [2, 7]: never a unit-suffixed string like "2d" and never a word. `declared_parameters` '
     "carries the variant's tunable symbols and nothing else, each as [symbol, value] with an exact "
