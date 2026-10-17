@@ -2015,8 +2015,6 @@ SHA-256.
 
 ### 19.5 The measured before/after (the campaign's own world tables, read-only)
 
-### 19.5 The measured before/after (the campaign's own world tables, read-only)
-
 The broad book above, on **1,371 decision days of P1-REAL-0009's own world** (world digest
 `75e2ac1f…`), one complete evaluation each time — the walk, the summary, the packet materialized at
 `screened` and the IC series — run sequentially on an otherwise idle machine, same script, same
