@@ -53,6 +53,19 @@ record carried four compile refusals - all the reversal family, all this shape -
 inline example (``docs/phase1_llm_proposer.md`` section 14; ``specs/lpr_design.md`` section 13).
 The grammar, the compiler and the parser are untouched: the un-negated form still refuses with the
 same code and detail.
+
+**The expressibility constraint is stated in the fixed text.** The panel's readable vocabulary is
+``close``/``eligible``/``quote_volume``, and no variant can read the funding fields the DSL grammar
+declares; the last four real campaigns (P1-REAL-0008..0011) drew the funding family ~2 of every 8
+proposals and evaluated none of them - invented operators refused at compile (0011's
+``funding_rate_average``) or an unavailable input refused by the pipeline's screen (0010's
+``funding_rate``). D154 keeps the frozen four-family [G p.28] start list published **verbatim** in
+the request, so the fixed text now **explains** the v4 clause "wherever the published
+``available_inputs`` vocabulary can express them": the block is the closed vocabulary, a family
+needing an input outside it cannot become a variant, and such a proposal - or one inventing an
+operator - is refused before evaluation and spends draw budget for nothing (policy v8, 2026-10-17;
+``docs/phase1_llm_proposer.md`` section 15; ``specs/lpr_design.md`` section 14). The sentence names
+no family and forbids none; the request block and the start-list publication are untouched.
 """
 
 from __future__ import annotations
@@ -203,6 +216,22 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: (tests/unit/search/test_p1_negation_form.py). Every existing sentence stays byte-for-byte: the
 #: [G p.28] text, the v4 nudge, the v5 scale sentence and the v6 either-or rule
 #: (docs/phase1_llm_proposer.md section 14; specs/lpr_design.md section 13).
+#:
+#: **The expressibility constraint is the seventh fix (policy v8, 2026-10-17).** The last four real
+#: campaigns drew the funding family ~2 of every 8 proposals and evaluated none of them:
+#: P1-REAL-0011 recorded two compile refusals, both ``past_funding_interaction`` inventing
+#: ``funding_rate_average``; P1-REAL-0010 recorded one feasibility refusal reading ``funding_rate``
+#: (the decision panel carries only ``close``/``eligible``/``quote_volume``); P1-REAL-0009 recorded
+#: two funding compile refusals (of four; the other two were the v7 unary minus), and P1-REAL-0008's
+#: ``pipeline_exits`` recorded four compile refusals of eight without attributing them. D154 keeps
+#: the frozen four-family [G p.28] start list published **verbatim** in the request, so the fixed
+#: text gains one factual sentence beside the ``available_inputs`` paragraph: the block is the
+#: closed vocabulary a variant's ``source`` may read, a family whose mechanism requires an input
+#: outside that set cannot be turned into a variant here, and a proposal naming such an input (or
+#: inventing an operator) is refused before evaluation and spends draw budget for nothing. It names
+#: no family, forbids none, and explains (never replaces) the v4 diversity clause; the request
+#: schema, its content and the start-list publication are untouched
+#: (docs/phase1_llm_proposer.md section 15; specs/lpr_design.md section 14).
 SYSTEM_PROMPT: Final = (
     "You are the hypothesis proposer of a preregistered quantitative research protocol "
     "([G p.28]). You see only the discovery-region summary and the recorded feedback payload in "
@@ -230,7 +259,11 @@ SYSTEM_PROMPT: Final = (
     "multiply by the literal `-1`, e.g. `rank(0 - momentum(close, days=2))`.\n"
     "The request's `available_inputs` declares the readable fields and the frozen window grid: a "
     "`source` may read only those fields, and every window it declares must be a grid day count - "
-    "anything else is refused before evaluation ([G p.27, 29]). `quote_volume` is a per-day "
+    "anything else is refused before evaluation ([G p.27, 29]). The request's `available_inputs` "
+    "block is the closed vocabulary a variant's `source` may read: a start-list family whose "
+    "mechanism requires an input outside that set cannot be turned into a variant here, and a "
+    "proposal that names such an input - or invents an operator - is refused before evaluation "
+    "and spends draw budget for nothing. `quote_volume` is a per-day "
     "USD-notional measure (order 10^6 to 10^9 on this panel): a mask threshold over it is chosen "
     "on that scale, and a threshold like 0.01 is off-scale - it admits nothing that trades.\n"
     "`declared_windows_days` is a list of whole day counts drawn from the request's window grid, "

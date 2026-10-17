@@ -97,6 +97,24 @@ __all__ = [
 #: :data:`MAX_PROPOSER_ATTEMPTS` are untouched, the frozen C2 grammar/compiler is untouched
 #: (``COMPILER_VERSION`` stays ``c2-dsl-1``), and no record field moves
 #: (docs/phase1_llm_proposer.md section 14; specs/lpr_design.md section 13).
+#: **v8 (2026-10-17)** change: the fixed text states the expressibility constraint beside the
+#: ``available_inputs`` paragraph - the block is the closed vocabulary a variant's ``source`` may
+#: read; a start-list family whose mechanism requires an input outside that set cannot be turned
+#: into a variant here, and a proposal naming such an input (or inventing an operator) is refused
+#: before evaluation and spends draw budget for nothing. Evidence: P1-REAL-0011's two
+#: ``past_funding_interaction`` compile refusals invented ``funding_rate_average``; P1-REAL-0010's
+#: one funding proposal read ``funding_rate`` (refused ``reliance_on_an_unavailable_input``); the
+#: family drew ~2 of every 8 proposals across 0008-0011 and evaluated none. **Prompt text only**:
+#: the request block and its schema stay v2, ``limits.start_list_families`` still publishes the
+#: frozen four [G p.28] families verbatim (D154), no family is forbidden, and the sentence explains
+#: (never replaces) the v4 diversity clause (docs/phase1_llm_proposer.md section 15;
+#: specs/lpr_design.md section 14).
+#: **v7 (2026-10-17)** change: the variant-source paragraph states the DSL's negation form (``0 -
+#: X`` or ``X * -1``; the frozen grammar has no unary minus), with one inline example. Evidence:
+#: P1-REAL-0009's four compile refusals were all the reversal family's ``rank(-momentum(...))``.
+#: **Prompt text only**: the grammar, compiler and parser are untouched, so the un-negated form
+#: still refuses with the same code and detail (docs/phase1_llm_proposer.md section 14;
+#: specs/lpr_design.md section 13).
 #: **v6 (2026-10-17)** change: the card paragraph now states the either-or rule - each card field is
 #: either a stated value with its ``null_reason`` null or omitted, or ``value: null`` with a
 #: non-empty ``null_reason``, never both; a field that carries both, and an omitted field, are
@@ -140,7 +158,7 @@ __all__ = [
 #: `declared_parameters` / `declared_windows_days` prompt clarification with the worked variant
 #: example, and the bounded re-ask policy (:data:`MAX_PROPOSER_ATTEMPTS`,
 #: :data:`REASK_REFUSALS`). v1 was the initial P1 build.
-LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v7"
+LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v8"
 
 #: The bounded re-ask policy's cap: **one first attempt plus two re-asks** per
 #: :meth:`LlmProposer.propose` request. The controller specified the number (package brief

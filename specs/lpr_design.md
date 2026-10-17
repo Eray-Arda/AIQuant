@@ -1279,3 +1279,170 @@ reference library; the pipeline and the runner.
     made for its own predecessors). No decision-log entry: `docs/decision_log.md` is outside this
     package's touch set.
 
+## 14. The expressibility constraint (prompt policy v8, 2026-10-17)
+
+### 14.1 The evidence: one start-list family spends draws and produces zero evaluations
+
+The real chain's last four campaigns (records under `data/reports/phase1/`, read-only) show the
+funding family consuming about **2 of every 8** proposals and returning **zero** evaluations:
+
+| Campaign | Policy | Funding proposals drawn | Recorded refusal |
+|---|---|---|---|
+| P1-REAL-0008 | v5 | 2 of 8 | `pipeline_exits.compile_refused:DslRefusalError: 4` (that record predates per-refusal detail; the funding share is not attributable) |
+| P1-REAL-0009 | v6 | 2 of 8 | 2 of the 4 `compile_refusals`: `past_funding_interaction`, `UNRESTRICTED_CODE_EXECUTION`, `'funding_rate_interaction' is not a frozen operator ([G p.27])`; plus 1 feasibility refusal (a trend candidate held on an unpriced day, unrelated) |
+| P1-REAL-0010 | v7 | 1 of 7 | `feasibility_refusals[0]`: `past_funding_interaction`, `reliance_on_an_unavailable_input`, `the compiled program reads ['funding_rate'], which the evaluator's decision panel does not carry` |
+| P1-REAL-0011 | v7 | 2 of 8 | both `compile_refusals`: `past_funding_interaction`, `UNRESTRICTED_CODE_EXECUTION`, `'funding_rate_average' is not a frozen operator ([G p.27])` |
+
+The measured mechanism is the published vocabulary, not a model whim: the prompt's
+`available_inputs.readable_fields` is `close, eligible, quote_volume` (C3's `PANEL_FIELDS`, the
+same set the pipeline's `READABLE_FIELDS` accepts), while the DSL grammar declares
+`funding_rate` (`src/aiquant/search/dsl/types.py`) and the reference library's
+`past_funding_sum` reads it - so a source can be written that the compiler accepts and the
+evaluator's panel cannot serve. The pipeline refuses that before evaluation
+(`reliance_on_an_unavailable_input`), and an invented operator is refused even earlier, at compile
+(`UNRESTRICTED_CODE_EXECUTION`). Either way the proposal spends draw budget for nothing.
+
+D154's ruling stands and is not revisited: the **frozen four-family [G p.28] start list stays
+published verbatim** in `limits.start_list_families`. The start list is the protocol's declaration;
+the panel's vocabulary is the data's limit, and hiding the latter inside the former would conceal
+a data limitation and force a gratuitous protocol-text change. What the model lacks is the
+*explanation* of the v4 clause "wherever the published `available_inputs` vocabulary can express
+them" - the fixed text never says that an input outside that vocabulary makes a family
+unexpressible, or that such a draw is refused before evaluation.
+
+### 14.2 The fix
+
+One factual sentence is **inserted** into the fixed text's `available_inputs` paragraph, between
+the availability sentence and the `quote_volume` scale sentence. Every existing sentence is
+byte-for-byte; nothing is replaced:
+
+```diff
+ The request's `available_inputs` declares the readable fields and the frozen window grid: a
+ `source` may read only those fields, and every window it declares must be a grid day count -
+ anything else is refused before evaluation ([G p.27, 29]).
++The request's `available_inputs` block is the closed vocabulary a variant's `source` may read:
++a start-list family whose mechanism requires an input outside that set cannot be turned into a
++variant here, and a proposal that names such an input - or invents an operator - is refused
++before evaluation and spends draw budget for nothing.
+ `quote_volume` is a per-day USD-notional measure (order 10^6 to 10^9 on this panel): a mask
+ threshold over it is chosen on that scale, and a threshold like 0.01 is off-scale - it admits
+ nothing that trades.
+```
+
+The sentence is **informative, not prohibitive**:
+
+* it points at the request's own `available_inputs` block, so it carries no field name, no family
+  name and no value that could go stale beside the block it accompanies (the v4 design rule);
+* "cannot be turned into a variant here" states an expressibility consequence, not an instruction
+  not to propose the family; no family is forbidden, and D154's publication is untouched;
+* it *explains* the v4 diversity clause ("encouraged wherever the published `available_inputs`
+  vocabulary can express them") rather than replacing it - the v4 paragraph is byte-for-byte;
+* "refused before evaluation and spends draw budget for nothing" is the machinery's own outcome:
+  a source naming an unavailable input is refused by the pipeline's availability screen, and an
+  invented operator is refused at compile; both precede evaluation and neither consumes a unique
+  evaluation.
+
+### 14.3 Versions (the axes, PD53)
+
+* `LLM_PROPOSER_POLICY_VERSION` **v7 -> `llm-p1-proposer-v8`**: the prompt *text* changed (PD53:
+  "a prompt change is a new `proposer_policy_version`, never a silent edit"), with the change list
+  in the constant's comment. It reaches every campaign record through the existing
+  `proposer.policy_version` -> `proposer_policy_version` field; no record field moves.
+* `PROMPT_SCHEMA_VERSION` **stays `p1-proposal-request-v2`**: the request block's wire shape and
+  content did not change. In particular `limits.start_list_families` still publishes the frozen
+  four [G p.28] families verbatim, in the same order (D154).
+* `LLM_CRITIC_VERSION` **stays `llm-p1-critic-v2`**: no critic text, check or input changed.
+* **The grammar/compiler version stays `c2-dsl-1`**: `src/aiquant/search/dsl/` is not edited, and
+  the new module pins `COMPILER_VERSION`. Canonical hashes of every existing specification are
+  therefore unchanged - no certified fixture can move for this delta.
+* Every v7 pin is carried to v8, never weakened: `test_p1_proposal_width.py` (`POLICY_V8`, the
+  renamed version-axis test, the v4-nudge byte pin), `test_p1_negation_form.py` (the v7 sentence
+  and compiler pins; its version assertion moves to v8), `test_p1_card_either_or.py` (the v6 rule
+  and parser pins; its version assertion moves to v8), `test_p1_resilience.py` (the recording,
+  campaign-record and dry-run evidence pins), and the new module's pins. The v4 width nudge and
+  the v5 scale sentence remain pinned **byte-for-byte**.
+
+### 14.4 Invariants
+
+* **INV-28 the expressibility constraint is stated once, in the fixed text, beside the
+  `available_inputs` paragraph.** `SYSTEM_PROMPT` contains the sentence verbatim: the block is the
+  closed vocabulary a variant's `source` may read; a family needing an input outside it cannot be
+  turned into a variant; a proposal naming such an input, or inventing an operator, is refused
+  before evaluation and spends draw budget for nothing. The sentence sits after the availability
+  sentence and before the v5 scale sentence.
+  (`test_p1_expressibility.py::test_the_fixed_text_states_the_expressibility_constraint`,
+  `::test_the_sentence_sits_beside_the_available_inputs_paragraph`.)
+* **INV-29 the start-list publication is untouched (D154).**
+  `limits.start_list_families` in every rendered request is the frozen four families in the
+  [G p.28] order - `trend`, `cross_sectional_momentum`, `reversal_with_cost_limit`,
+  `past_funding_interaction` - and `START_LIST_FAMILIES` is the declared copy. The fixed text
+  names no family (the worked example's `trend_floor`/`trend_v1` remains the only occurrence of
+  the string `trend`), so the list reaches the model only through the request block.
+  (`::test_the_start_list_publication_is_untouched`,
+  `::test_the_sentence_informs_and_forbids_no_family`.)
+* **INV-30 the sentence's claims are the machinery's own.** A source reading the grammar field
+  `funding_rate` compiles and is refused by `feasibility_screen` with
+  `reliance_on_an_unavailable_input` (availability precedes evaluation); an invented operator
+  `funding_rate_average` refuses at compile with `UNRESTRICTED_CODE_EXECUTION` and detail
+  `'funding_rate_average' is not a frozen operator ([G p.27])`. The published vocabulary is
+  exactly `PANEL_FIELDS` = the pipeline's `READABLE_FIELDS` = `close, eligible, quote_volume`, and
+  `funding_rate` is a declared DSL field outside it.
+  (`::test_the_sentence_is_factual_about_the_machinery`.)
+* **INV-31 the carried text and the version axes.** Policy v8; request schema v2; critic v2;
+  compiler `c2-dsl-1`; the [G p.28] text, the v4 nudge, the v5 scale sentence, the v6 either-or
+  rule and the v7 negation sentence are byte-for-byte unchanged.
+  (`::test_the_carried_text_is_byte_for_byte_unchanged`,
+  `::test_the_version_axes_moved_to_v8_and_the_request_did_not`; the earlier modules' pins.)
+* **INV-1..INV-27** hold unchanged: determinism, no overwrite, billed-means-recorded, bounded
+  attempts, the proposer-side vocabularies, the critic's record discipline and the
+  v4/v5/v6/v7 pins.
+
+### 14.5 Failure modes
+
+| Situation | Record | Outcome |
+|---|---|---|
+| the model still draws the funding family under v8 | the pre-evaluation refusal is recorded: `compile_refusals` (`UNRESTRICTED_CODE_EXECUTION`) or `feasibility_refusals` (`reliance_on_an_unavailable_input`) | the proposal is refused before evaluation, exactly as before - but now against an explicit printed explanation, so the waste is evidence about the model rather than a latent prompt gap |
+| the model reads only the published vocabulary | compiles and screens normally | evaluation proceeds through the unchanged machinery |
+| a future panel carries funding | the sentence remains true (the vocabulary is the request's block, not a constant) | a panel change is a data/input change; the prompt needs no edit |
+| a prompt edit drifts from the sentence (a regression) | the byte pin and the placement pin fail offline | `test_p1_expressibility.py` is the guard |
+| someone removes or reorders the start list to "help" the model | the verbatim publication pin fails | D154's ruling is guarded offline |
+| the dry run / fake provider | unchanged; the printed prompt hash moves by design (the system message is part of the hash) | policy v8 recorded beside it |
+
+### 14.6 Acceptance-test mapping
+
+| Brief's acceptance test | Test |
+|---|---|
+| the new sentence is pinned in the fixed text | `tests/unit/search/test_p1_expressibility.py::test_the_fixed_text_states_the_expressibility_constraint` (the sentence byte-for-byte, the closed vocabulary, the pre-evaluation refusal) |
+| it sits beside the `available_inputs` paragraph | `::test_the_sentence_sits_beside_the_available_inputs_paragraph` (after the availability sentence, before the v5 scale sentence, the worked example and the sketch) |
+| it informs and forbids no family | `::test_the_sentence_informs_and_forbids_no_family` (the consequence phrasing; no prohibition phrasing; no family name added) |
+| the start-list publication is untouched (the frozen four, verbatim) | `::test_the_start_list_publication_is_untouched` (`START_LIST_FAMILIES`, `ProposalLimits`, and the rendered `limits.start_list_families`; schema v2) |
+| the sentence is factual (the machinery's own codes) | `::test_the_sentence_is_factual_about_the_machinery` (`funding_rate` compiles then refuses `reliance_on_an_unavailable_input`; `funding_rate_average` refuses `UNRESTRICTED_CODE_EXECUTION` with the recorded detail; the published vocabulary is `PANEL_FIELDS`) |
+| the carried text (v5/v6/v7 + [G]) is byte-for-byte unchanged | `::test_the_carried_text_is_byte_for_byte_unchanged` (the [G p.28] paragraphs, the v4 nudge, the v5 scale sentence, the v6 either-or rule, the v7 negation sentence, the variant-source paragraph) |
+| every current pin moves to v8 without weakening | `::test_the_version_axes_moved_to_v8_and_the_request_did_not`; `test_p1_proposal_width.py::test_the_policy_version_moved_to_v8_and_the_request_schema_did_not`, `::test_the_v4_width_nudge_is_carried_byte_for_byte_into_v8`; `test_p1_negation_form.py::test_the_version_axes_moved_to_v8_and_the_grammar_did_not`; `test_p1_resilience.py::test_the_recording_names_the_reask_policy_version`, `::test_the_campaign_record_carries_the_bumped_policy_version`, `::test_the_dry_run_session_evidence_names_the_policy_and_the_attempts`; `test_p1_card_either_or.py::test_the_response_sketch_and_the_reask_sets_are_unchanged` |
+| the request schema and the start list are untouched | the rendered-block pins above plus the committed-tree diff: `src/aiquant/search/proposer/prompt.py`'s `as_mapping` and `PROMPT_SCHEMA_VERSION` do not change |
+
+### 14.7 Escalations
+
+23. **The expressibility sentence is package-authored prompt text.** No [G] page states that a
+    start-list family may be unexpressible under a panel; its basis is the recorded evidence
+    (P1-REAL-0008..0011), the published `available_inputs` vocabulary, [G p.29]'s "reliance on an
+    unavailable input" rejection and D154's ruling. The sentence is recorded here for
+    ratification; it has one home (`SYSTEM_PROMPT`), so a controller ruling that phrases it
+    differently moves one sentence and one version.
+24. **The fix informs; it does not forbid and does not guarantee obedience.** If a v8 live
+    campaign still draws `past_funding_interaction`, the pre-evaluation refusal is the honest
+    recorded outcome; no retry, sleep, cap change or family removal is commissioned. The brief
+    also requires that no family is forbidden and that D154's diversity clause is explained, not
+    replaced - both are pinned by test (`::test_the_sentence_informs_and_forbids_no_family`,
+    `::test_the_start_list_publication_is_untouched`).
+25. **The evidence row for P1-REAL-0008 is weaker than the brief's summary.** The brief says the
+    funding family's proposals "also compiled-refused (4 of 8 in each)"; the record's own
+    `pipeline_exits` says `compile_refused:DslRefusalError: 4` for the whole campaign, and that
+    record predates the per-refusal list, so the funding share is not attributable. P1-REAL-0009's
+    record does attribute them: 2 of 8 funding (plus 2 reversal). The feature is unchanged by this
+    correction; the design states only what the records show. No record is edited.
+26. **`docs/status.md`'s current-policy bullet still names v7.** It is the controller's journal,
+    not this package's file; the controller updates it on the merge (the same note §13.7 item 22
+    made for its own predecessor). No decision-log entry: `docs/decision_log.md` is outside this
+    package's touch set.
+
