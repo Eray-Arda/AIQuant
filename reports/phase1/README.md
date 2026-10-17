@@ -63,3 +63,16 @@ differing byte. The campaign records' `code_commit` values and the input hashes 
 * It does **not** claim a discovery, a holdout read, an independent review, or that the matched-null
   check ran. The sign-off rows are reserved for the user with the D134 marker convention
   (`CONTROLLER-SIGNOFF-REQUIRED`; [G p.34]: agent output is not a sign-off).
+
+## Era boundary (2026-10-17)
+
+This record documents the **null search under Gate C v1** (`a5c8f754…`): its vocabulary was
+`close`/`eligible`/`quote_volume`, and its certified realized budget was 9 unique evaluations per
+campaign. **Gate C v2 (`07d1b6b0…`, the funding recertification, D175/D176) supersedes the
+certification**: it widens the readable vocabulary to include `funding_rate`, `ret_1d`,
+`past_funding_sum` and `volatility`, and raises the certified realized budget to 12. The record is
+deliberately **not** regenerated against v2 — it is the historical record of what the chain
+searched, and its verdict's scope must name that chain's vocabulary, not the current one. A
+regeneration against the current tree therefore reports a supersession mismatch in
+`make phase1-record-check`; that mismatch is the era boundary, not a defect. The successor chain
+(the funding-vocabulary search) will produce its own record.
