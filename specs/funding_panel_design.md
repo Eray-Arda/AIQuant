@@ -6,6 +6,17 @@ the frontend perspective is N/A). Authority: [G pp.7, 27, 28, 29, 32]; the froze
 This note records the evidence, the exact semantics, the identity analysis, the fixture/oracle
 proof, the real-tape coverage measurement and the acceptance-test map.
 
+**Scope.** In scope: `src/aiquant/search/eval/features.py` (the panel build and the vocabulary),
+`src/aiquant/search/eval/world.py` (the instrument-day funding reader and its reasons),
+`src/aiquant/search/eval/panelcache.py` (the version and the column set),
+`src/aiquant/search/eval/scores.py` (the windowed-field dependency refusal),
+`src/aiquant/campaigns/pipeline.py` (`READABLE_FIELDS`), comments in
+`src/aiquant/search/proposer/prompt.py`, the tests, and this note. Out of scope: the DSL
+grammar/compiler and the reference engine (unchanged — they already declared and implemented the
+fields), the account walk's funding cash flows (unchanged; the panel is a signal, not the ledger),
+the PB5 baselines and the frozen benchmark (unchanged), the certification re-issue (escalated to
+the controller, section 9), and any data repair (the real-tape measurement is read-only).
+
 ## 1. The evidence and the gap
 
 * The controller's frozen baselines over the discovery region (2020-04-01..2023-12-31) and the
