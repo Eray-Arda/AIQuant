@@ -138,8 +138,9 @@ computes it with the reference engine's own `derive_returns` over the panel's `c
 `close_row[t]/close_row[t-1] - 1` as an exact `Fraction`. Consequences, pinned:
 
 * row 0 is `Missing(pre_listing)` for every instrument (no prior panel row);
-* a missing current or prior close propagates that cell's own reason (`pre_listing`, `outage`, the
-  bar's `no_trade` when the bar is unusable, …) — a missing operand is never zero (PD44);
+* a missing current or prior close propagates that cell's own reason (`pre_listing`, `outage`, an
+  unusable bar's own code, …) — a missing operand is never zero (PD44). A stale (`no_trade`) bar is
+  *usable* and carries its close, so it contributes a real return;
 * the stored column is byte-for-byte the value `Panel.field_values("ret_1d")` derives, because
   `Panel.ret_1d` remains **always derived from `close`** (an edited input column can never hide
   behind a stale derived one). The physical column exists so the panel is self-describing (the
