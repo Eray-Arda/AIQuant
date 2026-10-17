@@ -1,5 +1,5 @@
 # AI Quant Phase 0A/0B. `make check` is the local gate run before every push (no CI yet).
-.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec c0b nulls c5-fit calibrate gate-c recon-packet ui console phase1-dry-run p2
+.PHONY: check lint format-check typecheck test oracles fixtures acquire acquire-benchmarks acquire-sec acquire-sec-submissions audit gate-a wp8-universe runner-counts runner-performance wp11-factors crypto-acquire crypto-audit crypto-baselines gate-b runner-account crypto-ledger search-spec c0b nulls c5-fit calibrate gate-c recon-packet ui console phase1-dry-run p2 phase1-record phase1-record-check
 
 check: lint format-check typecheck oracles test
 
@@ -383,6 +383,22 @@ phase1-dry-run:
 # `search.hypotheses_max` proposals and the refused tail is recorded.
 p2:
 	uv run python -m aiquant.phase1.cli $(P2_ARGS)
+
+# P6/P3 (docs/plan_phase1.md; specs/phase1_record_design.md): the Phase-1 record and the shortlist
+# freeze. `make phase1-record` reads the campaign records under data/reports/phase1/ and the
+# registry READ-ONLY (sqlite mode=ro + query_only) and writes reports/phase1/{phase1_record.json,
+# phase1_record.md,shortlist_freeze.json,manifest.json}; `make phase1-record-check` regenerates every
+# byte in memory and compares it with the committed files (determinism). No timestamp, no generating
+# commit, no absolute path and no random value reaches an artifact. The record carries the measured
+# null verdict, the PD36 accounting, the primary-test evidence, D168's bound scope, the never-used
+# holdout seal, the runtime/cost sums, the two pinned data versions and P1-REAL-0021's exhaustion
+# row. When data/ lives outside the checkout (a linked worktree), pass it explicitly:
+#   PHASE1_RECORD_ARGS="--data-root /path/to/AIQuant/data"
+phase1-record:
+	uv run python -m aiquant.phase1.record_cli --command record $(PHASE1_RECORD_ARGS)
+
+phase1-record-check:
+	uv run python -m aiquant.phase1.record_cli --command check $(PHASE1_RECORD_ARGS)
 # WP12 (Gate A3): the equity reconciliation packet. Reads the COMMITTED runner reports
 # (reports/runner/performance.json, reports/runner/account_performance.json), the WP11
 # accounting-factor report for the definition table's LIMITED/E3 diagnostic rows, and the FROZEN

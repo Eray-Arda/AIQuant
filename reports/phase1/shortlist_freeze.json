@@ -1,0 +1,205 @@
+{
+  "chain": {
+    "promotion_rows": [
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0003",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0004",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0005",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0006",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0007",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0008",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0009",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0010",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0011",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0012",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0013",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0015",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0016",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0017",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0018",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0019",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0020",
+        "freeze_rule_frozen_for_validation": 0
+      },
+      {
+        "I_b": 0,
+        "R_b": 0,
+        "campaign_id": "P1-REAL-0021",
+        "freeze_rule_frozen_for_validation": 0
+      }
+    ],
+    "records_checked": [
+      "P1-REAL-0003",
+      "P1-REAL-0004",
+      "P1-REAL-0005",
+      "P1-REAL-0006",
+      "P1-REAL-0007",
+      "P1-REAL-0008",
+      "P1-REAL-0009",
+      "P1-REAL-0010",
+      "P1-REAL-0011",
+      "P1-REAL-0012",
+      "P1-REAL-0013",
+      "P1-REAL-0015",
+      "P1-REAL-0016",
+      "P1-REAL-0017",
+      "P1-REAL-0018",
+      "P1-REAL-0019",
+      "P1-REAL-0020",
+      "P1-REAL-0021"
+    ],
+    "registered_campaigns": [
+      "P1-REAL-0001",
+      "P1-REAL-0002",
+      "P1-REAL-0003",
+      "P1-REAL-0004",
+      "P1-REAL-0005",
+      "P1-REAL-0006",
+      "P1-REAL-0007",
+      "P1-REAL-0008",
+      "P1-REAL-0009",
+      "P1-REAL-0010",
+      "P1-REAL-0011",
+      "P1-REAL-0012",
+      "P1-REAL-0013",
+      "P1-REAL-0014",
+      "P1-REAL-0015",
+      "P1-REAL-0016",
+      "P1-REAL-0017",
+      "P1-REAL-0018",
+      "P1-REAL-0019",
+      "P1-REAL-0020",
+      "P1-REAL-0021"
+    ]
+  },
+  "content_sha256": "34ce229e2bd37aafff53004c90646c48fdcead708bc5b639ce828c02edf7cc27",
+  "content_sha256_rule": "sha256 of the canonical JSON of this mapping with content_sha256 removed",
+  "evidence": {
+    "I_b_total": 0,
+    "R_b_total": 0,
+    "campaigns_without_record": [
+      "P1-REAL-0001",
+      "P1-REAL-0002",
+      "P1-REAL-0014"
+    ],
+    "campaigns_without_record_attempt_rows": {
+      "P1-REAL-0001": 0,
+      "P1-REAL-0002": 0,
+      "P1-REAL-0014": 0
+    },
+    "campaigns_without_record_reason": "these campaigns have no record and no R_b field. Zero attempt rows for P1-REAL-0001 and P1-REAL-0002 mean no specification was evaluated, so no promotion can have occurred; P1-REAL-0014's pre-fix refusal lost its completed round-1 work (D170), so its absent promotion is a documentation limitation, not a measured zero.",
+    "frozen_for_validation_total": 0,
+    "records_checked": 18,
+    "source": "each record's promotion and stages.freeze_rule blocks"
+  },
+  "freeze_id": "P1-SHORTLIST-0001",
+  "freeze_type": "phase1_shortlist_freeze",
+  "frozen_selection": [],
+  "holdout": {
+    "read": false,
+    "receipt_count": 0,
+    "statement": "P4's holdout read does not occur for an empty shortlist; the single-use reservation remains unused.",
+    "status": "never_used",
+    "used": 0,
+    "uses_per_pair": 1
+  },
+  "qualifying_families": [],
+  "reason": "no candidate reached `frozen_for_validation` in any campaign",
+  "schema_version": 1,
+  "selection_rule": {
+    "path": "promotion.shortlist_cap_selection_rule",
+    "source": "specs/search_spec.yaml promotion.shortlist_cap_selection_rule",
+    "spec_note": "Only the cap is [G p.28]; the guide leaves the ordering open and this deterministic rule is the C0a protocol default (specs/c0_design.md ambiguity 2).",
+    "spec_source": "proposed default — frozen by the controller (user AFK mandate 2026-10-11), user review pending (C0a; extends PD34's deterministic tie-break); [G p.22, 28]",
+    "value": "rank_qualifying_families_by_the_frozen_selection_metric_lexicographic_canonical_trial_id_tie_break_held_families_recorded_with_reason_shortlist_cap_held"
+  },
+  "shortlist_cap": {
+    "path": "promotion.shortlist_cap_families",
+    "source": "specs/search_spec.yaml promotion.shortlist_cap_families ([G p.28])",
+    "spec_source": "[G p.28]",
+    "value": 3
+  },
+  "source": "each record's promotion and stages.freeze_rule blocks + specs/search_spec.yaml + data/registry.sqlite (read-only)"
+}
