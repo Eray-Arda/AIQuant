@@ -35,6 +35,14 @@ The response contract is the [G p.28] hypothesis card. Every one of the seven ca
 **present** in a proposal; a field may be null only with a non-empty reason (the 0C record's
 nullable-with-reason discipline, plan ambiguity 9). An omitted field is a typed refusal
 (:class:`aiquant.search.proposer.errors.ProposerRefusal`), never a silent default.
+
+**Each field is either-or, never both.** A card field is either a stated value (its
+``null_reason`` null or omitted) or ``value: null`` with a non-empty ``null_reason``; a field that
+carries a value and a reason together is refused (``CARD_REASON_WITHOUT_NULL``). The fixed text
+states that rule explicitly (policy v6, 2026-10-17): P1-REAL-0009's third attempt refused after
+three identical malformed card shapes because the prompt never said it, while the answer sketch
+beside it showed both keys (``docs/phase1_llm_proposer.md`` section 13; ``specs/lpr_design.md``
+section 12). The parser is the recording and is unchanged.
 """
 
 from __future__ import annotations
@@ -157,6 +165,19 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: else of the example is byte-for-byte unchanged; the floor's value is a package-declared
 #: illustration value, recorded for ratification (docs/phase1_llm_proposer.md section 11;
 #: specs/lpr_design.md section 10).
+#:
+#: **The card field's either-or rule is the fifth fix (policy v6, 2026-10-17).** P1-REAL-0009's
+#: third attempt refused in seconds with ``CARD_REASON_WITHOUT_NULL``
+#: (``hypotheses[3].card.what_is_predicted states a value and a null_reason together``) after the
+#: bounded re-ask policy had spent three attempts: the live model returned the same malformed card
+#: shape every time. The fixed text never stated that exactly one of ``value``/``null_reason`` may
+#: be populated per field, while the answer sketch beside it showed both keys and invited filling
+#: both. The v5 sentence that stated only the null branch ("A field you cannot state is null WITH a
+#: non-empty reason string; an omitted field is refused.") is replaced by one explicit either-or
+#: sentence that carries both halves - a stated value with its ``null_reason`` null or omitted, or
+#: ``value`` null with a non-empty ``null_reason``, never both, each malformed shape refused and
+#: re-asked - and the parser, the response sketch, ``REASK_REFUSALS`` and the attempt cap are
+#: untouched (docs/phase1_llm_proposer.md section 13; specs/lpr_design.md section 12).
 SYSTEM_PROMPT: Final = (
     "You are the hypothesis proposer of a preregistered quantitative research protocol "
     "([G p.28]). You see only the discovery-region summary and the recorded feedback payload in "
@@ -172,9 +193,11 @@ SYSTEM_PROMPT: Final = (
     "carries the seven-field hypothesis card:\n"
     "  what_is_predicted, over_what_horizon, why_the_effect_might_exist, why_it_survives_costs, "
     "which_population, what_would_refute_it, which_known_factor_could_explain_it.\n"
-    "Every card field must be present in your response. A field you cannot state is null WITH a "
-    "non-empty reason string; an omitted field is refused. A story written after seeing a winning "
-    "chart is not a rationale ([G p.28]).\n"
+    "Every card field must be present in your response. Each card field is either a stated value "
+    "with its `null_reason` null or omitted, or `value` null with a non-empty `null_reason` - "
+    "never both; a field that carries a value and a `null_reason` together is refused and "
+    "re-asked, and so is an omitted field. A story written after seeing a winning chart is not a "
+    "rationale ([G p.28]).\n"
     "Each variant carries a DSL source built only from the declared primitives, and declares its "
     "windows (in days, on the frozen window grid) and its parameters BEFORE any evaluation "
     "([G p.27, 29]). Proposal text is a declared input to a deterministic evaluator: no model "

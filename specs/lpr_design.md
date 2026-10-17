@@ -660,7 +660,7 @@ floor names is recorded in §10.7.
 | the example block, verbatim from the prompt, through parse -> compile -> evaluate with its declared value | `tests/unit/search/test_p1_request_vocabularies.py::test_the_example_passes_the_parser_the_compiler_and_the_evaluation` (extended: the declared `floor = 1e6` binds; the mask is derived cell-by-cell from the panel's own columns; the walk's legs are available and carry names; the undeclared twin still refuses, typed) |
 | the example's threshold is not degenerate at fixture scale | `tests/unit/search/test_p1_request_vocabularies.py::test_the_examples_floor_selects_a_non_empty_cross_section_at_fixture_scale` (non-empty on every fixture decision day; the v4 direction `< 1/100` admits none - both measured from the panel, never from prose) |
 | the scale sentence is stated | `tests/unit/search/test_p1_request_vocabularies.py::test_the_prompt_states_the_measure_and_the_scale_of_quote_volume` (the measure, the 10^6-10^9 band, the "0.01 is off-scale" clause) |
-| the v4 pins move to v5 without weakening | `tests/unit/search/test_p1_proposal_width.py::test_the_policy_version_moved_to_v5_and_the_request_schema_did_not`; `tests/unit/search/test_p1_resilience.py::test_the_recording_names_the_reask_policy_version`, `::test_the_campaign_record_carries_the_bumped_policy_version`, `::test_the_dry_run_session_evidence_names_the_policy_and_the_attempts`; the nudge-text assertions unchanged **and the v4 nudge paragraph now pinned byte-for-byte** (`test_p1_proposal_width.py::test_the_v4_width_nudge_is_carried_byte_for_byte_into_v5`) |
+| the v4 pins move to v5 without weakening | `tests/unit/search/test_p1_proposal_width.py::test_the_policy_version_moved_to_v6_and_the_request_schema_did_not`; `tests/unit/search/test_p1_resilience.py::test_the_recording_names_the_reask_policy_version`, `::test_the_campaign_record_carries_the_bumped_policy_version`, `::test_the_dry_run_session_evidence_names_the_policy_and_the_attempts`; the nudge-text assertions unchanged **and the v4 nudge paragraph now pinned byte-for-byte** (`test_p1_proposal_width.py::test_the_v4_width_nudge_is_carried_byte_for_byte_into_v6`) |
 | the example's own content pins are updated, never dropped | `tests/unit/search/test_p1_resilience.py::test_the_prompt_states_the_declared_parameter_semantics_and_a_well_formed_example` (`(("floor", Fraction(1_000_000)),)`); the availability test's negative control (updated replace string) |
 | the deterministic machinery is untouched | `tests/unit/search/test_p1_dry_run_cli.py`, `test_p1_card_and_recording.py`, `test_p1_prompt_isolation.py`, `tests/unit/phase1/*` - unchanged and green (the fake reads the request block only); the dry run's printed prompt hash moves by design and is reported |
 
@@ -853,7 +853,7 @@ legitimate exception: it *is* the "not declared" state.
 | the declared vocabulary is validated like the limits | `tests/unit/search/test_p1_request_vocabularies.py::test_the_critic_refuses_a_malformed_declared_vocabulary` (six refusals, `SPEC_MISMATCH`) |
 | the literal-answer polarity, end to end | `tests/unit/search/test_p1_resilience.py::test_the_literal_not_represented_answer_is_the_acceptance_it_states` |
 | the scripted-critic semantics stay green | `tests/unit/search/test_p1_conformance.py` (two-critic agreement over four proposals x four histories; the declared-parameter case), `test_p1_card_and_recording.py`, `test_p1_critic_nonoverride.py` - unchanged and green |
-| the v1 pins move to v2 without weakening | `test_p1_proposal_width.py::test_the_policy_version_moved_to_v5_and_the_request_schema_did_not`; `test_p1_resilience.py::test_the_critic_policy_identity_moved_to_v2_and_the_two_caps_agree`; `test_p1_dry_run_cli.py` (the printed record line); `tests/unit/phase1/test_p2_campaign.py`, `test_p2_cli.py` |
+| the v1 pins move to v2 without weakening | `test_p1_proposal_width.py::test_the_policy_version_moved_to_v6_and_the_request_schema_did_not`; `test_p1_resilience.py::test_the_critic_policy_identity_moved_to_v2_and_the_two_caps_agree`; `test_p1_dry_run_cli.py` (the printed record line); `tests/unit/phase1/test_p2_campaign.py`, `test_p2_cli.py` |
 | the campaign path declares the vocabulary | `tests/unit/phase1/test_p2_campaign.py::test_propose_evaluate_screen_end_to_end` (extended: every critique request the campaign sends carries `limits.readable_fields` / `limits.window_grid_days` in `available_inputs`, and the record's `critic_version` is v2 with a null reason) |
 | the smoke path declares the vocabulary too | `tests/unit/search/test_p1_dry_run_cli.py::test_the_dry_runs_reviews_carry_the_vocabularies_the_request_declares` (the dry run's critique requests, captured from a recording fake, carry both declared lists) |
 
@@ -879,4 +879,202 @@ legitimate exception: it *is* the "not declared" state.
     `data/reports/phase1/` is read-only); the reproduction shipped here is offline (a stub
     provider's literal answer + the fixed-text diff). No decision-log entry: `docs/decision_log.md`
     is outside this package's touch set, as in §10.7 item 12.
+
+## 12. The card field's either-or rule (prompt policy v6, 2026-10-17)
+
+Status: **design, 2026-10-17** (the fifth delta of this document: §2-§7 are the re-ask and the
+vocabulary package, §9 the width nudge, §10 the scale-aware example, §11 the critic's polarity and
+declared vocabulary). Authority: the controller's brief for this package and the measured evidence
+it carries (P1-REAL-0009's third attempt), [G p.28] ("Require: what is predicted, over what
+horizon, why the effect might exist, why it survives costs, which population it applies to, what
+would refute it, and which known factor could explain it. A story written after seeing a winning
+chart is not a preregistered rationale") and PD53-PD54 of `docs/plan_phase1.md`. [G] =
+`docs/sources/AI_Quant_Phase_0A_to_Phase_1_Implementation_Guide.pdf`. This delta adds **no
+threshold of the protocol's own**: it states, once and in the prompt's own voice, the exclusivity
+the parser already enforces.
+
+**Scope.** `src/aiquant/search/proposer/prompt.py` (the fixed text, its comment and the module
+docstring), `src/aiquant/search/proposer/llm.py` (`LLM_PROPOSER_POLICY_VERSION`), the committed
+version pins moved to v6, and one new test module
+`tests/unit/search/test_p1_card_either_or.py`. **Nothing else moves.** The request block's schema
+(`PROMPT_SCHEMA_VERSION`) stays **`p1-proposal-request-v2`**; the response sketch, `parse_response`
+and its refusal codes, `REASK_REFUSALS`, `MAX_PROPOSER_ATTEMPTS`, the `HypothesisCard` contract,
+the critic (`LLM_CRITIC_VERSION` stays **`llm-p1-critic-v2`**), the pipeline, the runner and every
+campaign-record field are untouched. `data/**` is not read (no campaign, no live call).
+
+### 12.1 The evidence: the parser's either-or rule was never stated to the model
+
+P1-REAL-0009's third attempt refused **in seconds**, before any evaluation:
+
+```
+REFUSED: CARD_REASON_WITHOUT_NULL: hypotheses[3].card.what_is_predicted states a value and a
+null_reason together
+```
+
+with `proposer: calls=3` (the pre-call cost plan's declared attempt cap line). The bounded re-ask
+policy (`REASK_REFUSALS` contains `CARD_REASON_WITHOUT_NULL`; three attempts) worked exactly as
+declared - the record shows three billed calls, each refused with the same code - so the live
+model returned the **same malformed card shape on all three attempts**. The policy then did the
+only thing it may do: it re-raised, and the campaign was refused rather than recorded with a
+cherry-picked subset.
+
+The cause is in the fixed text. Policy v5's card paragraph read:
+
+> Every card field must be present in your response. A field you cannot state is null WITH a
+> non-empty reason string; an omitted field is refused. A story written after seeing a winning
+> chart is not a rationale ([G p.28]).
+
+It **never states that exactly one of `value`/`null_reason` may be populated per field**, while
+the answer sketch beside it (`{"<card field>": {"value": str|null, "null_reason": str|null}, ...}`)
+shows both keys typed and invites filling both. A field that states both is refused by
+`card_from_mapping` (`CARD_REASON_WITHOUT_NULL`); a natural reading of the prompt therefore costs
+a whole campaign. The failure is sampling-dependent - earlier campaigns parsed fine - so the
+defect is a latent prompt ambiguity, not a parser bug: the parser is the recording, and the
+recording stays literal.
+
+**Offline reproduction (this repository, no live call, no campaign).** A stub provider answering
+the both-populated shape three times drives the v5 prompt to exactly the controller's outcome: one
+campaign-scoped recording of three completed calls, `attempt_index` 1/2/3, every call's
+`refusal_code` `CARD_REASON_WITHOUT_NULL`, `reattempts == 2`, and the re-raised refusal. The v5
+fixed text contains neither "either" nor "never both" nor the exclusive `null_reason` rule - the
+new tests pin the same facts against the fixed tree. **Honest limit:** the live rows are the
+controller's report; this worktree carries no `data/` tree, so the campaign record itself is not
+re-read here, exactly as §10.1 and §11.1 record for their own deltas.
+
+### 12.2 The fix
+
+**One sentence of fixed text changes, and the rule takes its place.** The v5 card paragraph's
+package-authored sentence - the one that stated only the null branch and thereby left the
+both-populated reading open - is replaced by the explicit either-or rule. Every [G p.28] sentence
+stays byte-for-byte (the seven-field list; "A story written after seeing a winning chart is not a
+rationale ([G p.28])"); the v4 width-nudge paragraph and the v5 scale sentence are untouched
+byte-for-byte.
+
+```diff
+-Every card field must be present in your response. A field you cannot state is null WITH a
+-non-empty reason string; an omitted field is refused. A story written after seeing a winning
+-chart is not a rationale ([G p.28]).
++Every card field must be present in your response. Each card field is either a stated value with
++its `null_reason` null or omitted, or `value` null with a non-empty `null_reason` - never both; a
++field that carries a value and a `null_reason` together is refused and re-asked, and so is an
++omitted field. A story written after seeing a winning chart is not a rationale ([G p.28]).
+```
+
+(The diff's lines are wrapped for this document only; the constant carries them as one logical
+paragraph, its line pieces cut for the source's 100-column limit. The prompt pins this sentence by
+test: `test_p1_card_either_or.py::test_the_fixed_text_states_the_either_or_rule`.)
+
+**Why replace rather than append.** The ruling's sentence carries both halves of the old one ("or
+omitted" for the value branch; "a non-empty `null_reason`" for the null branch), so appending
+would leave the ambiguous sentence standing beside its own correction - two statements of the same
+contract, one of them readable as a licence to fill both. Replacing loses nothing (the
+null-with-reason option and the omitted-field refusal are both stated, now as the exclusive rule)
+and makes the "the old wording is gone" property testable rather than dependent on a reader
+applying the later sentence. This is recorded as an interpretation of "the fixed text gains one
+explicit sentence" (the paragraph gains the rule; the package-authored sentence it supersedes is
+not [G] text).
+
+**What stays exactly as it was.**
+
+* **The response sketch** (`{"value": str|null, "null_reason": str|null}`) is unchanged. It
+  declares the two keys' types; the exclusivity is stated in words, and the wire shape (and
+  therefore `PROMPT_SCHEMA_VERSION`) does not move.
+* **The parser.** `card_from_mapping` still refuses a value beside a reason with the same code
+  (`CARD_REASON_WITHOUT_NULL`) and the same message; null without a reason still refuses with
+  `CARD_NULL_WITHOUT_REASON`; a value with the `null_reason` key omitted is still accepted (the
+  key is read with `.get`). A malformed declaration refuses the **whole response** - there is no
+  cherry-picking a subset of hypotheses - and after the re-ask cap the campaign-level refusal
+  propagates.
+* **The re-ask policy.** `REASK_REFUSALS` and `MAX_PROPOSER_ATTEMPTS` are untouched; the fixed
+  text's "refused and re-asked" describes exactly the declared behaviour (both the
+  both-populated and the omitted-field codes are in `REASK_REFUSALS`).
+
+### 12.3 Versions (the axes, PD53)
+
+* `LLM_PROPOSER_POLICY_VERSION` **v5 -> `llm-p1-proposer-v6`**: the prompt *text* changed (PD53:
+  "a prompt change is a new `proposer_policy_version`, never a silent edit"), with the change list
+  in the constant's comment. It reaches every campaign record through the existing
+  `proposer.policy_version` -> `proposer_policy_version` field; no record field moves.
+* `PROMPT_SCHEMA_VERSION` **stays `p1-proposal-request-v2`**: the request block's wire shape did
+  not change.
+* `LLM_CRITIC_VERSION` **stays `llm-p1-critic-v2`**: no critic text, check or input changed.
+* Every v5 pin is carried to v6, never weakened: `test_p1_proposal_width.py` (`POLICY_V6`, the
+  renamed version-axis test, the renamed v4-nudge pin), `test_p1_resilience.py` (the recording,
+  campaign-record and dry-run evidence pins), and the new module's rule pins. The v4 width nudge
+  remains pinned **byte-for-byte**, and the v5 scale sentence remains pinned by
+  `test_p1_request_vocabularies.py` unchanged. (Earlier sections' statements that the proposer
+  policy "stays v5" - §11.3, `docs/phase1_llm_proposer.md` §12.1/§12.3 - record what the *critic*
+  delta left unmoved at its own moment; they are history, not current pins, and are not rewritten.)
+
+### 12.4 Invariants
+
+* **INV-20 the either-or rule is stated once, in the fixed text.**
+  `SYSTEM_PROMPT` contains the rule sentence verbatim: each field is either a stated value with
+  its `null_reason` null or omitted, or `value` null with a non-empty `null_reason`, "never both",
+  and both malformed shapes are "refused and re-asked"; the rule precedes the answer sketch; the
+  v5 sentence it replaces is absent.
+  (`test_p1_card_either_or.py::test_the_fixed_text_states_the_either_or_rule`,
+  `::test_the_old_ambiguous_wording_is_gone`, `::test_the_rule_is_stated_before_the_answer_sketch`.)
+* **INV-21 the recording stays literal.** The parser's refusals and messages are unchanged
+  (`CARD_REASON_WITHOUT_NULL` for a value beside a reason; `CARD_NULL_WITHOUT_REASON` for a null
+  with none; a value with the key omitted is accepted), the response sketch is unchanged, and
+  `REASK_REFUSALS`/`MAX_PROPOSER_ATTEMPTS` are the same frozenset and the same 3.
+  (`test_p1_card_either_or.py::test_a_value_with_a_reason_still_refuses_with_the_same_code`,
+  `::test_the_parser_accepts_both_legal_shapes`,
+  `::test_the_response_sketch_and_the_reask_sets_are_unchanged`.)
+* **INV-22 the re-ask path recovers or refuses exactly as declared, end to end.**
+  Malformed twice then valid: the third attempt is accepted, `reattempts == 2`, the first two
+  calls carry the refusal code and the third carries none, and all three carry the same prompt
+  hash and seed. Malformed three times: the campaign-level call raises
+  `CARD_REASON_WITHOUT_NULL`, and the recording names all three refused attempts.
+  (`test_p1_card_either_or.py::test_two_malformed_card_attempts_are_reasked_and_the_third_is_accepted`,
+  `::test_three_malformed_card_attempts_refuse_the_campaign_and_every_call_is_recorded`.)
+* **INV-23 the version axes move independently.** Policy v6; request schema v2; critic v2 - the
+  same two-axis property §9.3/§10.3/§11.3 state. The v4 nudge paragraph and the v5 scale sentence
+  are byte-for-byte unchanged. (`test_p1_proposal_width.py`,
+  `test_p1_request_vocabularies.py` unchanged.)
+* **INV-1..INV-19** hold unchanged: determinism, no overwrite, billed-means-recorded, bounded
+  attempts, the proposer-side vocabularies, the critic's record discipline and the v4/v5 text pins.
+
+### 12.5 Failure modes
+
+| Situation | Record | Outcome |
+|---|---|---|
+| the model still states a value and a reason together under v6 | three calls, each `refusal_code=CARD_REASON_WITHOUT_NULL`, `reattempts=2` | the campaign is refused exactly as before - but the row now contradicts an explicit printed rule, so the defect is self-evident in the evidence rather than latent in the prompt |
+| the model omits a field under v6 | `CARD_FIELD_MISSING`, re-asked up to the cap | unchanged (the new rule sentence says so in words) |
+| a caller reads the response sketch as a licence to fill both | the parser refuses the response whole (`CARD_REASON_WITHOUT_NULL`) | unchanged; the text now states the exclusivity the sketch's types never could |
+| a prompt edit drifts from the rule (a regression) | the rule pins fail offline | `test_p1_card_either_or.py` is the guard |
+| the dry run / fake provider | unchanged; the printed prompt hash moves by design (the system message is part of the hash) | policy v6 recorded beside it |
+
+### 12.6 Acceptance-test mapping
+
+| Brief's acceptance test | Test |
+|---|---|
+| the either-or rule is pinned in the fixed text | `tests/unit/search/test_p1_card_either_or.py::test_the_fixed_text_states_the_either_or_rule` (the rule sentence byte-for-byte, "never both", the two refusal clauses) |
+| the old ambiguous wording is gone | `::test_the_old_ambiguous_wording_is_gone` (the v5 sentence absent; the rule stated before the answer sketch by `::test_the_rule_is_stated_before_the_answer_sketch`) |
+| the parser's behaviour is unchanged (a value beside a reason refuses with the same code) | `::test_a_value_with_a_reason_still_refuses_with_the_same_code` (direct `parse_response`, `CARD_REASON_WITHOUT_NULL`, the same message), `::test_the_parser_accepts_both_legal_shapes`; the existing `test_p1_card_and_recording.py::test_an_empty_value_or_a_reason_beside_a_value_is_refused` stays green unchanged |
+| two malformed attempts then a valid response: the third attempt is accepted, `reattempts` records 2 | `::test_two_malformed_card_attempts_are_reasked_and_the_third_is_accepted` |
+| three malformed attempts: the campaign-level refusal propagates exactly as recorded | `::test_three_malformed_card_attempts_refuse_the_campaign_and_every_call_is_recorded` (through `run_fixture_campaign`, the C6 runner; the existing `test_p1_resilience.py` re-ask tests cover one re-ask to success and the cap on other codes, not this shape end to end) |
+| every v5 pin moves to v6 without weakening | `test_p1_proposal_width.py::test_the_policy_version_moved_to_v6_and_the_request_schema_did_not`, `::test_the_v4_width_nudge_is_carried_byte_for_byte_into_v6`; `test_p1_resilience.py::test_the_recording_names_the_reask_policy_version`, `::test_the_campaign_record_carries_the_bumped_policy_version`, `::test_the_dry_run_session_evidence_names_the_policy_and_the_attempts` |
+| the machinery is untouched | `test_p1_card_and_recording.py`, `test_p1_conformance.py`, `test_p1_critic_nonoverride.py`, `test_p1_request_vocabularies.py` - unchanged and green |
+
+### 12.7 Escalations
+
+16. **The either-or sentence is package-authored policy text.** No [G] page states card-field
+    exclusivity in those words; its basis is [G p.28]'s card ("Require: what is predicted, ..."),
+    the plan's nullable-with-reason discipline (plan ambiguity 9; "missing is never zero") and the
+    parser the 0C record already fixes (`CARD_REASON_WITHOUT_NULL`). The sentence is recorded here
+    for ratification; the rule has one home (`SYSTEM_PROMPT`), so a controller ruling that phrases
+    it differently moves one sentence and one version.
+17. **The fix states the rule; it does not guarantee the model obeys it.** Earlier v4/v5 campaigns
+    parsed fine, so the malformed shape is sampling-dependent. The cap stays three attempts (no
+    retry/sleep or cap change is commissioned, and adding one would itself be a policy change). If
+    v6's first live campaign still fails on this code, the refusal is the honest recorded outcome
+    and the row now names a contradiction with explicit text - evidence about the model, not a
+    silent prompt defect.
+18. **The brief's "gains one explicit sentence" is implemented as a replacement of the
+    package-authored sentence it supersedes, not as an append.** Rationale in §12.2; every [G p.28]
+    sentence and both carried v4/v5 pins are byte-for-byte. No decision-log entry:
+    `docs/decision_log.md` is outside this package's touch set, as in §10.7 item 12 and §11.7
+    item 15.
 

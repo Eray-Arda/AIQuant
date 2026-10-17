@@ -788,3 +788,104 @@ constant).
   `search/proposer/cli.py` threading is this package's own, and is flagged because the brief named
   one construction site and there are two.
 
+## 13. The card field's either-or rule (design delta, 2026-10-17; prompt policy v6)
+
+**Why, in one paragraph.** P1-REAL-0009's third attempt refused **in seconds**:
+
+```
+REFUSED: CARD_REASON_WITHOUT_NULL: hypotheses[3].card.what_is_predicted states a value and a
+null_reason together
+```
+
+with `proposer: calls=3`. The bounded re-ask policy worked exactly as declared - the live model
+returned the same malformed card shape on all three attempts, each call was recorded with its
+refusal code, and the third refusal was re-raised - so the campaign was refused rather than
+recorded with a cherry-picked subset. The cause is in the prompt: it never said that exactly one
+of `value`/`null_reason` may be populated per card field, while the answer sketch beside it
+(`{"value": str|null, "null_reason": str|null}`) shows both keys and invites filling both. The
+parser is the recording and was right; it stays untouched. The prompt now states the rule. (The
+failure is sampling-dependent: earlier v4/v5 campaigns parsed fine.) The full design is
+`specs/lpr_design.md` section 12.
+
+### 13.1 What changed, and what did not
+
+The system prompt's text changed; **nothing else did**. The request block stays **schema v2** (its
+wire shape is identical), the response sketch and the seven-field card contract are untouched,
+`parse_response` and its refusals are untouched (`CARD_REASON_WITHOUT_NULL` still refuses a value
+beside a reason, with the same message), the re-ask sets and cap are untouched, the frozen
+ceilings, the start list, the critic checks, the pipeline, the runner and the campaign record are
+untouched, and no campaign-record field is added, renamed or re-typed. The v4 width-nudge
+paragraph is carried **byte-for-byte** and the v5 scale sentence is unchanged. The two version
+axes move independently, as in sections 10.3 and 11.3: the *schema* names the request block's
+shape, the *policy* names the prompt that interprets it.
+
+### 13.2 The exact change
+
+The v5 card paragraph's package-authored sentence (the one that stated only the null branch) is
+replaced by the explicit either-or rule; the paragraph's other sentences are byte-for-byte:
+
+```diff
+-Every card field must be present in your response. A field you cannot state is null WITH a
+-non-empty reason string; an omitted field is refused. A story written after seeing a winning
+-chart is not a rationale ([G p.28]).
++Every card field must be present in your response. Each card field is either a stated value with
++its `null_reason` null or omitted, or `value` null with a non-empty `null_reason` - never both; a
++field that carries a value and a `null_reason` together is refused and re-asked, and so is an
++omitted field. A story written after seeing a winning chart is not a rationale ([G p.28]).
+```
+
+(The diff's lines are wrapped for this document only; the constant carries them as one logical
+paragraph. The [G p.28] sentences - the seven-field list and "A story written after seeing a
+winning chart is not a rationale ([G p.28])" - are verbatim.)
+
+Three properties are design, not prose:
+
+* **The rule has one home, and it reads before the sketch.** The exclusivity is stated in the
+  card paragraph, ahead of the answer sketch, so the sketch's two typed keys cannot be read as an
+  invitation to fill both. It is pinned byte-for-byte by
+  `test_p1_card_either_or.py::test_the_fixed_text_states_the_either_or_rule`.
+* **The old wording is gone, not shadowed.** The replacement carries both halves of the old
+  sentence ("or omitted" for the value branch; "a non-empty `null_reason`" for the null branch),
+  so nothing is lost and no second, ambiguous statement of the same contract stands beside the
+  rule. Pinned by `::test_the_old_ambiguous_wording_is_gone`.
+* **The record stays literal.** The parser's strictness is unchanged: a value beside a reason
+  still refuses with `CARD_REASON_WITHOUT_NULL`, the whole response is refused (never a
+  cherry-picked subset of hypotheses), the re-ask cap still bounds the spend, and after it the
+  campaign-level refusal propagates. Pinned by
+  `::test_a_value_with_a_reason_still_refuses_with_the_same_code` and the two end-to-end re-ask
+  tests.
+
+### 13.3 The policy-version bump (PD53)
+
+PD53: "a prompt change is a new `proposer_policy_version`, never a silent edit." The prompt text
+changed, so `LLM_PROPOSER_POLICY_VERSION` is **`llm-p1-proposer-v6`** (from `llm-p1-proposer-v5`),
+with the change list in the constant's comment. It reaches every campaign record through the
+existing `proposer.policy_version` -> `proposer_policy_version` field - no record field is added
+or renamed. `PROMPT_SCHEMA_VERSION` **stays `p1-proposal-request-v2`** (no wire-shape change), and
+`LLM_CRITIC_VERSION` stays **`llm-p1-critic-v2`** (no critic text, check or input changed) - both
+pinned by test. Every v5 pin is carried to v6, never weakened (`test_p1_proposal_width.py`,
+`test_p1_resilience.py`, the new `test_p1_card_either_or.py`).
+
+### 13.4 What to expect, and what is flagged
+
+* **The dry run still runs**; the fake provider reads the request block only, so its responses and
+  the cost lines are unchanged. The dry run's printed **proposer prompt hash moves by design**
+  (the system message is part of the hash) - that is what the policy version is recorded beside.
+* **The re-ask path is verified end to end offline.** With a stub provider returning the malformed
+  shape twice and then a valid response, the third attempt is accepted and `reattempts` records
+  `2`; with the malformed shape three times, the campaign-level call refuses with
+  `CARD_REASON_WITHOUT_NULL` and the recording names all three refused attempts. The existing
+  re-ask tests covered a different malformed code (one re-ask to success) and the cap on other
+  codes; the new module closes exactly that gap.
+* **Flagged: the either-or sentence is package-authored prompt text.** No [G] page states
+  card-field exclusivity in those words; its basis is [G p.28]'s card, the plan's
+  nullable-with-reason discipline and the parser the 0C record already fixes. It is recorded in
+  `specs/lpr_design.md` section 12.7 for ratification.
+* **Flagged: the fix states the rule; it does not guarantee the model obeys it.** The malformed
+  shape is sampling-dependent, and the re-ask cap stays three attempts (no cap or retry change is
+  commissioned). If the first v6 live campaign still fails on this code, the refusal is the honest
+  recorded outcome - and the row now names a contradiction with explicit printed text, which is
+  evidence about the model rather than a silent prompt defect.
+* **Flagged: `docs/status.md`'s "current policy of record" bullet still names `v5`.** It is the
+  controller's journal, not this package's file; the controller updates it on the merge.
+

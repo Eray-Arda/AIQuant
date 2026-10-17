@@ -4,8 +4,9 @@ The seven real Phase-1 campaigns (P1-REAL-0001..0007, ``data/reports/phase1/``, 
 proposals per round, all in the single family ``trend``, against ``search.hypotheses_max = 20`` -
 and P1-REAL-0007 ended on ``stopped_family_all_variants_failed`` with 2 unique evaluations of
 1,000. The system prompt's fixed text (policy **v4**, untouched by the later v5 scale-aware example
-of ``test_p1_request_vocabularies.py``) anchors the draw on the **request's own** ``limits`` keys
-and says the budget is there to be used, keeping [G p.28]'s quality bar ("not a target to fill with
+of ``test_p1_request_vocabularies.py`` and by the v6 card either-or rule of
+``test_p1_card_either_or.py``) anchors the draw on the **request's own** ``limits`` keys and says
+the budget is there to be used, keeping [G p.28]'s quality bar ("not a target to fill with
 duplicates"); the nudge paragraph is byte-for-byte what v4 shipped.
 
 What these tests pin:
@@ -15,7 +16,7 @@ What these tests pin:
   cannot go stale beside the request block it is sent with;
 * the values and the list reach the model only through the canonical request block, which every
   rendered prompt (and every prompt a provider actually receives) carries;
-* the version axes move independently: the prompt *text* moved to policy v5 while the request
+* the version axes move independently: the prompt *text* moved to policy v6 while the request
   block's *wire shape* stayed schema v2, and the critic's own version follows *its* prompt change
   (the section-12 polarity fix moved `llm-p1-critic-v1` -> `llm-p1-critic-v2`) - never this file's
   proposer delta (PD53).
@@ -54,10 +55,11 @@ from aiquant.search.proposer.prompt import (
     build_prompt,
 )
 
-#: The policy version the fixed text stands at (PD53: a prompt change is a new version): v5 is the
-#: scale-aware worked example (``test_p1_request_vocabularies.py``); the nudge text this file pins
-#: is v4's, byte-for-byte.
-POLICY_V5 = "llm-p1-proposer-v5"
+#: The policy version the fixed text stands at (PD53: a prompt change is a new version): v5 was
+#: the scale-aware worked example (``test_p1_request_vocabularies.py``) and v6 is the card
+#: either-or rule (``test_p1_card_either_or.py``); the nudge text this file pins is v4's,
+#: byte-for-byte.
+POLICY_V6 = "llm-p1-proposer-v6"
 
 #: The request block's schema, unchanged by a prompt-text change (the two axes are independent).
 REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
@@ -66,8 +68,8 @@ REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
 #: strategy line, ``trend_floor`` / ``trend_v1``): the example is not the start list.
 EXAMPLE_NAMES = frozenset({"trend"})
 
-#: The v4 nudge paragraph, byte-for-byte (the line pieces are the constant's own). Policy v5
-#: changed the worked example, not the nudge; this pin is what carries the v4 text forward.
+#: The v4 nudge paragraph, byte-for-byte (the line pieces are the constant's own). Policies v5
+#: and v6 changed other parts of the text, not the nudge; this pin carries the v4 text forward.
 WIDTH_NUDGE = (
     "The request's `limits` declare this request's budget: up to `max_hypotheses` distinct "
     "hypotheses, each with up to `max_variants_per_hypothesis` declared variants (the [G p.28] "
@@ -113,8 +115,8 @@ def test_the_old_ceiling_only_sentence_is_gone() -> None:
     assert "Propose at most the declared number of hypotheses." not in SYSTEM_PROMPT
 
 
-def test_the_v4_width_nudge_is_carried_byte_for_byte_into_v5() -> None:
-    """Policy v5 changed the worked example, not the nudge: the v4 paragraph is exactly present."""
+def test_the_v4_width_nudge_is_carried_byte_for_byte_into_v6() -> None:
+    """Policies v5 and v6 changed other text, not the nudge: the v4 paragraph is exactly present."""
     assert WIDTH_NUDGE in SYSTEM_PROMPT
 
 
@@ -183,16 +185,17 @@ def test_the_live_proposer_sends_the_nudge_and_the_declared_ceiling() -> None:
 
 
 # --------------------------------------------------------------------------- the version axes
-def test_the_policy_version_moved_to_v5_and_the_request_schema_did_not() -> None:
+def test_the_policy_version_moved_to_v6_and_the_request_schema_did_not() -> None:
     """PD53's two axes: the prompt text is a new policy version; the wire shape is untouched.
 
     The same rule the section-9 delta followed in the other direction: there the request block's
     shape changed (schema v1 -> v2) and the text followed in the same change; here only the text
-    changed (twice: v4's nudge, then v5's scale-aware example), so the schema stays v2. The
-    critic's version is its own axis: section 12's polarity fix changed *the critic's* prompt, so
-    ``LLM_CRITIC_VERSION`` moved to v2 there - not here, and not because of v5.
+    changed (three times: v4's nudge, v5's scale-aware example, then v6's card either-or rule), so
+    the schema stays v2. The critic's version is its own axis: section 12's polarity fix changed
+    *the critic's* prompt, so ``LLM_CRITIC_VERSION`` moved to v2 there - not here, and not because
+    of v5 or v6.
     """
-    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V5
+    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V6
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
     assert LLM_CRITIC_VERSION == "llm-p1-critic-v2"
 
