@@ -261,10 +261,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=DEFAULT_WORKERS,
         help=(
-            "evaluation workers for --mode campaign ([G p.32]: CPU-bound independent walks go "
-            "through the fork pool, capped by parallel.MAX_WORKERS); 1 runs the serial reference "
-            "path. Every ledger, budget and registry write stays in the parent either way, and the "
-            "record publishes the workers actually used and why"
+            "evaluation workers for --mode campaign ([G p.32]: the panel is published once to "
+            "shared memory and each evaluation's day chunks attach read-only, capped by "
+            "parallel.MAX_WORKERS); 1 runs the serial reference path. Every ledger, budget and "
+            "registry write stays in the parent either way, and the record publishes the workers "
+            "actually used and why"
         ),
     )
     parser.add_argument(

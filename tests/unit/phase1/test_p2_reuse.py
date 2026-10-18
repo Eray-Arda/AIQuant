@@ -230,6 +230,8 @@ def _counting_evaluate(monkeypatch: pytest.MonkeyPatch, calls: list[str]) -> Non
         multiplier: int,
         cost_model: Any,
         declared_parameters: object = (),
+        shared_panel: object = None,
+        day_chunks: int = 1,
     ) -> Any:
         calls.append(program.canonical_hash)
         return real(
@@ -238,6 +240,8 @@ def _counting_evaluate(monkeypatch: pytest.MonkeyPatch, calls: list[str]) -> Non
             multiplier=multiplier,
             cost_model=cost_model,
             declared_parameters=declared_parameters,
+            shared_panel=shared_panel,
+            day_chunks=day_chunks,
         )
 
     monkeypatch.setattr(pipeline_module, "_evaluate", counting)
@@ -260,6 +264,8 @@ def _failing_evaluate(monkeypatch: pytest.MonkeyPatch, digest: str) -> None:
         multiplier: int,
         cost_model: Any,
         declared_parameters: object = (),
+        shared_panel: object = None,
+        day_chunks: int = 1,
     ) -> Any:
         if program.canonical_hash == digest and multiplier == 1:
             raise KeyError("binance_usdm:DASHUSDT")
@@ -269,6 +275,8 @@ def _failing_evaluate(monkeypatch: pytest.MonkeyPatch, digest: str) -> None:
             multiplier=multiplier,
             cost_model=cost_model,
             declared_parameters=declared_parameters,
+            shared_panel=shared_panel,
+            day_chunks=day_chunks,
         )
 
     monkeypatch.setattr(pipeline_module, "_evaluate", failing)
@@ -761,17 +769,17 @@ def _registry_view(registry: Registry, campaign_id: str) -> dict[str, Any]:
     }
 
 
-def test_the_fork_pool_and_the_serial_path_agree_with_reuse_on(
+def test_the_parallel_path_and_the_serial_path_agree_with_reuse_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """§15 with the option on: the pool's campaign equals the serial one, byte for byte.
+    """§15 with the option on: the parallel campaign equals the serial one, byte for byte.
 
     Each label runs the same two campaigns (a prior one with two failed walks, then a
     reuse-enabled one that walks those two and reuses the rest) against its own registry: the
     registry rows, the lifecycle events, the counts and the record's canonical bytes must be
     identical, so the reuse resolution provably happens in the parent — before dispatch — on both
     paths. The prior campaign's failure is keyed on the compiled hash, never on a call counter, so
-    the fork pool runs the identical experiment.
+    the spawned day-chunk pool runs the identical experiment.
     """
     spec, spec_path, tape = _fixture(tmp_path)
     site_a, panel_a = _site_on(tape, tmp_path / "a", spec, spec_path, campaign_id="P2-POOL-A")
@@ -849,7 +857,7 @@ def test_the_fork_pool_and_the_serial_path_agree_with_reuse_on(
     assert json.dumps(runtime_serial, sort_keys=True) == json.dumps(runtime_pool, sort_keys=True)
     assert json.dumps(serial_doc, sort_keys=True) == json.dumps(pool_doc, sort_keys=True)
     assert workers_serial["mode"] == "serial"
-    assert workers_pool["mode"] == "fork_pool"
+    assert workers_pool["mode"] == "shared_panel_day_chunks"
     assert workers_pool["workers"] == 4
     assert workers_pool["reason"] is None
 

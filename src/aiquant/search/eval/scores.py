@@ -44,6 +44,7 @@ __all__ = [
     "ScoreCell",
     "ScoreRows",
     "auxiliary_rows",
+    "check_expression_fields",
     "decision_scores_from_rows",
     "ordering_operand",
     "ranked_cross_section",
@@ -323,6 +324,21 @@ def _included(mask_cell: Value, score_cell: Value) -> tuple[bool, str | None]:
     if isinstance(score_cell, Missing):
         return False, str(score_cell.reason)
     return True, None
+
+
+def check_expression_fields(expr: object, build: PanelBuild) -> None:
+    """Refuse an expression naming a field this panel cannot provide (the serial check, one place).
+
+    The chunked evaluation path validates its expressions **in the parent** before any worker
+    starts, so a program naming an absent column refuses with exactly the serial path's
+    ``EvaluationInputError`` and message. This is the public name of that check; it changes no
+    behaviour and returns nothing.
+
+    Raises:
+        EvaluationInputError: a referenced field (or a windowed field's source column) is not a
+            column of this panel.
+    """
+    _check_fields(expr, build)
 
 
 def _check_fields(expr: object, build: PanelBuild) -> None:

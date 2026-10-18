@@ -307,11 +307,11 @@ def test_serial_and_parallel_runs_agree_across_rounds(
 ) -> None:
     """[G p.32]'s parallelism contract holds for a multi-round campaign: the same records.
 
-    The fork pool takes the rounds' evaluation batches while every ledger, budget and critic write
-    stays in the parent, in declared order; the two runs' records differ only in the workers block
-    that must report how each actually ran (a requested parallelism is never reported as used).
-    Both runs pass the **same declared clock** (their own fresh stub), so the measured runtime/cost
-    block is identical too — the run shape reads it the same number of times.
+    The shared-panel day chunks take the rounds' evaluations while every ledger, budget and critic
+    write stays in the parent, in declared order; the two runs' records differ only in the workers
+    block that must report how each actually ran (a requested parallelism is never reported as
+    used). Both runs pass the **same declared clock** (their own fresh stub), so the measured
+    runtime/cost block is identical too — the run shape reads it the same number of times.
     """
     spec, spec_path = frozen_short_span_with_room
     site = _site(tmp_path, tag="site-workers")
@@ -332,7 +332,7 @@ def test_serial_and_parallel_runs_agree_across_rounds(
     pooled = executions["pool"]
     serial = executions["serial"]
     assert pooled.workers == 2
-    assert pooled.workers_mode == "fork_pool"
+    assert pooled.workers_mode == "shared_panel_day_chunks"
     assert pooled.workers_reason is None
     assert serial.workers == 1
     assert serial.workers_mode == "serial"

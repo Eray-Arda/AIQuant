@@ -1270,7 +1270,7 @@ def test_the_evaluation_pool_is_byte_identical_to_serial(tmp_path: Path) -> None
     execution = pool.outcome.execution
     # the run reports the parallelism it actually used, and the serial one does not claim any
     assert execution.workers == 4
-    assert execution.workers_mode == "fork_pool"
+    assert execution.workers_mode == "shared_panel_day_chunks"
     assert execution.workers_reason is None
     assert serial.outcome.execution.workers == 1
     assert serial.outcome.execution.workers_mode == "serial"
@@ -1294,7 +1294,7 @@ def test_the_evaluation_pool_is_byte_identical_to_serial(tmp_path: Path) -> None
     assert canonical_json(serial_doc) == canonical_json(pool_doc)  # every other field is identical
     assert workers_pool == {
         "workers": 4,
-        "mode": "fork_pool",
+        "mode": "shared_panel_day_chunks",
         "reason": None,
         "cap": MAX_WORKERS,
     }
@@ -1405,6 +1405,8 @@ def test_a_worker_crash_is_that_candidates_recorded_failure(
         multiplier: int,
         cost_model: object,
         declared_parameters: object = (),
+        shared_panel: object = None,
+        day_chunks: int = 1,
     ) -> object:
         if multiplier == 1 and getattr(program, "canonical_hash", None) == target:
             raise KeyError("binance_usdm:DASHUSDT")
@@ -1414,6 +1416,8 @@ def test_a_worker_crash_is_that_candidates_recorded_failure(
             multiplier=multiplier,
             cost_model=cost_model,
             declared_parameters=declared_parameters,
+            shared_panel=shared_panel,
+            day_chunks=day_chunks,
         )
 
     monkeypatch.setattr(pipeline_module, "_evaluate", failing_evaluate)
@@ -1432,7 +1436,7 @@ def test_a_worker_crash_is_that_candidates_recorded_failure(
     )
     execution = result.outcome.execution
     counts = execution.counts
-    assert execution.workers_mode == "fork_pool"
+    assert execution.workers_mode == "shared_panel_day_chunks"
     exits = pipeline_exits(execution)
     assert exits["evaluation_failed:KeyError"] == 1
     assert "unexpected:KeyError" in counts.failure_reasons
