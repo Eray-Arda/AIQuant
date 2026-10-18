@@ -780,6 +780,7 @@ def test_the_record_and_its_exit_breakdown_are_persisted(
         stage
         in {
             "compile_refused",
+            "admission",
             "duplicate",
             "pre_evaluation_refused",
             "evaluation_failed",
