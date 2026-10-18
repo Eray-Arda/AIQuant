@@ -56,7 +56,7 @@ from aiquant.campaigns.interfaces import (
     Proposal,
     ProposerRequest,
 )
-from aiquant.campaigns.parallel import MAX_WORKERS
+from aiquant.campaigns.parallel import MAX_WORKERS, worker_cap
 from aiquant.campaigns.pipeline import (
     NEIGHBORHOOD_SIZE_EXCEEDED,
     BudgetAuthority,
@@ -101,6 +101,7 @@ from aiquant.registry.trials import (
 )
 from aiquant.runs.numbers import fraction_text
 from aiquant.search.eval import frozen_portfolio_specification
+from aiquant.search.eval.panel_sharing import SharedPanel
 from aiquant.search.eval.panelcache import PanelCache
 from aiquant.search.eval.result import store_series
 from aiquant.search.eval.world import WorldTables
@@ -697,10 +698,14 @@ def run_p2_campaign(
             directory persists it for later campaigns on the same world. A hit is byte-identical to
             a cold build; a version, world-digest or payload-digest mismatch rebuilds.
         workers: the requested evaluation workers ([G p.32]: capped by
-            ``aiquant.campaigns.parallel.MAX_WORKERS``). The walks are CPU-bound pure Python and
-            independent per specification, so the fork pool takes them while **every** ledger,
-            budget and registry write stays in the parent, in declared order; the record publishes
-            the workers actually used and why (never the requested count alone).
+            ``aiquant.campaigns.parallel.MAX_WORKERS``). The walks are CPU-bound pure Python, so
+            ``workers > 1`` publishes the decision panel **once** to shared memory and each
+            evaluation's compiled expressions are evaluated over contiguous day chunks in spawned
+            workers attached read-only (``specs/shared_eval_design.md``); no Python-object panel or
+            world heap is inherited, so memory does not scale with the worker count. Every ledger,
+            budget and registry write stays in the parent, in declared order, and the record
+            publishes the workers actually used and why (never the requested count alone).
+            ``--workers 1`` is the serial reference path.
         declared: the D148 declared venue baseline (the frozen PB5 artefact, built by
             :func:`aiquant.phase1.benchmark.declared_venue_baseline`) **with the grid it covers**.
             The entry hands the series to the runner's ``declared_baseline`` parameter and runs the
@@ -881,35 +886,47 @@ def run_p2_campaign(
 
         round_recorder = _record_round
     campaign_started = clock()
-    outcome = run_campaign(
-        settings=settings,
-        campaign_id=config.campaign_id,
-        seed=config.seed,
-        expected_block=config.expected_block,
-        design=site.design,
-        world=world,
-        manifest=site.manifest,
-        world_root=site.root,
-        decisions=grid,
-        return_days=grid,
-        proposer=logged_proposer,
-        budget=budget,
-        seed_manifest=seed_manifest,
-        declared_baseline=None if declared is None else declared.baseline,
-        declared_baseline_note=config.declared_baseline_note,
-        critic=logged,
-        critic_evidence=_CriticEvidence(critic, config.campaign_id),
-        workers=workers,
-        panel=panel,
-        rounds=campaign_rounds,
-        reuse_prior_evaluations=reuse_prior_evaluations,
-        prior_evaluations=prior_evaluations,
-        timer=clock,
-        # the operator's batch progress lines go through the same sink as the cost plan (§19.4):
-        # evidence only, never a record field, so the record's bytes do not depend on this sink
-        progress=cost_log,
-        round_recorder=round_recorder,
-    )
+    # The panel is published **once** for this campaign (specs/shared_eval_design.md §3): its exact
+    # columns become one shared block, and every evaluation's day chunks attach read-only. Spawned
+    # workers inherit no Python panel or world heap, so the worker count no longer scales memory
+    # ([G p.32]). ``--workers 1`` publishes nothing: the serial reference path runs unchanged.
+    shared_panel: SharedPanel | None = None
+    if worker_cap(workers) > 1:
+        shared_panel = SharedPanel.from_build(panel)
+    try:
+        outcome = run_campaign(
+            settings=settings,
+            campaign_id=config.campaign_id,
+            seed=config.seed,
+            expected_block=config.expected_block,
+            design=site.design,
+            world=world,
+            manifest=site.manifest,
+            world_root=site.root,
+            decisions=grid,
+            return_days=grid,
+            proposer=logged_proposer,
+            budget=budget,
+            seed_manifest=seed_manifest,
+            declared_baseline=None if declared is None else declared.baseline,
+            declared_baseline_note=config.declared_baseline_note,
+            critic=logged,
+            critic_evidence=_CriticEvidence(critic, config.campaign_id),
+            workers=workers,
+            panel=panel,
+            rounds=campaign_rounds,
+            reuse_prior_evaluations=reuse_prior_evaluations,
+            prior_evaluations=prior_evaluations,
+            timer=clock,
+            # the operator's batch progress lines go through the same sink as the cost plan (§19.4):
+            # evidence only, never a record field, so the record's bytes do not depend on this sink
+            progress=cost_log,
+            round_recorder=round_recorder,
+            shared_panel=shared_panel,
+        )
+    finally:
+        if shared_panel is not None:
+            shared_panel.close()
     campaign_finished = clock()
     campaign_seconds = campaign_finished - campaign_started
     _record_grid_and_limits(
@@ -1111,9 +1128,11 @@ def panel_cache_block(cache: PanelCache, world: Any) -> Mapping[str, object]:
 def workers_block(execution: CampaignExecution) -> Mapping[str, object]:
     """How one campaign's evaluations ran: the workers used, the mode and the reason ([G p.32]).
 
-    ``workers`` is the largest evaluation batch that actually ran under the fork pool, ``mode`` is
-    ``fork_pool`` only when the pool ran, and ``reason`` names why the serial reference path was
-    kept (``worker_cap_is_one``, ``a_single_evaluation_has_no_pool`` or
+    ``workers`` is the largest evaluation parallelism that actually ran (the day-chunk count on
+    the shared-panel path, the fork pool's size on the reference path), ``mode`` is
+    ``shared_panel_day_chunks`` when the shared panel's day chunks ran and ``fork_pool`` when the
+    C6 pool did, and ``reason`` names why the serial reference path was kept
+    (``worker_cap_is_one``, ``a_single_evaluation_has_no_pool`` or
     ``a_feature_cache_is_parent_state``). The cap is the declared host-local ceiling, published so
     a reader sees the bound the count sits under.
     """

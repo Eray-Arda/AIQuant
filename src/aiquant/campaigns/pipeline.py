@@ -67,7 +67,8 @@ from aiquant.search.eval import (
     evaluation_cost_model,
 )
 from aiquant.search.eval.errors import EvaluationError
-from aiquant.search.eval.features import PANEL_FIELDS
+from aiquant.search.eval.features import PANEL_FIELDS, PanelBuild
+from aiquant.search.eval.panel_sharing import SharedPanel
 from aiquant.search.eval.world import WorldTables
 from aiquant.search.stats.bootstrap import SeededPlan
 from aiquant.search.stats.primary import PrimaryTestReport, primary_test
@@ -310,9 +311,14 @@ class CampaignExecution:
     notes: tuple[str, ...] = field(default_factory=tuple)
     neighborhood_trials: tuple[NeighborhoodTrial, ...] = field(default_factory=tuple)
     #: The evaluations workers actually used (the largest batch that ran), and why the serial path
-    #: was kept when it was (``None`` means the fork pool ran). One shape with the C6 phases.
+    #: was kept when it was (``None`` means a pool ran). One shape with the C6 phases.
     workers: int = 1
     workers_reason: str | None = "worker_cap_is_one"
+    #: Which parallel path ran when ``workers_reason`` is ``None``: ``fork_pool`` (the C6 pool, one
+    #: call per candidate) or ``shared_panel_day_chunks`` (the campaign's shared-panel path: one
+    #: evaluation's day chunks across the workers, items serial in the parent). The default keeps
+    #: every caller that predates the shared panel byte-identical.
+    workers_strategy: str = "fork_pool"
     #: The canonical hashes an evaluation actually ran for, in declared order — the ledger's own
     #: attempted set (completed, failed and neighborhood evaluations alike, [G p.26]/C6-R3). A
     #: driver that runs this pipeline once per **round** (``specs/p2_design.md`` §14) takes the
@@ -360,8 +366,10 @@ class CampaignExecution:
 
     @property
     def workers_mode(self) -> str:
-        """The mode actually used: the pool only when it ran and no reason was recorded."""
-        return "fork_pool" if self.workers_reason is None and self.workers > 1 else "serial"
+        """The mode actually used: serial, or the parallel strategy that ran."""
+        if self.workers_reason is not None or self.workers <= 1:
+            return "serial"
+        return self.workers_strategy
 
 
 #: The pre-evaluation refusal code of a declaration conflict (see :func:`_declaration_conflict`).
@@ -598,6 +606,8 @@ def _evaluate(
     multiplier: int,
     cost_model: CostModel,
     declared_parameters: tuple[tuple[str, Fraction], ...] = (),
+    shared_panel: SharedPanel | None = None,
+    day_chunks: int = 1,
 ) -> EvaluationOutcome:
     """One evaluation through the C3 entry point (the only accepted compiled form).
 
@@ -606,6 +616,13 @@ def _evaluate(
     input of the walk, so the evaluation binds it (never the panel, never a default). The default
     ``()`` is the certified case — a unit that reads no symbol — and is what a caller that has no
     declaration to pass gets.
+
+    ``shared_panel``/``day_chunks`` are the campaign's parallel plan
+    (``specs/shared_eval_design.md``): when both are set and the chunk count exceeds one, the
+    compiled expressions are evaluated over
+    contiguous day chunks in spawned workers attached to the shared panel; everything else (the
+    account walk, the summary, the packet, the IC) runs here, unchanged. ``None``/``1`` is the
+    certified serial path.
     """
     return evaluate_trial(
         EvaluationRequest(
@@ -620,6 +637,8 @@ def _evaluate(
             materialize_packet_at="screened",
             panel=request.panel,
             declared_parameters=declared_parameters,
+            shared_panel=None if shared_panel is None else shared_panel.ref,
+            day_chunks=day_chunks,
         )
     )
 
@@ -709,15 +728,29 @@ def _evaluate_one(
     multiplier: int,
     cost_model: Any,
     declared_parameters: tuple[tuple[str, Fraction], ...] = (),
+    shared_panel: SharedPanel | None = None,
+    day_chunks: int = 1,
 ) -> EvaluationOutcome | _FailedEvaluation:
     """The serial reference of one evaluation, with a raised exception captured as data."""
     try:
+        if shared_panel is None:
+            # the certified call shape: no extra keywords, so a caller's own wrapper of
+            # ``_evaluate`` keeps working unchanged on every non-shared path
+            return _evaluate(
+                request,
+                program,
+                multiplier=multiplier,
+                cost_model=cost_model,
+                declared_parameters=declared_parameters,
+            )
         return _evaluate(
             request,
             program,
             multiplier=multiplier,
             cost_model=cost_model,
             declared_parameters=declared_parameters,
+            shared_panel=shared_panel,
+            day_chunks=day_chunks,
         )
     except Exception as exc:  # a crash is a candidate-level outcome, never a death
         return _FailedEvaluation(
@@ -731,24 +764,51 @@ def _evaluate_batch(
     *,
     cost_model: Any,
     workers: int,
-) -> tuple[tuple[EvaluationOutcome | _FailedEvaluation, ...], int, str | None, float | None]:
-    """Run one batch of evaluations in declared order: the serial reference, or the fork pool.
+    shared_panel: SharedPanel | None = None,
+    day_chunks: int = 1,
+) -> tuple[tuple[EvaluationOutcome | _FailedEvaluation, ...], int, str | None, float | None, str]:
+    """Run one batch of evaluations in declared order: the shared-panel plan, or the fork pool.
 
     The parent performs every ledger write (authorize before the batch, screen and record after it)
-    in declared order; the workers only walk, so no worker ever touches the registry, the budget or
-    a file (``parallel.py``'s rule 1). The pool is created by :func:`~aiquant.campaigns.parallel.
-    map_declared` for this batch alone and inherits the loaded world copy-on-write: the world is
-    built **once per campaign** in the parent, never per candidate.
+    in declared order; a worker only walks, so no worker ever touches the registry, the budget or a
+    file (``parallel.py``'s rule 1).
+
+    **The shared-panel path** (``shared_panel`` set and ``day_chunks > 1``) runs the batch's items
+    **serially in the parent** and parallelizes **inside each evaluation**: the compiled
+    expressions are split over contiguous day chunks and evaluated by spawned workers attached to
+    the one shared panel (``specs/shared_eval_design.md``). No Python-object panel or world heap is
+    inherited, so the worker count no longer scales memory; a single evaluation (a neighborhood
+    slot, a cost scenario) gets the parallel speedup too. The fork pool is not used here.
+
+    **The fork path** (no shared panel) is the certified reference: one call per item through
+    :func:`~aiquant.campaigns.parallel.map_declared`, which inherits the loaded world copy-on-write.
 
     Returns:
-        ``(results, workers_used, reason, seconds)`` — the results in declared order, the **actual**
-        worker count, the reason the serial path was kept (``None`` when the pool ran), and the
-        batch's measured wall seconds (``None`` when the request declares no timer: missing is never
-        a zero, §16.4), so a campaign never reports a parallelism it did not use and never a
-        runtime it did not measure.
+        ``(results, workers_used, reason, seconds, mode)`` — the results in declared order, the
+        **actual** worker count (the chunk count on the shared path), the reason the serial path
+        was kept (``None`` when a parallel path ran), the batch's measured wall seconds (``None``
+        when the request declares no timer: missing is never a zero, §16.4), and the mode word the
+        progress report and the execution publish (``serial``, ``fork_pool`` or
+        ``shared_panel_day_chunks``).
     """
-    global _WORKER_EVALUATION, _WORKER_COST_MODEL  # noqa: PLW0603 - the fork inherits them
     cap = worker_cap(workers)
+    if shared_panel is not None and cap > 1 and day_chunks > 1 and len(items) > 0:
+        started = None if request.timer is None else request.timer()
+        results = tuple(
+            _evaluate_one(
+                request,
+                program,
+                multiplier=multiplier,
+                cost_model=cost_model,
+                declared_parameters=declared,
+                shared_panel=shared_panel,
+                day_chunks=day_chunks,
+            )
+            for program, multiplier, declared in items
+        )
+        seconds = None if started is None or request.timer is None else request.timer() - started
+        return (results, day_chunks, None, seconds, "shared_panel_day_chunks")
+    global _WORKER_EVALUATION, _WORKER_COST_MODEL  # noqa: PLW0603 - the fork inherits them
     if cap <= 1:
         reason = "worker_cap_is_one"
     elif len(items) <= 1:
@@ -770,7 +830,7 @@ def _evaluate_batch(
             for program, multiplier, declared in items
         )
         seconds = None if started is None or request.timer is None else request.timer() - started
-        return (results, 1, reason, seconds)
+        return (results, 1, reason, seconds, "serial")
     _WORKER_EVALUATION = request
     _WORKER_COST_MODEL = cost_model
     started = None if request.timer is None else request.timer()
@@ -780,7 +840,7 @@ def _evaluate_batch(
         _WORKER_EVALUATION = None
         _WORKER_COST_MODEL = None
     seconds = None if started is None or request.timer is None else request.timer() - started
-    return (tuple(run.results), run.workers, None, seconds)
+    return (tuple(run.results), run.workers, None, seconds, "fork_pool")
 
 
 def _merge_workers(
@@ -807,25 +867,29 @@ def _report_batch(
     workers: int,
     reason: str | None,
     seconds: float | None,
+    mode: str | None = None,
 ) -> None:
     """One progress line for one finished evaluation batch (§19.4), or nothing when no sink is set.
 
     The line names the stage the batch belongs to (``evaluation`` for the 1x walks,
     ``cost_scenario`` for the PD42 2x/3x walks, ``neighborhood_slot`` for the PD52 slots), its
     size, the mode and worker count the batch **actually** ran with, and its measured seconds.
-    A batch with no declared clock says ``unmeasured`` rather than a zero ([G p.7]: missing is never
-    zero), and an **empty** batch writes nothing at all: a stage that evaluates nothing did no work,
-    and a line for it would read as progress. This is operator evidence through the caller's own log
-    sink: it is not written into the record, not part of any result, and never an input to a
-    decision, so a campaign with no sink behaves exactly as before.
+    ``mode`` is the path the batch used (``serial``, ``fork_pool`` or
+    ``shared_panel_day_chunks``); ``None`` derives it from the reason exactly as before, so every
+    caller that predates the shared panel reports the same line as it always did. A batch with no
+    declared clock says ``unmeasured`` rather than a zero ([G p.7]: missing is never zero), and an
+    **empty** batch writes nothing at all: a stage that evaluates nothing did no work, and a line
+    for it would read as progress. This is operator evidence through the caller's own log sink: it
+    is not written into the record, not part of any result, and never an input to a decision, so a
+    campaign with no sink behaves exactly as before.
     """
     if sink is None or size == 0:
         return
-    mode = "serial" if reason is not None else "fork_pool"
+    actual = mode if mode is not None else ("serial" if reason is not None else "fork_pool")
     measured = "unmeasured" if seconds is None else f"{seconds:.3f}"
     detail = "" if reason is None else f" reason={reason}"
     sink(
-        f"progress: stage={stage} batch={size} mode={mode} workers={workers} "
+        f"progress: stage={stage} batch={size} mode={actual} workers={workers} "
         f"seconds={measured}{detail}"
     )
 
@@ -875,14 +939,52 @@ def _candidate_hash(candidate: CandidateOutcome | None) -> str:
     return candidate.canonical_hash
 
 
-def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> CampaignExecution:
+def execute_campaign(
+    request: CampaignRequest,
+    *,
+    budget: BudgetAuthority,
+    shared_panel: SharedPanel | None = None,
+) -> CampaignExecution:
     """Run one campaign's stages 0-7 over the declared proposals.
+
+    Args:
+        request: everything the campaign is a pure function of.
+        budget: the evaluation budget authority ([G p.28]).
+        shared_panel: the panel published once for this campaign
+            (``panel_sharing.SharedPanel``; ``specs/shared_eval_design.md``). When it is given,
+            the request supplies the built panel and the capped workers exceed one, every
+            evaluation batch uses the shared-panel day-chunk path; the pipeline never publishes a
+            panel on its own, so a caller that does not pass one keeps the certified fork path.
+            It is the caller's object and the caller closes it (``run_campaign`` builds it once).
 
     Raises:
         CampaignError: a boundary refusal; a proposal that does not compile is **recorded** with its
             refusal code rather than raised, and the budget ceiling raises
             ``BUDGET_CEILING_REACHED`` ([G p.28]).
     """
+    cap = worker_cap(request.workers)
+    if shared_panel is not None and request.panel is None:
+        raise CampaignError(
+            "a shared panel is published from the campaign's built panel, but this request "
+            "carries none; pass CampaignRequest.panel alongside it",
+            CampaignRefusal.CANDIDATE_NOT_COMPILED,
+        )
+    if shared_panel is not None and isinstance(request.panel, PanelBuild):
+        reference = shared_panel.ref
+        if reference.days != tuple(request.panel.days) or reference.assets != tuple(
+            request.panel.panel.assets
+        ):
+            raise CampaignError(
+                "the shared panel's rows or assets are not the campaign's built panel; no "
+                "evaluation is dispatched against a mismatched panel",
+                CampaignRefusal.CAMPAIGN_COUNT_MISMATCH,
+            )
+    shared_chunks = 0
+    if shared_panel is not None and cap > 1:
+        shared_chunks = min(cap, shared_panel.ref.row_count)
+    batch_shared = shared_panel if shared_chunks > 1 else None
+    batch_chunks = shared_chunks if batch_shared is not None else 1
+    workers_strategy = "shared_panel_day_chunks" if batch_shared is not None else "fork_pool"
     _check_alignment(request)
     cost_model = evaluation_cost_model()
     ledger = _Ledger(
@@ -1050,7 +1152,13 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             _authorize(budget, digest, request)
             queued.add(digest)
             batch.append((index, proposal, program, digest))
-        results, batch_workers, batch_reason, batch_seconds = _evaluate_batch(
+        (
+            results,
+            batch_workers,
+            batch_reason,
+            batch_seconds,
+            batch_mode,
+        ) = _evaluate_batch(
             request,
             tuple(
                 (program, 1, proposal.variant.declared_parameters)
@@ -1058,6 +1166,8 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             ),
             cost_model=cost_model,
             workers=request.workers,
+            shared_panel=batch_shared,
+            day_chunks=batch_chunks,
         )
         _report_batch(
             request.progress,
@@ -1066,6 +1176,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             workers=batch_workers,
             reason=batch_reason,
             seconds=batch_seconds,
+            mode=batch_mode,
         )
         if batch_seconds is not None and evaluation_seconds is not None:
             evaluation_seconds += batch_seconds
@@ -1164,7 +1275,13 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             continue
         cost_batch.append((index, 2))
         cost_batch.append((index, 3))
-    cost_results, batch_workers, batch_reason, batch_seconds = _evaluate_batch(
+    (
+        cost_results,
+        batch_workers,
+        batch_reason,
+        batch_seconds,
+        batch_mode,
+    ) = _evaluate_batch(
         request,
         tuple(
             _walk(ledger, _candidate_hash(outcomes[index]), multiplier)
@@ -1172,6 +1289,8 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         ),
         cost_model=cost_model,
         workers=request.workers,
+        shared_panel=batch_shared,
+        day_chunks=batch_chunks,
     )
     _report_batch(
         request.progress,
@@ -1180,6 +1299,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         workers=batch_workers,
         reason=batch_reason,
         seconds=batch_seconds,
+        mode=batch_mode,
     )
     if batch_seconds is not None and evaluation_seconds is not None:
         evaluation_seconds += batch_seconds
@@ -1378,7 +1498,13 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             )
         for _slot_index, _slot, slot_digest, _slot_program in slot_batch:
             _authorize(budget, slot_digest, request)
-        slot_results, batch_workers, batch_reason, _batch_seconds = _evaluate_batch(
+        (
+            slot_results,
+            batch_workers,
+            batch_reason,
+            _batch_seconds,
+            batch_mode,
+        ) = _evaluate_batch(
             request,
             tuple(
                 (slot_program, 1, owner_declaration)
@@ -1386,6 +1512,8 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             ),
             cost_model=cost_model,
             workers=request.workers,
+            shared_panel=batch_shared,
+            day_chunks=batch_chunks,
         )
         _report_batch(
             request.progress,
@@ -1394,6 +1522,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
             workers=batch_workers,
             reason=batch_reason,
             seconds=_batch_seconds,
+            mode=batch_mode,
         )
         if _batch_seconds is not None and evaluation_seconds is not None:
             evaluation_seconds += _batch_seconds
@@ -1557,6 +1686,7 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         notes=notes,
         workers=workers_used,
         workers_reason=workers_reason,
+        workers_strategy=workers_strategy,
         neighborhood_trials=tuple(neighborhood_trials),
         evaluated_hashes=tuple(ledger.unique_hashes),
         evaluation_seconds=evaluation_seconds,

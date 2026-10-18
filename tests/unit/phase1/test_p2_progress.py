@@ -75,6 +75,7 @@ def _run(
     *,
     cost_log: Any = None,
     campaign_id: str = "P2-TEST-PROGRESS-0001",
+    workers: int = 1,
 ) -> Any:
     """One fixture-scale campaign through the entry (the tests' single call site)."""
     return run_p2_campaign(
@@ -90,6 +91,7 @@ def _run(
         summary=summary,
         cost_log=cost_log,
         clock=stub_clock(),
+        workers=workers,
     )
 
 
@@ -169,6 +171,28 @@ def test_a_campaign_with_no_clock_says_unmeasured_and_never_a_zero(tmp_path: Pat
     _report_batch(silence.append, stage="evaluation", size=0, workers=1, reason=None, seconds=1.0)
     _report_batch(silence.append, stage="evaluation", size=2, workers=4, reason=None, seconds=2.5)
     assert silence == ["progress: stage=evaluation batch=2 mode=fork_pool workers=4 seconds=2.500"]
+
+
+def test_the_shared_panel_path_names_itself_in_every_stage(tmp_path: Path) -> None:
+    """The 1x, cost-scenario and neighborhood-slot batches all report the shared-panel mode.
+
+    The campaign actually uses the memory-safe path (one shared block, day chunks in spawned
+    workers) for every evaluation the pipeline runs, not only the first stage. The lines are
+    evidence of what ran: mode ``shared_panel_day_chunks``, the actual chunk count, no reason.
+    """
+    spec, spec_path, site, summary = _setup(tmp_path)
+    lines: list[str] = []
+    result = _run(spec, spec_path, site, summary, cost_log=lines.append, workers=2)
+    progress = [_fields(line) for line in lines if line.startswith("progress: ")]
+    stages = {fields["stage"] for fields in progress}
+    assert stages == {"evaluation", "cost_scenario", "neighborhood_slot"}, stages
+    for fields in progress:
+        assert fields["mode"] == "shared_panel_day_chunks"
+        assert fields["workers"] == "2"
+        assert "reason" not in fields
+    execution = result.outcome.execution
+    assert execution.workers_mode == "shared_panel_day_chunks"
+    assert execution.workers_reason is None
 
 
 def test_the_progress_sink_does_not_move_a_single_record_byte(tmp_path: Path) -> None:

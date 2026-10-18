@@ -66,6 +66,7 @@ from aiquant.campaigns.seeds import CALIBRATION, CERTIFICATION, unused_seed_prob
 from aiquant.nulls.manifest import DesignRole, WorldIndexRow, WorldManifest, design_index
 from aiquant.search.dsl import DslLimits
 from aiquant.search.eval import FeatureCache, FrozenPortfolioSpec, frozen_portfolio_specification
+from aiquant.search.eval.panel_sharing import SharedPanel
 from aiquant.search.eval.world import WorldTables
 from aiquant.search.spec import FROZEN_STATUS, SearchSpec, require_frozen
 from aiquant.search.stats.spec import C4Parameters
@@ -549,6 +550,7 @@ def run_campaign(
     timer: Callable[[], float] | None = None,
     progress: Callable[[str], None] | None = None,
     round_recorder: Callable[[CampaignExecution], None] | None = None,
+    shared_panel: SharedPanel | None = None,
 ) -> CampaignOutcome:
     """Run one campaign end to end and return its record.
 
@@ -639,6 +641,14 @@ def run_campaign(
             (every certified caller) changes nothing; the callback is opaque to the runner — it
             writes no record field and no count, and its position between rounds is its only
             contract.
+        shared_panel: the panel published **once** for this campaign
+            (``search.eval.panel_sharing.SharedPanel``; ``specs/shared_eval_design.md``). When it
+            is given and ``workers`` exceeds one, every round's pipeline hands it the chunk plan and
+            each evaluation's compiled expressions are evaluated over contiguous day chunks in
+            spawned workers attached to the one shared panel; no Python-object panel or world heap
+            is inherited, so memory does not scale with the worker count. ``None`` (every caller
+            that predates the shared panel) keeps the certified path. The caller owns the object
+            and closes it; the runner never publishes a panel on its own.
 
     Raises:
         CampaignError: any boundary refusal of ``specs/c6_design.md`` §6,
@@ -772,6 +782,7 @@ def run_campaign(
                 progress=progress,
             ),
             budget=budget,
+            shared_panel=shared_panel,
         )
         # [G p.26]'s identity/specification rows exist for every proposal the ceiling **admitted**,
         # including the ones the critic or the family stop refused before the pipeline: the

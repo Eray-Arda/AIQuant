@@ -2610,3 +2610,49 @@ depth, with the same `neighborhood_slots` reconstruction);
 `::test_the_registry_reconciles_and_the_refused_candidate_never_ran` (one attempt row per candidate
 plus the slots that ran, `proposed -> invalid` for the refused one, the registry's counts equal to
 the pipeline's).
+
+## 25. The shared-panel, day-chunked evaluator (WP `shared-eval`; the full design is `specs/shared_eval_design.md`)
+
+**The measured problem.** The fork pool inherited the Python decision panel (1,461 rows × 209
+instruments × 5 columns of `Fraction`/`bool`/`Missing`) and the loaded world. CPython's reference
+counting dirties a page on every read, so copy-on-write does not hold: four workers pushed ~20 GB
+into swap on a 16 GB host (D208), while two workers kept pageouts near zero (D209). The host has 12
+cores; one evaluation is a sequential day-by-day exact walk of ~50–90 s. [G p.32]: "Measure memory
+on a representative slice and **cap concurrent workers**"; [G p.25]: "Publish runtime and cost
+alongside error/power estimates".
+
+**The memory model.** The parent builds the panel exactly as before (`PanelCache.load_or_build` →
+`build_decision_panel`), then `SharedPanel.from_build` publishes every cell to one
+`multiprocessing.shared_memory` block as raw exact buffers: a rational cell is an `int64`
+numerator/denominator pair, a Boolean one byte, and a missing cell a presence bit plus a [G p.7]
+reason byte. `scan_int64_fit` refuses the whole panel (never approximates) if any numerator or
+denominator does not fit signed 64-bit; on the real tape every column fits (the largest numerator
+is `quote_volume`'s 27,845,696,641,988,071; the largest denominator `funding_rate`'s 100,000,000).
+Spawned workers attach the block read-only and materialise exact values on demand; no Python-object
+panel or world heap is inherited, so private worker memory is the interpreter plus one chunk's
+working arrays. The account walk, the IC series, the summary/packet and every ledger, budget and
+registry write stay in the parent.
+
+**The chunking rule.** One evaluation's compiled expressions are evaluated over contiguous panel-row
+chunks (`count = min(workers, rows)`; sizes differ by at most one). Each chunk reads
+`max_lookback_days + 1` rows before its start — the extra row is the derived-return guard, so every
+`ret_1d` the engine can read at a chunk's first desired row is derived from a real previous close —
+and returns only its own rows. The engine is per-cell pure given those rows, so the concatenation
+in chunk order is element-for-element the serial `score_rows` array; legs, the account walk, the
+summary and every hash are then computed exactly as before. The two parallel paths are named in the
+record: `workers_strategy = shared_panel_day_chunks` (the campaign path when `--workers > 1`;
+`--workers 1` publishes nothing and stays the serial reference) and `fork_pool` (the C6 phase
+driver and every caller without a shared panel). `MAX_WORKERS` is the user directive's 12 cores.
+
+**The spawn requirement.** The chunk pool is `multiprocessing.get_context("spawn")`; workers
+receive only a picklable `SharedPanelRef` and the compiled expressions, so no forked heap is
+touched and the Windows path is not blocked. A worker exception propagates through `pool.map` and
+the existing `_FailedEvaluation` capture records the same class and message the serial path would.
+
+**The evidence.** The gates are measured by `scripts/shared_eval_gates.py` and pinned by
+`tests/unit/test_shared_eval_gates.py` (presence-conditional on the gitignored tape) and
+`tests/unit/search/test_panel_sharing.py` (the fixture world): recorded candidates from three
+families re-evaluate to their recorded daily decimals and recorded Parquet digests; the serial and
+chunked `result_hash` values are identical; 1/2/4/8 chunks agree; the fixture-world walk is
+byte-identical; and the memory/timing table is the harness's own measured output. The arithmetic,
+the frozen spec, the DSL and every canonical/result hash are unchanged.

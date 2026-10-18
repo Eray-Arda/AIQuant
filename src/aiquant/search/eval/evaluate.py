@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
+from typing import TypeAlias
 
 from aiquant.crypto.ledger.costs import CostModel
 from aiquant.holdout.seal import Region
@@ -37,6 +38,7 @@ from aiquant.search.eval.features import (
 )
 from aiquant.search.eval.ic import ic_series
 from aiquant.search.eval.packet import SummaryMoments, materialize_packet, summarise
+from aiquant.search.eval.panel_sharing import SharedPanelRef, chunked_score_rows
 from aiquant.search.eval.portfolio import (
     FrozenPortfolioSpec,
     Legs,
@@ -46,8 +48,11 @@ from aiquant.search.eval.portfolio import (
 )
 from aiquant.search.eval.result import TrialResult, TrialSeries
 from aiquant.search.eval.scores import (
+    ScoreRows,
     auxiliary_rows,
+    check_expression_fields,
     decision_scores_from_rows,
+    ordering_operand,
     score_rows,
 )
 from aiquant.search.eval.world import WorldTables
@@ -111,6 +116,16 @@ class EvaluationRequest:
     #: input of the walk, never a panel column and never a default. Empty for a unit that reads no
     #: symbol (every 0C and certified fixture program), so the certified paths are unchanged.
     declared_parameters: tuple[tuple[str, Fraction], ...] = ()
+    #: The **shared, immutable panel** the campaign published from ``panel`` (see
+    #: ``panel_sharing.SharedPanel``; ``specs/shared_eval_design.md``). ``None`` is the certified
+    #: serial path: the expressions are evaluated in this process exactly as before.
+    shared_panel: SharedPanelRef | None = None
+    #: The day-chunk plan of this evaluation: the requested contiguous chunk count. ``1`` keeps the
+    #: serial ``score_rows`` path; ``> 1`` evaluates the compiled expressions over contiguous day
+    #: chunks in spawned workers attached to ``shared_panel`` and concatenates their rows in
+    #: order. The result is identical to the serial path (the same engine per row, the same row
+    #: order); see ``panel_sharing`` for the lookback rule.
+    day_chunks: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +169,7 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
     mask_expr = program.expression("mask")
     if score_expr is None:  # pragma: no cover - a strategy block always declares a score
         raise EvaluationInputError("the compiled program declares no score expression")
+    chunk_plan = _chunk_plan(request, build)
     cache_key: str | None = None
     cache_hit = False
     rows = None
@@ -181,9 +197,21 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
             cache_hit = True
             # a hit serves the score node's own array; the mask and the ordering operand are
             # different nodes and are evaluated every run, so a hit cannot apply a stale mask
-            mask_rows_hit, operand_rows_hit = auxiliary_rows(
-                score_expr, build, mask=mask_expr, parameters=parameters
-            )
+            if chunk_plan is None:
+                mask_rows_hit, operand_rows_hit = auxiliary_rows(
+                    score_expr, build, mask=mask_expr, parameters=parameters
+                )
+            else:
+                chunk = _chunked_rows(
+                    chunk_plan,
+                    program,
+                    score_expr,
+                    mask_expr,
+                    build=build,
+                    include_score=False,
+                    parameters=parameters,
+                )
+                mask_rows_hit, operand_rows_hit = chunk.mask, chunk.operand
             scores = decision_scores_from_rows(
                 lookup.values,
                 operand_rows=operand_rows_hit,
@@ -192,7 +220,14 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
                 decisions=request.decision_days,
             )
         else:
-            rows = score_rows(score_expr, build, mask=mask_expr, parameters=parameters)
+            rows = _rows_for(
+                chunk_plan,
+                program,
+                score_expr,
+                mask_expr,
+                build=build,
+                parameters=parameters,
+            )
             cache.store(key_request, rows.score, row_days=build.days)
             scores = decision_scores_from_rows(
                 rows.score,
@@ -202,7 +237,14 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
                 decisions=request.decision_days,
             )
     else:
-        rows = score_rows(score_expr, build, mask=mask_expr, parameters=parameters)
+        rows = _rows_for(
+            chunk_plan,
+            program,
+            score_expr,
+            mask_expr,
+            build=build,
+            parameters=parameters,
+        )
         scores = decision_scores_from_rows(
             rows.score,
             operand_rows=rows.operand,
@@ -255,6 +297,124 @@ def evaluate_trial(request: EvaluationRequest) -> EvaluationOutcome:
     return EvaluationOutcome(
         result=result, legs=legs, cache_key=cache_key, cache_hit=cache_hit, summary=summary
     )
+
+
+#: One evaluation's chunk plan: the shared panel's ref and the declared chunk count.
+_ChunkPlan: TypeAlias = tuple[SharedPanelRef, int]
+
+
+def _chunk_plan(request: EvaluationRequest, build: PanelBuild) -> _ChunkPlan | None:
+    """The validated chunk plan of one evaluation, or ``None`` for the serial path.
+
+    The plan is the caller's declared chunk count and the shared panel's ref. A count below one is
+    refused; a count above one without a shared panel is refused (the evaluator never publishes a
+    panel behind the caller's back); a ref whose rows, assets, days or column set disagree with the
+    built panel is refused rather than read. ``None`` (or a count of one, or a one-row panel) keeps
+    the serial ``score_rows`` path exactly as it always ran.
+
+    Raises:
+        EvaluationInputError: an inconsistent plan or a ref that is not this panel.
+    """
+    if request.day_chunks < 1:
+        raise EvaluationInputError(
+            f"a day-chunk plan is at least one chunk, got {request.day_chunks}"
+        )
+    ref = request.shared_panel
+    if ref is None:
+        if request.day_chunks > 1:
+            raise EvaluationInputError(
+                "a day-chunk plan needs the shared panel its workers attach to; pass "
+                "EvaluationRequest.shared_panel (the campaign publishes one from the built panel)"
+            )
+        return None
+    if request.day_chunks <= 1:
+        return None
+    if request.panel is None:
+        raise EvaluationInputError(
+            "a shared panel is published from the built panel; pass EvaluationRequest.panel "
+            "alongside shared_panel so the decisions, membership and days are the same build"
+        )
+    if ref.row_count != len(build.days) or ref.asset_count != len(build.assets):
+        raise EvaluationInputError(
+            f"the shared panel carries {ref.row_count} rows x {ref.asset_count} assets; this "
+            f"build carries {len(build.days)} x {len(build.assets)}"
+        )
+    if ref.days != tuple(build.days) or ref.assets != tuple(build.assets):
+        raise EvaluationInputError(
+            "the shared panel's days or assets are not this build's; a worker would read another "
+            "panel's cells and no value is ever taken from a mismatched panel"
+        )
+    columns = {column.name for column in ref.layout}
+    declared = {name for name, _rows in build.panel.columns}
+    if columns != declared:
+        raise EvaluationInputError(
+            f"the shared panel carries the columns {sorted(columns)}; this build declares "
+            f"{sorted(declared)}"
+        )
+    chunks = min(request.day_chunks, ref.row_count)
+    return None if chunks <= 1 else (ref, chunks)
+
+
+def _rows_for(
+    chunk_plan: _ChunkPlan | None,
+    program: CompiledProgram,
+    score_expr: Expr,
+    mask_expr: Expr | None,
+    *,
+    build: PanelBuild,
+    parameters: Mapping[str, Fraction],
+) -> ScoreRows:
+    """The score/mask/operand arrays: the serial call, or the chunked plan when one is declared."""
+    if chunk_plan is None:
+        return score_rows(score_expr, build, mask=mask_expr, parameters=parameters)
+    return _chunked_rows(
+        chunk_plan,
+        program,
+        score_expr,
+        mask_expr,
+        build=build,
+        include_score=True,
+        parameters=parameters,
+    )
+
+
+def _chunked_rows(
+    chunk_plan: _ChunkPlan,
+    program: CompiledProgram,
+    score_expr: Expr,
+    mask_expr: Expr | None,
+    *,
+    build: PanelBuild,
+    include_score: bool,
+    parameters: Mapping[str, Fraction],
+) -> ScoreRows:
+    """The chunked array set: workers evaluate contiguous day chunks over the shared panel.
+
+    Every expression the serial path would field-check is checked **here, in the parent**, before a
+    worker starts, so a program naming an absent column refuses with the serial path's own
+    ``EvaluationInputError``. The declared lookback is the compiled program's own
+    ``max_lookback_days``; each worker reads ``lookback + 1`` rows before its chunk (the extra row
+    is the derived-return guard) and returns only its own rows. Concatenation in chunk order is the
+    serial array (``specs/shared_eval_design.md`` §4.2).
+    """
+    ref, chunks = chunk_plan
+    if include_score:
+        check_expression_fields(score_expr, build)
+    if mask_expr is not None:
+        check_expression_fields(mask_expr, build)
+    chunk = chunked_score_rows(
+        ref=ref,
+        chunks=chunks,
+        lookback_days=program.max_lookback_days,
+        score=score_expr if include_score else None,
+        mask=mask_expr,
+        operand=ordering_operand(score_expr),
+        parameters=parameters,
+    )
+    if include_score and chunk.score is None:  # pragma: no cover - the worker returns its rows
+        raise EvaluationInputError("the chunked evaluation returned no score rows")
+    score_values = chunk.score if chunk.score is not None else ()
+    return ScoreRows(score=score_values, mask=chunk.mask, operand=chunk.operand)
 
 
 def _declared_parameters_of(

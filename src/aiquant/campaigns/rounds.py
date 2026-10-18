@@ -470,6 +470,19 @@ def _campaign_workers(rounds: Sequence[CampaignRound]) -> tuple[int, str | None]
     return (workers, reason)
 
 
+def _campaign_strategy(rounds: Sequence[CampaignRound]) -> str:
+    """The parallel strategy the campaign actually used: the first round that pooled names it.
+
+    Every round of one campaign is executed by the same configured path, so this fold reports the
+    shared-panel day-chunk path when any round used it and ``fork_pool`` otherwise (the default that
+    keeps every pre-shared-panel caller byte-identical).
+    """
+    for round_ in rounds:
+        if round_.execution.workers_reason is None and round_.execution.workers > 1:
+            return round_.execution.workers_strategy
+    return "fork_pool"
+
+
 def campaign_execution(rounds: Sequence[CampaignRound], *, campaign_id: str) -> CampaignExecution:
     """The campaign's aggregate execution: everything the record and a phase driver read.
 
@@ -510,6 +523,7 @@ def campaign_execution(rounds: Sequence[CampaignRound], *, campaign_id: str) -> 
         ),
         workers=workers,
         workers_reason=workers_reason,
+        workers_strategy=_campaign_strategy(rounds),
         evaluated_hashes=tuple(
             digest for round_ in rounds for digest in round_.execution.evaluated_hashes
         ),
