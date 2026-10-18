@@ -268,6 +268,10 @@ TOKENS_REASON_NOT_REPORTED: Final = "provider_reported_no_usage"
 COST_REASON_NO_USAGE: Final = "no_reported_usage_to_price"
 #: Why the cost estimate is null: the answering model has no declared price.
 COST_REASON_NO_PRICE: Final = "no_declared_price_for_the_model"
+#: Why no reasoning effort was sent: the provider declares none (the parameter is not sent).
+REASONING_EFFORT_REASON_NOT_SENT: Final = (
+    "the provider declares no reasoning effort, so no reasoning_effort parameter was sent"
+)
 
 #: The currency of every estimate (the price table is declared in US dollars).
 CURRENCY: Final = "USD"
@@ -372,6 +376,13 @@ class CallRecord:
     currency: str = CURRENCY
     refusal_code: str | None = None
     seed_capability_note: str | None = None
+    #: The reasoning effort the call was sent with, or None with ``reasoning_effort_reason`` (the
+    #: either/or discipline the other optional cells follow): the effort shapes the response, so a
+    #: reader of the record must see it.
+    reasoning_effort: str | None = None
+    #: The reason no effort is recorded, when none is: a row constructed without an effort states
+    #: that none was sent rather than leaving both cells null (missing is never zero).
+    reasoning_effort_reason: str | None = REASONING_EFFORT_REASON_NOT_SENT
 
     def __post_init__(self) -> None:
         if self.attempt_index < 1:
@@ -403,6 +414,12 @@ class CallRecord:
                 "and never neither",
                 ProposerRefusal.RESPONSE_MALFORMED,
             )
+        if (self.reasoning_effort is None) == (self.reasoning_effort_reason is None):
+            raise ProposerError(
+                "a call records either its reasoning effort or the reason none was sent, never "
+                "both and never neither (missing is never zero)",
+                ProposerRefusal.RESPONSE_MALFORMED,
+            )
 
     def to_mapping(self) -> dict[str, object]:
         """The call as the row a Phase-1 record publishes."""
@@ -425,6 +442,8 @@ class CallRecord:
             "currency": self.currency,
             "refusal_code": self.refusal_code,
             "seed_capability_note": self.seed_capability_note,
+            "reasoning_effort": self.reasoning_effort,
+            "reasoning_effort_reason": self.reasoning_effort_reason,
         }
 
 
@@ -863,6 +882,7 @@ class LlmProposer:
     ) -> CallRecord:
         """The record of one completed call (usage and cost null-with-reason when missing)."""
         usage = completion.usage
+        effort: str | None = getattr(self._provider, "reasoning_effort", None)
         price = PRICE_TABLE.get(model_id)
         estimated: Decimal | None = None
         cost_reason: str | None = None
@@ -890,4 +910,8 @@ class LlmProposer:
             cost_reason=cost_reason,
             refusal_code=refusal_code,
             seed_capability_note=self._provider.identity.seed_capability_note,
+            reasoning_effort=effort,
+            reasoning_effort_reason=(
+                None if effort is not None else REASONING_EFFORT_REASON_NOT_SENT
+            ),
         )

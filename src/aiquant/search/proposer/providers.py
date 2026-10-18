@@ -248,6 +248,12 @@ class Endpoint:
     #: default (1) - a temperature of 0.0 is refused (measured 2026-10-17) - so the parameter is
     #: omitted for it; the request's declared temperature stays in the recorded request either way.
     temperature_supported: bool = True
+    #: The declared reasoning effort sent as the Chat Completions ``reasoning_effort`` parameter
+    #: (the user's directive, 2026-10-18: high). None means the parameter is not sent; the value is
+    #: recorded on every call, so a reader sees the effort the call was billed under. The Responses
+    #: API's nested ``reasoning={"effort": ...}`` is the same setting in a different wire shape;
+    #: this adapter is Chat Completions, so the flat parameter is the correct spelling.
+    reasoning_effort: str | None = None
 
     def __post_init__(self) -> None:
         if not self.base_url.startswith("https://"):
@@ -282,10 +288,11 @@ OPENAI_ENDPOINT: Final = Endpoint(
     seeds_supported=False,
     max_tokens_parameter="max_completion_tokens",
     temperature_supported=False,
-    #: gpt-6.1-sol is a reasoning model: one proposal/critique call at the default reasoning
-    #: effort exceeded the 60 s default in the 2026-10-17 smoke (ReadTimeout), so the declared
-    #: timeout is 300 s for this endpoint.
-    timeout_s=300.0,
+    reasoning_effort="high",
+    #: gpt-6.1-sol is a reasoning model: at the default effort one call exceeded 60 s (2026-10-17),
+    #: and at the user-directed HIGH effort (2026-10-18) one call exceeded 300 s. The declared
+    #: timeout is 900 s for this endpoint - the measured need, not a guess.
+    timeout_s=900.0,
     seeds_note=(
         "MEASURED 2026-10-16 on the PREVIOUS snapshot (gpt-4.1-mini-2025-04-14): two same-seed "
         "(20261012) dry-run cycles returned DIFFERENT responses (2 vs 6 proposals); one earlier "
@@ -495,6 +502,11 @@ class ChatCompletionsProvider:
             ),
         )
 
+    @property
+    def reasoning_effort(self) -> str | None:
+        """The declared reasoning effort this provider sends (None: no parameter is sent)."""
+        return self._endpoint.reasoning_effort
+
     def request_body(self, request: CompletionRequest) -> dict[str, object]:
         """The exact JSON body one call sends (inspectable in tests; no secret is in it)."""
         body: dict[str, object] = {
@@ -508,6 +520,8 @@ class ChatCompletionsProvider:
         }
         if self._endpoint.temperature_supported:
             body["temperature"] = request.temperature
+        if self._endpoint.reasoning_effort is not None:
+            body["reasoning_effort"] = self._endpoint.reasoning_effort
         if request.seed is not None and self._endpoint.seeds_supported:
             body["seed"] = request.seed
         return body

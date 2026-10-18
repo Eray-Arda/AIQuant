@@ -96,7 +96,9 @@ def test_the_request_body_carries_the_messages_and_the_declared_parameters_only(
         "messages",
         "max_completion_tokens",
         "response_format",
+        "reasoning_effort",
     }
+    assert seen["body"]["reasoning_effort"] == "high"
     assert "seed" not in seen["body"]
     assert "temperature" not in seen["body"]
     assert "max_tokens" not in seen["body"]
@@ -123,6 +125,8 @@ def test_the_request_body_carries_the_messages_and_the_declared_parameters_only(
     # An endpoint that declares the classic shape still sends temperature and `max_tokens`.
     assert declared_seen["body"]["temperature"] == 0.0
     assert declared_seen["body"]["max_tokens"] == 16
+    # An endpoint that declares no reasoning effort sends no such parameter.
+    assert "reasoning_effort" not in declared_seen["body"]
     assert seen["body"]["model"] == OPENAI_ENDPOINT.model_id
     assert KEY not in seen["text"], "the credential never appears in a request body"
     assert seen["authorization"] == f"Bearer {KEY}"
