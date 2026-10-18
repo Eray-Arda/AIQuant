@@ -2543,3 +2543,70 @@ edited here; the controller must re-issue the certification (and, if it is regen
 record assembled from the phase evidence). The funding *panel's* own identity is not recorded in
 those records, so the movement is the family becoming evaluable in the fixture's own scripted
 draw, which is the intended effect of the change.
+
+## 24. PD52's slot cap is enforced at admission, per candidate
+
+**The finding (P1-REAL-0035, measured 2026-10-18).** A campaign ran ~75 minutes through 13
+evaluations, the cost screens and every neighborhood batch, then refused **at the end**:
+
+    CAMPAIGN_COUNT_MISMATCH: the neighborhood declares 9 slots, above PD52's cap 8
+
+One candidate's declared variant constructed 9 PD52 slots (2 interior declared windows x 2 + 2
+declared parameters x 2 + 1 universe variant). The cap check sat **inside the survivor loop**, after
+every candidate had been evaluated and other survivors' slots had run, so a single over-cap
+declaration discarded the entire campaign: zero registry rows, no record, ~$0.2 and the whole run
+lost. `screen.neighborhood_slots` documented the `<= 8` cap but never enforced it; the only
+enforcement was the late post-hoc check. [G p.29] settles the timing: "Choose neighborhoods before
+evaluating them" — the declared construction is a property of the proposal, available as soon as
+the variant compiles.
+
+**The rule.** The declared construction is checked **at admission, per candidate**, with the same
+`neighborhood_slots` call the study uses. A candidate whose declared windows and parameters
+construct more than `neighborhood.variants_per_candidate_max` (8) slots is **refused alone**: the
+campaign continues with the remaining candidates. The refusal is **pre-evaluation**, exactly like
+the C6-R10 field check and the screen's first pass: `compiled=True`, the candidate's canonical hash,
+a failed `FeasibilityOutcome` carrying the code and detail, no `_authorize` call, no walk. The
+registry therefore records `proposed -> invalid` with its canonical hash and never a `running`
+transition, and no evaluation authorization is consumed.
+
+**The exit vocabulary.** The refusal is published as `admission:neighborhood_size_exceeded` —
+`NEIGHBORHOOD_SIZE_EXCEEDED = "neighborhood_size_exceeded"` in `campaigns/pipeline.py` — and
+`EXIT_STAGES` (`phase1/campaign.py`) carries `admission` between `compile_refused` and `duplicate`.
+`pipeline_exits` branches on the code: the admission refusal gets its own stage because it is
+neither a compile refusal nor a screen result. The refusal's detail is deterministic and exact, with
+no timestamp and no run identity:
+
+    the variant declares windows [2, 3] and parameters [('floor', Fraction(20000000, 1)),
+    ('cap', Fraction(100000000, 1))], whose PD52 neighborhood constructs 9 slots, above the cap 8
+
+The candidate's evidence row travels in the existing pre-evaluation list
+(`record["feasibility_refusals"]`, written only when a refusal fired), so a campaign that refused
+nothing keeps the certified record's key set byte for byte. The Phase-1 record's aggregated
+`pipeline_exits` block is free-form and sums the new key unchanged.
+
+**The backstop.** The survivor loop keeps the late check as defence in depth. It is now unreachable
+for an admitted candidate (admission certified `<= 8`); if a code path ever slips through, the
+campaign still refuses (`CAMPAIGN_COUNT_MISMATCH`) rather than run a study above PD52's cap. The
+named test bypasses the admission guard and pins that the late check still fires with the exact
+message.
+
+**Scope and byte identity.** In scope: `campaigns/pipeline.py` (the admission helper, the shared
+`_declared_neighborhood_slots` construction and the backstop), `phase1/campaign.py` (the exit
+stage, the `pipeline_exits` branch and the evidence-list docstring) and one closed-set test that
+enumerated the exit stages (`tests/unit/phase1/test_p2_campaign.py`, which gains `admission` in its
+allowed set). Out of scope: the proposer prompt, `src/aiquant/search`, the decision function and the
+survivor loop's outcomes. A campaign with no over-cap candidate takes the same path with one extra
+pure construction per compiled candidate, so every certified pin is unchanged:
+`tests/unit/campaigns/test_c6_rounds.py` and `tests/unit/phase1/test_phase1_record.py` re-verify
+byte for byte.
+
+**Named tests.** `tests/unit/campaigns/test_c6_neighborhood_cap.py`:
+`::test_an_over_cap_candidate_is_refused_at_admission_and_the_campaign_continues` (the 9-slot
+candidate refused with the exact detail and no authorization; the normal candidate evaluated and
+studied; the record produced; every proposal classified once);
+`::test_the_eight_slot_boundary_is_admitted_and_studied` (the cap is `>` 8, never `>=`);
+`::test_the_late_backstop_still_refuses_a_campaign_when_admission_is_bypassed` (the defence in
+depth, with the same `neighborhood_slots` reconstruction);
+`::test_the_registry_reconciles_and_the_refused_candidate_never_ran` (one attempt row per candidate
+plus the slots that ran, `proposed -> invalid` for the refused one, the registry's counts equal to
+the pipeline's).

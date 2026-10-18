@@ -58,6 +58,7 @@ from aiquant.campaigns.interfaces import (
 )
 from aiquant.campaigns.parallel import MAX_WORKERS
 from aiquant.campaigns.pipeline import (
+    NEIGHBORHOOD_SIZE_EXCEEDED,
     BudgetAuthority,
     CampaignExecution,
     CandidateOutcome,
@@ -1036,6 +1037,7 @@ WORLD_ROOT_NAME: Final = "world"
 EXIT_STAGES: Final[tuple[str, ...]] = (
     "hypothesis_ceiling_refused",
     "compile_refused",
+    "admission",
     "duplicate",
     "pre_evaluation_refused",
     "evaluation_failed",
@@ -1052,14 +1054,14 @@ def pipeline_exits(execution: CampaignExecution) -> Mapping[str, int]:
     The [G p.28] stopping rules and the [G p.26] counts say *how many* candidates left; this says
     **why**, one classification per proposal, from the pipeline's own outcomes — so an operator
     staring at a campaign with zero evaluations sees which gate refused the candidates (the declared
-    hypothesis ceiling before anything else, a compile refusal, the propose-stage critic, the C6-R10
-    pre-evaluation check, a raised evaluation, or a screen's reason code). Every proposal that
-    reached the pipeline is classified exactly once, and the proposals the **declared hypothesis
-    ceiling** refused are classified beside them under ``hypothesis_ceiling_refused`` (§16.1) — so
-    the map's total is the pipeline's own proposal count plus the ceiling's refusals, and the critic
-    stage's and the family stop's refusals (which never reach the pipeline) are counted in the
-    record's ``critic`` block and the round rows. A code the pipeline did not record is named
-    ``code_not_recorded`` rather than silently folded into a zero.
+    hypothesis ceiling before anything else, a compile refusal, the propose-stage critic, the PD52
+    slot cap at admission, the C6-R10 pre-evaluation check, a raised evaluation, or a screen's
+    reason code). Every proposal that reached the pipeline is classified exactly once, and the
+    proposals the **declared hypothesis ceiling** refused are classified beside them under
+    ``hypothesis_ceiling_refused`` (§16.1) — so the map's total is the pipeline's own proposal count
+    plus the ceiling's refusals, and the critic stage's and the family stop's refusals (which never
+    reach the pipeline) are counted in the record's ``critic`` block and the round rows. A code the
+    pipeline did not record is named ``code_not_recorded`` rather than silently folded into a zero.
     """
     counts: dict[str, int] = {}
 
@@ -1076,7 +1078,13 @@ def pipeline_exits(execution: CampaignExecution) -> Mapping[str, int]:
             bump("duplicate", "reused_an_evaluated_specification")
         elif candidate.evaluation is None:
             if candidate.feasibility is not None and not candidate.feasibility.passed:
-                bump("pre_evaluation_refused", candidate.feasibility.code)
+                # PD52's slot cap is an admission rule (specs/p2_design.md section 24): an over-cap
+                # declaration is refused before any authorization, so it gets its own stage rather
+                # than being folded into the screen's pre-evaluation exits
+                if candidate.feasibility.code == NEIGHBORHOOD_SIZE_EXCEEDED:
+                    bump("admission", candidate.feasibility.code)
+                else:
+                    bump("pre_evaluation_refused", candidate.feasibility.code)
             else:
                 bump("evaluation_failed", candidate.refused_code)
         elif candidate.feasibility is not None and not candidate.feasibility.passed:
@@ -1196,7 +1204,15 @@ def feasibility_refusals(
     this list publishes the screen's own code and detail for both, so a reader never has to rebuild
     a campaign's world by hand to learn *why* its candidates were refused — the P1-REAL-0008 chain,
     where every evaluated candidate died on ``unresolved_terminal_positions`` with no evidence in
-    the record. Rows are sorted by attempt id; a candidate the screen passed carries no row.
+    the record.
+
+    The list also carries the **admission** refusal (§24): a candidate whose declared PD52
+    neighborhood exceeds ``neighborhood_max_slots`` is refused before any evaluation, and its
+    ``feasibility`` outcome holds the deterministic detail (the declared windows and parameters, the
+    constructed count and the cap). It is a pre-evaluation refusal of the same shape — ``proposed ->
+    invalid`` with its canonical hash — so it belongs in the same evidence list; only the exit map
+    separates it (``admission:neighborhood_size_exceeded``). Rows are sorted by attempt id; a
+    candidate the screen passed carries no row.
     """
     rows = [
         {
@@ -2325,12 +2341,13 @@ def _reached_the_evaluator(candidate: CandidateOutcome) -> bool:
 
     Two ways a candidate can end with no evaluation, and only one of them ran: the
     **pre-evaluation refusal** is the pipeline's own check before ``_authorize`` — the C6-R10 field
-    availability check and the [G p.29] screen's own first pass — and it builds a
-    ``CandidateOutcome`` carrying a failed ``feasibility`` outcome; a **raised evaluation** leaves
-    the candidate without any feasibility outcome (the screen needs a completed evaluation's
-    summary), its ``refused_code`` holding the exception's own name. The second one consumed the
-    ledger's authorization and must count in the registry's unique-evaluation count ([G p.26]: a
-    failed contribution counts to attempted-search accounting but carries no return vector, C6-R3).
+    availability check, PD52's admission slot cap (§24) and the [G p.29] screen's own first pass —
+    and it builds a ``CandidateOutcome`` carrying a failed ``feasibility`` outcome; a **raised
+    evaluation** leaves the candidate without any feasibility outcome (the screen needs a completed
+    evaluation's summary), its ``refused_code`` holding the exception's own name. The second one
+    consumed the ledger's authorization and must count in the registry's unique-evaluation count
+    ([G p.26]: a failed contribution counts to attempted-search accounting but carries no return
+    vector, C6-R3).
     """
     return candidate.feasibility is None or candidate.feasibility.passed
 

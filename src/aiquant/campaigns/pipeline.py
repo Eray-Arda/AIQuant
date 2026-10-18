@@ -21,6 +21,14 @@ evaluation of — at this campaign's own inputs — is recorded as a ``duplicate
 evaluation, exactly like a within-campaign duplicate: no walk, no budget, ``proposed -> duplicate``,
 no survivor. The parent resolves the hash before any authorization or dispatch; the workers still
 never touch a registry or a ledger.
+
+**PD52's slot cap is an admission rule** (§24, ``specs/p2_design.md``). [G p.29] chooses
+neighborhoods before evaluating them, so a compiled variant's declared windows and parameters are
+checked against ``neighborhood_max_slots`` before the candidate is authorized. An over-cap
+declaration refuses **that candidate** — ``admission:neighborhood_size_exceeded``, ``proposed ->
+invalid`` with its canonical hash, no ``running`` transition and no evaluation authorization — and
+the campaign carries on with the remaining candidates. The survivor loop keeps the same check as a
+defence-in-depth backstop; it should never fire for an admitted candidate.
 """
 
 from __future__ import annotations
@@ -36,6 +44,7 @@ from aiquant.campaigns.parallel import map_declared, worker_cap
 from aiquant.campaigns.record import StageCounts
 from aiquant.campaigns.screen import (
     CostOutcome,
+    DeclaredSlot,
     FeasibilityOutcome,
     NeighborhoodOutcome,
     cost_screen,
@@ -67,6 +76,7 @@ from aiquant.search.stats.spec import C4Parameters
 __all__ = [
     "DECISION_REJECTED",
     "DECLARATION_CONFLICT",
+    "NEIGHBORHOOD_SIZE_EXCEEDED",
     "SHORTLIST_CAP_HELD",
     "BudgetAuthority",
     "CampaignExecution",
@@ -357,6 +367,11 @@ class CampaignExecution:
 #: The pre-evaluation refusal code of a declaration conflict (see :func:`_declaration_conflict`).
 DECLARATION_CONFLICT: Final = "declared_parameters_conflict"
 
+#: The admission-time refusal code of a candidate whose declared PD52 neighborhood exceeds the cap
+#: (``neighborhood.variants_per_candidate_max``): the exits publish it as
+#: ``admission:neighborhood_size_exceeded``, and the candidate claims no ``running`` transition.
+NEIGHBORHOOD_SIZE_EXCEEDED: Final = "neighborhood_size_exceeded"
+
 
 def _declaration_conflict(
     declared: Sequence[tuple[str, Fraction]],
@@ -457,6 +472,92 @@ def _refused_redeclaration(proposal: Proposal, digest: str, detail: str) -> Cand
             candidate=digest,
             passed=False,
             code=DECLARATION_CONFLICT,
+            detail=detail,
+        ),
+        cost=None,
+        neighborhood=None,
+        adjusted_p=None,
+        frozen_for_validation=False,
+        family=proposal.family,
+    )
+
+
+def _declared_neighborhood_slots(
+    program: CompiledProgram,
+    proposal: Proposal,
+    *,
+    limits: DslLimits,
+) -> tuple[DeclaredSlot, ...]:
+    """PD52's declared slots for one compiled candidate (one construction, two callers).
+
+    The admission guard (``_admission_refusal``) and the survivor loop's defence-in-depth backstop
+    both build the declared neighborhood here, from the compiled program's canonical text and the
+    proposal's declared windows and parameters. One construction means an admitted candidate's
+    admission count and its study's declared count can never disagree (PD57: identically
+    constructed everywhere).
+    """
+    return neighborhood_slots(
+        source=program.canonical_text,
+        declared_windows_days=proposal.variant.declared_windows_days,
+        declared_parameters=proposal.variant.declared_parameters,
+        limits=limits,
+    )
+
+
+def _neighborhood_size_detail(proposal: Proposal, *, constructed: int, max_slots: int) -> str:
+    """The admission refusal's deterministic detail: the declaration and the arithmetic.
+
+    No timestamp, no run identity: the same declaration always renders the same text, so a
+    campaign's bytes cannot move between two runs on identical inputs.
+    """
+    return (
+        f"the variant declares windows {list(proposal.variant.declared_windows_days)} and "
+        f"parameters {list(proposal.variant.declared_parameters)}, whose PD52 neighborhood "
+        f"constructs {constructed} slots, above the cap {max_slots}"
+    )
+
+
+def _admission_refusal(
+    request: CampaignRequest,
+    program: CompiledProgram,
+    proposal: Proposal,
+) -> CandidateOutcome | None:
+    """PD52's slot cap at admission: an over-cap declaration refuses that candidate alone.
+
+    [G p.29] chooses neighborhoods **before** evaluating them, so the declared construction is a
+    property of the proposal and is checked as soon as its variant compiles. A candidate whose
+    declaration constructs more than ``neighborhood_max_slots`` slots is recorded as a
+    **pre-evaluation refusal** — ``proposed -> invalid`` with its canonical hash, no ``running``
+    transition and no evaluation authorization — and the campaign carries on with the remaining
+    candidates. The refusal carries a failed ``FeasibilityOutcome`` so the record's exit map
+    classifies it (``admission:neighborhood_size_exceeded``) and its evidence list publishes the
+    exact declaration and count.
+
+    Returns:
+        The refusal outcome, or ``None`` when the candidate is admitted.
+    """
+    declared_slots = _declared_neighborhood_slots(program, proposal, limits=request.limits)
+    if len(declared_slots) <= request.neighborhood_max_slots:
+        return None
+    digest = program.canonical_hash
+    detail = _neighborhood_size_detail(
+        proposal,
+        constructed=len(declared_slots),
+        max_slots=request.neighborhood_max_slots,
+    )
+    return CandidateOutcome(
+        attempt_id=proposal.attempt_id,
+        canonical_hash=digest,
+        compiled=True,
+        refused_code=NEIGHBORHOOD_SIZE_EXCEEDED,
+        evaluation=None,
+        net_mean_1x=None,
+        net_mean_2x=None,
+        net_mean_3x=None,
+        feasibility=FeasibilityOutcome(
+            candidate=digest,
+            passed=False,
+            code=NEIGHBORHOOD_SIZE_EXCEEDED,
             detail=detail,
         ),
         cost=None,
@@ -843,6 +944,13 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
                 )
                 continue
             digest = program.canonical_hash
+            # PD52's slot cap is an admission rule ([G p.29]: choose neighborhoods before
+            # evaluating them): an over-cap declared construction refuses this candidate before any
+            # dedup decision or authorization, and the campaign continues with the rest.
+            admission_refusal = _admission_refusal(request, program, proposal)
+            if admission_refusal is not None:
+                outcomes[index] = admission_refusal
+                continue
             declaration = proposal.variant.declared_parameters
             ledger.programs[digest] = program
             ledger.proposals[digest] = proposal
@@ -1166,16 +1274,18 @@ def execute_campaign(request: CampaignRequest, *, budget: BudgetAuthority) -> Ca
         # the survivor's own hash (a new name: the loop above already binds ``digest``)
         candidate_digest: str = survivor_hash
         program = ledger.programs[candidate_digest]
-        declared = ledger.proposals[candidate_digest].variant.declared_windows_days
         declared_slots = list(
-            neighborhood_slots(
-                source=program.canonical_text,
-                declared_windows_days=declared,
-                declared_parameters=ledger.proposals[candidate_digest].variant.declared_parameters,
+            _declared_neighborhood_slots(
+                program,
+                ledger.proposals[candidate_digest],
                 limits=request.limits,
             )
         )
         if len(declared_slots) > request.neighborhood_max_slots:
+            # defence in depth: `_admission_refusal` refused every over-cap declaration before any
+            # authorization, so an admitted survivor can never reach this branch. If a code path
+            # ever slips through, the campaign still refuses rather than run a study above PD52's
+            # cap (the measured P1-REAL-0035 failure is why this backstop stays).
             raise CampaignError(
                 f"the neighborhood declares {len(declared_slots)} slots, above PD52's cap "
                 f"{request.neighborhood_max_slots}",
