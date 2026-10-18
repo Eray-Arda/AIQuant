@@ -2055,3 +2055,36 @@ evidence about obedience, not a printed-rule gap.
 52. The sentence states `types.check_node`'s own rule; recorded here for ratification.
 53. P1-REAL-0032's record is v15 evidence and is not rewritten.
 54. The decision-log rows are the controller's (D200 for 0032, D201 for v16).
+
+## 23. The PD52 neighborhood budget (prompt policy v17, 2026-10-18)
+
+### 23.1 The evidence: a 9-slot neighborhood at the end of a campaign
+
+P1-REAL-0035 (0 registry rows) ran 13 evaluations, the cost screens and all neighborhood batches,
+then refused with `CAMPAIGN_COUNT_MISMATCH: the neighborhood declares 9 slots, above PD52's cap 8`.
+The construction (`screen.neighborhood_slots`) is deterministic: each declared interior window
+contributes its two grid neighbours, each parameter two exact steps, plus one universe variant. Two
+windows (7, 30) and two parameters therefore construct 9. The model could not know the budget.
+
+### 23.2 What changed, and what did not
+
+One sentence after the v16 operand-type sentence states the construction and the maxima.
+`LLM_PROPOSER_POLICY_VERSION` v16 -> v17. The construction, the cap and the late count check are
+untouched.
+
+### 23.3 The tests
+
+`tests/unit/search/test_p1_neighborhood_budget.py`: the sentence pin, the spec-tie, the
+construction counts (9 and 7), the carried v16 sentence and the axes.
+
+### 23.4 What the search expects
+
+Candidates declare at most 3 windows with no parameters, 2 with one, 1 with two. Once the
+admission-time refusal lands (D204's fix), an oversized declaration costs one candidate, not the
+campaign.
+
+### 23.5 Escalations
+
+55. The sentence states `neighborhood_slots`' own arithmetic; recorded here for ratification.
+56. P1-REAL-0035 is an infrastructure event, not a search draw; its id is reusable.
+57. The decision-log rows are the controller's (D204 for 0035/D205 for v17).

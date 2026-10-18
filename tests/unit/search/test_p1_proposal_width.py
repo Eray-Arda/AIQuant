@@ -71,9 +71,10 @@ from aiquant.search.proposer.prompt import (
 #: sentence, v8 the expressibility sentence, v9 the at-least-one-variant rule, v10 the
 #: declared-symbol converse rule, v11 the windowed-field and operator-set paragraph, v12 the
 #: rolling-signature sentence, v13 the gross-limit literal sentence, v14 the
-#: expression-depth paragraph, v15 the surd-boundary sentence and v16 the operand-type
-#: sentence; every earlier pin is carried forward, never weakened.
-POLICY_V16 = "llm-p1-proposer-v16"
+#: expression-depth paragraph, v15 the surd-boundary sentence, v16 the operand-type sentence
+#: and v17 the neighborhood-budget sentence; every earlier pin is carried forward, never
+#: weakened.
+POLICY_V17 = "llm-p1-proposer-v17"
 
 #: The request block's schema, unchanged by a prompt-text change (the two axes are independent).
 REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
@@ -129,7 +130,7 @@ def test_the_old_ceiling_only_sentence_is_gone() -> None:
     assert "Propose at most the declared number of hypotheses." not in SYSTEM_PROMPT
 
 
-def test_the_v4_width_nudge_is_carried_byte_for_byte_into_v16() -> None:
+def test_the_v4_width_nudge_is_carried_byte_for_byte_into_v17() -> None:
     """Policies v5-v12 changed other text, not the nudge: the v4 paragraph is present."""
     assert WIDTH_NUDGE in SYSTEM_PROMPT
 
@@ -199,7 +200,7 @@ def test_the_live_proposer_sends_the_nudge_and_the_declared_ceiling() -> None:
 
 
 # --------------------------------------------------------------------------- the version axes
-def test_the_policy_version_moved_to_v16_and_the_request_schema_did_not() -> None:
+def test_the_policy_version_moved_to_v17_and_the_request_schema_did_not() -> None:
     """PD53's two axes: the prompt text is a new policy version; the wire shape is untouched.
 
     The same rule the section-9 delta followed in the other direction: there the request block's
@@ -212,7 +213,7 @@ def test_the_policy_version_moved_to_v16_and_the_request_schema_did_not() -> Non
     version is its own axis: section 12's polarity fix changed *the critic's* prompt, so
     ``LLM_CRITIC_VERSION`` moved to v2 there - not here, and not because of v5-v11.
     """
-    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V16
+    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V17
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
     assert LLM_CRITIC_VERSION == "llm-p1-critic-v3"
 

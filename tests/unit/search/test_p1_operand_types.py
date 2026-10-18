@@ -18,7 +18,7 @@ This module pins the properties the ruling makes testable:
   compiles (``::test_the_sentence_is_factual_about_the_machinery``);
 * **the v15 sentence is carried byte-for-byte** and **only the policy axis moved**
   (``::test_the_carried_text_is_byte_for_byte_unchanged``,
-  ``::test_the_version_axes_moved_to_v16_and_the_request_did_not``).
+  ``::test_the_version_axes_moved_to_v17_and_the_request_did_not``).
 
 No test here makes a live call, reads ``data/`` or runs a campaign.
 """
@@ -45,7 +45,7 @@ from aiquant.search.proposer.prompt import PROMPT_SCHEMA_VERSION, SYSTEM_PROMPT
 #: rolling-signature sentence, v13 the gross-limit literal sentence, v14 the expression-depth
 #: paragraph, v15 the surd-boundary sentence and v16 this operand-type sentence; every earlier pin
 #: is carried forward.
-POLICY_V16 = "llm-p1-proposer-v16"
+POLICY_V17 = "llm-p1-proposer-v17"
 
 REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
 CRITIC_V3 = "llm-p1-critic-v3"
@@ -124,9 +124,9 @@ def test_the_carried_text_is_byte_for_byte_unchanged() -> None:
     assert SYSTEM_PROMPT.count(SURD_BOUNDARY) == 1
 
 
-def test_the_version_axes_moved_to_v16_and_the_request_did_not() -> None:
-    """PD53's independent axes: the prompt text is policy v16; schema, critic and compiler stay."""
-    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V16
+def test_the_version_axes_moved_to_v17_and_the_request_did_not() -> None:
+    """PD53's independent axes: the prompt text is policy v17; schema, critic and compiler stay."""
+    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V17
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
     assert LLM_CRITIC_VERSION == CRITIC_V3
     assert COMPILER_VERSION == COMPILER_V1

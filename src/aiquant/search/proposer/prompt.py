@@ -155,6 +155,14 @@ but the fixed text never said so. One sentence now states the rule and the rank-
 (policy v16, 2026-10-18; ``docs/phase1_llm_proposer.md`` section 23; ``specs/lpr_design.md``
 section 22). The grammar, the compiler, the binding guard, the response sketch,
 ``REASK_REFUSALS`` and the attempt cap are untouched.
+
+**The PD52 neighborhood budget is stated in the fixed text.** P1-REAL-0035 refused at the end of a
+75-minute campaign because one candidate's declared windows and parameters construct 9 slots
+against PD52's cap of 8 (2 interior windows x 2 + 2 parameters x 2 + 1 universe variant) - the
+model could not know the budget. One sentence now states the construction (each declared window up
+to 2 slots, each parameter 2, plus one universe variant) and the practical maxima (3 windows with no
+parameters, 2 with one, 1 with two); policy v17, 2026-10-18 (``docs/phase1_llm_proposer.md``
+section 24; ``specs/lpr_design.md`` section 23). The construction and the cap are untouched.
 """
 
 from __future__ import annotations
@@ -328,6 +336,15 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: policy version stays v10 (specs/funding_panel_design.md; the acceptance test is
 #: tests/unit/search/test_p1_expressibility.py::test_the_sentence_is_factual_about_the_machinery).
 #:
+#: **The PD52 neighborhood budget is the sixteenth fix (policy v17, 2026-10-18).** P1-REAL-0035
+#: refused at the end of a 75-minute campaign: one candidate's declared windows and parameters
+#: construct 9 slots against the cap of 8 (2 interior windows x 2 + 2 parameters x 2 + 1 universe
+#: variant). The construction and the cap are the protocol's; the fixed text never stated the
+#: budget. One sentence now states it, with the practical maxima (3 windows with no parameters, 2
+#: with one, 1 with two). Placed after the type sentence. The construction, the cap and the
+#: compiler are untouched; every earlier sentence stays byte-for-byte
+#: (docs/phase1_llm_proposer.md section 24; specs/lpr_design.md section 23).
+#:
 #: **The operand-type rule is the fifteenth fix (policy v16, 2026-10-18).** P1-REAL-0032 recorded
 #: two ``TYPE_INCOMPATIBLE_ADDITIVE`` refusals ("- requires identical operand types (T2): return vs
 #: dimensionless_score"): a raw return combined with a dimensionless score. The type system has
@@ -493,6 +510,10 @@ SYSTEM_PROMPT: Final = (
     "combine only with other scores. To combine a funding rate with a return, rank each side "
     "separately - `rank(0 - past_funding_sum(days=7)) - rank(ret_1d)` - never add a raw funding "
     "rate to a return.\n"
+    "The PD52 neighborhood must stay within 8 slots: each declared window contributes up to 2 "
+    "slots (its grid neighbours), each declared parameter 2, and one universe variant is added - "
+    "so declare at most 3 windows with no parameters, 2 with one parameter, and 1 with two; a "
+    "declaration that constructs more than 8 slots is refused before evaluation.\n"
     "`declared_windows_days` is a list of whole day counts drawn from the request's window grid, "
     'e.g. [2, 7]: never a unit-suffixed string like "2d" and never a word. `declared_parameters` '
     "carries the variant's tunable symbols and nothing else, each as [symbol, value] with an exact "

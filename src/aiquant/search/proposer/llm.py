@@ -86,6 +86,11 @@ __all__ = [
 
 #: The proposer's policy version, recorded in every campaign record ([G p.25], PD53). PD53: "a
 #: prompt change is a new ``proposer_policy_version``, never a silent edit".
+#: **v17 (2026-10-18)** change: one sentence states the PD52 neighborhood budget - each declared
+#: window up to 2 slots, each parameter 2, one universe variant; at most 3 windows with no
+#: parameters, 2 with one, 1 with two; a declaration constructing more than 8 slots is refused
+#: before evaluation. Evidence: P1-REAL-0035's end-of-campaign refusal (a 9-slot neighborhood).
+#: Prompt text only (docs/phase1_llm_proposer.md section 24; specs/lpr_design.md section 23).
 #: **v16 (2026-10-18)** change: one sentence states the operand-type rule - a return combines only
 #: with a return, a funding rate with neither, and rank/zscore/sign produce dimensionless scores
 #: that combine only with other scores; the rewrite is to rank each side separately. Evidence:
@@ -230,7 +235,7 @@ __all__ = [
 #: `declared_parameters` / `declared_windows_days` prompt clarification with the worked variant
 #: example, and the bounded re-ask policy (:data:`MAX_PROPOSER_ATTEMPTS`,
 #: :data:`REASK_REFUSALS`). v1 was the initial P1 build.
-LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v16"
+LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v17"
 
 #: The bounded re-ask policy's cap: **one first attempt plus two re-asks** per
 #: :meth:`LlmProposer.propose` request. The controller specified the number (package brief

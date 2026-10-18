@@ -62,9 +62,10 @@ REAL_SPEC = REPO / "specs" / "search_spec.yaml"
 #: sentence, v8 the expressibility sentence, v9 the at-least-one-variant rule, v10 the
 #: declared-symbol converse rule, v11 the windowed-field and operator-set paragraph, v12 the
 #: rolling-signature sentence, v13 the gross-limit literal sentence, v14 the
-#: expression-depth paragraph, v15 the surd-boundary sentence and v16 the operand-type
-#: sentence; every earlier pin is carried forward, never weakened.
-POLICY_V16 = "llm-p1-proposer-v16"
+#: expression-depth paragraph, v15 the surd-boundary sentence, v16 the operand-type sentence
+#: and v17 the neighborhood-budget sentence; every earlier pin is carried forward, never
+#: weakened.
+POLICY_V17 = "llm-p1-proposer-v17"
 
 #: The request block's schema and the critic's version: neither moved for a prompt-text change.
 REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
@@ -292,9 +293,9 @@ def test_the_carried_text_is_byte_for_byte_unchanged() -> None:
     )
 
 
-def test_the_version_axes_moved_to_v16_and_the_grammar_did_not() -> None:
-    """PD53's independent axes: the prompt text is policy v16; schema, critic and compiler stay."""
-    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V16
+def test_the_version_axes_moved_to_v17_and_the_grammar_did_not() -> None:
+    """PD53's independent axes: the prompt text is policy v17; schema, critic and compiler stay."""
+    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V17
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
     assert LLM_CRITIC_VERSION == CRITIC_V3
     assert COMPILER_VERSION == "c2-dsl-1"

@@ -159,8 +159,8 @@ def test_the_response_sketch_and_the_reask_sets_are_unchanged() -> None:
         )
         == REASK_REFUSALS
     )
-    assert LLM_PROPOSER_POLICY_VERSION == "llm-p1-proposer-v16", (
-        "the current policy is v14 (the operand-type sentence); it "
+    assert LLM_PROPOSER_POLICY_VERSION == "llm-p1-proposer-v17", (
+        "the current policy is v14 (the neighborhood-budget sentence); it "
         "carries this module's "
         "v6 rule byte-for-byte"
     )

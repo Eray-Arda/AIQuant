@@ -44,7 +44,7 @@ This module pins the properties the ruling makes testable:
   screen before evaluation, and ``funding_rate_average`` still refuses at compile with
   P1-REAL-0011's exact code and detail;
 * **every carried sentence is byte-for-byte** (``::test_the_carried_text_is_byte_for_byte_
-  unchanged``) and **only the policy axis moved** (``::test_the_version_axes_moved_to_v16_and_the_
+  unchanged``) and **only the policy axis moved** (``::test_the_version_axes_moved_to_v17_and_the_
   request_did_not``).
 
 No test here makes a live call, reads ``data/`` or runs a campaign.
@@ -94,9 +94,10 @@ from aiquant.search.proposer.prompt import (
 #: sentence, v8 the expressibility sentence, v9 the at-least-one-variant rule, v10 the
 #: declared-symbol converse rule, v11 the windowed-field and operator-set paragraph, v12 the
 #: rolling-signature sentence, v13 the gross-limit literal sentence, v14 the
-#: expression-depth paragraph, v15 the surd-boundary sentence and v16 the operand-type
-#: sentence; every earlier pin is carried forward, never weakened.
-POLICY_V16 = "llm-p1-proposer-v16"
+#: expression-depth paragraph, v15 the surd-boundary sentence, v16 the operand-type sentence
+#: and v17 the neighborhood-budget sentence; every earlier pin is carried forward, never
+#: weakened.
+POLICY_V17 = "llm-p1-proposer-v17"
 
 #: The independent axes: a prompt-text change never moves the request's wire shape or the critic.
 REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
@@ -381,9 +382,9 @@ def test_the_carried_text_is_byte_for_byte_unchanged() -> None:
     assert SYSTEM_PROMPT.index(EITHER_OR_RULE) < SYSTEM_PROMPT.index("Answer with one JSON object")
 
 
-def test_the_version_axes_moved_to_v16_and_the_request_did_not() -> None:
-    """PD53's independent axes: the prompt text is policy v16; schema, critic and compiler stay."""
-    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V16
+def test_the_version_axes_moved_to_v17_and_the_request_did_not() -> None:
+    """PD53's independent axes: the prompt text is policy v17; schema, critic and compiler stay."""
+    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V17
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
     assert LLM_CRITIC_VERSION == CRITIC_V3
     assert COMPILER_VERSION == COMPILER_V1

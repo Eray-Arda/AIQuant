@@ -1599,3 +1599,37 @@ moves v15 -> v16 across the twelve policy modules.
   ratification (`specs/lpr_design.md` section 22.5).
 * A v16 campaign that mixes units records the same correct refusal; nothing is relaxed.
 * P1-REAL-0032's record is v15 evidence and is not rewritten.
+
+## 24. The PD52 neighborhood budget (design delta, 2026-10-18; prompt policy v17)
+
+**Why, in one paragraph.** P1-REAL-0035 refused at the end of a 75-minute campaign with
+`CAMPAIGN_COUNT_MISMATCH: the neighborhood declares 9 slots, above PD52's cap 8`. One candidate
+declared two interior windows and two parameters: the construction gives 2 (window 7) + 2 (window
+30) + 2 + 2 (parameters) + 1 (universe) = 9. The construction and the cap are the protocol's and
+correct; the fixed text never stated the budget, so the model could not know it. One sentence now
+states the construction and the practical maxima.
+
+### 24.1 What changed, and what did not
+
+One sentence after the v16 operand-type sentence: each declared window contributes up to 2 slots,
+each parameter 2, one universe variant is added; at most 3 windows with no parameters, 2 with one,
+1 with two; a declaration constructing more than 8 slots is refused before evaluation.
+`LLM_PROPOSER_POLICY_VERSION` v16 -> v17. The construction (`screen.neighborhood_slots`) and the
+cap (`neighborhood.variants_per_candidate_max`) are untouched; the late count check stays. The
+admission-time candidate refusal (so a single oversized candidate no longer discards the campaign)
+is a separate code fix.
+
+### 24.2 The tests
+
+`tests/unit/search/test_p1_neighborhood_budget.py` pins the sentence and its placement, ties the
+stated 8 to the frozen spec, and derives the construction's counts through
+`screen.neighborhood_slots` (two windows + two parameters = 9; one window + two = 7). Every policy
+pin moves v16 -> v17 across the thirteen policy modules.
+
+### 24.3 Flagged
+
+* The sentence states the construction's own arithmetic; recorded for ratification
+  (`specs/lpr_design.md` section 23.5).
+* A v17 campaign that still declares an oversized neighborhood records the same refusal (now at
+  admission, once the code fix lands); nothing is relaxed.
+* P1-REAL-0035 is an infrastructure event (D204), not a search draw; the id is reusable.

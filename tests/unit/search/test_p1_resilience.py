@@ -17,8 +17,8 @@ What is asserted here, all offline through the scripted stub provider and the in
   pair with a non-numeric value) refuse with the existing typed code;
 * cost accounting sums over the attempts (the spend is not a lower bound);
 * the policy versions and the attempt counts appear in the recorded, session and campaign evidence
-  (the pins read the **current** policy version - v16 since the 2026-10-18 operand-type
-  delta, ``docs/phase1_llm_proposer.md`` section 23, after the rolling-signature sentence of
+  (the pins read the **current** policy version - v17 since the 2026-10-18 neighborhood-budget
+  delta, ``docs/phase1_llm_proposer.md`` section 24, after the rolling-signature sentence of
   section 19, the windowed-field and operator-set paragraph of section 18, the declared-symbol
   converse rule of section 17, the at-least-one-variant rule of section 16, the expressibility
   sentence of section 15, the negation sentence of section 14, the card either-or rule of
@@ -320,15 +320,15 @@ def test_the_recorded_cost_sums_every_attempt_not_just_the_last() -> None:
 
 # --------------------------------------------------------------------- the recorded evidence
 def test_the_recording_names_the_reask_policy_version() -> None:
-    """PD53: the recording names the policy that billed it - v16, never a silent edit."""
+    """PD53: the recording names the policy that billed it - v17, never a silent edit."""
     llm = proposer(StubProvider([proposal_response()]))
     propose_for_campaign(llm, proposer_request(limits=proposal_limits()))
-    assert LLM_PROPOSER_POLICY_VERSION == "llm-p1-proposer-v16"
-    assert llm.policy_version == "llm-p1-proposer-v16"
+    assert LLM_PROPOSER_POLICY_VERSION == "llm-p1-proposer-v17"
+    assert llm.policy_version == "llm-p1-proposer-v17"
     recording = llm.last_recording
     assert recording is not None
-    assert recording.policy_version == "llm-p1-proposer-v16"
-    assert recording.to_mapping()["policy_version"] == "llm-p1-proposer-v16"
+    assert recording.policy_version == "llm-p1-proposer-v17"
+    assert recording.to_mapping()["policy_version"] == "llm-p1-proposer-v17"
 
 
 def test_the_campaign_record_carries_the_bumped_policy_version(tmp_path: Path) -> None:
@@ -336,7 +336,7 @@ def test_the_campaign_record_carries_the_bumped_policy_version(tmp_path: Path) -
     llm = LlmProposer(FakeProvider(), limits_from_spec(), seed=SEED, summary=discovery_summary())
     outcome = run_fixture_campaign(tmp_path, llm, campaign_id="P1-LPR-CAMP")
     record = outcome.record
-    assert record["proposer_policy_version"] == "llm-p1-proposer-v16"
+    assert record["proposer_policy_version"] == "llm-p1-proposer-v17"
     assert record["proposer_policy_version"] == llm.policy_version
     assert record["prompt_hash"] == llm.prompt_hash
     assert record["prompt_hash_reason"] is None
@@ -362,7 +362,7 @@ def test_the_dry_run_session_evidence_names_the_policy_and_the_attempts(
     )
     captured = capsys.readouterr()  # type: ignore[attr-defined]
     assert code == EXIT_OK
-    assert '"policy_version": "llm-p1-proposer-v16"' in captured.out
+    assert '"policy_version": "llm-p1-proposer-v17"' in captured.out
     assert '"reattempts": 0' in captured.out
 
 
