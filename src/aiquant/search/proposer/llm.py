@@ -86,6 +86,11 @@ __all__ = [
 
 #: The proposer's policy version, recorded in every campaign record ([G p.25], PD53). PD53: "a
 #: prompt change is a new ``proposer_policy_version``, never a silent edit".
+#: **v16 (2026-10-18)** change: one sentence states the operand-type rule - a return combines only
+#: with a return, a funding rate with neither, and rank/zscore/sign produce dimensionless scores
+#: that combine only with other scores; the rewrite is to rank each side separately. Evidence:
+#: P1-REAL-0032's two ``TYPE_INCOMPATIBLE_ADDITIVE`` refusals. Prompt text only
+#: (docs/phase1_llm_proposer.md section 23; specs/lpr_design.md section 22).
 #: **v15 (2026-10-18)** change: one sentence states the exact-surd boundary - ``volatility``,
 #: ``trailing_sd`` and ``zscore`` may be ranked or compared to a literal (exact ordering) but never
 #: used inside arithmetic; a division by ``volatility`` is refused at evaluation. Evidence:
@@ -225,7 +230,7 @@ __all__ = [
 #: `declared_parameters` / `declared_windows_days` prompt clarification with the worked variant
 #: example, and the bounded re-ask policy (:data:`MAX_PROPOSER_ATTEMPTS`,
 #: :data:`REASK_REFUSALS`). v1 was the initial P1 build.
-LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v15"
+LLM_PROPOSER_POLICY_VERSION: Final = "llm-p1-proposer-v16"
 
 #: The bounded re-ask policy's cap: **one first attempt plus two re-asks** per
 #: :meth:`LlmProposer.propose` request. The controller specified the number (package brief

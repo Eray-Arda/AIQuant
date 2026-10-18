@@ -1566,3 +1566,36 @@ and version axes. Every policy pin moves v14 -> v15 across the eleven policy mod
 * The three P1-REAL-0029 failures remain refused by design - the sentence tells the model not to
   write them, it does not change the library.
 * P1-REAL-0029's record is v14 evidence and is not rewritten.
+
+## 23. The operand-type rule (design delta, 2026-10-18; prompt policy v16)
+
+**Why, in one paragraph.** P1-REAL-0032 recorded two compile refusals of one shape:
+`TYPE_INCOMPATIBLE_ADDITIVE` - `- requires identical operand types (T2): return vs
+dimensionless_score`. The model subtracted a dimensionless score from a raw return. The type
+system has always required identical units in arithmetic: a return combines only with a return; a
+funding rate (`funding_rate`, `past_funding_sum`) is neither a return nor a score, and `rank`,
+`zscore`, `sign` yield dimensionless scores that combine only with other scores. The fixed text
+never stated it. One sentence now states the rule and the rank-each-side rewrite.
+
+### 23.1 What changed, and what did not
+
+One sentence after the v15 surd sentence: same-unit arithmetic; the funding-rate/return
+separation; `rank(0 - past_funding_sum(days=7)) - rank(ret_1d)` as the allowed combination.
+`LLM_PROPOSER_POLICY_VERSION` v15 -> v16. The grammar, compiler, response sketch,
+`REASK_REFUSALS` and the attempt cap are untouched; the [G p.28] text and the v4-v15 sentences are
+carried byte-for-byte.
+
+### 23.2 The tests
+
+`tests/unit/search/test_p1_operand_types.py` pins the sentence and its placement, derives the
+type system's facts (`ret_1d + rank(close)` refuses with the recorded detail; `ret_1d +
+lag(ret_1d, n=1)` compiles; `past_funding_sum - ret_1d` refuses as a unit mismatch; the
+rank-each-side form compiles), and checks the carried text and version axes. Every policy pin
+moves v15 -> v16 across the twelve policy modules.
+
+### 23.3 Flagged
+
+* The sentence states the type system's own rule (`types.check_node` T2/T3); recorded for
+  ratification (`specs/lpr_design.md` section 22.5).
+* A v16 campaign that mixes units records the same correct refusal; nothing is relaxed.
+* P1-REAL-0032's record is v15 evidence and is not rewritten.

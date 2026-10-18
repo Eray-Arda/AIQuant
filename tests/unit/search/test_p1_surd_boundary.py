@@ -18,7 +18,7 @@ This module pins the properties the ruling makes testable:
   (``::test_the_sentence_is_factual_about_the_machinery``);
 * **the v14 sentence is carried byte-for-byte** and **only the policy axis moved**
   (``::test_the_carried_text_is_byte_for_byte_unchanged``,
-  ``::test_the_version_axes_moved_to_v15_and_the_request_did_not``).
+  ``::test_the_version_axes_moved_to_v16_and_the_request_did_not``).
 
 No test here makes a live call, reads ``data/`` or runs a campaign.
 """
@@ -43,7 +43,7 @@ from aiquant.search.proposer.prompt import PROMPT_SCHEMA_VERSION, SYSTEM_PROMPT
 #: declared-symbol converse rule, v11 the windowed-field and operator-set paragraph, v12 the
 #: rolling-signature sentence, v13 the gross-limit literal sentence, v14 the expression-depth
 #: paragraph and v15 this surd-boundary sentence; every earlier pin is carried forward.
-POLICY_V15 = "llm-p1-proposer-v15"
+POLICY_V16 = "llm-p1-proposer-v16"
 
 REQUEST_SCHEMA_V2 = "p1-proposal-request-v2"
 CRITIC_V3 = "llm-p1-critic-v3"
@@ -110,9 +110,9 @@ def test_the_carried_text_is_byte_for_byte_unchanged() -> None:
     assert SYSTEM_PROMPT.count(DEPTH_RULE) == 1
 
 
-def test_the_version_axes_moved_to_v15_and_the_request_did_not() -> None:
-    """PD53's independent axes: the prompt text is policy v15; schema, critic and compiler stay."""
-    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V15
+def test_the_version_axes_moved_to_v16_and_the_request_did_not() -> None:
+    """PD53's independent axes: the prompt text is policy v16; schema, critic and compiler stay."""
+    assert LLM_PROPOSER_POLICY_VERSION == POLICY_V16
     assert PROMPT_SCHEMA_VERSION == REQUEST_SCHEMA_V2
     assert LLM_CRITIC_VERSION == CRITIC_V3
     assert COMPILER_VERSION == COMPILER_V1

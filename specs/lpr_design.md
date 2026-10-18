@@ -2023,3 +2023,35 @@ surd is then evidence about obedience, not a printed-rule gap. The ordering fix 
 49. The sentence states the library's own boundary; recorded here for ratification.
 50. P1-REAL-0029's record is v14 evidence and is not rewritten.
 51. The decision-log rows are the controller's (D193 for the ordering fix, D194 for v15).
+
+## 22. The operand-type rule (prompt policy v16, 2026-10-18)
+
+### 22.1 The evidence: two type refusals
+
+P1-REAL-0032's `compile_refusals[]` are two rows, both `TYPE_INCOMPATIBLE_ADDITIVE` with the
+detail `- requires identical operand types (T2): return vs dimensionless_score` (`A0015`-`A0016`,
+past_funding_interaction). The type system's rule (T2/T3, `types.check_node`) is unchanged and
+correct; the fixed text never stated it.
+
+### 22.2 What changed, and what did not
+
+One sentence after the v15 surd sentence states the same-unit rule (return with return; a funding
+rate with neither; rank/zscore/sign scores with scores) and the rank-each-side rewrite.
+`LLM_PROPOSER_POLICY_VERSION` v15 -> v16. The compiler and its type walk are untouched.
+
+### 22.3 The tests
+
+`tests/unit/search/test_p1_operand_types.py`: the sentence pin, placement, the machinery facts
+(the two refusals and the two allowed forms), the carried v15 sentence and the version axes.
+Twelve policy modules move their current-pin v15 -> v16.
+
+### 22.4 What the search expects
+
+Funding-return combinations re-enter as `rank(...) - rank(...)`; a raw rate-minus-return is then
+evidence about obedience, not a printed-rule gap.
+
+### 22.5 Escalations
+
+52. The sentence states `types.check_node`'s own rule; recorded here for ratification.
+53. P1-REAL-0032's record is v15 evidence and is not rewritten.
+54. The decision-log rows are the controller's (D200 for 0032, D201 for v16).

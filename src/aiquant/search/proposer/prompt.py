@@ -145,6 +145,16 @@ are exact values that may be irrational; rank them or compare them to a literal,
 inside arithmetic (policy v15, 2026-10-18; ``docs/phase1_llm_proposer.md`` section 22;
 ``specs/lpr_design.md`` section 21). The library, the grammar, the response sketch,
 ``REASK_REFUSALS`` and the attempt cap are untouched.
+
+**The operand-type rule is stated in the fixed text.** P1-REAL-0032 recorded two
+``TYPE_INCOMPATIBLE_ADDITIVE`` refusals (``- requires identical operand types (T2): return vs
+dimensionless_score``): the model subtracted a dimensionless score from a raw return. The type
+system has always required identical units in arithmetic (a return combines only with a return; a
+funding rate combines with neither, and ``rank``/``zscore``/``sign`` yield dimensionless scores),
+but the fixed text never said so. One sentence now states the rule and the rank-each-side rewrite
+(policy v16, 2026-10-18; ``docs/phase1_llm_proposer.md`` section 23; ``specs/lpr_design.md``
+section 22). The grammar, the compiler, the binding guard, the response sketch,
+``REASK_REFUSALS`` and the attempt cap are untouched.
 """
 
 from __future__ import annotations
@@ -318,6 +328,16 @@ START_LIST_FAMILIES: Final[tuple[str, ...]] = (
 #: policy version stays v10 (specs/funding_panel_design.md; the acceptance test is
 #: tests/unit/search/test_p1_expressibility.py::test_the_sentence_is_factual_about_the_machinery).
 #:
+#: **The operand-type rule is the fifteenth fix (policy v16, 2026-10-18).** P1-REAL-0032 recorded
+#: two ``TYPE_INCOMPATIBLE_ADDITIVE`` refusals ("- requires identical operand types (T2): return vs
+#: dimensionless_score"): a raw return combined with a dimensionless score. The type system has
+#: always required identical units (a return combines only with a return; a funding rate combines
+#: with neither; rank/zscore/sign yield dimensionless scores); the fixed text never said so. One
+#: sentence now states the rule and the rank-each-side rewrite. Placed after the surd sentence. The
+#: grammar, the compiler, the binding guard, the response sketch, ``REASK_REFUSALS`` and the
+#: attempt cap are untouched; every earlier sentence stays byte-for-byte
+#: (docs/phase1_llm_proposer.md section 23; specs/lpr_design.md section 22).
+#:
 #: **The exact-surd boundary is the fourteenth fix (policy v15, 2026-10-18).** P1-REAL-0029
 #: recorded three ``arithmetic on an exact surd`` evaluation failures; the library orders surds
 #: exactly (D193's fix) but refuses arithmetic on them, and the fixed text said neither. One
@@ -468,6 +488,11 @@ SYSTEM_PROMPT: Final = (
     "be irrational: rank them or compare them to a literal (their ordering is exact), but never "
     "use them inside arithmetic (+ - * /) - `trailing_mean(...) / volatility(...)` is refused at "
     "evaluation; rank the raw series instead.\n"
+    "Arithmetic requires operands of the same unit: a return combines only with a return (a "
+    "funding rate is neither), and `rank`, `zscore` and `sign` produce dimensionless scores that "
+    "combine only with other scores. To combine a funding rate with a return, rank each side "
+    "separately - `rank(0 - past_funding_sum(days=7)) - rank(ret_1d)` - never add a raw funding "
+    "rate to a return.\n"
     "`declared_windows_days` is a list of whole day counts drawn from the request's window grid, "
     'e.g. [2, 7]: never a unit-suffixed string like "2d" and never a word. `declared_parameters` '
     "carries the variant's tunable symbols and nothing else, each as [symbol, value] with an exact "
