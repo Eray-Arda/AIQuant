@@ -31,3 +31,20 @@ Never put these in files, logs or commits (`.env` is gitignored).
 `data/` is gitignored. **SimFin raw data and any other restricted data must never be committed
 or published.** See `docs/data_license_register.md`. Only reproducible code, lawful manifests
 and permitted outputs belong in the repository.
+
+## Licensing
+
+Original project code, scripts, specs, tests and documentation are licensed under the MIT
+License (`LICENSE`; Copyright 2026 Arda Eray Başparmak).
+
+Third-party data and data-derived artifacts remain under their upstream licenses and are **not**
+covered by the MIT License. In particular, Binance Vision-derived artifacts under `reports/` and
+`tests/fixtures/synthetic/pb1/recorded/` are provided under CC BY-NC-SA 4.0 (non-commercial,
+attribution and ShareAlike); the hand-copied French rows in
+`tests/fixtures/hand/wp5/french_rows.yaml` retain the copyright notice recorded there.
+**This repository is therefore not a pure permissive-license distribution: some committed
+data-derived artifacts are non-commercial.** Raw vendor data (including SimFin data) is not
+committed, and reports with unverified or restricted redistribution terms (SimFin-, JKP- and
+French-derived reports, and the Binance REST excerpt) were removed before public release. See
+`THIRD_PARTY_DATA_NOTICES.md` for attribution and paths, `LICENSES/` for license texts and
+references, and `docs/data_license_register.md` for the data-license register.

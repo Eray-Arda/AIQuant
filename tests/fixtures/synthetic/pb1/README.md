@@ -20,7 +20,6 @@ page; no bulk market data is committed, and the raw zone stays gitignored ([G p.
 | `fundingrate_um_2024_01_head.csv` | `…/fundingRate/BTCUSDT/BTCUSDT-fundingRate-2024-01.zip` | headered `calc_time,funding_interval_hours,last_funding_rate` |
 | `klines_spot_1h_2024_01_head.csv` | `data/spot/monthly/klines/BTCUSDT/1h/BTCUSDT-1h-2024-01.zip` | spot klines are headerless, milliseconds |
 | `klines_spot_1h_2025_02_head_us.csv` | `data/spot/monthly/klines/BTCUSDT/1h/BTCUSDT-1h-2025-02.zip` | spot switched to **microseconds**; the conversion happens once |
-| `rest_fundingrate_btcusdt_2024_01_page1.json` | `fapi.binance.com/fapi/v1/fundingRate?symbol=BTCUSDT&startTime=1704067200000&endTime=1704153600000&limit=1000` | the REST funding record shape (`fundingTime`/`fundingRate`/`markPrice`/`rateType`) and the venue's settlement mark price |
 | `s3_listing_symbols_truncated.xml` | `s3-ap-northeast-1.amazonaws.com/data.binance.vision?prefix=data/futures/um/monthly/klines/&delimiter=/&max-keys=6` | the `NextMarker` pagination shape |
 | `s3_listing_objects_truncated.xml` | `…?prefix=data/futures/um/monthly/klines/BTCUSDT/1h/&max-keys=8` | `Contents` with `Size`, and paging by the last key when no delimiter was sent |
 
